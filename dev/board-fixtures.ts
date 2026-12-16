@@ -329,6 +329,7 @@ const board: BoardOverviewView = {
     edge("from-you", "you", "conductor", "approved", 1, ago(2)),
     ...[planReview, planBuild, release, bugTriage, bugFix, uiPolish, docsWrite].map((t) =>
       edge(`start:${t.name}`, "conductor", `team:${t.name}`, "start", 1, ago(2))),
+    edge(`start:${qaLive.name}`, "conductor", `team:${qaLive.name}`, "start", 0, null),
     edge("back:release:shipped", "team:release", "conductor", "shipped", 1, ago(80)),
     edge("tick", "automation", "conductor", "tick", 1, ago(1)),
   ],

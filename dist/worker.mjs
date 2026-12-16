@@ -38695,7 +38695,7 @@ function askedBy(run) {
 // src/worker/board-runs-api.ts
 function projectDirectRuns(rows) {
   const live = rows.filter((row3) => row3.factory === null && !row3.factoryStarted && !row3.endedAt && !row3.archived && (row3.status === "needs" || row3.status === "working" || row3.status === "waiting"));
-  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs") || Date.parse(b.startedAt) - Date.parse(a.startedAt)).map(({ id: id9, team, title: title2, status, tasks }) => ({ id: id9, team, title: title2, status, tasks }));
+  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs") || Date.parse(b.startedAt) - Date.parse(a.startedAt)).map(({ id: id9, team, title: title2, status, startedAt, tasks }) => ({ id: id9, team, title: title2, status, startedAt, tasks }));
 }
 var selector = {
   projectId: external_exports.string().min(1).optional(),
@@ -38960,7 +38960,7 @@ function createOverviewApi(deps) {
       base.intake.manual.today = classified.edges.find((e) => e.id === "intake-manual").count;
       base.conductor.handoffsToday = classified.handoffsToday;
       base.conductor.routedToday = new Set(rows.filter((e) => e.kind === "conductor" && e.action === "routed" && e.itemId).map((e) => e.itemId)).size;
-      for (const group of base.groups) for (const team of group.teams) if (!group.shared && !base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
+      for (const group of base.groups) for (const team of group.teams) if (!base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
     }
     return base;
   } };

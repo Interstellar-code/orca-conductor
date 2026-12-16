@@ -6,6 +6,8 @@ interface FlowPath { d: string; label: { x: number; y: number }; midpoint: { x: 
 
 export const groupKey = (group: Pick<FlowGroup, "id" | "shared">) => JSON.stringify([!!group.shared, group.id]);
 export const DIRECT_RUNS = "direct";
+/** The arrow from the conductor to a direct run's card. */
+export const directEdgeId = (runId: string) => `direct:${runId}`;
 export const hasDirectRuns = (view: FlowInput) => !!view.directRuns?.length || view.errors?.directRuns != null;
 
 export function hasGroup(view: FlowInput, key: string) {
@@ -44,14 +46,21 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
     conductor: { x: 485, y: top, width: 230, height: 200 },
     automation: { x: 485, y: top + 234, width: 230, height: 70 },
   };
+  const runs = view.directRuns;
+  const showDirect = (!selected || selected === DIRECT_RUNS) && hasDirectRuns(view);
+  // Appended runs do not move the factory nodes; their arrows share the conductor's right side with the team arrows.
+  const directY = selected === DIRECT_RUNS ? 0 : Math.max(nextY, 22 + teamNoticeHeight + 10);
+  const cards = showDirect ? runs?.slice(0, 4).map((run, index) => ({ id: run.id, x: 906, y: directY + 22 + 62 * index, width: 394, height: 54 })) ?? [] : [];
   const paths: Record<string, FlowPath> = {};
   const teamById = new Map(teams.map((team) => [`team:${team.name}`, team]));
-  const right = view.edges.flatMap((edge) => {
+  const teamArrows = view.edges.flatMap((edge) => {
     const outgoing = edge.from === "conductor";
     const team = teamById.get(outgoing ? edge.to : edge.from);
     if (!team || (!outgoing && edge.to !== "conductor")) return [];
-    return [{ edge, outgoing, y: team.y + 27 }];
-  }).sort((a, b) => a.y - b.y || Number(b.outgoing) - Number(a.outgoing) || a.edge.id.localeCompare(b.edge.id));
+    return [{ id: edge.id, outgoing, y: team.y + 27 }];
+  });
+  const right = [...teamArrows, ...cards.map((card) => ({ id: directEdgeId(card.id), outgoing: true, y: card.y + 27 }))]
+    .sort((a, b) => a.y - b.y || Number(b.outgoing) - Number(a.outgoing) || a.id.localeCompare(b.id));
   for (let first = 0; first < right.length;) {
     let end = first + 1;
     while (end < right.length && right[end].y === right[first].y) end++;
@@ -60,9 +69,9 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
     first = end;
   }
   const samplePorts = [32, 46, 64, 88, 110, 144, 172];
-  right.forEach(({ edge, outgoing, y }, index) => {
+  right.forEach(({ id, outgoing, y }, index) => {
     const port = top + (right.length === 7 ? samplePorts[index] : right.length === 1 ? 100 : 30 + 140 * index / (right.length - 1));
-    paths[edge.id] = outgoing ? curve(715, port, 900, y) : curve(906, y, 721, port);
+    paths[id] = outgoing ? curve(715, port, 900, y) : curve(906, y, 721, port);
   });
   for (const edge of view.edges) {
     switch (edge.kind) {
@@ -74,13 +83,10 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
     }
   }
   const factory = { width: 1300, height, nodes, groups, teams, paths };
-  const runs = view.directRuns;
-  const hasError = view.errors?.directRuns != null;
-  if ((selected && selected !== DIRECT_RUNS) || !hasDirectRuns(view)) return { ...factory, direct: null };
+  if (!showDirect) return { ...factory, direct: null };
 
-  // Keep appended runs out of the geometry that centers factory nodes and routes edges.
-  const y = selected === DIRECT_RUNS ? 0 : Math.max(nextY, 22 + teamNoticeHeight + 10);
-  const cards = runs?.slice(0, 4).map((run, index) => ({ id: run.id, x: 906, y: y + 22 + 62 * index, width: 394, height: 54 })) ?? [];
+  const hasError = view.errors?.directRuns != null;
+  const y = directY;
   let bottom = y + 22 + 62 * cards.length;
   const moreY = runs && runs.length > cards.length ? bottom : null;
   if (moreY !== null) bottom += 28;

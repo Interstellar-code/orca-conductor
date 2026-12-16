@@ -10,7 +10,7 @@ Decision (Rohit, 2026-12-16): add a "Direct runs" group on the right, under Shar
 2. Return them in their own field of `BoardOverviewView` (for example `directRuns`), not as another entry in `groups`: two direct runs can use the same team, and a direct run can use a team that also has a workstream card. Key cards by run id. The workstream card, its state and its arrows do not change.
 3. Group heading: "Direct runs" with "2 running" or "1 running" in the count pill, in the neutral Shared colour. Add "Direct runs" to the legend only while the group shows.
 4. Card: same size and style as a team card. Team name and state chip on the first line (working, waiting, needs you); run title and task progress ("3 of 8 tasks", when there are tasks) on the second. Long text shortens with an ellipsis and a tooltip.
-5. No arrow to these cards: the factory did not start them.
+5. An arrow from Conductor to each card, like a team card's (changed by Rohit on 2026-12-16; first built without). A moving dot shows for 30 seconds after the run started. Idle Shared teams also get their arrow.
 6. Order: needs you first, then newest first. Show at most 4 cards, then one line "3 more in Runs →".
 7. The diagram grows in height to fit. With no direct runs it must look exactly as it does today.
 8. With no workstream teams, the "no teams" message stays and the direct runs show below it.
