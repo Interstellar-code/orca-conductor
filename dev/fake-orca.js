@@ -436,6 +436,7 @@
       undoable, undoUntil: undoable ? "next-block-start" : null, ...fields };
     if (name === "takeOverCard") takeover = fields;
     changed();
+    if (name === "confirmBriefCard") await window.__notifyBoardConfirmation?.();
     if (fault === "lost") throw new Error("The worker committed the action but the response was lost.");
     return { ok: true, message, last: lastApproval, ...fields,
       ...(name === "confirmBriefCard" && { briefConfirmation: { saved: true, notified: fault !== "brief-partial", started: fault !== "brief-partial" } }),

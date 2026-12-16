@@ -62,6 +62,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  if (params.get("manyProjects") === "yes") {
+    for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
+  }
   const activityScene = params.get("tab") === "activity" && (scenario === "board" || scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
@@ -206,7 +209,6 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
-    confirmBrief: () => { waitingOverride = 0; emit("changed", { runs: [] }); },
     setWaiting: (value) => { waitingOverride = value; },
     changed: () => emit("changed", { runs: [] }),
     completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },

@@ -17,12 +17,13 @@ function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonly BoardProjectView[], signal: AbortSignal): Promise<BoardData> {
+async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonly BoardProjectView[], signal: AbortSignal, background: boolean): Promise<BoardData> {
   const ids = "projectId" in scope ? [scope.projectId] : projects.map(({ projectId }) => projectId);
   const [[summary, settings], statuses] = await Promise.all([
     Promise.allSettled([reads.summary(scope), "projectId" in scope ? reads.settings(scope) : null] as const),
     (async () => {
-      // At most eight status requests per throttle window, even for a large project catalog.
+      if (!background) return Promise.allSettled(ids.map((projectId) => reads.status({ projectId })));
+      // Bound background status requests per throttle window for a large catalog.
       const results: PromiseSettledResult<FactoryStatusResult>[] = [];
       for (let start = 0; start < ids.length && !signal.aborted; start += 8) {
         if (start) await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
@@ -61,13 +62,16 @@ export function useBoardData(reads: BoardReads, scope: BoardScope | null, projec
     const { signal } = controller;
     let pending = false;
     let again = false;
+    let foreground = true;
     const poll = async () => {
       if (signal.aborted) return;
       if (pending) { again = true; return; }
       pending = true;
       const refreshKey = epoch.current;
+      const background = !foreground;
+      foreground = false;
       try {
-        const data = await readBoard(reads, scope, projects, signal);
+        const data = await readBoard(reads, scope, projects, signal, background);
         if (!signal.aborted) setLoaded({ scope, projects, refreshKey, data });
       } finally {
         pending = false;
@@ -75,7 +79,7 @@ export function useBoardData(reads: BoardReads, scope: BoardScope | null, projec
       }
     };
     const request = () => { void poll(); };
-    reread.current = request;
+    reread.current = () => { foreground = true; request(); };
     request();
     const unsubscribe = onSidebarChanged(request);
     const timer = setInterval(request, 15_000);
