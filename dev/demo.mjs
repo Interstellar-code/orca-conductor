@@ -85,10 +85,13 @@ const server = createServer(async (request, response) => {
   const send = (status, type, body) => response.writeHead(status, { "content-type": `${type}; charset=utf-8`, "cache-control": "no-store" }).end(body);
   try {
     const url = new URL(request.url, "http://demo");
-    if (url.pathname === "/") return send(200, "text/html", host);
+    if (url.pathname === "/") return send(200, "text/html", host.replace("/* EVENT_CURSORS */", JSON.stringify(Object.fromEntries(Object.entries(versions).map(([name, version]) => [name, version.events.length])))));
     const [, name, file] = url.pathname.split("/");
     const version = Object.hasOwn(versions, name) ? versions[name] : undefined;
-    if (version && file === "settings-events") return send(200, "application/json", JSON.stringify(version.events.splice(0)));
+    if (version && file === "settings-events") {
+      const index = Number(url.searchParams.get("after"));
+      return send(200, "application/json", JSON.stringify({ events: version.events.slice(index), index: version.events.length }));
+    }
     if (version && file === "settings-request" && request.method === "POST") {
       let body = "";
       for await (const chunk of request) body += chunk;

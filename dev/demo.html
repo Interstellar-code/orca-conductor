@@ -31,6 +31,7 @@ const query = new URLSearchParams(location.search);
 const compare = document.documentElement.dataset.compare;
 const names = { main: "sample-main", feature: "sample-worktree" };
 let version = "new", shown = "feature", tab = null;
+const eventCursors = /* EVENT_CURSORS */;
 
 function draw(status) {
   for (const id of ["main", "feature"]) $(id).setAttribute("aria-current", String(shown === id));
@@ -52,18 +53,27 @@ async function settingsRequest(method, input, surface) {
   const { result, error } = await response.json();
   return { result, error };
 }
-setInterval(async () => {
-  const response = await fetch(`/${version}/settings-events`);
-  const frame = $("sidebar").contentWindow;
-  for (const { event, value } of await response.json()) {
-    if (event === "changed") $("board").contentWindow?.__boardFixture?.changed();
-    if (event === "settings-review" && frame) {
-      value.projectId = "project";
-      value.expiresAt += frame.Date.now() - Date.now();
+async function pollEvents() {
+  const current = version;
+  try {
+    const response = await fetch(`/${current}/settings-events?after=${eventCursors[current]}`);
+    const { events, index } = await response.json();
+    if (version !== current) return;
+    eventCursors[current] = index;
+    const frame = $("sidebar").contentWindow;
+    for (const { event, value } of events) {
+      if (event === "changed") $("board").contentWindow?.__boardFixture?.changed();
+      if (event === "settings-review" && frame) {
+        value.projectId = "project";
+        value.expiresAt += frame.Date.now() - Date.now();
+      }
+      frame?.__settingsEvent?.(event, value);
     }
-    frame?.__settingsEvent?.(event, value);
+  } finally {
+    setTimeout(pollEvents, 250);
   }
-}, 250);
+}
+pollEvents();
 async function openBoard(input) {
   const target = input.projectId === "project" ? { ...input, projectId: "web" } : input;
   const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(target) })).json();

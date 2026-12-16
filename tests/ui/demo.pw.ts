@@ -36,6 +36,24 @@ for (const version of ["New", "Old"]) test(`${version} demo sidebar loads and op
   await expect(board.getByRole("button", { name: "Archive", exact: true })).toHaveAttribute("aria-current", /page|true/);
 });
 
+test("a settings review reaches the proposing page when another demo page is open", async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(url);
+  await page.goto(url);
+  const sidebar = page.frameLocator("#sidebar");
+  await sidebar.getByRole("button", { name: "Open factory", exact: true }).click();
+  const board = page.frameLocator("#board");
+  await board.getByRole("button", { name: "Settings", exact: true }).click();
+  await board.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Intake" }).click();
+  await board.getByRole("switch", { name: "Manual requests" }).click();
+  await board.getByRole("button", { name: "Review changes" }).click();
+  const card = sidebar.getByRole("region", { name: "Review settings change" });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Decline" }).click();
+  await expect(board.locator(".bs-bar").getByRole("status")).toHaveText("1 change not saved. You declined in the sidebar. Nothing was saved.");
+  await other.close();
+});
+
 test("the demo confirms settings in the sidebar and updates the board strip", async ({ page }) => {
   await page.goto(url);
   const sidebar = page.frameLocator("#sidebar");
