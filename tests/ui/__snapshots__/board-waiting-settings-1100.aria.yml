@@ -1,0 +1,30 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Updated 2 min ago
+  - status: The settings could not be read.
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Workstreams":
+    - alert:
+      - text: "Could not load workstreams: The settings could not be read."
+      - button "Retry"
+    - region "Waiting to start":
+      - heading "Waiting to start" [level=4]
+      - list:
+        - listitem:
+          - strong: /#\d+ Keep filters after refresh/
+          - text: "Development Waiting: factory.json cannot be read"

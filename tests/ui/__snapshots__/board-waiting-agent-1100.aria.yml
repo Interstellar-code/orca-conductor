@@ -1,0 +1,116 @@
+- main:
+  - heading "Software factory" [level=1]
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Workstreams":
+    - navigation "Workstreams":
+      - button "Development" [pressed]
+      - button "Docs"
+      - button "Support"
+    - button "Edit flow"
+    - button "New workstream"
+    - text: Saved /fixtures/web/.conductor/workstreams/development.flow.json
+    - checkbox "Show runs" [checked]
+    - text: Show runs
+    - complementary "Running now":
+      - heading "Running now" [level=3]
+      - button "Stage 1 Planning 1 item · working":
+        - strong: Stage 1 Planning
+        - text: ""
+      - button "Plan approval 1 item · needs you":
+        - strong: Plan approval
+        - text: ""
+      - 'button /Stage 2 Build 1 item · waiting #\d+ Build feature · Waiting for a free Claude session \(3 of 3 at once\)/':
+        - strong: Stage 2 Build
+        - text: ""
+      - region "Waiting to start":
+        - heading "Waiting to start" [level=4]
+        - list:
+          - listitem:
+            - strong: /#\d+ Investigate a slow intake sweep/
+            - text: Support Waiting for a free Claude session (3 of 3 at once)
+      - heading "Glow" [level=4]
+      - text: working waiting needs you escalated Development now 4 stages · 1 decision · 1 command · 2 gates · 3 items in flight
+    - group "Canvas navigation":
+      - button "Pan left": ←
+      - button "Pan up": ↑
+      - button "Pan down": ↓
+      - button "Pan right": →
+      - button "Fit"
+      - button "Zoom out": −
+      - button "Zoom in": +
+    - group "Workstream flow":
+      - application:
+        - img:
+          - img "Intake → Planning"
+        - img:
+          - img "Planning → Plan check"
+        - img:
+          - img "Plan check → Plan approval": complete
+        - img:
+          - img "Plan check → Planning": gaps · rework
+        - img:
+          - img "Plan approval → Build": approved
+        - img:
+          - img "Plan approval → Planning": changes
+        - img:
+          - img "Build → Tests pass?"
+        - img:
+          - img "Tests pass? → QA": passed
+        - img:
+          - img "Tests pass? → Build": rework · up to 2 rounds
+        - img:
+          - img "QA → Release gate"
+        - img:
+          - img "Release gate → Release": approved
+        - img:
+          - img "Release gate → QA": changes
+        - img:
+          - img "Release → Shipped"
+        - button "Intake":
+          - strong: Intake
+          - text: features and ideas
+        - button "Stage 1 · Planning":
+          - strong: Planning
+          - text: Stage 1 plan-review Team lead decides 1 item · working
+        - button "Plan check":
+          - strong: Plan check
+          - text: Is the plan complete? Sent to you
+        - button "Plan approval":
+          - strong: Plan approval
+          - text: You · 1 day 1 item · needs you
+        - button "Stage 2 · Build":
+          - strong: Build
+          - text: Stage 2 plan-build codegraph Team lead decides 1 item · waiting
+        - button "Tests pass?":
+          - strong: Tests pass?
+          - text: unit
+        - button "Stage 3 · QA":
+          - strong: QA
+          - text: Stage 3 qa-live orca-cli Team lead decides
+        - button "Release gate":
+          - strong: Release gate
+          - text: You · 1 day
+        - button "Stage 4 · Release":
+          - strong: Release
+          - text: Stage 4 release Command
+        - button "Shipped":
+          - strong: Shipped
+          - text: tag and release
+        - img "Workstream minimap"
+    - paragraph: Glowing blocks hold work. Select a team block for its summary. Teams are edited in the Teams tab.
