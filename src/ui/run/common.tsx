@@ -3,6 +3,7 @@
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { flowTotals, RUN_COMPONENTS, type RunComponent, type RunEvent } from "../../shared/flow";
 import type { CollabMode } from "../../shared/modes";
+import { cutText } from "../../shared/text";
 import type { PendingBriefView, RunDetail, RunView } from "../../shared/views";
 import { t } from "../i18n";
 import { Icon, stateTone, TONE } from "../kit";
@@ -125,7 +126,7 @@ export function summaryOf(component: RunComponent, run: RunView, pending: Pendin
   }
 }
 
-const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+const clip = (text: string, max: number) => (text.length <= max ? text : `${cutText(text, max - 1).trimEnd()}…`);
 
 /** The overview shape of a full run, so the diagram and the cards read either. */
 export function overviewOf(run: RunDetail): RunView {

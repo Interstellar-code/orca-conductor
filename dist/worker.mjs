@@ -20113,6 +20113,15 @@ function resolvePiModel(model, known) {
   return { ok: false, error: "unknown", matches: near };
 }
 
+// src/shared/text.ts
+function cutText(text3, max) {
+  if (text3.length <= max) return text3;
+  const last2 = text3.charCodeAt(max - 1);
+  const next = text3.charCodeAt(max);
+  const splits = last2 >= 55296 && last2 <= 56319 && next >= 56320 && next <= 57343;
+  return text3.slice(0, splits ? max - 1 : max);
+}
+
 // src/shared/team.ts
 var PROJECT_DIR = ".conductor";
 var TEAMS_DIR = `${PROJECT_DIR}/teams`;
@@ -20274,7 +20283,7 @@ function startSummary(start) {
     return `after ${start.roles.length ? start.roles.join(" + ") : "(pick a role)"}${start.result === "passed" ? " passes" : " is done"}`;
   }
   if (start.kind === "condition") {
-    return `if: ${start.text.length > 48 ? `${start.text.slice(0, 48)}…` : start.text || "(no condition yet)"}`;
+    return `if: ${start.text.length > 48 ? `${cutText(start.text, 48)}…` : start.text || "(no condition yet)"}`;
   }
   return "";
 }
@@ -20541,7 +20550,7 @@ var MAX_ROUNDS = 3;
 var DEFAULT_TEAM_ROUNDS = 2;
 function excerpt(text3, max) {
   const value = (text3 ?? "").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+  return value.length <= max ? value : `${cutText(value, max - 1).trimEnd()}…`;
 }
 function newRunId(random = Math.random) {
   return `R${Math.floor(random() * 4294967296).toString(16).padStart(8, "0").toUpperCase()}`;
@@ -23119,7 +23128,7 @@ exec tail -f /dev/null`],
     };
     const home2 = this.chatHome(handle);
     if (!home2) return false;
-    const subject = (text3.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
+    const subject = cutText((text3.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim(), 80) || "Conductor";
     const lead = this.chatLead(handle);
     if (callerIs(lead)) {
       try {
@@ -23208,7 +23217,7 @@ exec tail -f /dev/null`],
     await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]));
   }
   async notify(title2, body) {
-    await this.orca.host.call("notifications.show", { title: title2, ...body ? { body: body.slice(0, 1e3) } : {} }).catch(() => void 0);
+    await this.orca.host.call("notifications.show", { title: title2, ...body ? { body: cutText(body, 1e3) } : {} }).catch(() => void 0);
   }
   async openFile(workspaceId, path2) {
     await this.orca.host.call("editor.open", { workspaceId, path: path2 });
@@ -27200,7 +27209,7 @@ var FOLD_MS = 9e4;
 var FOLDED = /* @__PURE__ */ new Set(["read", "deliver"]);
 var clip = (text3, max) => {
   const value = (text3 ?? "").replace(/\s+/g, " ").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+  return value.length <= max ? value : `${cutText(value, max - 1).trimEnd()}…`;
 };
 var range = (from, to) => to > from + 1 ? `#${from + 1}–#${to}` : `#${to}`;
 function logEvents(run, events, now2) {
@@ -27386,7 +27395,7 @@ function diffSignals(before, after, actor = "plugin") {
         }
         if (task.feedback) {
           if (signals.feedback === previous.feedback) signals.feedback = [...signals.feedback];
-          signals.feedback.push({ task: task.id, round: after.round, by: actor, text: task.feedback.slice(0, MAX_FEEDBACK_TEXT) });
+          signals.feedback.push({ task: task.id, round: after.round, by: actor, text: cutText(task.feedback, MAX_FEEDBACK_TEXT) });
         }
       }
       if (taskPlanReturned(was, task)) update().planReturns += 1;
@@ -31040,7 +31049,7 @@ var Orchestra = class {
     const from = this.lead(leadId);
     if (!from) return null;
     try {
-      const made = await this.as(from, ["orchestration", "run-create", "--objective", objective.slice(0, 2e3), "--from", from], 6e4);
+      const made = await this.as(from, ["orchestration", "run-create", "--objective", cutText(objective, 2e3), "--from", from], 6e4);
       if (!made?.runId) return null;
       this.runs.set(teamRunId, made.runId);
       return made.runId;
@@ -31064,7 +31073,7 @@ var Orchestra = class {
     if (!from) return null;
     let attempted = false;
     try {
-      const task = await this.as(from, ["orchestration", "task-create", "--spec", input3.spec, "--task-title", input3.title.slice(0, 200), "--run", input3.runId, "--from", from], 6e4);
+      const task = await this.as(from, ["orchestration", "task-create", "--spec", input3.spec, "--task-title", cutText(input3.title, 200), "--run", input3.runId, "--from", from], 6e4);
       const taskId = task?.taskId ?? task?.task?.id;
       if (!taskId || input3.beforeDispatch?.() === false) return null;
       const to = isChatHandle(input3.handle) ? `orca_session_id:${chatSessionId(input3.handle)}` : input3.handle;
@@ -31088,7 +31097,7 @@ var Orchestra = class {
     const caller = callerIs(member);
     if (!caller) return false;
     try {
-      await caller.exec(["orchestration", "send", "--type", "worker_done", "--task-id", taskId, "--dispatch-id", dispatchId, "--outcome", outcome, "--subject", subject.slice(0, 200), "--body", body], 6e4);
+      await caller.exec(["orchestration", "send", "--type", "worker_done", "--task-id", taskId, "--dispatch-id", dispatchId, "--outcome", outcome, "--subject", cutText(subject, 200), "--body", body], 6e4);
       return true;
     } catch {
       return false;
@@ -31119,7 +31128,7 @@ var Orchestra = class {
     try {
       const result2 = await this.as(
         from,
-        ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
+        ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", cutText(subject, 200), "--body", body],
         6e4
       );
       if (result2?.delivery === "follow_up" && !result2.dispatchId) onUncertain?.();
@@ -32401,7 +32410,7 @@ async function resolveModel(model) {
   throw new Error(`pi has no model "${model}"${hint}. Put a provider/id model in the team, such as ${choice.matches[0] ?? "provider/id"}.`);
 }
 function specBrief(spec) {
-  return [spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n").slice(0, 2e4);
+  return cutText([spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n"), 2e4);
 }
 async function sendMember(id9, text3, valid = () => true) {
   const member = store.member(id9);
@@ -34207,7 +34216,7 @@ ${page.text}`));
     }),
     async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome, criteria }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
-      const closingNote = note?.trim().slice(0, 4e3) ?? "";
+      const closingNote = cutText(note?.trim() ?? "", 4e3);
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
       const active = store.leadRun(agent.id, true);
