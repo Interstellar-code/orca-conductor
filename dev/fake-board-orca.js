@@ -75,6 +75,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
+  const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
   let workstreamData;
@@ -398,7 +399,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.workstreams":
             if (badWorkstreamSettings && input.projectId === workstreamProject.projectId) throw new Error(badWorkstreamSettings.error.message);
             return input.allProjects || input.projectId === workstreamProject.projectId
-              ? fakeCapacityWorkstreams(scenario, workstreams().live) : { workstreams: [], teams: [] };
+              ? capacityWorkstreams(workstreams().live) : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns": {

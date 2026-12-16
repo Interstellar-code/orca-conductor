@@ -4,7 +4,7 @@ import { t } from "../../../i18n";
 import { Icon } from "../../../kit";
 import { call } from "../../../orca";
 import { FieldError, Stepper, Unsaved } from "../controls";
-import { useSettingsRead } from "../read";
+import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
 
 const itemsPath = ["capacity", "itemsInFlight"];
@@ -13,7 +13,8 @@ const tileStyle = { "--bs-icon": "var(--ok)" } as CSSProperties;
 export function Capacity({ projectId, settings: { capacity }, draft, disabled, go }: SettingsSectionProps) {
   const streamsRead = useSettingsRead(projectId, () => call("workstreams", { projectId }));
   const capacityRead = useSettingsRead(projectId, () => call("capacity", { projectId }));
-  const streams = streamsRead.error === null && !streamsRead.value?.projectProblems?.length ? streamsRead.value?.workstreams : undefined;
+  const streamsError = streamsRead.error ?? streamsRead.value?.projectProblems?.[0]?.message;
+  const streams = streamsError ? undefined : streamsRead.value?.workstreams;
   const empty = streams?.length === 0;
   const live = capacityRead.error === null && !Array.isArray(capacityRead.value) ? capacityRead.value : null;
   const max = live?.inFlight.max;
@@ -56,6 +57,7 @@ export function Capacity({ projectId, settings: { capacity }, draft, disabled, g
         </div>;
       })}
     </dl>
+    {streamsError && <ReadError retry={streamsRead.retry}>{t("board.workstreams.error", { message: streamsError })}</ReadError>}
     {empty ? <p className="bs-note">{t("board.settings.capacity.noWorkstreams")}</p>
       : max === null ? <p className="bs-note-box">{t("board.settings.capacity.notApplied")}</p>
       : live && applied && <p className="bs-note-box">

@@ -23,6 +23,20 @@ async function reference(page: Page, name: string) {
   await expectLook(page, body, `board-${name}.png`);
 }
 
+test("capacity surfaces a catalog project problem and recovers on Retry", async ({ page }) => {
+  const errors = await openBoardPage(page, {
+    tab: "settings", feature: "settings", scenario: "capacity-catalog-error", params: { catalogError: "project" },
+  });
+  await openCapacity(page);
+  const panel = capacity(page);
+  await expect(panel.getByRole("alert")).toContainText("Could not load workstreams: The team directory could not be read.");
+  await expect(panel.getByRole("button", { name: /^Increase / })).toHaveCount(1);
+  await panel.getByRole("button", { name: "Retry" }).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /^Increase / })).toHaveCount(4);
+  expect(errors).toEqual([]);
+});
+
 const waitRows: Record<string, string[]> = {
   "waiting-items": ["#82 Investigate a slow intake sweep", "#81 Keep filters after refresh"],
   "waiting-many": ["#82 Investigate a slow intake sweep", "#81 Keep filters after refresh", "#80 Check empty search", "#79 Document status badges", "#78 Fix a stale timestamp"],
@@ -46,6 +60,11 @@ for (const width of BOARD_WIDTHS) {
         if (scenario === "capacity-no-workstreams") {
           await expect(panel.getByText("This project has no workstreams yet.")).toBeVisible();
           await expect(controls).toHaveCount(1);
+        } else if (scenario === "capacity-catalog-error") {
+          await expect(panel.getByRole("alert")).toContainText("Could not load workstreams: The workstream catalog could not be read.");
+          await expect(controls).toHaveCount(1);
+          await expect(controls.first()).toHaveAccessibleName("Increase Items in flight");
+          await expect(panel).not.toContainText("This project has no workstreams yet.");
         } else {
           await expect(controls).toHaveCount(scenario === "capacity-long-text" ? 11 : 4);
           await expect(panel.getByRole("button", { name: "Increase Development at once" })).toBeVisible();
@@ -112,6 +131,14 @@ for (const width of BOARD_WIDTHS) {
     }
     await reference(page, `${scenario}-${width}`);
     expect(errors).toEqual([]);
+    if (scenario === "capacity-catalog-error") {
+      const panel = capacity(page);
+      await panel.getByRole("button", { name: "Retry" }).click();
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "Increase Development at once" })).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Increase Support at once" })).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Increase Docs at once" })).toBeVisible();
+    }
     if (scenario === "capacity") {
       const row = capacity(page).locator(".bs-rows > div").filter({ has: page.getByRole("button", { name: "Increase Docs at once" }) });
       await expect(row.locator(".bs-stepper span")).toHaveText("1");
@@ -141,6 +168,23 @@ for (const width of BOARD_WIDTHS) {
       await page.getByText("Show runs", { exact: true }).click();
       await expect(waiting(page).getByRole("listitem")).toHaveCount(2);
     }
+  });
+
+  test(`capacity stays editable without live limits at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "capacity-low", width, params: { capacityMax: "unavailable" } });
+    await openCapacity(page);
+    const panel = capacity(page);
+    await expect(panel.getByRole("button", { name: /^Increase / })).toHaveCount(4);
+    await expect(panel.locator(".bs-stepper span")).toHaveText(["2", "3", "1", "0"]);
+    await expect(panel.getByRole("button", { name: "Decrease Support at once" })).toBeDisabled();
+    await expect(panel).not.toContainText(/lowest limit|of \d+ slots|0 means/);
+    await expect(panel.getByText(notApplied)).toHaveCount(0);
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(page.locator(".fb-header").getByText("6 in flight", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Increase Support at once" }).click();
+    await expect(panel.getByText("Not saved. Now: 0")).toBeVisible();
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
   });
 
   for (const outcome of ["confirm", "decline", "stale"] as const) test(`capacity review ${outcome} at ${width}px`, async ({ page, context }) => {

@@ -1,14 +1,25 @@
 import { boardCapacityFixture, capacityExtraWorkstreams } from "./board-capacity-fixtures";
 
-/** @param {string} scenario @param {import("../src/shared/views").WorkstreamsView} live @returns {import("../src/shared/views").WorkstreamsView} */
-export function fakeCapacityWorkstreams(scenario, live) {
-  if (scenario === "capacity-no-workstreams") return { ...live, workstreams: [], teams: [] };
-  if (scenario !== "capacity-long-text") return live;
-  const template = live.workstreams.find(({ id }) => id === "docs");
-  return { ...live, workstreams: [...live.workstreams, ...capacityExtraWorkstreams.map(({ id, name }) => ({
-    ...template, id, name, digest: `fixture-${id}`,
-    summary: { stages: 0, decisions: 0, commands: 0, gates: 0, inFlight: 0 }, blocks: [], problems: [], running: [],
-  }))] };
+export function fakeCapacityWorkstreams(scenario, params, project) {
+  let failed = false;
+  /** @param {import("../src/shared/views").WorkstreamsView} live @returns {import("../src/shared/views").WorkstreamsView} */
+  return (live) => {
+    if (scenario === "capacity-catalog-error" && !failed) {
+      failed = true;
+      if (params.get("catalogError") === "project") return {
+        workstreams: [], teams: [],
+        projectProblems: [{ projectId: project.projectId, projectName: project.name, message: "The team directory could not be read." }],
+      };
+      throw new Error("The workstream catalog could not be read.");
+    }
+    if (scenario === "capacity-no-workstreams") return { ...live, workstreams: [], teams: [] };
+    if (scenario !== "capacity-long-text") return live;
+    const template = live.workstreams.find(({ id }) => id === "docs");
+    return { ...live, workstreams: [...live.workstreams, ...capacityExtraWorkstreams.map(({ id, name }) => ({
+      ...template, id, name, digest: `fixture-${id}`,
+      summary: { stages: 0, decisions: 0, commands: 0, gates: 0, inFlight: 0 }, blocks: [], problems: [], running: [],
+    }))] };
+  };
 }
 
 export function fakeBoardCapacity(scenario, fixture, params) {

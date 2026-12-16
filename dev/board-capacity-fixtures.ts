@@ -4,7 +4,7 @@ import { fixtureItems, fixtureNow, flowFixtures } from "./board-workstreams-fixt
 export const boardCapacityScenarios = [
   "slots-not-applied", "slots", "slots-all-projects", "slots-unavailable",
   "waiting-items", "waiting-many", "waiting-workstream", "waiting-agent", "waiting-settings", "waiting-unavailable",
-  "capacity", "capacity-full", "capacity-low", "capacity-no-workstreams", "capacity-file-damaged", "capacity-not-applied", "capacity-long-text",
+  "capacity", "capacity-full", "capacity-low", "capacity-no-workstreams", "capacity-file-damaged", "capacity-not-applied", "capacity-long-text", "capacity-catalog-error",
 ] as const;
 
 export const capacityExtraWorkstreams = Array.from({ length: 7 }, (_, index) => ({
