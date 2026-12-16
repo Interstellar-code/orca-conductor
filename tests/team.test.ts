@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { TeamSchema, serializeTeam, startOf, startSummary, usesStart, renameRoleInStarts, removeRoleFromStarts } from "../src/shared/team";
+import { TeamSchema, parseTeam, serializeTeam, startOf, startSummary, usesStart, renameRoleInStarts, removeRoleFromStarts } from "../src/shared/team";
 
 describe("an old team file with a language", () => {
   it("still parses, and the key is dropped", () => {
@@ -43,6 +43,48 @@ const base = {
   roles: ["fixer", "tester", "reviewer"].map((name) => ({ name, agent: "the assistant" })),
   candidates: [],
 };
+
+describe("role fallback schema and serialization", () => {
+  const fallback = { agent: "claude", model: "sonnet-5.5" };
+
+  it("round-trips only the role's fallback without changing the file version", () => {
+    const team = TeamSchema.parse({
+      ...base,
+      lead: { ...base.lead, fallback },
+      candidates: [{ agent: "codex", fallback }],
+      roles: [{ ...base.roles[0], fallback }, base.roles[1]],
+    });
+    const text = serializeTeam(team);
+    const saved = JSON.parse(text);
+    expect(saved.version).toBe(1);
+    expect(saved.roles[0].fallback).toEqual(fallback);
+    expect(saved.roles[1]).not.toHaveProperty("fallback");
+    expect(saved.lead).not.toHaveProperty("fallback");
+    expect(saved.candidates[0]).not.toHaveProperty("fallback");
+    expect(parseTeam(text)).toEqual({ ok: true, team });
+  });
+
+  it.each([
+    { agent: " ", model: "sonnet-5.5" },
+    { agent: "claude", model: "" },
+    { agent: "claude" },
+    { agent: "codex", model: "gpt-5.5" },
+  ])("rejects an incomplete or self-referencing fallback %j at the role field", (fallback) => {
+    const result = TeamSchema.safeParse({
+      ...base,
+      roles: [base.roles[0], { ...base.roles[1], agent: "codex", model: "gpt-5.5", fallback }],
+    });
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([["roles", 1, "fallback"]]);
+  });
+
+  it("rejects an explicit default fallback when the role already uses the agent's default", () => {
+    const result = TeamSchema.safeParse({
+      ...base,
+      roles: [base.roles[0], { ...base.roles[1], agent: "codex", fallback: { agent: "codex", model: "default" } }],
+    });
+    expect(result.error?.issues.map(({ path }) => path)).toEqual([["roles", 1, "fallback"]]);
+  });
+});
 
 describe("role start schema and serialization", () => {
   it.each([
