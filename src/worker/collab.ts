@@ -115,6 +115,7 @@ export interface MemberLimitsDeps {
 }
 
 let memberLimits: MemberLimitsDeps | undefined;
+const LIMIT_CLAIMS_HELD = "Your usage limit is still pending. Your tasks and claims stay with you until this turn settles or the wait ends.";
 const limitRecovery = new Set<string>();
 const chatMisses = new Map<string, number>();
 
@@ -1033,7 +1034,14 @@ async function staff(runId: string): Promise<void> {
       if (!spec || !ready || !ready.brief || ready.stop || ready.status !== "active") continue;
       if (ready.members.some((member) => key(member.role) === key(roleName) && memberLimitPending(member))) continue;
       const replacement = ready.roleRuntime?.[key(roleName)];
-      if (replacement && memberLimits?.isLimited(spec.agent, spec.model)) continue;
+      const limited = replacement && memberLimits?.isLimited(spec.agent, spec.model);
+      if (replacement && limited) {
+        const text = `${roleName} cannot start: ${modelKey(replacement)} is still limited. Its tasks stay open and staffing will retry when the limit clears.`;
+        await store.mutate(runId, (current) => current.stop || current.status !== "active"
+          || current.roleRuntime?.[key(roleName)] !== replacement || current.posts.some((post) => post.author === "plugin" && post.text === text)
+          ? current : limitPost(current, text, now()));
+        continue;
+      }
       const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === ready.leadAgentId).map((entry) => entry.title));
       if (replacement && ready.pendingAgentEffects?.some((effect) => effect.name === `${title} launch`)) continue;
       launchingFallback = !!replacement;
@@ -1208,34 +1216,40 @@ export async function onMemberLimit(runId: string | null, hit: LimitHit): Promis
     { role: member.role, modelKey: hit.key, until: wait.until }, at);
 }
 
-/** Positive stop evidence; an empty host listing never proves a chat was closed. */
+/** An empty host listing never proves a chat was closed. Idle is sufficient to swap, but not to abandon a wait. */
+async function chatLimitState(run: Run, member: RunMember, workspaceId: string | null, onTick: boolean): Promise<"idle" | "gone" | null> {
+  const id = member.agentId;
+  const missKey = `${run.id}/${id}`;
+  const cached = orca().agents.get(id);
+  const fresh = cached && Date.now() - cached.at < 15_000;
+  if (fresh) {
+    chatMisses.delete(missKey);
+    return cached.state === "done" || cached.state === "waiting" ? "idle" : null;
+  }
+  const sessionId = member.limit?.sessionId;
+  if (!onTick || !sessionId || !workspaceId) return null;
+  const rows = await orca().listAgents(workspaceId);
+  const row = rows.find((entry) => entry.sessionId === sessionId);
+  if (row || !rows.length) {
+    chatMisses.delete(missKey);
+    return row?.state === "done" || row?.state === "waiting" ? "idle" : null;
+  }
+  const misses = (chatMisses.get(missKey) ?? 0) + 1;
+  chatMisses.set(missKey, misses);
+  return misses >= 2 ? "gone" : null;
+}
+
 async function stoppedForLimit(run: Run, member: RunMember, onTick: boolean, deps: MemberLimitsDeps): Promise<boolean> {
   if (member.closedAt) return true;
   const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
   const id = member.agentId;
   if (isChatHandle(id)) {
-    const idle = () => {
-      // Chat idleness itself proves the fence. Optional cleanup neither proves it nor delays the swap.
-      if (deps.shutdown && member.limit?.outcome === "stopping") {
-        void orca().closeTerminal(id).catch((error) => orca().orca.log(`limits: could not close idle chat ${id}: ${String(error)}`));
-      }
-      return true;
-    };
-    const known = orca().stateOf(id);
-    if (known === "done" || known === "waiting") return idle();
-    const sessionId = member.limit?.sessionId;
-    const cached = orca().agents.get(id);
-    if (!onTick || !sessionId || !workspaceId || (cached && Date.now() - cached.at < 15_000)) return false;
-    const rows = await orca().listAgents(workspaceId ?? undefined);
-    const row = rows.find((entry) => entry.sessionId === sessionId);
-    const missKey = `${run.id}/${id}`;
-    if (row || !rows.length) {
-      chatMisses.delete(missKey);
-      return (row?.state === "done" || row?.state === "waiting") && idle();
+    const state = await chatLimitState(run, member, workspaceId, onTick);
+    // Chat idleness itself proves the fence. Optional cleanup neither proves it nor delays the swap.
+    if (state === "idle" && deps.shutdown && member.limit?.outcome === "stopping") {
+      void orca().closeTerminal(id).catch((error) => orca().orca.log(`limits: could not close idle chat ${id}: ${String(error)}`));
     }
-    const misses = (chatMisses.get(missKey) ?? 0) + 1;
-    chatMisses.set(missKey, misses);
-    return misses >= 2;
+    return state !== null;
   }
   if (!(await agentAlive(id, workspaceId))) return true;
   if (!deps.shutdown && !await isIdleAgent(id, workspaceId)) return false;
@@ -1266,18 +1280,31 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
         const current = valid();
         return !!current && canResumeMember(current, agentId);
       };
-      if (shouldSend && !await sendMember(agentId, `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`, eligible, true)) {
-        if (eligible()) return false;
+      let gone = !!member.closedAt;
+      if (shouldSend && !gone && !await sendMember(agentId, `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`, eligible, true) && eligible()) {
+        const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
+        gone = isChatHandle(agentId) ? await chatLimitState(run, member, workspaceId, onTick) === "gone" : !await agentAlive(agentId, workspaceId);
+        if (!gone) return false;
       }
+      chatMisses.delete(lock);
       let resumed = false;
+      let failed = false;
       const next = await store.mutate(runId, (current) => {
-        if (memberOf(current, agentId)?.limit !== limit) return current;
-        resumed = canResumeMember(current, agentId);
-        return resumeLimitedMember(current, agentId, at);
+        if (current.stop || memberOf(current, agentId)?.limit !== limit) return current;
+        const cleared = resumeLimitedMember(current, agentId, at);
+        if (!canResumeMember(current, agentId)) return cleared;
+        if (gone) {
+          failed = true;
+          const text = `${member.title} stopped before it could resume after the limit on ${wait.modelKey}.`;
+          const settled = finishMember(cleared, agentId, "failed", text, at);
+          return limitPost(closeMember(retireMember(settled, agentId, at), agentId, at), text, at);
+        }
+        resumed = true;
+        return cleared;
       });
       if (resumed) await emitLimitEvent(next, "limit-resumed", `${member.role} resumed on ${wait.modelKey}`,
         { role: member.role, modelKey: wait.modelKey }, at);
-      return false;
+      return failed;
     }
     if (limit.outcome === "asked" || limit.outcome === "exhausted") {
       const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
@@ -1347,8 +1374,8 @@ export async function reconcileMemberLimits(): Promise<void> {
     }
     if (!changed && run.swaps?.length) {
       const ready = unstaffedRoles(run, openRole(run));
-      changed = ready.some((role) => run.swaps?.some((swap) => swap.role && key(swap.role) === key(role)
-        && ((swap.outcome === "swapped" && !swap.toAgentId) || (swap.cause === "agent-off" && swap.outcome === "exhausted"))));
+      changed = ready.some((role) => run.roleRuntime?.[key(role)] || run.swaps?.some((swap) => swap.role && key(swap.role) === key(role)
+        && swap.cause === "agent-off" && swap.outcome === "exhausted"));
     }
     if (changed) {
       await advance(run.id);
@@ -2150,7 +2177,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (!existing) return fail(`There is no role "${roleName}" you formed.`);
         if (busy) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
         await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role) => role !== existing));
-        if (active) await store.mutate(active.id, (current) => retireRole(current, roleName, now()));
+        if (active) await store.mutate(active.id, (current) => roleMovedAfterLimit(retireRole(current, roleName, now()), roleName, now()));
         return leadMail(agent.id, ok(`Removed ${roleName}.`));
       }
       const pick = candidate ? ctx.team.candidates.find((entry) => key(entry.name) === key(candidate)) : existing ? ctx.team.candidates.find((entry) => key(entry.name) === key(existing.candidate)) : undefined;
@@ -2174,9 +2201,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       };
       await store.setSessionRoles(agent.id, [...ctx.sessionRoles.filter((entry) => entry !== existing), role]);
       // Moving a role to another model retires its member in a run in progress; open tasks of the role get a new member.
-      if (moved && active) {
-        await store.mutate(active.id, (current) => roleMovedAfterLimit(retireRole(current, role.name, now()), role.name, now()));
-        await advance(active.id);
+      if (active) {
+        if (moved) await store.mutate(active.id, (current) => roleMovedAfterLimit(retireRole(current, role.name, now()), role.name, now()));
+        if (moved || !existing) await advance(active.id);
       }
       const where = `${pick.name} (${runtimeLabel(pick)})`;
       return leadMail(agent.id, ok(`${existing ? "Updated" : "Formed"} ${role.name} on ${where}${role.folders.length ? `, folders ${role.folders.join(", ")}` : ""}.${moved ? " Its earlier member is retired." : ""}`));
@@ -2964,10 +2991,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const recipients = [...new Set((to ?? []).map((name) => name.trim()).filter(Boolean))];
       let posted = 0;
       const run = await store.mutate(found.run.id, (current) => {
+        if (kind === "done" && memberLimitPending(memberOf(current, agent.id))) return current;
         const result = addPost(current, { author: member.role, agentId: agent.id, kind, text, to: recipients, files: files ?? [] }, now());
         posted = result.post.seq;
         return result.run;
       });
+      if (!posted) return withMail(run.id, agent.id, fail(LIMIT_CLAIMS_HELD));
       const notes: string[] = [];
       const everyone = recipients.some((name) => key(name) === TO_ALL);
       if (recipients.some((name) => key(name) === "lead")) {
@@ -3009,8 +3038,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const found = await memberTeamRun(agent.id);
       if (!found) return fail(notInTeam);
       if (release) {
-        await store.mutate(found.run.id, (current) => releaseClaims(current, agent.id, paths));
-        return withMail(found.run.id, agent.id, ok(`Released ${paths.join(", ")}.`));
+        let fenced = false;
+        await store.mutate(found.run.id, (current) => {
+          fenced = memberLimitPending(memberOf(current, agent.id));
+          return fenced ? current : releaseClaims(current, agent.id, paths);
+        });
+        return withMail(found.run.id, agent.id, fenced ? fail(LIMIT_CLAIMS_HELD) : ok(`Released ${paths.join(", ")}.`));
       }
       let conflicts: ReturnType<typeof claimPaths>["conflicts"] = [];
       await store.mutate(found.run.id, (current) => {
@@ -3072,6 +3105,10 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       } else if (input.action === "done") {
         error = need(input.id, "the task id") ?? need(input.result, "a result: what you changed and how you checked it") ?? undefined;
         if (!error) await store.mutate(runId, (current) => {
+          if (memberLimitPending(memberOf(current, agent.id))) {
+            error = LIMIT_CLAIMS_HELD;
+            return current;
+          }
           const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict);
           error = result.error;
           return noteRoleVerdict(result.run, result.task);
@@ -3086,7 +3123,15 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
       } else if (input.action === "release") {
         error = need(input.id, "the task id") ?? undefined;
-        if (!error) await store.mutate(runId, (current) => { const result = releaseTask(current, agent.id, input.id!, now()); error = result.error; return result.run; });
+        if (!error) await store.mutate(runId, (current) => {
+          if (memberLimitPending(memberOf(current, agent.id))) {
+            error = LIMIT_CLAIMS_HELD;
+            return current;
+          }
+          const result = releaseTask(current, agent.id, input.id!, now());
+          error = result.error;
+          return result.run;
+        });
         if (!error) reply = `${input.id!.toUpperCase()} is back on the board. Say why on the board (${MEMBER_TOOLS.post}).`;
       } else if (input.action === "add") {
         error = need(input.title, "a title") ?? undefined;

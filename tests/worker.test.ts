@@ -888,11 +888,103 @@ describe("member limit fallback", () => {
     expect(run.members.find(({ agentId }) => agentId === fake.launched[2]!.terminalId)).toMatchObject({ title: "writer 3", retired: false });
   });
 
+  it.each(["lead-reassign", "swapped"] as const)("re-forms a removed role on the selected model after %s", async (outcome) => {
+    strategy = outcome === "lead-reassign" ? "lead-reassign" : "replace";
+    connect();
+    const { runId, member } = await start({ formed: true });
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const starts = fake.launched.length;
+    expect(store.get(runId)!.swaps?.[0]?.outcome).toBe(outcome);
+    if (outcome === "swapped") {
+      const fallback = fake.launched[1]!.terminalId;
+      fake.idle(fallback);
+      await store.mutate(runId, (run) => finishMember(run, fallback, "completed", null, new Date().toISOString()));
+      expect(store.get(runId)!.roleRuntime?.writer).toMatchObject({ agent: "codex" });
+    } else {
+      expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: member, returnedHow: "stopped" });
+    }
+
+    expect((await shim("lead1", "role", { name: "writer", remove: true })).isError).toBe(false);
+    expect(store.get(runId)!.roleRuntime?.writer).toBeUndefined();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo" });
+    if (outcome === "lead-reassign") expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: null, returnedHow: null });
+    expect(fake.launched).toHaveLength(starts);
+    const candidate = outcome === "swapped" ? "fast" : "gpt-5.5";
+    expect((await shim("lead1", "role", { name: "writer", candidate })).isError).toBe(false);
+    expect(fake.launched).toHaveLength(starts + 1);
+    expect(fake.launched.at(-1)).toMatchObject(outcome === "swapped"
+      ? { agent: "claude", model: "haiku" } : { agent: "codex", model: "gpt-5.5" });
+  });
+
+  it("notifies once and retries reopened work when a linked replacement's model limit clears", async () => {
+    const { runId, member } = await start();
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+
+    const fallback = fake.launched[1]!.terminalId;
+    expect(store.get(runId)!.swaps?.[0]?.toAgentId).toBe(fallback);
+    expect((await shim(fallback, "task", { action: "claim" })).isError).toBe(false);
+    limited.add("codex:gpt-5.5");
+    await onMemberLimit(runId, hit(runId, fallback, { key: "codex:gpt-5.5", agent: "codex", model: "gpt-5.5" }));
+    fake.idle(fallback);
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", returnedBy: fallback });
+    expect((await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo" }] })).isError).toBe(false);
+
+    await restart();
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const notices = () => store.get(runId)!.posts.filter((post) => post.text.includes("codex:gpt-5.5 is still limited"));
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]?.to).toEqual(["lead"]);
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: null });
+    expect(fake.launched).toHaveLength(2);
+
+    limited.clear();
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(fake.launched).toHaveLength(3);
+    expect(fake.launched[2]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(notices()).toHaveLength(1);
+  });
+
   it.each(["ask", "exhausted"] as const)("keeps claims while the %s member's turn is blocked, then returns work without restarting", async (kind) => {
     if (kind === "ask") settings.onLimit.policy = "ask";
     else settings.fallbacks = {};
     const { runId, member } = await start();
-    await onMemberLimit(runId, hit(runId, member));
+    expect((await shim(member, "claim", { paths: ["extra.txt"] })).isError).toBe(false);
+    const mutate = store.mutate.bind(store);
+    let admitted = 0;
+    let continueTools!: () => void;
+    const gate = new Promise<void>((resolve) => { continueTools = resolve; });
+    const pause = vi.spyOn(store, "mutate").mockImplementation(async (id, change, options) => {
+      admitted++;
+      await gate;
+      return mutate(id, change, options);
+    });
+    const actions = [
+      shim(member, "task", { action: "done", id: "T1", result: "Finished" }),
+      shim(member, "task", { action: "release", id: "T1" }),
+      shim(member, "claim", { paths: ["notes/todo.txt"], release: true }),
+      shim(member, "post", { kind: "done", text: "Finished" }),
+    ];
+    try {
+      await vi.waitFor(() => expect(admitted).toBe(actions.length));
+      pause.mockRestore();
+      await onMemberLimit(runId, hit(runId, member));
+    } finally {
+      pause.mockRestore();
+      continueTools();
+    }
+    const refuse = { isError: true, text: expect.stringContaining("Your tasks and claims stay with you") };
+    for (const result of await Promise.all(actions)) expect(result).toMatchObject(refuse);
     const { api, workItems } = factoryApi();
     const item = await workItems.create({ title: "Keep going", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
     await store.mutate(runId, (run) => ({ ...run, itemId: item.id }));
@@ -901,7 +993,8 @@ describe("member limit fallback", () => {
     const blocked = store.get(runId)!;
     expect(blocked.members[0]!.limit?.outcome).toBe(kind === "ask" ? "asked" : "exhausted");
     expect(blocked.tasks[0]).toMatchObject({ state: "doing", owner: member });
-    expect(blocked.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member })]));
+    expect(blocked.claims.filter((claim) => claim.agentId === member).map((claim) => claim.path)).toEqual(["notes/todo.txt", "extra.txt"]);
+    expect(blocked.posts.some((post) => post.agentId === member && post.kind === "done")).toBe(false);
     fake.idle(member);
     await onAgentStatus({ terminalId: member, state: "done", mainAgent: { outcome: "failure" } });
     await reconcileMemberLimits();
@@ -1016,6 +1109,49 @@ describe("member limit fallback", () => {
     expect(store.get(runId)!.limitWait ?? []).toHaveLength(0);
     expect(fake.sent).toHaveLength(sent);
     expect(events).toHaveLength(count);
+  });
+
+  it.each(["terminal", "chat"] as const)("recovers an expired wait for a departed %s after restart", async (surface) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: surface === "chat" });
+    const send = fake.send.bind(fake);
+    vi.spyOn(fake, "send").mockImplementation((id, text) => id === member ? Promise.resolve(false) : send(id, text));
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    const sessionId = "waiting-agent-session";
+    fake.noteStatus({ terminalId: member, state: "done", sessionId, workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({ ...run, limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })) }));
+    await restart();
+
+    const stillWaiting = () => {
+      expect(store.get(runId)?.limitWait).toHaveLength(1);
+      expect(store.get(runId)?.tasks[0]).toMatchObject({ state: "doing", owner: member });
+      expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(true);
+      expect(fake.launched).toHaveLength(1);
+    };
+    await reconcileMemberLimits();
+    stillWaiting(); // An idle but live member whose send failed is not treated as gone.
+    fake.agents.delete(member);
+    fake.gone.add(member);
+    if (surface === "chat") {
+      const listing = vi.spyOn(fake, "listAgents").mockResolvedValue([]);
+      await reconcileMemberLimits();
+      stillWaiting();
+      listing.mockRestore();
+      await reconcileMemberLimits();
+      stillWaiting(); // One non-empty listing without its session id is not enough.
+    }
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const run = store.get(runId)!;
+    expect(run.limitWait).toHaveLength(0);
+    expect(run.members.find(({ agentId }) => agentId === member)).toMatchObject({ state: "failed", retired: true, limit: undefined });
+    expect(run.tasks[0]).toMatchObject({ state: "todo", owner: null });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(run.posts.filter((post) => post.to.includes("lead") && post.text.includes("stopped before it could resume"))).toHaveLength(1);
+    expect(events.some((event) => event.action === "limit-resumed")).toBe(false);
+    expect(fake.launched).toHaveLength(2);
   });
 
   it("retains the fence and warns only once when a chat has no session id for ten minutes", async () => {
