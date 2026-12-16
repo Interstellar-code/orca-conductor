@@ -23294,7 +23294,9 @@ var OrcaAdapter = class _OrcaAdapter {
           }
           if (parsed?.ok) return resolve5(parsed.result);
           const message3 = parsed?.error?.message ?? error62?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message3), { code: parsed?.error?.code ?? (typeof error62?.code === "string" ? error62.code : void 0) }));
+          const code = parsed?.error?.code ?? (typeof error62?.code === "string" ? error62.code : void 0);
+          const cliFailure = error62?.killed && error62.signal === "SIGTERM" && error62.code == null ? "timeout" : !error62 && parsed?.ok !== false && !parsed?.error ? "unreadable" : void 0;
+          reject(Object.assign(new Error(message3), { code }, cliFailure ? { cliFailure } : void 0));
         });
       } catch (error62) {
         const tooLong = commandLineTooLong(error62, platform());
@@ -23679,6 +23681,13 @@ exec tail -f /dev/null`],
     }
     this.installed = { at: Date.now(), agents };
     return agents;
+  }
+  /** Orca lists all skill providers in one call, not one call per agent. */
+  skillsInstalled() {
+    return this.runCli(["skills", "installed"], 2e4);
+  }
+  mcpServers() {
+    return this.runCli(["mcp", "list"], 2e4);
   }
   /** pi's models as `provider/id`. */
   piModels() {
