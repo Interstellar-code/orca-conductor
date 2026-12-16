@@ -28,6 +28,20 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .fs-table tbody tr>:first-child{border-inline-start:1px solid #2a2f37;border-radius:8px 0 0 8px}
 .fs-table tbody tr>:last-child{border-inline-end:1px solid #2a2f37;border-radius:0 8px 8px 0}
 .fs-note{padding:8px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115}
+.fs-agents-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.9fr) minmax(0,.9fr) 90px 44px;gap:12px;padding:6px 12px;align-items:center}
+.fs-chains-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) 96px;gap:12px;padding:6px 10px;align-items:center}
+.fs-skills-grid{display:grid;grid-template-columns:minmax(0,1.5fr) 110px 300px minmax(0,1fr);gap:12px;padding:3px 12px;align-items:center}
+.fs-legend{display:flex;flex-wrap:wrap;align-items:center;gap:14px;font-size:11.5px;color:#9aa3ad}
+.fs-legend>span{display:inline-flex;align-items:center;gap:5px}
+.fs-legend i{width:8px;height:8px;border-radius:50%;background:var(--tone)}
+.fs-pick{height:26px;padding:0 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;color-scheme:dark;cursor:pointer}
+.fs-link{height:auto;padding:0;border:0;background:none;color:#9fb2ff;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.fs-link:hover{text-decoration:underline}
+.fs-step{display:inline-flex;align-items:center;height:26px;border:1px solid #2a2f37;border-radius:6px;background:#0f1115;font-size:12px;overflow:hidden}
+.fs-step button{width:24px;height:100%;border:0;background:none;color:#9aa3ad;cursor:pointer}
+.fs-step button:disabled{opacity:.5;cursor:default}
+.fs-step b{min-width:22px;text-align:center}
+.fs-drawer{position:absolute;inset:0 0 0 auto;width:420px;max-width:100%;z-index:6;display:flex;flex-direction:column;gap:10px;padding:16px 18px;overflow:auto;border-left:1px solid #3a414c;background:#1a1f26;box-shadow:-16px 0 40px rgba(0,0,0,.5)}
 @keyframes fx-spin{to{transform:rotate(360deg)}}
 
 .fm-members{position:absolute;top:0;left:0;width:230px;z-index:3;display:flex;flex-direction:column;gap:7px}
@@ -970,7 +984,7 @@ Acceptance:
 <div><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#e5484d;background:color-mix(in srgb, #e5484d 15%, transparent)">Escalation</span></div>
 <strong style="font-size:13.5px">{{ card.heading }}</strong>
 <span style="font-size:12px;color:#c3cad3">{{ card.reason }}</span>
-<div class="row wrap"><button type="button" class="btn sm" onClick="{{ card.take }}">Take over</button><sc-if value="{{ card.canRetry }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn sm" onClick="{{ card.retry }}">{{ card.retryLabel }}</button></sc-if></div>
+<div class="row wrap"><sc-if value="{{ card.canRetry }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn sm" onClick="{{ card.retry }}">{{ card.retryLabel }}</button></sc-if><button type="button" class="btn sm" onClick="{{ card.take }}">Take over</button></div>
 <sc-if value="{{ card.noticeOn }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:11.5px;color:#9aa3ad">{{ card.notice }}</span></sc-if>
 </article>
 </sc-for>
@@ -1042,17 +1056,115 @@ Acceptance:
 </sc-if>
 <sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
 <div aria-label="Settings" style="display:flex;flex-direction:column;gap:12px;height:732px">
-<header style="display:flex;align-items:center;gap:12px"><div style="flex:1"><h2 style="margin:0;font-size:15px;font-weight:700">Factory settings</h2><span style="font-size:12px;color:#9aa3ad">What runs on a schedule, where work comes from, and where it stops for you. Saved in <code>.conductor/factory.json</code> in this project.</span></div><span class="fs-badge">Read-only</span></header>
+<header style="display:flex;align-items:center;gap:12px"><div style="flex:1"><h2 style="margin:0;font-size:15px;font-weight:700">Factory settings</h2><span style="font-size:12px;color:#9aa3ad">What runs on a schedule, where work comes from, and where it stops for you. Saved in <code>.conductor/factory.json</code> in this project.</span></div></header>
 <div style="flex:1;min-height:0;display:flex;gap:16px">
-<nav aria-label="Settings sections" style="width:210px;flex:none;display:flex;flex-direction:column;gap:2px;overflow:auto"><span style="padding:2px 10px 4px;color:#9aa3ad">Factory</span><button type="button" aria-current="{{ ss_automationsCur }}" onClick="{{ ss_automationsGo }}" style="{{ ss_automationsStyle }}">Automations</button><button type="button" aria-current="{{ ss_intakeCur }}" onClick="{{ ss_intakeGo }}" style="{{ ss_intakeStyle }}">Intake</button><button type="button" aria-current="{{ ss_archiveCur }}" onClick="{{ ss_archiveGo }}" style="{{ ss_archiveStyle }}">Archive</button><span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span><button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button><button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button></nav>
+<nav aria-label="Settings sections" style="width:210px;flex:none;display:flex;flex-direction:column;gap:2px;overflow:auto">
+<span style="padding:2px 10px 4px;color:#9aa3ad">Factory</span>
+<button type="button" aria-current="{{ ss_automationsCur }}" onClick="{{ ss_automationsGo }}" style="{{ ss_automationsStyle }}">Automations</button>
+<button type="button" aria-current="{{ ss_intakeCur }}" onClick="{{ ss_intakeGo }}" style="{{ ss_intakeStyle }}">Intake</button>
+<button type="button" aria-current="{{ ss_capacityCur }}" onClick="{{ ss_capacityGo }}" style="{{ ss_capacityStyle }}">Capacity</button>
+<button type="button" aria-current="{{ ss_notificationsCur }}" onClick="{{ ss_notificationsGo }}" style="{{ ss_notificationsStyle }}">Notifications</button>
+<button type="button" aria-current="{{ ss_archiveCur }}" onClick="{{ ss_archiveGo }}" style="{{ ss_archiveStyle }}">Archive</button>
+<span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span>
+<button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button>
+<button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button>
+<span style="padding:12px 10px 4px;color:#9aa3ad">Agents and tools</span>
+<button type="button" aria-current="{{ ss_agentsCur }}" onClick="{{ ss_agentsGo }}" style="{{ ss_agentsStyle }}">Agents</button>
+<button type="button" aria-current="{{ ss_skillsCur }}" onClick="{{ ss_skillsGo }}" style="{{ ss_skillsStyle }}">Skills</button>
+</nav>
 <sc-if value="{{ ss_automationsOn }}" hint-placeholder-val="{{ true }}">
 <section aria-label="Automations" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
 <h3 style="margin:0;font-size:15px">Automations</h3>
 <span style="font-size:12px;color:#9aa3ad">Orca automations the factory owns. The sweep's precheck is <span class="mono">orca-conductor factory pending</span>.</span>
+<div class="fs-note" style="display:flex;align-items:center;gap:10px"><span style="flex:1"><b>Quiet hours</b><br><span style="font-size:11px;color:#9aa3ad">For every automation: nothing new starts. Work in flight goes on, and gates wait for you.</span></span><input type="time" class="fs-pick" aria-label="Quiet hours start" value="{{ quietStart }}" onChange="{{ quietChangeStart }}"><span>to</span><input type="time" class="fs-pick" aria-label="Quiet hours end" value="{{ quietEnd }}" onChange="{{ quietChangeEnd }}"></div>
 <div style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Automation</span><span>Configured trigger</span><span>Runs as configured</span><span>Last run</span><span>Status</span></div>
 <sc-for list="{{ autoRows }}" as="a" hint-placeholder-count="2">
 <div class="fs-note" style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;align-items:center"><span><b>{{ a.name }}</b><br><span style="font-size:11px;color:#9aa3ad">{{ a.desc }}</span></span><span>{{ a.trig }}</span><span>{{ a.runs }}</span><span>{{ a.last }}</span><span class="fs-badge" style="justify-self:start">{{ a.status }}</span></div>
 </sc-for>
+<sc-for list="{{ workerAutoRows }}" as="a" hint-placeholder-count="2">
+<div class="fs-note" style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;align-items:center"><span><b>{{ a.name }}</b><br><span style="font-size:11px;color:#9aa3ad">{{ a.desc }}</span></span><span>{{ a.trig }}</span><span>Conductor · no agent</span><span>{{ a.last }}</span><span style="justify-self:start"><button type="button" role="switch" aria-label="{{ a.name }}" aria-checked="{{ a.on }}" onClick="{{ a.flip }}" style="{{ a.track }}"><span style="{{ a.knob }}"></span></button></span></div>
+</sc-for>
+</section>
+</sc-if>
+<sc-if value="{{ ss_agentsOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Agents" style="position:relative;flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;display:flex;flex-direction:column;overflow:hidden">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:16px 18px;overflow:auto">
+<header style="display:flex;align-items:center;gap:10px;padding-bottom:4px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #d97757 16%, transparent);color:#d97757"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span><h3 style="margin:0;font-size:15px">Agents</h3><span style="font-size:12px;color:#9aa3ad">Which coding agents and models the factory may start, and what takes over when one hits its limit. Roles and their models live in each team file.</span></span></header>
+<div class="fs-agents-grid" style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span>Agent</span><span>Models it may use</span><span>Default effort</span><span>At once</span><span>On</span></div>
+<div style="display:flex;flex-direction:column;gap:5px"><sc-for list="{{ agRows }}" as="g" hint-placeholder-count="5">
+<div class="fs-note fs-agents-grid">
+<span style="display:flex;align-items:center;gap:6px"><span style="{{ g.avStyle }}">{{ g.letter }}</span><span><b>{{ g.name }}</b> <span style="{{ g.limStyle }}">{{ g.lim }}</span><br><small style="color:#9aa3ad">{{ g.sub }}</small></span></span>
+<span style="display:flex;gap:4px;flex-wrap:wrap"><sc-for list="{{ g.models }}" as="m" hint-placeholder-count="2"><span style="{{ g.modelStyle }}">{{ m }}</span></sc-for></span>
+<span><select class="fs-pick" aria-label="{{ g.effortLabel }}" value="{{ g.effort }}" onChange="{{ g.setEffort }}"><option>default</option><option>low</option><option>medium</option><option>high</option><option>max</option></select></span>
+<span><span class="fs-step"><button type="button" aria-label="{{ g.lessLabel }}" disabled="{{ g.atMin }}" onClick="{{ g.less }}">−</button><b>{{ g.n }}</b><button type="button" aria-label="{{ g.moreLabel }}" disabled="{{ g.atMax }}" onClick="{{ g.more }}">+</button></span></span>
+<button type="button" role="switch" aria-checked="{{ g.on }}" aria-label="{{ g.label }}" onClick="{{ g.flip }}" style="{{ g.track }}"><span style="{{ g.knob }}"></span></button>
+</div>
+</sc-for></div>
+<div class="fs-agents-grid" style="font-size:11.5px;color:#9aa3ad"><span style="grid-column:4">counted across this Mac</span></div>
+<div style="display:flex;align-items:center;gap:8px;padding:0 12px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">{{ agTotalNote }}</span><button type="button" onClick="{{ ss_capacityGo }}" class="btn sm ghost">Settings › Capacity →</button></div>
+<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Fallback chains</span><span style="flex:1"></span><span style="font-size:11.5px;color:#9aa3ad">When a model runs out of credits or hits its limit, its roles move to the next one. Click a fallback to remove it.</span></div>
+<div class="fs-chains-grid" style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span>Model, then its fallbacks</span><span>Used by</span><span style="text-align:right">Now</span></div>
+<div style="display:flex;flex-direction:column;gap:5px"><sc-for list="{{ fbRows }}" as="r" hint-placeholder-count="4">
+<div class="fs-note fs-chains-grid" style="{{ r.rowStyle }}">
+<span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;position:relative">
+<b class="fs-badge">{{ r.model }}</b>
+<sc-for list="{{ r.fallbacks }}" as="fallback" hint-placeholder-count="2"><span style="display:inline-flex;align-items:center;gap:5px">→ <button class="btn sm" type="button" aria-label="{{ fallback.label }}" onClick="{{ fallback.remove }}">{{ fallback.model }} ×</button></span></sc-for>
+<sc-if value="{{ r.canAdd }}" hint-placeholder-val="{{ true }}"><button class="btn sm ghost" type="button" aria-label="{{ r.addLabel }}" aria-expanded="{{ r.open }}" onClick="{{ r.add }}">+</button></sc-if>
+<sc-if value="{{ r.full }}" hint-placeholder-val="{{ false }}"><small style="color:#9aa3ad">2 fallbacks at most</small></sc-if>
+<sc-if value="{{ r.open }}" hint-placeholder-val="{{ false }}"><div class="fs-note" style="position:absolute;left:0;top:100%;z-index:5;display:flex;flex-wrap:wrap;gap:4px;width:max-content;max-width:440px"><sc-for list="{{ r.options }}" as="option" hint-placeholder-count="3"><button class="btn sm" type="button" onClick="{{ option.pick }}">{{ option.model }}</button></sc-for></div></sc-if>
+</span>
+<span style="font-size:11.5px;color:#9aa3ad">{{ r.used }}</span><span style="justify-self:end"><span style="{{ r.nowStyle }}">{{ r.now }}</span></span>
+</div>
+</sc-for></div>
+<div class="fs-note" style="display:flex;align-items:center;gap:12px"><span style="width:170px;flex:none"><b>When a member runs out</b><br><small style="color:#9aa3ad">{{ fbNote }}</small></span><div role="group" aria-label="When a member runs out" style="display:flex;flex:1;padding:2px;border-radius:7px;background:#161a20;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ fbSwitchPressed }}" onClick="{{ fbSwitch }}" style="{{ fbSwitchStyle }}">Switch now</button><button type="button" aria-pressed="{{ fbWaitPressed }}" onClick="{{ fbWait }}" style="{{ fbWaitStyle }}">Wait if reset ≤ 30 min, else switch</button><button type="button" aria-pressed="{{ fbAskPressed }}" onClick="{{ fbAsk }}" style="{{ fbAskStyle }}">Ask me</button></div><button type="button" class="btn sm" onClick="{{ fbPatToggle }}">Limit messages</button></div>
+<div style="display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">This rule applies: Decisions are off</span><button type="button" class="fs-link" onClick="{{ ss_decisionsGo }}">Settings › Decisions →</button></div>
+</div>
+<sc-if value="{{ fbPatOpen }}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="Limit messages" class="fs-drawer">
+<div style="display:flex;align-items:center;gap:8px"><strong style="font-size:15px;flex:1">Limit messages</strong><button type="button" aria-label="Close" class="btn icon ghost" onClick="{{ fbPatToggle }}">✕</button></div>
+<span style="font-size:12px;color:#c3cad3">The factory reads each member's terminal for these phrases. A match marks the member out of credits and starts the fallback. A time in the message, such as "resets 3pm", becomes the reset time.</span>
+<sc-for list="{{ fbPatterns }}" as="p" hint-placeholder-count="4"><div class="fs-note" style="display:flex;flex-direction:column;gap:5px"><span style="display:flex;align-items:center;justify-content:space-between"><b>{{ p.agent }}</b><small style="color:#9aa3ad">{{ p.count }}</small></span><span class="mono" style="font-size:11px;color:#c3cad3">{{ p.list }}</span></div></sc-for>
+<div class="fs-note" style="border-style:dashed;font-size:11.5px;color:#9aa3ad">Also counts: failed right after start, twice on the same model.</div>
+<sc-if value="{{ fbPhraseOpen }}" hint-placeholder-val="{{ false }}"><form onSubmit="{{ fbPhraseAdd }}" style="display:flex;align-items:flex-end;gap:8px"><label style="flex:1">Limit phrase <input class="fs-pick" name="phrase" required style="width:100%"></label><button class="btn sm" type="submit">Add phrase</button></form></sc-if>
+<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:auto;padding-top:10px;border-top:1px solid #2a2f37"><button class="btn sm" type="button" onClick="{{ fbPhraseToggle }}">+ Add a phrase</button><button class="btn sm" type="button" onClick="{{ fbPatToggle }}">Done</button></div>
+</div>
+</sc-if>
+</section>
+</sc-if>
+<sc-if value="{{ ss_capacityOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Capacity" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
+<header style="display:flex;align-items:center;gap:10px;padding-bottom:4px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #34d399 16%, transparent);color:#34d399"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg></span><span><h3 style="margin:0;font-size:15px">Capacity</h3><span style="font-size:12px;color:#9aa3ad">How much runs at once.</span></span></header>
+<div class="fs-row"><span><b>Items in flight</b><small>Across all workstreams. One-off runs do not count.</small></span><span class="fs-step"><button type="button" aria-label="{{ capFlight.lessLabel }}" disabled="{{ capFlight.atMin }}" onClick="{{ capFlight.less }}">−</button><b>{{ capFlight.n }}</b><button type="button" aria-label="{{ capFlight.moreLabel }}" disabled="{{ capFlight.atMax }}" onClick="{{ capFlight.more }}">+</button></span></div>
+<sc-for list="{{ capWorkstreams }}" as="cap" hint-placeholder-count="3"><div class="fs-row"><span><b>{{ cap.label }} at once</b><small class="mono">{{ cap.id }}</small></span><span class="fs-step"><button type="button" aria-label="{{ cap.lessLabel }}" disabled="{{ cap.atMin }}" onClick="{{ cap.less }}">−</button><b>{{ cap.n }}</b><button type="button" aria-label="{{ cap.moreLabel }}" disabled="{{ cap.atMax }}" onClick="{{ cap.more }}">+</button></span></div></sc-for>
+<div class="fs-note" style="display:flex;align-items:center;gap:8px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">{{ capNote }}</span><button type="button" class="btn sm ghost" onClick="{{ ss_agentsGo }}">Settings › Agents →</button></div>
+</section>
+</sc-if>
+<sc-if value="{{ ss_notificationsOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Notifications" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
+<header style="display:flex;align-items:center;gap:10px;padding-bottom:4px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #e879f9 16%, transparent);color:#e879f9"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span><span><h3 style="margin:0;font-size:15px">Notifications</h3><span style="font-size:12px;color:#9aa3ad">What reaches you, and where.</span></span></header>
+<div>
+<div class="fs-row"><span><b>A gate waits for me</b><small>Orca notification.</small></span><button type="button" role="switch" aria-checked="{{ tgNotifyGateOn }}" aria-label="Notify on gates" onClick="{{ tgNotifyGateFlip }}" style="{{ tgNotifyGateTrack }}"><span style="{{ tgNotifyGateKnob }}"></span></button></div>
+<div class="fs-row"><span><b>An item escalates</b><small>Orca notification.</small></span><button type="button" role="switch" aria-checked="{{ tgNotifyEscOn }}" aria-label="Notify on escalations" onClick="{{ tgNotifyEscFlip }}" style="{{ tgNotifyEscTrack }}"><span style="{{ tgNotifyEscKnob }}"></span></button></div>
+<div class="fs-row" style="padding-left:12px"><span><b>Also comment on the GitHub issue</b></span><button type="button" role="switch" aria-checked="{{ tgNotifyCommentOn }}" aria-label="Also comment on the GitHub issue" onClick="{{ tgNotifyCommentFlip }}" style="{{ tgNotifyCommentTrack }}"><span style="{{ tgNotifyCommentKnob }}"></span></button></div>
+<div class="fs-row"><span><b>Something ships</b><small>{{ shipNote }}</small></span></div>
+<div class="fs-row"><span><b>An agent runs out of credits</b><small>Says which roles moved, to which model, and when the limit resets.</small></span><button type="button" role="switch" aria-checked="{{ tgNotifyLimitOn }}" aria-label="Notify on credit limits" onClick="{{ tgNotifyLimitFlip }}" style="{{ tgNotifyLimitTrack }}"><span style="{{ tgNotifyLimitKnob }}"></span></button></div>
+<div class="fs-row"><span><b>During quiet hours</b><small>{{ quietNotice }}</small></span><button type="button" class="btn sm ghost" onClick="{{ ss_automationsGo }}">Settings › Automations →</button></div>
+<div class="fs-row" style="padding-left:12px"><span><b>Hold until the hours end</b></span><button type="button" role="switch" aria-checked="{{ tgNotifyHoldOn }}" aria-label="Hold until the hours end" onClick="{{ tgNotifyHoldFlip }}" style="{{ tgNotifyHoldTrack }}"><span style="{{ tgNotifyHoldKnob }}"></span></button></div>
+</div>
+<div class="fs-note" style="display:flex;flex-direction:column;gap:8px"><b>Item states</b><div class="fs-legend">
+<span><i style="--tone:#6d8cff"></i>▶ Working</span><span><i style="--tone:var(--info)"></i>◷ Waiting on checks</span><span><i style="--tone:#f5a524"></i>! Needs you</span><span><i style="--tone:#e5484d"></i>▲ Escalated</span><span><i style="--tone:#30a46c"></i>✓ Shipped</span>
+</div></div>
+</section>
+</sc-if>
+<sc-if value="{{ ss_skillsOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Skills" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:auto">
+<header style="display:flex;align-items:center;gap:10px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #2dd4bf 16%, transparent);color:#2dd4bf"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg></span><span style="flex:1"><h3 style="margin:0;font-size:15px">Skills</h3><span style="font-size:12px;color:#9aa3ad">What each agent can use, as Orca finds it on this Mac with <span class="mono">orca skills installed</span>. Give one to a role with its Skills switch in <button type="button" class="btn sm ghost" onClick="{{ goTeams }}">Teams › role</button>, or to a stage on the <button type="button" class="btn sm ghost" onClick="{{ goWsSetup }}">Workstreams canvas</button>.</span></span><span class="fs-badge">{{ skScanLabel }}</span><button type="button" class="btn sm" onClick="{{ skRescan }}">Rescan</button></header>
+<div style="display:flex;align-items:center;gap:6px"><span style="font-size:11px;font-weight:650;color:#9aa3ad">Agent</span><sc-for list="{{ skAgentFilters }}" as="f" hint-placeholder-count="6"><button type="button" aria-pressed="{{ f.pressed }}" onClick="{{ f.pick }}" style="{{ f.style }}">{{ f.label }}</button></sc-for><span style="flex:1"></span><small style="color:#9aa3ad">{{ skCount }}</small></div>
+<div class="fs-skills-grid" style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span>Skill or tool</span><span>Kind</span><span>Agents that can use it</span><span>Given to</span></div>
+<div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{ skRows }}" as="k" hint-placeholder-count="9">
+<div class="fs-note fs-skills-grid"><span style="display:flex;flex-direction:column;min-width:0"><b class="mono">{{ k.name }}</b><small style="color:#9aa3ad;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ k.src }}</small></span><span style="{{ k.kindStyle }}">{{ k.kind }}</span><span style="display:flex;gap:4px;flex-wrap:wrap"><sc-for list="{{ k.agents }}" as="a" hint-placeholder-count="5"><span style="{{ a.style }}">{{ a.label }}</span></sc-for></span><span style="display:flex;gap:4px 8px;flex-wrap:wrap"><sc-for list="{{ k.used }}" as="u" hint-placeholder-count="2"><button type="button" class="fs-link" onClick="{{ u.go }}">{{ u.label }}</button></sc-for><small style="color:#9aa3ad">{{ k.more }}</small></span></div>
+</sc-for></div>
+<span style="font-size:11px;color:#9aa3ad"><b style="color:#c3cad3">How a member gets its skills:</b> every agent has them named in its brief, with the path to each SKILL.md · Claude and OMP also load them at launch · tools such as CodeGraph are offered as MCP servers through Orca.</span>
 </section>
 </sc-if>
 <sc-if value="{{ ss_intakeOn }}" hint-placeholder-val="{{ false }}">
@@ -1088,6 +1200,10 @@ Acceptance:
 <span class="fs-badge" style="justify-self:start">{{ r.fallback }}</span>
 </div>
 </sc-for>
+<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
+<span style="font-weight:650">Stuck or out of credits</span><span style="font-size:11px;color:#9aa3ad">After the Agents rule asks you or runs out of fallbacks.</span>
+<select class="fs-pick" aria-label="Stuck or out of credits fallback" value="{{ stuckFallback }}" onChange="{{ changeStuckFallback }}" style="justify-self:start"><option>Escalate to you</option><option>Hold the item for you</option></select>
+</div>
 </section>
 </sc-if>
 <sc-if value="{{ ss_gatesOn }}" hint-placeholder-val="{{ false }}">
@@ -1100,7 +1216,7 @@ Acceptance:
 <div class="fs-row"><span><b>Escalate after</b><small>Time an item may sit in one stage.</small></span><b>4 h</b></div>
 <div class="fs-row"><span><b>One item per worktree</b><small>Each work item gets its own Orca worktree and branch.</small></span><span class="fs-badge">Always on</span></div>
 </div>
-<div class="fs-note">Two limits can send an item to you: the applicable rework limit, or 4 h in one stage. The first one reached wins.</div>
+<div class="fs-note">Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after 2 rounds, or 4 h in one stage.</div>
 </section>
 </sc-if>
 </div>
@@ -1131,7 +1247,8 @@ const sel = st.run == null ? 0 : st.run;
 const tabBase = "padding:8px 14px;font-size:13px;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;";
 const on = tabBase + "color:#e6e6e6;font-weight:650;border-bottom-color:#6d8cff;";
 const off = tabBase + "color:#9aa3ad;font-weight:500;";
-this.decPublish();
+const toggles = this.toggles(st);
+this.decPublish(st);
 return {
 ...this.runsUi(st),
 ...this.approvals(st, cards, waiting),
@@ -1157,10 +1274,11 @@ inboxTabStyle: tab === "inbox" ? on : off,
 isSettings: tab === "settings",
 settingsTabStyle: tab === "settings" ? on : off,
 goWsSetup: () => this.go({ to: "workstreams", from: "Settings" }),
-...this.toggles(st),
+...toggles,
 autoRows: this.automationRows(),
 ...this.sections(st),
-...this.decisions(),
+...(tab === "settings" ? { ...this.settingsUi(st, toggles), ...this.fallbackUi(st, toggles), ...this.skillsUi(st) } : {}),
+...this.decisions(st),
 overviewTabStyle: tab === "overview" ? on : off,
 workstreamsTabStyle: tab === "workstreams" ? on : off,
 teamsTabStyle: tab === "teams" ? on : off,
@@ -1185,19 +1303,27 @@ stageRef: (el) => { this.stageEl = el; this.fit(); }
 };
 }
 toggles(st) {
-const defaults = {tgFileIssue:true};
+const defaults = { tgFileIssue: true, tgA3: true, tgA5: false, tgG1: true, tgG2: false, tgG3: true, tgG4: false, tgG5: false };
+const notifications = st.notifications || {};
+const noticeKeys = { tgNotifyGate: "gateWaits", tgNotifyEsc: "escalations", tgNotifyLimit: "limits", tgNotifyComment: "escalationIssueComment", tgNotifyHold: "duringQuietHours" };
+for (const [id, key] of Object.entries(noticeKeys)) {
+  defaults[id] = key === "duringQuietHours" ? notifications[key] !== "send" : notifications[key] ?? (key !== "escalationIssueComment");
+}
 const out = {};
 Object.keys(defaults).forEach((id) => {
 const value = st[id] == null ? defaults[id] : st[id];
 out[id + "On"] = value;
 out[id + "Track"] = "position:relative;flex:none;width:34px;height:20px;border-radius:999px;border:0;padding:0;cursor:pointer;background:" + (value ? "#6d8cff" : "#2f3540") + ";";
 out[id + "Knob"] = "position:absolute;top:2px;left:" + (value ? "16px" : "2px") + ";width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s;";
-out[id + "Flip"] = () => this.setState({ [id]: !value });
+out[id + "Flip"] = () => {
+  const key = noticeKeys[id];
+  this.setState(key ? { notifications: { ...notifications, [key]: key === "duringQuietHours" ? (value ? "send" : "hold") : !value } } : { [id]: !value });
+};
 });
 return out;
 }
 sections(st) {
-const ids = ["automations","intake","decisions","gates","archive"];
+const ids = ["automations","intake","capacity","notifications","archive","gates","decisions","agents","skills"];
 const cur = st.ss === "workstreams" || st.ss === "teams" ? "intake" : st.ss || "automations";
 const out = {};
 ids.forEach((id) => {
@@ -1213,7 +1339,7 @@ pause(st) {
 const paused = !!st.paused;
 return {
 paused: paused,
-quietBanner: !paused && st.quiet !== false,
+quietBanner: !!st.quiet && !paused,
 runLabel: paused ? "Paused" : "Running",
 runBadgeStyle: "display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:999px;border:1px solid " + (paused ? "#9aa3ad" : "#6d8cff") + ";font-size:11px;font-weight:600;white-space:nowrap",
 runDotStyle: "width:8px;height:8px;border-radius:50%;flex:none;background:" + (paused ? "#9aa3ad" : "#6d8cff"),
@@ -1378,8 +1504,10 @@ actToday: today, actTodayOn: today.length > 0, actEarlier: earlier, actEarlierOn
 actEmpty: !shown.length, digestOpen: !!st.digestOpen, digestClosed: !st.digestOpen, closeDigest: () => this.setState({ digestOpen: false })
 };
 }
-decisions() {
+decisions(st) {
 return {
+stuckFallback: st.decisions?.stuck?.fallback ?? "Escalate to you",
+changeStuckFallback: (e) => this.setState({ decisions: { ...st.decisions, stuck: { fallback: e.currentTarget.value } } }),
 decRows: this.decTable().map((p) => ({ name: p[1], when: p[2], fallback: p[3] })),
 apComingOn: true
 };
@@ -1420,6 +1548,161 @@ srWorktree: "factory/one-off-" + team.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 ["team", "auto", "delegation", "none"].forEach((m) => { out["srM_" + m] = () => this.setState({ srMode: m }); out["srM_" + m + "Style"] = seg(mode === m); out["srM_" + m + "Pressed"] = mode === m ? "true" : "false"; });
 return out;
 }
+agentTable() {
+return [
+["claude", "C", "#d97757", "Claude", "claude · Orca agent id claude", ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], "medium", 3, "tgG1", "Haiku 5.5 limited until 15:00"],
+["codex", "X", "#60a5fa", "Codex", "codex · reasoning effort flag", ["gpt-5.5-codex", "gpt-5.5"], "medium", 2, "tgG2", ""],
+["gemini", "G", "#34d399", "Gemini", "gemini · via Orca", ["gemini-2.5-pro"], "default", 1, "tgG3", ""],
+["opencode", "O", "#f5a524", "OpenCode", "opencode · GLM and others", ["GLM 5.3"], "default", 1, "tgG5", ""],
+["omp", "M", "#a78bfa", "OMP", "omp · Kimi and GLM models", ["Kimi K3"], "default", 1, "tgG4", ""]
+];
+}
+settingsPill(color) {
+return "display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:" + color + ";background:color-mix(in srgb, " + color + " 15%, transparent)";
+}
+settingsUi(st, t) {
+const num = st.num || {};
+const stepper = (id, value, min, max, what) => {
+  const n = num[id] ?? value;
+  const set = (next) => this.setState({ num: { ...num, [id]: next } });
+  return { n, atMin: n <= min, atMax: n >= max, less: () => set(Math.max(min, n - 1)), more: () => set(Math.min(max, n + 1)), lessLabel: "Fewer: " + what, moreLabel: "More: " + what };
+};
+const sw = (id) => ({ on: t[id + "On"], flip: t[id + "Flip"], track: t[id + "Track"], knob: t[id + "Knob"] });
+const workerAutoRows = [
+["tgA3", "Stall watch", "Nudges a team that sits idle; after 2 nudges it escalates to you", "After 15 min with no progress", "6 min ago · 1 nudge"],
+["tgA5", "Daily digest", "What shipped and what waits for you", "Every day at 18:00", t.tgA5On ? "Yesterday, 18:00" : "Off"]
+].map(([id, name, desc, trig, last]) => ({ name, desc, trig, last, ...sw(id) }));
+let total = 0;
+const agRows = this.agentTable().map(([id, letter, tone, name, sub, models, effort, limit, toggle, lim]) => {
+  const s = stepper("at_" + id, limit, 0, 6, name + " sessions at once");
+  if (t[toggle + "On"]) total += s.n;
+  return { ...s, ...sw(toggle), letter, name, sub, models, lim, label: "Use " + name,
+    effort: st.agEffort?.[id] ?? effort, effortLabel: name + " default effort",
+    setEffort: (e) => this.setState({ agEffort: { ...st.agEffort, [id]: e.currentTarget.value } }),
+    avStyle: "width:22px;height:22px;border-radius:6px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, " + tone + " 18%, transparent);color:" + tone + ";font-size:11px;font-weight:800",
+    modelStyle: this.settingsPill(tone), limStyle: lim ? this.settingsPill("#a78bfa") : "display:none"
+  };
+});
+const flight = stepper("flight", 6, 1, 12, "items in flight");
+// Project catalog for this canvas example; each cap follows its workstream ID.
+const workstreams = st.workstreams ?? [
+  { id: "development", label: "Development", cap: 3 },
+  { id: "support", label: "Support", cap: 3 },
+  { id: "docs", label: "Docs", cap: 1 }
+];
+const quietStart = st.quietStart ?? "22:00";
+const quietEnd = st.quietEnd ?? "07:00";
+return {
+workerAutoRows, agRows,
+agTotalNote: "At once adds up to " + total + " for the agents that are on. Items in flight (" + flight.n + ") and each workstream's cap also limit what runs; the lowest limit wins.",
+capFlight: flight,
+capWorkstreams: workstreams.map(({ id, label, cap }) => ({ id, label, ...stepper("workstream_" + id, cap, 0, 6, label + " items at once") })),
+capNote: "The lowest limit wins: items in flight (" + flight.n + "), the workstream's own cap, and each agent's At once (" + total + " in total).",
+quietStart, quietEnd,
+quietChangeStart: (e) => this.setState({ quietStart: e.currentTarget.value }),
+quietChangeEnd: (e) => this.setState({ quietEnd: e.currentTarget.value }),
+quietNotice: t.tgNotifyHoldOn ? "From " + quietStart + " to " + quietEnd + " nothing reaches you; it arrives at " + quietEnd + ", as one summary when several wait." : "Notifications still arrive during quiet hours.",
+shipNote: t.tgA5On ? "In the daily digest at 18:00, not one per release." : "In the daily digest, which is off. Nothing about releases reaches you until it is on."
+};
+}
+fallbackUi(st, t) {
+const policy = st.fbAct || "wait";
+const seg = (on) => "flex:1;height:26px;border:0;border-radius:5px;font-size:11.5px;cursor:pointer;white-space:nowrap;" + (on ? "background:#232831;color:#e6e6e6;font-weight:650;" : "background:none;color:#9aa3ad;font-weight:500;");
+const all = this.agentTable().flatMap(([, , , name, , models, , , toggle]) => t[toggle + "On"] ? models.map((m) => name + " · " + (m === "gemini-2.5-pro" ? "2.5 Pro" : m)) : []);
+const chains = st.fbChains ?? [
+["Claude · Opus 5.5", "Codex · gpt-5.5-codex", "Gemini · 2.5 Pro"],
+["Claude · Sonnet 5.5", "Claude · Opus 5.5", "Gemini · 2.5 Pro"],
+["Claude · Haiku 5.5", "Claude · Sonnet 5.5"],
+["Codex · gpt-5.5-codex", "Claude · Sonnet 5.5"]
+];
+const used = ["plan-review, plan-build, release", "qa-live, bug-triage, ui-polish", "bug-triage sizer, ui-polish checker", "plan-build, bug-fix"];
+const phrases = st.fbPhrases ?? ["Usage limit reached; try again later"];
+return {
+fbSwitch: () => this.setState({ fbAct: "switch" }), fbWait: () => this.setState({ fbAct: "wait" }), fbAsk: () => this.setState({ fbAct: "ask" }),
+fbSwitchPressed: policy === "switch", fbWaitPressed: policy === "wait", fbAskPressed: policy === "ask",
+fbSwitchStyle: seg(policy === "switch"), fbWaitStyle: seg(policy === "wait"), fbAskStyle: seg(policy === "ask"),
+fbNote: policy === "switch" ? "The role moves to the next model at once; its open tasks go with it." : policy === "wait" ? "Short waits keep the same model; longer ones move the role on." : "The item waits in Approvals until you pick.",
+fbPatOpen: !!st.fbPat,
+fbPatToggle: () => this.setState({ fbPat: !st.fbPat, fbPhraseOpen: false }),
+fbPhraseOpen: !!st.fbPhraseOpen,
+fbPhraseToggle: () => this.setState({ fbPhraseOpen: !st.fbPhraseOpen }),
+fbPhraseAdd: (e) => {
+  e.preventDefault();
+  const phrase = e.currentTarget.elements.phrase.value.trim();
+  if (phrase) this.setState({ fbPhrases: [...phrases, phrase], fbPhraseOpen: false });
+},
+fbPatterns: [
+  ["Claude Code", ["usage limit reached", "limit will reset at", "credit balance is too low"]],
+  ["Codex", ["You've hit your usage limit", "rate limit reached", "insufficient_quota"]],
+  ["Gemini", ["Quota exceeded", "RESOURCE_EXHAUSTED", "429 Too Many Requests"]]
+].map(([agent, entries]) => ({ agent, count: entries.length + " phrases", list: entries.map((x) => "“" + x + "”").join("   ") }))
+.concat(phrases.map((phrase) => ({ agent: "Custom phrase", count: "unverified", list: phrase }))),
+fbRows: chains.map((chain, i) => {
+  const [model, ...fallbacks] = chain;
+  const free = all.filter((m) => !chain.includes(m));
+  const open = st.fbAdd === i && fallbacks.length < 2 && free.length > 0;
+  const limited = model === "Claude · Haiku 5.5";
+  const set = (next) => this.setState({ fbChains: chains.map((c, j) => i === j ? next : c), fbAdd: null });
+  return { model, used: used[i], open, canAdd: fallbacks.length < 2 && free.length > 0, full: fallbacks.length >= 2,
+    addLabel: open ? "Close the model list" : "Add a fallback to the " + model + " chain",
+    add: () => this.setState({ fbAdd: open ? null : i }),
+    fallbacks: fallbacks.map((m) => ({ model: m, label: "Remove " + m + " from " + model, remove: () => set(chain.filter((x) => x !== m)) })),
+    options: open ? free.map((m) => ({ model: m, pick: () => set([...chain, m]) })) : [],
+    rowStyle: limited ? "border-color:color-mix(in srgb, #a78bfa 45%, #2a2f37);background:color-mix(in srgb, #a78bfa 6%, #0f1115)" : "",
+    now: limited ? "limited until 15:00" : "available", nowStyle: limited ? this.settingsPill("#a78bfa") : "font-size:11px;color:#30a46c"
+  };
+})
+};
+}
+skillsUi(st) {
+const all = ["Claude", "Codex", "Gemini", "OpenCode", "OMP"];
+const claude = ["Claude"];
+const custom = ["Claude", "OpenCode", "OMP"];
+const skills = [
+["codegraph", "MCP tool", "CodeGraph MCP server and CLI", all],
+["egm-draft", "Plugin skill", "EGM plugin for Claude Code", claude],
+["egm-review", "Plugin skill", "EGM plugin for Claude Code", claude],
+["test-driven-development", "Plugin skill", "superpowers plugin for Claude Code", claude],
+["impeccable", "Skill", "~/.claude/skills (personal)", custom],
+["archify", "Skill", "~/.claude/skills (personal)", custom],
+["orca-cli", "Skill", "Orca, bundled", all],
+["orchestration", "Skill", "Orca, bundled", all],
+["orca-conductor", "Skill", "orca-skills repo", all]
+];
+const assignments = {
+  "plan-review:lead": ["orchestration"], "plan-review:planner": ["egm-draft", "codegraph"], "plan-review:reviewer": ["egm-review"], "plan-review:egm-check": ["egm-review"],
+  "plan-build:lead": ["orchestration"], "plan-build:builder": ["codegraph"], "plan-build:builder-2": ["codegraph"], "plan-build:reviewer": ["codegraph", "test-driven-development"], "plan-build:tester": ["orca-cli"],
+  "qa-live:tester": ["orca-cli"], "qa-live:evidence": ["orca-cli"], "qa-live:reviewer": ["codegraph"], "bug-triage:tracer": ["codegraph"], "bug-fix:lead": ["codegraph"], "ui-polish:lead": ["impeccable"]
+};
+const stages = [
+  ["Development", "plan", "Planning", ["egm-draft", "egm-review"]], ["Development", "build", "Build", ["codegraph"]],
+  ["Support", "tri", "Triage", ["codegraph"]], ["Support", "fix", "Fix", ["codegraph"]], ["Support", "ui", "UI fix", ["impeccable"]]
+];
+const used = {};
+const assign = (name, entry) => (used[name] ||= []).push(entry);
+for (const [key, names] of Object.entries(assignments)) {
+  const [team, role] = key.split(":");
+  for (const name of names) assign(name, { label: team + " · " + role, go: () => this.goTeam(team, "Settings") });
+}
+for (const [workstream, id, label, names] of stages) {
+  for (const name of names) assign(name, { label: "stage " + label, go: () => this.goStage(workstream, id, "Settings") });
+}
+const filter = st.skAg || "All";
+const ink = "#2dd4bf";
+const kindColor = { "MCP tool": "#60a5fa", "Plugin skill": "#a78bfa", "Skill": ink };
+const chip = (on) => "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (on ? "border:1px solid #2dd4bf;background:color-mix(in srgb, #2dd4bf 14%, transparent);color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;");
+const off = "display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;white-space:nowrap;color:#8b939e;border:1px dashed #3a414c";
+const skRows = skills.filter(([, , , agents]) => filter === "All" || agents.includes(filter)).map(([name, kind, src, agents]) => {
+  const links = used[name] || [];
+  return { name, kind, src, kindStyle: this.settingsPill(kindColor[kind]) + ";justify-self:start", agents: all.map((label) => ({ label, style: agents.includes(label) ? this.settingsPill(ink) : off })), used: links.slice(0, 3), more: links.length > 3 ? "+" + (links.length - 3) + " more" : links.length ? "" : "Not given to anyone" };
+});
+return {
+skRows, skCount: skRows.length + " of " + skills.length + (filter === "All" ? " found" : " usable by " + filter),
+skAgentFilters: ["All", ...all].map((label) => ({ label, pressed: filter === label, style: chip(filter === label), pick: () => this.setState({ skAg: label }) })),
+skScanLabel: st.skScanned ? "Mac · Rescanned just now" : "Mac 2 min ago",
+skRescan: () => this.setState({ skScanned: true })
+};
+}
 automationRows() {
 return [
 { name: "Intake sweep", desc: "Claims new work and routes it.", trig: "Every 5 min", runs: "Conductor command", last: "1 min ago · 3 routed", status: "Installed" },
@@ -1437,9 +1720,10 @@ return [
 ["rolestart", "Role start", "Whether a role's start condition holds", "Team lead decides"]
 ];
 }
-decPublish() {
+decPublish(st) {
 const map = {};
 this.decTable().forEach((p) => { map[p[0]] = { label: p[1], fallback: p[3] }; });
+map.stuck = { label: "Stuck or out of credits", fallback: st.decisions?.stuck?.fallback ?? "Escalate to you" };
 const json = JSON.stringify(map);
 if (json === this.decJson) return;
 this.decJson = json;
