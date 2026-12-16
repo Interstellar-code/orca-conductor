@@ -1,0 +1,11 @@
+#!/bin/sh
+# Conductor for Orca, from any shell: start agent teams, wait for them and read their results. See `orca-conductor help`.
+here=$(cd "$(dirname "$0")" && pwd -P)
+if command -v node >/dev/null 2>&1; then
+  exec node "$here/../dist/orca-conductor.cjs" "$@"
+elif [ -n "$AGENT_TEAM_NODE" ] && [ -x "$AGENT_TEAM_NODE" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$AGENT_TEAM_NODE" "$here/../dist/orca-conductor.cjs" "$@"
+else
+  echo "orca-conductor: no Node.js found to run the command." >&2
+  exit 2
+fi

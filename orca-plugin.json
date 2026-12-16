@@ -1,0 +1,163 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "conductor",
+  "name": "Conductor",
+  "version": "0.12.8",
+  "description": "Run a request with a team of agents: a lead that does intake, a shared task board, plan approval, messages and file claims (team mode), or splits the work across isolated members (delegation mode). Each role runs on its own agent CLI and model. Live data-flow dashboard, visual team editor, presets, and @team in any new agent.",
+  "author": {
+    "name": "DueGin"
+  },
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "repository": "https://github.com/Interstellar-code/orca-conductor",
+  "cover": {
+    "path": "assets/images/run-report.png",
+    "alt": "Run report of a real team run: members and the live data flow to the brief, task board, plan approval, team board and file claims"
+  },
+  "screenshots": [
+    {
+      "path": "assets/images/run-report.png",
+      "alt": "Run report of a real team run: members, plan and signals, the live data-flow diagram and the latest flows"
+    },
+    {
+      "path": "assets/images/team-editor.png",
+      "alt": "Team editor: the team's goal, collaboration mode cards, the lead's agent and model, and fixed roles"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "dashboard",
+        "title": "Conductor",
+        "icon": "bot",
+        "entry": "dist/panel.html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "factory-board",
+        "title": "Conductor Board",
+        "extensions": [".factory-board.json"],
+        "entry": "dist/factory-board.html",
+        "priority": "default"
+      },
+      {
+        "id": "team",
+        "title": "Team",
+        "extensions": [
+          ".team.json"
+        ],
+        "entry": "dist/team-editor.html",
+        "priority": "default"
+      },
+      {
+        "id": "run",
+        "title": "Run report",
+        "extensions": [
+          ".team-run.json"
+        ],
+        "entry": "dist/run-report.html",
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "id": "conductor.openFactory",
+        "title": "Conductor: Open Factory Board"
+      },
+      {
+        "id": "conductor.openLatestReport",
+        "title": "Conductor: Open the latest run report"
+      },
+      {
+        "id": "conductor.installCommand",
+        "title": "Conductor: Install the orca-conductor command (drive teams from other agents)"
+      },
+      {
+        "id": "conductor.startHere",
+        "title": "Conductor: Start a team session"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "teams",
+        "text": "Teams",
+        "icon": "bot",
+        "tooltip": "Conductor",
+        "command": "conductor.openLatestReport"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      },
+      {
+        "event": "agent.prompt.before"
+      }
+    ],
+    "settings": [
+      {
+        "key": "nativeDirective",
+        "title": "Start teams with @team",
+        "description": "A new agent whose first prompt starts with @team becomes a team's lead: @team [team or preset name] [auto|team|delegation|none], then the request on the next lines.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "defaultTeam",
+        "title": "Default team for @team",
+        "description": "Team file or preset name used when @team names none and the project has more than one team.",
+        "type": "string",
+        "default": "",
+        "placeholder": "web"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "workspace:create"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

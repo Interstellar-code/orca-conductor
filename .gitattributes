@@ -1,0 +1,2 @@
+bin/agent-team text eol=lf
+bin/orca-conductor text eol=lf
