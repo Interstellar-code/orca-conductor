@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
+import { SETTINGS_TITLES } from "../../../../shared/board-settings";
 import type { FactorySettings, ResolvedDecisionPoint } from "../../../../shared/factory-settings";
+import type { SettingsDraft } from "../../../../shared/settings-review";
 import type { BoardGo } from "../../tabs";
 import { Automations } from "./automations";
 import { Archive } from "./archive";
@@ -13,6 +15,8 @@ export interface SettingsSectionProps {
   decisions: readonly ResolvedDecisionPoint[];
   go: BoardGo;
   hasWorkstreams: boolean;
+  draft: SettingsDraft;
+  disabled: boolean;
 }
 
 export interface SettingsSection {
@@ -30,9 +34,9 @@ export const SETTINGS_GROUPS = [
 
 // One file per section: adding a section is one new file plus one entry here.
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { id: "automations", title: "Automations", group: "factory", Component: Automations },
-  { id: "intake", title: "Intake", group: "factory", Component: Intake },
-  { id: "archive", title: "Archive", group: "factory", Component: Archive },
-  { id: "gates", title: "Gates and guardrails", group: "safety", Component: Gates },
-  { id: "decisions", title: "Decisions", group: "safety", Component: Decisions },
+  { id: "automations", title: SETTINGS_TITLES.automations!, group: "factory", Component: Automations },
+  { id: "intake", title: SETTINGS_TITLES.intake!, group: "factory", Component: Intake },
+  { id: "archive", title: SETTINGS_TITLES.archive!, group: "factory", Component: Archive },
+  { id: "gates", title: SETTINGS_TITLES.gates!, group: "safety", Component: Gates },
+  { id: "decisions", title: SETTINGS_TITLES.decisions!, group: "safety", Component: Decisions },
 ];

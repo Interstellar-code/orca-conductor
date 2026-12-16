@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardProjectView } from "../../shared/board-views";
 import type { FactorySettingsView, FactoryStatusResult, FactorySummary } from "../../shared/views";
 import type { BoardData } from "./board-model";
 import type { BoardScope } from "./tabs";
+import { onSidebarChanged } from "../panel/changed";
 
 export interface BoardReads {
   summary(scope: BoardScope): Promise<FactorySummary>;
@@ -16,11 +17,21 @@ function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonly BoardProjectView[]): Promise<BoardData> {
+async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonly BoardProjectView[], signal: AbortSignal, background: boolean): Promise<BoardData> {
   const ids = "projectId" in scope ? [scope.projectId] : projects.map(({ projectId }) => projectId);
   const [[summary, settings], statuses] = await Promise.all([
     Promise.allSettled([reads.summary(scope), "projectId" in scope ? reads.settings(scope) : null] as const),
-    Promise.allSettled(ids.map((projectId) => reads.status({ projectId }))),
+    (async () => {
+      if (!background) return Promise.allSettled(ids.map((projectId) => reads.status({ projectId })));
+      // Bound background status requests per throttle window for a large catalog.
+      const results: PromiseSettledResult<FactoryStatusResult>[] = [];
+      for (let start = 0; start < ids.length && !signal.aborted; start += 8) {
+        if (start) await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+        if (signal.aborted) break;
+        results.push(...await Promise.allSettled(ids.slice(start, start + 8).map((projectId) => reads.status({ projectId }))));
+      }
+      return results;
+    })(),
   ]);
   const intake = settings.status === "fulfilled" && settings.value?.ok ? settings.value.settings.intake : null;
   let statusError: string | null = null;
@@ -42,15 +53,41 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
 
 export function useBoardData(reads: BoardReads, scope: BoardScope | null, projects: readonly BoardProjectView[]) {
   const [refreshKey, setRefreshKey] = useState(0);
+  const epoch = useRef(0);
+  const reread = useRef<(() => void) | null>(null);
   const [loaded, setLoaded] = useState<{ scope: BoardScope; projects: readonly BoardProjectView[]; refreshKey: number; data: BoardData } | null>(null);
   useEffect(() => {
     if (!scope) return;
-    let active = true;
-    void readBoard(reads, scope, projects).then((data) => {
-      if (active) setLoaded({ scope, projects, refreshKey, data });
-    });
-    return () => { active = false; };
-  }, [reads, scope, projects, refreshKey]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    let again = false;
+    let foreground = true;
+    const poll = async () => {
+      if (signal.aborted) return;
+      if (pending) { again = true; return; }
+      pending = true;
+      const refreshKey = epoch.current;
+      const background = !foreground;
+      foreground = false;
+      try {
+        const data = await readBoard(reads, scope, projects, signal, background);
+        if (!signal.aborted) setLoaded({ scope, projects, refreshKey, data });
+      } finally {
+        pending = false;
+        if (!signal.aborted && again) { again = false; void poll(); }
+      }
+    };
+    const request = () => { void poll(); };
+    reread.current = () => { foreground = true; request(); };
+    request();
+    const unsubscribe = onSidebarChanged(request);
+    const timer = setInterval(request, 15_000);
+    return () => { controller.abort(); reread.current = null; unsubscribe(); clearInterval(timer); };
+  }, [reads, scope, projects]);
   const current = loaded?.scope === scope && loaded.projects === projects ? loaded : null;
-  return { data: current?.data ?? empty, loading: scope !== null && current?.refreshKey !== refreshKey, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
+  return { data: current?.data ?? empty, loading: scope !== null && current?.refreshKey !== refreshKey, refreshKey, refresh: () => {
+    setRefreshKey(++epoch.current);
+    reread.current?.();
+  } };
 }

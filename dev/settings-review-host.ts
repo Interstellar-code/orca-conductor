@@ -1,0 +1,43 @@
+import { PATCHABLE_PATHS, validateSettingsPatches } from "../src/shared/board-settings";
+import { FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
+import type { OrcaWorker } from "../src/worker/adapter";
+import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
+import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
+
+/** A fake Orca transport around the actual review and settings-file handlers. */
+export function settingsReviewHost(root: string, changed: (event: string, value: unknown, panel?: string) => void) {
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  const handlers = new Map<string, Handler>();
+  const board = { id: "board", surface: "editor", contributionId: "factory-board" };
+  const sidebar = { id: "sidebar", surface: "panel", contributionId: "dashboard" };
+  let inScope = true;
+  const review = registerSettingsReview({
+    handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; },
+    post(event, value, target) { changed(event, value, target?.panel); },
+  }, panel => panel === board, async command => {
+    const current = await readFactorySettings(root);
+    if (!current.ok) throw new Error(current.error.message);
+    if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
+    return { command, projectId: command.projectId, projectName: "web", root, file: ".conductor/factory.json", changes: settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema) };
+  }, async () => inScope, async ({ command }, recheck) => updateFactorySettings(root, current => {
+    const result = validateSettingsPatches(current, command.patches);
+    return result.ok ? result.settings : "invalid_settings";
+  }, { expectedRevision: command.revision, recheck }).then(result => {
+    if (result.ok) changed("changed", { runs: [] });
+    return result;
+  }));
+  return {
+    async settings() {
+      const result = await readFactorySettings(root);
+      return result.ok ? { ...result, projectId: "web", root, decisions: resolveDecisionPoints(result.settings) } : result;
+    },
+    request(name: string, input: unknown, surface: "board" | "sidebar") {
+      const handler = handlers.get(name);
+      if (!handler) throw new Error(`Unknown review request: ${name}`);
+      return handler(input, { panel: surface === "board" ? board : sidebar } as unknown as Parameters<Handler>[1]);
+    },
+    scope(value: boolean) { inScope = value; },
+    changeLabel(label: string) { return updateFactorySettings(root, current => ({ ...current, intake: { ...current.intake, github: { ...current.intake.github, label } } })); },
+    stop: review.stop,
+  };
+}

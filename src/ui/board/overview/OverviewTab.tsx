@@ -1,7 +1,7 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
-import { Button, Icon, Spinner } from "../../kit";
+import { Button, Spinner } from "../../kit";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
@@ -16,23 +16,14 @@ type OverviewProps = BoardTabProps & {
 };
 
 export function OverviewTab(props: OverviewProps) {
-  const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as { picked?: string; tipDismissed?: boolean };
-  const flowHeading = useRef<HTMLHeadingElement>(null);
+  const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as { picked?: string };
   const { scope, projects } = props;
   const all = "allProjects" in scope;
   const projectId = all ? projects.find((project) => project.projectId === state.picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
   return <section className="stack">
-    {!state.tipDismissed && <aside className="ov-tip">
-      <Icon name="info" />
-      <span className="ov-tip-text">{t("board.overview.intro")} {props.hasTab("workstreams") && t("board.overview.introWorkstreams")}</span>
-      <Button size="sm" variant="ghost" onClick={() => {
-        props.setViewState({ ...state, tipDismissed: true });
-        flowHeading.current?.focus();
-      }}>{t("board.overview.hideTip")}</Button>
-    </aside>}
     <div className="ov-flow">
     <header className="ov-flow-head">
-      <h2 ref={flowHeading} tabIndex={-1}>{t("board.overview.flow")}</h2>
+      <h2>{t("board.overview.flow")}</h2>
       <p className="muted">{t("board.overview.description")}</p>
     </header>
     {all && projectId && <label className="row ov-project">

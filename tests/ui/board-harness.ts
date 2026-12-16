@@ -46,7 +46,6 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
     else if (scenario === "loading" || scenario === "bulk-scope-unresolved") await expect(refresh).toHaveAttribute("aria-busy", "true");
     else if (scenario === "no-project") await expect(page.getByText(/Orca no longer knows this project/)).toBeVisible();
     else await expect(refresh).toBeEnabled();
-    if (feature === "overview" && scenario === "tip-dismissed") await page.getByRole("button", { name: "Hide this tip" }).click();
   }
   return errors;
 }

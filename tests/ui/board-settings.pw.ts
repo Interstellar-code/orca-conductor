@@ -8,7 +8,7 @@ const requests = (page: Page) => page.evaluate(() => {
   return host.__boardRequests;
 });
 
-for (const width of BOARD_WIDTHS) test(`Settings shows read-only sections at ${width}px`, async ({ page }) => {
+for (const width of BOARD_WIDTHS) test(`Settings shows sections at ${width}px`, async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width });
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await expect(settings.getByRole("heading", { name: "Factory settings" })).toBeVisible();
@@ -16,8 +16,8 @@ for (const width of BOARD_WIDTHS) test(`Settings shows read-only sections at ${w
     await sections(page).getByRole("button", { name: section, exact: true }).click();
     const panel = settings.getByRole("region", { name: section, exact: true });
     await expect(panel.getByRole("heading", { name: section, exact: true })).toBeVisible();
-    await expect(panel.getByRole("switch").or(panel.getByRole("combobox"))).toHaveCount(0);
-    await expect(panel.getByRole("button", { name: /Create in Orca|Add rule|Save/ })).toHaveCount(0);
+    if (section === "Automations") await expect(panel.getByRole("switch").or(panel.getByRole("combobox"))).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /Create in Orca|Add rule/ })).toHaveCount(0);
     if (section === "Intake") {
       const row = panel.getByRole("row").filter({ hasText: /files under: src\/deeply-nested-directory/ });
       await expect(row.getByText("Inactive: Unknown workstream: docs")).toBeVisible();
@@ -34,8 +34,8 @@ test("A missing repository turns off GitHub intake without reporting an automati
   await expect(labelTrigger.getByText("Not created", { exact: true })).toHaveCount(0);
   await labelTrigger.getByRole("button", { name: "Intake →", exact: true }).click();
   const source = page.locator(".bs-rows > div").filter({ hasText: "GitHub issues" });
-  await expect(source.getByText("Off", { exact: true })).toBeVisible();
-  await expect(source.getByText("No GitHub repository configured")).toBeVisible();
+  await expect(source.getByRole("switch", { name: "GitHub issues" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("textbox", { name: "Repository" })).toHaveValue("");
   await expect(page.getByText("this project’s origin")).toHaveCount(0);
 });
 
@@ -115,7 +115,7 @@ test("Archive shows retention impact, named storage, and a distinct host-wide la
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-preview-error" });
   await sections(page).getByRole("button", { name: "Archive", exact: true }).click();
   const archive = page.getByRole("region", { name: "Archive", exact: true });
-  await expect(archive.getByText("45 days", { exact: true })).toBeVisible();
+  await expect(archive.getByRole("combobox", { name: "Keep ended runs" })).toHaveValue("45");
   await expect(archive.getByText("150 runs", { exact: true })).toBeVisible();
   await expect(archive.getByRole("alert")).toContainText("Retention history unavailable");
   await expect(archive.getByText(/Next clean-up would remove/)).toHaveCount(0);
@@ -132,7 +132,7 @@ test("Settings shows the default gate values and actual decision fallbacks", asy
   await sections(page).getByRole("button", { name: "Gates and guardrails" }).click();
   const gates = page.getByRole("region", { name: "Gates and guardrails", exact: true });
   await expect(gates.getByText("2 rounds", { exact: true })).toBeVisible();
-  await expect(gates.getByText("4 h", { exact: true })).toBeVisible();
+  await expect(gates.getByRole("combobox", { name: "Escalate after" })).toHaveValue("4");
   await expect(gates.getByText(/unless its stage or incoming link sets a limit/)).toBeVisible();
   await sections(page).getByRole("button", { name: "Decisions", exact: true }).click();
   const decisions = page.getByRole("region", { name: "Decisions", exact: true });
@@ -184,7 +184,7 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await expect(page.getByText("No factory.json yet. These are the defaults.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open factory.json" })).toHaveCount(0);
   await sections(page).getByRole("button", { name: "Archive", exact: true }).click();
-  await expect(page.getByText("Forever", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Keep ended runs" })).toHaveValue("null");
   await expect(page.getByText("200 runs", { exact: true })).toBeVisible();
   await expect(page.getByText("Runs are not deleted automatically.")).toBeVisible();
   await expect(page.getByText("Last clean-up on this host: Never", { exact: true })).toBeVisible();

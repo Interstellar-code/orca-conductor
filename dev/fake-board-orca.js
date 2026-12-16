@@ -62,6 +62,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  if (params.get("manyProjects") === "yes") {
+    for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
+  }
   const activityScene = params.get("tab") === "activity" && (scenario === "board" || scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
@@ -194,6 +197,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const initialRoute = params.get("route");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  let waitingOverride;
   let bulkBusy = false;
   const bulkStatuses = new Map();
   const setScope = (all) => { allProjects = all; emit("board-scope", all); };
@@ -205,6 +209,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    setWaiting: (value) => { waitingOverride = value; },
+    changed: () => emit("changed", { runs: [] }),
     completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },
     failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
     restoreRunDetail: () => { detailFailure = false; },
@@ -230,6 +236,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       },
       async request(name, input) {
         requests.push({ name, input });
+        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
         if (edit?.has(name)) return edit.request(name, input);
         if (name === "api.panelScope") {
           if (scenario === "bulk-scope-unresolved") return new Promise(() => {});
@@ -271,7 +278,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }
             throw new Error(`Unknown workstream draft action: ${input.action}`);
           }
-          case "api.approvals": return fixture.approvals(input);
+          case "api.approvals": {
+            const view = fixture.approvals(input);
+            return waitingOverride === undefined ? view : { ...view, counts: { ...view.counts, waitingOnYou: waitingOverride }, cards: waitingOverride ? view.cards : [] };
+          }
           case "api.canReviewStop": return input.runId === params.get("stop-review");
           case "api.reviewStopInConductor":
             if (params.get("open-panel") === "error") throw new Error("Sidebar unavailable.");
@@ -362,7 +372,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }
             if (scenario === "summary-error" || scenario === "settings-history-error") throw new Error("The summary could not be read.");
             const allProjects = input.allProjects === true;
-            return { ...fixture.summary,
+            return { ...fixture.summary, ...(waitingOverride === undefined ? {} : { waitingOnYou: waitingOverride }),
               ...(overview && overviewScenario === "needs-you" ? { waitingOnYou: 5 } : {}),
               ...(allProjects ? { intake: 6, inFlight: 9, waitingOnYou: 5, shippedThisWeek: 2, escalations: 2 } : {}),
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };

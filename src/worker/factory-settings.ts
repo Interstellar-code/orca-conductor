@@ -44,6 +44,7 @@ export interface SettingsWriteOptions {
   validateTarget?: (target: RoutingRule["goesTo"]) => Promise<boolean>;
   audit?: SettingsSaveAudit;
   expectedRevision?: string;
+  recheck?: () => Promise<void>;
 }
 
 type SettingsEdit = (current: FactorySettings) => FactorySettings | "routing_rule_not_found" | "invalid_settings";
@@ -162,6 +163,7 @@ async function saveAt(
   const previous = "settings" in current ? current.settings : defaultFactorySettings();
   const revision = "revision" in current ? current.revision : "defaults";
   if (options.expectedRevision !== undefined && options.expectedRevision !== revision) return failure("stale_revision", path);
+  await options.recheck?.();
   const changed = edit(previous);
   if (typeof changed === "string") return failure(changed, path);
   const settings = validateSettings(changed);
@@ -178,6 +180,7 @@ async function saveAt(
     if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure("duplicate_routing_condition", path);
     if (!await options.validateTarget?.(rule.goesTo)) return failure("invalid_routing_target", path);
   }
+  await options.recheck?.();
   let writtenRevision = "";
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));

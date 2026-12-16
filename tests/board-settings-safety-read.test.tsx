@@ -6,7 +6,8 @@ import { Decisions } from "../src/ui/board/settings/sections/decisions";
 import type { SettingsSectionProps } from "../src/ui/board/settings/sections";
 
 const props = (settings: FactorySettings): SettingsSectionProps =>
-  ({ projectId: "project", settings, decisions: resolveDecisionPoints(settings), go: () => undefined, hasWorkstreams: false });
+  ({ projectId: "project", settings, decisions: resolveDecisionPoints(settings), go: () => undefined, hasWorkstreams: false, disabled: false,
+    draft: { read: path => path.reduce<unknown>((value, segment) => value && typeof value === "object" ? (value as Record<string, unknown>)[segment] : undefined, settings), change: () => undefined, remove: () => undefined, error: () => undefined } });
 
 describe("read-only safety settings", () => {
   it("shows saved gate values, including custom durations and the off explanation", () => {
@@ -16,7 +17,7 @@ describe("read-only safety settings", () => {
     expect(html).toContain("Default rework limit");
     expect(html).toContain("5 rounds");
     expect(html).toContain("1 day in one stage");
-    expect(html).not.toContain('role="switch"');
+    expect(html).toContain('role="switch"');
   });
 
   it("shows only the seven supported decision points and their resolved fallbacks", () => {
@@ -26,7 +27,7 @@ describe("read-only safety settings", () => {
     const html = renderToStaticMarkup(<Decisions {...props(settings)} />);
     expect(html).toContain("Inbox routing");
     expect(html).toContain("Role start");
-    expect(html.match(/Hold the item for you/g)).toHaveLength(2);
+    expect(html).toContain('value="&quot;hold&quot;" selected');
     expect(html).not.toContain("Injection screen");
     expect(html).not.toContain("Duplicate check");
     expect(html).not.toContain("Stuck or out of credits");

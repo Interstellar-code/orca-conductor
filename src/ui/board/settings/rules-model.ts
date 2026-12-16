@@ -73,7 +73,7 @@ function uniqueId(field: ConditionField, value: string, existingIds: readonly st
 }
 
 export function buildRoutingRule(draft: RuleDraft, existingIds: readonly string[]): RuleValidation {
-  if (!draft.target) return { ok: false, issues: [{ path: "goesTo", code: "required" }] };
+  if (!draft.target) return { ok: false, issues: [{ path: ["goesTo"], code: "required" }] };
   const { field, target: { workstream, block } } = draft;
   const values = draft.field === "kind" ? draft.values : draft.values.trim() ? draft.values.split(",").map((value) => value.trim()) : [];
   const when = field === "label" ? { labels: values } : field === "kind" ? { kinds: values } : { filesUnder: values };
@@ -81,7 +81,7 @@ export function buildRoutingRule(draft: RuleDraft, existingIds: readonly string[
   const parsed = RoutingRuleSchema.safeParse({ id: uniqueId(field, values[0] ?? "", existingIds), when, goesTo: { workstream, block } });
   if (parsed.success) return { ok: true, rule: parsed.data };
   return { ok: false, issues: parsed.error.issues.map((issue) => ({
-    path: issue.path.join("."),
+    path: issue.path.map(String),
     code: issue.code === "too_small" ? "required" : issue.code === "too_big" ? "too_long" : "bad_format",
   })) };
 }

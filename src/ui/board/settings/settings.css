@@ -70,6 +70,24 @@ html.light .bs-tone { color: color-mix(in srgb, var(--bs-tone) 65%, var(--fg)); 
 .bs-panel .bs-warning { color: var(--warn); }
 .bs-bad { color: var(--bad); }
 .bs-link { min-height: 22px; height: auto; padding: 0 4px; color: var(--primary); white-space: normal; }
+.bs-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.bs-panel-content { flex: 1; min-height: 0; padding: 16px 18px; overflow: auto; }
+.bs-panel-content > section { display: flex; flex-direction: column; gap: 10px; }
+.bs-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--border); background: var(--bg); }
+.bs-bar > span { flex: 1 1 180px; color: var(--muted-fg); }
+.bs-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bs-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--warn); }
+.bs-input { max-width: 100%; min-height: 28px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--fg); background: var(--bg); font: inherit; }
+.bs-input[aria-invalid="true"] { border-color: var(--bad); }
+.bs-switch { position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 99px; background: var(--muted-fg); cursor: pointer; }
+.bs-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: white; }
+.bs-switch[aria-checked="true"] { background: var(--primary); }
+.bs-switch[aria-checked="true"]::after { left: 16px; }
+.bs-switch:disabled, .bs-input:disabled { opacity: .5; cursor: default; }
+.bs-switch:focus-visible, .bs-input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bs-stepper { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.bs-panel small.bs-unsaved { color: var(--warn); }
+.bs-panel small.bs-field-error { color: var(--bad); }
 @media (max-width: 899px) {
   .bs-layout { flex-direction: column; align-items: stretch; }
   .bs-nav { flex-direction: row; flex-wrap: wrap; width: auto; gap: 4px 12px; }
@@ -77,5 +95,6 @@ html.light .bs-tone { color: color-mix(in srgb, var(--bs-tone) 65%, var(--fg)); 
   .bs-nav-group + .bs-nav-group { margin-top: 0; }
   .bs-nav-group > h3 { padding: 0 4px 0 0; }
   .bs-nav-item { width: auto; }
-  .bs-panel { padding: 12px 14px; }
+  .bs-panel { padding: 0; }
+  .bs-panel-content { padding: 12px 14px; }
 }

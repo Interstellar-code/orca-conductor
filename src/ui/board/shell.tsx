@@ -76,7 +76,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   const move = (action: BoardAction) => {
     const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
     if (!destination || !registry[destination]) return;
-    guarded(() => {
+    const navigate = () => {
       const { state, restore } = reduce(navigation, action);
       setNavigation(state);
       if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
@@ -89,7 +89,9 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
           setViews((previous) => ({ ...previous, [target.tab]: undefined }));
         }
       }
-    });
+    };
+    if (action.type === "go" && route.tab === "settings" && action.route.tab === "settings") navigate();
+    else guarded(navigate);
   };
   const go: BoardGo = (target, options) => move(options
     ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
