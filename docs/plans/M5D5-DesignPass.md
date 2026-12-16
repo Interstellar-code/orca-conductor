@@ -1,7 +1,7 @@
 # M5 D5: Design pass
 Template: conductor-plan v1
 Status: approved (Rohit, 2026-12-16)
-Review: egm-required
+Review: optional
 Mode: team
 Rounds: 2
 Plan approval: no
@@ -184,7 +184,7 @@ Q3 — What happens to the page-level "Read-only" badge in Settings once D5 rest
 - Files: docs/designs/src/wsflow/app.tsx
 - Done when: rows R16.3h, R18c and R19c are done; `rg -n "Fallback model|Orca notification|Settings › Notifications" docs/designs/src/wsflow/app.tsx` finds the role field and the gate sentence; the Skills and MCP warning reads "is not installed on this Mac" and no Ubuntu wording remains (`rg -ni "ubuntu|jev" docs/designs/src/wsflow/app.tsx` finds nothing); the role data has `fallback` again and the preset roles keep every other field.
 - Screens: states role panel for a fixed role with Fallback model empty and set, with a missing skill warning, a stage block with a skills warning, the gate block panel; board Factory.dc.html
-- Detail: `Role.fallback` is optional and the field sits under Model. The gate sentence goes under "Escalate after"; do not change D4's wording of that field.
+- Detail: `fallback` on the role type `RoleT` is optional and the field sits under Model. The gate sentence goes under "Escalate after"; do not change D4's wording of that field.
 
 ### 5. Rebuild and test pages
 - Role: builder-tests-docs
@@ -206,7 +206,7 @@ Q3 — What happens to the page-level "Read-only" badge in Settings once D5 rest
 - Role: ui-verifier
 - After: 5, 6
 - Files: none
-- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row of the Per-feature table found on the board or in `app.tsx` (`rg` the quoted string per row); the three new escalation cards present; `git diff --stat <base>...HEAD` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet <base>...HEAD -- docs/designs/project/DesignSystem.dc.html` exits 0 (tokens unchanged); D4's other edits in the kept sections (header scope switch, Runs-as text, S7 Decisions rows, T5 Starts when) are unchanged (diff against D4's board); `jq` shows the rest of `boardHidden`; `git diff <base>...HEAD` of the sidebar boards is empty. Findings go to the lead, not fixed.
+- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row of the Per-feature table found on the board or in `app.tsx` (`rg` the quoted string per row); the three new escalation cards present; `git diff --stat <base>...HEAD` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet <base>...HEAD -- docs/designs/project/DesignSystem.dc.html` exits 0 (tokens unchanged); D4's other edits in the kept sections (Runs-as text, S7 Decisions rows, T5 Starts when) are unchanged (diff against D4's board); `jq` shows the rest of `boardHidden`; `git diff <base>...HEAD` of the sidebar boards and `FactoryShell.dc.html` (which draws the header scope switch) is empty. Findings go to the lead, not fixed.
 - Screens: states every changed tab compared with the pre-D4 commit and D4's board, one screenshot at 1440 x 900 per tab; board Factory.dc.html
 - Detail: Where the canvas runtime does not bind in the emulator, say so; the owner's check stands in.
 

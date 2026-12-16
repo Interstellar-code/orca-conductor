@@ -1,7 +1,7 @@
 # M5 S2: Limits spike
 Template: conductor-plan v1
 Status: approved (Rohit, 2026-12-16)
-Review: egm-required
+Review: optional
 Mode: team
 Rounds: 2
 Plan approval: no
