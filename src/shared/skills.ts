@@ -9,7 +9,8 @@ export type SkillEntry = {
   agents: string[];
 };
 
-export type SkillReadError = "failed" | "timeout" | "unreadable";
+export type SkillReadErrorKind = "failed" | "timeout" | "unreadable";
+export type SkillReadError = { kind: SkillReadErrorKind; text: string };
 type ReadStatus = "ok" | "unreadable" | "unsupported";
 export type AgentSkillsScan = {
   skills: ReadStatus;

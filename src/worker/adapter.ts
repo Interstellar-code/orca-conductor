@@ -240,7 +240,10 @@ export class OrcaAdapter {
           }
           if (parsed?.ok) return resolve(parsed.result as T);
           const message = parsed?.error?.message ?? error?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message), { code: parsed?.error?.code ?? (typeof error?.code === "string" ? error.code : undefined) }));
+          const code = parsed?.error?.code ?? (typeof error?.code === "string" ? error.code : undefined);
+          const cliFailure = error?.killed && error.signal === "SIGTERM" && error.code == null ? "timeout"
+            : !error && parsed?.ok !== false && !parsed?.error ? "unreadable" : undefined;
+          reject(Object.assign(new Error(message), { code }, cliFailure ? { cliFailure } : undefined));
         });
       } catch (error) {
         // Node throws some failures before the call starts; Windows' length limit gets its own message, others stay as they are.
@@ -671,6 +674,15 @@ export class OrcaAdapter {
     }
     this.installed = { at: Date.now(), agents };
     return agents;
+  }
+
+  /** Orca lists all skill providers in one call, not one call per agent. */
+  skillsInstalled(): Promise<unknown> {
+    return this.runCli<unknown>(["skills", "installed"], 20_000);
+  }
+
+  mcpServers(): Promise<unknown> {
+    return this.runCli<unknown>(["mcp", "list"], 20_000);
   }
 
   /** pi's models as `provider/id`. */
