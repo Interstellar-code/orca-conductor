@@ -20143,6 +20143,7 @@ var MODEL_SUGGESTIONS = {
   codex: ["gpt-5.5", "gpt-5.5-codex", "o4-mini"],
   gemini: ["gemini-2.5-pro", "gemini-2.5-flash"]
 };
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 var name = string2().trim().min(1);
 var optionalText = string2().trim().optional().transform((value) => value ? value : void 0);
 var RuntimeSchema = object({
@@ -20657,11 +20658,11 @@ function endRun(run, { endReason, now: now2, lead }) {
     outcomeNote: lead?.note ?? ""
   };
 }
-function memberOf(run, agentId) {
-  return run.members.find((member) => member.agentId === agentId);
+function memberOf(run, agentId2) {
+  return run.members.find((member) => member.agentId === agentId2);
 }
-function updateMember(run, agentId, patch2, now2) {
-  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId ? { ...member, ...patch2 } : member) };
+function updateMember(run, agentId2, patch2, now2) {
+  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId2 ? { ...member, ...patch2 } : member) };
 }
 function upsertMember(run, member, now2) {
   const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
@@ -20686,26 +20687,26 @@ function pathsOverlap(a, b) {
   const right = normalizePath(b);
   return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
-function claimPaths(run, agentId, paths, now2) {
-  const member = memberOf(run, agentId);
+function claimPaths(run, agentId2, paths, now2) {
+  const member = memberOf(run, agentId2);
   if (!member) return { run, conflicts: [] };
   const wanted = [...new Set(paths.map(normalizePath))];
   const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
   const conflicts = wanted.flatMap(
-    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
+    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId2 && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
   );
   if (conflicts.length) return { run, conflicts };
-  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId).map((claim2) => claim2.path));
-  const added = wanted.filter((path2) => !own2.has(path2)).map((path2) => ({ role: member.role, agentId, path: path2, at: now2 }));
+  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId2).map((claim2) => claim2.path));
+  const added = wanted.filter((path2) => !own2.has(path2)).map((path2) => ({ role: member.role, agentId: agentId2, path: path2, at: now2 }));
   return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
 }
-function releaseFreeClaims(run, agentId) {
-  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || held.has(claim2.path)) };
+function releaseFreeClaims(run, agentId2) {
+  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId2 && task.state === "doing").flatMap((task) => task.files));
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId2 || held.has(claim2.path)) };
 }
-function releaseClaims(run, agentId, paths) {
+function releaseClaims(run, agentId2, paths) {
   const drop = paths ? new Set(paths.map(normalizePath)) : null;
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId || drop !== null && !drop.has(claim2.path)) };
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId2 || drop !== null && !drop.has(claim2.path)) };
 }
 var busy2 = (member) => member.state === "working" || member.state === "attention";
 function roundComplete(run) {
@@ -20721,8 +20722,8 @@ function openTasks(run) {
   return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
 }
 var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
-function heldTasks(run, agentId) {
-  return run.tasks.filter((task) => task.owner === agentId && task.state === "doing" && !waitsForVerdict(task));
+function heldTasks(run, agentId2) {
+  return run.tasks.filter((task) => task.owner === agentId2 && task.state === "doing" && !waitsForVerdict(task));
 }
 function owingMembers(run) {
   if (run.mode !== "team" || run.status !== "active") return [];
@@ -20813,32 +20814,32 @@ function summarizeBatch(run, text3, now2) {
 function markCollected(run, now2, readSeq) {
   return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy2(member) ? member : { ...member, collected: true }) };
 }
-function finishMember(run, agentId, outcome, lastMessage2, now2) {
-  const member = memberOf(run, agentId);
+function finishMember(run, agentId2, outcome, lastMessage2, now2) {
+  const member = memberOf(run, agentId2);
   if (!member) return run;
   const result2 = excerpt(lastMessage2, 4e3) || null;
-  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
-    return updateMember(run, agentId, { state: "done", result: result2, collected: false }, now2);
+  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId2).length > 0)) {
+    return updateMember(run, agentId2, { state: "done", result: result2, collected: false }, now2);
   }
-  let next = updateMember(run, agentId, { state: outcome === "failed" ? "failed" : "done", result: result2, collected: false, roundOwed: 0 }, now2);
+  let next = updateMember(run, agentId2, { state: outcome === "failed" ? "failed" : "done", result: result2, collected: false, roundOwed: 0 }, now2);
   if (run.mode === "team" && member.doneRound !== run.round) {
     const text3 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
     const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && servesRole(run, member.role, task.role));
-    next = addPost(next, { author: member.role, agentId, kind: pending ? "update" : "done", text: text3, to: [], files: [] }, now2).run;
+    next = addPost(next, { author: member.role, agentId: agentId2, kind: pending ? "update" : "done", text: text3, to: [], files: [] }, now2).run;
   }
   if (run.mode === "delegation") {
     const finished = outcome === "completed";
-    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", ...finished ? { completionRevision: (task.completionRevision ?? 0) + 1 } : {}, result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
-    return releaseClaims(next, agentId);
+    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId2 && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", ...finished ? { completionRevision: (task.completionRevision ?? 0) + 1 } : {}, result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
+    return releaseClaims(next, agentId2);
   }
-  const held = heldTasks(next, agentId);
+  const held = heldTasks(next, agentId2);
   if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now2 } : task) };
+    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId2, returnedHow: "stopped", updatedAt: now2 } : task) };
     const ids = held.map((task) => task.id).join(", ");
     next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
   }
-  const kept = new Set(next.tasks.filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
-  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId || kept.has(claim2.path)) };
+  const kept = new Set(next.tasks.filter((task) => task.owner === agentId2 && task.state === "doing").flatMap((task) => task.files));
+  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId2 || kept.has(claim2.path)) };
 }
 var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 function homeRole(run, role2) {
@@ -20902,8 +20903,8 @@ function addTasks(run, tasks, createdBy, now2) {
   if (errors.length) return { run, added: [], errors };
   return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
 }
-function claimTask(run, agentId, id9, now2) {
-  const member = memberOf(run, agentId);
+function claimTask(run, agentId2, id9, now2) {
+  const member = memberOf(run, agentId2);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
   const gate2 = openRole(run);
@@ -20918,21 +20919,21 @@ function claimTask(run, agentId, id9, now2) {
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
   if (task.files.length) {
-    const result2 = claimPaths(next, agentId, task.files, now2);
+    const result2 = claimPaths(next, agentId2, task.files, now2);
     if (result2.conflicts.length) return { run, error: `${task.id}'s files are held: ${result2.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result2.run;
   }
-  const taken = { ...task, state: "doing", owner: agentId, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
+  const taken = { ...task, state: "doing", owner: agentId2, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
-function completeTask(run, agentId, id9, result2, now2, verdict) {
+function completeTask(run, agentId2, id9, result2, now2, verdict) {
   const task = taskOf(run, id9);
   if (!task) return { run, error: `There is no task ${id9}.` };
-  if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (task.owner !== agentId2 || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
   if (!result2.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
   const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result2.trim(), verdict, acceptedAt: void 0, updatedAt: now2 };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  const next = task.files.length ? releaseClaims(run, agentId2, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
 }
 function acceptTasks(run, ids, now2) {
@@ -20948,17 +20949,17 @@ function releaseRoles(run, roles, now2) {
   for (const role2 of roles) if (!released.some((name2) => sameRole(name2, role2))) released.push(role2.trim());
   return released.length === (run.startReleased?.length ?? 0) ? run : { ...run, updatedAt: now2, startReleased: released };
 }
-function closeMember(run, agentId, now2) {
-  const member = memberOf(run, agentId);
+function closeMember(run, agentId2, now2) {
+  const member = memberOf(run, agentId2);
   if (!member || member.closedAt) return run;
-  return updateMember(run, agentId, { retired: true, closedAt: now2 }, now2);
+  return updateMember(run, agentId2, { retired: true, closedAt: now2 }, now2);
 }
-function releaseTask(run, agentId, id9, now2) {
+function releaseTask(run, agentId2, id9, now2) {
   const task = taskOf(run, id9);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id9} is not a task you are working on.` };
-  const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
+  if (!task || task.owner !== agentId2 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on.` };
+  const next = task.files.length ? releaseClaims(run, agentId2, task.files) : run;
   const ready2 = waitingOn(run, task).length === 0;
-  const marks = ready2 ? { returnedBy: agentId, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  const marks = ready2 ? { returnedBy: agentId2, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
 }
 function updateTasks(run, changes, now2) {
@@ -21035,13 +21036,13 @@ function dispatchPlan(run, gate2 = () => true) {
 function assignTasks(run, assignments, now2) {
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
   let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
-  for (const { taskId, agentId } of assignments) {
-    const member = memberOf(next, agentId);
+  for (const { taskId, agentId: agentId2 } of assignments) {
+    const member = memberOf(next, agentId2);
     const task = taskOf(next, taskId);
     if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
-    const taken = claimTask(next, agentId, task.id, now2);
+    const taken = claimTask(next, agentId2, task.id, now2);
     if (!taken.task) continue;
-    next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
+    next = updateMember(taken.run, agentId2, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
   }
   return { ...next, updatedAt: now2 };
 }
@@ -21053,10 +21054,10 @@ function rejectTask(run, id9, feedback, now2) {
   const reopened2 = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, verdict: void 0, acceptedAt: void 0, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened2 : entry) }, task: reopened2 };
 }
-function submitPlan(run, agentId, id9, text3, now2) {
+function submitPlan(run, agentId2, id9, text3, now2) {
   if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
   const task = taskOf(run, id9);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id9} is not a task you are working on. Claim it first.` };
+  if (!task || task.owner !== agentId2 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on. Claim it first.` };
   if (!text3.trim()) return { run, error: "The plan is empty." };
   const planned2 = { ...task, plan: { text: text3.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned2 : entry) }, task: planned2 };
@@ -21078,10 +21079,10 @@ function pendingPlans(run) {
 function addressedTo(post, member, run) {
   return post.to.some((to) => sameRole(to, member.role) || run !== void 0 && servesRole(run, member.role, to) || sameRole(to, member.title) || sameRole(to, TO_ALL));
 }
-function inboxOf(run, agentId) {
-  const member = memberOf(run, agentId);
+function inboxOf(run, agentId2) {
+  const member = memberOf(run, agentId2);
   if (!member) return [];
-  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId && addressedTo(post, member, run));
+  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId2 && addressedTo(post, member, run));
 }
 function leadInbox(run) {
   return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
@@ -21090,9 +21091,9 @@ function inboxText(posts) {
   if (!posts.length) return "";
   return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
 }
-function markInbox(run, agentId, seq2, now2) {
-  if (agentId === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq2) };
-  return updateMember(run, agentId, { inboxSeq: Math.max(memberOf(run, agentId)?.inboxSeq ?? 0, seq2) }, now2);
+function markInbox(run, agentId2, seq2, now2) {
+  if (agentId2 === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq2) };
+  return updateMember(run, agentId2, { inboxSeq: Math.max(memberOf(run, agentId2)?.inboxSeq ?? 0, seq2) }, now2);
 }
 function unstaffedRoles(run, gate2 = () => true) {
   if (run.status !== "active" || run.mode !== "team") return [];
@@ -21122,10 +21123,10 @@ function markVerdictsDelivered(run, taskIds, delivered, now2) {
   const ids = new Set(taskIds);
   return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
 }
-function touchMember(run, agentId, now2) {
-  const member = memberOf(run, agentId);
+function touchMember(run, agentId2, now2) {
+  const member = memberOf(run, agentId2);
   if (!member || member.retired || member.state !== "done") return run;
-  return updateMember(run, agentId, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
+  return updateMember(run, agentId2, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
 }
 var WORDS = {
   en: {
@@ -21939,6 +21940,47 @@ function uniqueIds(rows) {
   }
   return true;
 }
+var M5_SETTINGS_KEYS = [
+  "agents",
+  "fallbacks",
+  "onLimit",
+  "capacity",
+  "quietHours",
+  "stallWatch",
+  "digest",
+  "notifications",
+  "skills"
+];
+var agentId = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+var modelId = external_exports.string().regex(/^\S{1,120}$/);
+var modelKey = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}:\S{1,120}$/);
+var localTime = external_exports.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+var smallCapacity = external_exports.int().min(0).max(6);
+var agentSettings = external_exports.strictObject({
+  on: external_exports.boolean().default(true),
+  models: external_exports.array(modelId).max(50).default(() => []),
+  defaultEffort: external_exports.enum(EFFORTS).nullable().default(null),
+  atOnce: smallCapacity.nullable().default(null),
+  limitPhrases: external_exports.array(external_exports.string().min(6).max(120)).max(20).superRefine((phrases, ctx) => {
+    const seen = /* @__PURE__ */ new Set();
+    for (const [index, phrase] of phrases.entries()) {
+      const key5 = phrase.toLowerCase();
+      if (seen.has(key5)) ctx.addIssue({ code: "custom", path: [index], message: "Limit phrases must be unique." });
+      seen.add(key5);
+    }
+  }).default(() => [])
+});
+var fallbacks = external_exports.record(modelKey, external_exports.array(modelKey).max(2)).superRefine((chains, ctx) => {
+  const keys = Object.keys(chains);
+  if (keys.length > 50) ctx.addIssue({ code: "custom", message: "At most 50 fallback chains are allowed." });
+  for (const key5 of keys) {
+    const seen = /* @__PURE__ */ new Set([key5]);
+    for (const [index, candidate] of chains[key5].entries()) {
+      if (seen.has(candidate)) ctx.addIssue({ code: "custom", path: [key5, index], message: "A fallback chain cannot repeat a model or include its own model." });
+      seen.add(candidate);
+    }
+  }
+});
 var FactorySettingsSchema = external_exports.strictObject({
   version: external_exports.literal(1),
   intake: external_exports.strictObject({
@@ -21964,7 +22006,41 @@ var FactorySettingsSchema = external_exports.strictObject({
     keepAtLeast: external_exports.int().min(KEEP_AT_LEAST_MIN).max(KEEP_AT_LEAST_MAX).default(KEEP_AT_LEAST_DEFAULT)
   }).prefault({}),
   decisions: decisionsSchema.default(() => ({})),
-  commands: external_exports.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => [])
+  commands: external_exports.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => []),
+  agents: external_exports.record(agentId, agentSettings).default(() => ({})),
+  fallbacks: fallbacks.default(() => ({})),
+  onLimit: external_exports.strictObject({
+    policy: external_exports.enum(["switch", "wait-or-switch", "ask"]).default("wait-or-switch"),
+    waitMaxMinutes: external_exports.int().min(1).max(240).default(30)
+  }).prefault({}),
+  capacity: external_exports.strictObject({
+    itemsInFlight: external_exports.int().min(1).max(12).default(6),
+    perWorkstream: external_exports.record(workstreamIdSchema, smallCapacity).default(() => ({}))
+  }).prefault({}),
+  quietHours: external_exports.strictObject({
+    enabled: external_exports.boolean().default(false),
+    from: localTime.default("22:00"),
+    to: localTime.default("07:00")
+  }).refine(({ from, to }) => from !== to, { path: ["to"], message: "Quiet hours must end at a different time from their start." }).prefault({}),
+  stallWatch: external_exports.strictObject({
+    enabled: external_exports.boolean().default(true),
+    silentMinutes: external_exports.int().min(5).max(240).default(15),
+    maxNudges: external_exports.int().min(1).max(5).default(2)
+  }).prefault({}),
+  digest: external_exports.strictObject({
+    enabled: external_exports.boolean().default(true),
+    at: localTime.default("18:00")
+  }).prefault({}),
+  notifications: external_exports.strictObject({
+    gateWaits: external_exports.boolean().default(true),
+    escalations: external_exports.boolean().default(true),
+    limits: external_exports.boolean().default(true),
+    escalationIssueComment: external_exports.boolean().default(false),
+    duringQuietHours: external_exports.enum(["hold", "send"]).default("hold")
+  }).prefault({}),
+  skills: external_exports.strictObject({
+    stageCheck: external_exports.enum(["warn", "escalate"]).default("escalate")
+  }).prefault({})
 });
 function defaultFactorySettings() {
   return FactorySettingsSchema.parse({ version: 1 });
@@ -22419,7 +22495,7 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
-import { dirname as dirname10, isAbsolute as isAbsolute13, join as join33 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute14, join as join33 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -23467,7 +23543,7 @@ exec tail -f /dev/null`],
 import { randomUUID as randomUUID10 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
 import { lstat as lstat7, mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute9, join as join23 } from "node:path";
+import { dirname as dirname5, isAbsolute as isAbsolute10, join as join23 } from "node:path";
 
 // src/shared/gates.ts
 function gatePurpose(block2) {
@@ -26273,7 +26349,11 @@ async function saveAt(path2, edit, options, beforeReplace) {
   let writtenRevision = "";
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname4(path2));
-    const json2 = JSON.stringify(settings, null, 2) + "\n";
+    const document = { ...settings };
+    for (const key5 of M5_SETTINGS_KEYS) {
+      if (isDeepStrictEqual(settings[key5], FactorySettingsSchema.shape[key5].parse(void 0))) delete document[key5];
+    }
+    const json2 = JSON.stringify(document, null, 2) + "\n";
     await writeAtomic(path2, json2, async (stagedFile) => {
       writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
       await beforeReplace?.(stagedFile);
@@ -26457,6 +26537,14 @@ var boards = {
     x: 0,
     y: 0,
     is_interactive: true
+  },
+  "FactoryCapacityStates.dc.html": {
+    h: 2500,
+    page: "factory",
+    title: "Factory · Capacity states",
+    w: 1400,
+    x: 1480,
+    y: 6200
   },
   "FactoryWorkstreamsStates.dc.html": {
     h: 1500,
@@ -28191,8 +28279,8 @@ function traceRun(before, after, actor = "plugin") {
     for (const claim2 of claims) grouped.set(claim2.agentId, [...grouped.get(claim2.agentId) ?? [], claim2.path || "."]);
     return grouped;
   };
-  for (const [agentId, paths] of byAgent(after.claims.filter((claim2) => !had.has(key5(claim2))))) add("claims", "claim", "in", agentId, [], paths.join(", "));
-  for (const [agentId, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key5(claim2))))) add("claims", "release", "in", agentId, [], paths.join(", "));
+  for (const [agentId2, paths] of byAgent(after.claims.filter((claim2) => !had.has(key5(claim2))))) add("claims", "claim", "in", agentId2, [], paths.join(", "));
+  for (const [agentId2, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key5(claim2))))) add("claims", "release", "in", agentId2, [], paths.join(", "));
   if (before && after.round > prior.round && !delegation) {
     add("board", "round", "out", actor, after.members.filter((member) => member.state === "working").map((member) => member.agentId), String(after.round));
   }
@@ -30305,7 +30393,7 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
       if (active2 && active2.itemId !== item2.id) {
         throw new ApprovalActionRefused("stale", "The recorded lead is now serving another item.");
       }
-      const terminalIds = new Set(run?.members.map(({ agentId }) => agentId));
+      const terminalIds = new Set(run?.members.map(({ agentId: agentId2 }) => agentId2));
       if (leadId) terminalIds.add(leadId);
       const worktreePath = flow.workspacePath ?? item2.workspacePath ?? stage?.workspacePath ?? lead?.path ?? null;
       const workspaceId = run?.workspaceId ?? lead?.workspaceId ?? item2.workspaceId ?? null;
@@ -33429,14 +33517,14 @@ async function turnEnded(terminalId, since) {
   }
   return { ended: null, text: null };
 }
-function amendReport(run, agentId, result2) {
+function amendReport(run, agentId2, result2) {
   const text3 = excerpt(result2, 4e3);
-  const index = run.events.map((event) => event.component === "reports" && event.action === "report" && event.from === agentId).lastIndexOf(true);
+  const index = run.events.map((event) => event.component === "reports" && event.action === "report" && event.from === agentId2).lastIndexOf(true);
   return {
     ...run,
     updatedAt: now(),
-    members: run.members.map((member) => member.agentId === agentId ? { ...member, result: text3, collected: false } : member),
-    tasks: run.tasks.map((task) => task.owner === agentId && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId && entry.state === "done") ? { ...task, result: text3 } : task),
+    members: run.members.map((member) => member.agentId === agentId2 ? { ...member, result: text3, collected: false } : member),
+    tasks: run.tasks.map((task) => task.owner === agentId2 && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId2 && entry.state === "done") ? { ...task, result: text3 } : task),
     events: index < 0 ? run.events : run.events.map((event, at3) => at3 === index ? { ...event, note: excerpt(result2.replace(/\s+/g, " "), 160) } : event)
   };
 }
@@ -33742,36 +33830,36 @@ async function roleCheckLocation(run) {
   return project4?.ok ? { path: path2, projectRoot: project4.root } : { path: path2 };
 }
 var closingMembers = /* @__PURE__ */ new Set();
-async function closeMemberTab(runId, agentId, automatic) {
+async function closeMemberTab(runId, agentId2, automatic) {
   let stopped = false;
   const unchanged = () => ({ closed: false, stopped });
-  if (closingMembers.has(agentId)) return unchanged();
+  if (closingMembers.has(agentId2)) return unchanged();
   const canClose = () => {
     const run = store.get(runId);
     if (!run || run.stop) return;
-    const member = memberOf(run, agentId);
-    return member && !member.closedAt && member.state !== "working" && member.state !== "attention" && (!automatic || closableMembers(run).some((entry) => entry.agentId === agentId)) ? run : void 0;
+    const member = memberOf(run, agentId2);
+    return member && !member.closedAt && member.state !== "working" && member.state !== "attention" && (!automatic || closableMembers(run).some((entry) => entry.agentId === agentId2)) ? run : void 0;
   };
-  closingMembers.add(agentId);
+  closingMembers.add(agentId2);
   try {
     let run = canClose();
     if (!run) return unchanged();
     const workspaceId = store.lead(run.leadAgentId)?.workspaceId ?? null;
-    const session = store.member(agentId);
+    const session = store.member(agentId2);
     if (automatic && session?.surface === "chat") return unchanged();
-    if (!await isIdleAgent(agentId, workspaceId) || !canClose()) return unchanged();
+    if (!await isIdleAgent(agentId2, workspaceId) || !canClose()) return unchanged();
     if (orchestra?.holds(session)) {
       const result2 = await orchestra.stop(session.dispatchId);
       if (!result2.ok) throw new Error(result2.error ?? result2.state);
       stopped = true;
     }
     run = canClose();
-    if (!run || !await isIdleAgent(agentId, workspaceId) || !canClose()) return unchanged();
-    await orca().closeTerminal(agentId);
+    if (!run || !await isIdleAgent(agentId2, workspaceId) || !canClose()) return unchanged();
+    await orca().closeTerminal(agentId2);
     await store.mutate(runId, (current) => {
-      const next = closeMember(current, agentId, now());
+      const next = closeMember(current, agentId2, now());
       if (next === current || !automatic) return next;
-      const member = memberOf(current, agentId);
+      const member = memberOf(current, agentId2);
       return addPost(next, {
         author: "lead",
         agentId: current.leadAgentId,
@@ -33783,10 +33871,10 @@ async function closeMemberTab(runId, agentId, automatic) {
     });
     return { closed: true, stopped };
   } catch (error62) {
-    orca().orca.log(`[conductor] run ${runId}: could not close member ${agentId}: ${String(error62)}`);
+    orca().orca.log(`[conductor] run ${runId}: could not close member ${agentId2}: ${String(error62)}`);
     return unchanged();
   } finally {
-    closingMembers.delete(agentId);
+    closingMembers.delete(agentId2);
   }
 }
 async function moveAlong(runId, depth) {
@@ -33819,7 +33907,7 @@ async function moveAlong(runId, depth) {
         }
         const stamp = now();
         for (const owner of owners.keys()) next = updateMember(next, owner, { state: "working", collected: false, dispatchedAt: stamp }, stamp);
-        action2 = { kind: "verdicts", run: next, owners: [...owners].map(([agentId, taskIds]) => ({ agentId, taskIds, dispatchedAt: stamp })) };
+        action2 = { kind: "verdicts", run: next, owners: [...owners].map(([agentId2, taskIds]) => ({ agentId: agentId2, taskIds, dispatchedAt: stamp })) };
         return next;
       }
       if (step2.kind === "plans") {
@@ -33830,11 +33918,11 @@ async function moveAlong(runId, depth) {
         const stamp = now();
         let next = current;
         const owed = [];
-        for (const agentId of step2.agentIds) {
-          const member = memberOf(current, agentId);
+        for (const agentId2 of step2.agentIds) {
+          const member = memberOf(current, agentId2);
           const round = member.roundOwed === current.round;
-          owed.push({ agentId, round, taskIds: heldTasks(current, agentId).map((task) => task.id), dispatchedAt: stamp });
-          next = updateMember(next, agentId, { state: "working", collected: false, dispatchedAt: stamp, roundOwed: 0, reminders: round ? member.reminders : member.reminders + 1 }, stamp);
+          owed.push({ agentId: agentId2, round, taskIds: heldTasks(current, agentId2).map((task) => task.id), dispatchedAt: stamp });
+          next = updateMember(next, agentId2, { state: "working", collected: false, dispatchedAt: stamp, roundOwed: 0, reminders: round ? member.reminders : member.reminders + 1 }, stamp);
         }
         action2 = { kind: "remind", run: next, owed };
         return next;
@@ -33845,9 +33933,9 @@ async function moveAlong(runId, depth) {
         return started;
       }
       if (step2.kind === "tell-lead") {
-        const attention = step2.attention.map((agentId) => {
-          const member = memberOf(current, agentId);
-          return { agentId, told: member.dispatchedAt, previous: member.attentionTold };
+        const attention = step2.attention.map((agentId2) => {
+          const member = memberOf(current, agentId2);
+          return { agentId: agentId2, told: member.dispatchedAt, previous: member.attentionTold };
         });
         action2 = { kind: "tell", mail: step2.mail, previousMail: current.leadMailNotified, attention };
         let next = step2.mail ? { ...current, leadMailNotified: Math.max(current.leadMailNotified, step2.mail) } : current;
@@ -33872,26 +33960,26 @@ async function moveAlong(runId, depth) {
   if (!taken) return;
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
-    for (const { taskId, agentId } of taken.assignments) {
-      const member = memberOf(taken.run, agentId);
+    for (const { taskId, agentId: agentId2 } of taken.assignments) {
+      const member = memberOf(taken.run, agentId2);
       const task = taskOf(taken.run, taskId);
-      if (!member || !task || task.owner !== agentId || task.state !== "doing") continue;
+      if (!member || !task || task.owner !== agentId2 || task.state !== "doing") continue;
       const spec = ctx ? roleSpec(ctx, member.role) : null;
-      const sameAssignment = (current) => taskOf(current, task.id) === task && memberOf(current, agentId)?.dispatchedAt === member.dispatchedAt;
+      const sameAssignment = (current) => taskOf(current, task.id) === task && memberOf(current, agentId2)?.dispatchedAt === member.dispatchedAt;
       const valid = () => {
         const current = store.get(runId);
-        const currentMember = current && memberOf(current, agentId);
+        const currentMember = current && memberOf(current, agentId2);
         return !!current && !current.stop && current.status === "active" && sameAssignment(current) && currentMember?.state === "working" && !currentMember.retired && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
-      const sent2 = await sendWhenIdle(agentId, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
+      const sent2 = await sendWhenIdle(agentId2, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
       if (sent2) continue;
       const stale6 = !valid();
       await store.mutate(runId, (current) => {
         if (!sameAssignment(current)) return current;
-        const released = releaseTask(current, agentId, task.id, now()).run;
-        return stale6 ? updateMember(released, agentId, { state: "done" }, now()) : released;
+        const released = releaseTask(current, agentId2, task.id, now()).run;
+        return stale6 ? updateMember(released, agentId2, { state: "done" }, now()) : released;
       });
-      if (!stale6) await notReached(runId, agentId, member.dispatchedAt, { round: false, reminded: false });
+      if (!stale6) await notReached(runId, agentId2, member.dispatchedAt, { round: false, reminded: false });
     }
     await advance(runId, depth + 1);
     return;
@@ -33968,18 +34056,18 @@ async function moveAlong(runId, depth) {
   if (!sent) await store.mutate(runId, (current) => current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current);
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : `batch ${taken.round}`, note: "" }]);
 }
-async function notReached(runId, agentId, dispatchedAt, missed) {
+async function notReached(runId, agentId2, dispatchedAt, missed) {
   const run = store.get(runId);
-  const alive = await agentAlive(agentId, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
-  if (!alive) console.error(`[conductor] run ${runId}: ${agentId} is gone; its work goes back to the board`);
+  const alive = await agentAlive(agentId2, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
+  if (!alive) console.error(`[conductor] run ${runId}: ${agentId2} is gone; its work goes back to the board`);
   await store.mutate(runId, (current) => {
-    const member = memberOf(current, agentId);
+    const member = memberOf(current, agentId2);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working") return current;
-    if (!alive) return finishMember(current, agentId, "failed", "(the member's agent stopped or its terminal was closed)", now());
+    if (!alive) return finishMember(current, agentId2, "failed", "(the member's agent stopped or its terminal was closed)", now());
     const patch2 = {};
     if (missed.round) patch2.roundOwed = current.round;
     if (missed.reminded) patch2.reminders = Math.max(0, member.reminders - 1);
-    return Object.keys(patch2).length ? updateMember(current, agentId, patch2, now()) : current;
+    return Object.keys(patch2).length ? updateMember(current, agentId2, patch2, now()) : current;
   });
 }
 var DISPATCH_MARGIN_MS = 3e3;
@@ -34191,16 +34279,16 @@ ${plans.map((task) => `- ${task.id} "${task.title}" by ${task.ownerTitle}: ${exc
 
 ${extra}` };
 }
-async function withMail(runId, agentId, result2) {
+async function withMail(runId, agentId2, result2) {
   const run = store.get(runId);
   if (!run) return result2;
-  const mail = inboxOf(run, agentId);
-  const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId);
+  const mail = inboxOf(run, agentId2);
+  const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId2);
   if (!mail.length && !verdicts.length) return result2;
   await store.mutate(runId, (current) => {
-    const read = mail.length ? markInbox(current, agentId, mail.at(-1).seq, now()) : current;
+    const read = mail.length ? markInbox(current, agentId2, mail.at(-1).seq, now()) : current;
     const delivered = verdicts.length ? markVerdictsDelivered(read, verdicts.map((task) => task.id), true, now()) : read;
-    return logEvents(delivered, verdicts.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [agentId], subject: task.id, note: task.plan?.status ?? "" })), now());
+    return logEvents(delivered, verdicts.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [agentId2], subject: task.id, note: task.plan?.status ?? "" })), now());
   });
   const heading = "🧾 The lead decided on your plans:";
   const extra = [inboxText(mail), verdicts.length ? `${heading}
@@ -34212,25 +34300,25 @@ ${extra}` };
 async function lockIfAuto(ctx, leadId, mode) {
   if (ctx.effective === "auto" && !ctx.locked) await store.lockSession(leadId, mode);
 }
-function mirrorTask(run, role2, agentId, title2, task) {
+function mirrorTask(run, role2, agentId2, title2, task) {
   const result2 = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
   const id9 = result2.added[0]?.id;
-  const mirrored = { ...result2.run, tasks: result2.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId, ownerTitle: title2 } : entry) };
+  const mirrored = { ...result2.run, tasks: result2.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId2, ownerTitle: title2 } : entry) };
   return id9 ? attachPacket(mirrored, id9) : mirrored;
 }
-function contextEvent(agentId, spec, continued, note = "") {
-  return { component: "contexts", action: continued ? "continue" : "start", direction: "out", from: "plugin", to: [agentId], subject: spec.name, note: note || runtimeLabel(spec) };
+function contextEvent(agentId2, spec, continued, note = "") {
+  return { component: "contexts", action: continued ? "continue" : "start", direction: "out", from: "plugin", to: [agentId2], subject: spec.name, note: note || runtimeLabel(spec) };
 }
 function leadTeamRun(leadId) {
   const run = store.leadRun(leadId, false);
   return run?.mode === "team" ? run : void 0;
 }
-async function memberTeamRun(agentId) {
-  const found = store.memberRun(agentId);
-  const seen = found ? memberOf(found, agentId) : void 0;
+async function memberTeamRun(agentId2) {
+  const found = store.memberRun(agentId2);
+  const seen = found ? memberOf(found, agentId2) : void 0;
   if (!found || !seen || found.mode !== "team") return null;
-  const run = seen.state === "done" && !seen.retired ? await store.mutate(found.id, (current) => touchMember(current, agentId, now())) : found;
-  return { run, member: memberOf(run, agentId) };
+  const run = seen.state === "done" && !seen.retired ? await store.mutate(found.id, (current) => touchMember(current, agentId2, now())) : found;
+  return { run, member: memberOf(run, agentId2) };
 }
 function overlappingRoles(specs) {
   const pairs = [];
@@ -34536,7 +34624,7 @@ ${task}` : task, spec.name));
         ...warnings.length ? ["", "Warnings:", ...warnings.map((warning) => `- ${warning}`)] : [],
         "",
         "End your turn now: the plugin messages you when the members have reported, and when one writes to you or needs the user."
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title: memberTitle2, state }) => ({ role: role2, agentId, title: memberTitle2, state })) });
+      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId2, title: memberTitle2, state }) => ({ role: role2, agentId: agentId2, title: memberTitle2, state })) });
     }
   });
   const BriefInput = object({
@@ -34856,7 +34944,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           taskBoardText(run, leadReadsOne),
           "",
           "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
-        ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId, title: title2 }) => ({ role: role2, agentId, title: title2 })) });
+        ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId2, title: title2 }) => ({ role: role2, agentId: agentId2, title: title2 })) });
       } finally {
         if (authorized) starting.delete(agent.id);
       }
@@ -35032,12 +35120,12 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       agentId: string2().optional().describe("The member's agent id, when several members share a role"),
       message: string2().min(1)
     }),
-    async execute({ role: role2, agentId, message: message3 }, { agent }) {
+    async execute({ role: role2, agentId: agentId2, message: message3 }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
       if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      const member = agentId ? memberOf(run, agentId) : [...run.members].reverse().find((entry) => role2 !== void 0 && servesRole(run, entry.role, role2) && !entry.retired);
-      if (!member) return fail(`No member of run ${run.id} matches ${agentId ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
+      const member = agentId2 ? memberOf(run, agentId2) : [...run.members].reverse().find((entry) => role2 !== void 0 && servesRole(run, entry.role, role2) && !entry.retired);
+      if (!member) return fail(`No member of run ${run.id} matches ${agentId2 ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
       if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       const spec = roleSpec(ctx, member.role);
       const header = spec ? headerFor(spec) : "";
@@ -35438,7 +35526,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
   });
   return {
     lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
-    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId) => agentId))
+    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId2) => agentId2))
   };
 }
 var TOOLS = buildTools();
@@ -39710,6 +39798,183 @@ function createOverviewApi(deps) {
   } };
 }
 
+// src/worker/capacity.ts
+import { isAbsolute as isAbsolute9 } from "node:path";
+var defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
+var defaultWorkstreamCap = 1;
+var unreadable2 = { ok: false, limit: "settings", used: 0, max: 0 };
+function readCapacity(settings, workstreams, agents) {
+  const caps = /* @__PURE__ */ new Map();
+  const savedCaps = settings.capacity?.perWorkstream;
+  for (const id9 of workstreams) caps.set(id9, savedCaps && Object.hasOwn(savedCaps, id9) ? savedCaps[id9] : defaultWorkstreamCap);
+  const atOnce = /* @__PURE__ */ new Map();
+  for (const agent of agents) {
+    const config2 = settings.agents?.[agent];
+    if (config2?.on !== false && config2?.atOnce != null) atOnce.set(agent, config2.atOnce);
+  }
+  return { inFlight: settings.capacity?.itemsInFlight ?? defaultInFlight, caps, atOnce };
+}
+function slotUsage(items, projectId2) {
+  let used = 0;
+  const perWorkstream = /* @__PURE__ */ new Map();
+  for (const item2 of items) {
+    const flow = item2.flow;
+    if (item2.projectId !== projectId2 || !flow?.workstream || flow.takenOver || flow.terminal || item2.status === "ended" || item2.status === "shipped") continue;
+    used++;
+    increment(perWorkstream, flow.workstream);
+  }
+  return { items: used, perWorkstream };
+}
+function increment(counts, key5) {
+  counts.set(key5, (counts.get(key5) ?? 0) + 1);
+}
+function agentUsage(runs, records, log) {
+  const usage = /* @__PURE__ */ new Map();
+  const counted = /* @__PURE__ */ new Set();
+  for (const run of runs) {
+    if (run.status !== "active" || run.endedAt) continue;
+    const lead = records.lead(run.leadAgentId);
+    if (lead && !lead.endedAt && !counted.has(run.leadAgentId)) {
+      increment(usage, lead.team.lead.agent);
+      counted.add(run.leadAgentId);
+    }
+    for (const member of run.members) {
+      if (member.retired || counted.has(member.agentId)) continue;
+      const record2 = records.member(member.agentId);
+      if (!record2) {
+        log(`Capacity: no session record for ${member.title} (${member.agentId}) in ${run.id}.`);
+        continue;
+      }
+      increment(usage, record2.agent);
+      counted.add(member.agentId);
+    }
+  }
+  return usage;
+}
+function checkLimits(limits, usage, workstream, opts = {}) {
+  let denial;
+  if (!opts.handoff && limits.inFlight !== null && usage.items >= limits.inFlight) {
+    denial = { ok: false, limit: "items", used: usage.items, max: limits.inFlight };
+  }
+  const cap = limits.caps.get(workstream);
+  const usedSlots = (usage.perWorkstream.get(workstream) ?? 0) - Number(usage.selfWorkstream === workstream);
+  if (cap !== void 0 && usedSlots >= cap) denial ??= { ok: false, limit: "workstream", used: usedSlots, max: cap };
+  if (opts.agents?.length && limits.atOnce.size) {
+    const demand = /* @__PURE__ */ new Map();
+    for (const agent of opts.agents) if (limits.atOnce.has(agent)) increment(demand, agent);
+    for (const [agent, extra] of demand) {
+      const max = limits.atOnce.get(agent);
+      const used = usage.agents?.get(agent) ?? 0;
+      if (used + extra > max) denial ??= { ok: false, limit: "agent", used, max, agent };
+    }
+  }
+  return denial ?? { ok: true };
+}
+function slotReason({ limit, used, max, agent }) {
+  if (limit === "settings") return "Waiting: factory.json cannot be read";
+  if (limit === "agent" && agent) {
+    const name2 = agent[0].toUpperCase() + agent.slice(1);
+    return `Waiting for a free ${name2} session (${used} of ${max} at once)`;
+  }
+  return `Waiting for a free slot (${used} of ${max} slots)`;
+}
+function appliedLimits(workstreams) {
+  return { ...readCapacity({}, workstreams, []), inFlight: null };
+}
+function waitingCandidates(items, projectId2, entries, workstreams, settingsReadable) {
+  const candidates = [];
+  for (const { item: item2, identity, target: target4 } of entries) {
+    const visit5 = item2.visits[identity.ordinal];
+    if (!visit5 || visit5.leftAt || visit5.workstream !== target4.workstream) continue;
+    const flow = workstreams.get(target4.workstream);
+    const block2 = target4.block ?? (flow ? flow.blocks.find(({ kind: kind2 }) => kind2 === "start")?.id : visit5.stage);
+    if (visit5.stage === block2 && block2) {
+      candidates.push({ item: item2, itemId: item2.id, workstreamId: target4.workstream, at: visit5.at, kind: "start" });
+    }
+  }
+  for (const item2 of items) {
+    const flow = item2.flow;
+    const handoff2 = flow?.pendingHandoff;
+    if (item2.projectId !== projectId2 || !handoff2 || !flow.visit || !flow.workstream || flow.held || flow.takenOver || flow.terminal || flow.awaiting?.kind === "escalation" || item2.status === "escalated" || item2.status === "shipped" || item2.status === "ended") continue;
+    if (settingsReadable && !workstreams.get(flow.workstream)?.blocks.some(({ id: id9 }) => id9 === flow.block)) continue;
+    candidates.push({ item: item2, itemId: item2.id, workstreamId: handoff2.target.workstream, at: handoff2.at, kind: "handoff" });
+  }
+  return candidates.sort(compareAdmissions);
+}
+var capacitySelector = external_exports.union([
+  external_exports.strictObject({ projectId: external_exports.string().min(1) }),
+  external_exports.strictObject({ allProjects: external_exports.literal(true) })
+]);
+function createCapacityApi({ adapter, store: store2, items, state, readSettings, log }) {
+  async function capacity(selector2) {
+    const selection = capacitySelector.parse(selector2);
+    const allProjects = "allProjects" in selection;
+    let projects;
+    if (allProjects) {
+      const result2 = await adapter.orca.host.call("project.list", {});
+      projects = result2.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ projectId: id9, root: path2 }] : []);
+    } else {
+      const project4 = await factoryRoot(adapter, selection);
+      if (!project4.ok) throw new Error(project4.error.message);
+      projects = [project4];
+    }
+    if (!projects.length) return [];
+    const [allItems] = await Promise.all([items.all(), store2.load()]);
+    const usedAgents = agentUsage(store2.allRuns(), store2, log);
+    const views = await Promise.all(projects.map(async ({ projectId: projectId2, root }) => {
+      const [config2, control] = await Promise.all([readSettings(root), state.isPaused(projectId2)]);
+      const catalog2 = await readWorkstreamCatalog(root).catch((error62) => {
+        if (config2.ok) throw error62;
+        return { files: [], bad: [] };
+      });
+      const workstreams = new Map(catalog2.files.map(({ id: id9, flow }) => [id9, flow]));
+      const slots = slotUsage(allItems, projectId2);
+      const limits = config2.ok ? appliedLimits(/* @__PURE__ */ new Set([...workstreams.keys(), ...slots.perWorkstream.keys()])) : null;
+      const usage = { ...slots, agents: usedAgents };
+      const waiting = [];
+      if (!control.paused) {
+        const entries = await items.engineRouteEntries(projectId2);
+        for (const { item: item2, workstreamId, at: at3, kind: kind2 } of waitingCandidates(allItems, projectId2, entries, workstreams, config2.ok)) {
+          const handoff2 = kind2 === "handoff";
+          const otherUsage = handoff2 && item2.flow?.workstream === workstreamId ? { ...usage, selfWorkstream: workstreamId } : usage;
+          const denial = limits ? checkLimits(limits, otherUsage, workstreamId, { handoff: handoff2 }) : unreadable2;
+          if (!denial.ok) waiting.push({
+            itemId: item2.id,
+            label: itemLabel(item2),
+            title: item2.title,
+            workstreamId,
+            since: at3,
+            kind: kind2,
+            limit: denial.limit,
+            text: slotReason(denial)
+          });
+        }
+      }
+      const configured = config2.ok ? config2.settings.agents : {};
+      const agents = [.../* @__PURE__ */ new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
+      return {
+        projectId: projectId2,
+        inFlight: { used: slots.items, max: limits?.inFlight ?? null },
+        workstreams: catalog2.files.map(({ id: id9, flow }) => ({
+          id: id9,
+          name: flow.name,
+          used: slots.perWorkstream.get(id9) ?? 0,
+          cap: limits?.caps.get(id9) ?? null
+        })),
+        agents: agents.map((agent) => ({
+          agent,
+          used: usedAgents.get(agent) ?? 0,
+          max: limits?.atOnce.get(agent) ?? null,
+          on: configured[agent]?.on ?? true
+        })),
+        waiting
+      };
+    }));
+    return allProjects ? views : views[0];
+  }
+  return { capacity };
+}
+
 // src/worker/board-overview-history.ts
 var relevant = (event) => event.kind === "team" && event.action === "finished" || event.kind === "conductor" && (event.action === "shipped" || event.action === "stage-started");
 function createOverviewHistory(events) {
@@ -39910,7 +40175,7 @@ function createBoardRunsApi(deps) {
         worktreePath,
         worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
         ask,
-        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title: title2 }) => ({ agentId, title: title2 })) : []
+        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId: agentId2, title: title2 }) => ({ agentId: agentId2, title: title2 })) : []
       };
     }
   };
@@ -40063,7 +40328,7 @@ async function leadView(deps, lead, describe3, size = "full") {
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
     // A compact (older) session that has ended no longer waits on its brief.
     pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
-    run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe3(run), size) : null,
+    run: run ? runView(run, (agentId2) => deps.store.member(agentId2), await describe3(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
   };
 }
@@ -40167,7 +40432,7 @@ async function focusedProjectInfo(adapter, workspaces, projects) {
 }
 var approvalsSelector = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute9).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute10).optional(),
   allProjects: external_exports.boolean().optional()
 });
 var approvalsQuery = approvalsSelector.extend({
@@ -40849,7 +41114,7 @@ ${prompt}`, focus: false });
     leadRuns: async ({ terminalId }) => {
       const describe3 = runDescriptions();
       const runs = store2.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return Promise.all(runs.map(async (run) => runView(run, (agentId) => store2.member(agentId), await describe3(run))));
+      return Promise.all(runs.map(async (run) => runView(run, (agentId2) => store2.member(agentId2), await describe3(run))));
     },
     archivedRuns: async ({ projectPath } = {}) => store2.archivedRuns(projectPath),
     factorySettings: async (selector2 = {}) => {
@@ -40882,7 +41147,7 @@ ${prompt}`, focus: false });
       if (selector2.projectId !== void 0 || selector2.workspacePath !== void 0) return routingFailure("invalid_selector", "Select one project or all projects.");
       const listed = await orca2.host.call("project.list", {}).catch(() => null);
       if (!listed) return routingFailure("host_failed", "Could not read the projects from the Orca host.");
-      const reads = listed.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [projectRouting({ ok: true, projectId: id9, root: path2 }).then((view) => ({ ...view, projectId: id9 }))] : []);
+      const reads = listed.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute10(path2) ? [projectRouting({ ok: true, projectId: id9, root: path2 }).then((view) => ({ ...view, projectId: id9 }))] : []);
       return { ok: true, projects: await Promise.all(reads) };
     },
     routingTest: async (input3 = {}) => {
@@ -40919,7 +41184,7 @@ ${prompt}`, focus: false });
       const selected = allProjects ? null : await factoryRoot(adapter, selector2);
       if (selected && !selected.ok) throw new Error(selected.error.message);
       const { projects: projects2 } = await orca2.host.call("project.list", {});
-      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path: path2, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ ok: true, projectId: id9, root: path2, projectName: name2 || baseName(path2) }] : []);
+      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path: path2, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute10(path2) ? [{ ok: true, projectId: id9, root: path2, projectName: name2 || baseName(path2) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
@@ -41421,6 +41686,7 @@ ${prompt}`, focus: false });
       },
       ownerNeededCodes: /* @__PURE__ */ new Set(["gate-timeout", "rework-limit"])
     }),
+    ...createCapacityApi({ adapter, store: store2, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message3) => orca2.log(message3) }),
     boardTeams,
     async boardTeamDelete(input3) {
       const { projectId: projectId2, ...remove } = external_exports.strictObject({
@@ -42442,7 +42708,7 @@ var ApprovalService = class {
 };
 
 // src/worker/automations.ts
-import { isAbsolute as isAbsolute10 } from "node:path";
+import { isAbsolute as isAbsolute11 } from "node:path";
 var unverifiedAutomationPort = {
   async list() {
     return { kind: "unsupported" };
@@ -42455,7 +42721,7 @@ function quote(value) {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function automationSpecs(settings) {
-  if (!isAbsolute10(settings.executable)) throw new Error("Automation executable must be an absolute path");
+  if (!isAbsolute11(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project4 = quote(settings.project);
   const specs = [{
@@ -45011,11 +45277,18 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
 var text2 = (value) => Array.isArray(value) ? value.length ? value.join(", ") : "None" : value === null || value === void 0 ? "None" : typeof value === "boolean" ? value ? "On" : "Off" : String(value);
 var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", gates: "Gates and guardrails", decisions: "Decisions" };
 var days = (value) => value === null ? "Forever" : `${value} days`;
 var duration3 = (value) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id9, fallback }) => [id9, fallback]));
 var PATCHABLE_PATHS = [
+  { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
+  {
+    path: ["capacity", "perWorkstream", (segment) => workstreamIdSchema.safeParse(segment).success],
+    section: "capacity",
+    label: (path2) => `${path2[2]} at once`,
+    valueText: (value) => String(value ?? 1)
+  },
   ...[
     [["intake", "github", "enabled"], "intake", "GitHub issues", text2],
     [["intake", "github", "label"], "intake", "Label", text2],
@@ -45639,7 +45912,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
 }
 
 // src/worker/board-owner.ts
-import { isAbsolute as isAbsolute11 } from "node:path";
+import { isAbsolute as isAbsolute12 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual7 } from "node:util";
 var input2 = external_exports.strictObject({ runId: external_exports.string().regex(REOPEN_RUN_ID) });
 var StopRefused = class extends Error {
@@ -45727,7 +46000,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     if (!run) throw new StopRefused("The active run was not found.");
     if (run.stop || run.status !== "active") throw new StopRefused("The run has already ended or is stopping.");
     const lead = store2.lead(run.leadAgentId);
-    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute11(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
+    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute12(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
       throw new StopRefused("The run no longer has the same lead and workspace binding.");
     }
     return { run, binding: {
@@ -47071,9 +47344,9 @@ function createRetention(deps) {
 
 // src/worker/workstream-delete.ts
 import { mkdir as mkdir14, mkdtemp, readFile as readFile17, readdir as readdir11, rename as rename6, rm, unlink as unlink8 } from "node:fs/promises";
-import { dirname as dirname9, isAbsolute as isAbsolute12, join as join32 } from "node:path";
+import { dirname as dirname9, isAbsolute as isAbsolute13, join as join32 } from "node:path";
 var digest4 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
-var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute12), id: workstreamIdSchema });
+var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute13), id: workstreamIdSchema });
 var item = external_exports.strictObject({
   itemId: external_exports.string().refine(isWorkItemId),
   label: external_exports.string(),
@@ -47948,7 +48221,7 @@ async function archiveFactoryRuns(store2, items, now2) {
 async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, stop, workstreamEdits, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
-  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path: path2, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute13(path2) ? [{ projectId: id9, projectPath: path2, projectName: name2 || baseName(path2) }] : []);
+  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path: path2, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute14(path2) ? [{ projectId: id9, projectPath: path2, projectName: name2 || baseName(path2) }] : []);
   const recoveredProjects = /* @__PURE__ */ new Set();
   const recoveringProjects = /* @__PURE__ */ new Map();
   const recoverProject = (project4) => {
@@ -48117,7 +48390,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const session = store2.member(id9);
       const runId = session?.launchedFor?.runId;
       const run = runId ? store2.get(runId) : store2.memberRun(id9);
-      const member = run?.members.find(({ agentId }) => agentId === id9);
+      const member = run?.members.find(({ agentId: agentId2 }) => agentId2 === id9);
       return !run || run.status !== "active" || !!run.stop || !member || !!member.retired || !!member.closedAt;
     },
     async ownerSettings(id9) {
@@ -48181,6 +48454,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardTeamRead",
     "boardTeamSave",
     "boardTeams",
+    "capacity",
     "factorySettings",
     "factoryStatus",
     "factorySummary",
