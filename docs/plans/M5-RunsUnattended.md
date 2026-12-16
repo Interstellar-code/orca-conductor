@@ -189,7 +189,7 @@ Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
 
 ## 5. Running alongside M2, M3 and M4
 
-M2, M3 and M4 are complete and on main, so nothing in M5 waits for them. M5's Settings screens wait for Settings PR 1 (section files, read-only) and their saving for Settings PR 2 (5.4 item 10). D5 waits for neither.
+M2, M3 and M4 are complete and on main, so nothing in M5 waits for them. Settings PR 1 (section files, read-only) is merged; M5's Settings tasks wait for Settings PR 2 (the save path; 5.4 item 10). D5 does not.
 
 ### 5.1 What can start now
 
@@ -216,14 +216,14 @@ M2, M3 and M4 are complete and on main, so nothing in M5 waits for them. M5's Se
 | F16.2 | New escalation reasons `out-of-credits`, `agent-off`, `stalled` | F5.6 `awaiting.code` list; F10 `CARD_ACTIONS` | Card actions provided (additive table). **Gap 5**: the code list is a closed enum with no stated rule for additions |
 | F16.2, F17.1, F18, F19 | New optional `factory.json` sections | F5.6 decision 4 (strict, additive later keys) | Provided; an older worker rejects the file (K4), so all M5 keys land in one schema commit (decision 3) |
 | F16.2, F17.2 | The `stuck` point read by the engine | F5.6 table names F16 and F17 as readers | Provided |
-| F16.3, F17.1, F18, F19 | Register a Settings section, save its values and remove its `HIDDEN_SECTIONS` row | M4 F15.1 Decision 4; Settings polish PR | Partly: `HIDDEN_SECTIONS` and `PATCHABLE_PATHS` are on main; the section files and the save path come from the Settings polish PR (5.4 item 10) |
+| F16.3, F17.1, F18, F19 | Register a Settings section, save its values and remove its `HIDDEN_SECTIONS` row | M4 F15.1 Decision 4; Settings PR 1 and PR 2 | Partly: `HIDDEN_SECTIONS` and `PATCHABLE_PATHS` are on main; section files come from PR 1, the save path from PR 2 (5.4 item 10) |
 | F16.3 | Header chip slot, strip text | M4 F12.1 | Partly: the header and strip exist, with no chip slot (5.3 item 22) |
 | F16.3 | Member states in the run report | M3 F11.5, M4 F12.3 | Provided as hidden. **Gap 6**: who owns "replaced" (F11.5 says F19; M4 and D4 say F16) |
 | F16.3 | A fourth edit to `Role` in `src/shared/team.ts` | M4 collision point 3 (F5.7, F13.5, F14.2 in order) | **Gap 7**: F16's field is not in that order |
 | F17.1 | An admission seam in place of "one item per workstream" | F8 item 11 | **Gap 8**, still open: the rule is fixed in `src/shared/engine.ts`; capacity-cycle detection assumes 1 |
 | F17.2 | One start-hold check shared by pause and quiet hours | F9 pause, F6 `factory pending` exit 4 | **Gap 9**, partly closed: `startHold` exists (pause only); some places still read the pause directly |
 | F17.2 | An engine tick to hang the stall watch on | F8 `engine.onTick` | Provided |
-| F17.2 | The third limit in the Gates note | M4 F15.2 Decision 4 | Provided (`GatesSettings` shows two limits) |
+| F17.2 | The third limit in the Gates note | M4 F15.2 Decision 4 | Provided (`Gates` in `sections/gates.tsx` shows two limits) |
 | F18 | Comment on a GitHub issue | F6 GitHub client (`gh api`) | **Gap 10**, closed: `addComment` is in `src/worker/github.ts` |
 | F18 | Every gate, escalation and ship event carries `projectId` | F9 scope, F5.6 events | Provided for new events |
 | F18 | "A line in the conductor chat" | none | **Gap 11**: no plan has a conductor chat (decision 6) |
@@ -278,9 +278,10 @@ Items 1 to 4, 8 and the rest of 9 are not on main, so F16.2, F17.1 and F17.2 reo
 7.  **M5 canvas row (V10):** D5 reserves y 6200, below D4's maximum occupied bottom y 6100 (Settings safety); x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4. Each feature registers its own entry after D5 task 6; the merged layout must not overlap.
 8.  **M5 canvas exit:** after all five feature boards merge, the owner patch-publishes the changed canvas files with the final `canvas.json` and checks the merged layout live. Separate from D5's restore check.
 9.  **M6 seam:** F22.2 hooks F16.2's `onMemberLimit` ahead of the Agents policy after F16.2 and F19 merge, apart from F21.2's task-done hook. M5 adds no Jev behavior.
-10. **Settings saves and section files:** main's Settings tab is read-only and the worker has no `settingsPatch` handler. Settings PR 1 (`docs/plans/BoardSettingsPolish.md`, branch `board/ui-polish`) splits `settings-tab.tsx` into `src/ui/board/settings/sections/<id>.tsx`, with `sections/index.ts` as the only section list; it stays read-only. Settings PR 2, not planned yet, delivers the one save path (the board proposes a change, the verified sidebar confirms it; Rohit, 2026-12-16), first for Intake, Gates, Decisions and Archive. F16.3, F17.1, F17.2, F18 and F19 start their Settings screens after PR 1 and their saving after PR 2. No M5 plan builds a direct-save handler. `applyPatch` (`src/shared/board-settings.ts`) handles only `intake.*` paths; PR 2 generalizes it. The same rule covers `controls.tsx` (`Switch`, `FieldError`, a stepper), which is not on main.
-11. **Engine files (`src/shared/engine.ts`, `src/worker/engine.ts`):** F16.2, F17.1 and F17.2 all edit them. Merge one at a time, in that order.
+10. **Settings saves and section files:** the Settings tab is read-only and the worker has no `settingsPatch` handler. Settings PR 1 (#250, merged as `bffa18b`) split `settings-tab.tsx` into `src/ui/board/settings/sections/<id>.tsx`, with `sections/index.ts` as the only section list; the tab stays read-only. Settings PR 2, not planned yet, delivers the one save path (the board proposes a change, the verified sidebar confirms it; Rohit, 2026-12-16), first for Intake, Gates, Decisions and Archive. The Settings tasks of F16.3, F17.1, F17.2, F18 and F19 start after PR 2; their other tasks do not wait. No M5 plan builds a direct-save handler. `applyPatch` (`src/shared/board-settings.ts`) handles only `intake.*` paths; PR 2 generalizes it. PR 2 also owns the fake proposal for the harness and `controls.tsx` (`Switch`, `FieldError`, a stepper), which is not on main; its plan should name all of these. `isRegistered(id)` in `sections/index.ts` is F18 task 7's.
+11. **Engine files (`src/shared/engine.ts`, `src/worker/engine.ts`, `src/worker/stage-runner.ts`):** edited one plan at a time, in this order: F16.2, F17.1, F17.2, F19 task 5.
 12. **Board reads:** a new `api.*` read is joined in `createApi` (`src/worker/api.ts`) and works on the board only when its name is in `boardMethods` (`src/worker/main.ts`).
+13. **Shared M5 branch:** all M5 plans build on one shared branch started from `origin/main` at `bffa18b` or later, so it contains Settings PR 1; "merged" between M5 plans means present on that branch.
 
 ### 5.5 Order
 
@@ -294,12 +295,18 @@ flowchart LR
   F162 --> F163[F16.3 on screen]
   F151[M4 F15.1, F12.1, F12.3] --> F163
   F142[M4 F14.2] --> F163
-  SP[Settings polish PR] --> F163
-  SP --> F171
-  SP --> F172
-  SP --> F18
-  SP --> F19
+  PR1[Settings PR 1] --> PR2[Settings PR 2]
+  PR2 -->|Settings tasks| F163
+  PR2 -->|Settings tasks| F171
+  PR2 -->|Settings tasks| F172
+  PR2 -->|Settings tasks| F18
+  PR2 -->|Settings tasks| F19
   F162 --> F171
+  F162 --> F172
+  F162 --> F18
+  F162 --> F19
+  F163 --> F171T8[F17.1 task 8]
+  F171 --> F171T8
   F8 --> F171[F17.1 capacity]
   F9[M2 F9] --> F172[F17.2 quiet hours, stall]
   F171 --> F172
@@ -323,7 +330,7 @@ Three lanes: limits (F16.x), capacity and quiet (F17.x, then F18), skills (F19).
 
 1.  **Detection is guesswork (R4).** Limit messages differ per CLI and change between versions. S2 fixes the list; the start-failure rule is the fallback signal; owners can add phrases.
 2.  **The member swap** touches the busiest file (`collab.ts`) late. If S2 shows the swap is unreliable, the fallback is: end the member, mark its tasks open, and let the lead reassign them on the next model.
-3.  **Settings waits on two PRs.** M5 Settings screens wait for PR 1; saving from them waits for PR 2, which has no plan yet. The worker half starts first; if something gives, the slip order is: the digest's Activity view, the role "Fallback model" override, MCP servers in the skills scan.
+3.  **Settings waits on PR 2.** PR 1 is merged; M5's Settings tasks wait for PR 2, which has no plan yet. The worker half starts first.
 4.  **Quiet hours and gates.** Gates keep waiting at night and on main the 4 h "escalate after" clock keeps running. F17.2 holds the clocks during quiet hours, with no switch, so no gate or stage timeout escalates at 03:00. Work a running team still has to do, staffing its members included, goes on.
 5.  **Notifications while Orca is closed** may be lost (S2 item 4). The digest and Approvals stay the record.
 6.  **Live check:** harnesses don't prove limits or nights. The exit needs one real overnight run on the Mac.
@@ -336,11 +343,11 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 2.  **Stall watch and daily digest run in the worker** (engine tick and a daily timer, "Conductor · no agent"), not as Orca automations with Claude Haiku as drawn. No credits used, no R5 risk, deterministic text, and quiet hours apply in one place.
 3.  **Where settings live:** agents, chains, the limit policy, capacity, quiet hours and notifications in the project's `factory.json` (one schema commit for all M5 keys); limit state machine-wide in `~/.orca-conductor/limits.json`. Items in flight and workstream caps count per project; an agent's At once counts across the Mac. Settings travel with the repo (settled decision), and a usage limit belongs to the account, not the project.
 4.  **Lead or member out of credits:** a member is replaced as "ui 2" on the next model with its open tasks; a lead's stage restarts on the next model. Neither counts as a rework try, otherwise a limit eats the item's retry budget.
-5.  **Role "Fallback model":** ship it as an optional override on top of the Settings chains. It is drawn and M4 hid it for F16; it is the first thing to drop if time runs short.
+5.  **Role "Fallback model":** ship it as an optional override on top of the Settings chains. It is drawn and M4 hid it for F16.
 6.  **"A line in the conductor chat":** there is no conductor chat in v1. Notifications are Orca notifications; the item is already in Approvals and Activity. D5 changes the design text in D5.
 7.  **Digest delivery:** an Orca notification at 18:00 with the counts, plus an Activity row that opens the full digest grouped by project. Nothing written into the repo, the same rule as M4 decision 7 (no files in the repo).
 8.  **Mac only:** Settings › "Capacity and hosts" becomes "Capacity", the Skills scan covers the Mac only, all Ubuntu text goes (M2 decision 2).
-9.  **Ask the M2 to M4 plans for the small additions in section 5.3** during their current EGM rounds, rather than M5 reopening merged code. This is the main lever on the Dec 23 date.
+9.  **Ask the M2 to M4 plans for the small additions in section 5.3** during their current EGM rounds, rather than M5 reopening merged code.
 10. **Date:** no deadline (Rohit, 2026-12-16; replaces "Dec 23 stays"). Quality decides when a feature is done; due dates in this plan and the feature plans are void, and nothing is cut to meet one.
 
 No questions are open. Each feature plan raises its own.

@@ -42,7 +42,7 @@ export function fixtureFor(scenario: BoardScenario) {
     automations: quiet ? [] : [
       { name: "Intake sweep", enabled: true, lastRunAt: ago(1), nextAt: null,
         state: long || scenario === "automation-error" ? "error" : "ran", reason: null,
-        detail: long ? "The automation could not read the upstream source after refreshing its local configuration." : null },
+        detail: long ? "The automation could not read the upstream source after refreshing its local configuration." : scenario.startsWith("settings") ? "3 new · 3 routed" : null },
       { name: "Stage hand-off", enabled: true, lastRunAt: ago(4), nextAt: null, state: "ran", reason: null, detail: null },
     ],
     inFlight: quiet ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,

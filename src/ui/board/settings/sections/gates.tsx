@@ -1,8 +1,4 @@
-import type { FactorySettings } from "../../../shared/factory-settings";
-
-export interface GatesSettingsProps {
-  gates: FactorySettings["gates"];
-}
+import type { SettingsSectionProps } from "./index";
 
 function duration(hours: number): string {
   if (hours % 24 === 0) {
@@ -12,7 +8,7 @@ function duration(hours: number): string {
   return `${hours} h`;
 }
 
-export function GatesSettings({ gates }: GatesSettingsProps) {
+export function Gates({ settings: { gates } }: SettingsSectionProps) {
   const time = duration(gates.escalateAfterHours);
   return <section aria-label="Gates and guardrails">
     <div className="bs-section-head" data-icon="gates"><span aria-hidden="true">⬡</span><div><h3>Gates and guardrails</h3><p>What needs you, and when the factory stops and asks.</p></div></div>
