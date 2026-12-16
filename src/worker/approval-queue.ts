@@ -1,4 +1,4 @@
-import { approvalControls, digestBrief, selectApprovalCards, summarize } from "../shared/approvals";
+import { ApprovalError, approvalControls, digestBrief, selectApprovalCards, summarize } from "../shared/approvals";
 import type { Run } from "../shared/collab";
 import { comingUp } from "../shared/coming-up";
 import { escalationWhy, reworkState } from "../shared/gates";
@@ -14,7 +14,7 @@ import type { Flow } from "../shared/workstream-flow";
 import type { ApprovalJournalRecord } from "./approvals-log";
 import type { EngineProject } from "./engine";
 import type { EventLog } from "./event-log";
-import { modelKey } from "./fallback";
+import { leadRuntime, modelKey } from "./fallback";
 import { inspectApprovalGate, type createRetryModels } from "./gates";
 import { countApprovalsToday, type LeadSession, type Store } from "./store";
 import type { RouteSnapshot, WorkItems } from "./work-items";
@@ -57,7 +57,7 @@ export interface ApprovalQueueDeps {
   targets(projectId: string): Promise<{ workstream: string; block: string | null; title: string }[]>;
   clock(): string;
   last?(): Promise<ApprovalJournalRecord | null>;
-  retryModels?: Pick<ReturnType<typeof createRetryModels>, "limitedLead" | "recommend">;
+  retryModels?: Pick<ReturnType<typeof createRetryModels>, "limitedLead" | "recommend" | "select">;
 }
 
 export type ApprovalSource =
@@ -236,8 +236,22 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
             retry: target && project && (reason === "rework-limit" || reason === "command-stopped")
               ? reworkState(flow, target, project.settings.gates, targetBlock?.kind === "team" ? targetBlock.reworkMax : undefined, linkLimit) : null,
             lastFinding: flow.lastResult?.failure ?? flow.lastResult?.note ?? null };
-          const lead = run && leadById.get(run.leadAgentId);
-          card.retryModel = (reason === "command-stopped" || reason === "rework-limit") && lead?.team.lead.model ? lead.team.lead.model : null;
+          if (reason === "rework-limit" && awaiting.continuation && project && deps.retryModels) {
+            const lead = run && leadById.get(run.leadAgentId);
+            const runtime = lead && leadRuntime(lead);
+            if (runtime?.model) {
+              const key = modelKey(runtime);
+              try {
+                const predecessor = await deps.retryModels.limitedLead(item);
+                await deps.retryModels.select(key, item, project, predecessor);
+                card.retryModel = key;
+              } catch (error) {
+                if (!(error instanceof ApprovalError) || error.code !== "APPROVAL_SCOPE_MISMATCH") {
+                  problems.push(`${shownItem.label}: Could not check the retry model: ${String(error)}`);
+                }
+              }
+            }
+          }
         }
         if (kind === "decision" && block?.kind === "decision") card.decision = { point: awaiting.point ?? block.point ?? null, question: block.question };
         if (route) {
