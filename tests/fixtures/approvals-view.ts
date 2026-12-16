@@ -208,7 +208,7 @@ export const APPROVALS_DESIGN_FIXTURES = {
   ], counts({ ...sidebarKinds, "ui-check": 1 }, undefined, sidebarEscalation.since)),
   factory: view([
     { ...escalation, advice: { point: "Escalation", answer: "retry", score: 0.64, text: "One more round on Claude · Opus 5.5.", note: null } },
-    { ...planGate, summary: "EGM review accepted the plan after 3 rounds. Approving it sends it to Build.",
+    { ...planGate, summary: "Plan review accepted the plan after 3 rounds. Approving it sends it to Build.",
       advice: { point: "Plan approval", answer: "approve", score: 0.82, text: "The plan names tests and a way back.", note: null } },
     factoryUI,
   ], counts({ "plan-gate": 1, escalation: 1, "ui-check": 1 }, undefined, escalation.since, factory.counts.waitingOnLeads, factory.counts.approvedToday), {

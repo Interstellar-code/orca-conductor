@@ -370,7 +370,7 @@ none
     if (!checked.ok) throw new Error(checked.errors.join("; "));
     writeFileSync(join(root, ".conductor/teams/build.team.json"), serializeTeam(checked.team));
     const digest = `sha256:${createHash("sha256").update(plan).digest("hex")}`;
-    writeFileSync(join(root, "docs/plans/feature.review.jsonl"), ["egm", "readiness"].map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest })).join("\n"));
+    writeFileSync(join(root, "docs/plans/feature.review.jsonl"), JSON.stringify({ type: "verdict", reviewer: "review", result: "pass", digest }));
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 

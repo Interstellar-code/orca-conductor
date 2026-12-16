@@ -25,7 +25,8 @@ it("binds a deterministic first-stage brief to the worker-held payload", () => {
   expect(brief.goal).toContain(item.details);
   expect(brief.goal).toContain("#142");
   expect(brief.goal).toContain(item.sourceRef.url);
-  expect(brief.constraints.join("\n")).toContain("egm-draft, egm-review");
+  expect(brief.constraints.join("\n")).not.toMatch(/Use these skills|egm/i);
+  expect(buildStageBrief(item, flow, build, null, 1).brief.constraints).toContain("Use these skills: codegraph.");
   expect(brief.acceptance.join("\n")).toMatch(/checks.*pass/i);
   expect(brief.outOfScope.join("\n")).toMatch(/do not merge/i);
   const { userConfirmation, ...held } = brief;
@@ -104,7 +105,7 @@ it("uses a resolved checkout Build team and the real importer's diagnostics in b
     await writeFile(join(root, planPath), `# Feature plan
 Template: conductor-plan v1
 Status: draft
-Review: egm-required
+Review: required
 Mode: team
 Rounds: 1
 Plan approval: no
@@ -162,6 +163,7 @@ none
     expect(brief.requirements.join("\n")).toContain(diagnostic);
     expect(brief.constraints.join("\n")).toEqual(expect.stringContaining(`Team: ${teamPath}`));
     expect(brief.constraints.join("\n")).toMatch(/Tasks.*not.*Phases/i);
+    expect(brief.constraints.join("\n")).toMatch(/Set Review: required and get one passing plan review verdict, from a reviewer who did not write the plan/);
     expect(brief.constraints.join("\n")).toContain("project-builder");
     expect(brief.constraints.join("\n")).toContain("2026-12-10T13:00:00.000Z");
   } finally {

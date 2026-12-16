@@ -16,8 +16,8 @@ describe("workstream draft mutations", () => {
 
   it("duplicates a block without links or changing the original", () => {
     const original = flow();
-    const result = duplicateBlock(original, "plan", new Set(original.blocks.map(b => b.id)), { x: 9, y: 10 });
-    expect(result.blocks.at(-1)).toMatchObject({ id: "team-1", kind: "team", x: 9, y: 10, skills: ["egm-draft", "egm-review"] });
+    const result = duplicateBlock(original, "build", new Set(original.blocks.map(b => b.id)), { x: 9, y: 10 });
+    expect(result.blocks.at(-1)).toMatchObject({ id: "team-1", kind: "team", x: 9, y: 10, skills: ["codegraph"] });
     expect(result.links).toEqual(original.links);
     expect(original.blocks).toHaveLength(10);
   });
