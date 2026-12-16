@@ -802,6 +802,39 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
   }
 });
 
+it("does not write the startup skills cache after worker deactivation", async () => {
+  const home = realpathSync(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const skills = { skills: [] };
+  let finish!: (listing: unknown) => void;
+  const startup = new Promise((resolve) => { finish = resolve; });
+  vi.mocked(OrcaAdapter.prototype.skillsInstalled).mockReturnValueOnce(startup);
+  const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
+  const host: OrcaWorker = { ...worker, panels: {
+    ...worker.panels,
+    handle: (name, handler) => { handlers.set(name, handler); return { dispose() {} }; },
+  } };
+  const scanFile = join(home, ".orca-conductor", "skills-scan.json");
+  try {
+    await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
+    expect(OrcaAdapter.prototype.skillsInstalled).toHaveBeenCalledOnce();
+    expect(existsSync(scanFile)).toBe(false);
+    // Join the blocked startup scan so we can wait for its persistence path without a timer.
+    const rescan = Promise.resolve(handlers.get("api.skillsRescan")!({}, {})).catch((error: unknown) => error);
+    deactivateWorker();
+    finish(skills);
+    const outcome = await rescan;
+    expect(existsSync(scanFile)).toBe(false);
+    expect(outcome).toEqual(new Error("The skills scan was stopped."));
+  } finally {
+    deactivateWorker();
+    finish(skills);
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 describe("member limit fallback", () => {
   let settings: FactorySettings;
   let events: AppendFactoryEventInput[];

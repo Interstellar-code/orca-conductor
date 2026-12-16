@@ -260,6 +260,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
+    closers.push(scanner.stop);
     let announced: Promise<unknown> | undefined;
     const skillsScan = {
       snapshot: scanner.snapshot,
@@ -366,7 +367,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
     resolveReady(attached.serve);
-    void skillsScan.scan().catch(recovering("Skills scan"));
+    void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
     close();

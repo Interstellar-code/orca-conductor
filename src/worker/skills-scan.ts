@@ -1,12 +1,10 @@
-import { readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { conductorStateRoot, validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { skillNameKey, type AgentSkillsScan, type SkillEntry, type SkillReadErrorKind, type SkillsScan } from "../shared/skills";
 import { KNOWN_AGENTS } from "../shared/team";
 import type { OrcaAdapter } from "./adapter";
-import { writeAtomic } from "./atomic-write";
 
 // Until S2 C3 verifies additional mappings, only explicit agent providers prove availability.
 const providerAgents = { claude: "claude", codex: "codex", "agent-skills": null } as const;
@@ -117,6 +115,26 @@ function projectSkills(skills: z.infer<typeof installedSkills>["skills"]): Pick<
   return { entries: [...entries.values()], sharedSkillNames: [...sharedSkillNames] };
 }
 
+function saveCache(path: string, scan: SkillsScan): void {
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  validateFactoryPaths(undefined, dir);
+  validateStateFile(path);
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify(scan));
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  } catch (error) {
+    try { unlinkSync(temp); } catch { /* Preserve the original write or rename failure. */ }
+    throw error;
+  }
+}
+
 type ScanOptions = {
   adapter: Pick<OrcaAdapter, "skillsInstalled" | "mcpServers" | "cliPath">;
   now?: () => number;
@@ -137,6 +155,8 @@ export function createSkillsScan({ adapter, now = Date.now, file, mcpEnabled = M
   }
   if (!adapter.cliPath) current = { ...current, cli: "missing" };
   let inFlight: Promise<SkillsScan> | null = null;
+  let stopped = false;
+  const stoppedError = new Error("The skills scan was stopped.");
 
   async function collect(previous: SkillsScan): Promise<SkillsScan> {
     const [skills, mcp] = await Promise.all([
@@ -169,17 +189,16 @@ export function createSkillsScan({ adapter, now = Date.now, file, mcpEnabled = M
   }
 
   function scan({ force = true }: { force?: boolean } = {}): Promise<SkillsScan> {
+    if (stopped) return Promise.reject(stoppedError);
     if (inFlight) return inFlight;
     if (!force && fresh(MAX_AGE_MS)) return Promise.resolve(current);
     const previous = current;
     current = { ...current, scanning: true };
-    inFlight = collect(previous).then(async (result) => {
+    inFlight = collect(previous).then((result) => {
+      if (stopped) throw stoppedError;
       try {
-        const path = cachePath();
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-        validateFactoryPaths(undefined, dirname(path));
-        validateStateFile(path);
-        await writeAtomic(path, JSON.stringify(result));
+        // Shutdown is synchronous: do not yield between checking stopped and committing the cache.
+        saveCache(cachePath(), result);
       } catch {
         throw new Error("Could not save the skills scan cache.");
       } finally {
@@ -206,5 +225,5 @@ export function createSkillsScan({ adapter, now = Date.now, file, mcpEnabled = M
     }
   }
 
-  return { snapshot: () => current, scan, ensureFresh };
+  return { snapshot: () => current, scan, ensureFresh, stop: () => { stopped = true; } };
 }
