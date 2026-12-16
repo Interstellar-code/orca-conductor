@@ -994,6 +994,59 @@ describe("factory lead limit handling", () => {
     expect(fake.launched).toHaveLength(2);
   });
 
+  it.each([
+    ["lead", false], ["lead", true], ["member", false], ["member", true],
+  ] as const)("does not replace a team on a stale %s handle (known local: %s)", async (endpoint, knownLocal) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, items, id: itemId, original, run } = await factory(settings);
+    const id = endpoint === "lead" ? original : "builder";
+    const incarnationId = knownLocal ? "local-incarnation" : undefined;
+    if (endpoint === "lead") {
+      await store.patchLead(original, { incarnationId });
+      fake.agents.delete(original);
+      vi.spyOn(fake, "probeState").mockResolvedValue(null);
+    } else {
+      const at = clock();
+      await store.setMember({ terminalId: id, leadTerminalId: original, role: "writer", agent: "claude",
+        title: "Builder", createdAt: at, incarnationId });
+      await store.mutate(run!.id, (current) => upsertMember(current,
+        { agentId: id, role: "writer", title: "Builder", task: "Write" }, at));
+      fake.idle(original);
+    }
+    const fakeAlive = fake.terminalAlive.bind(fake);
+    vi.spyOn(fake, "terminalAlive").mockImplementation((terminalId) => terminalId === id
+      ? OrcaAdapter.prototype.terminalAlive.call(fake, id) : fakeAlive(terminalId));
+    let exited = false;
+    const runCli = fake.runCli.bind(fake);
+    vi.spyOn(fake, "runCli").mockImplementation(async (args) => {
+      if (args?.[0] !== "terminal" || args[1] !== "show" || args[3] !== id) return runCli(args);
+      if (exited) return { terminal: { status: "exited" } };
+      throw Object.assign(new Error("terminal_handle_stale"), { code: "terminal_handle_stale" });
+    });
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(run!.id)?.status).toBe("active");
+    if (endpoint === "member" && knownLocal) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
+        await engine.tick();
+        expect(fake.launched).toHaveLength(1);
+        expect(await items.get(itemId)).toMatchObject({ status: "escalated", flow: { awaiting: {
+          code: "out-of-credits", reason: "Builder did not stop within 10 minutes; the replacement did not start.",
+        } } });
+      } finally {
+        vi.useRealTimers();
+      }
+      return;
+    }
+    exited = true;
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
   it("requires two consecutive scoped answers before treating a busy chat member as gone", async () => {
     let agents: { sessionId: string; state: string }[] | undefined;
     const call = vi.fn(async (_method: string, _args?: unknown) => {

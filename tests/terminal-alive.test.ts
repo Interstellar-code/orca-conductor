@@ -47,6 +47,7 @@ describe("terminalAlive", () => {
     ["Terminal term_1 has exited.", undefined, false],
     ["No such terminal.", undefined, false],
     ["not found", "terminal_not_found", false],
+    ["terminal_handle_stale", "terminal_handle_stale", true],
     ["The orca CLI was not found: it is neither beside Orca nor named by PATH.", undefined, true],
     ["unknown command 'terminal'", undefined, true],
     ["Unknown terminal command.", undefined, true],
