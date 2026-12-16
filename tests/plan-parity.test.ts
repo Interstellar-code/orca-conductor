@@ -39,7 +39,7 @@ const intake = {
 const PLAN = `# Make the checked change
 Template: conductor-plan v1
 Status: approved
-Review: egm-required
+Review: required
 Mode: team
 Rounds: 2
 Plan approval: no
@@ -203,8 +203,7 @@ beforeEach(async () => {
   await writeFile(join(root, BUILD_TEAM), serializeTeam(build.team));
   await writeFile(join(root, REVIEW_TEAM), serializeTeam(review.team));
   await writeFile(join(root, PLAN_PATH), PLAN);
-  await writeFile(join(root, REVIEW_PATH), ["egm", "readiness"]
-    .map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest: digestOf(PLAN) })).join("\n"));
+  await writeFile(join(root, REVIEW_PATH), JSON.stringify({ type: "verdict", reviewer: "review", result: "pass", digest: digestOf(PLAN) }));
   store = new Store(join(root, ".state"));
   orca = new FakeOrca(fakeWorker([{ id: "w-parity", path: root, projectId: PROJECT }], [{ id: PROJECT, name: "app", path: root }]));
   await store.load();
@@ -282,8 +281,7 @@ describe("the two import paths", () => {
   });
 
   it("refuse a stale review verdict in both paths", async () => {
-    await writeFile(join(root, REVIEW_PATH), ["egm", "readiness"]
-      .map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest: digestOf(`${PLAN}\n`) })).join("\n"));
+    await writeFile(join(root, REVIEW_PATH), JSON.stringify({ type: "verdict", reviewer: "review", result: "pass", digest: digestOf(`${PLAN}\n`) }));
     expect(await leadImport()).toMatchObject({ isError: true, text: expect.stringMatching(/verdict|digest/i) });
     expect(store.pendingBrief(LEAD)).toBeNull();
 
@@ -298,8 +296,7 @@ describe("the two import paths", () => {
   it("refuse a question that blocks the selected phase, and allow one that blocks another phase", async () => {
     const blocking = PLAN.replace("## Open Questions\nnone", "## Open Questions\nQ1 — Which draft? — blocks: 1 — pick: the first");
     await writeFile(join(root, "docs/plans/blocked.md"), blocking);
-    await writeFile(join(root, "docs/plans/blocked.review.jsonl"), ["egm", "readiness"]
-      .map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest: digestOf(blocking) })).join("\n"));
+    await writeFile(join(root, "docs/plans/blocked.review.jsonl"), JSON.stringify({ type: "verdict", reviewer: "review", result: "pass", digest: digestOf(blocking) }));
     expect(await leadImport("docs/plans/blocked.md")).toMatchObject({ isError: true, text: expect.stringMatching(/Q1|blocks/i) });
     expect(store.pendingBrief(LEAD)).toBeNull();
     expect(store.allRuns()).toEqual([]);
@@ -315,8 +312,7 @@ describe("the two import paths", () => {
     // The same question about another phase's task does not block this phase.
     const other = PLAN.replace("## Open Questions\nnone", "## Open Questions\nQ1 — Which draft? — blocks: 3 — pick: the first");
     await writeFile(join(root, "docs/plans/other-phase.md"), other);
-    await writeFile(join(root, "docs/plans/other-phase.review.jsonl"), ["egm", "readiness"]
-      .map((reviewer) => JSON.stringify({ type: "verdict", reviewer, result: "pass", digest: digestOf(other) })).join("\n"));
+    await writeFile(join(root, "docs/plans/other-phase.review.jsonl"), JSON.stringify({ type: "verdict", reviewer: "review", result: "pass", digest: digestOf(other) }));
     expect((await leadImport("docs/plans/other-phase.md")).isError).toBe(false);
     expect((await startImport(root, "--plan", "docs/plans/other-phase.md", "--phase", "1")).isError).toBe(false);
   });

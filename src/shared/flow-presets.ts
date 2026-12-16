@@ -48,7 +48,7 @@ function preset(id: FlowPreset["id"], name: string, color: string, blocks: FlowB
 export const FLOW_PRESETS: readonly FlowPreset[] = [
   preset("development", "Development", "#60a5fa", [
     { id: "in", kind: "start", title: "Intake", x: 0, y: 92, sub: "features and ideas" },
-    { id: "plan", kind: "team", title: "Planning", x: 170, y: 40, team: "plan-review", skills: ["egm-draft", "egm-review"], exit: { by: "checks-then-jev" } },
+    { id: "plan", kind: "team", title: "Planning", x: 170, y: 40, team: "plan-review", skills: [], exit: { by: "checks-then-jev" } },
     { id: "pcheck", kind: "decision", title: "Plan check", x: 495, y: 16, by: "rules-then-jev", question: "Is the plan complete?", point: "plancheck" },
     { id: "pgate", kind: "gate", title: "Plan approval", x: 765, y: 30, who: "owner", purpose: "plan", timeoutHours: 24 },
     { id: "build", kind: "team", title: "Build", x: 1030, y: 40, team: "plan-build", skills: ["codegraph"], exit: { by: "checks-then-jev" } },

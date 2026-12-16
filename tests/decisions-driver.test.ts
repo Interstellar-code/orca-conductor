@@ -23,11 +23,11 @@ const devPreset = FLOW_PRESETS.find((preset) => preset.id === "development")!.fl
 const supportPreset = FLOW_PRESETS.find((preset) => preset.id === "support")!.flow;
 
 const digestOf = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const verdictRow = (reviewer: "egm" | "readiness", text: string, result: "pass" | "fail" = "pass") =>
-  JSON.stringify({ type: "verdict", reviewer, result, digest: digestOf(text) });
+const verdictRow = (text: string, result: "pass" | "fail" = "pass") =>
+  JSON.stringify({ type: "verdict", reviewer: "review", result, digest: digestOf(text) });
 
 function validPlan(overrides: { review?: string; team?: string; headerLine?: string } = {}): string {
-  const review = overrides.review ?? "egm-required";
+  const review = overrides.review ?? "required";
   const team = overrides.team ?? ".conductor/teams/build.team.json";
   return `# Feature Plan
 Template: conductor-plan v1
@@ -273,7 +273,7 @@ describe("Decider plan check integration", () => {
     await items.setFlowState(item.id, { ...first.flow!, takenOver: { at: initial, worktreePath: repoDir } }, "open", initial);
     const planText = validPlan();
     await writeFile(join(repoDir, "docs/plans/a.md"), planText);
-    await writeFile(join(repoDir, "docs/plans/a.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(repoDir, "docs/plans/a.review.jsonl"), `${verdictRow(planText)}\n`);
     await writeFile(join(repoDir, "docs/plans/b.md"), "not a valid plan at all\n");
 
     const atCheck2 = await advanceToPlanCheck(engine, item2.id);
@@ -288,7 +288,7 @@ describe("Decider plan check integration", () => {
 
   it.each([
     ["missing header", validPlan().replace("Template: conductor-plan v1\n", ""), /HEADER_REQUIRED/],
-    ["misspelled header", validPlan({ headerLine: "Reviev: egm-required" }), /HEADER_KEY/],
+    ["misspelled header", validPlan({ headerLine: "Reviev: required" }), /HEADER_KEY/],
     ["Phases form", phasedPlan, /PHASE_SELECTION|PLAN_FORM/],
     ["optional review", validPlan({ review: "optional" }), /REVIEW_REQUIRED/],
   ])("rejects a unique %s candidate to bounded Planning rework with diagnostics and no owner turn", async (_label, content, pattern) => {
@@ -319,7 +319,7 @@ describe("Decider plan check integration", () => {
     const item = await routeItem("development");
     const text = validPlan();
     await writeFile(join(repoDir, "docs/plans/feat.md"), text);
-    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow("egm", text, "fail")}\n${verdictRow("readiness", text, "pass")}\n`);
+    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow(text, "fail")}\n`);
     const atCheck = await advanceToPlanCheck(engine, item.id);
     expect(await decider.decide(atCheck, project)).toMatchObject({
       type: "decision", answer: "no", by: "plan-check", detail: expect.stringContaining("REVIEW_FAILED"),
@@ -328,7 +328,7 @@ describe("Decider plan check integration", () => {
     // 2. Stale review (plan bytes changed after review)
     const modified = `${text}\n<!-- extra -->\n`;
     await writeFile(join(repoDir, "docs/plans/feat.md"), modified);
-    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow("egm", text, "pass")}\n${verdictRow("readiness", text, "pass")}\n`);
+    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow(text, "pass")}\n`);
     expect(await decider.decide(atCheck, project)).toMatchObject({
       type: "decision", answer: "no", by: "plan-check", detail: expect.stringContaining("REVIEW_REQUIRED"),
     });
@@ -336,7 +336,7 @@ describe("Decider plan check integration", () => {
     // 3. Reviewed plan pointing to a different canonical team file that has identical roles
     const wrongTeamText = validPlan({ team: ".conductor/teams/other-build.team.json" });
     await writeFile(join(repoDir, "docs/plans/feat.md"), wrongTeamText);
-    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow("egm", wrongTeamText, "pass")}\n${verdictRow("readiness", wrongTeamText, "pass")}\n`);
+    await writeFile(join(repoDir, "docs/plans/feat.review.jsonl"), `${verdictRow(wrongTeamText, "pass")}\n`);
     expect(await decider.decide(atCheck, project)).toMatchObject({
       type: "decision", answer: "no", by: "plan-check", detail: expect.stringContaining("TEAM_MISMATCH"),
     });
@@ -366,7 +366,7 @@ describe("Decider plan check integration", () => {
     const engine2 = createEngine({ items: items2, state, writer: new FactoryWriter(items2, log, () => now), clock: () => now, project: async () => project, start: async () => startStage() });
 
     // Round 2: review-only repair (only .review.jsonl added, plan file untouched).
-    await writeFile(join(repoDir, "docs/plans/repaired.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(repoDir, "docs/plans/repaired.review.jsonl"), `${verdictRow(planText)}\n`);
     const check2 = await advanceToPlanCheck(engine2, item.id);
     const accepted = await decider2.decide(check2, project);
     expect(accepted).toMatchObject({

@@ -135,9 +135,22 @@ describe("plan template", () => {
     const result = check(single.replace("src/draft.ts", path));
     expect(result.errors).toEqual([]);
     expect(projectPlan(result.selection!)).toMatchObject({
-      review: "egm-required",
+      review: "required",
       tasks: [{ files: ["src/shared/ipc.ts"] }, { files: [] }],
     });
+  });
+
+  it.each(["required", "egm-required"])("projects the header Review: %s as required", (value) => {
+    const result = check(single.replace("Review: optional", `Review: ${value}`));
+    expect(result.errors).toEqual([]);
+    expect(projectPlan(result.selection!).review).toBe("required");
+  });
+
+  it("forces review for a multi-phase plan whose header says optional", () => {
+    expect(withPhases).toContain("Review: optional");
+    const result = check(withPhases, 1);
+    expect(result.errors).toEqual([]);
+    expect(projectPlan(result.selection!).review).toBe("required");
   });
 
   it("uses canonical paths for overlapping work and UI screen requirements", () => {

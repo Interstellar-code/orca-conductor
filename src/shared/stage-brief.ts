@@ -56,7 +56,7 @@ export function buildStageBrief(item: Pick<WorkItem, "id" | "title" | "details" 
     const identity = source.kind === "file" ? team : `preset:${team}`;
     constraints.push(`Use the resolved Build team (${identity}); set the plan header to Team: ${team}`,
       "Write a conductor-plan v1 plan under docs/plans/ with a Tasks section, not Phases. Do not supply phase or entry.",
-      "Set Review: egm-required and get passing review verdicts for the exact saved plan bytes.");
+      "Set Review: required and get one passing plan review verdict, from a reviewer who did not write the plan, for the exact saved plan bytes.");
     if (roles.length) constraints.push(`Use only these Build roles in Tasks: ${roles.join(", ")}.`);
   }
   const acceptance = [block.exit.by === "command" ? `The ${block.exit.command} exit command passes (exit 0).` : exitAcceptance[block.exit.by]];
