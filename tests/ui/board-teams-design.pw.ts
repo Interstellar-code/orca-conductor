@@ -2,6 +2,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+async function copyReviewPreset(page: Page) {
+  await page.getByRole("button", { name: "Copy to project" }).first().click();
+  await expect(page.getByLabel("File name")).toHaveValue("plan-review");
+  await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+  await page.getByLabel("File name").fill("plan-review-copy");
+  await page.getByRole("button", { name: "Next →" }).click();
+}
+
 /** Walks the wizard from Start to Review, one Next per step. */
 async function walk(page: Page) {
   for (let step = 0; step < 6 && await page.getByRole("button", { name: "Next →" }).count(); step += 1) await page.getByRole("button", { name: "Next →" }).click();
@@ -74,8 +82,7 @@ test("collaboration offers four cards with the lead's words and the mode chips",
 
 test("the lead, a role and a candidate each open the side panel", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", production: true });
-  await page.getByRole("button", { name: "Copy to project" }).first().click();
-  await page.getByRole("button", { name: "Next →" }).click();
+  await copyReviewPreset(page);
   await page.getByLabel("Goal", { exact: true }).fill("Write the docs.");
   await page.getByRole("button", { name: "Next →" }).click();
   await page.getByRole("button", { name: "Next →" }).click();
@@ -144,8 +151,7 @@ test("the two member lists say what to do when empty", async ({ page }) => {
 
 test("review draws the shared cards and names the role a problem is about", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", production: true });
-  await page.getByRole("button", { name: "Copy to project" }).first().click();
-  await page.getByRole("button", { name: "Next →" }).click();
+  await copyReviewPreset(page);
   await page.getByLabel("Goal", { exact: true }).fill("Review the change.");
   await walk(page);
   const review = page.locator(".tz-sums");
@@ -161,8 +167,7 @@ test("review draws the shared cards and names the role a problem is about", asyn
 
 test("review member rows share appearance with the wizard rows and have no nested borders", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", production: true });
-  await page.getByRole("button", { name: "Copy to project" }).first().click();
-  await page.getByRole("button", { name: "Next →" }).click();
+  await copyReviewPreset(page);
   await page.getByLabel("Goal", { exact: true }).fill("Review the change.");
 
   const rowLook = (locator: Locator) => locator.evaluate((node) => {
