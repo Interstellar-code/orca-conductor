@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { expectNoSideScroll } from "./harness";
+import { expectLook, expectNoSideScroll } from "./harness";
 
 const sections = (page: Page) => page.getByRole("navigation", { name: "Settings sections" });
 const requests = (page: Page) => page.evaluate(() => {
@@ -57,9 +57,10 @@ test("A flow warning does not hide recorded automation runs", async ({ page }) =
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-flow-warning" });
   const panel = page.getByRole("region", { name: "Automations", exact: true });
   await expect(panel.getByText(/Support is invalid/)).toBeVisible();
-  await expect(panel.getByRole("row").filter({ hasText: "Intake sweep" })).toContainText("ran · 1 min ago");
-  await expect(panel.getByRole("row").filter({ hasText: "Stage hand-off" })).toContainText("ran · 4 min ago");
+  await expect(panel.getByRole("row").filter({ hasText: "Intake sweep" })).toContainText("1 min ago · 3 new · 3 routed");
+  await expect(panel.getByRole("row").filter({ hasText: "Stage hand-off" })).toContainText("4 min ago");
   await expect(panel.getByRole("row").filter({ hasText: "GitHub label trigger" })).toContainText("Never");
+  await expect(panel).not.toContainText("ran · ");
 });
 
 test("Settings keeps keyboard focus and permits navigation while the automation probe refreshes", async ({ page }) => {
@@ -91,6 +92,8 @@ test("Intake opens the project canvas without its stale Workstreams selection an
   await sections(page).getByRole("button", { name: "Intake", exact: true }).click();
   const panel = page.getByRole("region", { name: "Intake", exact: true });
   await expect(panel.getByRole("row").filter({ hasText: "label: bug" })).toContainText("Support");
+  await expect(panel.locator(".bs-badge.bs-tone").filter({ hasText: "Support" }).first()).toBeVisible();
+  await expect(panel.locator(".bs-handoff").getByRole("button", { name: "Open the Workstreams canvas →" })).toBeVisible();
   await panel.getByRole("button", { name: "Open the Workstreams canvas →" }).click();
   await expect(canvas.getByRole("button", { name: "Development", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(support).toHaveAttribute("aria-pressed", "false");
@@ -138,6 +141,33 @@ test("Settings shows the default gate values and actual decision fallbacks", asy
   await expect(decisions.getByText("Injection screen", { exact: true })).toHaveCount(0);
 });
 
+const designSections = [
+  ["automations", "Automations"], ["intake", "Intake"], ["archive", "Archive"],
+  ["gates", "Gates and guardrails"], ["decisions", "Decisions"],
+] as const;
+
+for (const [width, theme] of [[1400, "dark"], [1400, "light"], [800, "dark"]] as const) {
+  test(`Settings sections look right at ${width}px ${theme}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width, theme });
+    const covered = width === 1400 && theme === "dark" ? designSections : [designSections[1]];
+    for (const [id, title] of covered) {
+      await sections(page).getByRole("button", { name: title, exact: true }).click();
+      await expectLook(page, page.getByRole("region", { name: title, exact: true }), `board-settings-${id}-${width}-${theme}.png`);
+      await expectNoSideScroll(page);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("The Settings section card fills the panel at 1400px", async ({ page }) => {
+  await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width: 1400 });
+  await sections(page).getByRole("button", { name: "Gates and guardrails", exact: true }).click();
+  const card = page.locator(".bs-panel");
+  await expect(card).toBeVisible();
+  expect((await card.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(500);
+  await expectNoSideScroll(page);
+});
+
 test("Invalid settings show the path and open only the project's existing factory file", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings-error" });
   const settings = page.getByRole("region", { name: "Settings", exact: true });
@@ -159,3 +189,4 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await expect(page.getByText("Runs are not deleted automatically.")).toBeVisible();
   await expect(page.getByText("Last clean-up on this host: Never", { exact: true })).toBeVisible();
 });
+

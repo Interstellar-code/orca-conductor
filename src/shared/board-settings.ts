@@ -11,13 +11,10 @@ export const PATCHABLE_PATHS = {
 export const HIDDEN_SECTIONS = {
   capacity: "F17",
   notifications: "F18",
-  archive: "F15.2",
   agents: "F16",
   skills: "F19",
   commands: "F20",
   uitest: "F21",
-  gates: "F15.2",
-  decisions: "F15.2",
 } as const;
 
 export interface SettingsIssue {

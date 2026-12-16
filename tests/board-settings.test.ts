@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import {
-  applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, settingsMessage, validateSettingsPatch,
+  applyPatch, HIDDEN_SECTIONS, REMOVE, settingsMessage, validateSettingsPatch,
   type SettingsIssue,
 } from "../src/shared/board-settings";
+import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 
 describe("Settings patches", () => {
   it("trims a label before checking its length and preserves unrelated settings", () => {
@@ -65,7 +66,8 @@ describe("Settings patches", () => {
 
 describe("Settings registration and messages", () => {
   it("accounts for each design section exactly once", () => {
-    const registered = new Set(["automations", ...Object.values(PATCHABLE_PATHS)]);
+    const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
+    expect(registered.size).toBe(SETTINGS_SECTIONS.length);
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([
       "agents", "archive", "automations", "capacity", "commands", "decisions", "gates", "intake",
       "notifications", "skills", "uitest",
