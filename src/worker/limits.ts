@@ -1,0 +1,495 @@
+import { createHash } from "node:crypto";
+import { readFile, rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { BUILTIN_LIMIT_MATCHERS } from "../shared/limits-phrases";
+import { detectLimit, expiresAt, LIMIT_AGENTS, limitKey, outcomeVerdict, OUTCOME_FIRST_AGENTS, ownerLimitMatchers, type LimitAgent, type LimitMatcher } from "../shared/limits";
+import { conductorStateRoot, validateFactoryPaths, validateStateFile } from "../shared/paths";
+import type { AppendFactoryEventInput } from "../shared/work-items";
+import { writeAtomic } from "./atomic-write";
+import { acquireWorkLock } from "./work-lock";
+
+const RECHECK_MS = 3_000;
+const REFRESH_MS = 30_000;
+const MINUTE_MS = 60_000;
+const timestamp = z.iso.datetime();
+const entrySchema = z.strictObject({
+  key: z.string(), agent: z.enum(LIMIT_AGENTS), model: z.string().nullable(),
+  since: timestamp, resetsAt: timestamp.nullable(), source: z.enum(["screen", "conversation", "start-failure", "manual"]),
+  matcherId: z.string().nullable(), quote: z.string().max(200).nullable(), hits: z.int().positive(),
+  lastHitAt: timestamp, projectId: z.string().nullable(), runId: z.string().nullable(),
+}).refine((entry) => entry.key === limitKey(entry.agent, entry.model ?? undefined)
+  && Date.parse(entry.since) <= Date.parse(entry.lastHitAt));
+const fileSchema = z.strictObject({ version: z.literal(1), limits: z.array(entrySchema) }).refine(({ limits }) =>
+  new Set(limits.map((entry) => entry.key)).size === limits.length);
+export type LimitEntry = z.infer<typeof entrySchema>;
+
+type ReadFailure = { ok: false; kind: "read_failed" | "invalid_json" | "invalid_limits" | "unsupported_version"; path: string };
+type ReadResult = { ok: true; limits: LimitEntry[] } | ReadFailure;
+
+export async function readLimitsFile(path: string): Promise<ReadResult> {
+  let raw: string;
+  try {
+    if (!validateFactoryPaths(undefined, dirname(path)) || !validateStateFile(path)) return { ok: true, limits: [] };
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, limits: [] };
+    return { ok: false, kind: "read_failed", path };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return { ok: false, kind: "invalid_json", path };
+  }
+  if (json && typeof json === "object" && "version" in json && json.version !== 1) {
+    return { ok: false, kind: "unsupported_version", path };
+  }
+  const parsed = fileSchema.safeParse(json);
+  return parsed.success ? { ok: true, limits: parsed.data.limits } : { ok: false, kind: "invalid_limits", path };
+}
+
+export interface LimitHit {
+  key: string;
+  agent: LimitAgent;
+  model: string | null;
+  sessionId: string;
+  role: "lead" | "member";
+  runId: string | null;
+  memberRole: string | null;
+  projectId: string | null;
+  workspaceId: string | null;
+  source: "screen" | "conversation" | "start-failure";
+  matcherId: string | null;
+  quote: string | null;
+  since: string;
+  resetsAt: string | null;
+  expiresAt: string;
+  firstForKey: boolean;
+}
+
+export interface LimitSession {
+  agent: LimitAgent;
+  model?: string;
+  role: LimitHit["role"];
+  surface: "terminal" | "chat";
+  createdAt?: string;
+  runId?: string | null;
+  memberRole?: string | null;
+  projectId?: string | null;
+  workspaceId?: string | null;
+  itemId?: string | null;
+}
+
+type StuckSession = Pick<LimitHit, "sessionId" | "role" | "runId" | "memberRole" | "projectId" | "workspaceId">;
+export type LimitView = Omit<LimitEntry, "lastHitAt" | "projectId" | "runId"> & { expiresAt: string; active: boolean; sessions: StuckSession[] };
+type BuiltinView = Pick<LimitMatcher, "id" | "verified"> & { text: string; cliVersions: string | null };
+export interface LimitsView {
+  ok: boolean;
+  now: string;
+  limits: LimitView[];
+  builtin: Record<LimitAgent, BuiltinView[]>;
+  problem: string | null;
+}
+
+export function builtinLimitViews(): LimitsView["builtin"] {
+  const result: LimitsView["builtin"] = { claude: [], codex: [], gemini: [], opencode: [], omp: [] };
+  for (const { agent, id, text, sample, verified, cliVersions } of BUILTIN_LIMIT_MATCHERS) {
+    result[agent].push({ id, text: text ?? sample, verified, cliVersions: cliVersions ?? null });
+  }
+  return result;
+}
+
+type Status = { terminalId?: string; state: string; workspaceId?: string | null; mainAgent?: { outcome?: unknown } | null };
+type Listener = (hit: LimitHit) => void | Promise<void>;
+type ClearReason = "expired" | "worked" | "manual";
+export interface Limits {
+  observeStatus(payload: Status): Promise<void>;
+  /** F16.2 registers at activation; this sends the observed hit, not a recovery instruction. */
+  onLimitHit(listener: Listener): () => void;
+  isLimited(agent: string, model: string | undefined): LimitEntry | null;
+  list(): Promise<LimitsView>;
+  clear(key: string, reason: "manual" | "worked"): Promise<boolean>;
+  stop(): void;
+}
+
+interface LimitsDeps {
+  dir?: string;
+  now(): Date;
+  readScreen(id: string): Promise<readonly string[]>;
+  readConversation(id: string): Promise<readonly string[]>;
+  sessionOf(id: string): LimitSession | undefined;
+  ownerSettings(id: string): Promise<unknown> | unknown;
+  appendEvent(input: AppendFactoryEventInput, at: string): Promise<unknown> | unknown;
+  log(message: string): void;
+}
+
+interface Observation {
+  state: string;
+  outcome: unknown;
+  workspaceId: string | null;
+  timer: ReturnType<typeof setTimeout>;
+  finished: boolean;
+}
+interface Turn {
+  beganAt: number | undefined;
+  observation?: Observation;
+  matched: boolean;
+  hit: boolean;
+  readFailed: boolean;
+  logMatcher?: { agent: LimitAgent; id: string };
+  lastQuote?: string;
+  revived: boolean;
+}
+
+type PendingHit = { entry: LimitEntry; relative: boolean };
+const active = (entry: LimitEntry, now: number) => Date.parse(expiresAt(entry)) > now;
+
+function mergeHit(previous: LimitEntry | undefined, { entry, relative }: PendingHit): LimitEntry {
+  if (!previous) return entry;
+  const entryAt = Date.parse(entry.lastHitAt);
+  const previousAt = Date.parse(previous.lastHitAt);
+  if (entryAt < previousAt) {
+    if (!active(entry, Date.parse(previous.since))) return previous;
+    return { ...previous, since: Date.parse(entry.since) < Date.parse(previous.since) ? entry.since : previous.since,
+      hits: previous.hits + entry.hits };
+  }
+  if (!active(previous, Date.parse(entry.since))) return entry;
+  return { ...previous, hits: previous.hits + entry.hits, lastHitAt: entry.lastHitAt, quote: entry.quote,
+    resetsAt: relative && previous.quote === entry.quote ? previous.resetsAt : entry.resetsAt ?? previous.resetsAt };
+}
+
+const DISPLAY_AGENT: Readonly<Record<LimitAgent, string>> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+const localClock = (time: string) => new Date(time).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+export function createLimits(deps: LimitsDeps): Limits {
+  const root = deps.dir ?? conductorStateRoot();
+  const path = join(root, "limits.json");
+  const lockPath = join(root, "limits-lock");
+  const pending = new Map<string, PendingHit>();
+  const turns = new Map<string, Turn>();
+  const stuck = new Map<string, { key: string; session: StuckSession }>();
+  const listeners = new Set<Listener>();
+  const itemIds = new Map<string, string>();
+  const hitEventMinutes = new Map<string, number>();
+  let saved: LimitEntry[] = [];
+  let cache = new Map<string, LimitEntry>();
+  let tail = Promise.resolve();
+  let readProblem: string | null = null;
+  let writeProblem: string | null = null;
+  let stopped = false;
+
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const result = tail.then(work);
+    tail = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function refresh(): Promise<ReadResult> {
+    const result = await readLimitsFile(path);
+    if (stopped) return result;
+    const problem = result.ok ? null : `Limit state ${result.kind}: ${result.path}`;
+    if (problem && problem !== readProblem) deps.log(`limits: ${problem}`);
+    readProblem = problem;
+    if (result.ok) saved = result.limits;
+    refreshCache();
+    return result;
+  }
+
+  function refreshCache() {
+    cache = new Map(saved.map((entry) => [entry.key, entry]));
+    for (const [key, delta] of pending) cache.set(key, mergeHit(cache.get(key), delta));
+  }
+
+  async function append(input: AppendFactoryEventInput, now: string) {
+    try {
+      await deps.appendEvent(input, now);
+    } catch (error) {
+      deps.log(`limits: event ${input.action}: ${String(error)}`);
+    }
+  }
+
+  async function update(hit?: PendingHit, remove?: { key: string; reason: "manual" | "worked"; beganAt?: number }): Promise<{
+    entry: LimitEntry | undefined; previous: LimitEntry | undefined; cleared: boolean;
+  }> {
+    const now = deps.now();
+    const nowMs = now.getTime();
+    const at = now.toISOString();
+    const removed: { entry: LimitEntry; reason: ClearReason }[] = [];
+    let previous: LimitEntry | undefined;
+    let entry: LimitEntry | undefined;
+    let accepted = false;
+    let committed = false;
+    const accept = (): LimitEntry | undefined => {
+      if (!hit || accepted || stopped) return entry;
+      accepted = true;
+      previous = cache.get(hit.entry.key);
+      const earlier = pending.get(hit.entry.key);
+      pending.set(hit.entry.key, earlier ? { entry: mergeHit(earlier.entry, hit), relative: hit.relative } : hit);
+      entry = mergeHit(previous, hit);
+      cache.set(entry.key, entry);
+      return entry;
+    };
+    try {
+      const lock = await acquireWorkLock(lockPath, { stateRoot: root });
+      try {
+        if (stopped) return { entry, previous, cleared: false };
+        const read = await refresh();
+        if (stopped) return { entry, previous, cleared: false };
+        const fresh = new Map(cache);
+        for (const [key, value] of fresh) {
+          if (!active(value, nowMs)) {
+            fresh.delete(key);
+            removed.push({ entry: value, reason: "expired" });
+          }
+        }
+        const hitEntry = accept();
+        if (hitEntry) fresh.set(hitEntry.key, hitEntry);
+        if (remove && !read.ok) throw new Error(readProblem ?? "Limit state is unsafe to replace.");
+        if (remove) {
+          const existing = fresh.get(remove.key);
+          if (existing && (remove.beganAt === undefined || remove.beganAt > Date.parse(existing.lastHitAt))) {
+            fresh.delete(remove.key);
+            removed.push({ entry: existing, reason: remove.reason });
+          }
+        }
+        if (pending.size || removed.length) {
+          if (!read.ok && (read.kind === "read_failed" || read.kind === "unsupported_version" || !hit)) {
+            throw new Error(readProblem ?? "Limit state is unsafe to replace.");
+          }
+          const next = [...fresh.values()];
+          await writeAtomic(path, `${JSON.stringify({ version: 1, limits: next }, null, 2)}\n`, async () => {
+            if (stopped) throw new Error("Limit detection stopped.");
+            validateFactoryPaths(root, lockPath, "work.lock");
+            validateStateFile(path);
+            if (!read.ok) {
+              const backup = `${path}.bad`;
+              validateStateFile(backup);
+              await rename(path, backup);
+            }
+          });
+          saved = next;
+          pending.clear();
+          cache = fresh;
+          committed = true;
+        }
+        writeProblem = null;
+      } finally {
+        await lock.release();
+      }
+    } catch (error) {
+      if (stopped) return { entry, previous, cleared: false };
+      accept();
+      writeProblem = `Limit state was not saved: ${String(error)}`;
+      deps.log(`limits: ${writeProblem}`);
+      if (!hit && !committed) throw error;
+    }
+    if (committed) {
+      for (const { entry: prior, reason } of removed) {
+        // If a hit revived this key, its prior stuck sessions are still not part of the new entry.
+        for (const [id, value] of stuck) if (value.key === prior.key) stuck.delete(id);
+        await append({ kind: "conductor", action: "limit-cleared", actor: "conductor",
+          text: `${DISPLAY_AGENT[prior.agent]} · ${prior.model ?? "default"} is available again`,
+          projectId: prior.projectId, runId: prior.runId, itemId: prior.runId ? itemIds.get(prior.runId) : null,
+          data: { key: prior.key, reason } }, at);
+      }
+    }
+    return { entry, previous, cleared: committed && removed.some(({ reason }) => reason === remove?.reason) };
+  }
+
+  async function recordHit(id: string, session: LimitSession, workspaceId: string | null, matcherId: string | null,
+    quote: string | null, resetsAt: string | null, relative: boolean, source: LimitHit["source"]) {
+    await enqueue(async () => {
+      if (stopped) return;
+      const at = deps.now().toISOString();
+      const key = limitKey(session.agent, session.model);
+      const model = session.model ?? null;
+      const projectId = session.projectId ?? null;
+      const runId = session.runId ?? null;
+      if (session.itemId && runId) itemIds.set(runId, session.itemId);
+      const { entry, previous } = await update({ relative, entry: { key, agent: session.agent, model, since: at, resetsAt,
+        source, matcherId, quote, hits: 1, lastHitAt: at, projectId, runId } });
+      if (stopped || !entry) return;
+      const details: StuckSession = { sessionId: id, role: session.role, runId, projectId,
+        memberRole: session.memberRole ?? null, workspaceId: session.workspaceId ?? workspaceId };
+      stuck.set(id, { key, session: details });
+      const expiry = expiresAt(entry);
+      const minute = Math.floor(Date.parse(at) / MINUTE_MS);
+      if (hitEventMinutes.get(key) !== minute && (!previous || Math.floor(Date.parse(previous.lastHitAt) / MINUTE_MS) !== minute)) {
+        hitEventMinutes.set(key, minute);
+        await append({ kind: "conductor", action: "limit-hit", actor: "conductor", projectId, runId, itemId: session.itemId,
+          text: `${DISPLAY_AGENT[session.agent]} · ${model ?? "default"} hit its usage limit (${entry.resetsAt ? `resets ${localClock(entry.resetsAt)}` : `reset time unknown, assumed free by ${localClock(expiry)}`})`,
+          data: { key, agent: session.agent, model, source, matcherId, resetsAt: entry.resetsAt, sessionId: id, runId, quote } }, at);
+      }
+      if (stopped) return;
+      const signal: LimitHit = { ...details, key, agent: session.agent, model, source, matcherId, quote,
+        since: entry.since, resetsAt: entry.resetsAt, expiresAt: expiry, firstForKey: !previous || !active(previous, Date.parse(at)) };
+      for (const listener of [...listeners]) {
+        try {
+          void Promise.resolve(listener(signal)).catch((error) => deps.log(`limits: listener: ${String(error)}`));
+        } catch (error) {
+          deps.log(`limits: listener: ${String(error)}`);
+        }
+      }
+    });
+  }
+
+  async function inspect(id: string, turn: Turn, observation: Observation, current: () => boolean) {
+    if (!current()) return;
+    const session = deps.sessionOf(id);
+    if (!session) return;
+    const verdict = outcomeVerdict(session.agent, observation.outcome);
+    let lines: readonly string[];
+    try {
+      lines = await (session.surface === "chat" ? deps.readConversation(id) : deps.readScreen(id));
+    } catch (error) {
+      if (!current()) return;
+      turn.readFailed = true;
+      deps.log(`limits: ${session.surface === "chat" ? "conversation" : "screen"} read: ${String(error)}`);
+      lines = [];
+    }
+    if (!current()) return;
+    let owner: LimitMatcher[] = [];
+    if (session.projectId && lines.length) {
+      try {
+        owner = ownerLimitMatchers(await deps.ownerSettings(id), session.agent);
+      } catch (error) {
+        if (current()) deps.log(`limits: settings read: ${String(error)}`);
+      }
+    }
+    if (!current()) return;
+    const matchers = owner.length ? [...owner, ...BUILTIN_LIMIT_MATCHERS] : BUILTIN_LIMIT_MATCHERS;
+    const match = detectLimit({ agent: session.agent, lines, now: deps.now() }, matchers, deps.log);
+    if (match) {
+      turn.matched = true;
+      if (verdict === "log-only") turn.logMatcher ??= { agent: session.agent, id: match.matcherId };
+      if (verdict === "match" && !turn.hit && (!turn.lastQuote || turn.revived && observation.state === "done")) {
+        const fingerprint = `${match.matcherId}:${createHash("sha256").update(match.quote).digest("hex")}`;
+        if (fingerprint !== turn.lastQuote || OUTCOME_FIRST_AGENTS.includes(session.agent) && observation.outcome === "failure") {
+          turn.hit = true;
+          turn.lastQuote = fingerprint;
+          const relative = matchers.find((candidate) => candidate.id === match.matcherId)?.reset === "relative";
+          await recordHit(id, session, observation.workspaceId, match.matcherId, match.quote, match.resetsAt, relative,
+            session.surface === "chat" ? "conversation" : "screen");
+        }
+      }
+    }
+  }
+
+  async function finishTurn(id: string, turn: Turn, observation: Observation, current: () => boolean) {
+    if (!current()) return;
+    observation.finished = true;
+    const session = deps.sessionOf(id);
+    if (!session) {
+      turns.delete(id);
+      return;
+    }
+    if (observation.state !== "done") return;
+    if (turn.logMatcher && outcomeVerdict(turn.logMatcher.agent, observation.outcome) === "log-only") {
+      deps.log(`limits: ${turn.logMatcher.agent} outcome ${String(observation.outcome)} matched ${turn.logMatcher.id}`);
+    }
+    if (turn.matched || turn.readFailed || !(observation.outcome === "success" || observation.outcome === undefined)) return;
+    const beganAt = turn.beganAt ?? (session.createdAt ? Date.parse(session.createdAt) : NaN);
+    if (OUTCOME_FIRST_AGENTS.includes(session.agent) && Number.isFinite(beganAt)) {
+      const key = limitKey(session.agent, session.model);
+      await enqueue(async () => { if (current()) await update(undefined, { key, reason: "worked", beganAt }); });
+    }
+  }
+
+  const periodic = setInterval(() => {
+    void enqueue(async () => {
+      if (stopped) return;
+      await refresh();
+      for (const [id, turn] of turns) {
+        if ((!turn.observation || turn.observation.finished) && !deps.sessionOf(id)) {
+          turns.delete(id);
+          stuck.delete(id);
+        }
+      }
+      const minute = Math.floor(deps.now().getTime() / MINUTE_MS);
+      for (const [key, hitMinute] of hitEventMinutes) if (hitMinute < minute) hitEventMinutes.delete(key);
+    }).catch((error) => deps.log(`limits: refresh: ${String(error)}`));
+  }, REFRESH_MS);
+  periodic.unref();
+  void enqueue(async () => { if (!stopped) await refresh(); }).catch((error) => deps.log(`limits: refresh: ${String(error)}`));
+
+  return {
+    async observeStatus(payload) {
+      const id = payload.terminalId;
+      if (!id || stopped) return;
+      let turn = turns.get(id);
+      if (payload.state === "working") {
+        if (turn?.observation) clearTimeout(turn.observation.timer);
+        if (turn?.observation || turn?.beganAt === undefined) {
+          turn = { beganAt: deps.now().getTime(), matched: false, hit: false, readFailed: false,
+            lastQuote: turn?.lastQuote, revived: true };
+          if (!turn.lastQuote && !deps.sessionOf(id)) return;
+          turns.set(id, turn);
+        }
+        stuck.delete(id);
+        return;
+      }
+      if (!["done", "blocked", "waiting"].includes(payload.state)) return;
+      if (!turn) {
+        turn = { beganAt: undefined, matched: false, hit: false, readFailed: false, revived: false };
+        turns.set(id, turn);
+      }
+      const outcome = payload.mainAgent?.outcome ?? undefined;
+      if (turn.observation && (turn.observation.state === "done" || turn.observation.state === payload.state && turn.observation.outcome === outcome)) return;
+      if (turn.observation) clearTimeout(turn.observation.timer);
+      const activeTurn = turn;
+      const current = () => !stopped && turns.get(id) === activeTurn && activeTurn.observation === observation;
+      const observation: Observation = {
+        state: payload.state, outcome, workspaceId: payload.workspaceId ?? null, finished: false,
+        timer: setTimeout(() => {
+          void Promise.all([first, inspect(id, activeTurn, observation, current)])
+            .then(() => finishTurn(id, activeTurn, observation, current))
+            .catch((error) => deps.log(`limits: recheck: ${String(error)}`));
+        }, RECHECK_MS),
+      };
+      observation.timer.unref();
+      activeTurn.observation = observation;
+      const first = inspect(id, activeTurn, observation, current);
+      await first;
+    },
+    onLimitHit(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    isLimited(agent, model) {
+      const entry = cache.get(limitKey(agent, model));
+      return entry && active(entry, deps.now().getTime()) ? entry : null;
+    },
+    list() {
+      return enqueue(async () => {
+        if (!stopped) await refresh();
+        const now = deps.now();
+        const sessions = new Map<string, StuckSession[]>();
+        for (const [id, value] of stuck) {
+          const current = deps.sessionOf(id);
+          if (!current || limitKey(current.agent, current.model) !== value.key) continue;
+          const group = sessions.get(value.key);
+          if (group) group.push(value.session);
+          else sessions.set(value.key, [value.session]);
+        }
+        const limits = [...cache.values()].map(({ lastHitAt, projectId: _, runId: __, ...entry }): LimitView => {
+          const expiry = expiresAt({ lastHitAt, resetsAt: entry.resetsAt });
+          const isActive = Date.parse(expiry) > now.getTime();
+          return { ...entry, expiresAt: expiry, active: isActive, sessions: isActive ? sessions.get(entry.key) ?? [] : [] };
+        }).sort((left, right) => left.expiresAt.localeCompare(right.expiresAt));
+        return { ok: true, now: now.toISOString(), limits, builtin: builtinLimitViews(), problem: readProblem ?? writeProblem };
+      });
+    },
+    clear(key, reason) {
+      return enqueue(async () => !stopped && (await update(undefined, { key, reason })).cleared);
+    },
+    stop() {
+      stopped = true;
+      clearInterval(periodic);
+      for (const turn of turns.values()) if (turn.observation) clearTimeout(turn.observation.timer);
+      turns.clear();
+      stuck.clear();
+      listeners.clear();
+    },
+  };
+}
