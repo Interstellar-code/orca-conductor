@@ -192,7 +192,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
-  let boardRoute = initialRoute ? JSON.parse(initialRoute) : params.get("tab") ? { tab: params.get("tab") } : null;
+  let boardRoute = initialRoute ? JSON.parse(initialRoute) : scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   let bulkBusy = false;
   const bulkStatuses = new Map();
@@ -382,17 +382,22 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
+            if (scenario === "runs-loading") return new Promise(() => {});
             if (!input.allProjects && input.projectId !== "web") return [];
+            if (scenario === "runs-empty") return [];
+            if (scenario === "runs-filtered-empty") return boardRunsFixture.filter(({ status }) => status === "ended" || status === "shipped");
             if (starting) {
               const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
               const row = { ...boardRunsFixture[1], id: `lead:${leadId}`, leadId, kind: "starting", title: "Starting run",
-                factory: null, status: "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
+                factory: null, status: params.get("start-status") === "working" ? "working" : "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
               return [row, boardRunsFixture[0]];
             }
-            if (scenario === "runs-archived") return [{ ...boardRunsFixture[2], archived: true }];
+            if (scenario === "runs-archived" || scenario === "runs-delegation") return [{ ...boardRunsFixture.find(({ id }) => id === "ended"), archived: true }];
             if (scenario === "teams-start") return [{ ...boardRunsFixture[1], id: "lead:lead-session-1", leadId: "lead-session-1", kind: "starting", title: "Build", status: "needs", factory: null }, ...boardRunsFixture];
+            if (scenario === "runs-long-text") return boardRunsFixture.map((row) => row.id === "first" ? { ...row, team: "team-with-an-extremely-long-name-that-must-wrap-without-sideways-scroll", title: `#52 Very long Factory Board run title that should be clipped in the list ${"unbrokenword".repeat(12)}`, meta: { where: "Development › A stage with a very long name", detail: `unbroken-${"word".repeat(100)}` } } : row.id === "ended" ? { ...row, archived: true } : row);
+            const ended = boardRunsFixture.find(({ id }) => id === "ended");
             return params.get("archive") === "paged"
-              ? [...boardRunsFixture, { ...boardRunsFixture[2], id: "R38", title: "Fix sidebar", archived: true }]
+              ? [...boardRunsFixture, { ...ended, id: "R38", title: "Fix sidebar", archived: true }]
               : boardRunsFixture;
           }
           case "api.boardRunDetail": {
@@ -406,7 +411,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               ...detail, factory: { ...detail.factory, workstreamId: "support", workstreamName: "Support", blockId: "qa", blockTitle: "QA" },
               boardLocator: { ...detail.boardLocator, where: { workstream: "support", block: "qa" } },
             };
-            return detail && scenario === "runs-archived" ? { ...detail, archived: true, brief: { title: "Finish the requested update." } } : detail;
+            if (scenario === "runs-long-text" && detail?.id === "first") return { ...detail,
+              members: detail.members.map((member, index) => index === 0 ? { ...member, title: "unbrokenmembername".repeat(10) } : member) };
+            if ((scenario === "runs-archived" || scenario === "runs-delegation" || scenario === "runs-long-text") && detail?.id === "ended") return { ...detail, ...(scenario === "runs-delegation" ? { mode: "delegation", round: 2 } : {}), archived: true, brief: { title: "Finish the requested update.", goal: "Finish the requested update.", requirements: [], acceptance: [], constraints: [], outOfScope: [], userConfirmation: "" },
+              ...(params.get("archived-empty") === "brief" ? { brief: null } : {}),
+              members: params.get("archived-empty") === "members" ? [] : detail.members.map((member, index) => scenario === "runs-long-text" && index === 0 ? { ...member, title: "unbrokenmembername".repeat(10) } : member) };
+            return detail;
           }
           case "api.focus": throw new Error("Terminal is gone.");
           case "api.openRunWorktree":
@@ -498,7 +508,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               if (scenario === "activity-older-error" && !input.before) return { ...page, nextBefore: page.rows.at(-1)?.id };
               return page;
             }
-            if (input.limit === 0) return { rows: [], nextBefore: null, count: input.itemId === "W000001" && input.projectId === "web" ? 1 : 0, item: null };
+            if (input.limit === 0) return { rows: [], nextBefore: null, count: (input.itemId === "W000036" || (scenario === "runs-board" && input.itemId === "W000052")) && (input.projectId === "web" || input.allProjects) ? 1 : 0, item: null };
             const rows = input.filter === "all" && !input.before ? [{
               id: "2026-12-000001", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor",
               text: "Routed a request", meta: "Build", actor: "conductor", itemId: "W000001", itemLabel: "#1", runId: null, target: null,

@@ -137,7 +137,7 @@ test("keyboard picker opens, pages, selects a delegation, and closes on Escape",
   await openBoardPage(page, { tab: "activity", scenario: "board" });
   const picker = page.getByRole("button", { name: /Pick a run/ });
   await picker.press("Enter");
-  await expect(page.getByRole("menuitem", { name: /Second live run/ })).toBeFocused();
+  await expect(page.getByRole("menuitem", { name: /#36 Rebrand Ensemble to Conductor/ })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(picker).toBeFocused();
   await picker.press("ArrowUp");
@@ -145,22 +145,22 @@ test("keyboard picker opens, pages, selects a delegation, and closes on Escape",
   await expect(more).toBeFocused();
   await more.press("Enter");
   await expect(more).toHaveCount(0);
-  await expect(page.getByRole("menuitem", { name: /First live run/ })).toBeFocused();
-  const ended = page.getByRole("menuitem", { name: /Ended run.*Ended/ });
+  await expect(page.getByRole("menuitem", { name: /#52 Dark mode for the settings page/ })).toBeFocused();
+  const ended = page.getByRole("menuitem", { name: /#53 Start team runs from an approved plan, without chat confirmation.*Ended/ });
   await page.keyboard.press("ArrowDown");
   await expect(ended).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(picker).toBeFocused();
-  await expect(page.getByRole("button", { name: /Ended run →/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /#53 Start team runs from an approved plan, without chat confirmation →/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Task split 3", exact: true })).toBeVisible();
   await picker.press("ArrowDown");
-  await page.getByRole("menuitem", { name: /First live run/ }).click();
+  await page.getByRole("menuitem", { name: /#52 Dark mode for the settings page/ }).click();
   await expect(page.getByText("No data flow yet.")).toBeVisible();
 });
 
 test("the handoff link follows a selected run when it ends", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "board" });
-  const link = page.getByRole("button", { name: /Second live run →/ });
+  const link = page.getByRole("button", { name: /#36 Rebrand Ensemble to Conductor →/ });
   await expect(link).toBeVisible();
   await page.evaluate(() => {
     const bridge = window.orca.plugin;
@@ -241,11 +241,11 @@ test("a deep-linked handoff is shown only after a read in the current scope", as
   });
   const handoffs = page.locator(".activity-handoffs");
   await expect(handoffs.locator(".r-page")).toBeVisible();
-  await expect(handoffs.getByRole("button", { name: /First live run →/ })).toBeVisible();
+  await expect(handoffs.getByRole("button", { name: /#52 Dark mode for the settings page →/ })).toBeVisible();
   await page.evaluate(() => {
     const host = window as unknown as { __boardFixture: { setScope(all: boolean): void } };
     host.__boardFixture.setScope(false);
   });
   await expect(handoffs.locator(".r-page")).toHaveCount(0);
-  await expect(handoffs.getByRole("button", { name: /First live run →/ })).toHaveCount(0);
+  await expect(handoffs.getByRole("button", { name: /#52 Dark mode for the settings page →/ })).toHaveCount(0);
 });

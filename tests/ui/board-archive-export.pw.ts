@@ -57,7 +57,7 @@ test("archive export remains selectable when copying fails and does not follow a
   await expect(page.getByText("Reopen item: This item is in a live run.")).toBeVisible();
   await expect(text).toHaveCount(0);
   await page.getByRole("button", { name: "Open its live run →" }).click();
-  await expect(page.getByRole("region", { name: "Run report" })).toContainText("Second live run");
+  await expect(page.getByRole("region", { name: "Run report" })).toContainText("#36 Rebrand Ensemble to Conductor");
   await page.getByRole("button", { name: /Back to Archive/ }).click();
   await expect(page.getByRole("heading", { name: "Run R2", exact: true })).toBeVisible();
   await activity.click({ timeout: 2500 });
