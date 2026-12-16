@@ -97,8 +97,8 @@
           - columnheader "Used by"
           - columnheader "Now"
       - rowgroup:
-        - 'row /Haiku 5\.5 Remove this fallback Remove this fallback 2 fallbacks at most Not saved\. Now: claude:claude-sonnet-5-5 ui-polish: designer limited until \d+:\d+/':
-          - 'cell "Haiku 5.5 Remove this fallback Remove this fallback 2 fallbacks at most Not saved. Now: claude:claude-sonnet-5-5"':
+        - 'row /Haiku 5\.5 Remove this fallback Remove this fallback 2 fallbacks at most Not saved\. Now: Sonnet 5\.5 ui-polish: designer limited until \d+:\d+/':
+          - 'cell "Haiku 5.5 Remove this fallback Remove this fallback 2 fallbacks at most Not saved. Now: Sonnet 5.5"':
             - text: ""
             - button "Remove this fallback": Sonnet 5.5 ×
             - button "Remove this fallback": Opus 5.5 ×
