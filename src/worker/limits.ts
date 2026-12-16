@@ -466,9 +466,12 @@ export function createLimits(deps: LimitsDeps): Limits {
     const start = starts.get(id);
     const age = start ? observation.at - start.createdAt : Infinity;
     const key = limitKey(session.agent, session.model);
-    const completed = observation.outcome === "success" || observation.outcome === undefined;
-    const clean = completed && !turn.matched && !turn.readFailed;
-    if (completed && !outcomeFirst && !observation.matchedOrUnreadable) turn.lastQuote = undefined;
+    const canBeClean = observation.outcome === "success" || observation.outcome === undefined;
+    const clean = canBeClean && !turn.matched && !turn.readFailed;
+    // A failed text-only turn can prove the banner is gone without proving the model worked.
+    if (!outcomeFirst && !observation.matchedOrUnreadable && (canBeClean || observation.outcome === "failure")) {
+      turn.lastQuote = undefined;
+    }
     if (clean && (outcomeFirst || age > START_WINDOW_MS)) {
       if (start) start.clean = true;
       if (!deps.startFailures) {

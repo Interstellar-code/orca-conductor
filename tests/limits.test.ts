@@ -414,7 +414,15 @@ describe("worker limit state", () => {
     expect(f.events.some((e) => e.action === "limit-cleared")).toBe(false);
   });
 
-  it.each(["blank", "blank after waiting", "unreadable", "interrupted"])("handles the same OMP quote after a %s turn", async (between) => {
+  it.each([
+    { between: "blank", outcome: undefined, returns: true },
+    { between: "blank after waiting", outcome: undefined, returns: true },
+    { between: "blank failure", outcome: "failure", returns: true },
+    { between: "blank cancellation", outcome: "cancellation", returns: false },
+    { between: "blank interruption", outcome: "interruption", returns: false },
+    { between: "unreadable", outcome: undefined, returns: false },
+    { between: "interrupted", outcome: undefined, returns: false },
+  ])("handles the same OMP quote after a $between turn", async ({ between, outcome, returns }) => {
     vi.useFakeTimers();
     const f = await fixture(); f.add("omp", "omp"); f.screens.set("omp", [ompLine]);
     await f.status("omp", "done");
@@ -423,7 +431,7 @@ describe("worker limit state", () => {
     if (between === "blank after waiting") await f.status("omp", "waiting");
     f.screens.set("omp", []);
     if (between === "unreadable") f.failed.add("omp");
-    await f.status("omp", "done");
+    await f.status("omp", "done", outcome);
     f.failed.delete("omp"); // The recheck can succeed, but it does not prove both reads were blank.
     if (between === "interrupted") await f.status("omp", "working");
     await recheck(f.limits);
@@ -434,7 +442,6 @@ describe("worker limit state", () => {
     f.screens.set("omp", [ompLine]);
     await f.status("omp", "done");
     await recheck(f.limits);
-    const returns = between.startsWith("blank");
     expect(f.hits.map((hit) => hit.quote)).toEqual(returns ? [ompLine, ompLine] : [ompLine]);
     expect(f.limits.isLimited("omp", "model") !== null).toBe(returns);
   });
