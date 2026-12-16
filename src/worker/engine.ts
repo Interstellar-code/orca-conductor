@@ -205,6 +205,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   async function recoverQuiet() {
     if (!quiet) return;
     for (const { projectId, root } of await quiet.roots()) {
+      // Projects that never used quiet hours have nothing to replay or checkpoint.
+      if (!quiet.reconcile.hasCheckpoint() && !(await quiet.read(projectId, root)).enabled) continue;
       await items.withFlowLock(async (save, lease) => {
         if (!lease) throw new Error("Quiet hours need the live namespace admission lock.");
         await quiet.reconcile(projectId, new Date(clock()), await quiet.read(projectId, root), save, lease);

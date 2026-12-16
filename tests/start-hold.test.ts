@@ -95,6 +95,13 @@ async function enter(block: string, at = now) {
   return items.setFlowState(item.id, entered.state, entered.status, at, { expectedRevision: 0, openVisit: { workstream, stage: block } });
 }
 
+it("recovers a factory with quiet hours never enabled without taking the admission lock", async () => {
+  project.settings.quietHours = { ...hours, enabled: false };
+  const driver = engine();
+  await items.withFlowLock(async () => { await driver.recover(); });
+  expect((await events.list()).events).toEqual([]);
+});
+
 it("reports all four cases, exposes quiet time independently of pause, and exempts only automatic limit starts", async () => {
   const inside = new Date(local(2, 1));
   const outside = new Date(local(2, 7));

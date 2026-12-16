@@ -44,7 +44,7 @@ import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
-import { createQuietHoursReader, createQuietReconciler } from "./start-hold";
+import { createQuietHoursReader, createQuietReconciler, startHold } from "./start-hold";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -406,7 +406,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
-    void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
     const bridges = new Set(otherVersions(pluginRoot).map((version) => socketPath(version, process.platform, home)));
@@ -421,6 +420,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
     resolveReady(attached.serve);
+    // Launches can use the attached socket; activation still owns the initial recovery tick.
+    await engine.tick().catch(recovering("Factory recovery"));
+    if (cancelled) throw cancelledError;
     void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
@@ -585,15 +587,15 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const recovery = (async () => {
       checkActive();
       const context = await intake.contextFor(project);
-      if (context.paused) return;
+      if (context.hold.held) return;
       const local = await intake.inspect(context, { discover: false });
       for (const request of local.requestAudits) {
-        if ((await intake.contextFor(project)).paused) return;
+        if ((await intake.contextFor(project)).hold.held) return;
         checkActive();
         await intake.auditRequest(request);
       }
       for (const audit of local.sendAudits) {
-        if ((await intake.contextFor(project)).paused) return;
+        if ((await intake.contextFor(project)).hold.held) return;
         checkActive();
         await intake.auditSend(audit);
       }
@@ -620,7 +622,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
   const intake = new IntakeService({
     ...intakePorts, store: intakeStore, writer: factoryWriter, items: workItems,
-    isPaused: (projectId) => factoryState.isPaused(projectId),
+    startHold: (projectId, now, settings) => startHold({ state: factoryState, quietHours: settings.quietHours }, projectId, now),
     listProjects, recoverProject,
     resolveProject: async (selector) => {
       const project = await factoryRoot(adapter, selector);

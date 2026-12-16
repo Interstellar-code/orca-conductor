@@ -111,6 +111,7 @@ export interface IntakeStatus {
   };
   paused: boolean;
   pausedReason: string | null;
+  hold?: FactoryStartHold | null;
   sweepMinutes: number;
   lastSweepAt: string | null;
   nextSweepAt: string | null;
@@ -144,7 +145,7 @@ export interface BlockedIntakeRow {
   source: IntakeSource;
   key: string;
   title: string;
-  reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim" | "uncertain-create";
+  reason: "source-off" | "paused" | "quiet-hours" | "uncertain-send" | "unverified-claim" | "uncertain-create";
   since: string;
   resumeRequestId?: string;
 }
@@ -158,8 +159,8 @@ export interface FactoryPendingView {
   githubError: string | null;
 }
 
-export type FactoryStartHoldView = { reason: "paused"; until: null; heldCount: number }
-  | { reason: "quiet-hours"; until: string; heldCount: number };
+type FactoryStartHold = { reason: "paused"; until: null } | { reason: "quiet-hours"; until: string };
+export type FactoryStartHoldView = FactoryStartHold & { heldCount: number };
 
 export interface FactoryStatusView {
   projectId: string;

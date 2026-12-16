@@ -90,7 +90,10 @@ const checkpointSchema = z.strictObject({
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
 
-export type ReconcileQuiet = (projectId: string, now: Date, hours: QuietHours, save: FlowSave, lease: FlowLease, tick?: boolean) => Promise<boolean>;
+export type ReconcileQuiet = {
+  (projectId: string, now: Date, hours: QuietHours, save: FlowSave, lease: FlowLease, tick?: boolean): Promise<boolean>;
+  hasCheckpoint(): boolean;
+};
 
 /** The caller owns the flow lease for the complete read, replay and checkpoint. */
 export function createQuietReconciler({ dir, items, events, changed }: {
@@ -100,7 +103,8 @@ export function createQuietReconciler({ dir, items, events, changed }: {
   changed?: () => void;
 }): ReconcileQuiet {
   const path = join(dir, "quiet-hours.json");
-  return async (projectId: string, now: Date, input: QuietHours, save: FlowSave, lease: FlowLease, tick = true): Promise<boolean> => {
+  const hasCheckpoint = () => validateStateFile(path);
+  const reconcile = async (projectId: string, now: Date, input: QuietHours, save: FlowSave, lease: FlowLease, tick = true): Promise<boolean> => {
     validateFactoryPaths(undefined, dir);
     const state: Checkpoint = validateStateFile(path)
       ? checkpointSchema.parse(JSON.parse(await readFile(path, "utf8"))) : { version: 1, projects: {} };
@@ -191,4 +195,5 @@ export function createQuietReconciler({ dir, items, events, changed }: {
     await advance(now, resolveQuietHours(input), tick);
     return stamped;
   };
+  return Object.assign(reconcile, { hasCheckpoint });
 }
