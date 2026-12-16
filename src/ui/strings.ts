@@ -1385,6 +1385,8 @@ export const STRINGS = {
       "wait-or-switch": "Short waits keep the same model; longer ones move the role on.",
       "ask": "The item waits in Approvals until you pick."
      },
+     "policyRule": "This rule applies: Decisions › {{point}} is {{value}}",
+     "decisionsLink": "Settings › Decisions →",
      "phrasesTitle": "Limit messages",
      "phrasesClose": "Close",
      "phrasesDescription": "The factory reads each member's terminal for these phrases. A match marks the member out of credits and starts the fallback. A time in the message, such as \"resets 3pm\", becomes the reset time.",
@@ -1401,6 +1403,11 @@ export const STRINGS = {
      "phrasesDone": "Done",
      "phrasesCap": "An agent can have at most 20 phrases.",
      "phrasesDuplicate": "That phrase is already listed for this agent."
+    },
+    "stuck": {
+     "asked": "A member or the lead hits a usage limit",
+     "policyFirst": "The Agents policy decides first",
+     "agentsLink": "Settings › Agents →"
     },
     "err": {
      "required": "Choose a value.",

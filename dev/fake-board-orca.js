@@ -76,7 +76,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
-  const activityScene = requested === "board" || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-")));
+  const activityScene = requested === "board" || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
@@ -417,7 +417,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             const view = fixtureOverviewProject(OVERVIEW_FIXTURES[overviewScenario], fixture.projects.find(({ projectId }) => projectId === input.projectId));
             const groups = params.get("shared-collision") === "yes"
               ? view.groups.map((group) => group.id === "development" ? { ...group, id: "shared" } : group)
-              : view.groups;
+              : limits.overview(view);
             return { ...view, groups, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
           }
           case "api.openReport":
@@ -567,6 +567,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            const limitActivity = limits.activity(input);
+            if (limitActivity) return limitActivity;
             if (activityScene && (requested !== "board" || input.limit !== 0)) {
               if (scenario === "activity-loading") return new Promise(() => {});
               if (scenario === "activity-empty") return { rows: [], nextBefore: null, count: null, item: null };

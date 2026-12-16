@@ -147,9 +147,10 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     const state = status(id);
     const resolved = boardAgentSettings(scenario, settings);
+    const decisions = resolveDecisionPoints(resolved);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings: resolved, paused: state.ok && state.paused,
-      pausedSince: state.ok ? state.pausedSince : null, decisions: resolveDecisionPoints(resolved) };
+      pausedSince: state.ok ? state.pausedSince : null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
   }
   function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
     let cards: ApprovalCard[] = [];

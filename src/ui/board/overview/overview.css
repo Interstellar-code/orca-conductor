@@ -45,9 +45,13 @@ button.overview-node { cursor: pointer; }
 .overview-state { flex: none; border-radius: 8px; padding: 1px 6px; color: var(--flow-shared); background: color-mix(in srgb, currentColor 12%, transparent); }
 .overview-team-working .overview-state { color: var(--flow-working); }
 .overview-team-waiting .overview-state { color: var(--flow-automation); }
+.overview-team-limited .overview-state { color: var(--flow-limited); }
 .overview-team-needs .overview-state { color: var(--flow-gate); }
 .overview-team-escalated .overview-state { color: var(--flow-escalated); }
 .overview-team-item { margin-top: 3px; color: var(--muted-fg, var(--flow-shared)); }
+.overview-team-reset { display: flex; justify-content: space-between; gap: 8px; }
+.overview-team-reset > span:first-child { min-width: 0; }
+.overview-team-reset > span:last-child { flex: none; color: var(--flow-limited); }
 .overview-empty-teams { position: absolute; width: 394px; color: var(--muted-fg, var(--flow-shared)); }
 .overview-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 

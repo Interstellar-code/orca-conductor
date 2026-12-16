@@ -1,4 +1,4 @@
-import { boardAgentModels, boardChainRows, boardLimitsView } from "./board-limits-fixtures";
+import { boardAgentModels, boardChainRows, boardLimitActivity, boardLimitTeams, boardLimitsView } from "./board-limits-fixtures";
 
 export function fakeBoardLimits(scenario, changed) {
   let limits = boardLimitsView(scenario);
@@ -10,6 +10,8 @@ export function fakeBoardLimits(scenario, changed) {
   return {
     read: () => limits,
     models: (agent) => boardAgentModels(scenario, agent),
+    overview: (view) => boardLimitTeams(scenario, view),
+    activity: (input) => boardLimitActivity(scenario, input),
     chains: (view) => view.ok ? { ok: true, projectId: view.projectId, rows: boardChainRows(view.settings) } : view,
     teams: (view) => scenario === "agents-agent-off" ? {
       ...view, files: view.files.map((file, index) => index !== 0 || !file.team ? file : {
@@ -17,7 +19,7 @@ export function fakeBoardLimits(scenario, changed) {
       }),
     } : view,
     record: (name, input) => {
-      if (scenario.startsWith("agents") && name === "api.settingsReview") window.__limitsRequests.push({ name, input });
+      if ((scenario.startsWith("agents") || scenario === "decisions-stuck") && name === "api.settingsReview") window.__limitsRequests.push({ name, input });
     },
     refusal: () => {
       if (scenario !== "agents-save-fails") throw new Error("Open a sidebar review host to confirm Settings changes.");

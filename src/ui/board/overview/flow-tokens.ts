@@ -3,6 +3,7 @@ export const flowColors = {
   manual: "#fb923c",
   conductor: "#6d8cff",
   working: "#8da4ff",
+  limited: "var(--c-brief)",
   automation: "#22d3ee",
   gate: "#f5a524",
   escalated: "#e5484d",

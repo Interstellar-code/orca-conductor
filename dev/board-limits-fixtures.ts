@@ -1,4 +1,5 @@
 import { FactorySettingsSchema, type FactorySettings } from "../src/shared/factory-settings";
+import type { ActivityPage, ActivityQuery, BoardOverviewView } from "../src/shared/board-views";
 import type { LimitAgent } from "../src/shared/limits";
 import type { ApprovalCard, LimitView, LimitsView } from "../src/shared/views";
 import type { ModelChoices } from "../src/worker/model-choices";
@@ -8,6 +9,7 @@ export const boardLimitsScenarios = [
   "out-of-credits", "agent-off", "held-for-you",
   "agents", "agents-no-chains", "agents-all-clear", "agents-limits-unknown", "agents-chain-edit", "agents-chain-full",
   "agents-agent-off", "agents-save-fails", "agents-invalid", "agents-phrases", "agents-phrases-add", "agents-models-unlisted", "agents-long-text",
+  "team-waiting-reset", "team-out-of-credits", "decisions-stuck", "decisions-stuck-hidden", "moved-row", "moved-row-wait",
 ] as const;
 
 const now = "2026-12-08T17:00:00Z";
@@ -18,6 +20,7 @@ const haikuModel = "claude:claude-haiku-5-5";
 const sonnetModel = "claude:claude-sonnet-5-5";
 const opusModel = "claude:claude-opus-5-5";
 const codexModel = "codex:gpt-5.5-codex";
+const limitEscalationId = "escalation:limits-52";
 const rows: Record<LimitAgent, readonly (readonly [string, string])[]> = {
   claude: [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]],
   codex: [["gpt-5.5-codex", "gpt-5.5-codex"], ["gpt-5.5", "gpt-5.5"]],
@@ -51,6 +54,35 @@ export function boardAgentSettings(scenario: string, base: FactorySettings): Fac
     },
     onLimit: { ...base.onLimit, ...(scenario === "agents" ? { waitMaxMinutes: 45 } : {}) },
   });
+}
+
+export function boardLimitTeams(scenario: string, view: BoardOverviewView) {
+  if (scenario !== "team-waiting-reset" && scenario !== "team-out-of-credits") return view.groups;
+  const waiting = scenario === "team-waiting-reset";
+  return view.groups.map(group => group.id !== "development" ? group : {
+    ...group, teams: group.teams.map(team => team.name !== "plan-build" || !team.item ? team : {
+      ...team, state: waiting ? "limited" as const : "escalated" as const,
+      item: { ...team.item, label: "#52", title: "Dark mode for the settings page", ...(waiting ? {
+        resetsAt: reset, go: { to: "run" as const, id: "first" },
+      } : { reason: "out-of-credits" as const, go: { to: "approvals" as const, id: limitEscalationId } }) },
+    }),
+  });
+}
+
+export function boardLimitActivity(scenario: string, input: ActivityQuery): ActivityPage | undefined {
+  if (scenario !== "moved-row" && scenario !== "moved-row-wait") return undefined;
+  const waiting = scenario === "moved-row-wait";
+  const item = { id: "W000052", label: "#52", title: "Dark mode for the settings page" };
+  const inScope = (!input.itemId || input.itemId === item.id) && (!input.filter || input.filter === "all" || input.filter === "conductor");
+  return {
+    rows: !inScope || input.limit === 0 || input.before ? [] : [{
+      id: "2026-12-000099", kind: "conductor", filter: "conductor", actor: "conductor", at: since,
+      text: waiting ? "ui is waiting for Claude · Haiku 5.5 to reset" : "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5",
+      meta: waiting ? "#52 · waiting, resets 18:00" : "#52 · usage limit, resets 18:00 · fallback chain",
+      itemId: item.id, itemLabel: item.label, runId: "first", target: { tab: "runs", run: "first" },
+    }],
+    count: input.itemId ? Number(inScope) : null, item: input.itemId === item.id ? item : null, nextBefore: null,
+  };
 }
 
 export function boardChainRows(settings: FactorySettings) {
@@ -99,11 +131,11 @@ export function boardLimitsView(scenario: string): LimitsView {
 }
 
 export function limitsApproval(scenario: string): ApprovalCard | null {
-  if (scenario !== "out-of-credits" && scenario !== "agent-off" && scenario !== "held-for-you") return null;
+  if (scenario !== "out-of-credits" && scenario !== "team-out-of-credits" && scenario !== "agent-off" && scenario !== "held-for-you") return null;
   const off = scenario === "agent-off";
   const held = scenario === "held-for-you";
   return {
-    id: `${held ? "held" : "escalation"}:limits-52`, kind: held ? "held" : "escalation", revision: since,
+    id: held ? "held:limits-52" : limitEscalationId, kind: held ? "held" : "escalation", revision: since,
     project: { id: "web", name: "web", path: "/fixtures/web" }, where: { workstream: "Development", stage: "Build", text: "Development › Build" },
     item: { id: "I00000052", label: "#52", title: "Keep the factory running overnight" }, title: "#52 Keep the factory running overnight",
     since, waitingSeconds: 300, summary: off ? "Codex is turned off in Settings › Agents, and this stage's team uses it."

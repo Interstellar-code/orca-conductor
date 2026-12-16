@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import type { BoardOverviewView, OverviewGroup, OverviewTeam } from "../../../shared/board-views";
 import { TEAM_SUFFIX } from "../../../shared/team";
 import { t } from "../../i18n";
+import { teamLimitState } from "../../limits/model";
 import { flowColors, mixOn } from "./flow-tokens";
 import { FlowIcon } from "./flow-icons";
 
@@ -77,5 +78,10 @@ export function TeamCard({ team, group, rect, now, ...nav }: { team: OverviewTea
   const label = target ? t(target.to === "approvals" ? "board.overview.goTeamApproval" : "board.overview.goRun", { team: teamLabel, item: team.item?.label ?? team.last?.label ?? "" }) : undefined;
   const symbols = { working: "▶", waiting: "◷", limited: "◷", needs: "▲", escalated: "▲", idle: "" };
   const description = teamDescription(team, now);
-  return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={{ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties}><div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {t(`board.overview.${team.state}`)}</span></div><div className="overview-team-item" title={description}>{description}</div></Node>;
+  const limit = teamLimitState(team, now);
+  return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={{ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties}>
+    <div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {limit?.text ?? t(`board.overview.${team.state}`)}</span></div>
+    {limit?.reset ? <div className="overview-team-item overview-team-reset"><span className="ellipsis" title={description}>{description}</span><span>{limit.reset}</span></div>
+      : <div className="overview-team-item" title={description}>{description}</div>}
+  </Node>;
 }
