@@ -25,9 +25,8 @@
   - definition: 7 h
   - toolbar "Run actions":
     - button "Open worktree"
-  - heading "Brief" [level=3]
+  - text: Brief
   - paragraph: Finish the requested update.
   - paragraph: It ended in round 1 of 2.
-  - heading "Members · 4" [level=3]
-  - text: Lead claude-code · opus-5.5 Builder claude-code · sonnet-5.5 Reviewer codex · gpt-5.5-codex Checker gemini · gemini-2.5-pro This run has ended. Its summary, members and files are in Archive.
+  - text: Members · 4 Lead claude-code · opus-5.5 Builder claude-code · sonnet-5.5 Reviewer codex · gpt-5.5-codex Checker gemini · gemini-2.5-pro This run has ended. Its summary, members and files are in Archive.
   - button "Open in Archive →"

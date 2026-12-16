@@ -92,9 +92,9 @@ function LiteRun({ row, scope, go, hasTab, actions }: { row: BoardRunRow; scope:
     <RunHeader run={run} now={now} leadId={run.leadAgentId} refreshing={false} loadedAt={loadedAt} onRefresh={() => void refresh()} embedded status={row.status} title={boardRunTitle(row)} team={row.team} />
     {actions}
     <div className="board-runs-lite-cards">
-      <section className="r-panel"><h3>{t("session.brief")}</h3>{brief ? <p>{brief}</p> : null}<p className="board-runs-lite-round">{round}</p></section>
-      {run.members.length ? <section className="r-panel"><h3>{t("app.members")} · {run.members.length}</h3><div className="row wrap">{run.members.map((member) => <span className="board-runs-pill" key={member.agentId}><b>{member.title}</b> <span className="mono">{[member.agent, member.model].filter(Boolean).join(" · ")}</span></span>)}</div></section>
-        : <section className="r-panel"><h3>{t("app.members")}</h3><p className="muted">{t("board.runs.noMembers")}</p></section>}
+      <section className="r-panel"><div className="r-section-title">{t("session.brief")}</div>{brief ? <p>{brief}</p> : null}<p className="board-runs-lite-round">{round}</p></section>
+      {run.members.length ? <section className="r-panel"><div className="r-section-title">{t("app.members")} · {run.members.length}</div><div className="row wrap">{run.members.map((member) => <span className="board-runs-pill" key={member.agentId}><b>{member.title}</b> <span className="mono">{[member.agent, member.model].filter(Boolean).join(" · ")}</span></span>)}</div></section>
+        : <section className="r-panel"><div className="r-section-title">{t("app.members")}</div><p className="muted">{t("board.runs.noMembers")}</p></section>}
     </div>
     <div className="board-runs-lite-empty">{t("board.runs.archivedNotice")} {hasTab("archive") && <button type="button" className="r-link" onClick={() => go({ tab: "archive", run: row.id }, { from: "runs" })}>{t("board.runs.openArchive")}</button>}</div>
   </div>;

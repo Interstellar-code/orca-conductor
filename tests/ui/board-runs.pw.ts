@@ -94,6 +94,14 @@ test("the selected Starting run keeps its selection when a report takes its plac
   await expect(detail).not.toContainText("no longer available");
 });
 
+test("a Starting run shows the row's own status", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-starting", production: true, params: { "start-status": "working" } });
+  const detail = page.getByRole("region", { name: "Run report" });
+  await page.getByRole("button", { name: /Starting run/ }).click();
+  await expect(detail.locator(".board-runs-status")).toHaveText("▶ working");
+  await expect(detail.locator(".board-runs-status.needs")).toHaveCount(0);
+});
+
 test("a Starting chat lead does not offer a terminal-only action", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-chat", production: true });
   const detail = page.getByRole("region", { name: "Run report" });

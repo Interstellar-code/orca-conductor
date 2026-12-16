@@ -26,6 +26,7 @@ const row = { id: "live", kind: "run", status: "working", factory: null, meta: {
 describe("run list", () => {
   it("formats known factory details and elapsed age without placeholders", () => {
     expect(boardRunMeta({ ...row, factory: runWaitingOnChecks, tasks: { done: 2, total: 3 } }, now)).toBe("Support › QA · 2 of 3 tasks · 30 min");
+    expect(boardRunMeta({ ...row, status: "escalated", meta: { where: "Support › QA", detail: "2 failed rounds · escalated" } }, now)).toBe("Support › QA · 2 failed rounds · 30 min");
     expect(boardRunMeta(row, now)).toBe("One-off · no workstream · 30 min");
   });
   it("shows starting and ended information", () => {

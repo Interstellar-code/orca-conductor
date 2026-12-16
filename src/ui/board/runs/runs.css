@@ -47,7 +47,6 @@ html.light .board-runs-row:is(.shipped, .ended):not([aria-current]) { opacity: 1
 .board-runs-lite .r-head-main { flex-wrap: wrap; }
 .board-runs-lite .r-head-actions { flex-wrap: wrap; }
 .board-runs-lite .r-panel .board-runs-lite-round { font-size: 12px; color: var(--muted-fg); }
-.board-runs-lite .r-panel h3 { margin: 0; font-size: 13px; font-weight: 400; color: var(--muted-fg); }
 .board-runs-lite .r-panel p { margin: 0; }
 .board-runs-lite-round { margin: 0; font-size: 12px; color: var(--muted-fg); }
 .board-runs-lite-cards { display: flex; flex-direction: column; gap: 12px; }

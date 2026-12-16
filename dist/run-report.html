@@ -636,7 +636,6 @@ html.light .board-runs-row:is(.shipped, .ended):not([aria-current]) { opacity: 1
 .board-runs-lite .r-head-main { flex-wrap: wrap; }
 .board-runs-lite .r-head-actions { flex-wrap: wrap; }
 .board-runs-lite .r-panel .board-runs-lite-round { font-size: 12px; color: var(--muted-fg); }
-.board-runs-lite .r-panel h3 { margin: 0; font-size: 13px; font-weight: 400; color: var(--muted-fg); }
 .board-runs-lite .r-panel p { margin: 0; }
 .board-runs-lite-round { margin: 0; font-size: 12px; color: var(--muted-fg); }
 .board-runs-lite-cards { display: flex; flex-direction: column; gap: 12px; }
@@ -2019,6 +2018,8 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 
 .r-diagram-panel { padding: 14px 16px 16px; }
 .r-aside-flows { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-height: 100%; }
+.r-diagram-aside-below { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.r-diagram-aside-below .r-events { max-height: 320px; overflow-y: auto; padding-right: 4px; }
 .r-aside-flows .r-events { max-height: 420px; overflow-y: auto; padding-right: 4px; }
 
 .r-tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 2px; overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--border); margin: 6px 0 0; scrollbar-width: none; }

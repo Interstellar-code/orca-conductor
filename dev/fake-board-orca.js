@@ -389,7 +389,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (starting) {
               const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
               const row = { ...boardRunsFixture[1], id: `lead:${leadId}`, leadId, kind: "starting", title: "Starting run",
-                factory: null, status: "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
+                factory: null, status: params.get("start-status") === "working" ? "working" : "needs", briefCardId: `brief:${leadId}`, meta: { where: null, detail: "Waiting for the brief" } };
               return [row, boardRunsFixture[0]];
             }
             if (scenario === "runs-archived" || scenario === "runs-delegation") return [{ ...boardRunsFixture.find(({ id }) => id === "ended"), archived: true }];
