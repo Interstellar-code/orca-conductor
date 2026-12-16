@@ -164,7 +164,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 - **Observed:** `launchLead` accepts a model (`src/worker/stage-runner.ts:80`), but stage start chooses `team.lead.model` (`:255`) and calls it at `:257`; it stores a new `LeadSession` with terminal ID and launch ID at `:260`. Thus a stage-start model override is not provided (umbrella 5.2 Gap 2); a live lead restart and survival of old/new session IDs remain untested. Member `dispatch` passes the candidate model to launch (`src/worker/collab.ts:350`); delegation `attachWorker` (`:440`) associates an Orca run with the team run (`:458`) and records dispatch, task and Orca run IDs on the member (`:487`), but these paths do not establish a limit-triggered restart or preservation across one. `src/worker/model-choices.ts:1` is only model-list precedence.
 - **Date:** 2026-12-16.
 - **Verdict:** not tested — live restart not performed.
-- **Decision:** If a lead restarts only by a new session, F16.2 records old and new session ids on the run (umbrella 5.2 Gaps 2 and 3).
+- **Decision:** If a lead restarts only by a new session, F16.2b records old and new session ids on the run (umbrella 5.2 Gaps 2 and 3).
 
 ## T1. Notification click
 

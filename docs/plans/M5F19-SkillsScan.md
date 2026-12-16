@@ -74,7 +74,7 @@ What changes from the design (umbrella 3.4, 3.6, 3.8, decision 8): no Hosts or U
 
 `stageSkillProblems` returns `{ stop: string | null, warnings: string[] }`. `StageRunner.start` runs `ensureFresh(30 min, 15 s)` first; on a stop it throws `StageRefused(reason, "skill-missing")` (a new member of its code union) before any launch, and the engine (`src/worker/engine.ts`) records the one `conductor/escalated` event as it does for other refusals. Otherwise it launches and the warnings travel on the `LaunchReceipt` into the engine's `stage-started` input and event data.
 
-Retry: for this refusal the engine also stores `awaiting.continuation = { kind: "same-stage", target }`. `retry` (`src/worker/gates.ts`) and `applyRetry` (`src/shared/engine.ts`) refuse the code until Task 5 adds it to the list F16.2 Task 7 extends; they then start the stage again with no rework try and no model. The card, its two actions and the Take over rule come from F16.2 Task 2. `flow-problems` is unchanged and still has no Retry. A Rescan alone restarts nothing.
+Retry: for this refusal the engine also stores `awaiting.continuation = { kind: "same-stage", target }`. `retry` (`src/worker/gates.ts`) and `applyRetry` (`src/shared/engine.ts`) refuse the code until Task 5 adds it to the list F16.2b Task 2 extends; they then start the stage again with no rework try and no model. The card, its two actions and the Take over rule come from F16.2 Task 2. `flow-problems` is unchanged and still has no Retry. A Rescan alone restarts nothing.
 
 ### Settings section (applies to: 8)
 
@@ -90,7 +90,7 @@ Board Settings, Teams and Workstreams scenarios use `dev/board-fixtures.ts` and 
 
 ## Constraints
 1. Follow AGENTS.md: two-space indentation, double quotes, named exports, `Store.mutate` for run changes, typed `call` in frames, explicit error handling at async boundaries, strings in `src/ui/strings.ts`, distinct transport, worker and host failures, and the design system (`src/ui/styles.css`, `kit.tsx`).
-2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `src/worker/collab.ts` (the second M5 edit there, task 6: the `dispatch` and initial stage-lead record and note lines only, after F16.2's swap merges; umbrella 5.4 item 2 and F16.2 Constraint 3 name it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
+2. F19 edits `src/shared/views.ts`, `src/worker/api.ts`, `src/worker/client.ts`, `src/worker/collab.ts` (the third M5 edit there, task 6: the `dispatch` and initial stage-lead record and note lines only, after F16.2's swap and F16.2b's lead path merge; umbrella 5.4 item 2 and Constraint 3 of F16.2 and F16.2b name it), `src/worker/stage-runner.ts` and `src/worker/capability-catalog.ts` with the smallest change each; it edits `src/shared/factory-settings.ts` not at all (F16.2 owns the one schema commit and includes `skills.stageCheck`).
 3. D5 owns `Factory.dc.html` and `app.tsx`; F19 adds `FactorySkillsStates.dc.html` and its own `canvas.json` slot 4 entry (x 5920, y 6200) after D5 task 6, with no other design edits.
 4. Builders do not run Orca or touch GitHub: the scan is tested against recorded and invented outputs; the live scan is the owner's gate.
 5. Generated harness files are not committed; `dist/` is rebuilt, not hand-edited. `.conductor/` paths only.
@@ -103,7 +103,7 @@ K3 — a stale or never-run scan is read as "nothing installed" and floods roles
 K4 — the scan slows a stage start or hangs on Orca — level 3 — guard: 20 s per call, 15 s check budget, background scan, one scan in flight — task 2
 K5 — the cache or a view leaks MCP commands, URLs or tokens — level 4 — guard: Requirement 3 and a fixture-with-secrets test on the cache and every view — task 2
 K6 — the "How a member gets its skills" sentence promises enforcement the launch does not do — level 3 — guard: built from `ENFORCEMENT`, a test fails on disagreement — task 8
-K7 — edits collide with F16.2 (`collab.ts`), F14.2 (`capability-catalog.ts`) or F8 (`StageRunner`) — level 3 — guard: smallest edits, the After order and Gates 1 to 3, rebase never overwrite — task 3
+K7 — edits collide with F16.2 and F16.2b (`collab.ts`), F14.2 (`capability-catalog.ts`) or F8 (`StageRunner`) — level 3 — guard: smallest edits, the After order and Gates 1 to 3, rebase never overwrite — task 3
 K8 — a replacement member after a limit swap loses its skills line, or the report tile has no tooltip yet — level 2 — guard: Requirement 13 (copy the record, native title fallback) and the `run-skills-replacement` state — task 6
 ## Open Questions
 Q1 — Should the lead and candidates get the Skills switch as advice (F14.2 Q4)? — blocks: none — pick: no; the lead gets a read-only line and stage skills, candidates are formed per session, and neither has an enforcement path, so a switch would promise more than it does
@@ -146,14 +146,14 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 - After: 3
 - Files: `src/worker/stage-runner.ts`, `src/worker/engine.ts`, `src/shared/engine.ts`, `src/worker/gates.ts`, `src/shared/skills.ts`, `tests/stage-runner.test.ts`, `tests/engine-driver.test.ts`, `tests/engine-rework.test.ts`, `tests/approval-queue.test.ts`, `tests/approval-actions.test.ts`, `tests/approval-owner-actions.test.ts`, `tests/gates-service.test.ts`
 - Done when: `npm test -- tests/stage-runner.test.ts tests/engine-driver.test.ts tests/engine-rework.test.ts tests/approval-queue.test.ts tests/approval-actions.test.ts tests/approval-owner-actions.test.ts tests/gates-service.test.ts` passes: a stage whose skill is missing for every agent of the team, `ok` scan and `stageCheck` escalate, records one `conductor/escalated` event with code `skill-missing` and the reason text and launches nothing, and its card offers Retry and Take over; the same stage with `stageCheck: "warn"`, with the skill missing for only one role's agent, with one unreadable agent on the team (`data.skillWarnings` holds "could not check OMP"), with an unreadable scan, and with a stale scan older than 30 minutes that cannot be refreshed in budget, launches and carries `data.skillWarnings`; Retry through the real `retry` handler after a Rescan that now finds the skill starts the stage without spending a rework try, Retry with the skill still missing gives the card again, and Take over works (for this code `applyRetry` sets `startBypass: false`; a test proves the next failed try still meets the rework limit); a `flow-problems` card still has no Retry; a team with no stage skills adds no event data.
-- Detail: `StageRunner` has no pre-start hook, so add one call in `begin` after the team is resolved and before any launch. F16.2 adds its own start check and Retry changes there; rebase on them. `skill-missing` must be in the code list first (F16.2 Task 2). `skills.stageCheck` reads as "escalate" when absent.
+- Detail: `StageRunner` has no pre-start hook, so add one call in `begin` after the team is resolved and before any launch. F16.2b adds its own start check and Retry changes there; rebase on them. `skill-missing` must be in the code list first (F16.2 Task 2). `skills.stageCheck` reads as "escalate" when absent.
 
 ### 6. Member launch record and run view
 - Role: builder-core
 - After: 3
 - Files: `src/worker/collab.ts`, `src/worker/store.ts`, `src/worker/stage-runner.ts`, `src/shared/views.ts`, `src/shared/collab.ts`, `tests/worker.test.ts`, `tests/stage-runner.test.ts`
 - Done when: fixed-role dispatch records role skills; a separate initial stage-lead test proves the structured worker-held `block.skills` snapshot reaches its record along with role skills. Missing skills are computed at launch, views carry both fields, old records read empty, and a real F16.2 replacement inherits the original skills.
-- Detail: Start only after F16.2's swap merge. Snapshot the stage skills at launch authority creation and consume them at initial lead creation; no parsing the brief and no dispatch-only exception.
+- Detail: Start only after F16.2's swap and F16.2b's lead path merge. Snapshot the stage skills at launch authority creation and consume them at initial lead creation; no parsing the brief and no dispatch-only exception.
 
 ### 7. Fixtures and harness scenarios
 - Role: builder-tests-docs
@@ -230,7 +230,7 @@ Q5 — Does `orca skills installed` take an agent argument, or list all agents a
 
 ## Gates
 1. Before task 2: S2 findings C1 to C3 are recorded; if not, task 2 starts against Requirement 1's shapes, treats Gemini, OpenCode and OMP as `unsupported`, and reports the difference (K1). (proves: G1)
-2. Before task 5: F16.2's schema commit (`skills.stageCheck`), its code `skill-missing` (Task 2) and its `StageRunner` and Retry changes are on the shared M5 branch, and so are the engine edits of F17.1 and F17.2 (umbrella 5.4 item 11); before task 6: F16.2's `collab.ts` swap is on it. (proves: G4, G5)
+2. Before task 5: F16.2's schema commit (`skills.stageCheck`), its code `skill-missing` (Task 2) and F16.2b's `StageRunner` and Retry changes are on the shared M5 branch, and so are the engine edits of F17.1 and F17.2 (umbrella 5.4 item 11); before task 6: F16.2's `collab.ts` swap and F16.2b's edits there are on it. (proves: G4, G5)
 3. Before task 8: Settings PR 1 and PR 2 have merged. (proves: G2, G3, G5)
 4. `npm test`, `npm run typecheck` and `npm run build` pass, and `npm run test:ui` passes for the files of task 12 (proves: G1, G2, G3, G4, G5)
 5. The reviewer's report of task 14 shows the screens match the design and Requirement 11 matches the tests (proves: G2, G3, G4, G6)

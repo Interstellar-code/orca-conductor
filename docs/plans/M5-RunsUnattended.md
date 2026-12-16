@@ -3,7 +3,7 @@
 *   **Author:** Rohit Sharma (drafted with Claude)
 *   **Status:** Approved by the owner 2026-12-09 (all ten recommendations in section 7 accepted). Nothing here is built yet; each feature still needs its own reviewed plan.
 *   **Roadmap:** milestone M5 "Runs unattended", four cards: F16 "Fallback chains, credit limits", F17 "Capacity, quiet hours, stall watch", F18 "Notifications, daily digest", F19 "Skills scan per host" ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
-*   **Covers:** the four cards, split into seven features, a spike and a design pass (section 4), plus every item the M2, M3 and M4 plans hand to "M5", "F16", "F17", "F18" or "F19" (section 2).
+*   **Covers:** the four cards, split into eight features, a spike and a design pass (section 4), plus every item the M2, M3 and M4 plans hand to "M5", "F16", "F17", "F18" or "F19" (section 2).
 *   **Grounded in:** the Factory board (`Factory.dc.html`): the header chip and strip, Overview's automation node, Approvals' "Retry on Opus 5.5", the run report's members ("Members 4 · 1 replaced", "Skills: codegraph"), Activity's stall-watch and fallback rows, and Settings › Automations (Quiet hours, Stall watch, Daily digest), Agents (agent table, Fallback chains, "When a member runs out", Limit messages), Capacity and hosts, Notifications, Skills, Gates' limits note and Decisions › "Stuck or out of credits". The role panel's "Fallback model" in `docs/designs/src/wsflow/app.tsx`. The settled decisions on the risks board and risk R4.
 *   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md) and their feature plans. Where a feature plan refines its umbrella, the feature plan wins. M5 edits none of those plans; section 5.3 lists what they should add when next edited.
 
@@ -31,8 +31,8 @@ Items those plans name for "M5", "F16", "F17", "F18" or "F19". M5 owns them.
 | --- | --- | --- |
 | M2 3.1, M4 3.1, F12.1 Q6, D4 B2 | "6 of 6 slots" on the header strip's In flight tile (M4 draws "6 items") | F17.1 |
 | M2 3.1, M4 3.1, F12.1, D4 B1 | Header chip "Haiku 5.5 limited · resets 15:00 →", opens Settings › Agents | F16.3 |
-| M2 3.5, F10 item 11, F11.2, F12.6 | "Retry on another model": F10's `retryModel` label becomes a real action | F16.2, F16.3 |
-| F5.6 decision table | The `stuck` decision point ("Stuck or out of credits") gets its readers | F16.2, F17.2 |
+| M2 3.5, F10 item 11, F11.2, F12.6 | "Retry on another model": F10's `retryModel` label becomes a real action | F16.2b, F16.3 |
+| F5.6 decision table | The `stuck` decision point ("Stuck or out of credits") gets its readers | F16.2b, F17.2 |
 | F5.6 Settings table | `factory.json` keys for Agents, Capacity, Notifications, Skills (none in v1) | F16.2, F17.1, F18, F19 |
 | F5.7 decision 6, non-goal 1 | Per-role fallback model (dropped from presets) | F16.3 |
 | M3 3.5, F11.5, F12.3, D4 | Run report: member "out of credits", "replaced", "Members 4 · 1 replaced" | F16.3 |
@@ -76,10 +76,10 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 
 | Concept | Owner | Needs |
 | --- | --- | --- |
-| "Retry on Opus 5.5" on escalation and rework cards: the next model in the chain for the lead | F16.2 worker, F16.3 label | F10 `retryModel`, F16.2 chain |
-| New escalation reasons, one wording table in D5: `out-of-credits` (chain exhausted or policy "Ask me"; Retry on a free model, Take over), `agent-off` (Retry, Take over) and `stalled` (two nudges, no progress; **Take over only**, no Retry, because the stalled team is still running and a Retry would start a second lead) | F16.2, F17.2 | F10 `CARD_ACTIONS` entries, F5.6 code list |
+| "Retry on Opus 5.5" on escalation and rework cards: the next model in the chain for the lead | F16.2b worker, F16.3 label | F10 `retryModel`, F16.2 chain |
+| New escalation reasons, one wording table in D5: `out-of-credits` (chain exhausted or policy "Ask me"; Retry on a free model, Take over), `agent-off` (Retry, Take over) and `stalled` (two nudges, no progress; **Take over only**, no Retry, because the stalled team is still running and a Retry would start a second lead) | F16.2 declares them, F16.2b raises the first two, F17.2 `stalled` | F10 `CARD_ACTIONS` entries, F5.6 code list |
 | Escalation reason `skill-missing` (**new**, decision 11): a stage's skill is on no agent of its team; Retry, Take over | F16.2 declares it, F19 raises it | F19 scan |
-| "Held for you" card (**new**, decision 11): an item held by Decisions › stuck; Retry on a free model, Take over; no notification, no automatic resume | F16.2 worker, F16.3 screens | F10 queue, a new card kind |
+| "Held for you" card (**new**, decision 11): an item held by Decisions › stuck; Retry on a free model, Take over; no notification, no automatic resume | F16.2b worker, F16.3 screens | F10 queue, a new card kind (declared in F16.2) |
 | Jev "Switched ui to Sonnet 5.5 instead of waiting" decision row with Undo | Hidden until F22 (M6) | F22 |
 
 ### 3.4 Runs and the run report
@@ -125,10 +125,10 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 | Automations › Quiet hours (22:00 to 07:00, "nothing new starts, work in flight goes on, gates wait for you") | F17.2 | Applies to stage starts, the intake sweep's precheck and notifications |
 | Automations › Stall watch row ("every 15 min, after 2 nudges it escalates", last run "6 min ago · 1 nudge") | F17.2 | **Changed** (decision 2): runs in the worker's engine tick, "Conductor · no agent", not as an Orca automation with Claude Haiku |
 | Automations › Daily digest row ("every day at 18:00", On switch) | F18 | **Changed** (decision 2): built by the worker, "Conductor · no agent" |
-| Agents › agent table: Claude, Codex, Gemini, OpenCode, OMP; On switch, models it may use, default effort | F16.3 (UI), F16.2 (worker) | `src/worker/model-choices.ts`, `orca-models.ts`; a stage whose team uses an agent that is off escalates `agent-off` at start (**new**) |
+| Agents › agent table: Claude, Codex, Gemini, OpenCode, OMP; On switch, models it may use, default effort | F16.3 (UI), F16.2 and F16.2b (worker) | `src/worker/model-choices.ts`, `orca-models.ts`; a stage whose team uses an agent that is off escalates `agent-off` at start (**new**, F16.2b) |
 | Agents › "At once" per agent (0 to 6, 0 means none) and the "lowest limit wins" note | F17.1 | Each admission applies its own project's value to the Mac-wide count, so the stricter project waits sooner; footer "counted across this Mac" (V13) |
 | Agents › Fallback chains (model, up to 2 fallbacks, Used by, Now) | F16.3, F16.2 | `factory.json` `fallbacks` |
-| Agents › "When a member runs out": Switch now, Wait if reset ≤ 30 min else switch, Ask me | F16.2, F16.3 | This policy decides first; after Ask me or an exhausted chain, Decisions › stuck (`decisions.stuck.fallback`: Escalate to you or Hold the item for you) decides (V3); "Ask me" escalates `out-of-credits` |
+| Agents › "When a member runs out": Switch now, Wait if reset ≤ 30 min else switch, Ask me | F16.2 (members), F16.2b (leads), F16.3 | This policy decides first; after Ask me or an exhausted chain, Decisions › stuck (`decisions.stuck.fallback`: Escalate to you or Hold the item for you) decides (V3); "Ask me" escalates `out-of-credits` |
 | Agents › Limit messages per CLI, "+ Add a phrase", "Also counts: failed right after start, twice on the same model" | F16.1 (built-in list from S2), F16.3 (edit) | R4 |
 | Agents › "Jev makes this call first …" | Hidden until F22 | the note reads "This rule applies: Decisions are off" (V3) |
 | Capacity and hosts › Items in flight (1 to 12), Development / Support / Docs at once | F17.1 | **Changed**: section is "Capacity", in the Factory group beside Automations, Intake, Notifications and Archive (Agents and tools holds Agents and Skills); caps (0 to 6) are listed per workstream the project has, not three fixed names (workstreams are generic, M2 decision 1) |
@@ -143,7 +143,7 @@ Owner column: the M5 feature that builds it, or the later feature and milestone.
 
 ## 4. Work breakdown
 
-One spike, one design pass and seven features. Each feature gets its own plan, `docs/plans/M5F<n>-<Name>.md`, in conductor-plan v1 format.
+One spike, one design pass and eight features. Each feature gets its own plan, `docs/plans/M5F<n>-<Name>.md`, in conductor-plan v1 format.
 
 ### S2. Spike: limits, member swap, notifications (can start now)
 
@@ -165,7 +165,11 @@ Read the turn's outcome first (Claude and Codex count a phrase only when the tur
 
 ### F16.2 Fallback chains and the member swap (worker)
 
-`factory.json` gains `agents` (agent on/off, models, default effort), `fallbacks` (per model, up to two) and `onLimit` (switch, wait-if-reset-within, ask). A member that hits a limit is ended and replaced as "ui 2" on the next model with its open tasks; a lead that hits one restarts the stage on the next model, which is **not** a rework try (decision 4). Waits until a reset when the policy says so. "Retry on another model" behind F10's Retry. Reads the `stuck` point. Escalation reason `out-of-credits` when the chain is exhausted or the policy is Ask me, or the quiet "Held for you" card when the `stuck` point says hold. Declares every M5 escalation code, `skill-missing` included.
+`factory.json` gains `agents` (agent on/off, models, default effort), `fallbacks` (per model, up to two) and `onLimit` (switch, wait-if-reset-within, ask). A member that hits a limit is ended and replaced as "ui 2" on the next model with its open tasks; that is **not** a rework try (decision 4). Waits until a reset when the policy says so. When no model is free or the policy is Ask me, its tasks stay open and the lead is told. Declares every M5 escalation code (`skill-missing` included) and the "Held for you" card kind, but raises none of them. Until F16.2b lands, a lead that hits its limit is not restarted, gets no new card and behaves as today.
+
+### F16.2b Lead restart and Retry on another model (worker)
+
+Plan: [M5F16.2b-LeadRestart.md](./M5F16.2b-LeadRestart.md), split off F16.2 on 2026-12-16 (owner). A lead that hits a limit restarts the stage on the next model, which is **not** a rework try (decision 4), or waits for a near reset. A stage whose team uses an agent that is off escalates `agent-off` at start. Reads the `stuck` point: escalation reason `out-of-credits` when the chain is exhausted or the policy is Ask me, or the quiet "Held for you" card when the point says hold. "Retry on another model" behind F10's Retry.
 
 ### F16.3 Limits and fallbacks on screen
 
@@ -214,12 +218,12 @@ M2, M3 and M4 are complete and on main, so nothing in M5 waits for them. Setting
 | --- | --- | --- | --- |
 | F16.1, F17.2 | Read a member's screen or chat; member status listener | code today (`orcaConversation`, `main.ts` listeners, `mainAgent.outcome`) | Partly: `adapter.readTerminal` shows one stray line for OMP (S2 V1), so F16.1 task 5 adds `adapter.readScreen` through the CLI; F17.2 task 3 uses it and waits for it |
 | F16.1 | A failed-start signal per model | F8 `lead-never-started` | Partly: leads only. **Gap 1**: members |
-| F16.2 | A stage restart on another model for the lead | F8 `StageRunner` | **Gap 2**: no model override on a stage start |
-| F16.2 | A credit restart that is not a rework try | F5.6 rework rule, F9 | **Gap 3**, partly closed: opening a block counts, a restart inside its visit does not |
-| F16.2 | Retry with a model | F10 Retry (`retryModel` is a label only) | **Gap 4**: action carries no model |
+| F16.2b | A stage restart on another model for the lead | F8 `StageRunner` | **Gap 2**: no model override on a stage start |
+| F16.2b | A credit restart that is not a rework try | F5.6 rework rule, F9 | **Gap 3**, partly closed: opening a block counts, a restart inside its visit does not |
+| F16.2b | Retry with a model | F10 Retry (`retryModel` is a label only) | **Gap 4**: action carries no model |
 | F16.2 | New escalation reasons `out-of-credits`, `agent-off`, `stalled`, `skill-missing` | F5.6 `awaiting.code` list; F10 `CARD_ACTIONS` | Card actions provided (additive table). **Gap 5**: the code list is a closed enum with no stated rule for additions |
 | F16.2, F17.1, F18, F19 | New optional `factory.json` sections | F5.6 decision 4 (strict, additive later keys) | Provided; an older worker rejects the file (K4), so all M5 keys land in one schema commit (decision 3) |
-| F16.2, F17.2 | The `stuck` point read by the engine | F5.6 table names F16 and F17 as readers | Provided |
+| F16.2b, F17.2 | The `stuck` point read by the engine | F5.6 table names F16 and F17 as readers | Provided |
 | F16.3, F17.1, F18, F19 | Register a Settings section, save its values and remove its `HIDDEN_SECTIONS` row | M4 F15.1 Decision 4; Settings PR 1 and PR 2 | Partly: `HIDDEN_SECTIONS` and the section files (PR 1) are on main; the save path and the path registry with segment paths come from PR 2 (5.4 item 10) |
 | F16.3 | Header chip slot, strip text | M4 F12.1 | Partly: the header and strip exist, with no chip slot (5.3 item 22) |
 | F16.3 | Member states in the run report | M3 F11.5, M4 F12.3 | Provided as hidden. **Gap 6**: who owns "replaced" (F11.5 says F19; M4 and D4 say F16) |
@@ -239,9 +243,9 @@ M2, M3 and M4 are complete and on main, so nothing in M5 waits for them. Setting
 Those plans are built and merged, so nothing more comes from them. "On main" at the end of each item says whether the code has it now; what is missing belongs to the M5 plan named there.
 
 1.  **F8:** start failures are recorded per member and model, not only for the lead (Gap 1). On main: no; F16.2 carries it.
-2.  **F8:** `StageRunner` accepts an optional model for the lead, recorded on the run (Gap 2). On main: no; F16.2 carries it (`StageRunner.start` in `src/worker/stage-runner.ts` takes the model from the team file only).
-3.  **F5.6 rework rule:** a restart caused by a limit (`cause: "limit"`) does not add a try (Gap 3). On main: partly. `openBlock` (`src/shared/engine.ts`) spends the try, so a restart inside the same visit adds none; there is no `cause` and no test. F16.2 carries both.
-4.  **F10:** Retry accepts an optional `model`; M2 sends none (Gap 4). On main: no; `retryModel` is still a label only. F16.2 carries it.
+2.  **F8:** `StageRunner` accepts an optional model for the lead, recorded on the run (Gap 2). On main: no; F16.2b carries it (`StageRunner.start` in `src/worker/stage-runner.ts` takes the model from the team file only).
+3.  **F5.6 rework rule:** a restart caused by a limit (`cause: "limit"`) does not add a try (Gap 3). On main: partly. `openBlock` (`src/shared/engine.ts`) spends the try, so a restart inside the same visit adds none; there is no `cause` and no test. F16.2b carries both.
+4.  **F10:** Retry accepts an optional `model`; M2 sends none (Gap 4). On main: no; `retryModel` is still a label only. F16.2b carries it.
 5.  **F5.6:** "later features add `awaiting.code` values additively; views show an unknown code with the generic escalation card" (Gap 5). On main: partly. `ITEM_AWAITING_CODES` (`src/shared/item-flow.ts`) is a closed list without the M5 codes; the approval queue turns a code it does not know into a card with no actions. F16.2 task 2 adds the codes and the `held` card kind.
 6.  **M3 F11.5:** "replaced" is F16's, per-member skills are F19's (Gap 6). On main: plan text only; the split stands.
 7.  **M4 umbrella collision point 3:** add F16 (`Role.fallback`) after F14.2 (Gap 7). On main: plan text only; `Role.fallback` does not exist yet (F16.3).
@@ -249,8 +253,8 @@ Those plans are built and merged, so nothing more comes from them. "On main" at 
 9.  **F9:** one `startHold(projectId, now)` read by the engine and by `factory pending`; M2 returns pause only (Gap 9). And **M4 F12.3** non-goal 2 gives "the Language switch and host choice" to F16 and F17: host is dropped (Mac only), and Language has no owner; list it as a later candidate. On main: partly. `startHold` and `startAllowed` are in `src/worker/gates-settings.ts` (pause only), but some engine code and all intake code still read the pause directly; F17.2 tasks 2 and 4 own the rest.
 10. **F6:** the GitHub client exposes issue comments, even if only F18 calls it (Gap 10). On main: yes: `addComment` and `listComments` in `src/worker/github.ts`.
 11. **M2 umbrella 3.8 and S0:** Stall watch and Daily digest run in the worker (decision 2 here), so S0 rows 3 and 5 need no Orca automation. On main: plan text only; holds.
-12. **F8 (M2-36):** `StageRunner.start(effect, { model?, cause?, successorRunId? }), with a pending replacement intent persisted before launch (F16.2 Req 12)`; a run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). Replaces the wording of item 2. On main: partly. A run ended `replaced` is already followed through `supersededBy` (`src/worker/engine.ts`); the start options and the replacement intent are not there. F16.2 carries them.
-13. **F5.6 (M2-40):** a reserved "Actions M5 writes" table: kind `conductor` (`limit-hit`, `limit-cleared`, `member-swapped`, `stage-restarted`, `limit-wait`, `limit-resumed`, `slot-wait`, `quiet-started`, `quiet-ended`, `notify-failed`), `automation` (`stall-nudged`, `digest-built`), `github` (`comment-failed`). On main: no. `FACTORY_EVENT_ACTIONS` (`src/shared/work-items.ts`) is closed and has none of them. `tests/event-log.test.ts` compares the list with the table in the M2F5.6 plan, so each writer also appends its actions to the M5 additions there and leaves the M2 plan alone. Each writer adds its own: F16.1 `limit-hit` and `limit-cleared`, F16.2 the swap, restart and wait actions, F17.1 task 2 `slot-wait`, F17.2 tasks 2 and 3 `quiet-started`, `quiet-ended` and `stall-nudged`, F18 `notify-failed`, `digest-built` and `comment-failed`.
+12. **F8 (M2-36):** `StageRunner.start(effect, { model?, cause?, successorRunId? }), with a pending replacement intent persisted before launch (F16.2b Requirement 2)`; a run ended `replaced` with `supersededBy` is not a stage close (no exit check, no `team/finished`). Replaces the wording of item 2. On main: partly. A run ended `replaced` is already followed through `supersededBy` (`src/worker/engine.ts`); the start options and the replacement intent are not there. F16.2b carries them.
+13. **F5.6 (M2-40):** a reserved "Actions M5 writes" table: kind `conductor` (`limit-hit`, `limit-cleared`, `member-swapped`, `stage-restarted`, `limit-wait`, `limit-resumed`, `slot-wait`, `quiet-started`, `quiet-ended`, `notify-failed`), `automation` (`stall-nudged`, `digest-built`), `github` (`comment-failed`). On main: no. `FACTORY_EVENT_ACTIONS` (`src/shared/work-items.ts`) is closed and has none of them. `tests/event-log.test.ts` compares the list with the table in the M2F5.6 plan, so each writer also appends its actions to the M5 additions there and leaves the M2 plan alone. Each writer adds its own: F16.1 `limit-hit` and `limit-cleared`, F16.2 the swap, restart and wait actions (F16.2b writes `stage-restarted`), F17.1 task 2 `slot-wait`, F17.2 tasks 2 and 3 `quiet-started`, `quiet-ended` and `stall-nudged`, F18 `notify-failed`, `digest-built` and `comment-failed`.
 14. **F6, F9 (M2-43):** the `pausedReason` unions add `"quiet-hours"`; M2 never emits it. On main: yes, except `BlockedIntakeRow.reason`, which F17.2 task 4 adds.
 15. **F10 (M2-46):** `AutomationName` adds "Stall watch" and "Daily digest", worker-owned rows enabled from `factory.json`. On main: yes for the names; the rows are F17.2's and F18's.
 16. **F5.6 (M2-47):** decision 4 names the M5 case: nine optional sections land in one commit with `version: 1`, and saving omits any section equal to its default. On main: no; F16.2 task 1 carries it.
@@ -263,38 +267,44 @@ Those plans are built and merged, so nothing more comes from them. "On main" at 
 23. **M4 F12.5 (M4-5):** the action row table is additive; F16.3, F17.2 and F18 each lift or add their rows, and Not in scope names which. On main: yes: `activityFilterOf` maps by event kind, so new actions need no table row.
 24. **M4 F12.2 (M4-6):** `OverviewTeamState` is open to `"limited"`; F17.2 task 7 extends the Overview contract and live worker projection for automation sublines and the Automations tile after F12.2, with projection tests. On main: no. `OverviewTeamState` is a closed union; F16.3 adds `limited`, F17.2 task 7 the projection.
 25. **M4 F15.1 (M4-7):** Automations supports worker-owned rows ("Conductor · no agent", a real switch) beside the read-only Orca rows; F17.2 and F18 add theirs. On main: no. Automations is a read-only table; F17.2 task 6 and F18 add the worker-owned rows.
-26. **M4 F15.2 (M4-8, V3):** the `stuck` row joins Decisions when F16.2 serves its reader, offering Escalate to you and Hold the item for you; `decisions.stuck.fallback` stays patchable. On main: partly. `decisions.stuck.fallback` is in the schema; the row and its patchable path are F16.3's.
+26. **M4 F15.2 (M4-8, V3):** the `stuck` row joins Decisions when F16.2b serves its reader, offering Escalate to you and Hold the item for you; `decisions.stuck.fallback` stays patchable. On main: partly. `decisions.stuck.fallback` is in the schema; the row and its patchable path are F16.3's.
 27. **M4 F14.2 (M4-9):** `PANEL_SECTIONS` keeps a slot after "Opens as" (F16.3); `CapabilityField` takes an optional `warnings` prop (F19); Q4 is answered by F19 Requirement 14. On main: partly. `CapabilityField` exists (`src/ui/team/RoleFields.tsx`) without `warnings` (F19); there is no `PANEL_SECTIONS` (F16.3 places its field itself).
 28. **M4 F13.1, F13.2 (M4-10):** the gate panel has a line slot under "Escalate after" (F18), and block tags take a tone (F19). F19 task 10 shares warning data with the read-only inspector and the edit inspector (editing shipped with F13.2). On main: partly. The gate panel shows "Escalate after" (`src/ui/board/workstreams/`), with no line slot (F18) and no tag tone (F19).
 29. **M4 F12.3 (M4-11):** the moved `Members` component reads `run.members[]` through one model; F16.3 and F19 add fields, no second tile. On main: yes: one `Members` in `src/ui/run/report.tsx`.
 30. **M4 D4 (M4-12 to M4-15):** `boardHidden` carries the pre-D4 commit in its own `source` field; task 7 notes D5 R16.3h restores `Role.fallback` and lists removed helpers; Decision 14 reserves the M5 row (item 7 of 5.4); S7's Decisions table leaves room for an eighth row, `stuck` (F16.3, M5). On main: partly. `boardHidden` has the commit in `source`, and y 6200 is free; the `stuck` row is D5's.
 
-Items 1 to 4, 8 and the rest of 9 are not on main, so F16.2, F17.1 and F17.2 reopen merged M2 code; their plans name the files and keep the existing engine tests green.
+Items 1 to 4, 8 and the rest of 9 are not on main, so F16.2b, F17.1 and F17.2 reopen merged M2 code; their plans name the files and keep the existing engine tests green.
 
 ### 5.4 Collision points and file ownership
 
 1.  **New files, owned by M5:** `src/shared/limits.ts`, `src/worker/limits.ts`, `src/worker/fallback.ts`, `src/worker/capacity.ts`, `src/worker/start-hold.ts`, `src/worker/stall-watch.ts`, `src/worker/notify.ts`, `src/worker/digest.ts`, `src/worker/skills-scan.ts`, and settings section files under `src/ui/board/settings/sections/` (one each: `agents`, `capacity`, `notifications`, `skills`).
-2.  **`src/worker/collab.ts`:** F16.2 task 5 lands the member swap; F19 task 6 follows that merge and records skills on fixed-role dispatch and initial stage-lead creation.
+2.  **`src/worker/collab.ts`:** F16.2 task 5 lands the member swap; F16.2b task 1 adds the lead path after it; F19 task 6 follows both merges and records skills on fixed-role dispatch and initial stage-lead creation.
 3.  **`src/shared/factory-settings.ts`:** one schema commit adds every M5 key (decision 3), first in F16.2.
 4.  **`src/shared/team.ts`:** F16.3 adds `Role.fallback` (F14.2 is merged); M6 adds `Role.ui` after `Role.fallback`.
 5.  **M4 UI and integration files** (`src/ui/board/`, `src/ui/run/`, `src/ui/team/`): M5 adds states and the integration edits they need; the owning M4 features are merged. F18 task 9 owns digest route, decoding, key and Activity mounting; F17.2 task 7 owns the Overview worker projection and shell tile integration; F17.1 task 6 adds the "Waiting to start" list to the Workstreams tab, and F19 task 10, later in the same files, joins warning data to the read-only inspector and the edit inspector. D5 is the only M5 edit of `Factory.dc.html` and `app.tsx`.
 6.  **Tracked `dist/` bundles:** rebuild after merging, never resolve by hand.
 7.  **M5 canvas row (V10):** D5 reserves y 6200, below D4's maximum occupied bottom y 6100 (Settings safety); x = 1480 × n: F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4. Each feature registers its own entry after D5 task 6; the merged layout must not overlap.
 8.  **M5 canvas exit:** after all five feature boards merge, the owner patch-publishes the changed canvas files with the final `canvas.json` and checks the merged layout live. Separate from D5's restore check.
-9.  **M6 seam:** F22.2 hooks F16.2's `onMemberLimit` ahead of the Agents policy after F16.2 and F19 merge, apart from F21.2's task-done hook. M5 adds no Jev behavior.
+9.  **M6 seam:** F22.2 hooks F16.2's `onMemberLimit` ahead of the Agents policy after F16.2, F16.2b and F19 merge, apart from F21.2's task-done hook. M5 adds no Jev behavior.
 10. **Settings saves and section files:** the Settings tab is read-only and the worker has no `settingsPatch` handler. Settings PR 1 (#250, merged as `bffa18b`) split `settings-tab.tsx` into `src/ui/board/settings/sections/<id>.tsx`, with `sections/index.ts` as the only section list; the tab stays read-only. Settings PR 2 (`docs/plans/BoardSettingsProposeConfirm.md`, branch `board/ui-polish`, not merged yet) delivers the one save path, first for Intake, Gates, Decisions and Archive: controls edit drafts, "Review changes" proposes all drafts of a project at once, and the verified sidebar confirms or declines the whole (Rohit, 2026-12-16). The Settings tasks of F16.3, F17.1, F17.2, F18 and F19 start after PR 2; their other tasks do not wait. No M5 plan builds a direct-save handler. Its "Extension contract" binds them: a path is a list of segments, never a dotted string; each path has one registry entry (`src/shared/board-settings.ts`) with section, card label and value text; rules across keys live in F16.2's schema; every section, Automations included, gets the draft props. PR 2 also owns `controls.tsx` (`Switch`, `Stepper`, `SelectField`, `TextField`, `FieldError`); F17.2 task 6 adds `TimeField`, which F18 task 8 reuses. `isRegistered(id)` in `sections/index.ts` is F18 task 7's.
-11. **Engine files (`src/shared/engine.ts`, `src/worker/engine.ts`, `src/worker/stage-runner.ts`):** edited one plan at a time, in this order: F16.2, F17.1, F17.2, F19 task 5.
+11. **Engine files (`src/shared/engine.ts`, `src/worker/engine.ts`, `src/worker/stage-runner.ts`):** edited one plan at a time, in this order: F16.2b, F17.1, F17.2, F19 task 5.
 12. **Board reads:** a new `api.*` read is joined in `createApi` (`src/worker/api.ts`) and works on the board only when its name is in `boardMethods` (`src/worker/main.ts`).
 13. **Shared M5 branch:** all M5 plans build on one shared branch started from `origin/main` at `bffa18b` or later, so it contains Settings PR 1; "merged" between M5 plans means present on that branch.
 
 ### 5.5 Order
 
-Every M2, M3 and M4 box below is merged. F16.2's schema commit (task 1) and codes (task 2) go first in the F16.2 box, because F17.1 and F17.2 need them too.
+Every M2, M3 and M4 box below is merged. F16.2's schema commit (task 1) and codes (task 2) go first in the F16.2 box, because F17.1 and F17.2 need them too. F16.2b comes after all of F16.2 and before the work that needs the lead restart, `out-of-credits`, "Held for you", Retry on a model or its engine edits: F16.3 tasks 6, 8 and 10, F17.1 task 2, F17.2 task 2 and F19 tasks 5 and 6.
 
 ```mermaid
 flowchart LR
   S2[S2 spike] --> F161[F16.1 detection]
-  F161 --> F162[F16.2 chains, swap]
+  F161 --> F162[F16.2 chains, member swap]
+  F162 --> F162B[F16.2b lead restart, Retry]
+  F8 --> F162B
+  F162B --> F163
+  F162B --> F171
+  F162B --> F172
+  F162B --> F19
   F8[M2 F8, F10] --> F162
   F162 --> F163[F16.3 on screen]
   F151[M4 F15.1, F12.1, F12.3] --> F163
@@ -343,7 +353,7 @@ Three lanes: limits (F16.x), capacity and quiet (F17.x, then F18), skills (F19).
 
 Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 
-1.  **Feature split:** the seven features of section 4, plus S2 and D5. It mirrors M4 and keeps worker and UI apart so the worker can start before M4 lands.
+1.  **Feature split:** the seven features of section 4, plus S2 and D5. It mirrors M4 and keeps worker and UI apart so the worker can start before M4 lands. F16.2 was split into F16.2 and F16.2b later (owner, 2026-12-16), which makes eight.
 2.  **Stall watch and daily digest run in the worker** (engine tick and a daily timer, "Conductor · no agent"), not as Orca automations with Claude Haiku as drawn. No credits used, no R5 risk, deterministic text, and quiet hours apply in one place.
 3.  **Where settings live:** agents, chains, the limit policy, capacity, quiet hours and notifications in the project's `factory.json` (one schema commit for all M5 keys); limit state machine-wide in `~/.orca-conductor/limits.json`. Items in flight and workstream caps count per project; an agent's At once counts across the Mac. Settings travel with the repo (settled decision), and a usage limit belongs to the account, not the project.
 4.  **Lead or member out of credits:** a member is replaced as "ui 2" on the next model with its open tasks; a lead's stage restarts on the next model. Neither counts as a rework try, otherwise a limit eats the item's retry budget.
@@ -353,6 +363,6 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 8.  **Mac only:** Settings › "Capacity and hosts" becomes "Capacity", the Skills scan covers the Mac only, all Ubuntu text goes (M2 decision 2).
 9.  **Ask the M2 to M4 plans for the small additions in section 5.3** through a plan correction with a separate review, rather than M5 reopening merged code. Those plans are merged now, so M5 carries what main lacks (section 5.3).
 10. **Date:** no deadline (Rohit, 2026-12-16; replaces "Dec 23 stays"). Quality decides when a feature is done; due dates in this plan and the feature plans are void, and nothing is cut to meet one.
-11. **Owner answers (Rohit, 2026-12-16):** (a) an item under "Hold the item for you" shows a quiet "Held for you" card with Retry on a model and Take over, no notification and no automatic resume (F16.2); (b) queued items show in a "Waiting to start" list in the Workstreams tab (F17.1); (c) an agent whose skills cannot be read never stops a stage, it starts with the warning "could not check {agent}" (F19); (d) a stage whose skill no agent has escalates with its own code `skill-missing`, with Retry and Take over (F16.2 declares it, F19 raises it).
+11. **Owner answers (Rohit, 2026-12-16):** (a) an item under "Hold the item for you" shows a quiet "Held for you" card with Retry on a model and Take over, no notification and no automatic resume (F16.2b); (b) queued items show in a "Waiting to start" list in the Workstreams tab (F17.1); (c) an agent whose skills cannot be read never stops a stage, it starts with the warning "could not check {agent}" (F19); (d) a stage whose skill no agent has escalates with its own code `skill-missing`, with Retry and Take over (F16.2 declares it, F19 raises it).
 
-No question waits for the owner here. F16.2 Q7 is answered (2026-12-16): an account limit skips every model of that account, a model limit only its model. Each feature plan raises its own.
+No question waits for the owner here. F16.2 Q5 is answered (2026-12-16): an account limit skips every model of that account, a model limit only its model. Each feature plan raises its own.

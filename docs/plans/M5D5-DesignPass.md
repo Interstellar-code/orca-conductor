@@ -122,7 +122,7 @@ Feature plans cite this table by row id. "Board" is `Factory.dc.html`, "app" is 
 | R19a | F19 | Settings › Skills, Mac only (board). |
 | R19c | F19 | Role panel and stage block warnings for a skill or MCP server missing on the Mac (app). |
 
-Restored but owned by two plans: the `agent-off` card is drawn with R16.3c and read by F16.2 (an agent that is off); the quiet-hours banner (R17.2a) is also the paused-banner variant F17.2 wires.
+Restored but owned by two plans: the `agent-off` card is drawn with R16.3c and raised by F16.2b (an agent that is off); the quiet-hours banner (R17.2a) is also the paused-banner variant F17.2 wires.
 
 ### Order of work (applies to: 2, 3, 4)
 
