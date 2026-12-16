@@ -1,12 +1,14 @@
 import type { BoardProjectView, CapacityView } from "../../shared/board-views";
-import type { FactorySummary } from "../../shared/views";
+import type { FactoryStartHoldView, FactorySummary } from "../../shared/views";
 import { t } from "../i18n";
 import { age } from "../panel/runs-model";
+import { holdTime } from "../run/common";
 
 export interface BoardData {
   summary: FactorySummary | null;
   capacity: CapacityView | CapacityView[] | null;
   statuses: readonly (boolean | null)[];
+  holds?: readonly (FactoryStartHoldView | null)[];
   intake: { github: boolean; manual: boolean } | null;
   summaryError: string | null;
   statusError: string | null;
@@ -59,14 +61,15 @@ export function stripOf(data: BoardData, allProjects: boolean, now: number) {
   const intake = !allProjects && data.intake ? [
     data.intake.github && t("board.strip.githubLabel"), data.intake.manual && t("board.strip.manual"),
   ].filter(Boolean).join(" · ") || t("board.strip.intakeOff") : null;
-  let automations = paused ? t("board.strip.paused") : null;
-  if (!paused && summary) {
+  const quiet = !allProjects && !paused ? data.holds?.[0] : null;
+  let automations = paused ? t("board.strip.paused") : quiet?.reason === "quiet-hours" ? t("board.strip.quiet", { time: holdTime(quiet.until) }) : null;
+  if (!paused && !automations && summary) {
     let count = 0;
     let last: string | null = null;
-    for (const { enabled, lastRunAt } of summary.automations) {
+    for (const { name, enabled, lastRunAt } of summary.automations) {
       if (!enabled) continue;
       count++;
-      if (lastRunAt && (last === null || lastRunAt > last)) last = lastRunAt;
+      if (name !== "Stall watch" && lastRunAt && (last === null || lastRunAt > last)) last = lastRunAt;
     }
     const total = summary.automations.length;
     automations = count === 0 ? t("board.strip.automationsOff") : [

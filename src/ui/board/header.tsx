@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { t } from "../i18n";
-import { Badge, Button, Icon, Segmented, Spinner } from "../kit";
+import { Badge, Banner, Button, Icon, Segmented, Spinner } from "../kit";
 import { headerOf, type BoardData } from "./board-model";
+import { holdTime } from "../run/common";
 
 type ScopeChoice = "project" | "all";
 const scopeOptions = [
@@ -9,7 +10,7 @@ const scopeOptions = [
   { value: "all", label: t("board.scope.allProjects") },
 ] as const;
 
-export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, bulkAction, bulkBusy, openApprovals, openAutomation, extraChips }: {
+export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, bulkAction, bulkBusy, openApprovals, openAutomation, openSettings, extraChips }: {
   projectName?: string;
   projectMissing: boolean;
   scope: ScopeChoice | null;
@@ -22,12 +23,15 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
   bulkBusy?: boolean;
   openApprovals?: () => void;
   openAutomation?: () => void;
+  openSettings?: () => void;
   extraChips?: ReactNode;
 }) {
   const view = headerOf(data, now);
   const waiting = view.waiting === null ? null : t("board.header.waitingOnYou", { count: view.waiting });
   const automation = view.failedAutomation ? t("board.error.automation", { name: view.failedAutomation }) : null;
   const paused = data.statuses.filter((state) => state === true).length;
+  const quiet = data.holds?.filter((hold, index) => !data.statuses[index] && hold?.reason === "quiet-hours") ?? [];
+  const singleQuiet = scope !== "all" && !paused ? quiet[0] : null;
   return <header className="fb-header">
     <span className="fb-header-icon"><Icon name="boxes" size={22} /></span>
     <div className="fb-heading stack">
@@ -59,6 +63,11 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
         {scope !== null && <Segmented value={scope} options={scopeOptions} onChange={selectScope} />}
       </div>
       {projectMissing && <p className="fb-project-missing" role="status">{t("board.projectGone")}</p>}
+      {scope === "all" && quiet.length > 0 && <Banner tone="warn">{t("board.banner.quietAll", { count: quiet.length, total: data.statuses.length })}</Banner>}
+      {singleQuiet?.reason === "quiet-hours" && <Banner tone="warn" action={openSettings &&
+        <button type="button" className="fb-strip-link" onClick={openSettings}>{t("board.banner.quietSettings")}</button>}>
+        {t("board.banner.quiet", { time: holdTime(singleQuiet.until) })}
+      </Banner>}
       {view.status && paused > 0 && <p className="fb-note" role="status">
         {view.paused ? t("board.banner.paused") : t("board.banner.mixed", { paused, total: data.statuses.length })}{" "}
         {t("board.banner.note")}

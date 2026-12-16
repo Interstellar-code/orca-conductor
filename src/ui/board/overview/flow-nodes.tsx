@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { teamLimitState } from "../../limits/model";
 import { flowColors, mixOn } from "./flow-tokens";
 import { FlowIcon } from "./flow-icons";
+import { holdTime } from "../../run/common";
 
 export type FlowTarget = { to: "inbox" } | { to: "approvals"; id?: string } | { to: "run"; id: string } | { to: "runs"; id?: string };
 type Rect = { x: number; y: number; width: number; height: number };
@@ -42,12 +43,16 @@ function duration(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60000));
   return minutes < 60 ? t("board.workstreams.minutes", { count: minutes }) : t("board.workstreams.hours", { count: Math.floor(minutes / 60) });
 }
+export function automationDescription(a: BoardOverviewView["automation"]): string {
+  return t(a.stallWatchEnabled === false ? "board.overview.sweepsIntake" : "board.overview.sweepsAndNudges");
+}
+
 export function automationStatus(a: BoardOverviewView["automation"], now: number): string {
-  return a.paused ? t("board.overview.automationPaused") : a.state === "error" ? t("board.overview.automationFailed", { reason: a.reason ?? "" }) : !a.lastRunAt || !a.nextAt ? t("board.overview.automationNever") : t("board.overview.automationRan", { age: duration(now - Date.parse(a.lastRunAt)), next: duration(Date.parse(a.nextAt) - now) });
+  return a.paused ? t("board.overview.automationPaused") : a.quietUntil ? t("board.overview.automationQuiet", { time: holdTime(a.quietUntil) }) : a.state === "error" ? t("board.overview.automationFailed", { reason: a.reason ?? "" }) : !a.lastRunAt || !a.nextAt ? t("board.overview.automationNever") : t("board.overview.automationRan", { age: duration(now - Date.parse(a.lastRunAt)), next: duration(Date.parse(a.nextAt) - now) });
 }
 export function AutomationNode({ rect, view, now, ...nav }: { rect: Rect; view: BoardOverviewView; now: number } & Navigation) {
   const a = view.automation;
-  return <Node rect={rect} className="overview-automation" {...nav}><div className="overview-automation-heading"><span><FlowIcon name="automation" /> {t("board.overview.automation")}</span><span>{t("board.overview.everyMinutes", { count: a.everyMinutes })}</span></div><div>{t("board.overview.sweepsIntake")}</div><div className="overview-muted">{automationStatus(a, now)}</div></Node>;
+  return <Node rect={rect} className="overview-automation" {...nav}><div className="overview-automation-heading"><span><FlowIcon name="automation" /> {t("board.overview.automation")}</span><span>{t("board.overview.everyMinutes", { count: a.everyMinutes })}</span></div><div>{automationDescription(a)}</div><div className="overview-muted">{automationStatus(a, now)}</div></Node>;
 }
 
 export function GroupHeader({ group, y }: { group: OverviewGroup; y: number }) {

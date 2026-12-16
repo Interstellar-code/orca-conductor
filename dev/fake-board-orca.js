@@ -397,7 +397,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               github: { enabled: true, repository: inboxRepository, label: "factory", readiness: "ready", error: null },
               paused: false, pausedReason: null, sweepMinutes: 5, sweepResult: "ran", sweepReason: null,
               lastSweepAt: new Date(openedAt - 60_000).toISOString(), nextSweepAt: new Date(openedAt + 240_000).toISOString(),
-              ...(hold?.reason === "quiet-hours" && { pausedReason: hold.reason, sweepResult: "skipped", sweepReason: hold.reason, nextSweepAt: null }),
+              ...(hold?.reason === "quiet-hours" && { hold: { reason: hold.reason, until: hold.until }, pausedReason: hold.reason, sweepResult: "skipped", sweepReason: hold.reason, nextSweepAt: null }),
             };
             return input.allProjects ? [] : status;
           }

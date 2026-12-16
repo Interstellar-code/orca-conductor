@@ -499,6 +499,7 @@ export const OVERVIEW_FIXTURES = {
   board,
   "quiet-hours": { ...board, automation: quietAutomation },
   "stall-off": { ...board, automation: stallOffAutomation },
+  "paused-wins": { ...board, automation: { ...quietAutomation, paused: true, quietUntil: null } },
   "board-sample": { ...board, groups: sampleGroups },
   "direct-demo": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 2)) },
   "direct-refresh": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 1)) },

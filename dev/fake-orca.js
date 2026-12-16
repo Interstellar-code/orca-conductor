@@ -666,6 +666,8 @@
     },
     paused: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)),
     pausedReason: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? "paused" : quietBanner && projectId === "project" ? "quiet-hours" : inbox === "intake-off" ? "intake-off" : null,
+    hold: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? { reason: "paused", until: null }
+      : quietBanner && projectId === "project" ? { reason: "quiet-hours", until: overviewFixtures.quietHold.until } : null,
     sweepMinutes: 5, lastSweepAt: inbox === "no-last" ? null : new Date(Date.now() - 60_000).toISOString(),
     nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
   });

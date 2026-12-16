@@ -1671,7 +1671,7 @@ export function createApi(deps: ApiDeps) {
         ]);
         if (!config.ok) throw new Error(config.error.message);
         if (!status.ok) throw new Error(status.error.message);
-        return overviewSweep(events, projectId, config.settings, status.paused);
+        return { ...overviewSweep(events, projectId, config.settings, status.paused), hold: status.hold };
       },
       ownerNeededCodes: new Set(["gate-timeout", "rework-limit"]),
     }),

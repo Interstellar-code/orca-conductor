@@ -5,6 +5,7 @@ import { Banner, Button, Icon } from "../kit";
 import { call, callOwner } from "../orca";
 import { onSidebarChanged } from "./changed";
 import { age } from "./runs-model";
+import { holdTime } from "../run/common";
 
 interface FactoryHeader {
   projectState: ReactNode;
@@ -129,6 +130,9 @@ export function useFactoryHeader(projectId: string | null, lease?: AbortSignal |
         </span>
         <button type="button" className="btn ghost sm" aria-busy={busy} disabled={disabled} onClick={activate}>{t("factory.header.resume")}</button>
       </div> : null}
+      {!status?.paused && status?.hold?.reason === "quiet-hours" && <div className="card row wrap factory-pause-banner" role="status">
+        <Icon name="pause" /><span className="grow">{t("board.banner.quiet", { time: holdTime(status.hold.until) })}</span>
+      </div>}
       {writeError ? <Banner tone="error">{writeError}</Banner> : null}
       {statusError ? <Banner tone="error" action={<Button variant="ghost" size="sm" onClick={refresh}>{t("factory.header.retry")}</Button>}>
         {t("factory.header.statusError", { error: statusError })}
