@@ -78,6 +78,22 @@ describe("model limits display", () => {
     expect(modelLabel("omp:anthropic/a:b")).toBe("OMP · anthropic/a:b");
   });
 
+  it("shows the latest applicable blocker for a fallback, not the first record", () => {
+    const sixteen = new Date(2026, 11, 8, 16).toISOString();
+    const settings = { agents: {}, fallbacks: { [codex]: [opus] } };
+    const exact = { ...limit(opus), expiresAt: later };
+    const account = { ...limit(haiku, sixteen), scope: "account" as const, expiresAt: sixteen };
+    const expired = { ...limit(opus, since, false), expiresAt: since };
+    const fallbackStatus = (limits: LimitView[]) => chainRows(settings, limits, new Map(), now)[0].chain[0].now.text;
+
+    expect(fallbackStatus([exact, account])).toBe("limited until 16:00");
+    expect(fallbackStatus([account, exact])).toBe("limited until 16:00");
+    expect(fallbackStatus([expired, account])).toBe("limited until 16:00");
+    expect(fallbackStatus([exact, { ...account, resetsAt: null }])).toBe("limited, reset unknown");
+    expect(fallbackStatus([expired])).toBe("limited, reset passed, checking");
+    expect(fallbackStatus([])).toBe("available");
+  });
+
   it("keeps chain usage and displays limits, disabled models and unknown state independently", () => {
     const settings = { agents: { codex: { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] } }, fallbacks: { [haiku]: [codex, opus] } };
     const usedBy = [{ file: "build.team.json", team: "Build", roles: ["ui"] }];

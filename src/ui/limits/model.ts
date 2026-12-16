@@ -41,8 +41,19 @@ export function modelNow(key: string, agents: FactorySettings["agents"], limits:
   const slash = model.indexOf("/");
   const accountWide = agent === "claude" || agent === "codex" || agent === "gemini";
   const prefix = slash > 0 ? model.slice(0, slash + 1) : null;
-  const limit = limits.find((entry) => stillShown(entry, now) && (entry.key === key ||
-    (entry.scope === "account" && entry.agent === agent && (accountWide || (prefix && entry.model?.startsWith(prefix))))));
+  let limit: LimitView | undefined;
+  let latestExpiry = -Infinity;
+  for (const entry of limits) {
+    const exact = entry.key === key;
+    if (!exact && !(entry.scope === "account" && entry.agent === agent && (accountWide || (prefix && entry.model?.startsWith(prefix))))) continue;
+    if (!stillShown(entry, now)) continue;
+    // The view is sorted by earliest expiry, but every matching limit must clear.
+    const expiry = Date.parse(entry.expiresAt);
+    if (expiry > latestExpiry || (expiry === latestExpiry && exact)) {
+      limit = entry;
+      latestExpiry = expiry;
+    }
+  }
   if (!limit) return { text: t("board.limits.available"), limited: false };
   const reset = limit.resetsAt && Date.parse(limit.resetsAt);
   const text = reset && reset > now ? t("board.limits.limitedUntil", { time: clock.format(reset) })
