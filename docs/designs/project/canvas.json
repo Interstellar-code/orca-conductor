@@ -21,6 +21,14 @@
       "y": 0,
       "is_interactive": true
     },
+    "FactoryLimitsStates.dc.html": {
+      "h": 3300,
+      "page": "factory",
+      "title": "Factory · Limits and fallback states",
+      "w": 1400,
+      "x": 0,
+      "y": 6200
+    },
     "FactoryCapacityStates.dc.html": {
       "h": 2500,
       "page": "factory",
@@ -303,6 +311,7 @@
     "PanelTeams.dc.html",
     "DesignSystem.dc.html",
     "Factory.dc.html",
+    "FactoryLimitsStates.dc.html",
     "FactoryCapacityStates.dc.html",
     "FactorySkillsStates.dc.html",
     "FactoryWorkstreamsStates.dc.html",
