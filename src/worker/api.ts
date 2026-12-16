@@ -21,7 +21,7 @@ import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView,
 import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
-import type { ClearLimitResult, LimitsView, RunFactory } from "../shared/views";
+import type { ClearLimitResult, LimitsView, RunFactory, SkillsScan, SkillsView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
@@ -39,13 +39,13 @@ import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
-import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
+import { AmbiguousPresetError, findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
-import { capabilityCatalog } from "./capability-catalog";
+import { capabilityCatalog, skillsView } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
-import { readPlanDigest } from "./plan-import";
+import { InvalidPlanTeamFileError, readPlanDigest, resolvePlanTeamFromFiles } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
@@ -82,6 +82,7 @@ export interface ApiDeps {
   workItems: WorkItems;
   eventLog: EventLog;
   limits?: Pick<Limits, "list" | "clear" | "isLimited">;
+  skillsScan?: { snapshot(): SkillsScan; scan(): Promise<SkillsScan> };
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
   retention?: Pick<ReturnType<typeof createRetention>, "preview">;
   approvals?: ApprovalService;
@@ -626,6 +627,46 @@ export function createApi(deps: ApiDeps) {
 
   function flowTeamResolver(root: string) {
     return resolveFlowTeam(orca, root);
+  }
+
+  function skillsScanner(): NonNullable<ApiDeps["skillsScan"]> {
+    if (!deps.skillsScan) throw new Error("The skills scanner is not running.");
+    return deps.skillsScan;
+  }
+
+  async function projectSkills(selector: ProjectSelector, scan: SkillsScan): Promise<SkillsView> {
+    if (selector.projectId === undefined && selector.workspacePath === undefined) return skillsView(scan);
+    const project = await factoryRoot(adapter, selector);
+    if (!project.ok) throw new Error(project.error.message);
+    const { projectId, root } = project;
+    const [files, { files: flows }, presets] = await Promise.all([teamFiles(root), readWorkstreamCatalog(root), readPresets(orca)]);
+    const teams = new Map(files.flatMap(({ file, team }) => team ? [[file, team] as const] : []));
+    const stageTeams = new Map<string, Team>();
+    const references = new Set<string>();
+    for (const { flow } of flows) for (const block of flow.blocks) {
+      if (block.kind === "team" && block.team) references.add(block.team);
+    }
+    await Promise.all([...references].map(async (name) => {
+      if (name.startsWith("preset:")) {
+        const preset = presets.find(({ id }) => name === `preset:${id}`);
+        if (preset) {
+          stageTeams.set(name, preset.team);
+          teams.set(name, preset.team);
+        }
+        return;
+      }
+      try {
+        const resolved = await resolvePlanTeamFromFiles(files, name, presets);
+        if (!resolved) return;
+        stageTeams.set(name, resolved.team);
+        if (resolved.source.kind === "preset") teams.set(`preset:${resolved.source.presetId}`, resolved.team);
+      } catch (error) {
+        if (!(error instanceof InvalidPlanTeamFileError || error instanceof AmbiguousPresetError)) throw error;
+      }
+    }));
+    return skillsView(scan, {
+      projectId, flows, stageTeams, teams: [...teams].map(([file, team]) => ({ file, team: { ...team, name: teamTitle(team, file) } })),
+    });
   }
 
   function changedFlow(result: FlowWriteView): FlowWriteView {
@@ -1295,7 +1336,9 @@ export function createApi(deps: ApiDeps) {
       modelChoices(agent, wait === true, { orca: (name, waiting) => orcaModels.list(name, waiting), cli: (name) => adapter.agentModels(name) }),
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
-    capabilityCatalog: async () => capabilityCatalog(adapter),
+    skills: async (selector: ProjectSelector = {}) => projectSkills(factorySelectorSchema.parse(selector), skillsScanner().snapshot()),
+    skillsRescan: async (selector: ProjectSelector = {}) => projectSkills(factorySelectorSchema.parse(selector), await skillsScanner().scan()),
+    capabilityCatalog: async () => capabilityCatalog(adapter, skillsScanner().snapshot()),
     validateTeam: async ({ team, root }: { team: unknown; root?: string }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };

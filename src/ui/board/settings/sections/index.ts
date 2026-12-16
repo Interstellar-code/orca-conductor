@@ -9,6 +9,7 @@ import { Capacity } from "./capacity";
 import { Decisions } from "./decisions";
 import { Gates } from "./gates";
 import { Intake } from "./intake";
+import { Skills } from "./skills";
 
 export interface SettingsSectionProps {
   projectId: string;
@@ -39,6 +40,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "intake", title: SETTINGS_TITLES.intake!, group: "factory", Component: Intake },
   { id: "archive", title: SETTINGS_TITLES.archive!, group: "factory", Component: Archive },
   { id: "capacity", title: SETTINGS_TITLES.capacity!, group: "factory", Component: Capacity },
+  { id: "skills", title: SETTINGS_TITLES.skills!, group: "agents-tools", Component: Skills },
   { id: "gates", title: SETTINGS_TITLES.gates!, group: "safety", Component: Gates },
   { id: "decisions", title: SETTINGS_TITLES.decisions!, group: "safety", Component: Decisions },
 ];

@@ -3,7 +3,8 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { editItems } from "./board-workstream-edit-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView } from "./board-fixtures";
+import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
@@ -16,7 +17,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const workstreams = [];
   const handoffItem = capacityHandoffItem(scenario);
   for (const id of Object.keys(flowFixtures).sort()) {
-    const { flow, stages, live } = flowFixtures[id];
+    const { flow: baseFlow, stages, live } = flowFixtures[id];
+    const flow = scenario.startsWith("ws-block-skill-") && id === "development" ? { ...baseFlow, blocks: baseFlow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : baseFlow;
     const { inFlight, ...counts } = live.summary;
     const digest = `fixture-${id}`;
     flows.push({ id, flow, counts, digest, path: `${root}/.conductor/workstreams/${id}.flow.json`,
@@ -72,7 +74,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
-  const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
+  const activityScene = requested === "board" || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
@@ -80,7 +82,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
-  const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
+  const edit = requested?.startsWith("edit-") || requested?.startsWith("ws-block-skill-") ? fakeWorkstreamEdit(requested?.startsWith("ws-block-skill-") ? "edit-clean" : requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
+  const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
   const requests = [];
   const draftFrame = crypto.randomUUID();
@@ -196,6 +199,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let releaseRefresh;
   let archive;
   let releaseArchiveSearch;
+  let skillsView = boardSkillsView(scenario);
+  const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
+  let releaseSkillsRescan;
+  const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
+  const roleAssignment = scenario === "role-mcp-missing"
+    ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
+    : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
+  const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -225,6 +236,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
     restoreRunDetail: () => { detailFailure = false; },
     releaseArchiveSearch: () => releaseArchiveSearch?.(),
+    releaseSkillsRescan: () => releaseSkillsRescan?.(),
     failTeamOperation: () => failTeamOperation?.(),
     restoreTeamUsage: () => { teamUsageUnavailable = false; },
     changeTeam: (file) => { revisions.set(file, "changed-digest"); const entry = savedTeams.get(file) ?? boardTeamsFixture.files.find((item) => item.file === file); if (entry?.team) savedTeams.set(file, { ...entry, team: { ...entry.team, goal: "Changed outside." } }); emit("changed", { runs: [] }); },
@@ -247,7 +259,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
-        if (edit?.has(name)) return edit.request(name, input);
+        if (edit?.has(name)) {
+          const result = await edit.request(name, input);
+          if (name === "api.workstreamEditContext" && result.ok && scenario.startsWith("ws-block-skill-")) {
+            const development = result.flows.development;
+            if (development) development.flow = withSkillBlock(development.flow);
+          }
+          return result;
+        }
         if (name === "api.panelScope") {
           if (scenario === "bulk-scope-unresolved") return new Promise(() => {});
           if (input.allProjects !== undefined) setScope(input.allProjects);
@@ -257,6 +276,27 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.skills":
+            if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
+            return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
+          case "api.skillsRescan": {
+            if (scenario === "skills-rescan-failed-after-good") return skillsView;
+            skillsView = { ...skillsView, scan: { ...skillsView.scan, scanning: true } };
+            emit("changed", { runs: [] });
+            await new Promise((resolve) => { releaseSkillsRescan = resolve; });
+            if (scenario === "skills-rescan-timeout") {
+              const text = "The Orca CLI call timed out.";
+              const agents = Object.fromEntries(Object.entries(skillsGood.scan.agents).map(([agent, report]) => [agent,
+                report.skills === "ok" ? { ...report, skills: "unreadable", skillsError: { kind: "timeout", text } } : report]));
+              skillsView = { ...skillsGood, entries: skillsGood.scan.entries, scan: { ...skillsGood.scan, scannedAt: skillsGood.scan.scannedAt, scanning: false, agents }, problems: [] };
+            } else {
+              skillsView = boardSkillsView("skills-board");
+              skillsView.scan.scannedAt = new Date(openedAt).toISOString();
+            }
+            emit("changed", { runs: [] });
+            return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
+          }
+          case "api.capabilityCatalog": return capabilityCatalog({ installedAgents: async () => ["claude", "codex", "gemini", "opencode", "omp"] }, skillsView.scan);
           case "api.workstreamDraft": {
             if (window.__requestWorkstreamDraft) return window.__requestWorkstreamDraft(input);
             const key = `fake.workstreamDraft/${input.projectId}`;
@@ -393,7 +433,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
             if (installed && edit?.unavailable) return edit.unavailable();
-            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows() ?? workstreams().flows) : [],
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows().map((row) => row.id === "development" ? { ...row, flow: withSkillBlock(row.flow) } : row) ?? workstreams().flows) : [],
               bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":
@@ -484,8 +524,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return promise;
             }
             if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
-            return { ...boardTeamsFixture, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...boardTeamsFixture.presets, { ...boardTeamsFixture.presets[0], id: "saved-preset", team: { ...boardTeamsFixture.presets[0].team, name: "Saved preset" } }] : boardTeamsFixture.presets,
-              files: boardTeamsFixture.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => ({ ...(savedTeams.get(entry.file) ?? entry), digest: revisions.get(entry.file) ?? "fixture" })), usage: teamUsageUnavailable ? null : boardTeamsFixture.usage };
+            return { ...skillsTeams, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...skillsTeams.presets, { ...skillsTeams.presets[0], id: "saved-preset", team: { ...skillsTeams.presets[0].team, name: "Saved preset" } }] : skillsTeams.presets,
+              files: skillsTeams.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => ({ ...(savedTeams.get(entry.file) ?? entry), digest: revisions.get(entry.file) ?? "fixture" })), usage: teamUsageUnavailable ? null : skillsTeams.usage };
           }
           case "api.openBoardTeam": {
             if (scenario !== "teams-open-error") return { ok: true };
@@ -496,7 +536,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.boardTeamRead": {
             if (input.projectId !== "web") return { ok: false, error: "missing" };
             if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
-            const file = boardTeamsFixture.files.find(({ file }) => file === input.file);
+            const file = skillsTeams.files.find(({ file }) => file === input.file);
             if (!file?.team) return { ok: false, error: "missing" };
             const { version, ...other } = file.team;
             return { ok: true, text: JSON.stringify({ unknownField: "kept", ...other }), digest: revisions.get(input.file) ?? "fixture" };
@@ -527,6 +567,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
                 throw new Error("The event log is locked.");
               }
               const page = activityPage(input, scenario === "activity-long-text");
+              if (scenario.startsWith("stage-skill-") && !input.before && input.limit !== 0) page.rows.unshift({ id: "2026-12-000099", at: new Date(openedAt).toISOString(), kind: "conductor", filter: "conductor", text: scenario === "stage-skill-warned" ? "Started Build with skills not installed on this Mac: codegraph" : "Started Build; could not check OMP", meta: "Development · Build", actor: "conductor", itemId: "W000001", itemLabel: "#1", runId: null, target: null });
               if (scenario === "activity-older-error" && !input.before) return { ...page, nextBefore: page.rows.at(-1)?.id };
               return page;
             }

@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { surfaceOf } from "../../shared/agents";
 import type { CapabilityFacts } from "../../shared/capabilities";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
+import type { SkillsScan } from "../../shared/skills";
 import { candidateHandle, runtimeLabel, type Preset } from "../../shared/team";
 import { t } from "../i18n";
 import { AgentAvatar, Button, Field, Icon } from "../kit";
@@ -12,6 +13,7 @@ import { RuntimeEditor } from "./controls";
 import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type CandidateDraft, type RoleDraft, type TeamDraft } from "./draft";
 import { RolePanel, type PanelState } from "./Panel";
 import { TeamBlocks, modeLabel, runtimeMono } from "./TeamBlocks";
+import { roleScanIssues } from "./validate";
 import { blankDraft, changedSteps, fileStem, fileNameProblem, fromPreset, problemsOf, startCards, stepProblem, stepsFor, teamForSave, type WizardStep } from "./wizard-model";
 
 const labels: Record<WizardStep, string> = { start: "Start", goal: "Goal", collab: "Collaboration", lead: "Lead", roles: "Fixed roles", cands: "Candidates", review: "Review" };
@@ -37,6 +39,7 @@ export interface WizardProps {
   presetId?: string;
   initialStep?: WizardStep;
   facts: CapabilityFacts;
+  scan: SkillsScan | null;
   outside?: boolean;
   /** False in the `.team.json` editor tab, which has no list to go back to. */
   back?: boolean;
@@ -58,7 +61,7 @@ function StartDescription({ card }: { card: StartCard }) {
 }
 
 export function Wizard({
-  initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, outside,
+  initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, scan, outside,
   back = true, onReload, onOverwrite, onDirtyChange, onCancel, onSave,
 }: WizardProps) {
   const [team, setTeam] = useState(initial);
@@ -342,7 +345,7 @@ export function Wizard({
         <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Review</h3>
         <p className="tz-sec-hint">{saved ? "Check your changes, then save." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
         {solo ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
-        {problemsOf(team).issues.filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
+        {[...problemsOf(team).issues, ...roleScanIssues(team, scan)].filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
         <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} review onEdit={(id) => {
           focusStep.current = true;
           navigate(id);
@@ -358,7 +361,7 @@ export function Wizard({
       }}
       onCancel={(event) => { event.preventDefault(); escapePanel(); }}
       onClose={(event) => { if (!event.currentTarget.open) dismissPanel(); }}>
-      <RolePanel panel={panel} facts={facts} others={team.roles.filter((_, at) => !(panel.kind === "role" && at === panel.index))} dirty={panelDirty}
+      <RolePanel panel={panel} facts={facts} scan={scan} others={team.roles.filter((_, at) => !(panel.kind === "role" && at === panel.index))} dirty={panelDirty}
         onChange={(draft) => setPanel({ ...panel, draft } as PanelState)} onClose={closePanel} onApply={applyPanel} onDuplicate={duplicatePanel} onRemove={removePanel} />
       {confirmPanel ? <div className="tz-leave tz-leave-panel" role="alert"><span>Discard panel changes?</span><span className="tz-bar-spacer" /><button className="btn" type="button" ref={keepPanel} onClick={() => setConfirmPanel(false)}>Keep editing</button><Button onClick={dismissPanel}>Discard draft</Button></div> : null}
     </dialog> : null}

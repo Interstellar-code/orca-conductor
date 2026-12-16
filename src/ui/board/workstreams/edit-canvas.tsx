@@ -241,8 +241,9 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
   const discardPrompt = text("discardConfirm", { name: originalName });
   const full = flow.blocks.length >= 60;
   useLeaveGuard(dirty, discardPrompt, () => discard(close));
-  const model = useMemo(() => flow === view.flow ? savedModel : buildFlowModel({ ...view, flow, id, stages: undefined }),
-    [view, savedModel, flow, id]);
+  const model = useMemo(() => editable
+    ? buildFlowModel({ ...view, flow, id, stages: flow === view.flow ? view.stages : undefined, draftTeams: context?.teams ?? [] })
+    : savedModel, [view, savedModel, flow, id, editable, context]);
   const problems = useMemo(() => {
     if (!editable) return [];
     const commands = context ? scopedCommands(context, id) : [];
@@ -536,6 +537,7 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
         <h3>{block.title}</h3>
         <div className="wf-edit-fields">
           <BlockFields key={block.id} block={block} context={context} id={id} workstreamName={flow.name}
+            skillWarnings={model.nodes.find(node => node.id === block.id)?.skillWarnings}
             links={flow.links.filter(link => link.from === block.id)} change={changeBlock} go={go}
             changeLink={value => setFlow(current => ({ ...current, links: current.links.map(link => link.id === value.id ? value : link) }))} />
         </div>

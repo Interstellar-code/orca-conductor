@@ -17,6 +17,8 @@ import type { ItemAwaiting, QualifiedBlock } from "./item-flow";
 import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
+export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
 export interface LimitSessionView {
   sessionId: string;
   role: "lead" | "member";

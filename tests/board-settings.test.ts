@@ -16,6 +16,7 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
   [["archive", "keepAtLeast"], [[200, "200 runs"]]],
   [["capacity", "itemsInFlight"], [[6, "6"], [12, "12"]], "Items in flight"],
   [["capacity", "perWorkstream", "support"], [[undefined, "1"], [0, "0"], [6, "6"]], "support at once"],
+  [["skills", "stageCheck"], [[undefined, "Stop the item (recommended)"], ["escalate", "Stop the item (recommended)"], ["warn", "Start anyway and warn"]], "When a stage's skill is missing"],
   [["gates", "planApproval"], [[true, "On"], [false, "Off"]]],
   [["gates", "reworkLimit"], [[2, "2 rounds"]]],
   [["gates", "escalateAfterHours"], [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]]],
@@ -94,6 +95,7 @@ describe("Settings patches", () => {
     [["archive", "keepDays"], 90, 6], [["archive", "keepAtLeast"], 200, 49],
     [["gates", "planApproval"], false, "false"], [["gates", "reworkLimit"], 5, 6],
     [["gates", "escalateAfterHours"], 24, 169],
+    [["skills", "stageCheck"], "warn", "ignore"],
     ...["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].map(id => [["decisions", id, "fallback"], "hold", "invalid"] as [string[], unknown, unknown]),
   ])("validates editable path %s", (path, good, bad) => {
     expect(validateSettingsPatch(defaultFactorySettings(), path, good).ok).toBe(true);
@@ -152,6 +154,7 @@ describe("Settings registration and messages", () => {
   it("accounts for each design section exactly once", () => {
     const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([
       "agents", "archive", "automations", "capacity", "commands", "decisions", "gates", "intake",
       "notifications", "skills", "uitest",

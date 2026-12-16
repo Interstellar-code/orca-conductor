@@ -6,6 +6,7 @@ import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { WorkstreamCanvas, readWorkstreamDraft } from "./edit-canvas";
 import { newDraft, type Draft } from "./edit-model";
+import { StageSkillWarnings } from "./inspector-shell";
 import { buildFlowModel, waitingRows, type WaitingRow } from "./model";
 import { useWorkstreams } from "./use-workstreams";
 
@@ -48,7 +49,7 @@ export function WorkstreamsTab(props: Props) {
 function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "route"> & {
   projectId: string; state: ViewState; route: Extract<BoardTabProps["route"], { tab: "workstreams" }> | null;
 }) {
-  const { value, error, capacity, capacityError, loading, retry } = useWorkstreams(projectId, props.refreshKey);
+  const { value, error, capacity, capacityError, skills, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [draft, setDraft] = useState<OpenDraft | null>(null);
@@ -105,8 +106,8 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   const settings = value?.settings;
   const view = useMemo(() => baseId && baseFlow ? {
     flow: baseFlow, id: baseId, live: canvasLive, problems: baseProblems, stages: baseStages,
-    settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
-  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, state.showRuns, allFlows]);
+    settings, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
+  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, skills, state.showRuns, allFlows]);
   const model = useMemo(() => view && buildFlowModel(view), [view]);
   const waiting = waitingRows(capacity);
   const handoffs = new Map((capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
@@ -217,7 +218,9 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
           </aside>} inspector={block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
             {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
-            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label><label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
+            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label>
+              <StageSkillWarnings warnings={model.nodes.find(node => node.id === block.id)?.skillWarnings} />
+              <label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
             {block.kind === "decision" && <><label>Question<input className="input" readOnly value={block.question} /></label><label>Decision point<input className="input" readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
             {block.kind === "command" && <label>{text("command")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
             {block.kind === "end" && <p>{block.sub}</p>}

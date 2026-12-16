@@ -260,6 +260,30 @@ const active = {
   createdAt: "2026-11-16T09:00:00.000Z",
   updatedAt: "2026-11-16T10:00:00.000Z",
 };
+type SkillsMember = RunDetail["members"][number] & { skills: string[]; skillsMissing: string[] };
+type SkillsDetail = Omit<RunDetail, "members"> & { members: SkillsMember[] };
+const skillsMembers: SkillsMember[] = active.members.map((member, index) => ({
+  ...member, skills: index === 0 ? ["impeccable", "codegraph"] : [], skillsMissing: [],
+}));
+const skillsReport: SkillsDetail = { ...active, id: "run-skills", members: skillsMembers };
+fixtures["run-skills"] = skillsReport;
+fixtures["run-skills-missing"] = {
+  ...skillsReport, id: "run-skills-missing",
+  members: skillsMembers.map((member, index) => index === 0 ? { ...member, skillsMissing: ["codegraph"] } : member),
+};
+fixtures["run-skills-none"] = {
+  ...skillsReport, id: "run-skills-none",
+  members: skillsMembers.map((member) => ({ ...member, skills: [], skillsMissing: [] })),
+};
+fixtures["run-skills-replacement"] = {
+  ...skillsReport, id: "run-skills-replacement",
+  members: [
+    { ...skillsMembers[0]!, retired: true },
+    { ...skillsMembers[0]!, agentId: "term_replacement", title: "Replacement", retired: false },
+    ...skillsMembers.slice(1),
+  ],
+};
+
 const closed: RunDetail = {
   ...active,
   status: "closed",

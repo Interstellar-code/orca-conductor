@@ -19,7 +19,7 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api } from "./api";
+import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api, type ApiDeps } from "./api";
 import { createApprovalActions } from "./approval-actions";
 import { createReturnToFactory } from "./return-to-factory";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
@@ -68,6 +68,7 @@ import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
 import { createRetention } from "./retention";
+import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
@@ -279,6 +280,20 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
+    closers.push(scanner.stop);
+    let announced: Promise<unknown> | undefined;
+    const skillsScan = {
+      snapshot: scanner.snapshot,
+      scan() {
+        const pending = scanner.scan();
+        if (pending !== announced) {
+          announced = pending;
+          void pending.then(() => { if (!cancelled) changed(); }, () => { if (!cancelled) changed(); });
+        }
+        return pending;
+      },
+    };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed, kickoffChanged: changed,
       admitStaffing: (run) => factoryStaffingAllowed(workItems, factoryState, run, clock()),
@@ -356,7 +371,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, intakePorts);
+    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -374,6 +389,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
     resolveReady(attached.serve);
+    void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
     close();
@@ -506,7 +522,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
-  intakePorts?: ActivateOptions["intakePorts"]) {
+  skillsScan: NonNullable<ApiDeps["skillsScan"]>, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -714,7 +730,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const stopLimitTick = engine.onTick("member-limits", reconcileMemberLimits);
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
@@ -726,9 +742,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
-    "capacity", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "intakeAutomations", "intakeIssues",
+    "capabilityCatalog", "capacity", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "limits", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
+    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";

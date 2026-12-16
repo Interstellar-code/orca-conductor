@@ -1,15 +1,19 @@
 import { surfaceOf, type Surface } from "./agents";
+import { skillNameKey, STAGE_TOOLS } from "./skills";
 import type { Role, Team } from "./team";
 
+type CapabilityEntry = { name: string; agents: string[]; unknownFor?: string[] };
+
 export type CapabilityFacts = {
-  skills: { name: string; agents: string[] }[] | null;
-  mcp: { name: string; agents: string[] }[] | null;
+  skills: CapabilityEntry[] | null;
+  mcp: CapabilityEntry[] | null;
+  unknownAgents?: Partial<Record<"skills" | "mcp", string[]>>;
 };
 
-export type CapabilityCatalogView = {
+export type CapabilityCatalogView = CapabilityFacts & {
   agents: { id: string; chat: boolean }[];
-  skills: { name: string; source: string; agents: string[] }[] | null;
-  mcp: { name: string; summary: string; agents: string[] }[] | null;
+  skills: (CapabilityEntry & { source: string })[] | null;
+  mcp: (CapabilityEntry & { summary: string })[] | null;
 };
 
 export type CapabilityPlan = {
@@ -34,9 +38,12 @@ export function capabilityPlan(role: CapabilityRole, facts: CapabilityFacts): { 
     if (!setting) return { mode: "own", level: "own", names: [], note: null };
     const catalog = facts[kind];
     const names = setting.names.map((name) => {
-      const found = catalog?.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
-      if (!catalog) return { name, usable: true };
-      if (!found) return { name, usable: false, reason: "not found by Orca" };
+      if (!catalog || facts.unknownAgents?.[kind]?.includes(role.agent)) return { name, usable: true };
+      const key = skillNameKey(name);
+      const found = catalog.find((entry) => skillNameKey(entry.name) === key);
+      if (!found) return kind === "mcp" || STAGE_TOOLS.some((tool) => tool === key) ? { name, usable: true }
+        : { name, usable: false, reason: "not found by Orca" };
+      if (found.unknownFor?.includes(role.agent)) return { name, usable: true };
       if (!found.agents.includes(role.agent)) return { name, usable: false, reason: `not available for ${role.agent}` };
       return { name, usable: true };
     });

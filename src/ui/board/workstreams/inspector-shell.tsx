@@ -3,6 +3,8 @@ import type { FlowBlock, FlowLink } from "../../../shared/workstream-flow";
 import { DEFAULT_REWORK_LIMIT } from "../../../shared/item-flow";
 import { t } from "../../i18n";
 import type { call } from "../../orca";
+import { skillAgentName } from "../../team/validate";
+import type { StageSkillWarning } from "./model";
 
 export type EditContext = Extract<Awaited<ReturnType<typeof call<"workstreamEditContext">>>, { ok: true }>;
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
@@ -11,8 +13,17 @@ export function scopedCommands(context: EditContext, id: string) {
   return context.commands.filter(command => !command.scope || command.scope === id);
 }
 
-export function BlockFields({ block, context, id, workstreamName, links, change, changeLink, go }: {
+const agentList = new Intl.ListFormat("en");
+
+export function StageSkillWarnings({ warnings }: { warnings?: readonly StageSkillWarning[] }) {
+  return warnings?.map(({ name, agents }, index) => <p className="wf-skill-warning warn" key={index}>
+    {t("skills.stageLackingAgents", { name, agents: agentList.format(agents.map(skillAgentName)) })}
+  </p>);
+}
+
+export function BlockFields({ block, context, id, workstreamName, links, skillWarnings, change, changeLink, go }: {
   block: FlowBlock; context: EditContext | null; id: string; workstreamName: string; links: FlowLink[];
+  skillWarnings?: readonly StageSkillWarning[];
   change(value: FlowBlock): void; changeLink(value: FlowLink): void; go: BoardGo;
 }) {
   const commands = context ? scopedCommands(context, id) : [];
@@ -44,6 +55,7 @@ export function BlockFields({ block, context, id, workstreamName, links, change,
           const skills = event.target.value.split("\n").map(skill => skill.trim()).filter(Boolean);
           if (skills.join("\n") !== block.skills.join("\n")) change({ ...block, skills });
         }} /></label>
+        <StageSkillWarnings warnings={skillWarnings} />
         <label>{text("doneWhen")}<select className="select" value={block.exit.by} onChange={event => {
           const by = event.target.value;
           if (by === "checks" || by === "lead" || by === "command") change({ ...block, exit: { by } });

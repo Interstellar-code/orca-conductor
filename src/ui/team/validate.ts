@@ -1,16 +1,19 @@
 // Checks a draft with the team schema and maps each problem to the field it belongs to, plus a few warnings that don't
 // make a team invalid but usually mean it won't work as meant.
-import { capabilityProblems, type CapabilityFacts } from "../../shared/capabilities";
 import { startProblems } from "../../shared/role-start";
+import { roleSkillWarnings, type SkillsScan } from "../../shared/skills";
 import { TeamSchema, type Team } from "../../shared/team";
 import { t } from "../i18n";
-import type { TeamDraft } from "./draft";
+import { STRINGS } from "../strings";
+import type { RoleDraft, TeamDraft } from "./draft";
 
 export interface Issue {
   /** The field the issue belongs to, as a path such as `roles.1.name`; `data-field` carries the same value. */
   field: string;
   level: "error" | "warning";
   message: string;
+  /** The field renders this message itself; still count it in the problem list. */
+  renderedInline?: true;
 }
 
 export interface Check {
@@ -39,7 +42,27 @@ function errorMessage(path: (string | number | symbol)[], code: string, message:
   return message;
 }
 
-export function checkDraft(team: TeamDraft, facts: CapabilityFacts = { skills: null, mcp: null }): Check {
+export function skillAgentName(agent: string): string {
+  const labels = STRINGS.en.skills.agents;
+  return Object.hasOwn(labels, agent) ? labels[agent as keyof typeof labels] : agent;
+}
+
+export function roleWarningLines(scan: SkillsScan | null, role: RoleDraft): Partial<Record<"skills" | "mcp", string>> {
+  if (!scan) return {};
+  const { skill, mcp } = roleSkillWarnings(scan, role);
+  return {
+    ...(skill.length ? { skills: t("skills.roleSkillMissing", { count: skill.length, names: skill.join(", ") }) } : {}),
+    ...(mcp.length ? { mcp: t("skills.roleMcpMissing", { count: mcp.length, names: mcp.join(", "), agent: skillAgentName(role.agent) }) } : {}),
+  };
+}
+
+export function roleScanIssues(team: TeamDraft, scan: SkillsScan | null): Issue[] {
+  return scan ? team.roles.flatMap((role, index) => Object.entries(roleWarningLines(scan, role)).map(([kind, message]) => ({
+    field: `roles.${index}.${kind}`, level: "warning", message, renderedInline: true,
+  }))) : [];
+}
+
+export function checkDraft(team: TeamDraft, scan: SkillsScan | null = null): Check {
   const issues: Issue[] = [];
   const result = TeamSchema.safeParse(team);
   if (!result.success) {
@@ -58,10 +81,6 @@ export function checkDraft(team: TeamDraft, facts: CapabilityFacts = { skills: n
       const index = result.data.roles.findIndex((role) => role.name === problem.role);
       issues.push({ field: `roles.${index}.start`, level: "error", message: problem.message });
     }
-    for (const message of capabilityProblems(result.data, facts)) {
-      const index = result.data.roles.findIndex((role) => message.startsWith(`${role.name}: `));
-      issues.push({ field: `roles.${index}`, level: "warning", message });
-    }
   }
   // Orca passes pi only a provider/id model; a bare id is completed at start when one provider has it.
   const piModel = (runtime: { agent: string; model?: string }, field: string) => {
@@ -71,6 +90,7 @@ export function checkDraft(team: TeamDraft, facts: CapabilityFacts = { skills: n
   team.roles.forEach((role, index) => piModel(role, `roles.${index}`));
   team.candidates.forEach((candidate, index) => piModel(candidate, `candidates.${index}`));
   if (team.mode === "none" && (team.roles.length || team.candidates.length)) issues.push({ field: "mode", level: "warning", message: t("editor.v.modeNone") });
+  if (scan) issues.push(...roleScanIssues(team, scan));
   const errors = issues.filter((issue) => issue.level === "error").length;
   return { issues, errors, warnings: issues.length - errors, team: result.success && !errors ? result.data : null };
 }
