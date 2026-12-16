@@ -2,28 +2,32 @@
   - alert:
     - text: "Could not load the run: Run detail unavailable"
     - button "Retry"
-  - heading /#\d+ Start team runs from an approved plan, without chat confirmation/ [level=2]
-  - text: ended Ended run · from Archive
+  - heading /#\d+ Start team runs from an approved plan, without chat confirmation/ [level=1]
+  - text: Team mode ended Round 1 of 2 Ended run · from Archive Updated just now
+  - button "Refresh"
   - term: Run
   - definition: ended
   - term: Work item
-  - definition: /#\d+/
+  - definition: "/Item #\\d+/"
   - term: Where
   - definition: Development › Planning
   - term: Team
   - definition: plan-review
+  - term: Team lead
+  - definition:
+    - button "Orchestrator"
   - term: Created
   - definition: /Dec 8, \d+:\d+ AM/
   - term: Ended
   - definition:
     - time: /Dec 8, \d+:\d+ PM/
   - term: Lasted
-  - definition: 6.8 h
+  - definition: 7 h
   - toolbar "Run actions":
     - button "Open worktree"
   - heading "Brief" [level=3]
   - paragraph: Finish the requested update.
   - paragraph: It ended in round 1 of 2.
-  - heading "Members · 0" [level=3]
-  - text: This run has ended. Its summary, members and files are in Archive.
+  - heading "Members · 4" [level=3]
+  - text: Lead claude-code · opus-5.5 Builder claude-code · sonnet-5.5 Reviewer codex · gpt-5.5-codex Checker gemini · gemini-2.5-pro This run has ended. Its summary, members and files are in Archive.
   - button "Open in Archive →"

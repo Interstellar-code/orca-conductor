@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { addressedTo } from "../../shared/collab";
 import { BOARD_RUN_STATUS_MARKS, BOARD_RUN_STATUS_WORDS, type BoardRunStatus } from "../../shared/board-runs";
 import { componentsOf } from "../../shared/flow";
@@ -52,6 +52,8 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const now = useNow(2000);
   const box = useRef<HTMLDivElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const jump = useRef(false);
   const width = useWidth(box);
   const [page, setPage] = useState<ComponentPage | null>(null);
   const [questionJump, setQuestionJump] = useState<{ seq: number; visit: number }>();
@@ -59,9 +61,16 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const view = useMemo(() => (run ? overviewOf(run) : null), [run]);
   const live = useMemo(() => Object.fromEntries((run?.members ?? []).map((member) => [member.agentId, member.live])), [run]);
   const question = useMemo(() => run && pendingQuestion(run), [run]);
+  // The tab bar is sticky: after a picked part renders, its first lines must sit below the bar, not behind it.
+  useLayoutEffect(() => {
+    if (!jump.current) return;
+    jump.current = false;
+    const page = content.current?.querySelector<HTMLElement>(".r-page");
+    (page ?? tabs.current)?.scrollIntoView({ block: "start" });
+  });
 
   const failure = error && (embedded
-    ? <div role="alert" className="fb-error">{t("report.error", { error })} <Button size="sm" onClick={() => void refresh()}>{t("app.retry")}</Button></div>
+    ? <div role="alert" className="board-runs-error">{t("report.error", { error })} <Button size="sm" onClick={() => void refresh()}>{t("app.retry")}</Button></div>
     : <div role="alert" className="r-callout" style={{ "--tone": "var(--bad)", maxWidth: 520 } as CSSProperties}>
       <Icon name="alert" size={15} />
       <div className="grow">{t("report.error", { error })}</div>
@@ -72,7 +81,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
       <div ref={box} className={`r-root${embedded ? " board-run-embedded" : ""}`}>
         {loading ? <div role="status" className="r-center full"><Spinner /> <span className="muted">{t("report.loading")}</span></div> : null}
         {!loading && failure ? (embedded ? failure : <div className="r-center full">{failure}</div>) : null}
-        {!loading && !error ? <div className="r-center full"><Empty icon="alert">{t("report.notFound", { id: runId })}</Empty></div> : null}
+        {!loading && !error ? <div className="r-center full"><Empty icon="alert">{embedded ? t("board.runs.notFound") : t("report.notFound", { id: runId })}</Empty></div> : null}
       </div>
     );
   }
@@ -85,18 +94,16 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
     setQuestionJump(undefined);
   };
   const reveal = () => {
-    const node = tabs.current;
-    if (!node) return;
     if (embedded) {
-      const pane = node.closest<HTMLElement>(".board-runs-detail");
-      if (pane) pane.scrollTop = node.offsetTop;
+      jump.current = true;
       return;
     }
-    if (node.getBoundingClientRect().top > window.innerHeight - 160) node.scrollIntoView({ behavior: "smooth", block: "start" });
+    const node = tabs.current;
+    if (node && node.getBoundingClientRect().top > window.innerHeight - 160) node.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const openHistory = () => {
     if (!embedded) return open("flow");
-    box.current?.querySelector<HTMLElement>(".r-page > .stack > .r-panel:last-child")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    box.current?.querySelector<HTMLElement>(".r-page > .stack > .r-panel:last-child")?.scrollIntoView({ block: "start" });
   };
   const open = (next: ComponentPage) => {
     selectPage(next);
@@ -119,16 +126,16 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
       {failure}
-      <Header run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} status={status} title={title} team={team ?? run.boardLocator?.team?.title} answer={answer} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
+      <RunHeader run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} status={status} title={title} team={team ?? run.boardLocator?.team?.title} answer={answer} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       {embedded && actions}
       {embedded && <nav ref={tabs} className="r-tabs" role="tablist" aria-label={t("board.runs.reportParts")} onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         const next = pages[(pages.indexOf(current) + (event.key === "ArrowRight" ? 1 : -1) + pages.length) % pages.length]!;
-        selectPage(next);
+        if (next !== current) open(next);
         (event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[pages.indexOf(next)])?.focus();
-      }}>{pages.map((entry) => <button key={entry} type="button" role="tab" aria-selected={entry === current} tabIndex={entry === current ? 0 : -1} className={entry === current ? "on" : ""} style={tint(entry === "flow" ? "var(--flow)" : componentColor(entry))} onClick={() => selectPage(entry)}><Icon name={pageIcon(entry)} size={14} /><span>{entry === "flow" ? t("flow.title") : pageName(entry, run.mode)}</span>{entry !== "flow" && <span className="r-tab-count">{countOf(entry)}</span>}</button>)}</nav>}
+      }}>{pages.map((entry) => <button key={entry} type="button" role="tab" aria-selected={entry === current} tabIndex={entry === current ? 0 : -1} className={entry === current ? "on" : ""} style={tint(entry === "flow" ? "var(--flow)" : componentColor(entry))} onClick={() => { if (entry === current) return; selectPage(entry); reveal(); }}><Icon name={entry === "flow" ? "data-flow" : pageIcon(entry)} size={14} /><span>{entry === "flow" ? t("flow.title") : pageName(entry, run.mode)}</span>{entry !== "flow" && <span className="r-tab-count">{countOf(entry)}</span>}</button>)}</nav>}
       {(!embedded || current === "flow") && <>
       {!embedded && <Members run={run} />}
       <PlanSignalsPanel run={run} />
@@ -143,6 +150,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
           onOpen={open}
           onFocusAgent={focusAgent}
           window={24}
+          asideBelow={embedded}
           aside={
             <div className="r-aside-flows">
               <SectionTitle icon="activity">{t("flow.recent")}</SectionTitle>
@@ -166,15 +174,16 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
           </button>
         ))}
       </nav>}
-      <ComponentBody run={run} page={current} now={now} wide={width >= 760} onFocusAgent={focusAgent} questionJump={questionJump} />
+      {embedded ? <div ref={content}><ComponentBody run={run} page={current} now={now} wide={width >= 760} onFocusAgent={focusAgent} questionJump={questionJump} /></div>
+        : <ComponentBody run={run} page={current} now={now} wide={width >= 760} onFocusAgent={focusAgent} questionJump={questionJump} />}
     </div>
   );
 }
 
-function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, status, title, team, answer, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; status?: BoardRunStatus; title?: string; team?: string | null; answer?: ReactNode; onWhere?: () => void; onTeam?: () => void }) {
+export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, status, title, team, answer, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; status?: BoardRunStatus; title?: string; team?: string | null; answer?: ReactNode; onWhere?: () => void; onTeam?: () => void }) {
   const active = run.status === "active";
   const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
-  const factory = !run.archived && run.factory ? factoryParts(run.factory) : null;
+  const factory = run.factory && (!run.archived || embedded) ? factoryParts(run.factory) : null;
   return <RunOverride run={run} labelNote>{(trigger, details) => (
     <header className="r-head">
       <div className="r-head-main">
@@ -182,16 +191,16 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, s
         <div className="grow" style={{ minWidth: 0 }}>
           <h1 className="r-title" title={title ?? run.title}>{title ?? run.title}</h1>
           <div className="r-head-badges">
-            <Badge tone={run.mode === "team" ? "var(--c-tasks)" : "var(--c-split)"}>{t(`report.modeTag.${run.mode}`)}</Badge>
-            {embedded && status ? <span className={`board-runs-status ${status}`}><span aria-hidden="true">{BOARD_RUN_STATUS_MARKS[status]}</span> {BOARD_RUN_STATUS_WORDS[status].toLowerCase()}</span> : <span className={`r-status${active ? " active" : ""}`}>
+            <Badge tone={run.mode === "team" ? "var(--c-tasks)" : "var(--c-split)"}>{embedded ? t(`board.runs.mode.${run.mode}`) : t(`report.modeTag.${run.mode}`)}</Badge>
+            {embedded ? (status ? <span className={`board-runs-status ${status}`}><span aria-hidden="true">{BOARD_RUN_STATUS_MARKS[status]}</span> {BOARD_RUN_STATUS_WORDS[status].toLowerCase()}</span> : null) : <span className={`r-status${active ? " active" : ""}`}>
               <span className={`dot${active ? " live" : ""}`} style={{ "--tone": active ? TONE.working : TONE.idle } as CSSProperties} />
               {active ? t("report.active") : t("report.closed")}
             </span>}
+            {embedded ? answer : null}
             {factory ? <FactoryBadges {...factory} /> : <Badge>{run.mode === "team" ? t("session.round", { round: run.round, rounds: run.rounds }) : t("session.batch", { round: run.round })}</Badge>}
             {run.planApproval ? <Badge tone="var(--c-plans)"><Icon name="clipboard" size={11} />{t("session.planApprovalOn")}</Badge> : null}
-            {embedded ? answer : null}
-            {active ? null : <RunOutcomeBadge outcome={run.outcome} />}
-            {run.archived ? <Badge>{t("report.archivedBadge")}</Badge> : null}
+            {active || (embedded && !run.outcome) ? null : <RunOutcomeBadge outcome={run.outcome} />}
+            {run.archived ? <Badge tone="var(--muted-fg)">{t(embedded ? "board.runs.archivedBadge" : "report.archivedBadge")}</Badge> : null}
             {embedded ? null : answer}
             {trigger}
           </div>
@@ -204,11 +213,11 @@ function Header({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, s
       <dl className="r-head-facts">
         <div><dt>{t("report.runId")}</dt><dd className="mono">{run.id}</dd></div>
         {factory ? factory.where && onWhere ? <>
-          <FactoryFacts item={factory.item} where={null} />
+          <FactoryFacts item={embedded ? (factory.item ? t("board.runs.item", { item: factory.item }) : t("board.runs.noItem")) : factory.item} where={null} />
           <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
-        </> : <FactoryFacts item={factory.item} where={factory.where ?? (embedded ? t("board.runs.oneOffWhere") : null)} /> : embedded && !run.itemId ? <FactoryFacts item={t("board.runs.noItem")} where={t("board.runs.oneOffWhere")} /> : null}
+        </> : <FactoryFacts item={embedded ? (factory.item ? t("board.runs.item", { item: factory.item }) : t("board.runs.noItem")) : factory.item} where={factory.where ?? (embedded ? t("board.runs.oneOffWhere") : null)} /> : embedded ? <FactoryFacts item={run.itemId ? t("board.runs.item", { item: run.itemId }) : t("board.runs.noItem")} where={t("board.runs.oneOffWhere")} /> : null}
         {(embedded || run.boardLocator) && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
-        <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>
+        {embedded && !leadId ? null : <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>}
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (
           <div><dt>{t("runEnd.ended")}</dt><dd><RunEndTime endedAt={run.endedAt} /></dd></div>

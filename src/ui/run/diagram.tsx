@@ -53,6 +53,8 @@ export interface DiagramProps {
   onFocusAgent?(terminalId: string): void;
   /** Shown as a column to the right of the cards when there is room. */
   aside?: ReactNode;
+  /** Keep the aside below the diagram when there is not room for a column. */
+  asideBelow?: boolean;
   /** Narrower than this, the participants stack above the cards. */
   stackBelow?: number;
   /** Events to draw lines for: the latest this many. */
@@ -63,7 +65,7 @@ export interface DiagramProps {
 type Point = { x: number; top: number; bottom: number };
 type Geometry = { width: number; height: number; parties: Record<string, Point>; cards: Record<string, Point> };
 
-export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen, onFocusAgent, aside, stackBelow = 520, window: span = 18, hint = true }: DiagramProps) {
+export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen, onFocusAgent, aside, asideBelow, stackBelow = 520, window: span = 18, hint = true }: DiagramProps) {
   const outer = useRef<HTMLDivElement>(null);
   const width = useWidth(outer);
   const stacked = width > 0 && width < stackBelow;
@@ -271,6 +273,7 @@ export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen,
           </svg>
         ) : null}
       </div>
+      {asideBelow && !withAside ? <div className="r-diagram-aside-below">{aside}</div> : null}
     </div>
   );
 }

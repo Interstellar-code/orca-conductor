@@ -50,7 +50,7 @@ test("embedded report opens the run's Teams entry and returns to the selected ru
 test("a run's Activity count opens its item feed and returns to the selected run", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true });
   const button = page.getByRole("button", { name: /Activity for this run/ });
-  await expect(button).toHaveCount(0);
+  await expect(button).toHaveText("Activity for this run · 1");
   await page.getByRole("button", { name: /#36 Rebrand Ensemble to Conductor/ }).click();
   await expect(button).toHaveText("Activity for this run · 1");
   await button.click();
@@ -78,6 +78,8 @@ test("the selected Starting run keeps its selection when a report takes its plac
   const detail = page.getByRole("region", { name: "Run report" });
   await page.getByRole("button", { name: /Starting run/ }).click();
   await expect(detail.getByRole("heading", { name: "Starting run" })).toBeVisible();
+  await expect(detail.locator(".board-runs-status")).toContainText("needs you");
+  await expect(detail.locator(".r-head-facts")).toContainText("Created");
   await detail.getByRole("button", { name: "Open worktree" }).click();
   await expect(detail.getByRole("status")).toContainText("Opened the worktree /checkout/build.");
   await detail.getByRole("button", { name: "Show lead terminal" }).click();
@@ -175,6 +177,7 @@ test("Runs reports a failed read without pretending the list is empty", async ({
   await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-error" });
   await expect(page.getByRole("alert")).toContainText("Runs unavailable");
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run report" })).toHaveCount(0);
 });
 
 test("Runs fills desktop height and keeps both columns independently scrollable", async ({ page }) => {
@@ -229,13 +232,24 @@ test("Archived run shows a compact ended record and normal Archive link", async 
   const report = page.getByRole("region", { name: "Run report" });
   await expect(report.getByRole("heading", { name: "#53 Start team runs from an approved plan, without chat confirmation" })).toBeVisible();
   await expect(report).toContainText("Ended run · from Archive");
-  await expect(report).toContainText("Members · 0");
+  await expect(report).toContainText("Members · 4");
+  await expect(report).toContainText("Item #53");
+  await expect(report).toContainText("Team mode");
+  await expect(report).toContainText("It ended in round 1 of 2.");
   await expect(report.getByRole("button", { name: "Open in Archive →" })).toBeVisible();
+});
+
+test("archived delegation describes batches rather than rounds", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-delegation", production: true });
+  const report = page.getByRole("region", { name: "Run report" });
+  await expect(report).toContainText("Delegation mode");
+  await expect(report).toContainText("It ended in batch 2.");
 });
 
 test("Empty and filtered-empty runs each show one dashed box", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-empty", production: true });
   await expect(page.locator(".board-runs-empty")).toHaveText("No runs yet.");
+  await expect(page.getByRole("region", { name: "Run report" })).toHaveCount(0);
   await openBoardPage(page, { tab: "runs", scenario: "runs-filtered-empty", production: true });
   await page.getByRole("button", { name: /Needs you 0/ }).click();
   await expect(page.locator(".board-runs-empty")).toHaveText("No runs match this filter.");
@@ -266,12 +280,81 @@ test("Flow parts and Answer navigate to their report content", async ({ page }) 
   await report.getByRole("tab", { name: "Data flow" }).click();
   await report.getByRole("button", { name: "Task board: Details" }).click();
   await expect(report.getByRole("tab", { name: /Task board/ })).toHaveAttribute("aria-selected", "true");
+  const bounds = await report.locator(".r-page .r-about").boundingBox();
+  const tabBounds = await report.getByRole("tablist").boundingBox();
+  expect(bounds && tabBounds && bounds.y >= tabBounds.y + tabBounds.height - 1).toBeTruthy();
 });
+
+test("All flows reveals the history heading below sticky tabs", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true, width: 1400 });
+  const report = page.getByRole("region", { name: "Run report" });
+  await report.getByRole("button", { name: /All flows \(/ }).first().click();
+  const history = report.locator(".r-page > .stack > .r-panel:last-child .r-section-title");
+  await expect(history).toBeInViewport();
+  const bounds = await history.boundingBox();
+  const tabs = await report.getByRole("tablist").boundingBox();
+  expect(bounds && tabs && bounds.y >= tabs.y + tabs.height - 1).toBeTruthy();
+});
+
+for (const width of [800, 360]) {
+  test(`diagram navigation reveals the chosen part at ${width}px`, async ({ page }) => {
+    await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true, width });
+    const report = page.getByRole("region", { name: "Run report" });
+    const part = report.getByRole("button", { name: "Task board: Details" });
+    await part.scrollIntoViewIfNeeded();
+    await part.click();
+    const about = report.locator(".r-page .r-about");
+    await expect(about).toBeInViewport();
+    const bounds = await about.boundingBox();
+    const tabBounds = await report.getByRole("tablist").boundingBox();
+    expect(bounds && tabBounds && bounds.y >= tabBounds.y + tabBounds.height - 1).toBeTruthy();
+  });
+}
+
+test("long text stays bounded in rows and archived pills", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-long-text", production: true, width: 360 });
+  const row = page.locator(".board-runs-row").first();
+  const team = row.locator(".board-runs-row-head .mono");
+  await expect(team).toHaveAttribute("title", /extremely-long/);
+  const dimensions = await row.locator(":scope > .muted").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { height: node.getBoundingClientRect().height, line: parseFloat(style.lineHeight) };
+  });
+  expect(dimensions.height).toBeLessThanOrEqual(dimensions.line * 3 + 1);
+  await expectNoSideScroll(page);
+  await page.getByRole("button", { name: /#53 Start team runs/ }).click();
+  await expect(page.locator(".board-runs-pill").first()).toContainText("unbrokenmembername");
+  await expectNoSideScroll(page);
+});
+
+test("worktree notice appears after the whole action row", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true });
+  const report = page.getByRole("region", { name: "Run report" });
+  await expect(report.getByRole("button", { name: /Approvals for this run/ })).toBeVisible();
+  await expect(report.getByRole("button", { name: /Activity for this run/ })).toBeVisible();
+  await report.getByRole("button", { name: "Open worktree" }).click();
+  const notice = report.getByRole("alert");
+  await expect(notice).toContainText("worktree is gone");
+  const toolbar = await report.getByRole("toolbar", { name: "Run actions" }).boundingBox();
+  const message = await notice.boundingBox();
+  expect(toolbar && message && message.y >= toolbar.y + toolbar.height).toBeTruthy();
+});
+
+for (const theme of ["dark", "light"] as const) {
+  for (const [scenario, name] of [["runs-board", "full"], ["runs-archived", "archived"], ["runs-starting", "starting"], ["runs-error", "error"]] as const) {
+    test(`Runs ${name} picture in ${theme}`, async ({ page }) => {
+      await openBoardPage(page, { tab: "runs", scenario, production: true, theme });
+      if (scenario === "runs-error") await expect(page.getByRole("alert")).toContainText("Runs unavailable");
+      else await expect(page.getByRole("region", { name: "Run report" }).getByRole("heading").first()).toBeVisible();
+      await expectLook(page, page.locator(".board-runs"), `board-runs-${name}-${theme}.png`);
+    });
+  }
+}
 
 test("Runs loading and missing selection are distinct", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-loading", production: true });
   await expect(page.getByRole("status").filter({ hasText: "Loading runs" })).toBeVisible();
-  await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true });
-  await page.evaluate(() => window.__boardFixture.routeTo({ tab: "runs", run: "missing" }));
+  await openBoardPage(page, { tab: "runs", scenario: "runs-not-in-list", production: true });
   await expect(page.getByRole("region", { name: "Run report" })).toContainText("This run is no longer available.");
+  expect(await page.evaluate(() => window.__boardRequests.some(({ name, input }) => name === "api.boardRunDetail" && !!input && typeof input === "object" && "runId" in input && input.runId === "missing"))).toBe(false);
 });
