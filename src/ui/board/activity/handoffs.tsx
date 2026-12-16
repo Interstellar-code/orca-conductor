@@ -57,13 +57,13 @@ export function Handoffs({ scope, runId, onRun, go, tabs, refreshKey }: {
     team: run.boardLocator?.team?.title ?? runs.find((entry) => entry.id === run.id)?.team ?? null,
   } : null;
   const destination = picked?.status === "active" ? "runs" : "archive";
-  return <section className="activity-handoffs"><h3>{t("board.activity.handoffs")}</h3>
+  return <section className="activity-handoffs"><div className="activity-handoff-header"><h3>{t("board.activity.handoffs")}</h3>
     <RunPicker runs={runs} picked={picked} onPick={(entry) => onRun(entry.id)} onMore={() => setPages((value) => value + 1)}
       hasMore={hasMore} canOpen={!!picked && tabs.includes(destination)} onOpenPicked={() => { if (picked) go({ tab: destination, run: picked.id }, { from: "activity" }); }} />
-    <div className="activity-handoff-content">
+    </div><div className="activity-handoff-content">
       {loading && !pickedId && <div role="status" className="row"><Spinner />{t("report.loading")}</div>}
       {error && <div role="alert">{t("board.activity.runsError", { error })} <Button size="sm" onClick={() => setRetry((value) => value + 1)}>{t("board.activity.retry")}</Button></div>}
-      {!loading && !error && !pickedId && <div className="activity-empty">{t("board.activity.noRun")}</div>}
+      {!loading && !error && !pickedId && <HandoffEmpty title={t("board.activity.noRun")} hint={t("board.activity.noRunHint")} />}
       {pickedId && <RunFlow {...detail} />}
     </div>
   </section>;
@@ -102,11 +102,16 @@ function useRunDetail(runId: string | undefined, scope: BoardScope, refreshKey: 
   return { run: current?.run ?? null, loading: current === null, error: current?.error ?? null, retry: () => setRetry((value) => value + 1) };
 }
 
+function HandoffEmpty({ title, hint }: { title: string; hint: string }) {
+  return <div className="activity-empty activity-handoff-empty"><strong>{title}</strong><span>{hint}</span></div>;
+}
+
 function RunFlow({ run, loading, error, retry }: { run: RunDetail | null; loading: boolean; error: string | null; retry(): void }) {
   const now = useNow();
   if (loading) return <div role="status" className="row"><Spinner />{t("report.loading")}</div>;
   if (error) return <div role="alert">{t("report.error", { error })} <Button size="sm" onClick={retry}>{t("board.activity.retry")}</Button></div>;
-  if (!run) return <div className="activity-empty">{t("board.activity.runGone")}</div>;
+  if (!run) return <HandoffEmpty title={t("board.activity.runGone")} hint={t("board.activity.runGoneHint")} />;
+  if (!run.events.length) return <HandoffEmpty title={t("board.activity.noHandoffs")} hint={t(run.status === "active" ? "board.activity.noHandoffsHint" : "board.activity.noHandoffsEndedHint")} />;
   return <div className="r-page wide" style={{ "--c": "var(--flow)" } as CSSProperties}>
     <div className="r-about"><Icon name="info" size={14} /><span>{t(run.mode === "team" ? "board.activity.about" : "board.activity.aboutDelegation")}</span></div>
     <FlowPage run={run} now={now} wide usageTitle={t("board.activity.usage")} historyTitle={t("board.activity.allDataFlow")} />

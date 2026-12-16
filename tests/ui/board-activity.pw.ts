@@ -15,6 +15,9 @@ for (const width of BOARD_WIDTHS) {
     await expect(activity.getByText("Factory paused", { exact: true })).toBeVisible();
     await expect(activity.getByRole("button", { name: /Factory paused/ })).toHaveCount(0);
     await expect(activity.getByText("Who uses this part", { exact: true })).toHaveCount(1);
+    const runHeading = activity.getByRole("button", { name: "#36 Rebrand Ensemble to Conductor →", exact: true });
+    await expect(runHeading).toBeVisible();
+    await expect(runHeading).toHaveAttribute("title", "#36 Rebrand Ensemble to Conductor");
     await expect(activity.getByText("All flows (68)", { exact: true })).toBeVisible();
     expect(await activity.locator(".r-matrix-wrap").evaluate((matrix) => matrix.scrollWidth - matrix.clientWidth)).toBeLessThanOrEqual(0);
     await expectLook(page, activity, [`activity-${width}.png`]);
@@ -22,16 +25,73 @@ for (const width of BOARD_WIDTHS) {
     await expect(activity.getByRole("button", { name: "Show every item" })).toHaveText("Only #1 ✕");
     await activity.getByRole("button", { name: "Commands", exact: true }).click();
     await expect(activity.getByRole("button", { name: "Commands", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(activity.getByText("Nothing here for this filter yet.")).toBeVisible();
+    await expect(activity.getByText("No command events for #1", { exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => (window as unknown as { __boardRequests: { name: string; input: { filter?: string } }[] }).__boardRequests.some((request) => request.name === "api.boardActivity" && request.input.filter === "command"))).toBe(true);
     await expectNoSideScroll(page);
     expect(errors).toEqual([]);
   });
 }
 
+ test("activity loaded in light theme", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board", width: 1400, theme: "light" });
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity.getByText("All flows (68)", { exact: true })).toBeVisible();
+  await expectLook(page, activity, ["activity-1400-light.png"]);
+});
+
+ test("empty filters can be cleared independently", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board" });
+  const activity = page.getByRole("region", { name: "Activity" });
+  await activity.getByRole("button", { name: "Commands", exact: true }).click();
+  await expect(activity.getByText("No command events yet", { exact: true })).toBeVisible();
+  await activity.getByRole("button", { name: "Show all events" }).click();
+  await expect(activity.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await activity.getByRole("button", { name: "Show only #1" }).first().click();
+  await activity.getByRole("button", { name: "GitHub", exact: true }).click();
+  await expect(activity.getByText("No GitHub events for #1", { exact: true })).toBeVisible();
+  await activity.locator(".activity-empty").getByRole("button", { name: "Show every item", exact: true }).click();
+  await expect(activity.getByRole("button", { name: "GitHub", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(activity.getByText("#4 labeled factory", { exact: true })).toBeVisible();
+  await activity.getByRole("button", { name: "All", exact: true }).click();
+  await activity.getByRole("button", { name: "Show only #1" }).first().click();
+  await activity.getByRole("button", { name: "GitHub", exact: true }).click();
+  await activity.getByRole("button", { name: "Show all events" }).click();
+  await expect(activity.getByRole("button", { name: "Show every item" })).toHaveText("Only #1 ✕");
+  await expect(activity.getByText("#1 routed to Development", { exact: true })).toBeVisible();
+  await activity.getByRole("button", { name: "Show every item" }).click();
+  await expect(activity.getByText("#4 labeled factory", { exact: true })).toBeVisible();
+});
+
+ test("an empty You filter has its own wording", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "activity-empty" });
+  await page.getByRole("button", { name: "You", exact: true }).click();
+  await expect(page.getByText("No events from you yet", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show all events" }).click();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
+});
+
+ test("an item with no events explains what is missing", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board" });
+  await page.evaluate(() => {
+    const bridge = window.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = (async (name: string, input: { itemId?: string }) => {
+      const result = await request<Record<string, unknown>>(name, input);
+      return name === "api.boardActivity" && input.itemId ? { ...result, rows: [], nextBefore: null } : result;
+    }) as typeof bridge.request;
+  });
+  await page.getByRole("button", { name: "Show only #1" }).first().click();
+  await expect(page.getByText("No events for #1", { exact: true })).toBeVisible();
+  await page.locator(".activity-empty").getByRole("button", { name: "Show every item", exact: true }).click();
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  await expect(page.getByText("No command events yet", { exact: true })).toBeVisible();
+});
+
 test("an empty scanned page can continue to older events", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "older" as BoardScenario });
   const older = page.getByRole("button", { name: "Load older events" });
+  await page.getByRole("button", { name: "GitHub", exact: true }).click();
+  await expect(page.getByText("No matches in the newest events", { exact: true })).toBeVisible();
   await expect(older).toBeVisible();
   await older.click();
   await expect(older).toBeVisible();
@@ -39,7 +99,7 @@ test("an empty scanned page can continue to older events", async ({ page }) => {
 
 test("refresh bridges a multipage burst and updates destinations on already-loaded rows", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "activity-empty" });
-  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
   await page.evaluate(() => {
     const bridge = window.orca.plugin;
     const request = bridge.request.bind(bridge);
@@ -102,7 +162,7 @@ test("Back reopens the filtered feed at its loaded scroll position", async ({ pa
 
 test("Back keeps unscrolled older events without replaying them after filter changes", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "activity-empty" });
-  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
   await page.evaluate(() => {
     const bridge = window.orca.plugin;
     const request = bridge.request.bind(bridge);
@@ -127,7 +187,7 @@ test("Back keeps unscrolled older events without replaying them after filter cha
   await page.getByRole("button", { name: "Back to Activity" }).click();
   await expect(page.getByText("Older command", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "All", exact: true }).click();
-  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
   await commands.click();
   await expect(older).toBeVisible();
   await expect(page.getByText("Older command", { exact: true })).toHaveCount(0);
@@ -155,7 +215,45 @@ test("keyboard picker opens, pages, selects a delegation, and closes on Escape",
   await expect(page.getByRole("button", { name: "Task split 3", exact: true })).toBeVisible();
   await picker.press("ArrowDown");
   await page.getByRole("menuitem", { name: /#52 Dark mode for the settings page/ }).click();
-  await expect(page.getByText("No data flow yet.")).toBeVisible();
+  await expect(page.getByText("No hand-offs in this run yet", { exact: true })).toBeVisible();
+  await expect(page.getByText("They show here as the team works.")).toBeVisible();
+  await expect(page.locator(".activity-handoffs .r-matrix-wrap")).toHaveCount(0);
+});
+
+ test("event and active run links return to Activity", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board" });
+  await page.getByRole("button", { name: /#1 routed to Development/ }).click();
+  await expect(page.getByRole("region", { name: "Workstreams" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Activity" }).click();
+  await page.getByRole("button", { name: /#36 Rebrand Ensemble to Conductor →/ }).click();
+  await expect(page.getByRole("region", { name: "Runs" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Activity" }).click();
+  await expect(page.getByRole("heading", { name: "Factory events" })).toBeVisible();
+});
+
+test("a missing selected run and an ended run without hand-offs explain their state", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board" });
+  const handoffs = page.locator(".activity-handoffs");
+  await page.evaluate(() => {
+    const host = window as unknown as { __boardFixture: { navigate(route: { tab: string; run: string }): void } };
+    host.__boardFixture.navigate({ tab: "activity", run: "missing" });
+  });
+  await expect(handoffs.getByText("This run is no longer stored", { exact: true })).toBeVisible();
+  await expect(handoffs.getByText("Pick another run above.", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.orca.plugin;
+    const request = bridge.request.bind(bridge);
+    bridge.request = (async (name: string, input: { runId?: string }) => {
+      const result = await request<Record<string, unknown> | null>(name, input);
+      return name === "api.boardRunDetail" && input.runId === "ended" && result ? { ...result, events: [] } : result;
+    }) as typeof bridge.request;
+  });
+  await handoffs.getByRole("button", { name: /Pick a run/ }).click();
+  await page.getByRole("menuitem", { name: "Load more" }).click();
+  await page.getByRole("menuitem", { name: /#53 Start team runs/ }).click();
+  await expect(handoffs.getByText("No hand-offs in this run yet", { exact: true })).toBeVisible();
+  await expect(handoffs.getByText("This run ended without any.", { exact: true })).toBeVisible();
+  await expect(handoffs.locator(".r-chips, .r-matrix-wrap")).toHaveCount(0);
 });
 
 test("the handoff link follows a selected run when it ends", async ({ page }) => {
@@ -174,14 +272,19 @@ test("the handoff link follows a selected run when it ends", async ({ page }) =>
   await page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true }).click();
   await page.getByRole("button", { name: /Now ended →/ }).click();
   await expect(page.getByRole("region", { name: "Archive" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Activity" }).click();
+  await expect(page.getByRole("heading", { name: "Factory events" })).toBeVisible();
 });
 
 test("loading, no events, and no run have distinct states", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "activity-loading", feature: "activity" });
   await expect(page.getByRole("status").filter({ hasText: "Loading activity" })).toBeVisible();
   await openBoardPage(page, { tab: "activity", scenario: "activity-empty", feature: "activity" });
-  await expect(page.getByText("No factory activity yet.")).toBeVisible();
-  await expect(page.getByText("No run to show hand-offs for yet.")).toBeVisible();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
+  await expect(page.getByText("Events show here when work is routed, an automation runs or you act.")).toBeVisible();
+  await expect(page.getByText("No runs yet", { exact: true })).toBeVisible();
+  await expect(page.getByText("Start a run from the Conductor sidebar. Its hand-offs show here.")).toBeVisible();
+  await expectLook(page, page.getByRole("region", { name: "Activity" }), ["activity-no-runs-1400.png"]);
 });
 
 test("feed failures retry without erasing the loaded page", async ({ page }) => {
@@ -211,7 +314,7 @@ test("refresh clears the older retry if the feed now ends at the head", async ({
       Promise.resolve({ rows: [], nextBefore: null, count: null, item: null })) as typeof bridge.request;
   });
   await page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(page.getByText("No factory activity yet.")).toBeVisible();
+  await expect(page.getByText("No factory activity yet", { exact: true })).toBeVisible();
   await expect(alert).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Load older events" })).toHaveCount(0);
 });

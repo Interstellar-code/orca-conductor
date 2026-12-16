@@ -36,6 +36,28 @@ for (const version of ["New", "Old"]) test(`${version} demo sidebar loads and op
   await expect(board.getByRole("button", { name: "Archive", exact: true })).toHaveAttribute("aria-current", /page|true/);
 });
 
+test("opening Activity from the demo board shows the full activity sample", async ({ page }) => {
+  await page.goto(url);
+  const sidebar = page.frameLocator("#sidebar");
+  await sidebar.getByRole("button", { name: "Open factory", exact: true }).click();
+  const board = page.frameLocator("#board");
+  await board.getByRole("button", { name: "Activity", exact: true }).click();
+  const activity = board.getByRole("region", { name: "Activity" });
+  await expect(activity.getByText("#1 routed to Development", { exact: true })).toBeVisible();
+  await expect(activity.getByText("Factory paused", { exact: true })).toBeVisible();
+  await expect(activity.getByText("Build started", { exact: true })).toBeVisible();
+  await expect(activity.getByText("GitHub sweep completed", { exact: true })).toBeVisible();
+  await expect(activity.getByText("#4 labeled factory", { exact: true })).toBeVisible();
+  await expect(activity.getByRole("heading", { name: "Today" })).toBeVisible();
+  await expect(activity.getByRole("heading", { name: "Earlier" })).toBeVisible();
+  await expect(activity.getByText("All flows (68)", { exact: true })).toBeVisible();
+  await activity.getByRole("button", { name: /Pick a run/ }).click();
+  const run = activity.getByRole("menuitem", { name: /#52 Dark mode for the settings page/ });
+  await expect(run).toBeVisible();
+  await run.click();
+  await expect(activity.getByRole("button", { name: /#52 Dark mode for the settings page/ })).toBeVisible();
+});
+
 test("a settings review reaches the proposing page when another demo page is open", async ({ page, context }) => {
   const other = await context.newPage();
   await other.goto(url);

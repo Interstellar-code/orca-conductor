@@ -65,7 +65,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
-  const activityScene = params.get("tab") === "activity" && (scenario === "board" || scenario.startsWith("activity-"));
+  const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
@@ -416,7 +416,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             }
             if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
-            const detail = activityScene ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            const detail = activityScene && (requested !== "board" || document.querySelector(".activity-handoffs")) ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
             if (detail?.factory && scenario === "runs-stage-link") return {
               ...detail, factory: { ...detail.factory, workstreamId: "support", workstreamName: "Support", blockId: "qa", blockTitle: "QA" },
               boardLocator: { ...detail.boardLocator, where: { workstream: "support", block: "qa" } },
@@ -507,7 +507,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
-            if (activityScene) {
+            if (activityScene && (requested !== "board" || input.limit !== 0)) {
               if (scenario === "activity-loading") return new Promise(() => {});
               if (scenario === "activity-empty") return { rows: [], nextBefore: null, count: null, item: null };
               if (failActivity && (scenario === "activity-error" || input.before)) {
