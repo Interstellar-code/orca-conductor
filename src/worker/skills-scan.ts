@@ -1,10 +1,11 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { conductorStateRoot, validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { skillNameKey, type AgentSkillsScan, type SkillEntry, type SkillReadErrorKind, type SkillsScan } from "../shared/skills";
 import { KNOWN_AGENTS } from "../shared/team";
 import type { OrcaAdapter } from "./adapter";
+import { writeAtomicSync } from "./atomic-write";
 
 // Until S2 C3 verifies additional mappings, only explicit agent providers prove availability.
 const providerAgents = { claude: "claude", codex: "codex", "agent-skills": null } as const;
@@ -120,19 +121,7 @@ function saveCache(path: string, scan: SkillsScan): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   validateFactoryPaths(undefined, dir);
   validateStateFile(path);
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  const fd = openSync(temp, "wx", 0o600);
-  try {
-    try {
-      writeFileSync(fd, JSON.stringify(scan));
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(temp, path);
-  } catch (error) {
-    try { unlinkSync(temp); } catch { /* Preserve the original write or rename failure. */ }
-    throw error;
-  }
+  writeAtomicSync(path, JSON.stringify(scan));
 }
 
 type ScanOptions = {

@@ -1,3 +1,4 @@
+import { closeSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -28,6 +29,23 @@ export async function writeAtomic(file: string, text: string, beforeReplace?: (s
     if (durable) await syncDirectory(dirname(file));
   } catch (error) {
     await unlink(temp).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** For writers that a synchronous shutdown must not overtake: nothing can run between the caller's check and the rename. */
+export function writeAtomicSync(file: string, text: string): void {
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, file);
+  } catch (error) {
+    try { unlinkSync(temp); } catch { /* Preserve the original write or rename failure. */ }
     throw error;
   }
 }
