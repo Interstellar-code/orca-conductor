@@ -24600,6 +24600,7 @@ var BUILTIN_LIMIT_MATCHERS = [
 ];
 
 // src/worker/atomic-write.ts
+import { closeSync, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { open as open2, rename, unlink } from "node:fs/promises";
 import { dirname as dirname2 } from "node:path";
 async function syncDirectory(dir) {
@@ -24628,6 +24629,24 @@ async function writeAtomic(file2, text3, beforeReplace, durable = false) {
     if (durable) await syncDirectory(dirname2(file2));
   } catch (error62) {
     await unlink(temp).catch(() => void 0);
+    throw error62;
+  }
+}
+function writeAtomicSync(file2, text3) {
+  const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+  const fd = openSync(temp, "wx", 384);
+  try {
+    try {
+      writeFileSync2(fd, text3);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync2(temp, file2);
+  } catch (error62) {
+    try {
+      unlinkSync(temp);
+    } catch {
+    }
     throw error62;
   }
 }
@@ -25433,9 +25452,10 @@ function leadRuntime(lead) {
   return { agent, model: model ?? null, effort: effort ?? null };
 }
 var CLIENT_NAME = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+var NO_FREE_MODEL = "No other model in its chain is free.";
 function limitReason(hit, label, ask) {
   const reset = hit.resetsAt ? `resets ${new Date(hit.resetsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}` : "reset time unknown";
-  return `${CLIENT_NAME[hit.agent]} · ${label ?? hit.model ?? "default"} hit its usage limit (${reset}). ${ask ? "Your rule is Ask me." : "No other model in its chain is free."}`;
+  return `${CLIENT_NAME[hit.agent]} · ${label ?? hit.model ?? "default"} hit its usage limit (${reset}). ${ask ? "Your rule is Ask me." : NO_FREE_MODEL}`;
 }
 function parseModelKey(key5) {
   const colon = key5.indexOf(":");
@@ -29820,7 +29840,7 @@ function createRetryModels({ runs, stageLead, isLimited, choices }) {
     if (!lead && item2.flow && needsCreditPredecessor(item2.flow)) return { next: null, why: missingCreditPredecessor };
     const runtime = await from(item2, project4, lead);
     const own2 = runtime && !modelBlockReason(runtime, project4.settings) ? runtime : null;
-    const none = { next: null, why: "No model in the chain is free." };
+    const none = { next: null, why: "No model in the chain is free.", noneFree: true };
     if (!runtime) return none;
     const picked = resolveFallback({ from: runtime, settings: project4.settings, isLimited });
     const next = (item2.flow?.awaiting?.code === "agent-off" ? own2 : null) ?? (picked.ok ? picked.next : own2);
@@ -29829,7 +29849,7 @@ function createRetryModels({ runs, stageLead, isLimited, choices }) {
       const { agent, model } = parseModelKey(key5);
       return isLimited(agent, model ?? void 0)?.resetsAt;
     }).filter((at3) => !!at3).sort()[0];
-    return { next: null, why: reset ? `No model in the chain is free. Earliest reset ${new Date(reset).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : none.why };
+    return { ...none, why: reset ? `No model in the chain is free. Earliest reset ${new Date(reset).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : none.why };
   }
   async function select(key5, item2, project4, lead) {
     if (!/^[a-z0-9][a-z0-9._-]{0,63}:\S{1,120}$/.test(key5)) {
@@ -30379,7 +30399,10 @@ function createApprovalQueue(deps) {
         if (credit && deps.retryModels) {
           const recommendation = project4 ? await deps.retryModels.recommend(item2, project4, limitLead) : null;
           card2.retryModel = recommendation?.next ? modelKey2(recommendation.next) : null;
-          if (!card2.retryModel) card2.actions = card2.actions.map((action2) => action2.name === "retry" ? { ...action2, enabled: false, why: recommendation?.why ?? "The project's retry models are unavailable." } : action2);
+          if (recommendation?.noneFree) {
+            card2.actions = card2.actions.filter(({ name: name3 }) => name3 !== "retry");
+            card2.summary = `${card2.summary.replace(NO_FREE_MODEL, "").trim()} ${recommendation.why}`.trim();
+          } else if (!card2.retryModel) card2.actions = card2.actions.map((action2) => action2.name === "retry" ? { ...action2, enabled: false, why: recommendation?.why ?? "The project's retry models are unavailable." } : action2);
         }
         if (gate2?.purpose === "plan" && !gate2.reviewed || !item2.projectId || kind2 === "decision" && !card2.decision || kind2 === "route" && !card2.route?.choices.length) {
           card2.actions = card2.actions.map((action2) => action2.name === "send-back" && item2.projectId ? action2 : {
@@ -31493,7 +31516,7 @@ var ownerAction = external_exports.discriminatedUnion("name", [
   })
 ]);
 function prepareOwnerAction(source, ref, input3) {
-  const explicitAlternative = input3.name === "retry" && input3.model !== void 0 && source && "item" in source && source.card.revision === ref.revision && source.card.actions.some(({ name: name3 }) => name3 === "retry") && isCreditRetry(source.item.flow?.awaiting);
+  const explicitAlternative = input3.name === "retry" && input3.model !== void 0 && source && "item" in source && source.card.revision === ref.revision && isCreditRetry(source.item.flow?.awaiting);
   const checked2 = explicitAlternative ? source : requireApprovalAction(source, ref.revision, input3.name === "answer" ? `answer-${input3.answer}` : input3.name);
   if (!("item" in checked2) || checked2.card.id !== ref.cardId || !checked2.item.projectId || !checked2.item.flow?.awaiting) {
     throw new ApprovalActionRefused("unsupported", "This action requires a waiting factory item.");
@@ -45798,25 +45821,25 @@ function workstreamTables(workstreams) {
 }
 
 // src/worker/client-install.ts
-import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync as closeSync2, fchmodSync, mkdirSync as mkdirSync3, openSync as openSync2, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname as dirname6, join as join27, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
   return join27(dirname6(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text3, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
-  const fd = openSync(temp, "wx", 384);
+  const fd = openSync2(temp, "wx", 384);
   try {
     try {
-      writeFileSync2(fd, text3);
+      writeFileSync3(fd, text3);
       fchmodSync(fd, mode);
     } finally {
-      closeSync(fd);
+      closeSync2(fd);
     }
-    renameSync2(temp, file2);
+    renameSync3(temp, file2);
   } catch (error62) {
     try {
-      unlinkSync(temp);
+      unlinkSync2(temp);
     } catch {
     }
     throw error62;
@@ -47696,19 +47719,19 @@ async function gatePass({ items, writer, project: project4, state, clock, log })
 
 // src/worker/board-inbox-actions.ts
 import { createHash as createHash12, randomUUID as randomUUID15 } from "node:crypto";
-import { closeSync as closeSync2, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync2, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { closeSync as closeSync3, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync3, readFileSync as readFileSync3, renameSync as renameSync4, unlinkSync as unlinkSync3, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join29, resolve as resolve4 } from "node:path";
 var queues2 = /* @__PURE__ */ new Map();
 var adding = /* @__PURE__ */ new Set();
 function syncDirectory2(dir) {
   let fd;
   try {
-    fd = openSync2(dir, "r");
+    fd = openSync3(dir, "r");
     fsyncSync(fd);
   } catch (error62) {
     if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
   } finally {
-    if (fd !== void 0) closeSync2(fd);
+    if (fd !== void 0) closeSync3(fd);
   }
 }
 function createBoardInboxActions(dir, api, stateRoot, store2) {
@@ -47736,18 +47759,18 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
       const target4 = file2(key5);
       const temp = `${target4}.${randomUUID15()}.tmp`;
       try {
-        const fd = openSync2(temp, "wx", 384);
+        const fd = openSync3(temp, "wx", 384);
         try {
-          writeFileSync3(fd, value);
+          writeFileSync4(fd, value);
           fsyncSync(fd);
         } finally {
-          closeSync2(fd);
+          closeSync3(fd);
         }
-        renameSync3(temp, target4);
+        renameSync4(temp, target4);
         syncDirectory2(root);
       } catch (error62) {
         try {
-          unlinkSync2(temp);
+          unlinkSync3(temp);
         } catch {
         }
         throw error62;
@@ -47755,7 +47778,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
     },
     removeItem(key5) {
       try {
-        unlinkSync2(file2(key5));
+        unlinkSync3(file2(key5));
         syncDirectory2(root);
       } catch (error62) {
         if (error62.code !== "ENOENT") throw error62;
@@ -48454,7 +48477,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
 }
 
 // src/worker/owner-lockout.ts
-import { existsSync as existsSync4, readFileSync as readFileSync4, renameSync as renameSync4, unlinkSync as unlinkSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4, renameSync as renameSync5, unlinkSync as unlinkSync4, writeFileSync as writeFileSync5 } from "node:fs";
 import { join as join30 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
@@ -48476,12 +48499,12 @@ function lockoutFile(dir, log) {
     save(state) {
       const temp = `${file2}.${process.pid}.tmp`;
       try {
-        writeFileSync4(temp, JSON.stringify(state), { mode: 384 });
-        renameSync4(temp, file2);
+        writeFileSync5(temp, JSON.stringify(state), { mode: 384 });
+        renameSync5(temp, file2);
       } catch (error62) {
         log?.(`owner lockout: could not save ${file2}: ${String(error62)}`);
         if (existsSync4(temp)) try {
-          unlinkSync3(temp);
+          unlinkSync4(temp);
         } catch {
         }
       }
@@ -48790,7 +48813,7 @@ var IntakeSweep = class {
 };
 
 // src/worker/listen.ts
-import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync5, statSync, unlinkSync as unlinkSync4 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync5, statSync, unlinkSync as unlinkSync5 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname8, sep as sep5 } from "node:path";
@@ -48865,7 +48888,7 @@ function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, option
       if (error62.code === "ECONNREFUSED") {
         try {
           const current = lstatSync4(path2, { throwIfNoEntry: false });
-          if (current?.isSocket() && current.uid === stale6.uid && current.dev === stale6.dev && current.ino === stale6.ino) unlinkSync4(path2);
+          if (current?.isSocket() && current.uid === stale6.uid && current.dev === stale6.dev && current.ino === stale6.ino) unlinkSync5(path2);
         } catch (error63) {
           if (error63.code !== "ENOENT") return fail3(error63);
         }
@@ -49206,9 +49229,10 @@ function createRetention(deps) {
     }
     current.error = errors.length ? errors.join("; ") : null;
     if (!current.error && !stopped) current.lastOkAt = now2;
+    if (stopped) return current;
     validateFactoryPaths(deps.stateRoot, deps.stateDir);
     validateStateFile(statePath);
-    await writeAtomic(statePath, JSON.stringify(current, null, 2) + "\n");
+    writeAtomicSync(statePath, JSON.stringify(current, null, 2) + "\n");
     deps.store.onChange(null);
     return current;
   }
@@ -49248,7 +49272,7 @@ function createRetention(deps) {
 }
 
 // src/worker/skills-scan.ts
-import { closeSync as closeSync3, mkdirSync as mkdirSync6, openSync as openSync3, readFileSync as readFileSync5, renameSync as renameSync5, unlinkSync as unlinkSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { mkdirSync as mkdirSync6, readFileSync as readFileSync5 } from "node:fs";
 import { dirname as dirname9, join as join32 } from "node:path";
 var providerAgents = { claude: "claude", codex: "codex", "agent-skills": null };
 var MCP_SCAN_ENABLED = true;
@@ -49351,22 +49375,7 @@ function saveCache(path2, scan) {
   mkdirSync6(dir, { recursive: true, mode: 448 });
   validateFactoryPaths(void 0, dir);
   validateStateFile(path2);
-  const temp = `${path2}.${process.pid}.${Date.now()}.tmp`;
-  const fd = openSync3(temp, "wx", 384);
-  try {
-    try {
-      writeFileSync5(fd, JSON.stringify(scan));
-    } finally {
-      closeSync3(fd);
-    }
-    renameSync5(temp, path2);
-  } catch (error62) {
-    try {
-      unlinkSync5(temp);
-    } catch {
-    }
-    throw error62;
-  }
+  writeAtomicSync(path2, JSON.stringify(scan));
 }
 function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabled = MCP_SCAN_ENABLED }) {
   const cachePath = () => file2 ?? join32(conductorStateRoot(), "skills-scan.json");
