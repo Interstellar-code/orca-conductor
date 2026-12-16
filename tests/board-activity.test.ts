@@ -11,7 +11,7 @@ const actions = {
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
-  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned"], hidden: [] },
+  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], hidden: [] },
   github: { item: ["labeled"], run: [], hidden: [] },
   team: { item: [], run: ["finished", "plan-approved"], hidden: [] },
   you: {

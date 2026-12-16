@@ -64,6 +64,7 @@ import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
+import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
@@ -285,6 +286,16 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log,
       reconcileQuiet: quiet.reconcile },
       recoverFactoryAudit));
+    const stallWatch = createStallWatch({
+      dir: store.dir, items: workItems, runs: store, events: eventLog, state: factoryState, adapter, clock, log,
+      readChat: (id) => lastAssistantMessage(adapter, id),
+      async settings(projectId) {
+        const selected = await factoryRoot(adapter, { projectId });
+        const config = selected.ok ? await readFactorySettings(selected.root) : selected;
+        return config.ok ? config.settings.stallWatch : null;
+      },
+    });
+    closers.push(engine.onTick("stall-watch", stallWatch));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
     // the engine tick retry, which reports the same typed error until the cause is fixed.
     const recovering = (what: string) => (error: unknown) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error instanceof Error ? error.message : String(error)}`);
@@ -541,6 +552,12 @@ async function factoryProjectRows(orca: OrcaWorker) {
   return (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
 }
 
+async function lastAssistantMessage(adapter: OrcaAdapter, id: string): Promise<string | null> {
+  const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
+  if (!messages) throw new Error("Orca could not read the conversation.");
+  return messages.findLast(({ role }) => role === "assistant")?.text ?? null;
+}
+
 export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
   const openItems = new Set<string>();
   for (const { id, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id);
@@ -697,9 +714,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     dir: stateRoot, now: () => new Date(), sessionOf: limitSessionOf,
     readScreen: (id) => adapter.readScreen(id),
     async readConversation(id) {
-      const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
-      if (!messages) throw new Error("Orca could not read the conversation.");
-      return messages.findLast(({ role }) => role === "assistant")?.text.split(/\r?\n/) ?? [];
+      return (await lastAssistantMessage(adapter, id))?.split(/\r?\n/) ?? [];
     },
     alive: (id) => adapter.terminalAlive(id),
     endedByWorker(id) {

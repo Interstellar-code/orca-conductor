@@ -1,4 +1,5 @@
 import type { FactorySettings } from "../shared/factory-settings";
+import { resolveStallWatch } from "../shared/stall";
 import type { ApprovalCounts, ApprovalsView, FactorySummary } from "../shared/views";
 import { compareTimestamps, currentVisit, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { approvalItemProject, type ApprovalQueueScope } from "./approval-queue";
@@ -68,6 +69,7 @@ export async function buildFactorySummary(
   let sweep: FactoryEvent | undefined;
   let github: FactoryEvent | undefined;
   let handoff: FactoryEvent | undefined;
+  let stall: FactoryEvent | undefined;
   const shipped = new Set<string>();
   for (const event of await deps.events.latestAutomations(at)) {
     if (!event.projectId || !ids.has(event.projectId)) continue;
@@ -93,12 +95,29 @@ export async function buildFactorySummary(
     before = page.nextBefore ?? undefined;
   } while (before);
   result.shippedThisWeek = shipped.size;
+  if (config.size) {
+    before = undefined;
+    do {
+      const page = await deps.events.list({ scope: scopeFilter, kind: ["automation"], before, limit: 200 });
+      for (const event of page.events) {
+        if (event.action === "stall-nudged" && event.projectId && ids.has(event.projectId)
+          && compareTimestamps(event.at, at) <= 0 && (!stall || compareTimestamps(event.at, stall.at) > 0)) stall = event;
+      }
+      before = page.nextBefore ?? undefined;
+      // Event IDs are partitioned by UTC month; older months cannot contain a newer timestamp.
+      if (stall && before && before.slice(0, 7) < stall.id.slice(0, 7)) break;
+    } while (before);
+  }
   const enabled = [...config.values()];
   const sweepConfig = sweep?.projectId ? config.get(sweep.projectId) : undefined;
   if (config.size) {
     result.automations.push(row("Intake sweep", enabled.some(({ intake }) => intake.manual.enabled || intake.github.enabled), sweep,
       sweep && sweepConfig ? nextSweepAt(sweep.at, sweepConfig) : null));
     result.automations.push(row("GitHub label trigger", enabled.some(({ intake }) => intake.github.enabled && Boolean(intake.github.repository)), github));
+    result.automations.push({
+      ...row("Stall watch", enabled.some(({ stallWatch }) => resolveStallWatch(stallWatch).enabled), stall),
+      detail: stall ? "1 nudge" : "No nudges",
+    });
   }
   if (handoffVisible) result.automations.push(row("Stage hand-off", true, handoff));
   return result;

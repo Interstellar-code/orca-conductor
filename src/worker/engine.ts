@@ -280,8 +280,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const effect = flow?.pendingEffect;
-      // A stage that closes after the Escalate-after limit is observed normally and clears the escalation (#138).
-      if (flow?.awaiting?.code === "stage-time" && input.type !== "block-removed" && input.type !== "stage-closed") return item;
+      // A late team close is observed normally and clears the escalation.
+      const lateCode = flow?.awaiting?.code;
+      if ((lateCode === "stage-time" || lateCode === "stalled") && input.type !== "block-removed" && input.type !== "stage-closed") return item;
       if (hold.held && input.type === "decision" && input.by !== "owner" && effect?.type === "decide" && !effect.started) return item;
       if (admission || input.type === "retry" || input.type === "gate-resolved" || input.type === "rejected-plan"
         || (input.type === "decision" && input.by === "owner")) {
@@ -411,10 +412,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         result.state = { ...result.state, clockFrom: floor };
       }
       if (result.state === item.flow && !result.events.length && !result.visit) return item;
-      if (input.type === "stage-closed" && flow?.awaiting?.code === "stage-time" && result.state !== flow) {
+      if (input.type === "stage-closed" && (lateCode === "stage-time" || lateCode === "stalled") && result.state !== flow) {
         const finished = result.events.find((event) => event.kind === "team" && event.action === "finished");
-        if (finished) finished.meta = "Arrived after the Escalate-after limit; the escalation was cleared.";
-        // The stage's time is spent; give the exit check its own window, or the next tick would escalate the same visit again.
+        if (finished) finished.meta = lateCode === "stalled"
+          ? "Arrived after stall watch escalated; the escalation was cleared."
+          : "Arrived after the Escalate-after limit; the escalation was cleared.";
+        // Give the exit check its own window so the next tick cannot immediately escalate again.
         if (result.state) result.state = { ...result.state, clockFrom: at };
       }
       if (result.state?.held && !flow?.held) {
@@ -747,7 +750,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     let active = snapshot;
     const flow = snapshot.item.flow;
     if (!observe || !flow?.pendingEffect || flow.replacement?.state === "pending"
-      || (snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time")) return null;
+      || (snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time" && flow.awaiting?.code !== "stalled")) return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
       const admitted = await items.withFlowLock(async (save, lease) => {
         let fresh = await items.routeSnapshot(snapshot.item.id);

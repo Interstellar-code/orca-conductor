@@ -28,7 +28,7 @@ export const FACTORY_EVENT_ACTIONS = {
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
-  automation: ["sweep-ran", "handoff-fired", "archive-cleaned"],
+  automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"],
   github: ["labeled"],
   team: ["finished", "plan-approved"],
   you: [

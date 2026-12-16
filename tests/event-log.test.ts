@@ -2,9 +2,12 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { eventMonthFile } from "../src/shared/paths";
+import type { ApprovalCounts } from "../src/shared/views";
 import { FACTORY_EVENT_ACTIONS, parseEventLine, type AppendFactoryEventInput } from "../src/shared/work-items";
 import { EventLog } from "../src/worker/event-log";
+import { buildFactorySummary } from "../src/worker/factory-summary";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -36,6 +39,7 @@ it("keeps the typed action vocabulary identical to the accepted design", async (
     (actions[kind] ??= []).push(...[...cells.matchAll(/`([\w-]+)`/g)].map(([, action]) => action));
   }
   actions.conductor.push("limit-hit", "limit-cleared", "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended");
+  actions.automation.push("stall-nudged");
   expect(FACTORY_EVENT_ACTIONS).toEqual(actions);
 });
 
@@ -54,6 +58,28 @@ describe("factory event log", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await actual.rm(dir, { recursive: true, force: true });
+  });
+
+  it("summarizes the latest scoped stall nudge from live settings, including backfills", async () => {
+    const settings = defaultFactorySettings();
+    const context = {
+      scope: { projectId: "a", allProjects: false, reason: null } as const,
+      projects: [{ id: "a", name: "A", path: "/a" }],
+      projectsByPath: new Map<string, string | null>(),
+      leads: [],
+    };
+    const queue = { at: T3, counts: { escalated: 0, waitingOnYou: 0 } as ApprovalCounts };
+    const summary = async () => (await buildFactorySummary(context, [], queue, {
+      events, settings: async () => settings,
+    })).automations.find(({ name }) => name === "Stall watch");
+
+    expect(await summary()).toMatchObject({ enabled: true, state: "never", lastRunAt: null, detail: "No nudges" });
+    await events.append({ kind: "automation", action: "stall-nudged", text: "Nudged", actor: "conductor", projectId: "a" }, T2);
+    await events.append({ kind: "automation", action: "stall-nudged", text: "Older", actor: "conductor", projectId: "a" }, T1);
+    await events.append({ kind: "automation", action: "stall-nudged", text: "Other", actor: "conductor", projectId: "b" }, T3);
+    await events.append({ kind: "automation", action: "stall-nudged", text: "Future", actor: "conductor", projectId: "a" }, NEXT_MONTH);
+    settings.stallWatch.enabled = false;
+    expect(await summary()).toMatchObject({ enabled: false, state: "ran", lastRunAt: T2, detail: "1 nudge" });
   });
 
   it("loads old action slugs with null project/data and retains new typed facts", async () => {
