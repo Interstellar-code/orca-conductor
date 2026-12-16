@@ -1,14 +1,16 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { BoardOverviewView, OverviewGroup, OverviewTeam } from "../../../shared/board-views";
+import type { BoardOverviewView, OverviewDirectRun, OverviewGroup, OverviewTeam } from "../../../shared/board-views";
 import { TEAM_SUFFIX } from "../../../shared/team";
 import { t } from "../../i18n";
 import { flowColors, mixOn } from "./flow-tokens";
 import { FlowIcon } from "./flow-icons";
 
-export type FlowTarget = { to: "inbox" } | { to: "approvals"; id?: string } | { to: "run"; id: string };
+export type FlowTarget = { to: "inbox" } | { to: "approvals"; id?: string } | { to: "run"; id: string } | { to: "runs"; id?: string };
 type Rect = { x: number; y: number; width: number; height: number };
 type Navigation = { navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean };
 const pos = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, height: r.height });
+const symbols = { working: "▶", waiting: "◷", needs: "▲", escalated: "▲", idle: "" };
+const teamStyle = (color: string) => ({ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties);
 export const countText = (view: BoardOverviewView, count: number) => view.errors.events ? "–" : `${count.toLocaleString("en-US")}${view.truncated ? "+" : ""}`;
 
 function Node({ rect, className, target, label, navigate, canNavigate, children, style }: { rect: Rect; className: string; target?: FlowTarget; label?: string; children: ReactNode; style?: CSSProperties } & Navigation) {
@@ -69,13 +71,26 @@ export function overviewTeamLabel(name: string): string {
   return name.endsWith(TEAM_SUFFIX) ? name.split(/[\\/]/).pop()!.slice(0, -TEAM_SUFFIX.length) || name : name;
 }
 
+export function directRunDetails(run: OverviewDirectRun) {
+  const team = run.team ? overviewTeamLabel(run.team) : t("board.overview.directUnknownTeam");
+  const status = t(run.status === "waiting" ? "board.overview.directWaiting" : `board.overview.${run.status}`);
+  return { team, status, progress: run.tasks.total > 0 ? t("board.overview.tasks", run.tasks) : "" };
+}
+
+export function DirectRunCard({ run, rect, ...nav }: { run: OverviewDirectRun; rect: Rect } & Navigation) {
+  const { team, status, progress } = directRunDetails(run);
+  return <Node rect={rect} className={`overview-team overview-direct-card overview-team-${run.status}`} target={{ to: "runs", id: run.id }} label={t("board.overview.directOpen", { team, title: run.title, status })} {...nav} style={teamStyle(flowColors.shared)}>
+    <div className="overview-team-heading"><strong title={team}>{team}</strong><span className="overview-state"><span aria-hidden="true">{symbols[run.status]}</span> {status}</span></div>
+    <div className="overview-team-item overview-direct-item"><span title={run.title}>{run.title}</span>{progress && <span>{progress}</span>}</div>
+  </Node>;
+}
+
 export function TeamCard({ team, group, rect, now, ...nav }: { team: OverviewTeam; group: OverviewGroup; rect: Rect; now: number } & Navigation) {
   const color = group.shared ? flowColors.shared : group.color ?? flowColors.shared;
   const go = team.item?.go;
   const target: FlowTarget | undefined = go ? go.to === "run" ? { to: "run", id: go.id } : { to: "approvals", id: go.id } : !team.item && team.last?.runId ? { to: "run", id: team.last.runId } : undefined;
   const teamLabel = overviewTeamLabel(team.name);
   const label = target ? t(target.to === "approvals" ? "board.overview.goTeamApproval" : "board.overview.goRun", { team: teamLabel, item: team.item?.label ?? team.last?.label ?? "" }) : undefined;
-  const symbols = { working: "▶", waiting: "◷", needs: "▲", escalated: "▲", idle: "" };
   const description = teamDescription(team, now);
-  return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={{ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties}><div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {t(`board.overview.${team.state}`)}</span></div><div className="overview-team-item" title={description}>{description}</div></Node>;
+  return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={teamStyle(color)}><div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {t(`board.overview.${team.state}`)}</span></div><div className="overview-team-item" title={description}>{description}</div></Node>;
 }

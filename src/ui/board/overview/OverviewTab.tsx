@@ -47,6 +47,9 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
     if (target.to === "approvals" && hasTab("approvals")) {
       go(target.id ? { tab: "approvals", card: target.id, projectId } : { tab: "approvals" }, { from: "overview" });
     }
+    if (target.to === "runs" && hasTab("runs")) {
+      go(target.id ? { tab: "runs", run: target.id } : { tab: "runs" }, { from: "overview", resetView: true });
+    }
     if (target.to === "run") {
       if (hasTab("runs")) go({ tab: "runs", run: target.id }, { from: "overview" });
       else {
@@ -74,6 +77,7 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
           <span className="overview-swatch" />
           {group.shared ? t("board.overview.shared") : group.name}
         </span>)}
+        {(view.directRuns.length > 0 || view.errors.directRuns !== null) && <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.shared } as CSSProperties}><span className="overview-swatch" />{t("board.overview.directRuns")}</span>}
         <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.gate } as CSSProperties}><span className="overview-swatch" />{t("board.overview.gate")}</span>
       </div>
       <FlowDiagram view={view} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)} />

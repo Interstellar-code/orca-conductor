@@ -73,7 +73,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
     }
     change();
   });
-  const move = (action: BoardAction) => {
+  const move = (action: BoardAction, resetView = false) => {
     const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
     if (!destination || !registry[destination]) return;
     const navigate = () => {
@@ -82,7 +82,8 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
       if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
       else if (action.type === "go") {
         const target = action.route;
-        if ((target.tab === "archive" && target.run)
+        if (resetView
+          || (target.tab === "archive" && target.run)
           || (target.tab === "activity" && (target.item || target.run || target.kind))
           || (target.tab === "workstreams" && (target.projectId || target.workstream || target.block || target.edit || target.problems))
           || (target.tab === "teams" && (target.projectId || target.team || target.step !== undefined))) {
@@ -95,7 +96,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   };
   const go: BoardGo = (target, options) => move(options
     ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
-    : { type: "go", route: target });
+    : { type: "go", route: target }, options?.resetView);
   const inbound = useRef({ go, changeScope });
   useLayoutEffect(() => { inbound.current = { go, changeScope }; });
   useEffect(() => subscribeNavigation?.((target) => inbound.current.go(target)), [subscribeNavigation]);
