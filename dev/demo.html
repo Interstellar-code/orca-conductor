@@ -82,7 +82,7 @@ async function openBoard(input) {
   shown = next;
   if (!result.ok) { draw(result.error.message); return result; }
   tab = tabs.at(-1);
-  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? "board", theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview" })}`;
+  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? "board", theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview", ...(input.route && { route: JSON.stringify(input.route) }) })}`;
   draw(tab.workspaceId === shown ? "The board opened and you were taken to it." : `The board opened in ${names[tab.workspaceId]}, but you are still in ${names[shown]}.`);
   return result;
 }

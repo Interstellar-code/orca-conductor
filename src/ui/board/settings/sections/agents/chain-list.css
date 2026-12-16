@@ -9,10 +9,10 @@
 .bs-chain-fallback { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .bs-chain-fallback .btn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .bs-chain-fallback .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bs-chain-add { width: 42px; border-style: dashed; }
+.bs-chain-add { appearance: none; width: 42px; padding-inline: 0; border-style: dashed; text-align: center; font-weight: 650; }
 .bs-chain-pick { align-self: flex-start; max-width: 100%; }
 .bs-chain-usage { color: var(--muted-fg); font-size: 11.5px; }
-.bs-chain-limited { color: var(--c-brief); }
+.bs-chain-limited { color: var(--c-limit-ink); }
 .bs-chains-table tbody .bs-chain-hit > * { background: color-mix(in srgb, var(--c-brief) 8%, var(--bg)); }
 .bs-chain-fallback .badge { flex: none; }
 @media (max-width: 899px) { .bs-chain-fallback { flex-wrap: wrap; } }

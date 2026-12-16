@@ -1,5 +1,5 @@
 import type { FactorySettings } from "../../shared/factory-settings";
-import { claudeModelLabel } from "../../shared/limit-model-label";
+import { modelLabel } from "../../shared/limit-model-label";
 import type { LimitView } from "../../shared/views";
 import { t } from "../i18n";
 import { memberLimitRecord, modelParts, type ChainUsage, type LimitMember, type LimitRun } from "./data";
@@ -15,12 +15,7 @@ export function resetText(resetsAt: string | null | undefined, now: number): str
   return t(new Date(at).toDateString() === tomorrow.toDateString() ? "board.limits.resetTomorrow" : "board.limits.resets", { time: clock.format(at) });
 }
 
-export function modelLabel(key: string): string {
-  const { agent, model } = modelParts(key);
-  if (agent === "claude" || agent === null) return claudeModelLabel(model);
-  const known = t(`skills.agents.${agent}`);
-  return `${known === `skills.agents.${agent}` ? agent : known} · ${model}`;
-}
+export { modelLabel };
 
 const stillShown = (limit: LimitView, now: number) => limit.active || (limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now);
 function resetOrder(limit: LimitView): number {

@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
+import { modelLabel } from "./limit-model-label";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -37,7 +38,8 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     label: ([, agent]: SettingsPath) => `${Object.hasOwn(agentNames, agent!) ? agentNames[agent!] : agent} ${label}`, valueText,
   })),
   { path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success], section: "agents",
-    label: (path) => `${path[1]} fallbacks`, valueText: text },
+    label: (path) => `${modelLabel(path[1]!)} fallbacks`,
+    valueText: (value) => Array.isArray(value) && value.length ? value.map(modelLabel).join(", ") : text(value) },
   { path: ["onLimit", "policy"], section: "agents", label: () => "When a member runs out",
     valueText: (value) => {
       const policy = String(value ?? "wait-or-switch");

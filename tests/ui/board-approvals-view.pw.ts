@@ -8,7 +8,7 @@ const approvalButtons = /^(Confirm and start|Approve|Send back|Undo|Revoke)$/;
 const boardRequests = {
   "api.approvals": true, "api.boardProjects": true, "api.boardRoute": true, "api.boardTakenOver": true,
   "api.capacity": true, "api.factorySettings": true, "api.factoryStatus": true, "api.factorySummary": true,
-  "api.openConductorPanel": true, "api.panelScope": true,
+  "api.limits": true, "api.openConductorPanel": true, "api.panelScope": true,
 };
 const requests = (page: Page) => page.evaluate(() => {
   // The fake board bridge owns this test-only request log.

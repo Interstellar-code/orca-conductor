@@ -16,7 +16,6 @@ declare global {
 }
 const model = "codex:gpt-5.5-codex";
 const opus = "claude:claude-opus-5-5";
-const sonnet = "claude:claude-sonnet-5-5";
 const haiku = "claude:claude-haiku-5-5";
 const phrase = "A team has run out of usage";
 const section = (page: Page, name: string) => page.getByRole("navigation", { name: "Settings sections" })
@@ -32,6 +31,38 @@ async function snapshot(page: Page, target: Locator, name: string, width: number
   await expectNoSideScroll(page);
   await expect(target).toMatchAriaSnapshot({ name: `${base}.aria.yml` });
   await expectLook(page, target, `${base}.png`);
+}
+
+async function contrastRatios(text: Locator) {
+  await expect(text.first()).toBeVisible();
+  return text.evaluateAll(nodes => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const pixel = canvas.getContext("2d")!;
+    const luminance = () => {
+      const [r, g, b] = Array.from(pixel.getImageData(0, 0, 1, 1).data.slice(0, 3), channel => {
+        const s = channel / 255;
+        return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    return nodes.map(node => {
+      const backgrounds: string[] = [];
+      for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
+        backgrounds.unshift(getComputedStyle(ancestor).backgroundColor);
+      }
+      pixel.clearRect(0, 0, 1, 1);
+      for (const color of backgrounds) {
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+      }
+      const bg = luminance();
+      pixel.fillStyle = getComputedStyle(node).color;
+      pixel.fillRect(0, 0, 1, 1);
+      const fg = luminance();
+      return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
+    });
+  });
 }
 
 async function phraseSheet(page: Page, add = false) {
@@ -114,7 +145,7 @@ test.describe("F16.3 board", () => {
           break;
         case "agents-chain-edit":
           await region.getByRole("combobox", { name: "Add a fallback for Haiku 5.5" }).selectOption(opus);
-          await expect(region.getByText(`Not saved. Now: ${sonnet}`, { exact: true })).toBeVisible();
+          await expect(region.getByText("Not saved. Now: Sonnet 5.5", { exact: true })).toBeVisible();
           for (const label of ["Fable 5.2", "Sonnet 5.5", "Opus 5.5"]) await pill(label).click();
           await expect(haikuPill).toBeDisabled();
           await expect(haikuPill).toHaveAttribute("aria-pressed", "true");
@@ -308,6 +339,12 @@ test.describe("F16.3 board", () => {
         await open.click();
         const requests = await page.evaluate(() => window.__boardRequests);
         expect(requests.filter(({ name }) => name === "api.openConductorPanel")).toHaveLength(1);
+        if (scenario === "agent-off") {
+          await card.getByRole("button", { name: "Settings › Agents", exact: true }).click();
+          await expect(agents(page)).toBeVisible();
+          await page.getByRole("button", { name: "Back to Approvals", exact: true }).click();
+          await expect(card).toBeVisible();
+        }
         expect(errors).toEqual([]);
       });
     }
@@ -405,6 +442,27 @@ test.describe("F16.3 board", () => {
     await expect(header.getByText("Limits unknown", { exact: true })).toHaveCount(0);
   });
 
+  test("limit states are readable in the light theme", async ({ page }, info) => {
+    await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "agents", width: 800, theme: "light", production: true });
+    await section(page, "Agents").click();
+    const region = agents(page);
+    const add = region.getByRole("combobox", { name: "Add a fallback for Haiku 5.5" });
+    await expect(add.locator("option:checked")).toHaveText("+");
+    const agentBadges = await contrastRatios(region.getByText("Haiku 5.5 limited until 18:00", { exact: true }));
+    const chainStates = await contrastRatios(region.getByText("limited until 18:00", { exact: true }));
+    expect(Math.min(...agentBadges, ...chainStates), "Agents limits contrast").toBeGreaterThanOrEqual(4.5);
+    await expectNoSideScroll(page);
+    await page.screenshot({ path: info.outputPath("agents-light.png"), fullPage: true });
+
+    await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "team-waiting-reset", width: 800, theme: "light", production: true });
+    const waiting = page.getByRole("button", { name: /plan-build.*#52/ });
+    const state = await contrastRatios(waiting.getByText(/waiting for a reset/));
+    const reset = await contrastRatios(waiting.getByText("resets 18:00", { exact: true }));
+    expect(Math.min(...state, ...reset), "Overview limits contrast").toBeGreaterThanOrEqual(4.5);
+    await expectNoSideScroll(page);
+    await waiting.screenshot({ path: info.outputPath("overview-light.png") });
+  });
+
   test("one real Settings proposal writes every Agents draft only after sidebar confirmation", async ({ page, context }) => {
     const sidebar = await context.newPage();
     const env = await setup(page, sidebar, 1400, "agents");
@@ -423,6 +481,9 @@ test.describe("F16.3 board", () => {
       await review(page).click();
       const card = sidebar.getByRole("region", { name: "Review settings change" });
       await expect(card).toBeVisible();
+      await expect(card).toContainText("Codex · gpt-5.5-codex fallbacks");
+      await expect(card).toContainText("Opus 5.5");
+      await expect(card).not.toContainText(opus);
       await expect(ask).toBeDisabled();
       await expect(status(page)).toContainText("Waiting for your confirmation");
       const file = join(env.root, ".conductor/factory.json");

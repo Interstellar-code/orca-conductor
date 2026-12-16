@@ -253,7 +253,7 @@
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
   const targets = overview === "targets" || overview === "actionable-cap";
-  const approvalDataset = overview ? { ...approvalsFixtures.worker.empty, cards: [
+  const approvalDataset = overview && !params.has("approvals") ? { ...approvalsFixtures.worker.empty, cards: [
     ...(targets ? Array.from({ length: 50 }, (_, index) => ({
       ...disabledCard(overviewCards[1]), id: `disabled-${index}`, title: `Older read-only card ${index + 1}`,
       since: "2026-12-07T18:00:00Z",

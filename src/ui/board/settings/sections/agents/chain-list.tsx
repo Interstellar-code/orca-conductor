@@ -51,7 +51,7 @@ export function ChainList({ settings, draft, disabled, enabledModels, modelKeys,
         return <tr key={row.key} className={row.now.limited ? "bs-chain-hit" : undefined}>
           <td><div className="bs-chain-models"><span className="bs-chain-label" title={row.label}><Badge>{row.label}</Badge></span>
             {row.chain.map(item => <span className="bs-chain-fallback" key={item.key}><span aria-hidden="true">→</span><button type="button" className="btn sm" disabled={disabled} aria-label={t("board.settings.agents.removeFallback")} title={item.label} onClick={() => setChain(row.key, row.chain.filter(fallback => fallback.key !== item.key).map(fallback => fallback.key))}><span>{item.label}</span> ×</button>
-              {item.now.limited && <Badge tone="var(--c-brief)">{item.now.text}</Badge>}
+              {item.now.limited && <Badge tone="var(--c-limit-ink)">{item.now.text}</Badge>}
             </span>)}
             {row.chain.length < 2 ? <select className="bs-input bs-chain-add" aria-label={t("board.settings.agents.addFallback", { model: row.label })} title={t("board.settings.agents.addFallback", { model: row.label })} value="" disabled={disabled || choices.length === 0} onChange={event => { if (event.target.value) setChain(row.key, [...row.chain.map(item => item.key), event.target.value]); }}><option value="">+</option>{choices.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select> : <small>{t("board.settings.agents.chainFull")}</small>}
           </div><Unsaved draft={draft} path={path} saved={saved} /><FieldError draft={draft} path={path} /></td>

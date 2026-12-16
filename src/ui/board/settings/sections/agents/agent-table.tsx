@@ -70,7 +70,7 @@ export function AgentTable({ agents, settings, draft, disabled, models, limits, 
           {limits?.filter((limit) => limit.agent === id && limit.model && (limit.active || (limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now))).map((limit) => {
             const status = modelNow(limit.key, {}, limits, now);
             const text = `${id === "claude" ? modelLabel(limit.key) : limit.model} ${status.text}`;
-            return <Badge key={limit.key} tone="var(--c-brief)"><span className="ellipsis" title={text}>{text}</span></Badge>;
+            return <Badge key={limit.key} tone="var(--c-limit-ink)"><span className="ellipsis" title={text}>{text}</span></Badge>;
           })}
           {!on && count > 0 && <small className="bs-warning">{t(count === 1 ? "board.settings.agents.roleUses" : "board.settings.agents.rolesUse", { agent: label, count })}</small>}
         </th>

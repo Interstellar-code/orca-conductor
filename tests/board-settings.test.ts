@@ -160,7 +160,7 @@ describe("Settings patches", () => {
 describe("Agents settings contract", () => {
   const agent = "claude";
   const model = "claude:haiku-5.5";
-  const slashModel = "openrouter:provider/model.v1";
+  const slashModel = "openrouter:Provider/Model.v1";
 
   it("labels paths, defaults and values without changing model keys", () => {
     expect(SETTINGS_TITLES.agents).toBe("Agents");
@@ -169,8 +169,9 @@ describe("Agents settings contract", () => {
       [["agents", agent, "models"], "Claude models", [[undefined, "Any model"], [[], "Any model"], [["haiku-5.5", "provider/model.v1"], "haiku-5.5, provider/model.v1"]]],
       [["agents", agent, "defaultEffort"], "Claude default effort", [[undefined, "default"], [null, "default"], ["high", "high"]]],
       [["agents", agent, "limitPhrases"], "Claude limit phrases", [[undefined, "None"], [[], "None"], [["usage limit", "out of credits"], "usage limit, out of credits"]]],
-      [["fallbacks", model], `${model} fallbacks`, [[undefined, "None"], [[], "None"], [[slashModel, "claude:sonnet-5.5"], `${slashModel}, claude:sonnet-5.5`]]],
-      [["fallbacks", slashModel], `${slashModel} fallbacks`, [[[model], model]]],
+      [["fallbacks", model], "Haiku 5.5 fallbacks", [[undefined, "None"], [[], "None"], [[slashModel, "claude:sonnet-5.5"], "openrouter · Provider/Model.v1, Sonnet 5.5"]]],
+      [["fallbacks", slashModel], "openrouter · Provider/Model.v1 fallbacks", [[[model], "Haiku 5.5"]]],
+      [["fallbacks", "codex:gpt-5.5-codex"], "Codex · gpt-5.5-codex fallbacks", [[["Unknown:Model/Case.v1"], "Unknown · Model/Case.v1"]]],
       [["decisions", "stuck", "fallback"], "Stuck or out of credits", [[undefined, "Escalate to you"], ["escalate", "Escalate to you"], ["hold", "Hold the item for you"], ["send-to-owner", "Sent to you"]]],
     ];
     for (const [path, label, values] of cases) {
@@ -226,7 +227,7 @@ describe("Agents settings contract", () => {
       const initial = await readFactorySettings(root);
       if (!initial.ok) throw new Error(initial.error.message);
       const seeded = await updateFactorySettings(root, current => ({
-        ...current, fallbacks: { [slashModel]: [model] },
+        ...current, fallbacks: { [slashModel]: [model], "claude:sonnet-5.5": [slashModel] },
       }), { expectedRevision: initial.revision });
       if (!seeded.ok) throw new Error(seeded.error.message);
       const before = await readFactorySettings(root);
@@ -238,6 +239,7 @@ describe("Agents settings contract", () => {
         { path: ["agents", agent, "limitPhrases"], value: ["usage limit", "out of credits"] },
         { path: ["fallbacks", model], value: [slashModel, "claude:sonnet-5.5"] },
         { path: ["fallbacks", slashModel], remove: true as const },
+        { path: ["fallbacks", "claude:sonnet-5.5"], remove: true as const },
         { path: ["onLimit", "policy"], value: "ask" },
         { path: ["decisions", "stuck", "fallback"], value: "hold" },
       ];
@@ -249,6 +251,7 @@ describe("Agents settings contract", () => {
       });
       if (!draft || typeof draft !== "object" || !("fallbacks" in draft) || !draft.fallbacks || typeof draft.fallbacks !== "object") throw new Error("Missing draft fallbacks");
       expect(Object.hasOwn(draft.fallbacks, slashModel)).toBe(false);
+      expect(Object.hasOwn(draft.fallbacks, "claude:sonnet-5.5")).toBe(false);
       const command = { projectId: "p", revision: before.revision, patches };
       const review = registerSettingsReview(
         { handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; }, post },
@@ -276,17 +279,20 @@ describe("Agents settings contract", () => {
         { section: "Agents", label: "Claude models", oldValue: "Any model", newValue: "haiku-5.5, provider/model.v1" },
         { section: "Agents", label: "Claude default effort", oldValue: "default", newValue: "high" },
         { section: "Agents", label: "Claude limit phrases", oldValue: "None", newValue: "usage limit, out of credits" },
-        { section: "Agents", label: `${model} fallbacks`, oldValue: "None", newValue: `${slashModel}, claude:sonnet-5.5` },
-        { section: "Agents", label: `${slashModel} fallbacks`, oldValue: model, newValue: "None" },
+        { section: "Agents", label: "Haiku 5.5 fallbacks", oldValue: "None", newValue: "openrouter · Provider/Model.v1, Sonnet 5.5" },
+        { section: "Agents", label: "openrouter · Provider/Model.v1 fallbacks", oldValue: "Haiku 5.5", newValue: "None" },
       ]);
-      expect(card.changes[6]).toMatchObject({ section: "Agents", newValue: "Ask me" });
-      expect(card.changes[7]).toEqual({ section: "Decisions", label: "Stuck or out of credits", oldValue: "Escalate to you", newValue: "Hold the item for you" });
+      expect(card.changes[6]).toEqual({ section: "Agents", label: "Sonnet 5.5 fallbacks", oldValue: "openrouter · Provider/Model.v1", newValue: "None" });
+      expect(card.changes[7]).toMatchObject({ section: "Agents", newValue: "Ask me" });
+      expect(card.changes[8]).toEqual({ section: "Decisions", label: "Stuck or out of credits", oldValue: "Escalate to you", newValue: "Hold the item for you" });
       await call("api.answerSettingsReview", { projectId: "p", token: card.token, approve: true }, sidebar);
       await expect(proposed).resolves.toMatchObject({ ok: true });
       const saved = await readFactorySettings(root);
       expect(saved).toMatchObject({ ok: true, settings: draft });
       if (!saved.ok) throw new Error(saved.error.message);
+      expect(saved.settings.fallbacks[model]).toEqual([slashModel, "claude:sonnet-5.5"]);
       expect(Object.hasOwn(saved.settings.fallbacks, slashModel)).toBe(false);
+      expect(Object.hasOwn(saved.settings.fallbacks, "claude:sonnet-5.5")).toBe(false);
     } finally {
       stop?.();
       await rm(root, { recursive: true, force: true });

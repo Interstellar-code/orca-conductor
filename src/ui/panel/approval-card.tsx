@@ -83,7 +83,7 @@ function AgentOffReason({ card, openAgents }: { card: Card; openAgents?: () => v
     } finally { setBusy(false); }
   };
   return <>
-    <span className="small muted">{card.summary.slice(0, index)}<Button size="sm" variant="ghost" disabled={busy} onClick={() => void open()}>{label}</Button>{card.summary.slice(index + label.length)}</span>
+    <span className="small muted">{card.summary.slice(0, index)}<button type="button" className="btn inline-link" disabled={busy} onClick={() => void open()}>{label}</button>{card.summary.slice(index + label.length)}</span>
     {error && <Banner tone="error">{t("approvals.openFailed", { error })}</Banner>}
   </>;
 }
