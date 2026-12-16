@@ -6,7 +6,7 @@ import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fi
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
 import { editItems } from "./board-workstream-edit-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView, quietActivityPage } from "./board-fixtures";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
@@ -72,7 +72,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
   const overview = directOverview || (params.get("tab") === "overview" && params.get("feature") === "overview");
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
-  const scenario = (!overview || boardCapacityScenarios.includes(requested) || boardLimitsScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
+  const scenario = (!overview || ["quiet-hours", "stall-off", "paused-wins"].includes(requested) || boardCapacityScenarios.includes(requested) || boardLimitsScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
   const directRows = directOverview
     ? splitOrder([...directRunsFixture.filter(({ id }) => OVERVIEW_FIXTURES[overviewScenario].directRuns.some((run) => run.id === id)), ...boardRunsFixture])
     : null;
@@ -390,11 +390,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.routeTargets": return { ok: true, projectId: input.projectId,
             options: [{ workstream: "development", block: "planning", title: "Development · Planning" }] };
           case "api.intakeStatus": {
+            const factory = fixture.status(input.projectId);
+            const hold = factory.ok ? factory.hold : null;
             const status = {
               manual: { enabled: true },
               github: { enabled: true, repository: inboxRepository, label: "factory", readiness: "ready", error: null },
               paused: false, pausedReason: null, sweepMinutes: 5, sweepResult: "ran", sweepReason: null,
               lastSweepAt: new Date(openedAt - 60_000).toISOString(), nextSweepAt: new Date(openedAt + 240_000).toISOString(),
+              ...(hold?.reason === "quiet-hours" && { pausedReason: hold.reason, sweepResult: "skipped", sweepReason: hold.reason, nextSweepAt: null }),
             };
             return input.allProjects ? [] : status;
           }
@@ -407,7 +410,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               ...row, source: "github", projectId: "web", projectName: "web", labeledAt: row.labeledAt ?? row.createdAt,
             }));
             const count = manual.length + github.length;
-            return { work: count > 0, count, paused: false, pausedReason: null, githubError: null, blocked: [], github, manual: [...manual] };
+            const factory = fixture.status(input.projectId);
+            const quiet = factory.ok && factory.hold?.reason === "quiet-hours";
+            return { work: !quiet && count > 0, count, paused: false, pausedReason: quiet ? "quiet-hours" : null, githubError: null, blocked: [], github, manual: [...manual] };
           }
           case "api.intakeIssues": {
             const rows = inboxRows.filter((row) => (input.filter === "all" ||
@@ -589,6 +594,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            if (scenario === "stall-rows") return quietActivityPage(input);
             const limitActivity = limits.activity(input);
             if (limitActivity) return limitActivity;
             if (activityScene && (!boardSample || input.limit !== 0)) {
