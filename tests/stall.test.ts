@@ -11,6 +11,31 @@ it("keeps OMP output but ignores timing rows captured by orca terminal read --sc
   expect(stableRows([...second, "Tests passed"])).toEqual([output.trim(), "Tests passed"]);
 });
 
+it("keeps Codex bullet output but ignores captured working timers and tips", () => {
+  const message = "• I’ll run sleep 75.";
+  const command = "    ▸ Running sleep 75";
+  const first = [message, command, "• Working (12s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close"];
+  const second = [message, command, "• Working (21s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close"];
+  const third = [message, command, "• Working (59s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close",
+    "  └ Tip: Use /btw as an alternative to /side."];
+  expect(stableRows(first)).toEqual([message, command.trim()]);
+  expect(stableRows(second)).toEqual(stableRows(first));
+  expect(stableRows(third)).toEqual(stableRows(first));
+  expect(stableRows(third.slice(1))).toEqual([command.trim()]);
+});
+
+it("ignores captured Claude spinner frames and countdown changes", () => {
+  const output = "  ⎿  $ orca terminal read --terminal term_x --screen";
+  const first = [output, "✽ Improvising… (Find working Claude and Codex screens · 14s · ↓ 1.3k tokens)",
+    "  ⚡ 5h ▏░░░░░░░ 2% ↻ 4h41m left │ 📅 wk ███░░░░░ 39% ↻ 5d6h left │ ⏱ 10h27m (api 1h43m) │ 💵 $1.00 │ +9740 -701"];
+  const second = [output, "✶ Improvising… (Capture working Codex and Claude screens · 1m 34s · ↓ 2.7k tokens)",
+    "  ⚡ 5h ▏░░░░░░░ 2% ↻ 4h40m left │ 📅 wk ███░░░░░ 39% ↻ 5d6h left │ ⏱ 10h28m (api 1h43m) │ 💵 $1.00 │ +9740 -701"];
+  expect(stableRows(first)).toEqual([output.trim()]);
+  expect(stableRows(second)).toEqual(stableRows(first));
+  const next = "⏺ Running orca terminal read --terminal term_x…";
+  expect(stableRows([...second, next])).toEqual([output.trim(), next]);
+});
+
 const minute = 60_000;
 const at = "2026-11-12T00:00:00.000Z";
 

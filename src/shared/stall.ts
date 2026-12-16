@@ -3,14 +3,16 @@ import { FactorySettingsSchema, type FactorySettings } from "./factory-settings"
 
 type StallWatch = FactorySettings["stallWatch"];
 
-const SPINNER_ROW = /^[\u2800-\u28ff·•✢✳✶✻✽⟳]/u;
+const SPINNER_ROW = /^[\u2800-\u28ff·✢✳✶✻✽⟳]/u;
 const RUNNING_TIME = /\b\d+(?:(?:\.\d+)?s|m(?: ?\d+(?:\.\d+)?s)?|:\d{2})\b/;
+// Match captured CLI chrome, not ordinary Codex bullet output.
+const STATUS_ROW = /^(?:• Working \([^)]* • esc to interrupt\)|└ Tip: |⚡ .* │ 📅 wk )/u;
 
 export function stableRows(lines: readonly string[]): string[] {
   const rows: string[] = [];
   for (const line of lines) {
     const row = line.trim();
-    if (row && !SPINNER_ROW.test(row) && !RUNNING_TIME.test(row)) rows.push(row);
+    if (row && !SPINNER_ROW.test(row) && !STATUS_ROW.test(row) && !RUNNING_TIME.test(row)) rows.push(row);
   }
   return rows;
 }
