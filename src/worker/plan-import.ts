@@ -111,6 +111,10 @@ export async function readPlanDigest(root: string, path: string): Promise<string
   return (await readPlan(await realpath(root), path)).digest;
 }
 
+const REVIEW_MISSING = 'Add a passing plan review verdict (reviewer "review") for these exact plan bytes.';
+// Verdicts from the retired two-part review: kept as history in old files, never counted.
+const RETIRED_REVIEWERS: readonly unknown[] = ["egm", "readiness"];
+
 async function reviewIssues(root: string, path: string, digest: string): Promise<ImportIssue[]> {
   const issue = (code: string, message: string, line: number | null = null) => ({ path, code, message, line });
   let bytes: Buffer;
@@ -118,10 +122,10 @@ async function reviewIssues(root: string, path: string, digest: string): Promise
     ({ bytes } = await readWorkspaceFile(root, path));
   } catch (error) {
     return [(error as NodeJS.ErrnoException).code === "ENOENT"
-      ? issue("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes.")
+      ? issue("REVIEW_REQUIRED", REVIEW_MISSING)
       : issue("REVIEW_FORMAT", error instanceof Error ? error.message : String(error))];
   }
-  const verdicts = new Set<string>();
+  let reviewed = false;
   const errors: ImportIssue[] = [];
   for (const [index, text] of bytes.toString("utf8").split(/\r?\n/).entries()) {
     if (!text.trim()) continue;
@@ -137,22 +141,23 @@ async function reviewIssues(root: string, path: string, digest: string): Promise
     }
     if (record.type === "verdict") {
       const { reviewer, result, digest: evidenceDigest } = record;
-      if (Object.keys(record).length !== 4 || (reviewer !== "egm" && reviewer !== "readiness") || (result !== "pass" && result !== "fail") || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
-        errors.push(issue("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
+      if (RETIRED_REVIEWERS.includes(reviewer)) continue;
+      if (Object.keys(record).length !== 4 || reviewer !== "review" || (result !== "pass" && result !== "fail") || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+        errors.push(issue("REVIEW_FORMAT", 'Expected a verdict with exactly type, reviewer "review", result and a lowercase SHA-256 digest.', line));
         continue;
       }
       if (evidenceDigest !== digest) continue;
-      if (verdicts.has(reviewer)) errors.push(issue("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
+      if (reviewed) errors.push(issue("REVIEW_DUPLICATE", "Duplicate plan review verdict for this plan digest.", line));
       else {
-        verdicts.add(reviewer);
-        if (result === "fail") errors.push(issue("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
+        reviewed = true;
+        if (result === "fail") errors.push(issue("REVIEW_FAILED", "The plan review failed.", line));
       }
     } else if (typeof record.severity === "string" && /^(blocker|major)$/i.test(record.severity)) {
       const closed = record.outcome === "fixed" || ((record.outcome === "rejected" || record.outcome === "deferred") && typeof record.reason === "string" && record.reason.trim());
       if (!closed) errors.push(issue("REVIEW_FINDING", `Resolve this ${record.severity} finding before import.`, line));
     }
   }
-  if (!errors.length && verdicts.size !== 2) errors.push(issue("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes."));
+  if (!errors.length && !reviewed) errors.push(issue("REVIEW_REQUIRED", REVIEW_MISSING));
   return errors;
 }
 
@@ -194,7 +199,7 @@ export async function importPlan(input: PlanInput): Promise<ImportResult> {
       return fail("ENTRY_REF", `Entry ${JSON.stringify(entry)} must resolve to a commit in this workspace's HEAD history.`);
     }
   }
-  const required = projection.review === "egm-required";
+  const required = projection.review === "required";
   if (required) {
     const errors = await reviewIssues(root, file.path.replace(/\.md$/, ".review.jsonl"), file.digest);
     if (errors.length) return { ok: false, errors };

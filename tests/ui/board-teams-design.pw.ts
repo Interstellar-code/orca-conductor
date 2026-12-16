@@ -149,7 +149,7 @@ test("review draws the shared cards and names the role a problem is about", asyn
   await page.getByLabel("Goal", { exact: true }).fill("Review the change.");
   await walk(page);
   const review = page.locator(".tz-sums");
-  for (const card of ["Name", "Goal", "Collaboration", "Lead", "Fixed roles · 3", "Candidates · 0"]) {
+  for (const card of ["Name", "Goal", "Collaboration", "Lead", "Fixed roles · 2", "Candidates · 0"]) {
     await expect(review.getByRole("heading", { name: card, exact: true })).toBeVisible();
   }
   await expect(review.getByRole("button", { name: "Edit Goal" })).toBeVisible();

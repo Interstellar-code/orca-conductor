@@ -293,7 +293,13 @@ The import records the brief and the task plan; the lead shows them, the owner c
 
 **Phases.** A plan holds one `## Tasks` list, or one `## Phases` list with a team and an `Entry`/`Exit` pair per phase. Each phase is one confirmed run and one team; task numbers are global across the plan, and each phase brings only its own tasks to the board, renumbered from 1 with the global number in each task's detail. Nothing advances to the next phase automatically: its run starts with `--plan`/`plan` and an `--entry` that names the finished work.
 
-**The review gate.** `Review: egm-required` (forced for a multi-phase plan or for any task that touches a shared contract file or a path containing `approval`) imports only with a passing `egm` and `readiness` verdict whose recorded digest is the exact digest of the plan bytes. A verdict for older bytes does not count, and a blocker or major finding must be resolved first.
+**The review gate.** `Review: required` (forced for a multi-phase plan or for any task that touches a shared contract file or a path containing `approval`, even when the header says `optional`; factory Development plans must always be reviewed) imports only with one passing plan review. The reviewer must be someone who did not write the plan; no special skill is needed. The verdict is one line in `<plan>.review.jsonl` beside the plan:
+
+```json
+{"type":"verdict","reviewer":"review","result":"pass","digest":"sha256:<64 lowercase hex characters>"}
+```
+
+The digest is the SHA-256 of the exact plan bytes. A verdict for older bytes does not count, a failed verdict blocks, and a blocker or major finding must be resolved first. Conductor checks the recorded verdict, not who wrote it. Older plans that say `Review: egm-required` are read as `required`; their old `egm` and `readiness` verdicts are ignored, so such a plan needs a new review before import.
 
 **Stops and refusals.** A risk at level 5 makes the lead stop before dispatching the affected task and ask the owner for risk-specific approval; kickoff confirmation alone is not that approval. A selected phase that an open question still blocks is refused before anything starts, naming the question; a question about another phase, or an advisory one, does not block. `Status:` in the plan is informational: it is never authorization, and only the owner's confirmation starts the run.
 
@@ -409,7 +415,7 @@ Eight preset teams ship with the plugin, so every project has them without a fil
 
 | Slug | Team | What it is for |
 | --- | --- | --- |
-| `plan-review` | Plan review team | Draft a plan, review it as a skeptic, and check that every finding is settled. |
+| `plan-review` | Plan review team | Draft a plan, then have a separate reviewer challenge it, check it is ready to build and give one verdict. |
 | `plan-build` | Plan build team | Build an accepted plan from `docs/plans/`, with a review and a test pass. |
 | `qa-live` | Live QA team | Check the change live in Orca and in the dev harnesses, and record the evidence. |
 | `release` | Release team | Run the release steps in order and stop on any failure. |

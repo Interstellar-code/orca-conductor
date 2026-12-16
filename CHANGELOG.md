@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+### Changed
+- Plan review is one pass by a separate reviewer who did not write the plan. It replaces the two EGM verdicts and needs no extra skill. The plan header is now `Review: required`; `egm-required` is still read as the same. Import needs one passing `review` verdict for the exact plan bytes, so plans with only the old `egm` and `readiness` verdicts need a new review. The Plan review team no longer has an `egm-check` role, and the Development workstream's Planning stage no longer names the EGM skills.
+
 ## [0.12.5] - 2026-12-15
 ### Added
 - Stop eligible local runs from the sidebar without deleting their worktree. Runs without verified dedicated terminals keep End ([#238](https://github.com/Interstellar-code/orca-conductor/pull/238), [#240](https://github.com/Interstellar-code/orca-conductor/pull/240)).

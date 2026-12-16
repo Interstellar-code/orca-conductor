@@ -8,8 +8,8 @@ const codex = { agent: "codex", model: "gpt-5.5-codex", effort: "medium", surfac
 const gemini = { agent: "gemini", model: "gemini-2.5-pro", effort: undefined, surface: "terminal" } as const;
 
 const safeGit = "Never use git checkout or git stash to undo work, never push, never touch main.";
-const receipt = (reviewer: "egm" | "readiness") =>
-  `Return type="verdict", reviewer="${reviewer}", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.`;
+const receipt =
+  'Return type="verdict", reviewer="review", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.';
 
 function role(name: string, runtime: Runtime, instructions: string, folders: string[] = []): Role {
   return { name, ...runtime, folders, instructions };
@@ -17,7 +17,7 @@ function role(name: string, runtime: Runtime, instructions: string, folders: str
 
 export const PRESET_TEAMS: readonly { id: string; team: Team }[] = [
   {
-    // Three roles pass one plan between them: the planner writes, the reviewer finds problems, the checker confirms each is settled.
+    // Two roles pass one plan between them: the planner writes, a separate reviewer challenges it and gives the one verdict.
     id: "plan-review",
     team: {
       version: 1,
@@ -25,20 +25,18 @@ export const PRESET_TEAMS: readonly { id: string; team: Team }[] = [
       mode: "team",
       lead: { ...opus, effort: "high" },
       goal: [
-        "Use the orchestration skill. For manual Planning, draft with egm-draft. For factory Planning, use the plan template without egm-draft's interactive section gates; record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
-        "Set Review: egm-required. Resolve findings, freeze final bytes and obtain the reviewer EGM verdict and egm-check readiness verdict for those bytes before completing Planning. Use egm-review for both reviews.",
-        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; verdicts or resolution notes alone are not dispositions.',
-        'Dispatch both literal receipt instructions: type="verdict", reviewer="egm" for reviewer or reviewer="readiness" for egm-check, result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Have each reviewer return its result and digest separately.',
-        "The Planning lead alone writes the sibling .review.jsonl. Serially upsert both verdicts in one replacement regardless of arrival order, preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
-        "Any edit after freezing invalidates both verdicts: freeze again and repeat both reviews. Failed reviews or unresolved findings block completion and Plan check. Never write code; stop before any push or PR.",
+        "Use the orchestration skill. The planner drafts from the plan template. For factory Planning, record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
+        "Set Review: required. Resolve findings, freeze final bytes and obtain one passing plan review verdict from the reviewer for those bytes before completing Planning. Whoever drafts or edits the plan must never review it: the planner and the lead do not stand in for the reviewer.",
+        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; a verdict or resolution note alone is not a disposition.',
+        'Dispatch the literal receipt instruction to the reviewer: type="verdict", reviewer="review", result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes.',
+        "The Planning lead alone writes the sibling .review.jsonl, recording the verdict exactly as the reviewer returned it and preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
+        "Any edit after freezing invalidates the verdict: freeze again and repeat the review. A failed review or unresolved findings block completion and Plan check. Never write code; stop before any push or PR.",
       ].join(" "),
       roles: [
         role("planner", { ...opus, effort: "high" },
-          "For manual Planning use egm-draft; for factory Planning use the plan template without its interactive approval gates, recording proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it.", ["docs/plans/"]),
+          "Draft the plan from the plan template. For factory Planning, record proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it. Never review your own plan.", ["docs/plans/"]),
         role("reviewer", fable,
-          `Use egm-review. Review the draft as a skeptic; return findings and, after resolution, the EGM result and digest of the frozen final bytes to the lead. ${receipt("egm")}`, ["docs/plans/"]),
-        role("egm-check", { ...sonnet, effort: "medium" },
-          `Use egm-review. Check dispositions and implementation readiness against the same frozen final bytes; return the readiness result and digest to the lead. ${receipt("readiness")}`, ["docs/plans/"]),
+          `You did not write this plan; never edit it. Review the draft as a skeptic: check its claims, cited files and symbols against the code. Check implementation readiness: each task can be built from its text alone, with complete Files, correct After links and a checkable Done when. Return findings with severity to the lead. After resolution, check every disposition against the frozen final bytes and return one result and digest to the lead. ${receipt}`, ["docs/plans/"]),
       ],
       candidates: [],
     },

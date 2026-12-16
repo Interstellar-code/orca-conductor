@@ -201,7 +201,7 @@ describe("owner panel boundary", () => {
     await expect(panel("grantApproval", { ...input, panel: owner.panel }, foreign)).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(panel("grantApproval", input, { panel: { ...owner.panel, surface: "editor" } })).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
     await expect(panel("grantApproval", { ...input, expectedDigest: digest("stale") })).resolves.toMatchObject({ ok: false, code: "GRANT_DIGEST_STALE" });
-    const requiresReview = text.replace("Review: optional", "Review: egm-required");
+    const requiresReview = text.replace("Review: optional", "Review: required");
     await writeFile(join(workspace, planPath), requiresReview);
     await expect(panel("grantApproval", { ...input, expectedDigest: digest(requiresReview) })).resolves.toMatchObject({ ok: false, code: "GRANT_PLAN_INVALID", error: expect.stringContaining("REVIEW_REQUIRED") });
     expect(await approvals.readApprovalRecords()).toEqual([]);
