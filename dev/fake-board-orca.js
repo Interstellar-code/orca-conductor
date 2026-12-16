@@ -202,7 +202,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let skillsView = boardSkillsView(scenario);
   const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
   let releaseSkillsRescan;
-  const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, agent: "claude", skills: { mode: "only", names: ["impeccable"] }, mcp: { mode: "only", names: ["codegraph"] } }) } }) } : boardTeamsFixture;
+  const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
+  const roleAssignment = scenario === "role-mcp-missing"
+    ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
+    : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
+  const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";

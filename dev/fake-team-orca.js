@@ -47,9 +47,10 @@
   const roleScenario = roleScenarios.includes(scenario);
   const roleTeam = JSON.parse(FILES.rich);
   if (roleScenario) {
-    roleTeam.roles[0].agent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
-    roleTeam.roles[0].skills = { mode: "add", names: ["impeccable"] };
+    const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
+    roleTeam.roles[0].agent = roleAgent;
     if (scenario === "role-mcp-missing") roleTeam.roles[0].mcp = { mode: "add", names: ["codegraph"] };
+    else roleTeam.roles[0].skills = { mode: "add", names: ["impeccable"] };
   }
   const readOnly = params.get("ro") === "1";
   let doc = { version: 1, readOnly, content: { kind: "text", text: roleScenario ? JSON.stringify(roleTeam, null, 2) + "\n" : FILES[params.get("file") || "rich"] ?? FILES.rich } };
@@ -114,6 +115,7 @@
   };
 
   const focused = params.get("nofocus") === "1" ? null : { workspaceId: "ws-1", name: "proj", branch: "main", path: "/private/tmp/orca-new/proj", agents: [] };
+  const unknownScan = scenario === "role-unknown-scan";
   const entries = [
     { name: "impeccable", kind: "skill", source: "personal", agents: ["codex"] },
     { name: "codegraph", kind: "mcp", source: "Orca MCP server", agents: ["codex"] },
@@ -121,7 +123,7 @@
   const scan = {
     scannedAt: "2026-12-08T17:00:00.000Z", scanning: false, cli: "ok",
     agents: {
-      claude: { skills: scenario === "role-unknown-scan" ? "unreadable" : "ok", mcp: "ok" },
+      claude: { skills: unknownScan ? "unreadable" : "ok", mcp: unknownScan ? "unreadable" : "ok" },
       codex: { skills: "ok", mcp: "ok" },
     },
     entries, sharedSkillNames: [],
@@ -139,9 +141,9 @@
         : { source: "builtin", listing: false, models: [] }),
     "api.capabilityCatalog": () => roleScenario ? ({
       agents: [],
-      skills: [{ name: "impeccable", source: "personal", agents: ["codex"] }],
-      mcp: [{ name: "codegraph", summary: "Orca MCP server", agents: ["codex"] }],
-      unknownAgents: scenario === "role-unknown-scan" ? { skills: ["claude"] } : {},
+      skills: [{ name: "impeccable", source: "personal", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
+      mcp: [{ name: "codegraph", summary: "Orca MCP server", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
+      unknownAgents: unknownScan ? { skills: ["claude"], mcp: ["claude"] } : {},
     }) : ({
       agents: [], skills: null,
       mcp: params.get("catalogue") === "mcp" ? [{ name: "codegraph", summary: "Orca MCP server", agents: ["claude", "codex", "pi", "omp", "gemini"] }] : null,
