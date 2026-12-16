@@ -48,7 +48,9 @@ test("a settings review reaches the proposing page when another demo page is ope
   await board.getByRole("switch", { name: "Manual requests" }).click();
   await board.getByRole("button", { name: "Review changes" }).click();
   const card = sidebar.getByRole("region", { name: "Review settings change" });
+  const otherCard = other.frameLocator("#sidebar").getByRole("region", { name: "Review settings change" });
   await expect(card).toBeVisible();
+  await expect(otherCard).toBeVisible();
   await card.getByRole("button", { name: "Decline" }).click();
   await expect(board.locator(".bs-bar").getByRole("status")).toHaveText("1 change not saved. You declined in the sidebar. Nothing was saved.");
   await other.close();
