@@ -27,6 +27,8 @@ export const scenarios = [
   "role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error",
   "agents-at-once",
   "quiet-hours", "stall-off", "quiet-banner", "quiet-banner-all-projects", "paused-wins", "escalation-stalled", "stall-rows",
+  "automations-quiet-off", "automations-quiet-on", "automations-quiet-invalid",
+  "automations-stall-off", "automations-stall-nudged", "automations-stall-never", "gates-three-limits", "gates-three-limits-quiet",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
   ...boardLimitsScenarios,
@@ -129,6 +131,11 @@ export function fixtureFor(scenario: BoardScenario) {
     inFlight: quiet || scenario === "capacity-no-workstreams" ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
+  if (scenario.startsWith("automations-")) {
+    const nudged = scenario === "automations-stall-nudged";
+    summary.automations.push({ name: "Stall watch", enabled: scenario !== "automations-stall-off",
+      lastRunAt: nudged ? ago(6) : null, nextAt: null, state: nudged ? "ran" : "never", reason: null, detail: nudged ? "1 nudge" : "No nudges" });
+  }
   if (scenario === "settings-flow-warning") {
     summary.problems = ["Project web: the engine skips it (invalid-flow): Support is invalid."];
     summary.automations.push({ name: "GitHub label trigger", enabled: true, lastRunAt: null, nextAt: null, state: "never", reason: null, detail: null });
@@ -169,6 +176,12 @@ export function fixtureFor(scenario: BoardScenario) {
     const resolved = boardAgentSettings(scenario, settings);
     if (state.ok && (state.hold?.reason === "quiet-hours" || scenario === "paused-wins")) resolved.quietHours = { enabled: true, from: "22:00", to: "07:00" };
     if (scenario === "stall-off") resolved.stallWatch = { enabled: false, silentMinutes: 15, maxNudges: 2 };
+    if (["automations-quiet-on", "automations-quiet-invalid", "gates-three-limits-quiet"].includes(scenario)) resolved.quietHours.enabled = true;
+    if (scenario === "automations-stall-off") resolved.stallWatch = { enabled: false, silentMinutes: 25, maxNudges: 2 };
+    if (scenario.startsWith("gates-three-limits")) {
+      resolved.gates.reworkLimit = 3;
+      resolved.gates.escalateAfterHours = 4;
+    }
     if (scenario === "agents-at-once") resolved.agents = FactorySettingsSchema.shape.agents.parse(Object.fromEntries(
       atOnceAgents.map(({ agent, on, max }) => [agent, { ...resolved.agents[agent], on, atOnce: max }]),
     ));

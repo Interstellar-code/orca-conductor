@@ -2,6 +2,7 @@ import type { FactorySettings } from "../../../shared/factory-settings";
 import type { IntakeAutomationRow, IntakeAutomationsResult } from "../../../shared/intake";
 import type { FactorySummary } from "../../../shared/views";
 import { agoText } from "../../run/common";
+import { stallLastRun } from "./worker-rows";
 
 // M2F6 supplies the probe and commands; its failure reason belongs to the result.
 type IntakeAutomations = Pick<IntakeAutomationsResult, "reason"> & { automations: readonly IntakeAutomationRow[] };
@@ -65,7 +66,8 @@ export function buildAutomationRows(
   probe: IntakeAutomations | undefined,
   summary: AutomationSummary | null | undefined,
   now: number,
-): { rows: AutomationRow[]; reason: string | null } {
+  stallEnabled = true,
+): { rows: AutomationRow[]; reason: string | null; stallHistory: string } {
   const runs = new Map(summary?.automations.map((run) => [run.name, run]));
   const rows: AutomationRow[] = [];
   const missingHistory: LastRun = { state: summary === null || summary?.problems?.length ? "unavailable" : summary ? "never" : "loading" };
@@ -84,5 +86,6 @@ export function buildAutomationRows(
     rows.push({ name: "Stage hand-off", trigger: "ci_passed, pr_merged", runs: null, command: null, precheck: null,
       chip: "installed", needs: null, lastRun: lastRun(handoff, now) });
   }
-  return { rows, reason: probe?.reason ?? null };
+  return { rows, reason: probe?.reason ?? null,
+    stallHistory: stallLastRun(runs.get("Stall watch"), stallEnabled, lastRunText(missingHistory), now) };
 }

@@ -24,6 +24,11 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
   [["capacity", "itemsInFlight"], [[6, "6"], [12, "12"]], "Items in flight"],
   [["capacity", "perWorkstream", "support"], [[undefined, "1"], [0, "0"], [6, "6"]], "support at once"],
   [["skills", "stageCheck"], [[undefined, "Stop the item (recommended)"], ["escalate", "Stop the item (recommended)"], ["warn", "Start anyway and warn"]], "When a stage's skill is missing"],
+  [["quietHours", "enabled"], [[true, "On"], [false, "Off"]], "Quiet hours"],
+  [["quietHours", "from"], [["22:00", "22:00"]], "Quiet hours from"],
+  [["quietHours", "to"], [["07:00", "07:00"]], "Quiet hours to"],
+  [["stallWatch", "enabled"], [[true, "On"], [false, "Off"]], "Stall watch"],
+  [["stallWatch", "silentMinutes"], [[25, "25 min"]], "Stall watch after"],
   [["gates", "planApproval"], [[true, "On"], [false, "Off"]]],
   [["gates", "reworkLimit"], [[2, "2 rounds"]]],
   [["gates", "escalateAfterHours"], [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]]],
@@ -38,7 +43,7 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
 
 it.each(reviewValues)("formats review values for %j", (path, values, label) => {
   const entry = settingsPathEntry(path);
-  expect(entry?.section).toBe(path[0]);
+  expect(entry?.section).toBe(path[0] === "quietHours" || path[0] === "stallWatch" ? "automations" : path[0]);
   if (label) expect(entry?.label(path)).toBe(label);
   for (const [value, expected] of values) expect(entry?.valueText(value, path)).toBe(expected);
 });
@@ -102,6 +107,11 @@ describe("Settings patches", () => {
     [["archive", "keepDays"], 90, 6], [["archive", "keepAtLeast"], 200, 49],
     [["gates", "planApproval"], false, "false"], [["gates", "reworkLimit"], 5, 6],
     [["gates", "escalateAfterHours"], 24, 169],
+    [["quietHours", "enabled"], true, "true"],
+    [["quietHours", "from"], "23:00", "24:00"],
+    [["quietHours", "to"], "06:00", "6:00"],
+    [["stallWatch", "enabled"], false, "false"],
+    [["stallWatch", "silentMinutes"], 25, 4], [["stallWatch", "silentMinutes"], 240, 241],
     [["skills", "stageCheck"], "warn", "ignore"],
     ...["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].map(id => [["decisions", id, "fallback"], "hold", "invalid"] as [string[], unknown, unknown]),
   ])("validates editable path %s", (path, good, bad) => {
@@ -109,6 +119,21 @@ describe("Settings patches", () => {
     expect(validateSettingsPatch(defaultFactorySettings(), path, bad).ok).toBe(false);
   });
 
+  it("rejects an empty quiet window beside the end field, and validates both new times together", () => {
+    const current = defaultFactorySettings();
+    const path = ["quietHours", "to"];
+    const result = validateSettingsPatch(current, path, current.quietHours.from);
+    expect(result).toEqual({ ok: false, issues: [{ path, code: "not_allowed" }] });
+    if (!result.ok) expect(settingsMessage(result.issues[0]!)).toEqual({ key: "board.settings.automations.quietDifferentTimes" });
+    expect(validateSettingsPatches(current, [
+      { path: ["quietHours", "enabled"], value: true },
+      { path: ["quietHours", "from"], value: current.quietHours.to },
+      { path, value: current.quietHours.from },
+    ])).toMatchObject({ ok: true, settings: { quietHours: { enabled: true, from: "07:00", to: "22:00" } } });
+    expect(validateSettingsPatch(current, ["stallWatch", "maxNudges"], 3)).toEqual({
+      ok: false, issues: [{ path: ["stallWatch", "maxNudges"], code: "unknown_path" }],
+    });
+  });
   it("changes the items limit and adds a workstream cap without losing the saved caps", () => {
     const current = { ...defaultFactorySettings(), capacity: { itemsInFlight: 6, perWorkstream: { development: 3 } } };
     expect(validateSettingsPatch(current, ["capacity", "itemsInFlight"], 12)).toMatchObject({

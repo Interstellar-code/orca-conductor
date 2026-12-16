@@ -55,6 +55,11 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
     [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value: unknown) => value === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
+    [["quietHours", "enabled"], "automations", "Quiet hours", text],
+    [["quietHours", "from"], "automations", "Quiet hours from", text],
+    [["quietHours", "to"], "automations", "Quiet hours to", text],
+    [["stallWatch", "enabled"], "automations", "Stall watch", text],
+    [["stallWatch", "silentMinutes"], "automations", "Stall watch after", (value: unknown) => `${value} min`],
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
@@ -165,10 +170,14 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
 type LimitMessage = "phrase_length" | "phrase_count" | "phrase_duplicate" | "chain_count" | "chain_duplicate";
 
 export function settingsMessage({ path, code }: SettingsIssue): {
-  key: `board.settings.err.${SettingsIssue["code"] | LimitMessage}`;
+  key: `board.settings.err.${SettingsIssue["code"] | LimitMessage}` | `board.settings.automations.quiet${"TimeFormat" | "DifferentTimes"}`;
   params?: Record<string, string | number>;
 } {
   const key = `board.settings.err.${code}` as const;
+  if (path[0] === "quietHours" && (path[1] === "from" || path[1] === "to")) {
+    if (code === "bad_format") return { key: "board.settings.automations.quietTimeFormat" };
+    if (code === "not_allowed") return { key: "board.settings.automations.quietDifferentTimes" };
+  }
   if (samePath(path, labelPath) && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
   if (samePath(path, repositoryPath) && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
   if (path[0] === "agents" && path[2] === "limitPhrases") {

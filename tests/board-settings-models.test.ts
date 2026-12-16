@@ -74,6 +74,21 @@ describe("automation rows", () => {
   });
 });
 
+describe("stall watch history", () => {
+  it("uses the stall watch delivery timestamp, not the latest intake sweep", () => {
+    const nudged = { ...summaryRows[3]!, lastRunAt: "2026-12-08T16:54:00Z", state: "ran" as const, detail: "1 nudge" };
+    expect(buildAutomationRows(intake, undefined, { automations: [...summaryRows.slice(0, 3), nudged] }, now).stallHistory)
+      .toBe("6 min ago · 1 nudge");
+  });
+
+  it("distinguishes never nudged, disabled and unavailable summaries", () => {
+    const summary = { automations: summaryRows };
+    expect(buildAutomationRows(intake, undefined, summary, now).stallHistory).toBe("Never");
+    expect(buildAutomationRows(intake, undefined, summary, now, false).stallHistory).toBe("No nudges");
+    expect(buildAutomationRows(intake, undefined, null, now).stallHistory).toBe("History unavailable");
+  });
+});
+
 describe("last run text", () => {
   it("reads a successful run as age, reason and detail without the word ran", () => {
     expect(lastRunText({ state: "ran", age: "1 min ago", reason: null, detail: "3 routed" })).toBe("1 min ago · 3 routed");

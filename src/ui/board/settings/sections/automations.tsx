@@ -1,6 +1,8 @@
+import { t } from "../../../i18n";
+import { Badge } from "../../../kit";
 import { call } from "../../../orca";
-import type { BoardGo } from "../../tabs";
 import { buildAutomationRows, lastRunText } from "../automations-model";
+import { FieldError, SelectField, Switch, TimeField, Unsaved } from "../controls";
 import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
 
@@ -16,25 +18,74 @@ const automationDescription = {
   "Stage hand-off": "Moves an item on after a stage event.",
 };
 
-export function Automations({ projectId, settings, go }: SettingsSectionProps) {
+const quietEnabled = ["quietHours", "enabled"];
+const stallEnabled = ["stallWatch", "enabled"];
+const stallMinutes = ["stallWatch", "silentMinutes"];
+const minutes = (count: number) => t("board.settings.automations.stallMinutes", { count });
+const minuteChoices = [5, 10, 15, 30, 60].map(value => ({ value, label: minutes(value) }));
+
+function QuietHours({ settings: { quietHours }, draft, disabled }: Pick<SettingsSectionProps, "settings" | "draft" | "disabled">) {
+  const title = t("board.settings.automations.quietTitle");
+  return <div className="bs-note-box stack" role="group" aria-label={title}>
+    <div className="row wrap between">
+      <strong>{title}</strong>
+      <Badge>{t("board.settings.automations.quietRange", { from: quietHours.from, to: quietHours.to })}</Badge>
+      <Switch draft={draft} path={quietEnabled} label={title} saved={quietHours.enabled} disabled={disabled} />
+    </div>
+    <p className="muted small">{t("board.settings.automations.quietDescription")}</p>
+    <Unsaved draft={draft} path={quietEnabled} saved={quietHours.enabled} />
+    <div className="row top wrap">
+      {(["from", "to"] as const).map(field => {
+        const path = ["quietHours", field];
+        const label = t(field === "from" ? "board.settings.automations.quietFrom" : "board.settings.automations.quietTo");
+        return <label key={field} className="stack small">
+          <span>{label}</span>
+          <TimeField draft={draft} path={path} label={label} saved={quietHours[field]} disabled={disabled} />
+          <Unsaved draft={draft} path={path} saved={quietHours[field]} />
+          <FieldError draft={draft} path={path} />
+        </label>;
+      })}
+    </div>
+  </div>;
+}
+
+export function Automations({ projectId, settings, go, draft, disabled }: SettingsSectionProps) {
   const probe = useSettingsRead(projectId, () => call("intakeAutomations", { projectId }));
   const summary = useSettingsRead(projectId, () => call("factorySummary", { projectId }));
   const history = summary.error ? null : summary.value ?? undefined;
-  const { rows, reason } = buildAutomationRows(settings.intake, probe.value ?? undefined, history, Date.now());
+  const { stallWatch } = settings;
+  const { rows, reason, stallHistory } = buildAutomationRows(settings.intake, probe.value ?? undefined, history, Date.now(), stallWatch.enabled);
+  const stallTitle = t("board.settings.automations.stallTitle");
   return <section aria-label="Automations">
-    <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>Orca automations the factory owns. The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
-    <p className="bs-note">Automations are read-only.</p>
+    <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
+    <QuietHours settings={settings} draft={draft} disabled={disabled} />
     {probe.error && <ReadError retry={probe.retry}>Could not load automations: {probe.error}</ReadError>}
     {summary.error && <ReadError retry={summary.retry}>Could not load automation history: {summary.error}</ReadError>}
     {summary.value?.problems?.map((problem) => <p className="bs-note" key={problem}>{problem}</p>)}
     {reason && <p className="bs-note">{reason}</p>}
     {!probe.value && !probe.error && <p className="bs-note" role="status">Loading automation status…</p>}
-    {rows.length > 0 && <table className="bs-table bs-automations"><thead><tr><th scope="col">Automation</th><th scope="col">Configured trigger</th><th scope="col">Runs as configured</th><th scope="col">Last run</th><th scope="col">Status</th></tr></thead>
+    <table className="bs-table bs-automations"><thead><tr><th scope="col">Automation</th><th scope="col">Configured trigger</th><th scope="col">Runs as configured</th><th scope="col">Last run</th><th scope="col">Status</th></tr></thead>
       <tbody>{rows.map((row) => <tr key={row.name} className={row.needs ? "bs-inactive" : undefined}>
         <th scope="row">{row.name}<small>{automationDescription[row.name]}</small>{row.needs && <small className="bs-warning">{row.needs === "github" ? "Needs GitHub intake" : "Needs GitHub or manual intake"} · <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "intake" })}>Intake →</button></small>}</th>
         <td>{row.trigger}</td><td>{row.runs ?? "Conductor"}</td><td className={row.lastRun.state === "error" ? "bs-bad" : undefined}>{lastRunText(row.lastRun)}</td>
         <td><span className="bs-badge" data-state={row.chip}>{automationStatus[row.chip]}</span></td>
-      </tr>)}</tbody>
-    </table>}
+      </tr>)}
+      <tr>
+        <th scope="row">{stallTitle}<small>{t("board.settings.automations.stallDescription", { count: stallWatch.maxNudges })}</small></th>
+        <td><div className="row wrap">
+          <span>{t("board.settings.automations.stallTriggerBefore")}</span>
+          <SelectField draft={draft} path={stallMinutes} label={t("board.settings.automations.stallAfter")} saved={stallWatch.silentMinutes} disabled={disabled} choices={minuteChoices} />
+          <span>{t("board.settings.automations.stallTriggerAfter")}</span>
+        </div>
+          <Unsaved draft={draft} path={stallMinutes} saved={stallWatch.silentMinutes} />
+          <FieldError draft={draft} path={stallMinutes} />
+        </td>
+        <td>{t("board.settings.automations.stallRunner")}</td>
+        <td>{stallHistory}</td>
+        <td><Switch draft={draft} path={stallEnabled} label={stallTitle} saved={stallWatch.enabled} disabled={disabled} />
+          <Unsaved draft={draft} path={stallEnabled} saved={stallWatch.enabled} />
+        </td>
+      </tr></tbody>
+    </table>
   </section>;
 }
