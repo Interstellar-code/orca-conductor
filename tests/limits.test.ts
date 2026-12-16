@@ -44,6 +44,7 @@ describe("limit matching", () => {
       expect(detect([line], [matcher])).toEqual({
         matcherId: matcher.id,
         source: "builtin",
+        scope: "model",
         quote: line,
         resetsAt: null,
       });
@@ -52,12 +53,12 @@ describe("limit matching", () => {
 
   it("uses the lowest matching line and its reset", () => {
     const result = detect(["You've reached your limit; resets 13:00 UTC", "You've reached your limit; resets 15:00 UTC"]);
-    expect(result).toEqual({ matcherId: phrase.id, source: "builtin", quote: "You've reached your limit; resets 15:00 UTC", resetsAt: "2026-06-15T15:00:00.000Z" });
+    expect(result).toEqual({ matcherId: phrase.id, source: "builtin", scope: "model", quote: "You've reached your limit; resets 15:00 UTC", resetsAt: "2026-06-15T15:00:00.000Z" });
   });
 
   it("prioritizes owner matchers over builtins on the same line", () => {
-    const owner: LimitMatcher = { ...phrase, id: "owner:claude:0", source: "owner" };
-    expect(detect([phrase.sample], [phrase, owner])?.matcherId).toBe(owner.id);
+    const owner: LimitMatcher = { ...phrase, id: "owner:claude:0", source: "owner", scope: "account" };
+    expect(detect([phrase.sample], [phrase, owner])).toMatchObject({ matcherId: owner.id, scope: "model" });
   });
 
   it("matches apostrophes in either direction, including patterns", () => {
@@ -231,6 +232,73 @@ async function recheck(limits: Limits) {
 }
 
 describe("worker limit state", () => {
+  it.each([false, true])("isolates account timing from a model hit (account first: %s)", async (accountFirst) => {
+    const f = await fixture();
+    f.add("session", "claude", "opus");
+    f.add("opus", "claude", "opus");
+    f.screens.set("session", [`${claudeLine}; resets 13:00 UTC`]);
+    f.screens.set("opus", ["You've hit your Opus limit; resets 14:00 UTC"]);
+    await f.status(accountFirst ? "session" : "opus", "done", "failure");
+    f.advance(60_000);
+    await f.status(accountFirst ? "opus" : "session", "done", "failure");
+    expect(f.hits.map(({ scope }) => scope)).toEqual(accountFirst ? ["account", "model"] : ["model", "account"]);
+    const state = await readLimitsFile(join(f.dir, "limits.json"));
+    const since = `2026-06-15T12:0${accountFirst ? "0" : "1"}:00.000Z`;
+    expect(state).toMatchObject({ ok: true, limits: [{ account: { since, lastHitAt: since, resetsAt: "2026-06-15T13:00:00.000Z" } }] });
+    expect(f.limits.isLimited("claude", "sonnet")).toMatchObject({ since, resetsAt: "2026-06-15T13:00:00.000Z" });
+    if (accountFirst) {
+      f.advance(59 * 60_000);
+      expect(f.limits.isLimited("claude", "sonnet")).toBeNull();
+      expect(f.limits.isLimited("claude", "opus")).toMatchObject({ resetsAt: "2026-06-15T14:00:00.000Z" });
+      expect((await f.limits.list()).limits[0]).toMatchObject({ scope: "model", resetsAt: "2026-06-15T14:00:00.000Z" });
+    }
+  });
+
+  it("uses the last-expiring applicable account or model limit and clears only the named key", async () => {
+    const f = await fixture();
+    f.add("a", "claude", "opus");
+    f.add("b", "claude", "sonnet");
+    f.add("c", "claude", "haiku");
+    f.screens.set("a", ["You've hit your Opus limit; resets 13:00 UTC"]);
+    f.screens.set("b", [`${claudeLine}; resets 14:00 UTC`]);
+    f.screens.set("c", [`${claudeLine}; resets 15:00 UTC`]);
+    await f.status("a", "done", "failure");
+    expect(f.limits.isLimited("claude", "sonnet")).toBeNull();
+    await f.status("b", "done", "failure");
+    f.advance(60_000);
+    await f.status("c", "done", "failure");
+    expect(f.limits.isLimited("claude", "opus")).toMatchObject({ since: "2026-06-15T12:01:00.000Z", resetsAt: "2026-06-15T15:00:00.000Z" });
+    expect(await f.limits.clear("claude:opus", "worked")).toBe(true);
+    expect(f.limits.isLimited("claude", "opus")?.resetsAt).toBe("2026-06-15T15:00:00.000Z");
+    expect(await f.limits.clear("claude:haiku", "manual")).toBe(true);
+    expect(f.limits.isLimited("claude", "opus")?.resetsAt).toBe("2026-06-15T14:00:00.000Z");
+    expect(await f.limits.clear("claude:sonnet", "manual")).toBe(true);
+    expect(f.limits.isLimited("claude", "opus")).toBeNull();
+  });
+
+  it("shares only a known OMP provider and reads pre-scope entries as model limits", async () => {
+    const f = await fixture();
+    f.add("known", "omp", "anthropic/opus");
+    f.add("unknown", "omp", "unqualified");
+    f.screens.set("known", [ompLine]);
+    f.screens.set("unknown", [ompLine]);
+    await f.status("known");
+    await f.status("unknown");
+    expect(f.limits.isLimited("omp", "anthropic/sonnet")?.resetsAt).toBe("2026-06-15T14:30:00.000Z");
+    expect(f.limits.isLimited("omp", "openai/gpt")).toBeNull();
+    expect(f.limits.isLimited("claude", "opus")).toBeNull();
+    expect(f.limits.isLimited("omp", "unqualified")).not.toBeNull();
+    expect(f.limits.isLimited("omp", undefined)).toBeNull();
+
+    const path = join(f.dir, "limits.json");
+    const file = JSON.parse(await readFile(path, "utf8"));
+    for (const entry of file.limits) delete entry.account;
+    await writeFile(path, JSON.stringify(file));
+    expect((await f.limits.list()).limits.every((entry) => entry.scope === "model")).toBe(true);
+    expect(f.limits.isLimited("omp", "anthropic/opus")).not.toBeNull();
+    expect(f.limits.isLimited("omp", "anthropic/sonnet")).toBeNull();
+  });
+
   it("writes a private strict record, caps quotes and reports separate sessions without event storms", async () => {
     const f = await fixture();
     f.add("one"); f.add("two");

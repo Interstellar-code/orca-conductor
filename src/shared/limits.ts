@@ -4,6 +4,7 @@ import { z } from "zod";
 export const LIMIT_AGENTS = ["claude", "codex", "gemini", "opencode", "omp"] as const;
 export type LimitAgent = (typeof LIMIT_AGENTS)[number];
 export type ResetFormat = "clock" | "relative" | "iso" | "none";
+export type LimitScope = "account" | "model";
 
 export const limitMatcherSchema = z.strictObject({
   id: z.string().min(1),
@@ -12,6 +13,7 @@ export const limitMatcherSchema = z.strictObject({
   match: z.union([z.strictObject({ phrase: z.string().trim().min(1) }), z.strictObject({ pattern: z.string().min(1).max(300) })]),
   text: z.string().optional(),
   reset: z.enum(["clock", "relative", "iso", "none"]).optional(),
+  scope: z.enum(["account", "model"]).optional(),
   cliVersions: z.string().optional(),
   verified: z.boolean(),
   ref: z.string().trim().min(1),
@@ -22,6 +24,7 @@ export type LimitMatcher = z.infer<typeof limitMatcherSchema>;
 export interface LimitMatch {
   matcherId: string;
   source: LimitMatcher["source"];
+  scope: LimitScope;
   quote: string;
   resetsAt: string | null;
 }
@@ -38,6 +41,13 @@ export function outcomeVerdict(agent: string, outcome: unknown): "match" | "log-
 
 export function limitKey(agent: string, model: string | undefined): string {
   return `${agent}:${model ?? "default"}`;
+}
+
+export function limitAccount(agent: string, model: string | null | undefined): string | null {
+  if (agent === "claude" || agent === "codex" || agent === "gemini") return agent;
+  if (!model || (agent !== "omp" && agent !== "opencode")) return null;
+  const slash = model.indexOf("/");
+  return slash > 0 ? `${agent}:${model.slice(0, slash)}` : null;
 }
 
 export function expiresAt(entry: { lastHitAt: string; resetsAt: string | null }): string {
@@ -108,8 +118,12 @@ export function detectLimit(
     if (/^(?:>|\$ )/.test(line)) continue;
     for (const { matcher, index } of compiled) {
       const at = index(line);
-      if (at >= 0) return { matcherId: matcher.id, source: matcher.source, quote: original.trim().slice(0, 200),
-        resetsAt: parseReset(line.slice(at), matcher.reset ?? "none", input.now) };
+      if (at < 0) continue;
+      const matched = line.slice(at);
+      const modelNamed = matcher.id === "codex-usage-limit" && /\busage limit for\s+[\w.-]+/i.test(matched);
+      return { matcherId: matcher.id, source: matcher.source, quote: original.trim().slice(0, 200),
+        scope: matcher.source === "owner" || modelNamed ? "model" : matcher.scope ?? "model",
+        resetsAt: parseReset(matched, matcher.reset ?? "none", input.now) };
     }
   }
   return null;

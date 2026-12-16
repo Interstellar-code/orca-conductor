@@ -8,7 +8,7 @@ import type {
   IntakeAbandonedOutcome, IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
   IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
 } from "./intake";
-import type { LimitAgent } from "./limits";
+import type { LimitAgent, LimitScope } from "./limits";
 import type { CollabMode, TeamMode } from "./modes";
 import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
@@ -35,6 +35,7 @@ export interface LimitView {
   resetsAt: string | null;
   expiresAt: string;
   source: "screen" | "conversation" | "start-failure" | "manual";
+  scope: LimitScope;
   matcherId: string | null;
   quote: string | null;
   hits: number;
