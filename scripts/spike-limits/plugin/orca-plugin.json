@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "conductor-spike-limits",
+  "name": "Conductor Limits Spike",
+  "version": "0.1.0",
+  "description": "Temporary, owner-run probes for agent output, status and desktop notifications.",
+  "engines": { "orca": ">=1.4.259" },
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "contributes": {
+    "panels": [{ "id": "limits-spike", "title": "Limits Spike", "icon": "activity", "entry": "panel.html" }],
+    "events": [{ "on": "agent.status.changed" }]
+  },
+  "capabilities": [
+    { "kind": "terminal:read" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "notifications:show" }
+  ]
+}
