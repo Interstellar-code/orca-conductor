@@ -317,7 +317,9 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
 
   const issuesByField = useMemo(() => {
     const map = new Map<string, Issue[]>();
-    for (const issue of check.issues) map.set(issue.field, [...(map.get(issue.field) ?? []), issue]);
+    for (const issue of check.issues) {
+      if (!issue.renderedInline) map.set(issue.field, [...(map.get(issue.field) ?? []), issue]);
+    }
     return map;
   }, [check]);
   const issuesFor = useCallback((field: string) => issuesByField.get(field) ?? [], [issuesByField]);

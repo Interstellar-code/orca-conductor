@@ -12,6 +12,8 @@ export interface Issue {
   field: string;
   level: "error" | "warning";
   message: string;
+  /** The field renders this message itself; still count it in the problem list. */
+  renderedInline?: true;
 }
 
 export interface Check {
@@ -56,7 +58,7 @@ export function roleWarningLines(scan: SkillsScan | null, role: RoleDraft): Part
 
 export function roleScanIssues(team: TeamDraft, scan: SkillsScan | null): Issue[] {
   return scan ? team.roles.flatMap((role, index) => Object.entries(roleWarningLines(scan, role)).map(([kind, message]) => ({
-    field: `roles.${index}.${kind}`, level: "warning", message,
+    field: `roles.${index}.${kind}`, level: "warning", message, renderedInline: true,
   }))) : [];
 }
 
