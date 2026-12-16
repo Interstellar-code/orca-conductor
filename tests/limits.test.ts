@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLimits, PAIR_WINDOW_MINUTES, readLimitsFile, START_WINDOW_SECONDS, type LimitHit, type LimitSession, type Limits, type StartFailureSource } from "../src/worker/limits.js";
 import { acquireWorkLock } from "../src/worker/work-lock.js";
+import { resolveFallback } from "../src/worker/fallback.js";
 import type { AppendFactoryEventInput } from "../src/shared/work-items.js";
 import {
   detectLimit,
@@ -253,6 +254,20 @@ describe("worker limit state", () => {
       expect((await f.limits.list()).limits[0]).toMatchObject({ scope: "model", resetsAt: "2026-06-15T14:00:00.000Z" });
     }
   });
+
+  it.each([[claudeLine, "codex"], ["You've hit your Opus limit", "claude"]])(
+    "chooses the next eligible model after %s", async (line, agent) => {
+      const f = await fixture();
+      f.add("a", "claude", "opus");
+      f.screens.set("a", [line]);
+      await f.status("a", "done", "failure");
+      expect(resolveFallback({
+        from: { agent: "claude", model: "opus", effort: null },
+        settings: { agents: {}, fallbacks: { "claude:opus": ["claude:sonnet", "codex:default"] } },
+        isLimited: f.limits.isLimited,
+      })).toMatchObject({ ok: true, next: { agent } });
+    },
+  );
 
   it("uses the last-expiring applicable account or model limit and clears only the named key", async () => {
     const f = await fixture();
