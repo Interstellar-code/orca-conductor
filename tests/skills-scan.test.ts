@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { skillStatus, stageSkillProblems } from "../src/shared/skills";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { skillsView } from "../src/worker/capability-catalog";
 import { createSkillsScan } from "../src/worker/skills-scan";
 
 vi.mock("node:child_process", { spy: true });
@@ -33,7 +34,8 @@ const inventory = {
     { id: "third-id", name: "shared-only", description: command, providers: ["agent-skills"], sourceKind: "home", sourceLabel: "Shared" },
   ],
 };
-const malformedMcp = { servers: [{ name: "one-tool", agentsOff: null, command, url, env: { TOKEN: token } }] };
+const server = { name: "one-tool", agentsOff: ["codex", "opencode", "copilot", "pi", "amp", "grok", "cursor", "droid", "antigravity"], command, url, env: { TOKEN: token } };
+const malformedMcp = { servers: [{ ...server, agentsOff: null }] };
 let root: string;
 let file: string;
 let clock: number;
@@ -50,10 +52,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(mcpEnabled = false) {
   const adapter = new OrcaAdapter(worker, "/fake/orca");
   const cli = vi.spyOn(adapter, "runCli").mockResolvedValue(inventory);
-  return { adapter, cli, cache: createSkillsScan({ adapter, now: () => clock, file }) };
+  return { adapter, cli, cache: createSkillsScan({ adapter, now: () => clock, file, mcpEnabled }) };
 }
 
 it("merges duplicate providers, saves only inventory labels, and restores the cache without a CLI call", async () => {
@@ -75,7 +77,7 @@ it("merges duplicate providers, saves only inventory labels, and restores the ca
   const serialized = await readFile(file, "utf8");
   for (const privateField of [token, url, command, "/private/skill-id"]) expect(serialized).not.toContain(privateField);
   expect(JSON.parse(serialized)).toEqual(cache.snapshot());
-  const restarted = createSkillsScan({ adapter, now: () => clock, file });
+  const restarted = createSkillsScan({ adapter, now: () => clock, file, mcpEnabled: false });
   expect(restarted.snapshot()).toEqual(scan);
   expect(await restarted.ensureFresh(ageLimit, 15_000)).toEqual(scan);
   expect(cli).toHaveBeenCalledTimes(1);
@@ -97,7 +99,7 @@ it.each([
   const raw = await readFile(file, "utf8");
   expect(raw).not.toContain(command);
   expect(raw).not.toContain(token);
-  expect(createSkillsScan({ adapter, now: () => clock, file }).snapshot()).toEqual(bad);
+  expect(createSkillsScan({ adapter, now: () => clock, file, mcpEnabled: false }).snapshot()).toEqual(bad);
 });
 
 it.each([
@@ -112,7 +114,7 @@ it.each([
     callback(error as ExecFileException | null, stdout, command);
     return {} as ChildProcess;
   });
-  const result = await createSkillsScan({ adapter, now: () => clock, file }).scan();
+  const result = await createSkillsScan({ adapter, now: () => clock, file, mcpEnabled: false }).scan();
   expect(subprocess.mock.lastCall?.[1]).toEqual(expect.arrayContaining(["skills", "installed", "--json"]));
   expect(subprocess.mock.lastCall?.[2]).toMatchObject({ timeout: 20_000 });
   expect(result).toMatchObject({ cli, agents: { claude: { skills: "unreadable", skillsError: { kind } } } });
@@ -173,6 +175,54 @@ it("uses one in-flight promise and lets a stage use the old rows after its 15-se
   expect(await first).toMatchObject({ scannedAt: new Date(clock).toISOString(), scanning: false, entries: [] });
 });
 
+it("projects registered servers and keeps each good inventory when the other call fails", async () => {
+  const { adapter, cli, cache } = setup(true);
+  let skills: unknown = inventory;
+  let mcp: unknown = { servers: [server] };
+  cli.mockImplementation(async <T,>(args: string[]) => (args[0] === "mcp" ? mcp : skills) as T);
+  const good = await cache.scan();
+  expect(cli.mock.calls).toEqual([[["skills", "installed"], 20_000], [["mcp", "list"], 20_000]]);
+  expect(good.entries.at(-1)).toEqual({ name: "one-tool", kind: "mcp", source: "Orca", agents: ["claude"] });
+  expect(skillStatus(good, "claude", "prefix:ONE-TOOL", "mcp")).toBe("found");
+  expect(skillStatus(good, "codex", "one-tool", "mcp")).toBe("missing");
+  expect(skillStatus(good, "codex", "agent-only-tool", "mcp")).toBe("unknown");
+  expect(good.agents.omp).toEqual({ skills: "unsupported", mcp: "unsupported" });
+  expect(good.agents.opencode).toEqual({ skills: "unsupported", mcp: "ok" });
+
+  clock += ageLimit + 1;
+  skills = { skills: [] };
+  mcp = malformedMcp;
+  const partial = await cache.scan();
+  expect(partial.entries).toEqual([good.entries.at(-1)]);
+  expect(partial.scannedAt).toBe(good.scannedAt);
+  expect(partial.agents.claude).toMatchObject({ skills: "ok", mcp: "unreadable", mcpError: { kind: "unreadable" } });
+  expect(skillStatus(partial, "claude", "one-tool", "mcp")).toBe("unknown");
+  expect(skillStatus(partial, "claude", "review")).toBe("missing");
+  expect(createSkillsScan({ adapter, file, mcpEnabled: true }).snapshot()).toEqual(partial);
+
+  skills = { skills: [{}] };
+  mcp = { servers: [server] };
+  const recoveredMcp = await cache.scan();
+  expect(skillStatus(recoveredMcp, "claude", "one-tool", "mcp")).toBe("found");
+  expect(skillStatus(recoveredMcp, "claude", "review")).toBe("unknown");
+  for (const privateField of [token, url, command]) {
+    expect(JSON.stringify(skillsView(good))).not.toContain(privateField);
+    expect(JSON.stringify(skillsView(partial))).not.toContain(privateField);
+    expect(await readFile(file, "utf8")).not.toContain(privateField);
+  }
+});
+
+it("does not treat an MCP-only ENOENT as a missing CLI when skills were read", async () => {
+  const { cli, cache } = setup(true);
+  cli.mockImplementation(async <T,>(args: string[]) => {
+    if (args[0] === "mcp") throw Object.assign(new Error(command), { code: "ENOENT" });
+    return inventory as T;
+  });
+  const result = await cache.scan();
+  expect(result).toMatchObject({ cli: "ok", agents: { claude: { mcp: "unreadable", mcpError: { kind: "failed" } } } });
+  expect(skillStatus(result, "claude", "review")).toBe("found");
+});
+
 it("does not run MCP while off or leak obsolete MCP rows into the snapshot or rewritten cache", async () => {
   const { adapter, cli, cache } = setup();
   cli.mockImplementation(async <T,>(args: string[]) => (args[0] === "mcp" ? malformedMcp : inventory) as T);
@@ -180,7 +230,7 @@ it("does not run MCP while off or leak obsolete MCP rows into the snapshot or re
   await writeFile(file, JSON.stringify({
     ...good, entries: [...good.entries, { ...malformedMcp.servers[0], kind: "mcp", source: "Orca", agents: ["claude"] }],
   }));
-  const restarted = createSkillsScan({ adapter, now: () => clock, file });
+  const restarted = createSkillsScan({ adapter, now: () => clock, file, mcpEnabled: false });
   expect(restarted.snapshot()).toEqual(good);
   await restarted.scan();
   expect(cli.mock.calls).toEqual([[["skills", "installed"], 20_000], [["skills", "installed"], 20_000]]);

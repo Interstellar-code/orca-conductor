@@ -83,6 +83,8 @@ describe("stageSkillProblems", () => {
   it("warns for role-only missing skills and disabled MCP servers, with no warning on unknown names", () => {
     const role: Role = { ...member, skills: { mode: "only", names: ["review", "shared-only"] }, mcp: { mode: "add", names: ["ZeroAgentTool", "unlisted"] } };
     expect(roleSkillWarnings(scan, role)).toEqual({ skill: ["review"], mcp: ["ZeroAgentTool"] });
+    const off = { ...scan, agents: { ...scan.agents, [role.agent]: { ...ready, mcp: "off" as const } } };
+    expect(roleSkillWarnings(off, role)).toEqual({ skill: ["review"], mcp: [] });
     expect(roleSkillWarnings({ ...scan, scannedAt: null }, role)).toEqual({ skill: [], mcp: [] });
     const withRole = { ...team, roles: [role] };
     const withKnownStage: SkillsScan = { ...scan, entries: [...scan.entries, { name: "present", kind: "skill", source: "Orca", agents: ["claude", "codex"] }] };

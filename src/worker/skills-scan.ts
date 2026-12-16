@@ -10,7 +10,9 @@ import { writeAtomic } from "./atomic-write";
 
 // Until S2 C3 verifies additional mappings, only explicit agent providers prove availability.
 const providerAgents = { claude: "claude", codex: "codex", "agent-skills": null } as const;
-const MCP_SCAN_ENABLED = false;
+const MCP_SCAN_ENABLED = true;
+const mcpAgents = ["claude", "codex", "opencode", "copilot", "pi", "amp", "grok", "cursor", "droid", "antigravity"] as const;
+const scanAgentIds = [...new Set([...KNOWN_AGENTS, ...mcpAgents])];
 const MAX_AGE_MS = 30 * 60_000;
 
 const name = z.string().trim().min(1);
@@ -20,6 +22,8 @@ const installedSkills = z.object({ skills: z.array(z.object({
   sourceKind: z.enum(["home", "plugin", "bundled"]),
   sourceLabel: name,
 })) });
+// Orca lists its registrations only. Never copy configuration fields from a server.
+const installedMcp = z.object({ servers: z.array(z.object({ name, agentsOff: z.array(z.string()) })) });
 
 const diagnosticText: Record<SkillReadErrorKind, string> = {
   failed: "The Orca CLI call failed.",
@@ -41,27 +45,47 @@ const persistedScan = z.object({
     name,
     kind: z.enum(["skill", "plugin-skill", "mcp"]),
     source: name,
-    agents: z.array(z.enum(KNOWN_AGENTS)),
+    agents: z.array(z.enum(scanAgentIds)),
   })),
   sharedSkillNames: z.array(name),
 });
 
-function skillAgents(result: "ok" | "unsupported" | SkillReadErrorKind): SkillsScan["agents"] {
-  const status: AgentSkillsScan = result === "ok" || result === "unsupported"
-    ? { skills: result, mcp: "off" }
-    : { skills: "unreadable", skillsError: { kind: result, text: diagnosticText[result] }, mcp: "off" };
-  return Object.fromEntries(KNOWN_AGENTS.map((agent) => [
-    agent, Object.hasOwn(providerAgents, agent) ? status : { skills: "unsupported", mcp: "off" },
-  ]));
+type ReadStatus = "ok" | "unsupported" | SkillReadErrorKind;
+
+function scanAgents(skills: ReadStatus, mcp: ReadStatus | "off"): SkillsScan["agents"] {
+  return Object.fromEntries(scanAgentIds.map((agent) => {
+    const status: AgentSkillsScan = { skills: "unsupported", mcp: mcp === "off" ? "off" : "unsupported" };
+    if (Object.hasOwn(providerAgents, agent) && skills !== "unsupported") {
+      status.skills = skills === "ok" ? "ok" : "unreadable";
+      if (skills !== "ok") status.skillsError = { kind: skills, text: diagnosticText[skills] };
+    }
+    if (mcp !== "off" && mcp !== "unsupported" && mcpAgents.some((id) => id === agent)) {
+      status.mcp = mcp === "ok" ? "ok" : "unreadable";
+      if (mcp !== "ok") status.mcpError = { kind: mcp, text: diagnosticText[mcp] };
+    }
+    return [agent, status];
+  }));
 }
 
-function readCache(file: string): SkillsScan | null {
+type Inventory<T> = { ok: true; data: T } | { ok: false; kind: SkillReadErrorKind; cliMissing: boolean };
+async function readInventory<T>(read: () => Promise<unknown>, schema: z.ZodType<T>): Promise<Inventory<T>> {
+  try {
+    const parsed = schema.safeParse(await read());
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false, kind: "unreadable", cliMissing: false };
+  } catch (error) {
+    const failure = error as { code?: string; cliFailure?: string } | null;
+    const diagnostic = failure?.cliFailure;
+    return { ok: false, kind: diagnostic === "timeout" || diagnostic === "unreadable" ? diagnostic : "failed", cliMissing: failure?.code === "ENOENT" };
+  }
+}
+
+function readCache(file: string, mcpEnabled: boolean): SkillsScan | null {
   try {
     if (!validateFactoryPaths(undefined, dirname(file)) || !validateStateFile(file)) return null;
     const parsed = persistedScan.safeParse(JSON.parse(readFileSync(file, "utf8")));
     if (!parsed.success) return null;
     const scan = parsed.data;
-    if (!MCP_SCAN_ENABLED) {
+    if (!mcpEnabled) {
       scan.entries = scan.entries.filter(({ kind }) => kind !== "mcp");
       for (const agent of Object.values(scan.agents)) {
         agent.mcp = "off";
@@ -97,38 +121,47 @@ type ScanOptions = {
   adapter: Pick<OrcaAdapter, "skillsInstalled" | "mcpServers" | "cliPath">;
   now?: () => number;
   file?: string;
+  mcpEnabled?: boolean;
 };
 
-export function createSkillsScan({ adapter, now = Date.now, file }: ScanOptions) {
+export function createSkillsScan({ adapter, now = Date.now, file, mcpEnabled = MCP_SCAN_ENABLED }: ScanOptions) {
   const cachePath = () => file ?? join(conductorStateRoot(), "skills-scan.json");
   let current: SkillsScan = {
-    scannedAt: null, scanning: false, cli: adapter.cliPath ? "ok" : "missing", agents: skillAgents("unsupported"), entries: [], sharedSkillNames: [],
+    scannedAt: null, scanning: false, cli: adapter.cliPath ? "ok" : "missing",
+    agents: scanAgents("unsupported", mcpEnabled ? "unsupported" : "off"), entries: [], sharedSkillNames: [],
   };
   try {
-    current = readCache(cachePath()) ?? current;
+    current = readCache(cachePath(), mcpEnabled) ?? current;
   } catch {
     // An unavailable state directory does not prevent an in-memory scan.
   }
   if (!adapter.cliPath) current = { ...current, cli: "missing" };
   let inFlight: Promise<SkillsScan> | null = null;
 
-  function fail(previous: SkillsScan, error: SkillReadErrorKind, cli: SkillsScan["cli"]): SkillsScan {
-    return { ...previous, scannedAt: previous.scannedAt ?? new Date(now()).toISOString(), cli, agents: skillAgents(error), scanning: false };
-  }
-
   async function collect(previous: SkillsScan): Promise<SkillsScan> {
-    let listing: unknown;
-    try {
-      listing = await adapter.skillsInstalled();
-    } catch (error) {
-      const failure = error as { code?: string; cliFailure?: string } | null;
-      const missing = !adapter.cliPath || failure?.code === "ENOENT";
-      const diagnostic = failure?.cliFailure;
-      return fail(previous, diagnostic === "timeout" || diagnostic === "unreadable" ? diagnostic : "failed", missing ? "missing" : "ok");
+    const [skills, mcp] = await Promise.all([
+      readInventory(() => adapter.skillsInstalled(), installedSkills),
+      mcpEnabled ? readInventory(() => adapter.mcpServers(), installedMcp) : null,
+    ]);
+    const result = skills.ok ? projectSkills(skills.data.skills) : {
+      entries: previous.entries.filter(({ kind }) => kind !== "mcp"),
+      sharedSkillNames: previous.sharedSkillNames,
+    };
+    if (mcp?.ok) {
+      for (const { name, agentsOff } of mcp.data.servers) {
+        result.entries.push({ name, kind: "mcp", source: "Orca", agents: mcpAgents.filter((agent) => !agentsOff.includes(agent)) });
+      }
+    } else if (mcp) {
+      for (const entry of previous.entries) if (entry.kind === "mcp") result.entries.push(entry);
     }
-    const parsed = installedSkills.safeParse(listing);
-    if (!parsed.success) return fail(previous, "unreadable", "ok");
-    return { ...projectSkills(parsed.data.skills), scannedAt: new Date(now()).toISOString(), scanning: false, cli: "ok", agents: skillAgents("ok") };
+    const missing = !adapter.cliPath || (!skills.ok && !mcp?.ok && (skills.cliMissing || mcp?.cliMissing));
+    return {
+      ...result,
+      scannedAt: (skills.ok && (!mcp || mcp.ok) ? null : previous.scannedAt) ?? new Date(now()).toISOString(),
+      scanning: false,
+      cli: missing ? "missing" : "ok",
+      agents: scanAgents(skills.ok ? "ok" : skills.kind, mcp ? (mcp.ok ? "ok" : mcp.kind) : "off"),
+    };
   }
 
   function fresh(maxAgeMs: number): boolean {
