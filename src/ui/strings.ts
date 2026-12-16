@@ -2017,6 +2017,7 @@ export const STRINGS = {
     "runEnded": "{{title}} ended.",
     "runOutsideScope": "This run is outside the current project scope.",
     "openPanel": "Open in the Conductor panel",
+    "stalledHandoff": "Opens the Conductor panel to confirm.",
     "openPanelFailed": "Could not open the Conductor panel: {{error}}",
     "unavailable": "Undo is available in sidebar Approvals."
    },

@@ -994,7 +994,7 @@
           const view = await readApprovals(input);
           return overviewRead("preview", input, overview === "incomplete" ? { ...view, problems: ["Approval data is incomplete."] } : view);
         }
-        if (sidebar && ["out-of-credits", "held-for-you"].includes(fixtureKey) && window.__limitsWorker
+        if (sidebar && ["out-of-credits", "held-for-you", "escalation-stalled"].includes(fixtureKey) && window.__limitsWorker
           && ["approvals", "retryCard", "takeOverCard"].includes(method)) {
           approvalRequests.push({ name, input });
           if (method !== "approvals") window.__limitsRequests.push({ name, input });

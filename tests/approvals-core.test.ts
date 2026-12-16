@@ -76,7 +76,9 @@ describe("approval card controls", () => {
     for (const reason of ["out-of-credits", "agent-off", "skill-missing"] as const) {
       expect(approvalControls("escalation", reason, { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["retry", "take-over"]);
     }
-    expect(approvalControls("escalation", "stalled", { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["take-over"]);
+    expect(approvalControls("escalation", "stalled", { links: ["item"] }).actions).toMatchObject([
+      { name: "take-over", enabled: true },
+    ]);
     expect(approvalControls("escalation", "flow-problems", { links: ["run", "item"] })).toEqual({ actions: [], links: [{ kind: "item", label: "Open item" }] });
     expect(approvalControls("ui-check", null, { links: ["run-report"] })).toEqual({ actions: [], links: [] });
   });

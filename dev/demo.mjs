@@ -53,7 +53,7 @@ async function prepare(root, name) {
       return settings.settings();
     },
     async limitApproval(scenario, method, input) {
-      if (!approvalHost || (scenario !== "out-of-credits" && scenario !== "held-for-you")) throw new Error("Unknown limits approval fixture.");
+      if (!approvalHost || !["out-of-credits", "held-for-you", "escalation-stalled"].includes(scenario)) throw new Error("Unknown limits approval fixture.");
       if (!approvalFixtures.has(scenario)) approvalFixtures.set(scenario, approvalHost(join(out, scenario), scenario));
       return (await approvalFixtures.get(scenario)).request(method, input);
     },
