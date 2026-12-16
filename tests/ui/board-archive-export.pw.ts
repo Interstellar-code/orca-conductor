@@ -54,7 +54,9 @@ test("archive export remains selectable when copying fails and does not follow a
   await page.getByRole("button", { name: /Run R2/ }).click();
   await expect(page.getByRole("heading", { name: "Run R2", exact: true })).toBeVisible();
   await expect(page.getByText(/claude-code \/ opus/)).toBeVisible();
-  await expect(page.getByText("Reopen item: This item is in a live run.")).toBeVisible();
+  const reason = page.getByText("Follow-up run and Reopen item are off. This item is in a live run.");
+  await expect(reason).toBeVisible();
+  await expect(reason.getByRole("button", { name: "Open its live run →" })).toBeVisible();
   await expect(text).toHaveCount(0);
   await page.getByRole("button", { name: "Open its live run →" }).click();
   await expect(page.getByRole("region", { name: "Run report" })).toContainText("#36 Rebrand Ensemble to Conductor");
