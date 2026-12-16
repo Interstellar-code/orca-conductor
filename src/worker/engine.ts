@@ -480,7 +480,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     if (prior?.status === "active") await runs.mutate(prior.id, (run) => run.status !== "active" ? run : {
       ...endRun(run, { endReason: "replaced", now: at }), supersededBy: intent.successorRunId, restarting: undefined,
     });
-    if (old && !old.endedAt) await runs.patchLead(old.terminalId, { endedAt: at, closePending: true });
+    if (old && !old.closePending) await runs.patchLead(old.terminalId, { endedAt: old.endedAt ?? at, closePending: true });
     const flow = item.flow!;
     const { replacement: _, ...rest } = flow;
     await save(item.id, { ...rest, pendingEffect: { ...flow.pendingEffect!, started: true }, workspacePath: receipt.workspacePath,

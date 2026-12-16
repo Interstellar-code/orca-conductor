@@ -1491,8 +1491,11 @@ async function leadLimitState(lead: LeadSession): Promise<"idle" | "gone" | null
 
 export async function replacementBusy(intent: ReplacementIntent): Promise<string | null> {
   const run = intent.predecessorRunId ? store.get(intent.predecessorRunId) : undefined;
-  if (run?.status === "active") {
+  if (intent.predecessorRunId && !run) return `The predecessor team (${intent.predecessorRunId})`;
+  if (run) {
     const adapter = orca();
+    // Closure ends Conductor's bookkeeping, not the agents' turns.
+    const closed = run.status === "closed";
     for (const member of run.members) {
       if (member.limit?.outcome === "stopping") return member.title;
       if (member.closedAt) continue;
@@ -1503,10 +1506,14 @@ export async function replacementBusy(intent: ReplacementIntent): Promise<string
         const sessionId = adapter.agents.get(id)?.sessionId ?? store.member(id)?.agentSessionId ?? member.limit?.sessionId;
         const live = await scopedChatState(id, `${run.id}/${id}`, run.workspaceId, sessionId,
           /^[^\s:]+$/.test(handleSession) ? handleSession : undefined);
-        if (live !== "gone" && (live === null || assigned || live === "working" || live === "blocked")) return member.title;
+        if (live !== "gone" && (closed ? live !== "done" : live === null || assigned || live === "working" || live === "blocked")) return member.title;
       } else {
         const live = adapter.stateOf(id);
-        if ((assigned || live === "working" || live === "blocked") && await adapter.terminalAlive(id)) return member.title;
+        if (closed) {
+          if (live === "done" || !await adapter.terminalAlive(id)) continue;
+          if (live || !run.workspaceId || !(await adapter.listAgents(run.workspaceId))
+            .some((row) => row.terminalId === id && row.state === "done")) return member.title;
+        } else if ((assigned || live === "working" || live === "blocked") && await adapter.terminalAlive(id)) return member.title;
       }
     }
     if (isStaffing(run.id)) return "A teammate still starting";
