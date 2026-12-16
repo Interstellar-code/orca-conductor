@@ -33,6 +33,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 import type { Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
+import type { LimitsView } from "../src/shared/views";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -988,6 +989,14 @@ describe("delegation through agent-team", () => {
     await store.setLead({ ...lead("auto") });
     expect((await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "x" }] })).isError).toBe(false);
     expect(store.lead("lead1")!.locked).toBe("delegation");
+  });
+
+  it("does not expose limits clearing through agent-team", async () => {
+    await store.setLead(lead("delegation"));
+    await store.setMember({ terminalId: "term_writer", leadTerminalId: "lead1", role: "writer", agent: "claude", title: "writer", createdAt: new Date().toISOString() });
+    expect(await shim("term_writer", "limits", { args: ["clear", "claude:haiku"] })).toMatchObject({
+      isError: true, text: expect.stringContaining('Unknown command "limits".'),
+    });
   });
 
   it("explains a bad input with the command's fields", async () => {
@@ -2443,7 +2452,7 @@ describe("limit detection through the worker status hook", () => {
     const handle = id.startsWith("structured-agent-session-") ? { paneKey: `${id}:pane` } : { terminalId: id };
     events.get("agent.status.changed")!({ ...handle, workspaceId: "w", state, ...(outcome ? { mainAgent: { outcome } } : {}) } as never);
   };
-  const list = async () => await handlers.get("api.limits")!({}, {} as never) as limitsModule.LimitsView;
+  const list = async () => await handlers.get("api.limits")!({}, {} as never) as LimitsView;
   const eventLog = () => new EventLog(namespace).list();
 
   it.each([
@@ -2460,6 +2469,37 @@ describe("limit detection through the worker status hook", () => {
     expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "conductor", action: "limit-hit", data: expect.objectContaining({ key, sessionId: id, quote: text }) })]));
     expect(await handlers.get("api.clearLimit")!({ key }, {} as never)).toEqual({ ok: true });
     expect((await list()).limits).toEqual([]);
+  });
+
+  it("writes the hit and manual clear event copy and data", async () => {
+    const quote = "Anthropic account usage limit reached; resets in 2h30m";
+    screen = [quote];
+    status("term_omp", "done");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    const hit = hits[0];
+    const reset = new Date(hit.resetsAt!).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-hit", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: `OMP · fast hit its usage limit (resets ${reset})`,
+      data: { key: "omp:fast", agent: "omp", model: "fast", source: "screen", matcherId: "omp-account-limit-reset", resetsAt: hit.resetsAt, sessionId: "term_omp", runId: hit.runId, quote },
+    })]));
+    expect(await handlers.get("api.clearLimit")!({ key: "omp:fast" }, {} as never)).toEqual({ ok: true });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-cleared", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: "OMP · fast is available again", data: { key: "omp:fast", reason: "manual" },
+    })]));
+  });
+
+  it("persists and signals a hit when the event log rejects it", async () => {
+    vi.spyOn(EventLog.prototype, "append").mockRejectedValue(new Error("event append failure"));
+    screen = ["You've hit your session limit"];
+    status("term_claude", "done", "failure");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "term_claude", source: "screen", matcherId: "claude-session-limit", firstForKey: true });
+    expect(JSON.parse(readFileSync(join(realpathSync(root), ".orca-conductor", "limits.json"), "utf8"))).toMatchObject({
+      version: 1, limits: [expect.objectContaining({ key: "claude:haiku", quote: "You've hit your session limit" })],
+    });
+    expect(logs).toEqual(expect.arrayContaining([expect.stringContaining("limits: event limit-hit: Error: event append failure")]));
   });
 
   it("ignores a successful chat reply, a nonmatching screen and working status", async () => {

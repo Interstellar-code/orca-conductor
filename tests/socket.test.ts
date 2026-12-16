@@ -10,7 +10,8 @@ import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { currentFile, rootKey, socketOwner, socketPath } from "../src/shared/paths";
 import type { ShimRequest } from "../src/shared/ipc";
-import type { Api } from "../src/worker/api";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { createApi, type Api } from "../src/worker/api";
 import { handleClient } from "../src/worker/client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
 import { checkTeam } from "../src/shared/team";
@@ -28,6 +29,7 @@ import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
 import { IntakeSweep } from "../src/worker/intake-sweep";
 import { privateSocketFolder } from "../src/worker/listen";
+import { createLimits } from "../src/worker/limits";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -110,6 +112,54 @@ describe.skipIf(uid === undefined)("the commands", () => {
         child.stdin?.end(stdin);
       });
   };
+
+  it("carries the complete limits API response and clear requests through the real CLI socket", async () => {
+    const home = join(base, "home");
+    mkdirSync(home, { mode: 0o700 });
+    const run = await command("orca-conductor", join(base, "plugin"));
+    const socket = join(base, "limits.sock");
+    const since = "2026-12-16T10:05:00.000Z";
+    const stored = { since, source: "screen", matcherId: "example", quote: "usage limit", hits: 1, lastHitAt: since, projectId: null, runId: null };
+    writeFileSync(join(home, "limits.json"), JSON.stringify({ version: 1, limits: [
+      { ...stored, key: "claude:haiku", agent: "claude", model: "haiku", resetsAt: null },
+      { ...stored, key: "omp:default", agent: "omp", model: null, resetsAt: "2026-12-16T10:35:00.000Z" },
+    ] }));
+    const events = new EventLog(home);
+    const limits = createLimits({
+      dir: home, now: () => new Date(since), sessionOf: () => undefined, ownerSettings: () => undefined,
+      readScreen: async () => [], readConversation: async () => [], alive: async () => true, endedByWorker: () => false,
+      appendEvent: (entry, at) => events.append(entry, at), log: () => {},
+    });
+    const api = createApi({ adapter: {} as OrcaAdapter, store: new Store(home), workItems: new WorkItems(home), eventLog: events, limits,
+      settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    const server = await serve(socket, async (line) => JSON.stringify(await handleClient(JSON.parse(line) as ShimRequest, {
+      api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [],
+    })));
+    const env = { HOME: home, ORCA_CONDUCTOR_SOCKET: socket };
+    try {
+      const json = await run(["limits", "--json"], env);
+      expect(json).toMatchObject({ code: 0, err: "" });
+      const view = await api.limits();
+      expect(view.limits.map(({ key }) => key)).toEqual(["omp:default", "claude:haiku"]);
+      expect(JSON.parse(json.out)).toEqual(view);
+      const text = await run(["limits"], env);
+      expect(text).toMatchObject({ code: 0, err: "" });
+      expect(text.out.trim().split("\n").map((line) => line.split(" limited since")[0])).toEqual(["default", "haiku"]);
+      expect(await run(["limits", "clear", "haiku"], env)).toMatchObject({ code: 0, err: "" });
+      expect((await api.limits()).limits.map(({ key }) => key)).toEqual(["omp:default"]);
+      expect(await run(["limits", "clear", "omp:default"], env)).toMatchObject({ code: 0 });
+      expect(await run(["limits"], env)).toMatchObject({ code: 0, out: expect.stringContaining("No model is limited.") });
+      expect(await run(["limits", "clear", "haiku"], env)).toMatchObject({ code: 1, err: expect.stringContaining("No such limit.") });
+      writeFileSync(join(home, "limits.json"), "{damaged");
+      const damaged = await api.limits();
+      expect(damaged.problem).toMatch(/invalid.json/i);
+      expect(await run(["limits"], env)).toEqual({ code: 0, out: `No model is limited.\n${damaged.problem}\n`, err: "" });
+      expect(readFileSync(join(home, "limits.json"), "utf8")).toBe("{damaged");
+    } finally {
+      limits.stop();
+      server.close();
+    }
+  });
 
   it("agent-team honors explicit response exit codes without changing output streams", async () => {
     const home = join(base, "home");

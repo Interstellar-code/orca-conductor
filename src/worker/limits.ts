@@ -5,6 +5,7 @@ import { z } from "zod";
 import { BUILTIN_LIMIT_MATCHERS } from "../shared/limits-phrases";
 import { detectLimit, expiresAt, LIMIT_AGENTS, limitKey, outcomeVerdict, OUTCOME_FIRST_AGENTS, ownerLimitMatchers, type LimitAgent, type LimitMatcher } from "../shared/limits";
 import { conductorStateRoot, validateFactoryPaths, validateStateFile } from "../shared/paths";
+import type { LimitSessionView, LimitView, LimitsView } from "../shared/views";
 import type { AppendFactoryEventInput } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import { acquireWorkLock } from "./work-lock";
@@ -83,17 +84,6 @@ export interface LimitSession {
   projectId?: string | null;
   workspaceId?: string | null;
   itemId?: string | null;
-}
-
-type StuckSession = Pick<LimitHit, "sessionId" | "role" | "runId" | "memberRole" | "projectId" | "workspaceId">;
-export type LimitView = Omit<LimitEntry, "lastHitAt" | "projectId" | "runId"> & { expiresAt: string; active: boolean; sessions: StuckSession[] };
-type BuiltinView = Pick<LimitMatcher, "id" | "verified"> & { text: string; cliVersions: string | null };
-export interface LimitsView {
-  ok: boolean;
-  now: string;
-  limits: LimitView[];
-  builtin: Record<LimitAgent, BuiltinView[]>;
-  problem: string | null;
 }
 
 export function builtinLimitViews(): LimitsView["builtin"] {
@@ -193,7 +183,7 @@ export function createLimits(deps: LimitsDeps): Limits {
   const turns = new Map<string, Turn>();
   const starts = new Map<string, MemberStart>();
   const failures = new Map<string, FailureCount>();
-  const stuck = new Map<string, { key: string; session: StuckSession }>();
+  const stuck = new Map<string, { key: string; session: LimitSessionView }>();
   const listeners = new Set<Listener>();
   const itemIds = new Map<string, string>();
   const hitEventMinutes = new Map<string, number>();
@@ -335,7 +325,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       const { entry, previous } = await update({ relative, entry: { key, agent: session.agent, model, since: at, resetsAt,
         source, matcherId, quote, hits: 1, lastHitAt: at, projectId, runId } });
       if (stopped || !entry) return;
-      const details: StuckSession = { sessionId: id, role: session.role, runId, projectId,
+      const details: LimitSessionView = { sessionId: id, role: session.role, runId, projectId,
         memberRole: session.memberRole ?? null, workspaceId: session.workspaceId ?? workspaceId };
       stuck.set(id, { key, session: details });
       const expiry = expiresAt(entry);
@@ -427,7 +417,9 @@ export function createLimits(deps: LimitsDeps): Limits {
     let owner: LimitMatcher[] = [];
     if (session.projectId && lines.length) {
       try {
-        owner = ownerLimitMatchers(await deps.ownerSettings(id), session.agent);
+        // F16.2 adds this field to the factory schema. The matcher also checks the array at runtime.
+        const settings = await deps.ownerSettings(id) as Parameters<typeof ownerLimitMatchers>[0];
+        owner = ownerLimitMatchers(settings, session.agent);
       } catch (error) {
         if (current()) deps.log(`limits: settings read: ${String(error)}`);
       }
@@ -566,7 +558,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       return enqueue(async () => {
         if (!stopped) await refresh();
         const now = deps.now();
-        const sessions = new Map<string, StuckSession[]>();
+        const sessions = new Map<string, LimitSessionView[]>();
         for (const [id, value] of stuck) {
           const current = deps.sessionOf(id);
           if (!current || limitKey(current.agent, current.model) !== value.key) continue;

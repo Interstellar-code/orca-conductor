@@ -1056,6 +1056,33 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       return ok(items.length ? items.map((item) => `${item.label}  ${item.status}  ${item.title} · ${item.currentStage ?? "-"} · ${item.projectName ?? "-"} · ${item.runCount} runs`) : ["No items match."], { items });
     }
 
+    case "limits": {
+      if (words.length && (words[0] !== "clear" || words.length !== 2)) {
+        return fail(`Usage: ${CLIENT_BIN} limits [clear <model|key>]`);
+      }
+      const view = await api.limits();
+      if (!view.ok) return { ...fail(view.problem ?? "Limit detection is not running."), data: view };
+      if (words[0] === "clear") {
+        const name = words[1]!;
+        let key = view.limits.find((limit) => limit.key === name)?.key;
+        if (!key) {
+          const keys = view.limits.filter((limit) => (limit.model ?? "default") === name).map((limit) => limit.key);
+          if (keys.length > 1) return fail(`Model "${name}" matches multiple limits: ${keys.join(", ")}. Use a key.`);
+          key = keys[0];
+        }
+        if (!key) return fail("No such limit.");
+        const result = await api.clearLimit({ key });
+        return result.ok ? ok([`Cleared the limit for ${key}.`], result) : fail(result.error);
+      }
+
+      const clock = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      const lines = view.limits.filter((limit) => limit.active).map(({ model, since, resetsAt, expiresAt }) =>
+        `${model ?? "default"} limited since ${since}; ${resetsAt ? `resets at ${clock(resetsAt)}` : `reset time unknown, assumed free by ${clock(expiresAt)}`}`,
+      );
+      if (!lines.length) lines.push("No model is limited.");
+      return ok([...lines, view.problem], view);
+    }
+
     case "events": {
       for (const flag of ["limit", "item", "run", "kind", "before"] as const) if (isBlankFlag(flags[flag])) return fail(`--${flag} needs a value.`);
       const query: EventsQuery = {};

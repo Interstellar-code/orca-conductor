@@ -120,6 +120,71 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; preset
   return { run, started, sent, queries, factory };
 }
 
+describe("limits CLI", () => {
+  const since = "2026-12-16T10:05:00.000Z";
+  const reset = "2026-12-16T15:04:00.000Z";
+  const expiry = "2026-12-16T16:07:00.000Z";
+  const time = (value: string) => {
+    const date = new Date(value);
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  };
+  const entry = (key: string, model: string, resetsAt: string | null, active = true) => ({
+    key, agent: key.split(":")[0], model, since, resetsAt, expiresAt: resetsAt ?? expiry,
+    source: "screen", matcherId: "example", quote: "limit reached", hits: 2, active, sessions: [],
+  });
+  const entries = [entry("claude:haiku", "haiku", reset), entry("codex:gpt-5.5", "gpt-5.5", null), entry("omp:old", "old", reset, false)];
+  const view = { ok: true, now: since, limits: entries, builtin: { claude: [], codex: [], gemini: [], opencode: [], omp: [] }, problem: "Limits file is damaged." };
+  const commands = (limits = view) => {
+    const clearLimit = vi.fn(async ({ key }: { key: string }) => key === "missing" ? { ok: false, error: "No such limit." } : { ok: true });
+    const api = { limits: async () => limits, clearLimit } as unknown as Api;
+    const run = (...args: string[]) => handleClient({ command: "limits", input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/", client: true },
+      { api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] });
+    return { run, clearLimit };
+  };
+
+  it("lists active model labels with local reset times and the problem", async () => {
+    const { run } = commands();
+    const result = await run();
+    expect(result.isError).toBe(false);
+    const lines = result.text.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("haiku");
+    expect(lines[0]).toContain(`limited since ${since}`);
+    expect(lines[0]).toContain(`resets at ${time(reset)}`);
+    expect(lines[1]).toContain("gpt-5.5");
+    expect(lines[1]).toContain(`limited since ${since}`);
+    expect(lines[1]).toContain(`reset time unknown, assumed free by ${time(expiry)}`);
+    expect(result.text).not.toContain("old");
+    expect(result.text).toContain(view.problem);
+    expect((await run("--json")).data).toEqual(view);
+  });
+
+  it("reports no active limits without hiding a problem", async () => {
+    const { run } = commands({ ...view, limits: [entries[2]!] });
+    expect(await run()).toMatchObject({ isError: false, text: expect.stringContaining("No model is limited.") });
+    expect((await run()).text).toContain(view.problem);
+  });
+
+  it("clears exact keys or unambiguous model names and refuses ambiguity or unknown names", async () => {
+    const { run, clearLimit } = commands({ ...view, limits: [...entries, entry("omp:haiku", "haiku", null)] });
+    const ambiguous = await run("clear", "haiku");
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous.text).toContain("claude:haiku");
+    expect(ambiguous.text).toContain("omp:haiku");
+    expect(clearLimit).not.toHaveBeenCalled();
+    expect((await run("clear", "claude:haiku")).isError).toBe(false);
+    expect((await run("clear", "gpt-5.5")).isError).toBe(false);
+    expect(clearLimit.mock.calls).toEqual([[{ key: "claude:haiku" }], [{ key: "codex:gpt-5.5" }]]);
+    expect(await run("clear", "missing")).toMatchObject({ isError: true, text: expect.stringContaining("No such limit.") });
+  });
+
+  it("advertises list and clear in client help", async () => {
+    const help = (await harness().run("help")).text;
+    expect(help).toContain("orca-conductor limits");
+    expect(help).toContain("orca-conductor limits clear <model|key>");
+  });
+});
+
 describe("orca-conductor's arguments", () => {
   it("takes values only for flags that have them, so a switch never swallows the request", () => {
     expect(parseArgs({ args: ["~/app", "--team", "web", "--wait", "Add", "dark mode"] })).toEqual({ words: ["~/app", "Add", "dark mode"], flags: { team: "web", wait: true } });
@@ -154,6 +219,7 @@ describe("offline CLI bundles", () => {
           expect(result.stdout).toMatch(/Lead commands:[\s\S]*agent-team brief[\s\S]*Member commands:[\s\S]*agent-team task/);
           expect(result.stdout).toContain("agent-team check-team");
           expect(result.stdout).toContain("agent-team help <command>");
+          expect(result.stdout).not.toMatch(/agent-team limits\b/);
         }
       }
     });

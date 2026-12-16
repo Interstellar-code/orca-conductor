@@ -23,6 +23,7 @@ export const FACTORY_EVENT_ACTIONS = {
     "routed", "needs-route", "stage-started", "stage-moved", "handed-off", "shipped",
     "gate-waiting", "gate-skipped", "escalated", "held", "returned-to-inbox",
     "approval-used", "approval-refused", "approval-expired", "paused",
+    "limit-hit", "limit-cleared",
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
