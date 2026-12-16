@@ -12,12 +12,29 @@ type AutomationSummary = Pick<FactorySummary, "problems"> & { automations: reado
 
 type AutomationChip = "installed" | "not-created" | "unconfigured" | "unverified";
 type AutomationNeeds = "github-or-manual" | "github";
-type LastRun = { state: "never" } | { state: "unavailable" } | { state: "loading" } | {
+export type LastRun = { state: "never" } | { state: "unavailable" } | { state: "loading" } | {
   state: "ran" | "skipped" | "error";
   age: string | null;
   reason: string | null;
   detail: string | null;
 };
+
+/** A successful run reads "1 min ago · 3 routed"; skipped and error keep their word. */
+export function lastRunText(lastRun: LastRun): string {
+  switch (lastRun.state) {
+    case "never": return "Never";
+    case "unavailable": return "History unavailable";
+    case "loading": return "Loading history…";
+    case "ran": {
+      const parts = [lastRun.age, lastRun.reason, lastRun.detail].filter(Boolean);
+      return parts.length ? parts.join(" · ") : "Ran";
+    }
+    default: {
+      const parts = [lastRun.state, lastRun.age, lastRun.reason, lastRun.detail].filter(Boolean);
+      return parts.join(" · ");
+    }
+  }
+}
 
 export interface AutomationRow {
   name: IntakeAutomationRow["name"] | "Stage hand-off";

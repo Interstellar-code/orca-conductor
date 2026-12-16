@@ -1,0 +1,33 @@
+import { call } from "../../../orca";
+import { ReadError, useSettingsRead } from "../read";
+import type { SettingsSectionProps } from "./index";
+
+function size(bytes: number): string {
+  const unit = bytes >= 1e9 ? [1e9, "GB"] as const : bytes >= 1e6 ? [1e6, "MB"] as const : bytes >= 1e3 ? [1e3, "KB"] as const : [1, "B"] as const;
+  return `${(bytes / unit[0]).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit[1]}`;
+}
+
+export function Archive({ projectId, settings: { archive } }: SettingsSectionProps) {
+  const { value, error, retry } = useSettingsRead(projectId, () => call("archiveRetention", { projectId }));
+  const { keepDays, keepAtLeast } = archive;
+  const previewError = error ?? (value && !value.ok ? value.error.message : null);
+  const current = value?.ok && value.keepDays === keepDays && value.keepAtLeast === keepAtLeast ? value : null;
+  return <section aria-label="Archive">
+    <div className="bs-section-head" data-icon="archive"><span aria-hidden="true">▤</span><div><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p></div></div>
+    <div className="bs-note-box stack">
+      <dl className="bs-rows"><div><dt>Keep ended runs</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd></div>
+        <div><dt>Always keep at least<small>The newest runs stay even when they are older than the limit.</small></dt><dd>{keepAtLeast} runs</dd></div></dl>
+      <p className="bs-small">Runs linked to an open item are never removed.</p>
+      {keepDays === null && <p className="bs-small">Runs are not deleted automatically.</p>}
+      {previewError ? <ReadError retry={retry}>Could not load clean-up preview: {previewError}</ReadError> : !current ? <p className="bs-note" role="status">Loading clean-up preview…</p> : <>
+        {keepDays !== null && <p role="status">{current.wouldRemove ? `Next clean-up would remove ${current.wouldRemove} runs (about ${size(current.wouldRemoveBytes)}).` : `Nothing would be removed. ${current.ended} ended runs are kept.`}</p>}
+        {current.keptByOpenItem > 0 && <p className="bs-small">{current.keptByOpenItem} kept for open items.</p>}
+        {current.keptByMinimum > 0 && <p className="bs-warning">{current.keptByMinimum} kept by the minimum, even though they are older than {keepDays} days.</p>}
+        {current.keptByChain > 0 && <p className="bs-small">{current.keptByChain} kept to preserve run history.</p>}
+      </>}
+      {value?.ok && <><p className="bs-small">Last clean-up on this host: {value.last ? `${new Date(value.last.at).toLocaleString()} · ${value.last.removed} removed` : "Never"}</p>
+        {value.last?.error && <p className="bs-alert" role="alert">The last host clean-up reported an error: {value.last.error}</p>}</>}
+    </div>
+    <div className="bs-note-box"><h4>Where it is kept</h4><p className="bs-small">Run files stay {value?.ok ? <>under <code>{value.storePath}</code></> : "on the host that ran them"}. Use Export in the Archive tab for Markdown or JSON. Nothing is written into the repo.</p></div>
+  </section>;
+}
