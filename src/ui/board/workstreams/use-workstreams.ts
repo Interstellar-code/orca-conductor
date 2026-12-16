@@ -1,12 +1,23 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { SkillsView } from "../../../shared/skills";
 import { call } from "../../orca";
 import { usePolled } from "../../panel/use-polled";
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function useWorkstreams(projectId: string | null, refreshKey: number) {
-  const result = usePolled(projectId, async () => {
+  const [skills, setSkills] = useState<{ projectId: string; view: SkillsView | null }>();
+  const pendingSkills = useRef<AbortSignal | null>(null);
+  const result = usePolled(projectId, async (signal) => {
     const selector = { projectId: projectId! };
+    // Share refreshes with the canvas, without waiting for the optional inventory.
+    if (pendingSkills.current !== signal) {
+      pendingSkills.current = signal;
+      void call("skills", selector).then(
+        view => { if (!signal.aborted) setSkills({ ...selector, view }); },
+        () => { if (!signal.aborted) setSkills({ ...selector, view: null }); },
+      ).finally(() => { if (pendingSkills.current === signal) pendingSkills.current = null; });
+    }
     const [flows, live, settings] = await Promise.allSettled([call("flows", selector), call("workstreams", selector), call("factorySettings", selector)]);
     if (flows.status === "rejected") throw new Error(message(flows.reason));
     if (!flows.value.ok) throw new Error(flows.value.error.message);
@@ -16,7 +27,18 @@ export function useWorkstreams(projectId: string | null, refreshKey: number) {
     const teams = await call("teamFiles", { root: flows.value.root }).then((value) => ({ value, error: null }), (error: unknown) => ({ value: [], error: message(error) }));
     return { flows: flows.value, live: live.value, settings: settingsValue, settingsError, teams: teams.value, teamsError: teams.error };
   }, 15_000);
+  // A canvas error keeps its last good data without freezing the independently read waiting reasons.
+  const capacityRead = usePolled(projectId, () => call("capacity", { projectId: projectId! }), 15_000);
+  const retry = useCallback(() => { result.retry(); capacityRead.retry(); }, [result.retry, capacityRead.retry]);
   const last = useRef(refreshKey);
-  useEffect(() => { if (last.current !== refreshKey) { last.current = refreshKey; result.retry(); } }, [refreshKey, result.retry]);
-  return { ...result, loading: !!projectId && !result.value && !result.error };
+  useEffect(() => { if (last.current !== refreshKey) { last.current = refreshKey; retry(); } }, [refreshKey, retry]);
+  return {
+    value: result.value,
+    skills: skills?.projectId === projectId ? skills.view : null,
+    error: result.error,
+    capacity: capacityRead.error === null && !Array.isArray(capacityRead.value) ? capacityRead.value : null,
+    capacityError: capacityRead.error !== null,
+    loading: !!projectId && !result.value && !result.error,
+    retry,
+  };
 }

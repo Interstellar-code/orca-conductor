@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { BoardOverviewView, OverviewEdge } from "../../../shared/board-views";
 import { isLive } from "../../../shared/overview-edges";
 import { t } from "../../i18n";
+import { teamLimitState } from "../../limits/model";
 import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
@@ -69,7 +70,10 @@ export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view
       <li>{t("board.overview.conductor")}: {t("board.overview.routedToday")} {countText(view, view.conductor.routedToday)}, {t("board.overview.handoffsToday")} {countText(view, view.conductor.handoffsToday)}, {t("board.overview.retryLimit")} {view.conductor.reworkLimit}</li>
       <li>{t("board.overview.you")}: {view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting")}; {t("board.overview.approvedToday", { count: view.you.approvedToday })}</li>
       <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {t("board.overview.sweepsIntake")}, {automationStatus(view.automation, now)}</li>
-      {layout.groups.flatMap(({ id }) => groups.get(id)!.teams.map((team) => <li key={`${id}:${team.name}`}>{overviewTeamLabel(team.name)}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
+      {layout.groups.flatMap(({ id }) => groups.get(id)!.teams.map((team) => {
+        const limit = teamLimitState(team, now);
+        return <li key={`${id}:${team.name}`}>{overviewTeamLabel(team.name)}: {limit?.text ?? t(`board.overview.${team.state}`)}, {teamDescription(team, now)}{limit?.reset ? ` · ${limit.reset}` : ""}</li>;
+      }))}
       {hasDirect && view.directRuns.map((run) => { const { team, status, progress } = directRunDetails(run); return <li key={run.id}>{team}: {status}, {run.title}{progress && ` · ${progress}`}</li>; })}
     </ul>
     <div className="overview-diagram-scaled" style={{ width: layout.width * scale, height: layout.height * scale }}>

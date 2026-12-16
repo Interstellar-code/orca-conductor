@@ -36,7 +36,7 @@ The **Conductor sidebar** is live:
 
 See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 
-Select **Open factory** in the Conductor sidebar to open the [Factory Board](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals and Settings are read-only on the board; use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
+Select **Open factory** in the Conductor sidebar to open the [Factory Board](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals are read-only on the board; Settings changes are proposed there and confirmed in the sidebar. Use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
 In sidebar **Runs**, **Stop** is available when Conductor recorded and can verify the run’s dedicated local agent terminals. Confirming Stop closes only those terminals, keeps the worktree, and parks any linked factory item. If Orca cannot confirm a terminal exit, close the listed agents yourself and use **I closed these agents** to confirm cleanup and unblock **Return to factory**. Other runs keep **End**, which forgets the session without stopping its agents.
 
@@ -47,6 +47,8 @@ Choose **Edit flow** to unlock the canvas in place, or **New workstream** to sta
 Preview the save or delete impact, then request the change. In the Conductor sidebar, focus the same local project, select **This project**, and confirm within 60 seconds. Review lists items that will return to the Inbox. Running teams and their worktrees are kept. Deleting keeps a copy of the file and does not change routing rules or links from other workstreams.
 
 In **Settings**, review the selected project's effective configuration. **Open factory.json** opens the existing file in the project-root workspace, including when its contents are invalid; if no file exists, Settings shows the defaults without creating it.
+
+In **Settings › Capacity**, set the project's items-in-flight limit (across all workstreams, excluding one-off runs) and a separate cap for each workstream. A workstream cap of zero will prevent new items starting there when limits are applied. Select **Review changes** and confirm in the Conductor sidebar to save them to the project-root `.conductor/factory.json`. These limits are saved but not applied yet: for now one item runs per workstream at a time. In **Workstreams**, queued items held by that rule appear under **Waiting to start** with the reason; a waiting hand-off shows its reason on its running row. If `factory.json` cannot be read, the factory skips the project, waiting items show that reason, and Settings shows the read error without changing the file.
 
 ### What you get in Orca
 
@@ -112,6 +114,38 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
+### Model usage limits
+
+Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
+
+Limits are shared across projects on this Mac and survive restarts in `~/.orca-conductor/limits.json`. A model limit affects that model; an account limit affects all models of that account. A limit expires at the reported reset time; if none is known, Conductor assumes it is free 60 minutes after the last hit. Add owner phrases in `agents.<agent>.limitPhrases` in the project's root `.conductor/factory.json`.
+
+```sh
+orca-conductor limits                    # active limits, earliest expiry first
+orca-conductor limits --json             # details, including built-in phrases and verification status
+orca-conductor limits clear <model|key>   # clear one recorded limit
+```
+
+Use the exact model name from launch, or the key `<agent>:<model>` (`<agent>:default` when no model was specified). If a model name matches more than one key, use the key. A damaged or unreadable state file is reported alongside any limits still known in memory. Clearing a record does not reset the provider's quota.
+
+The member limit policy can wait, switch, or ask the lead. The current safe switch strategy waits until the member is proven idle, then leaves its tasks open and asks the lead to reassign them; it does not automatically start a replacement. Automatic replacement is available only after the owner verifies the required Orca shutdown and replacement checks and enables it.
+
+For a factory lead, the policy can wait for a near reset or restart the stage on the next free model without spending a rework try. A restart waits for the old lead and its working members to stop before starting another team in the worktree. If the policy is `ask` or no model in the chain is free, Decisions › stuck (`decisions.stuck.fallback` in `factory.json`) decides whether to raise `out-of-credits` or hold the item for you. On either card, members can finish their current tasks, but the team takes no new tasks and the lead receives no notices until you choose Retry or Take over in Approvals. **Held for you** does not send a notification. An ad hoc lead is not restarted automatically: restart it by hand.
+
+Before starting a stage, Conductor checks the lead and role agents in its team. If any are off in the project settings, the stage does not start and the item escalates as `agent-off`. An unreadable settings file also prevents a start.
+
+### Fallback chains and limit messages on screen
+
+On the Factory Board, **Settings › Agents** lists each agent's enabled models and default effort, its fallback chains, and the policy for a member that runs out. A chain has up to two fallbacks; **Limit messages** shows built-in phrases and lets you add or remove project-specific phrases. Changes remain drafts until **Review changes** proposes them and you confirm them in the Conductor sidebar. A damaged settings file cannot be edited this way.
+
+The board header shows chips for up to three limited models, earliest reset first and unknown resets last; **+N more** indicates additional limits. Select a chip to open Settings › Agents. If limits cannot be read, it shows **Limits unknown** and Retry instead. In sidebar Approvals, **Retry on** names a model only when the worker supplies one; otherwise the action is **Retry**. Board Approvals are read-only and open the sidebar for action.
+
+The run report shows recorded out-of-credits, waiting, and replacement states, including a replacement count when a member actually has a successor. With the current lead-reassign strategy it instead says the tasks returned to the lead, with no successor or replacement count. Activity records the move or return, and the Overview team card shows a reset wait or out-of-credits escalation.
+
+In a team role, **Fallback model** optionally selects a model to try before the project's chain when automatic replacement is enabled; the default uses the chain in Settings. With the current lead-reassign strategy, the lead reassigns the open tasks instead. A team file without this setting is unchanged. The optional `Role.fallback` is stored as an agent and model in the team file. An older build strips that key when it saves the team; before rolling back, preserve a copy of the file if you want to restore the role fallback after upgrading again.
+
+Capacity controls, quiet hours, notifications, command execution, UI evidence, and decision assistance are not part of this limits screen.
+
 ### Approvals queue
 
 The queue lists owner briefs, gates, escalations, decisions and routes, oldest first. Member plans that team leads approve are shown separately; they are not owner actions. The `ui` filter is reserved for a later UI-check feature.
@@ -121,7 +155,8 @@ orca-conductor approvals [--filter all|plans|ui|escalations] [--project <id|path
 orca-conductor approvals show <card-id> [--project <id|path> | --all-projects] [--json]
 orca-conductor approvals approve <card-id> [--revision <r>]
 orca-conductor approvals send-back <card-id> --note <text|->
-orca-conductor approvals retry|take-over <card-id>
+orca-conductor approvals retry <card-id> [--model <key>]
+orca-conductor approvals take-over <card-id>
 orca-conductor approvals answer <card-id> yes|no
 orca-conductor approvals route <card-id> <workstream>[/<block>]
 orca-conductor approvals undo
@@ -132,7 +167,7 @@ orca-conductor factory summary [--project <id|path> | --all-projects] [--json]
 
 For these CLI reads and actions, `--project` selects a project ID or workspace path, and `--all-projects` selects all projects. With neither, the CLI uses the project containing the current directory, or all projects if it cannot resolve one. The panel instead defaults to its focused project and remembers its All projects switch.
 
-Actions require an interactive owner terminal outside an Orca agent session: request the action, inspect the details and one-time code in the Conductor panel, then enter the code at the terminal prompt. Actions accept the same project selectors; card actions also accept `--revision <r>` to require the revision from `show`. A send-back needs a note and is available only when the gate has a changes edge; `--note -` prompts for the note. A stale or unavailable card is refused. Legacy non-factory `confirm <lead>` remains separate.
+Actions require an interactive owner terminal outside an Orca agent session: request the action, inspect the details and one-time code in the Conductor panel, then enter the code at the terminal prompt. Actions accept the same project selectors; card actions also accept `--revision <r>` to require the revision from `show`. Retry can take `--model <key>` for an eligible model; disallowed, switched-off or currently limited models are refused. A send-back needs a note and is available only when the gate has a changes edge; `--note -` prompts for the note. A stale or unavailable card is refused. Legacy non-factory `confirm <lead>` remains separate.
 
 `approvals undo` applies only to the last eligible gate approval or send-back, until the next block starts; shipping is final. A release approval follows its configured graph: a team-stage target ships immediately when `gates.runReleaseStage` is false and starts that team stage when true; command and End targets follow their graph. Take over stops factory work on the item, returns its worktree path and does not change or delete its files. `factory summary` reports Intake, automation status and last runs, In flight, Shipped this week, Escalations and Waiting on you for the same CLI project scope.
 
@@ -190,6 +225,20 @@ orca-conductor factory pending [--project <id|path>]
 - `intake.sweepMinutes` (default `5`, range `1`–`60`): how often the worker sweeps each project on its own, in minutes. The same interval is what the `intake automations` specification asks for.
 - `gates.planApproval`, `gates.reworkLimit`, `gates.escalateAfterHours`, `gates.runReleaseStage`: the gate and guardrail settings, listed under [Gates, limits, and pause](#gates-limits-and-pause).
 
+The following sections have defaults even when absent. Sections at their defaults are omitted when settings are saved. Older workers reject a file containing any of these keys; a file without them remains readable by older workers.
+
+- `agents` (default `{}`): per-agent settings; an entry defaults to `on: true`, `models: []`, `defaultEffort: null`, `atOnce: null`, and `limitPhrases: []`.
+- `fallbacks` (default `{}`): model keys mapped to up to two distinct fallback model keys; a chain cannot contain its own key.
+- `onLimit` (default `{ "policy": "wait-or-switch", "waitMaxMinutes": 30 }`): `switch` switches immediately; `wait-or-switch` waits for a known reset within the limit, otherwise switches; `ask` leaves a member's decision to the lead and a factory lead's to Decisions › stuck. A model is waited on at most once per run. See [Model usage limits](#model-usage-limits) for member reassignment and lead restarts.
+- `capacity` (default `{ "itemsInFlight": 6, "perWorkstream": {} }`).
+- `quietHours` (default `{ "enabled": false, "from": "22:00", "to": "07:00" }`).
+- `stallWatch` (default `{ "enabled": true, "silentMinutes": 15, "maxNudges": 2 }`).
+- `digest` (default `{ "enabled": true, "at": "18:00" }`).
+- `notifications` (default `{ "gateWaits": true, "escalations": true, "limits": true, "escalationIssueComment": false, "duringQuietHours": "hold" }`).
+- `skills` (default `{ "stageCheck": "escalate" }`).
+
+Capacity, quiet hours, stall watch, digest, notifications and skills settings are reserved for later features; their presence does not enable those features in this build.
+
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. A valid pause stops claims and background audit replay. `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."). Explicit Add and Send still work and can record their own confirmed effects. Corrupt or unreadable pause or settings state fails closed with exit `1`; a precheck may record an operational error without replaying intake audits.
 
 **Upgrading intake state:** Stop the previous worker before starting the new one against the same state directory. Existing queue records and receipts remain readable in the new version. The first new Add binding places a format fence in `intake/` before checking legacy attempts, so an older worker refuses new Add bindings instead of risking duplicates. This does not cancel already dispatched operations. Do not downgrade against upgraded state or remove its fence: keep the upgraded state for recovery, and downgrade only using an untouched pre-upgrade backup after reconciling any GitHub effects since that backup.
@@ -215,7 +264,7 @@ A gate that waits past its `timeoutHours` escalates: it never approves on its ow
 
 Approving a **release**-purpose gate ships the item only when its approved target is a team stage and `gates.runReleaseStage` is `false`. Any other approved target follows its own edge: Support's Release gate goes on to `End`, and a custom Release edge to a command runs that command. With `gates.runReleaseStage` set to `true`, the Release team stage runs first. Only the engine emits `shipped`, and only after the work actually shipped.
 
-**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. **Retry** is the owner's way to run one more round: it adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). A Retry needs the owner's verified authority and applies to a `rework-limit` or `command-stopped` escalation only; a stale or direct Retry is refused without changing anything.
+**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, and **Held for you**; a limit or agent-off retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
 
 **Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. The stall watch and its "after 2 nudges" limit belong to a later milestone (F17) and are not part of this build.
 

@@ -1,10 +1,11 @@
 // The stacked team cards: Name, Goal, Collaboration, Lead, Fixed roles and Candidates. The read-only team page and the
 // wizard's Review step draw the same cards; only Review passes an Edit link per card.
 import { surfaceOf, type Surface } from "../../shared/agents";
+import { claudeModelLabel } from "../../shared/limit-model-label";
 import { runtimeLabel } from "../../shared/team";
 import { t } from "../i18n";
 import { AgentAvatar } from "../kit";
-import type { TeamDraft } from "./draft";
+import type { RoleDraft, TeamDraft } from "./draft";
 import type { WizardStep } from "./wizard-model";
 
 /** The collaboration mode with its first letter capitalised, e.g. "Team". */
@@ -34,14 +35,15 @@ function MemberChips({ skills, mcp, folders }: { skills?: readonly string[]; mcp
 }
 
 /** A lead or member row: agent mark, name, agent/model · effort in monospace, then its chips. */
-export function MemberRow({ runtime, name, surface, skills, mcp, folders }: {
-  runtime: RuntimeView; name: string; surface?: boolean; skills?: readonly string[]; mcp?: readonly string[]; folders?: readonly string[];
+export function MemberRow({ runtime, name, surface, skills, mcp, folders, fallback }: {
+  runtime: RuntimeView; name: string; surface?: boolean; skills?: readonly string[]; mcp?: readonly string[]; folders?: readonly string[]; fallback?: RoleDraft["fallback"];
 }) {
   return <div className="tz-row">
     <AgentAvatar agent={runtime.agent} model={runtime.model} size={26} title={runtimeLabel(runtime)} />
     <strong className="tz-row-name">{name}</strong>
     <span className="tz-row-runtime mono"><RuntimeMono runtime={runtime} /></span>
     {surface ? <span className="tz-chip tz-chip-surface">{surfaceOf(runtime) === "chat" ? t("board.teams.chat") : t("board.teams.terminal")}</span> : null}
+    {fallback ? <span className="tz-chip" title={runtimeMono(fallback)}>{t("editor.role.fallback.summary", { model: fallback.agent === "claude" ? claudeModelLabel(fallback.model) : fallback.model })}</span> : null}
     <MemberChips skills={skills} mcp={mcp} folders={folders} />
   </div>;
 }
@@ -81,7 +83,7 @@ export function TeamBlocks({ team, name, file, changed = [], onEdit, review = fa
     </Card>
     {team.mode === "none" ? null : <Card label={`Fixed roles · ${team.roles.length}`} step="roles" changed={changed} onEdit={onEdit} review={review}>
       {team.roles.length ? <div className="tz-members">{team.roles.map((role, index) => <div className="tz-member" key={index}>
-        <MemberRow runtime={role} name={role.name} skills={role.skills?.names} mcp={role.mcp?.names} folders={role.folders} />
+        <MemberRow runtime={role} name={role.name} skills={role.skills?.names} mcp={role.mcp?.names} folders={role.folders} fallback={role.fallback} />
         {role.instructions ? <p className="tz-member-note">{role.instructions}</p> : null}
       </div>)}</div> : <p className="tz-none">{t("board.teams.none")}</p>}
     </Card>}

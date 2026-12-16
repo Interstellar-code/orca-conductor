@@ -21,6 +21,7 @@
   --bad: #e5484d;
   --info: #3e8ef7;
   --c-brief: #a78bfa;
+  --c-limit-ink: var(--c-brief);
   --c-tasks: #60a5fa;
   --c-plans: #f5a524;
   --c-board: #34d399;
@@ -31,7 +32,7 @@
   --c-summary: #e879f9;
   color-scheme: light dark;
 }
-html.light { color-scheme: light; --ok: #18794e; --warn: #ad5700; --bad: #cd2b31; }
+html.light { color-scheme: light; --ok: #18794e; --warn: #ad5700; --bad: #cd2b31; --c-limit-ink: color-mix(in srgb, var(--c-brief) 50%, var(--fg)); }
 html.dark { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -110,6 +111,8 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .btn.lg { height: 36px; padding: 0 16px; font-size: 14px; }
 .btn.icon { width: 28px; padding: 0; }
 .btn.block { width: 100%; }
+.btn.inline-link { display: inline; padding: 0; height: auto; border: 0; background: none; color: var(--fg); font: inherit; text-decoration: underline; text-underline-offset: .15em; }
+.btn.inline-link:focus-visible { outline: 2px solid var(--ring); }
 .input, .textarea, .select { width: 100%; border: 1px solid var(--input); background: var(--bg); border-radius: calc(var(--radius) - 2px); padding: 6px 9px; outline: none; transition: border-color .12s, box-shadow .12s; }
 .input:focus, .textarea:focus, .select:focus { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 25%, transparent); }
 .textarea { resize: vertical; min-height: 64px; line-height: 1.45; }

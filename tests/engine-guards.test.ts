@@ -2,16 +2,20 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRun, endRun } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FlowSchema } from "../src/shared/workstream-flow";
 import { currentVisit, type WorkItem } from "../src/shared/work-items";
 import { ApprovalService } from "../src/worker/approvals";
-import { createEngine, type EngineDeps, type EngineProject } from "../src/worker/engine";
+import { createEngine, createStageObserver, type EngineDeps, type EngineProject, type LaunchRequest } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGateService } from "../src/worker/gates";
+import { StageRefused } from "../src/worker/stage-runner";
+import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
 const initial = "2026-12-01T00:00:00.000Z";
@@ -93,6 +97,177 @@ function gateVisit(item: WorkItem) {
 }
 
 const commandReceipt = { kind: "command", handle: { terminalId: "terminal", line: "printf done", token: "token", startedAt: 0, timeoutMinutes: 10 } } as const;
+
+const from = { agent: "omp", model: "provider/fast", effort: "high" } as const;
+const to = { agent: "claude", model: "sonnet", effort: "low" } as const;
+
+async function limitedStage() {
+  const runs = new Store(namespace);
+  await runs.load();
+  const item = await enter("team");
+  const originalStart = vi.fn(async () => ({ kind: "stage" as const, leadId: "old-lead", workspacePath: root, runId: "R00000001" }));
+  await driver({ start: originalStart }).tick();
+  await runs.setLead({ terminalId: "old-lead", workspaceId: "workspace", path: root, projectId, projectName: "Delivery",
+    source: { kind: "inline" }, team: PRESET_TEAMS[0]!.team, mode: null, locked: "team", brief: null, roles: [],
+    agentSessionId: null, createdAt: initial, endedAt: null,
+    factory: { itemId: item.id, blockId: "team", briefDigest: "fixture", visitAt: initial } });
+  await runs.create(createRun({ id: "R00000001", leadAgentId: "old-lead", workspaceId: "workspace", mode: "team", title: "Work",
+    factoryLink: { itemId: item.id, projectId, workstream: home, block: "team", reworkRound: 1 }, now: initial }));
+  const busy = vi.fn(async () => null as string | null);
+  const closeLead = vi.fn(async () => {});
+  const replacement = { runs, busy, closeLead };
+  const input = { type: "lead-limited", leadId: "old-lead", runId: "R00000001", visit: item.flow!.visit!,
+    from, to, hold: false, reason: "Lead hit its limit", at: initial } as const;
+  return { item, runs, busy, closeLead, replacement, input };
+}
+
+it("keeps a busy replacement pending and fences the predecessor's close from the observer", async () => {
+  const { item, runs, busy, replacement, input } = await limitedStage();
+  busy.mockResolvedValue("builder");
+  const start = vi.fn(async () => ({ kind: "stage" as const, leadId: "new-lead", workspacePath: root }));
+  const engine = driver({ replacement, start, observe: createStageObserver({ runs, terminalAlive: async () => true }) });
+  await engine.handle(item.id, input);
+  await runs.mutate(input.runId, (run) => endRun(run, { endReason: "lead-closed", now: later, lead: { outcome: "done", note: "Old lead finished" } }));
+  await engine.observeItem(item.id);
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+  expect(await items.get(item.id)).toMatchObject({ flow: { replacement: { state: "pending", predecessorRunId: input.runId } } });
+  expect((await log.list({ itemId: item.id })).events.filter(({ action }) => action === "finished")).toEqual([]);
+});
+
+it("persists a paused replacement and starts it once after resume without spending a try", async () => {
+  const { item, runs, replacement, input } = await limitedStage();
+  await state.setPaused(projectId, true, initial);
+  const start = vi.fn(async (_request: LaunchRequest) => ({ kind: "stage" as const, leadId: "new-lead", workspacePath: root }));
+  const engine = driver({ replacement, start });
+  const tries = (await items.get(item.id))!.flow!.tries;
+  await engine.handle(item.id, input);
+  await engine.tick();
+  const pending = (await items.get(item.id))!.flow!.replacement!;
+  expect(pending).toMatchObject({ state: "pending", predecessorRunId: input.runId, to });
+  expect(start).not.toHaveBeenCalled();
+  now = later;
+  await engine.resume(projectId, (await state.prepareResumeId(projectId, "restart"))!);
+  await engine.tick();
+  await engine.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start.mock.calls[0]![0]).toMatchObject({ model: to, cause: "limit", successorRunId: pending.successorRunId });
+  expect((await items.get(item.id))!.flow!.tries).toEqual(tries);
+  expect(runs.get(input.runId)).toMatchObject({ status: "closed", endReason: "replaced", supersededBy: pending.successorRunId });
+});
+
+it("fails a replacement after a member remains busy for ten minutes without closing the predecessor", async () => {
+  const { item, runs, busy, replacement, input } = await limitedStage();
+  busy.mockResolvedValue("builder");
+  const start = vi.fn(async () => ({ kind: "stage" as const, leadId: "new-lead", workspacePath: root }));
+  const engine = driver({ replacement, start });
+  await engine.handle(item.id, input);
+  await engine.tick();
+  now = new Date(Date.parse(initial) + 10 * 60_000).toISOString();
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+  expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: {
+    replacement: { state: "failed" }, awaiting: { code: "out-of-credits", reason: expect.stringContaining("builder"),
+      continuation: { kind: "same-stage" } } } });
+  expect(runs.get(input.runId)).toMatchObject({ status: "active", restarting: true });
+  expect((await log.list({ itemId: item.id })).events.filter(({ action }) => action === "finished")).toEqual([]);
+});
+
+it.each(["accepted", "not-accepted", "indeterminate"] as const)(
+  "reconciles a reserved replacement after restart when lookup is %s",
+  async (answer) => {
+    const { item, runs, replacement, input } = await limitedStage();
+    const engine = driver({ replacement });
+    await engine.handle(item.id, input);
+    const pending = (await items.get(item.id))!.flow!.replacement!;
+    const snapshot = (await items.routeSnapshot(item.id))!;
+    const effect = snapshot.item.flow!.pendingEffect!;
+    await items.setFlowState(item.id, snapshot.item.flow!, snapshot.item.status, initial, {
+      expectedRevision: snapshot.revision,
+      launch: { effectId: effect.id, visit: effect.visit, at: initial, successorRunId: pending.successorRunId },
+    });
+    items = new WorkItems(namespace, { stateRoot: root });
+    const receipt = { kind: "stage" as const, leadId: "new-lead", workspacePath: root };
+    const lookup = vi.fn(async (_request: LaunchRequest) => answer === "accepted" ? { status: "accepted" as const, receipt } : { status: answer });
+    const start = vi.fn(async (_request: LaunchRequest) => receipt);
+    const recovered = driver({ replacement, lookup, start });
+    await recovered.recover();
+    await recovered.tick();
+    await recovered.tick();
+    expect(lookup).toHaveBeenCalled();
+    expect(lookup.mock.calls[0]![0]).toMatchObject({ successorRunId: pending.successorRunId });
+    expect(start).toHaveBeenCalledTimes(answer === "not-accepted" ? 1 : 0);
+    if (answer === "indeterminate") {
+      expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { replacement: { state: "failed" },
+        awaiting: { code: "lead-never-started" } } });
+      expect(runs.get(input.runId)?.status).toBe("active");
+    } else {
+      expect(runs.get(input.runId)).toMatchObject({ status: "closed", endReason: "replaced", supersededBy: pending.successorRunId });
+      expect((await items.get(item.id))!.flow!.replacement).toBeFalsy();
+    }
+    expect((await log.list({ itemId: item.id })).events.filter(({ action }) => action === "finished")).toEqual([]);
+  },
+);
+
+it.each(["agent-off", "lead-never-started", "invalid_settings"] as const)(
+  "keeps the predecessor open and fences normal closure after definitive refusal %s", async (code) => {
+    const { item, runs, replacement, input } = await limitedStage();
+    const start = vi.fn(async () => { throw new StageRefused(`Refused: ${code}`, code); });
+    const engine = driver({ replacement, start, observe: createStageObserver({ runs, terminalAlive: async () => false }) });
+    await engine.handle(item.id, input);
+    await engine.tick();
+    await engine.tick();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { replacement: { state: "failed" },
+      awaiting: { code: code === "agent-off" ? code : code === "invalid_settings" ? "flow-problems" : "out-of-credits", reason: `Refused: ${code}` },
+      pendingEffect: null } });
+    expect(runs.get(input.runId)).toMatchObject({ status: "active", restarting: true });
+    expect((await log.list({ itemId: item.id })).events.filter(({ action }) => action === "finished" || action === "stage-restarted")).toEqual([]);
+  },
+);
+
+it.each(["escalated", "ended", "shipped"] as const)("never starts a reserved replacement after the item is %s", async (status) => {
+  const { item, replacement, input } = await limitedStage();
+  const start = vi.fn();
+  const engine = driver({ replacement, start });
+  await engine.handle(item.id, input);
+  const reservation = (await items.routeSnapshot(item.id))!;
+  await items.setFlowState(item.id, reservation.item.flow!, status, initial, { expectedRevision: reservation.revision });
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it.each(["taken-over", "held", "stopped", "wrong-visit"] as const)("never starts a reserved replacement when %s", async (fence) => {
+  const { item, runs, replacement, input } = await limitedStage();
+  const start = vi.fn();
+  const engine = driver({ replacement, start });
+  await engine.handle(item.id, input);
+  const reservation = (await items.routeSnapshot(item.id))!;
+  const flow = reservation.item.flow!;
+  if (fence === "stopped") {
+    await runs.mutate(input.runId, (run) => ({ ...run, stop: { operationId: "stop", approvedAt: initial, phase: "claimed",
+      targets: [], binding: { runId: run.id, runCreatedAt: run.createdAt, leadId: "old-lead", leadCreatedAt: initial,
+        leadSessionId: null, projectId, workspaceId: "workspace", worktreePath: root } } }));
+  } else {
+    await items.setFlowState(item.id, { ...flow,
+      ...(fence === "taken-over" && { takenOver: { at: initial, worktreePath: root } }),
+      ...(fence === "held" && { held: { reason: "paused", since: initial, next: { workstream: home, block: "team" } } }),
+      ...(fence === "wrong-visit" && { replacement: { ...flow.replacement!, visit: "previous-visit" } }),
+    }, reservation.item.status, initial, { expectedRevision: reservation.revision });
+  }
+  await engine.tick();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("escalates an ordinary stage refused for an off agent with a same-stage continuation", async () => {
+  const item = await enter("team");
+  const engine = driver({ start: async () => { throw new StageRefused("Agent claude turned off for team Build.", "agent-off"); } });
+  await engine.tick();
+  expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { pendingEffect: null, awaiting: {
+    code: "agent-off", reason: "Agent claude turned off for team Build.",
+    continuation: { kind: "same-stage", target: { workstream: home, block: "team" } },
+  } } });
+});
 
 it("does not start a command if Pause wins after the project pre-read", async () => {
   const item = await enter("command");

@@ -12,7 +12,7 @@ import { conductorStateRoot, validateStateFile, validateStorePaths } from "../sr
 import { emptySignals, type PlanSignals } from "../src/shared/plan-signals";
 import type { ApprovalView, FactorySummary, GrantRequestView, PendingBriefView, RunDetail, RunFactory, RunListEntry, WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
+import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
 
 const T0 = Date.parse("2026-11-16T09:00:00.000Z");
 let clock = 0;
@@ -260,6 +260,77 @@ const active = {
   createdAt: "2026-11-16T09:00:00.000Z",
   updatedAt: "2026-11-16T10:00:00.000Z",
 };
+type ReportMember = RunDetail["members"][number];
+type ReportSwap = NonNullable<RunDetail["swaps"]>[number];
+const hitAt = "2026-11-16T11:55:00.000Z";
+const resetsAt = "2026-11-16T15:00:00.000Z";
+const modelKey = "claude:claude-haiku-5-5";
+const oldUi: ReportMember = {
+  ...active.members.find(({ agentId }) => agentId === "term_ui_old")!,
+  agent: "claude", model: "claude-haiku-5-5",
+};
+const nextUi: ReportMember = {
+  ...active.members.find(({ agentId }) => agentId === "term_ui")!,
+  agent: "claude", model: "claude-sonnet-5-5", live: "working", replaces: oldUi.agentId,
+};
+const remaining = active.members.filter(({ role }) => role !== "ui");
+const docs: ReportMember = { ...remaining[0]!, role: "docs", title: "docs", agentId: "term_docs", live: "waiting" };
+const hit = (member: ReportMember, outcome: ReportSwap["outcome"], reset: string | null, successor?: ReportMember): ReportMember => ({
+  ...member, retired: outcome !== "waiting", limit: { at: hitAt, resetsAt: reset, modelKey, outcome },
+  ...(successor && { replacedBy: successor.agentId }),
+});
+const swapOf = (member: ReportMember, successor: ReportMember | null, outcome: ReportSwap["outcome"], reset: string | null): ReportSwap => ({
+  id: `swap:${member.agentId}`, at: hitAt, scope: "member", role: member.role, cause: "limit", source: "screen",
+  from: { agent: "claude", model: "claude-haiku-5-5", effort: null },
+  to: successor ? { agent: "claude", model: successor.model, effort: null } : null,
+  resetsAt: reset, fromAgentId: member.agentId, toAgentId: successor?.agentId ?? null,
+  strategy: successor ? "replace" : "lead-reassign", taskIds: ["T3"], outcome,
+});
+const limitedUi = hit(oldUi, "swapped", resetsAt, nextUi);
+const precedingDocs = { ...docs, agentId: "term_docs_old", agent: "claude", model: "claude-haiku-5-5" };
+const nextDocs = { ...docs, title: "docs 2", agent: "claude", model: "claude-opus-5-5", replaces: precedingDocs.agentId };
+const waitingUi = { ...oldUi, agentId: nextUi.agentId, retired: false, state: "working" as const };
+const reportLimitFixtures: RunDetail[] = [
+  { ...active, id: "limit-replaced", members: [limitedUi, nextUi, ...remaining, docs], swaps: [swapOf(oldUi, nextUi, "swapped", resetsAt)] },
+  { ...active, id: "limit-two-replaced", members: [limitedUi, nextUi, ...remaining, hit(precedingDocs, "swapped", resetsAt, nextDocs), nextDocs],
+    swaps: [swapOf(oldUi, nextUi, "swapped", resetsAt), swapOf(precedingDocs, nextDocs, "swapped", resetsAt)] },
+  { ...active, id: "limit-waiting", members: [hit(waitingUi, "waiting", resetsAt), ...remaining, docs],
+    limitWait: [{ agentId: waitingUi.agentId, modelKey, until: resetsAt }] },
+  { ...active, id: "limit-unknown-reset", members: [hit(oldUi, "swapped", null, nextUi), nextUi, ...remaining, docs],
+    swaps: [swapOf(oldUi, nextUi, "swapped", null)] },
+  { ...active, id: "limit-lead-reassign", members: [hit(oldUi, "lead-reassign", resetsAt), ...remaining, docs],
+    swaps: [swapOf(oldUi, null, "lead-reassign", resetsAt)] },
+  { ...active, id: "limit-stopping", members: [hit(oldUi, "stopping", resetsAt), ...remaining, docs],
+    swaps: [swapOf(oldUi, null, "stopping", resetsAt)] },
+  { ...active, id: "retired-no-record" },
+];
+for (const fixture of reportLimitFixtures) fixtures[fixture.id] = fixture.id === "retired-no-record"
+  ? fixture : { ...fixture, updatedAt: hitAt };
+
+type SkillsMember = RunDetail["members"][number] & { skills: string[]; skillsMissing: string[] };
+type SkillsDetail = Omit<RunDetail, "members"> & { members: SkillsMember[] };
+const skillsMembers: SkillsMember[] = active.members.map((member, index) => ({
+  ...member, skills: index === 0 ? ["impeccable", "codegraph"] : [], skillsMissing: [],
+}));
+const skillsReport: SkillsDetail = { ...active, id: "run-skills", members: skillsMembers };
+fixtures["run-skills"] = skillsReport;
+fixtures["run-skills-missing"] = {
+  ...skillsReport, id: "run-skills-missing",
+  members: skillsMembers.map((member, index) => index === 0 ? { ...member, skillsMissing: ["codegraph"] } : member),
+};
+fixtures["run-skills-none"] = {
+  ...skillsReport, id: "run-skills-none",
+  members: skillsMembers.map((member) => ({ ...member, skills: [], skillsMissing: [] })),
+};
+fixtures["run-skills-replacement"] = {
+  ...skillsReport, id: "run-skills-replacement",
+  members: [
+    { ...skillsMembers[0]!, retired: true },
+    { ...skillsMembers[0]!, agentId: "term_replacement", title: "Replacement", retired: false },
+    ...skillsMembers.slice(1),
+  ],
+};
+
 const closed: RunDetail = {
   ...active,
   status: "closed",
@@ -535,5 +606,5 @@ const overviewEvents: FactoryEvent[] = [
   itemId: null, runId: null, projectId: index === 4 ? null : index === 5 ? "other-project" : "project", data: null, actor: "conductor",
 }));
 const overview = { cards: overviewCards, summary: overviewSummary, flows: overviewFlows, events: overviewEvents };
-writeFileSync(new URL("./fixtures.js", import.meta.url), `// Generated by dev/make-fixtures.ts\nwindow.__FIXTURES = ${JSON.stringify(fixtures)};\nwindow.__APPROVAL_FIXTURES = ${JSON.stringify(approval)};\nwindow.__SIDEBAR_FIXTURES = ${JSON.stringify({ runs: sidebarRuns, active: sidebarActive, brief: sidebarBrief, factoryLineRows })};\nwindow.__APPROVALS_FIXTURES = ${JSON.stringify({ worker: APPROVALS_FIXTURES, design: APPROVALS_DESIGN_FIXTURES, at: APPROVALS_FIXTURE_AT, projectId: APPROVALS_FIXTURES.factory.scope.projectId })};\nwindow.__INBOX_FIXTURES = ${JSON.stringify(inbox)};\nwindow.__OVERVIEW_FIXTURES = ${JSON.stringify(overview)};\n`);
+writeFileSync(new URL("./fixtures.js", import.meta.url), `// Generated by dev/make-fixtures.ts\nwindow.__FIXTURES = ${JSON.stringify(fixtures)};\nwindow.__APPROVAL_FIXTURES = ${JSON.stringify(approval)};\nwindow.__SIDEBAR_FIXTURES = ${JSON.stringify({ runs: sidebarRuns, active: sidebarActive, brief: sidebarBrief, factoryLineRows })};\nwindow.__APPROVALS_FIXTURES = ${JSON.stringify({ worker: { ...APPROVALS_FIXTURES, ...LIMIT_APPROVALS_FIXTURES }, design: APPROVALS_DESIGN_FIXTURES, at: APPROVALS_FIXTURE_AT, projectId: APPROVALS_FIXTURES.factory.scope.projectId })};\nwindow.__INBOX_FIXTURES = ${JSON.stringify(inbox)};\nwindow.__OVERVIEW_FIXTURES = ${JSON.stringify(overview)};\n`);
 console.log(Object.values(fixtures).map((run) => `${run.id} ${run.mode} ${run.status} members=${run.members.length} tasks=${run.tasks.length} posts=${run.posts.length} events=${run.events.length}`).join("\n"));

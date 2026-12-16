@@ -2,7 +2,7 @@
 //   npm run demo                      the code in this checkout
 //   npm run demo -- --compare main    adds an Old/New switch against a Git ref
 //   --skip-build uses the pages npm run test:ui just built. --port <n> (default 47831, 0 picks a free one). Page options: ?scenario=, ?sidebar=, ?theme=dark|light
-// openBoard runs the real worker handler against stand-in workspaces; all other answers are sample data.
+// Open Board, Settings reviews and limit approvals run real handlers against stand-in workspaces.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
@@ -31,13 +31,32 @@ async function prepare(root, name) {
   await build({ entryPoints: [join(root, "src/worker/board-api.ts")], outfile: join(out, "board-api.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
   const { createBoardApi } = await import(pathToFileURL(join(out, "board-api.mjs")).href);
   await build({ entryPoints: [join(repo, "dev/settings-review-host.ts")], outfile: join(out, "settings-review-host.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
-  const { settingsReviewHost } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
+  const { settingsReviewHost, seedLimitsSettings } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
   const events = [];
-  const settings = settingsReviewHost(join(out, "project"), (event, value, panel) => events.push({ event, value, panel }));
+  const project = join(out, "project");
+  const settings = settingsReviewHost(project, (event, value, panel) => events.push({ event, value, panel }));
+  let seeded;
+  let approvalHost;
+  const approvalFixtures = new Map();
+  if (name === "new") {
+    const bundle = join(out, "limits-approval-host.mjs");
+    await build({ entryPoints: [join(repo, "dev/limits-approval-host.ts")], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
+    approvalHost = (await import(pathToFileURL(bundle).href)).limitsApprovalHost;
+  }
   const page = (path) => readFileSync(path, "utf8");
   return {
-    createBoardApi, settings, events,
-    project: join(out, "project"),
+    createBoardApi, settings, events, project,
+    async readSettings(scenario) {
+      if (name === "new" && typeof scenario === "string" && scenario.startsWith("agents")) {
+        await (seeded ??= seedLimitsSettings(project, scenario));
+      }
+      return settings.settings();
+    },
+    async limitApproval(scenario, method, input) {
+      if (!approvalHost || (scenario !== "out-of-credits" && scenario !== "held-for-you")) throw new Error("Unknown limits approval fixture.");
+      if (!approvalFixtures.has(scenario)) approvalFixtures.set(scenario, approvalHost(join(out, scenario), scenario));
+      return (await approvalFixtures.get(scenario)).request(method, input);
+    },
     files: {
       panel: page(join(root, "dev/panel-harness.html")),
       board: page(join(out, "board.html")),
@@ -95,9 +114,10 @@ const server = createServer(async (request, response) => {
     if (version && file === "settings-request" && request.method === "POST") {
       let body = "";
       for await (const chunk of request) body += chunk;
-      const { method, input, surface } = JSON.parse(body);
+      const { method, input, surface, scenario } = JSON.parse(body);
       try {
-        const result = method === "api.factorySettings" ? await version.settings.settings()
+        const result = surface === "limits" ? await version.limitApproval(scenario, method, input)
+          : method === "api.factorySettings" ? await version.readSettings(scenario)
           : method === "api.openConductorPanel" ? null : await version.settings.request(method, input, surface);
         return send(200, "application/json", JSON.stringify({ result }));
       } catch (error) { return send(200, "application/json", JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
@@ -110,12 +130,19 @@ const server = createServer(async (request, response) => {
     if (!version || !Object.hasOwn(version.files, file)) return send(404, "text/plain", "Not found");
     const text = version.files[file];
     // Translate the sidebar's fixture ID only at the bridge. Create errors in the requesting frame.
-    const bridge = `<script>window.__settingsWorker=async(name,input)=>{
-      const surface=${JSON.stringify(file === "board" ? "board" : "sidebar")};
-      if(surface==="sidebar" && input.projectId==="project") input={...input,projectId:"web"};
-      const {result,error}=await parent.settingsRequest(name,input,surface);
-      if(error) throw new Error(error);
-      return result;
+    const bridge = `<script>{
+      const request=async(name,input,surface,scenario)=>{
+        const {result,error}=await parent.settingsRequest(name,input,surface,scenario);
+        if(error) throw new Error(error);
+        return result;
+      };
+      window.__settingsWorker=(name,input)=>{
+        const surface=${JSON.stringify(file === "board" ? "board" : "sidebar")};
+        if(surface==="sidebar" && input.projectId==="project") input={...input,projectId:"web"};
+        if(name==="api.openConductorPanel") parent.document.getElementById("sidebar").contentWindow.focus();
+        return request(name,input,surface,new URLSearchParams(location.search).get("scenario"));
+      };
+      if(${JSON.stringify(name === "new" && file === "panel")}) window.__limitsWorker=(name,input,scenario)=>request(name,input,"limits",scenario);
     }<\/script>`;
     return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}${bridge}`));
   } catch (error) {

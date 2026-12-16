@@ -32,6 +32,7 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
   const [note, setNote] = useState("");
   const [route, setRoute] = useState("");
   const [takeOverRevision, setTakeOverRevision] = useState<string>();
+  const [retryRefusal, setRetryRefusal] = useState<Extract<ActionOutcome, { ok: false }>>();
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const destination = route === "" ? undefined : card.route?.choices[Number(route)];
@@ -46,6 +47,7 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
     const ref = { ...selector, cardId: card.id, revision: card.revision };
     inFlight.current = true;
     setTakeOverRevision(undefined);
+    setRetryRefusal(undefined);
     setBusy(true);
     let result: ActionOutcome;
     try {
@@ -53,7 +55,7 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
         case "confirm-brief": result = await callOwner("confirmBriefCard", ref); break;
         case "approve": result = await callOwner("approveCard", ref); break;
         case "send-back": result = await callOwner("sendBackCard", { ...ref, note: changes }); break;
-        case "retry": result = await callOwner("retryCard", ref); break;
+        case "retry": result = await callOwner("retryCard", { ...ref, ...(card.retryModel === null ? {} : { model: card.retryModel }) }); break;
         case "take-over": result = await callOwner("takeOverCard", ref); break;
         case "answer-yes":
         case "answer-no": result = await callOwner("answerDecision", { ...ref, answer: action.name === "answer-yes" ? "yes" : "no" }); break;
@@ -73,7 +75,8 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
     if (lease.aborted) return;
     setSendBack(false);
     if (result.ok) setNote("");
-    onResult(result);
+    if (action.name === "retry" && !result.ok && result.error !== "unknown" && result.error !== "stale" && result.error !== "gone") setRetryRefusal(result);
+    else onResult(result);
   };
 
   const sendBackAction = card.actions.find(({ name }) => name === "send-back");
@@ -109,6 +112,7 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
       })}
       {open}
     </div>
+    {retryRefusal && <ApprovalResultNotice result={retryRefusal} />}
     {takeOverAction && <div role="group" aria-label={takeOverPrompt}>
       <Banner tone="warn">
         <div className="stack">

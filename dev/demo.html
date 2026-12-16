@@ -45,11 +45,13 @@ function draw(status) {
 function reset(next = version) {
   version = next; shown = "feature"; tab = null;
   $("board").src = "about:blank";
-  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", ...(version === "new" && { review: "settings", demo: "1" }), theme: query.get("theme") ?? "dark" })}`;
+  const scenario = query.get("scenario");
+  const approvals = query.get("approvals") ?? (["out-of-credits", "agent-off", "held-for-you"].includes(scenario) ? `worker:${scenario}` : null);
+  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", ...(version === "new" && { review: "settings", demo: "1", ...(approvals && { approvals }) }), theme: query.get("theme") ?? "dark" })}`;
   draw(`You are in ${names[shown]}.`);
 }
-async function settingsRequest(method, input, surface) {
-  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface }) });
+async function settingsRequest(method, input, surface, scenario) {
+  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface, scenario }) });
   const { result, error } = await response.json();
   return { result, error };
 }
@@ -80,7 +82,7 @@ async function openBoard(input) {
   shown = next;
   if (!result.ok) { draw(result.error.message); return result; }
   tab = tabs.at(-1);
-  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? (version === "new" ? "direct-demo" : "board"), theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview" })}`;
+  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? (version === "new" ? "direct-demo" : "board"), theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview", ...(input.route && { route: JSON.stringify(input.route) }) })}`;
   draw(tab.workspaceId === shown ? "The board opened and you were taken to it." : `The board opened in ${names[tab.workspaceId]}, but you are still in ${names[shown]}.`);
   return result;
 }

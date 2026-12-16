@@ -20,18 +20,21 @@ describe("read-only safety settings", () => {
     expect(html).toContain('role="switch"');
   });
 
-  it("shows only the seven supported decision points and their resolved fallbacks", () => {
+  it("shows the eight supported decision points, including the Stuck fallback and its Agents link", () => {
     const settings = defaultFactorySettings();
     settings.decisions.route = { fallback: "hold" };
     settings.decisions.rolestart = { fallback: "hold" };
     const html = renderToStaticMarkup(<Decisions {...props(settings)} />);
+    expect(html.match(/<th scope="row">/g)).toHaveLength(8);
     expect(html).toContain("Inbox routing");
     expect(html).toContain("Role start");
     expect(html).toContain('value="&quot;hold&quot;" selected');
     expect(html).not.toContain("Injection screen");
     expect(html).not.toContain("Duplicate check");
-    expect(html).not.toContain("Stuck or out of credits");
-    expect(html).not.toContain("<button");
+    expect(html).toContain('<th scope="row">Stuck or out of credits');
+    expect(html).toMatch(/<button[^>]*>Settings › Agents →<\/button>/);
+    const stuck = html.match(/<select[^>]* aria-label="Stuck or out of credits">([^]*?)<\/select>/)?.[1];
+    expect(stuck).toBe('<option value="&quot;escalate&quot;" selected="">Escalate to you</option><option value="&quot;hold&quot;">Hold the item for you</option>');
     expect(html).toContain("Decisions are off. Until a decision model is connected");
     expect(html).toContain("bs-dashed");
     expect(html).toContain('class="bs-asked"');

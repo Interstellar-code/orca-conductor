@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardProjectView } from "../../../shared/board-views";
 import type { CapabilityFacts } from "../../../shared/capabilities";
 import { PRESET_TEAMS } from "../../../shared/preset-teams";
+import type { SkillsScan } from "../../../shared/skills";
 import { TEAM_SUFFIX, type Preset, type Team } from "../../../shared/team";
 import type { TeamFile } from "../../../worker/teams";
 import { t } from "../../i18n";
@@ -40,14 +41,9 @@ function stem(file: string): string {
   return name.endsWith(TEAM_SUFFIX) ? name.slice(0, -TEAM_SUFFIX.length) : name;
 }
 
-async function loadFacts() {
-  const { skills, mcp } = await call("capabilityCatalog");
-  return { skills, mcp };
-}
-
 /** The read-only team page: a top bar, then the same cards the wizard's Review step draws. */
-function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onStage, onPick, onEdit, onPreset, onStart, onDelete, onPrepareDelete, presetForm }: {
-  entry: TeamFile; files: TeamFile[]; usage: TeamUsage[] | null; source: string | null; presetForm?: React.ReactNode;
+function TeamDetail({ entry, files, usage, source, readOnly, onBack, onOpen, onCopy, onStage, onPick, onEdit, onPreset, onStart, onDelete, onPrepareDelete, presetForm }: {
+  entry: TeamFile; files: TeamFile[]; usage: TeamUsage[] | null; source: string | null; readOnly: boolean; presetForm?: React.ReactNode;
   onBack(): void; onOpen(): void; onCopy(): void; onStage?: (ref: TeamUsage) => void;
   onPick(file: string): void; onEdit(step: WizardStep): void; onPreset(): void; onStart(button: HTMLElement): void; onDelete(digest: string): Promise<void>; onPrepareDelete(): Promise<string | null>;
 }) {
@@ -71,12 +67,12 @@ function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onSta
     <header className="tm-bar">
       <button type="button" className="tm-back" onClick={onBack}>{t("board.teams.back")}</button>
       <span className="tm-crumb" aria-hidden>›</span>
-      <select className="select tm-picker" aria-label={t("board.teams.teamPicker")} value={entry.file} onChange={(event) => onPick(event.target.value)}>{files.some((file) => file.file === entry.file) ? null : <option value={entry.file}>{entry.title} · {stem(entry.file)}</option>}{files.map((file) => <option key={file.file} value={file.file}>{file.title} · {stem(file.file)}</option>)}</select>
+      <select className="select tm-picker" aria-label={t("board.teams.teamPicker")} value={entry.file} onChange={(event) => onPick(event.target.value)}>{files.some((file) => file.file === entry.file) ? null : <option value={entry.file}>{readOnly ? entry.title : `${entry.title} · ${stem(entry.file)}`}</option>}{files.map((file) => <option key={file.file} value={file.file}>{file.title} · {stem(file.file)}</option>)}</select>
       {usage !== null && <span className={`tm-used${usage.length ? "" : " tm-unused"}`}>{usedText(usage)}</span>}
       <span className="tm-bar-spacer" />
       {validity}
-      {team ? <><button type="button" className="btn" data-team-edit onClick={() => onEdit("start")}>{t("board.teams.editTeam")}</button><Button disabled={!!check?.errors} onClick={onPreset}>{t("board.teams.saveAsPreset")}</Button><button ref={startRef} className="btn primary" disabled={!!check?.errors} onClick={() => onStart(startRef.current!)}>{t("board.teams.startSession")}</button></> : !entry.unreadable &&
-        <button className="btn" type="button" onClick={onOpen} aria-expanded={source !== null}>{t(source === null ? "board.teams.viewSource" : "board.teams.hideSource")}</button>}
+      {!readOnly && (team ? <><button type="button" className="btn" data-team-edit onClick={() => onEdit("start")}>{t("board.teams.editTeam")}</button><Button disabled={!!check?.errors} onClick={onPreset}>{t("board.teams.saveAsPreset")}</Button><button ref={startRef} className="btn primary" disabled={!!check?.errors} onClick={() => onStart(startRef.current!)}>{t("board.teams.startSession")}</button></> : !entry.unreadable &&
+        <button className="btn" type="button" onClick={onOpen} aria-expanded={source !== null}>{t(source === null ? "board.teams.viewSource" : "board.teams.hideSource")}</button>)}
     </header>
     {presetForm}
     {!team ? <div className="tm-body">
@@ -91,12 +87,14 @@ function TeamDetail({ entry, files, usage, source, onBack, onOpen, onCopy, onSta
       {usedBy}
       {team.preset ? <p className="tm-preset-origin">{t("board.teams.presetOrigin", { name: team.preset.name })}</p> : null}
       {check?.issues.map((issue, index) => <p className={issue.level === "error" ? "tm-invalid" : "tm-warning"} key={index}>{issue.message}</p>)}
-      {check?.errors ? <p className="tm-invalid">{t("board.teams.startInvalid")}</p> : null}
-      <TeamBlocks team={toDraft(team as unknown as Record<string, unknown>).team} name={entry.title} file={entry.file} onEdit={onEdit} />
-      <div className="row"><Button onClick={onCopy}>{t("board.teams.copyTeam")}</Button><button ref={deleteRef} className="btn" disabled={deleting || usage === null || usage.length > 0} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onPrepareDelete().then(setConfirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); }); }}>{t("board.teams.deleteTeam")}</button></div>
-      {usage === null ? <p>{t("board.teams.deleteUsageUnavailable")}</p> : usage.length ? <p>{t("board.teams.deleteUsed")} {usage.map((ref) => onStage ? <button className="tm-link" type="button" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage(ref)}>{ref.label}</button> : <span key={`${ref.workstreamId}:${ref.blockId}`}>{ref.label}</span>)} {t("board.teams.deleteUsedEnd")}</p> : null}
-      {confirmDelete ? <div role="alert"><span>{t("board.teams.deleteConfirm", { file: entry.file })}</span> <button ref={keepRef} className="btn" disabled={deleting} onClick={() => { setConfirmDelete(null); deleteRef.current?.focus(); }}>{t("board.teams.keepIt")}</button> <Button variant="danger" disabled={deleting} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onDelete(confirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); setConfirmDelete(null); }); }}>{t("board.teams.delete")}</Button></div> : null}
-      <p className="tm-preset-origin">{t("board.teams.runsKeepTeam")}</p>
+      {!readOnly && check?.errors ? <p className="tm-invalid">{t("board.teams.startInvalid")}</p> : null}
+      <TeamBlocks team={toDraft(team as unknown as Record<string, unknown>).team} name={entry.title} file={readOnly ? undefined : entry.file} onEdit={readOnly ? undefined : onEdit} />
+      {!readOnly ? <>
+        <div className="row"><Button onClick={onCopy}>{t("board.teams.copyTeam")}</Button><button ref={deleteRef} className="btn" disabled={deleting || usage === null || usage.length > 0} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onPrepareDelete().then(setConfirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); }); }}>{t("board.teams.deleteTeam")}</button></div>
+        {usage === null ? <p>{t("board.teams.deleteUsageUnavailable")}</p> : usage.length ? <p>{t("board.teams.deleteUsed")} {usage.map((ref) => onStage ? <button className="tm-link" type="button" key={`${ref.workstreamId}:${ref.blockId}`} onClick={() => onStage(ref)}>{ref.label}</button> : <span key={`${ref.workstreamId}:${ref.blockId}`}>{ref.label}</span>)} {t("board.teams.deleteUsedEnd")}</p> : null}
+        {confirmDelete ? <div role="alert"><span>{t("board.teams.deleteConfirm", { file: entry.file })}</span> <button ref={keepRef} className="btn" disabled={deleting} onClick={() => { setConfirmDelete(null); deleteRef.current?.focus(); }}>{t("board.teams.keepIt")}</button> <Button variant="danger" disabled={deleting} onClick={() => { if (deleteBusy.current) return; deleteBusy.current = true; setDeleting(true); void onDelete(confirmDelete).finally(() => { deleteBusy.current = false; setDeleting(false); setConfirmDelete(null); }); }}>{t("board.teams.delete")}</Button></div> : null}
+        <p className="tm-preset-origin">{t("board.teams.runsKeepTeam")}</p>
+      </> : null}
     </div>}
   </div>;
 }
@@ -130,6 +128,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const [destination, setDestination] = useState<string | null>(null);
   const [created, setCreated] = useState<{ projectId: string; entry: TeamFile; revision: number } | null>(null);
   const [facts, setFacts] = useState<CapabilityFacts>({ skills: null, mcp: null });
+  const [scan, setScan] = useState<SkillsScan | null>(null);
   const selected = route.tab === "teams" ? route.team : undefined;
   const allProjects = "allProjects" in scope;
   const operation = useRef(0);
@@ -153,7 +152,10 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   }, [projectId, selected, allProjects]);
   useEffect(() => {
     let current = true;
-    void loadFacts().then((result) => { if (current) setFacts(result); }, () => { if (current) setFacts({ skills: null, mcp: null }); });
+    void call("capabilityCatalog").then(({ skills, mcp, unknownAgents }) => {
+      if (current) setFacts({ skills, mcp, unknownAgents });
+    }, () => { if (current) setFacts({ skills: null, mcp: null }); });
+    void call("skills", {}).then(({ scan }) => { if (current) setScan(scan); }, () => { if (current) setScan(null); });
     return () => { current = false; };
   }, []);
   useEffect(() => {
@@ -164,7 +166,9 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   }, [destination, wizard, projectId, go]);
   useEffect(() => { if (previousRefresh.current !== refreshKey) { previousRefresh.current = refreshKey; retry(); } }, [refreshKey, retry]);
   useLayoutEffect(() => { if (focusList && listHeading.current) { listHeading.current.focus(); setFocusList(false); } if (focusEdit && !wizard && pageRef.current) { pageRef.current.querySelector<HTMLButtonElement>('[data-team-edit]')?.focus(); setFocusEdit(false); } });
-  const entry = value ? value.files.find((file) => file.file === selected)
+  const preset = selected?.startsWith("preset:") ? value?.presets.find(({ id }) => id === selected.slice("preset:".length)) : undefined;
+  const entry: TeamFile | undefined = preset && selected ? { file: selected, title: preset.team.name || preset.id, team: preset.team, errors: [], digest: null }
+    : value ? value.files.find((file) => file.file === selected)
     : created && created.projectId === projectId && created.entry.file === selected ? created.entry : undefined;
   const runAction = (action: (isCurrent: () => boolean) => Promise<void>) => {
     const revision = ++operation.current;
@@ -294,9 +298,9 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
       {starting && entry?.team && projectId ? <StartModal team={toDraft(entry.team as unknown as Record<string, unknown>).team} check={problemsOf(toDraft(entry.team as unknown as Record<string, unknown>).team)} boardProjectId={projectId} onClose={() => { setStarting(false); opener.current?.focus(); }} onStarted={(_path, terminalId) => { setStarting(false); setStartedRun(null); setNotice(t("board.teams.sessionStarted", { name: entry.title })); runAction(async (isCurrent) => { const rows = await call("boardRuns", { projectId }); if (isCurrent()) setStartedRun(rows.find((row) => row.leadId === terminalId)?.id ?? null); }); }} /> : null}
       {!value && !entry && !error && <div role="status" className="row"><Spinner /> Loading teams…</div>}
       {!wizard && value?.usage === null && <p className="tm-usage-note" role="status">Workstream usage is unavailable. <Button size="sm" onClick={retry}>{t("board.teams.retryUsage")}</Button></p>}
-      {value && wizard && wizard.projectId === projectId ? <Wizard key={wizardKey} initial={wizard.initial} saved={wizard.file ? wizard.initial : undefined} initialStep={wizard.step} fileName={wizard.fileName} presets={value.presets}
-        copy={wizard.copy} presetId={wizard.presetId} taken={value.files.map((file) => stem(file.file))} facts={facts} outside={!!conflict} onReload={() => wizard.file && startEdit(wizard.file, wizard.step ?? "start")} onOverwrite={(team, fileName) => save(team, fileName, conflict ?? undefined)} onDirtyChange={setWizardDirty} onCancel={closeWizardAndRestore} onSave={save} />
-        : selected ? entry ? <TeamDetail key={entry.file} entry={entry} files={value?.files ?? [entry]} usage={!value?.usage ? null : value.usage[entry.file] ?? []}
+      {value && wizard && wizard.projectId === projectId ? <Wizard key={wizardKey} projectId={projectId} initial={wizard.initial} saved={wizard.file ? wizard.initial : undefined} initialStep={wizard.step} fileName={wizard.fileName} presets={value.presets}
+        copy={wizard.copy} presetId={wizard.presetId} taken={value.files.map((file) => stem(file.file))} facts={facts} scan={scan} outside={!!conflict} onReload={() => wizard.file && startEdit(wizard.file, wizard.step ?? "start")} onOverwrite={(team, fileName) => save(team, fileName, conflict ?? undefined)} onDirtyChange={setWizardDirty} onCancel={closeWizardAndRestore} onSave={save} />
+        : selected ? entry ? <TeamDetail key={entry.file} entry={entry} files={value?.files ?? [entry]} readOnly={!!preset} usage={preset || !value?.usage ? null : value.usage[entry.file] ?? []}
           source={source} onBack={() => go({ tab: "teams", projectId })} onOpen={() => open(entry)} onCopy={() => startCopy(entry.file)} onPick={(file) => { setCreated(null); go({ tab: "teams", projectId, team: file }); }}
           presetForm={presetForm} onEdit={(step) => startEdit(entry.file, step)} onPreset={() => { setPresetName(entry.title); setPresetError(""); }} onStart={(button) => { opener.current = button; setStarting(true); }} onPrepareDelete={() => prepareDelete(entry)} onDelete={(digest) => removeTeam(entry.file, digest)}
           onStage={hasWorkstreams ? (ref) => go({ tab: "workstreams", projectId, workstream: ref.workstreamId, block: ref.blockId }, { from: "teams" }) : undefined} />

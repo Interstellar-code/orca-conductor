@@ -1,6 +1,7 @@
 // A stand-in for Orca's frame shell, for opening the team editor in a plain browser (dev/team-harness.html).
 // Query: ?theme=light|dark  &file=rich|notes|broken|invalid|empty  &ro=1  &session=0 (fallback API)
 //        &nofocus=1 (no focused workspace)  &fail=start (api.start rejects)
+//        &scenario=role-skill-missing|role-mcp-missing|role-agent-changed-missing|role-unknown-scan
 // Inspect from the page: window.__edits (texts the editor sent), window.__calls (worker requests),
 // window.__outside(text) (an outside change), window.__lastTeam() (the last edit, parsed).
 (function () {
@@ -41,8 +42,24 @@
     empty: JSON.stringify({ version: 1, name: "", lead: { agent: "claude" }, roles: [], candidates: [] }, null, 2) + "\n",
   };
 
+  const scenario = params.get("scenario");
+  const roleScenarios = ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"];
+  const roleScenario = roleScenarios.includes(scenario);
+  const fallbackScenario = scenario?.startsWith("role-fallback");
+  const roleTeam = JSON.parse(FILES.rich);
+  if (fallbackScenario) {
+    const role = roleTeam.roles[0];
+    role.model = scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5";
+    if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
+  }
+  if (roleScenario) {
+    const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
+    roleTeam.roles[0].agent = roleAgent;
+    if (scenario === "role-mcp-missing") roleTeam.roles[0].mcp = { mode: "add", names: ["codegraph"] };
+    else roleTeam.roles[0].skills = { mode: "add", names: ["impeccable"] };
+  }
   const readOnly = params.get("ro") === "1";
-  let doc = { version: 1, readOnly, content: { kind: "text", text: FILES[params.get("file") || "rich"] ?? FILES.rich } };
+  let doc = { version: 1, readOnly, content: { kind: "text", text: roleScenario || fallbackScenario ? JSON.stringify(roleTeam, null, 2) + "\n" : FILES[params.get("file") || "rich"] ?? FILES.rich } };
   const docListeners = new Set();
   window.__edits = [];
   window.__calls = [];
@@ -104,9 +121,26 @@
   };
 
   const focused = params.get("nofocus") === "1" ? null : { workspaceId: "ws-1", name: "proj", branch: "main", path: "/private/tmp/orca-new/proj", agents: [] };
+  const unknownScan = scenario === "role-unknown-scan";
+  const entries = [
+    { name: "impeccable", kind: "skill", source: "personal", agents: ["codex"] },
+    { name: "codegraph", kind: "mcp", source: "Orca MCP server", agents: ["codex"] },
+  ];
+  const scan = {
+    scannedAt: "2026-12-08T17:00:00.000Z", scanning: false, cli: "ok",
+    agents: {
+      claude: { skills: unknownScan ? "unreadable" : "ok", mcp: unknownScan ? "unreadable" : "ok" },
+      codex: { skills: "ok", mcp: "ok" },
+    },
+    entries, sharedSkillNames: [],
+  };
   const fixtures = {
     // Orca's model list for an agent, as the worker answers it (a sample of what Orca 1.4.274 listed).
-    "api.agentModels": (input) => (input && input.agent === "claude"
+    "api.agentModels": (input) => (fallbackScenario ? { source: "orca", listing: false, models: (input.agent === "claude"
+      ? [["claude-haiku-5-5", "Haiku 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"]]
+      : input.agent === "codex" ? [["gpt-5.5-codex", "gpt-5.5-codex"]]
+      : input.agent === "gemini" ? [["gemini-2.5-pro", "gemini-2.5-pro"]] : []).map(([id, label]) => ({ id, label, isDefault: false, efforts: null })) }
+      : input && input.agent === "claude"
       ? { source: "orca", listing: false, models: [
           { id: "group/auto-claude-opus[1m]", label: "Claude Opus · routing group", isDefault: true, efforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "sidrune/claude-sonnet-5-5", label: "Sidrune Claude Sonnet 5.5", isDefault: false, efforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -115,10 +149,21 @@
       : input && input.agent === "codex"
         ? { source: "orca", listing: false, models: [{ id: "group/auto-gpt-sol", label: "GPT Sol · routing group", isDefault: true, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }] }
         : { source: "builtin", listing: false, models: [] }),
-    "api.capabilityCatalog": () => ({
+    "api.installedAgents": () => [],
+    "api.factorySettings": () => scenario === "role-fallback-settings-error"
+      ? { ok: false, error: { code: "invalid_json", message: "The settings could not be read." } }
+      : { ok: true, memberLimitStrategy: fallbackScenario && scenario !== "role-fallback-lead-reassign" ? "replace" : "lead-reassign",
+        settings: { agents: fallbackScenario ? { codex: { on: false } } : {} } },
+    "api.capabilityCatalog": () => roleScenario ? ({
+      agents: [],
+      skills: [{ name: "impeccable", source: "personal", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
+      mcp: [{ name: "codegraph", summary: "Orca MCP server", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
+      unknownAgents: unknownScan ? { skills: ["claude"], mcp: ["claude"] } : {},
+    }) : ({
       agents: [], skills: null,
       mcp: params.get("catalogue") === "mcp" ? [{ name: "codegraph", summary: "Orca MCP server", agents: ["claude", "codex", "pi", "omp", "gemini"] }] : null,
     }),
+    "api.skills": () => ({ scan, entries, givenTo: {}, problems: [] }),
     "api.state": () => ({
       focused,
       leads: [],

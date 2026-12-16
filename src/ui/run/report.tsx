@@ -7,6 +7,7 @@ import type { BoardRoute } from "../../shared/board-views";
 import type { BoardScope } from "../board/tabs";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Chip, Empty, Icon, Spinner, TONE, useNow } from "../kit";
+import { memberCounter, memberLegend, memberLimitState } from "../limits/model";
 import { call } from "../orca";
 import { agoText, componentColor, durationText, EventRow, leadIdOf, liveText, memberTone, overviewOf, pageIcon, pageName, PartyTag, SectionTitle, timeText, tint, useWidth, type ComponentPage } from "./common";
 import { useRunDetail } from "./data";
@@ -234,16 +235,20 @@ export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, e
 }
 
 function Members({ run }: { run: RunDetail }) {
+  const count = memberCounter(run.members, run);
+  const legend = memberLegend(run.members, run);
+  const limited = legend.some(({ tone }) => tone === "limit");
   return (
     <section className="r-members">
-      <SectionTitle icon="users" right={<span className="tiny muted">{run.members.filter((member) => !member.retired).length}</span>}>{t("app.members")}</SectionTitle>
+      <SectionTitle icon="users" right={<span className="tiny muted">{count.active}{count.replaced > 0 ? ` · ${t("board.limits.replacedCount", { count: count.replaced })}` : null}</span>}>{t("app.members")}</SectionTitle>
       {!run.members.length ? <div className="r-empty-line">{t("app.noMembers")}</div> : null}
       <div className="r-members-row">
         {run.members.map((member) => {
-          const { tone, pulse } = memberTone(member, member.live);
+          const state = memberLimitState(member, run, run.members);
+          const { tone, pulse } = memberTone(member, member.live, state.tone);
           const runtime = member.agent ? (member.model ? `${member.agent} · ${member.model}` : member.agent) : null;
           return (
-            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}`} onClick={() => focusAgent(member.agentId)} title={t("report.focus")}>
+            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}${state.tone === "limit" ? " r-member-limit" : ""}${state.replaced ? " r-member-replaced" : ""}`} onClick={() => focusAgent(member.agentId)} title={t("report.focus")}>
               <span className="r-member-avatar">
                 <AgentAvatar agent={member.agent ?? "unknown"} model={member.model} size={32} title={runtime ?? member.role} />
                 <span className={`r-member-dot${pulse ? " live" : ""}`} style={{ "--tone": tone } as CSSProperties} />
@@ -251,17 +256,24 @@ function Members({ run }: { run: RunDetail }) {
               <span className="r-member-text">
                 <span className="r-member-line">
                   <span className="r-member-name ellipsis">{member.title}</span>
-                  <span className="r-member-state" style={{ "--tone": tone } as CSSProperties} title={member.live ? `${t("report.liveState")}: ${liveText(member.live)} · ${t(`session.state.${member.state}`)}` : undefined}>
-                    {member.retired ? t("session.retired") : member.live ? liveText(member.live) : t(`session.state.${member.state}`)}
+                  <span className="r-member-state" style={{ "--tone": tone } as CSSProperties} title={member.live && state.tone !== "limit" ? `${t("report.liveState")}: ${liveText(member.live)} · ${t(`session.state.${member.state}`)}` : undefined}>
+                    {state.text ?? (member.live ? liveText(member.live) : t(`session.state.${member.state}`))}
                   </span>
                   <Icon name="terminal" size={12} style={{ color: "var(--muted-fg)" }} />
                 </span>
                 <span className="r-member-sub ellipsis" title={runtime ?? undefined}>{member.role}{runtime ? <> · <span className="mono">{runtime}</span></> : null}</span>
+                {state.replaces && <span className="r-member-sub">{state.replaces}</span>}
+                {state.note && <span className="r-member-note">{state.note}</span>}
               </span>
             </button>
           );
         })}
       </div>
+      {(limited || count.replaced > 0) && (
+        <div className="r-legend" aria-label={t("board.limits.memberLegend")}>
+          {legend.map(({ tone, text }) => <span className={`r-legend-${tone}`} key={tone}><span className="dot" />{text}</span>)}
+        </div>
+      )}
     </section>
   );
 }

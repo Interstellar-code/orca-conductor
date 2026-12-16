@@ -1,0 +1,55 @@
+- dialog "Edit role":
+  - banner:
+    - img
+    - text: FIXED ROLE frontend
+    - button "Close"
+  - text: Name
+  - textbox "Name": frontend
+  - text: Agent
+  - combobox "Agent": claude
+  - button "Agent"
+  - text: Model
+  - combobox "Model": claude-haiku-5-5
+  - button "Model"
+  - text: Effort
+  - combobox "Effort":
+    - option "Default" [selected]
+    - option "low"
+    - option "medium"
+    - option "high"
+    - option "xhigh"
+    - option "max"
+  - text: Opens as
+  - button "Chat" [pressed]
+  - button "Terminal"
+  - text: Fallback model
+  - combobox "Fallback model":
+    - option "Use the chain in Settings"
+  - text: The factory's member limit policy could not be read. Skills Own setup
+  - switch "Assign skills"
+  - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back. Orca could not list skills; names are not checked."
+  - text: MCP servers Own setup
+  - switch "Assign MCP servers"
+  - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back. Orca could not list MCP servers; names are not checked."
+  - text: Folders web/src
+  - button "Remove web/src"
+  - text: web/public
+  - button "Remove web/public"
+  - textbox "Folders":
+    - /placeholder: Add another…
+  - paragraph: "Where it works. Empty: the whole project."
+  - text: Starts when
+  - radiogroup "Starts when":
+    - button "The lead needs it" [pressed]
+    - button "After another role"
+    - button "A condition holds"
+  - paragraph: "No prerequisite: the lead starts this role whenever a request needs it."
+  - text: Instructions
+  - textbox "Instructions":
+    - /placeholder: What this role does, how it should work, and what it must not touch.
+    - text: Builds the React UI. Uses the design system in web/src/ui; no new dependencies without asking the lead.
+  - contentinfo:
+    - button "Duplicate"
+    - button "Remove"
+    - button "Discard" [disabled]
+    - button "Apply" [disabled]

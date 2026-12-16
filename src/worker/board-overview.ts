@@ -2,13 +2,13 @@ import type { BoardOverviewView, OverviewGroup, OverviewTeam, OverviewTeamState 
 import type { FactorySettings } from "../shared/factory-settings";
 import { defaultFactorySettings } from "../shared/factory-settings";
 import { classifyEdges } from "../shared/overview-edges";
-import type { ApprovalCounts, EventsQuery, FactoryEventPage, RunListEntry, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
+import type { ApprovalCounts, EventsQuery, FactoryEventPage, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { projectDirectRuns, type BoardRunRow } from "./board-runs-api";
 
 interface Scope { projectId: string | null; projectName: string | null; root: string | null; allProjects: boolean; reason: "no-focused-project" | null }
 type Project = { projectId: string; projectName: string; root: string };
-type Run = Pick<RunListEntry, "id" | "projectId" | "tasks">;
+type Run = Pick<RunListEntry, "id" | "projectId" | "tasks" | "limitWait">;
 type Automation = Omit<BoardOverviewView["automation"], "everyMinutes">;
 
 /** Read-only ports: the caller resolves a root checkout and supplies the existing project readers. */
@@ -28,7 +28,7 @@ export interface OverviewDeps {
   logUnattributed?(event: FactoryEvent): void;
 }
 
-const urgency: Record<OverviewTeamState, number> = { idle: 0, working: 1, waiting: 2, needs: 3, escalated: 4 };
+const urgency: Record<OverviewTeamState, number> = { idle: 0, working: 1, waiting: 2, limited: 3, needs: 4, escalated: 5 };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 async function dayEvents(deps: OverviewDeps, projectId: string, since: string) {
@@ -76,10 +76,37 @@ function groupsOf(view: WorkstreamsView, projectId: string, runs: readonly Run[]
     const blocks = workstreams.flatMap((w) => w.blocks.filter((b) => b.team === usage.teamKey));
     const rows = workstreams.flatMap((w) => w.running.filter((row) => row.team === usage.teamKey && row.projectId === projectId)).sort((a, b) => compareTimestamps(a.since, b.since));
     let state: OverviewTeamState = "idle";
-    for (const value of [...blocks.map((b) => b.live?.state), ...rows.map((r) => r.state)]) if (value && urgency[value] > urgency[state]) state = value;
-    const row = rows[0];
+    for (const { live } of blocks) if (live && urgency[live.state] > urgency[state]) state = live.state;
+    let limited: { row: WorkstreamRunningItem; resetsAt: string } | undefined;
+    let creditEscalation: WorkstreamRunningItem | undefined;
+    for (const row of rows) {
+      let rowState: OverviewTeamState = row.state;
+      if (rowState === "escalated" && !creditEscalation) {
+        const awaiting = itemMap.get(row.itemId)?.flow?.awaiting;
+        if (awaiting?.kind === "escalation" && awaiting.code === "out-of-credits") creditEscalation = row;
+      } else if ((rowState === "working" || rowState === "waiting") && !limited && row.go?.to === "run") {
+        const waits = runMap.get(row.go.id)?.limitWait;
+        let resetsAt: string | undefined;
+        for (const { until } of waits ?? []) {
+          if (!resetsAt || compareTimestamps(until, resetsAt) < 0) resetsAt = until;
+        }
+        if (resetsAt) {
+          limited = { row, resetsAt };
+          rowState = "limited";
+        }
+      }
+      if (urgency[rowState] > urgency[state]) state = rowState;
+    }
+    const waitingForReset = state === "limited" ? limited : undefined;
+    const outOfCredits = state === "escalated" ? creditEscalation : undefined;
+    const row = outOfCredits ?? waitingForReset?.row ?? rows[0];
     const run = row?.go?.to === "run" ? runMap.get(row.go.id) : undefined;
-    const item: OverviewTeam["item"] = row ? { label: row.label, title: row.title, stage: row.stageTitle, since: row.since, round: row.round, tasks: run?.tasks ?? null, go: row.go ? { to: row.go.to, id: row.go.id } : null } : null;
+    const item: OverviewTeam["item"] = row ? {
+      label: row.label, title: row.title, stage: row.stageTitle, since: row.since, round: row.round, tasks: run?.tasks ?? null,
+      go: row.go ? { to: row.go.to, id: row.go.id } : null,
+      ...(waitingForReset && { resetsAt: waitingForReset.resetsAt }),
+      ...(outOfCredits && { reason: "out-of-credits" }),
+    } : null;
     group.teams.push({ name: usage.teamKey, state, roles: blocks.find((b) => b.roles !== null)?.roles ?? 0, item, extra: Math.max(0, rows.length - 1), last: lastByTeam.get(usage.teamKey) ?? null });
   }
   return [...groups.filter((g) => g.teams.length), ...(shared.teams.length ? [shared] : [])];

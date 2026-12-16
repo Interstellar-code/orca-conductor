@@ -1,0 +1,16 @@
+- tabpanel "Approvals 1":
+  - heading "1 waiting · oldest 3 h ago" [level=2]
+  - group "Filter approvals":
+    - button "All" [pressed]
+    - button "Plans"
+    - button "UI"
+    - button "Escalations"
+  - article /#\d+ Export to CSV/:
+    - strong: Escalation
+    - text: · Development › QA waiting 3 h
+    - strong: /#\d+ Export to CSV/
+    - text: QA failed 3 rounds, the retry limit
+    - button "Retry"
+    - button "Take over"
+    - button "Open"
+    - group: More

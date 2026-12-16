@@ -1,0 +1,6 @@
+- article /#\d+ Keep the factory running overnight/:
+  - strong: Held for you
+  - text: · Development › Build waiting 5 min
+  - strong: /#\d+ Keep the factory running overnight/
+  - text: /Claude · Haiku 5\.5 hit its usage limit \(resets \d+:\d+\)\. Your rule is Ask me\./
+  - button "Open in the Conductor panel"

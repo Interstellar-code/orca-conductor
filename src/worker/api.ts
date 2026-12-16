@@ -21,11 +21,13 @@ import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView,
 import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
-import type { RunFactory } from "../shared/views";
+import type { ClearLimitResult, LimitsView, RunFactory, SkillsScan, SkillsView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
+import { builtinLimitViews, type Limits } from "./limits";
+import { chainView } from "./fallback";
 import { isChatHandle, surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
 import { createApprovalQueue, type ApprovalQueueDeps, type ApprovalQueueScope, type ApprovalSource } from "./approval-queue";
@@ -37,16 +39,17 @@ import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
-import { findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
+import { AmbiguousPresetError, findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
 import { modelChoices } from "./model-choices";
-import { capabilityCatalog } from "./capability-catalog";
+import { capabilityCatalog, skillsView } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
 import { OrcaModels } from "./orca-models";
 import type { EventLog } from "./event-log";
-import { readPlanDigest } from "./plan-import";
+import { InvalidPlanTeamFileError, readPlanDigest, resolvePlanTeamFromFiles } from "./plan-import";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
+import { SWAP_STRATEGY } from "./fallback";
 import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
@@ -66,6 +69,7 @@ import { createBoardArchiveApi } from "./board-archive-api";
 import { reopenArchivedItem } from "./archive-reopen";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
 import { createOverviewApi } from "./board-overview";
+import { createCapacityApi } from "./capacity";
 import { createOverviewHistory, overviewSweep } from "./board-overview-history";
 import { createBoardRunsApi } from "./board-runs-api";
 
@@ -78,6 +82,8 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
+  limits?: Pick<Limits, "list" | "clear" | "isLimited">;
+  skillsScan?: { snapshot(): SkillsScan; scan(): Promise<SkillsScan> };
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
   retention?: Pick<ReturnType<typeof createRetention>, "preview">;
   approvals?: ApprovalService;
@@ -101,6 +107,8 @@ export interface ApiDeps {
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
 }
+
+const LIMITS_UNAVAILABLE = "Limit detection is not running.";
 
 const factorySelectorSchema = z.strictObject({ projectId: z.string().optional(), workspacePath: z.string().optional() });
 const routingFacts = z.object({
@@ -140,10 +148,12 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait, restart: run.restart,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null,
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
@@ -179,13 +189,15 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait, restart: run.restart,
     brief: run.brief,
     plan: run.plan ?? null,
     signals: run.signals ?? null,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId) };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId),
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
@@ -391,10 +403,11 @@ export interface ApprovalReads {
 
 export function createApprovalReads(
   { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
-  options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null> } = {},
+  options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null>;
+    retryModels?: ApprovalQueueDeps["retryModels"] } = {},
 ): ApprovalReads {
   const queue = createApprovalQueue({
-    items: workItems, store, events: eventLog, last: options.last, clock: options.clock ?? (() => new Date().toISOString()),
+    items: workItems, store, events: eventLog, last: options.last, retryModels: options.retryModels, clock: options.clock ?? (() => new Date().toISOString()),
     project: options.project ?? (async (projectId) => {
       const selected = await factoryRoot(adapter, { projectId });
       if (!selected.ok) return null;
@@ -560,7 +573,7 @@ export function createApi(deps: ApiDeps) {
     return {
       ...result, ...project, paused: state.paused, pausedSince: state.since,
       ...(!state.ok && { stateError: state.error }),
-      decisions: resolveDecisionPoints(result.settings),
+      decisions: resolveDecisionPoints(result.settings), memberLimitStrategy: SWAP_STRATEGY,
     };
   }
 
@@ -615,6 +628,46 @@ export function createApi(deps: ApiDeps) {
 
   function flowTeamResolver(root: string) {
     return resolveFlowTeam(orca, root);
+  }
+
+  function skillsScanner(): NonNullable<ApiDeps["skillsScan"]> {
+    if (!deps.skillsScan) throw new Error("The skills scanner is not running.");
+    return deps.skillsScan;
+  }
+
+  async function projectSkills(selector: ProjectSelector, scan: SkillsScan): Promise<SkillsView> {
+    if (selector.projectId === undefined && selector.workspacePath === undefined) return skillsView(scan);
+    const project = await factoryRoot(adapter, selector);
+    if (!project.ok) throw new Error(project.error.message);
+    const { projectId, root } = project;
+    const [files, { files: flows }, presets] = await Promise.all([teamFiles(root), readWorkstreamCatalog(root), readPresets(orca)]);
+    const teams = new Map(files.flatMap(({ file, team }) => team ? [[file, team] as const] : []));
+    const stageTeams = new Map<string, Team>();
+    const references = new Set<string>();
+    for (const { flow } of flows) for (const block of flow.blocks) {
+      if (block.kind === "team" && block.team) references.add(block.team);
+    }
+    await Promise.all([...references].map(async (name) => {
+      if (name.startsWith("preset:")) {
+        const preset = presets.find(({ id }) => name === `preset:${id}`);
+        if (preset) {
+          stageTeams.set(name, preset.team);
+          teams.set(name, preset.team);
+        }
+        return;
+      }
+      try {
+        const resolved = await resolvePlanTeamFromFiles(files, name, presets);
+        if (!resolved) return;
+        stageTeams.set(name, resolved.team);
+        if (resolved.source.kind === "preset") teams.set(`preset:${resolved.source.presetId}`, resolved.team);
+      } catch (error) {
+        if (!(error instanceof InvalidPlanTeamFileError || error instanceof AmbiguousPresetError)) throw error;
+      }
+    }));
+    return skillsView(scan, {
+      projectId, flows, stageTeams, teams: [...teams].map(([file, team]) => ({ file, team: { ...team, name: teamTitle(team, file) } })),
+    });
   }
 
   function changedFlow(result: FlowWriteView): FlowWriteView {
@@ -1072,6 +1125,22 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
+    async fallbackChains({ projectId }: { projectId?: string } = {}) {
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) return project;
+      const config = await readFactorySettings(project.root);
+      if (!config.ok) return config;
+      const { settings } = config;
+      if (!Object.keys(settings.fallbacks).length) return { ok: true as const, projectId: project.projectId, rows: [] };
+      try {
+        const teams = (await teamFiles(project.root)).flatMap(({ file, title, team }) =>
+          team ? [{ file, team: title, lead: team.lead, roles: team.roles }] : []);
+        return { ok: true as const, projectId: project.projectId, rows: chainView(settings, deps.limits?.isLimited ?? (() => null), teams) };
+      } catch (error) {
+        if (!(error instanceof TeamDirectoryReadError)) throw error;
+        return { ok: false as const, error: { code: "read_failed" as const, path: join(project.root, TEAMS_DIR), message: error.message } };
+      }
+    },
     async settingsOpenFile({ projectId }: { projectId?: string } = {}): Promise<{ ok: boolean; error?: string }> {
       if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };
       const project = await factoryRoot(adapter, { projectId });
@@ -1268,7 +1337,9 @@ export function createApi(deps: ApiDeps) {
       modelChoices(agent, wait === true, { orca: (name, waiting) => orcaModels.list(name, waiting), cli: (name) => adapter.agentModels(name) }),
     /** The agent CLIs this host has, for the editor's suggestions: null when Orca can't list them. */
     installedAgents: async () => adapter.installedAgents(),
-    capabilityCatalog: async () => capabilityCatalog(adapter),
+    skills: async (selector: ProjectSelector = {}) => projectSkills(factorySelectorSchema.parse(selector), skillsScanner().snapshot()),
+    skillsRescan: async (selector: ProjectSelector = {}) => projectSkills(factorySelectorSchema.parse(selector), await skillsScanner().scan()),
+    capabilityCatalog: async () => capabilityCatalog(adapter, skillsScanner().snapshot()),
     validateTeam: async ({ team, root }: { team: unknown; root?: string }) => {
       const checked = checkTeam(team);
       if (!checked.ok) return { ok: false as const, errors: checked.errors };
@@ -1450,6 +1521,20 @@ export function createApi(deps: ApiDeps) {
   });
   return {
     ...api, ...board,
+    async limits(): Promise<LimitsView> {
+      return deps.limits ? deps.limits.list() : {
+        ok: false, now: new Date().toISOString(), limits: [], builtin: builtinLimitViews(), problem: LIMITS_UNAVAILABLE,
+      };
+    },
+    async clearLimit(input: { key: string }): Promise<ClearLimitResult> {
+      if (!deps.limits) return { ok: false, error: LIMITS_UNAVAILABLE };
+      if (typeof input?.key !== "string" || !input.key) return { ok: false, error: "Provide a limit key." };
+      try {
+        return await deps.limits.clear(input.key, "manual") ? { ok: true } : { ok: false, error: "No such limit." };
+      } catch (error) {
+        return { ok: false, error: `Could not clear the limit: ${String(error)}` };
+      }
+    },
     async workstreamEditContext(selector?: Parameters<typeof workstreamEditContext>[0]) {
       const result = await workstreamEditContext(selector);
       return result.ok ? { ...result, reviewAvailable: deps.workstreamReviewAvailable === true } : result;
@@ -1577,6 +1662,7 @@ export function createApi(deps: ApiDeps) {
       },
       ownerNeededCodes: new Set(["gate-timeout", "rework-limit"]),
     }),
+    ...createCapacityApi({ adapter, store, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message) => orca.log(message) }),
     boardTeams,
     async boardTeamDelete(input: { projectId: string; file: string; baseDigest?: string }) {
       const { projectId, ...remove } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1),

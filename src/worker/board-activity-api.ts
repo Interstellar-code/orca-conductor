@@ -3,9 +3,12 @@ import { z } from "zod";
 import { ACTIVITY_FILTERS, activityFilterOf, targetOrderFor } from "../shared/board-activity";
 import { BOARD_TABS, type ActivityPage, type ActivityQuery, type ActivityRow, type BoardRoute } from "../shared/board-views";
 import { WORK_ITEM_ID } from "../shared/factory-ids";
+import { claudeModelLabel } from "../shared/limit-model-label";
+import type { LimitAgent } from "../shared/limits";
 import type { ProjectSelector } from "../shared/views";
-import { currentVisit, EVENT_ID, itemLabel, type WorkItem } from "../shared/work-items";
+import { currentVisit, EVENT_ID, itemLabel, type FactoryEvent, type LimitEventData, type WorkItem } from "../shared/work-items";
 import type { EventLog } from "./event-log";
+import { parseModelKey } from "./fallback";
 
 const querySchema = z.strictObject({
   filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(),
@@ -21,6 +24,52 @@ export interface ActivityDeps {
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
   approvalCards(selector: ProjectSelector & { allProjects?: boolean }, items: readonly WorkItem[]): Promise<ReadonlyMap<string, string>>;
+}
+
+const limitClock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const limitAgentLabels: Record<LimitAgent, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+const swapReasons = {
+  screen: "usage limit", conversation: "usage limit", "start-failure": "failed twice at start", "agent-off": "agent off", retry: "retry",
+} satisfies Record<LimitEventData["member-swapped"]["source"], string>;
+
+function activityModelLabel(key: string): string {
+  if (!key.includes(":")) return key;
+  const { agent, model } = parseModelKey(key);
+  const label = Object.hasOwn(limitAgentLabels, agent) ? limitAgentLabels[agent as LimitAgent] : agent;
+  return `${label} · ${agent === "claude" ? claudeModelLabel(model ?? "default") : model ?? "default"}`;
+}
+
+function activityReset(at: unknown): string {
+  const ms = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? `resets ${limitClock.format(ms)}` : "reset time unknown";
+}
+
+function limitActivity(event: FactoryEvent, label: string | null): Pick<ActivityRow, "text" | "meta"> {
+  const { data } = event;
+  if (event.kind !== "conductor" || !data) return event;
+  const prefix = label ? `${label} · ` : "";
+  if (event.action === "member-swapped") {
+    const { role, from, to, source, chain, resetsAt } = data;
+    if (typeof role !== "string" || typeof from !== "string" || (to !== null && typeof to !== "string")
+      || typeof source !== "string" || !Object.hasOwn(swapReasons, source)) return event;
+    const fromLabel = activityModelLabel(from);
+    const reason = swapReasons[source as keyof typeof swapReasons];
+    const reset = reason === "usage limit" ? `, ${activityReset(resetsAt)}` : "";
+    const route = to && chain === "role" ? " · role fallback" : to && chain === "project" ? " · fallback chain" : "";
+    return {
+      text: to === null ? `${role} stopped on ${fromLabel}; its tasks went back to the lead`
+        : `Moved ${role} from ${fromLabel} to ${activityModelLabel(to)}`,
+      meta: `${prefix}${reason}${reset}${route}`,
+    };
+  }
+  if (event.action === "limit-wait" && typeof data.role === "string" && typeof data.modelKey === "string") {
+    return { text: `${data.role} is waiting for ${activityModelLabel(data.modelKey)} to reset`,
+      meta: `${prefix}waiting, ${activityReset(data.until)}` };
+  }
+  if (event.action === "limit-cleared" && typeof data.key === "string") {
+    return { text: `${activityModelLabel(data.key)} is available again`, meta: event.meta };
+  }
+  return event;
 }
 
 export function boardActivity(deps: ActivityDeps) {
@@ -111,8 +160,10 @@ export function boardActivity(deps: ActivityDeps) {
         else target = runTarget(event.runId) ?? await itemTarget(value);
       } catch { target = null; }
       if ((event.itemId && failedItems.has(event.itemId)) || (target && input.tabs && !input.tabs.includes(target.tab))) target = null;
-      return { id: event.id, at: event.at, kind: event.kind, filter: activityFilterOf(event)!, text: event.text, meta: event.meta,
-        actor: event.actor, itemId: event.itemId, itemLabel: value ? itemLabel(value) : event.itemId, runId: event.runId, target };
+      const label = value ? itemLabel(value) : null;
+      const { text, meta } = limitActivity(event, label);
+      return { id: event.id, at: event.at, kind: event.kind, filter: activityFilterOf(event)!, text, meta,
+        actor: event.actor, itemId: event.itemId, itemLabel: label ?? event.itemId, runId: event.runId, target };
     }));
     return { rows, nextBefore, count, item };
   };

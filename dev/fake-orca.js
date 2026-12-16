@@ -27,7 +27,7 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
-    if (id.startsWith("factory-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
+    if (id.startsWith("factory-") || id.startsWith("run-skills") || id.startsWith("limit-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
@@ -249,11 +249,11 @@
   const approvalsFixtures = window.__APPROVALS_FIXTURES;
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
   const [approvalsFamily, fixtureKey] = approvalsScenario.split(":");
-  const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey;
+  const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
   const targets = overview === "targets" || overview === "actionable-cap";
-  const approvalDataset = overview ? { ...approvalsFixtures.worker.empty, cards: [
+  const approvalDataset = overview && !params.has("approvals") ? { ...approvalsFixtures.worker.empty, cards: [
     ...(targets ? Array.from({ length: 50 }, (_, index) => ({
       ...disabledCard(overviewCards[1]), id: `disabled-${index}`, title: `Older read-only card ${index + 1}`,
       since: "2026-12-07T18:00:00Z",
@@ -287,7 +287,9 @@
     approvalReadHold = undefined;
     held?.release();
   };
-  const filterOf = (card) => card.kind === "ui-check" ? "ui" : card.kind === "escalation" ? "escalations" : "plans";
+  window.__limitsRequests = [];
+  const limitsApproval = ["retry-on", "retry-plain", "retry-refused", "out-of-credits", "agent-off", "held-for-you"].includes(fixtureKey);
+  const filterOf = (card) => card.kind === "ui-check" ? "ui" : card.kind === "escalation" || card.kind === "held" ? "escalations" : "plans";
   const actionable = (card) => card.actions.some(({ enabled }) => enabled);
   const scopeOf = ({ projectId, allProjects, workspacePath }) => {
     if (workspacePath !== undefined || (allProjects ? projectId !== undefined : !["project", "other-project"].includes(projectId))) {
@@ -420,6 +422,10 @@
     const { card } = resolved;
     const action = typeof queueAction[name] === "function" ? queueAction[name](input) : queueAction[name];
     if (!card.actions.some(({ name, enabled }) => enabled && name === action)) return queueRefusal("unsupported", "The requested action is not available on this card.");
+    if (limitsApproval && name === "retryCard") {
+      if (input.model !== (card.retryModel ?? undefined)) return queueRefusal("unsupported", "The requested model does not match the card.");
+      if (fixtureKey === "retry-refused") return queueRefusal("host-failed", "Orca refused to start Opus 5.5. The item is still waiting.");
+    }
     if (name === "sendBackCard" && !input.note?.trim()) return queueRefusal("note-required", "Send back requires a note.");
     if (name === "routeCard" && !card.route?.choices.some(({ workstream, block }) =>
       input.destination?.workstream === workstream && input.destination?.block === block)) return queueRefusal("unsupported", "That route is unavailable.");
@@ -983,6 +989,14 @@
           const view = await readApprovals(input);
           return overviewRead("preview", input, overview === "incomplete" ? { ...view, problems: ["Approval data is incomplete."] } : view);
         }
+        if (sidebar && ["out-of-credits", "held-for-you"].includes(fixtureKey) && window.__limitsWorker
+          && ["approvals", "retryCard", "takeOverCard"].includes(method)) {
+          approvalRequests.push({ name, input });
+          if (method !== "approvals") window.__limitsRequests.push({ name, input });
+          const result = await window.__limitsWorker(name, input, fixtureKey);
+          if (method !== "approvals" && result.ok) changed();
+          return result;
+        }
         if (overview && (method === "approvals" || Object.hasOwn(queueAction, method))) overviewRequests.push({ name, input });
         if (method === "approvals" || method === "factorySummary" || method === "openApprovalLink" || method === "openWorktree"
           || method === "pendingGrants" || method === "denyGrantRequest" || Object.hasOwn(queueAction, method)) {
@@ -1024,6 +1038,9 @@
             if (input.kind === "run" && card.run) return { ok: true, target: { kind: "run", runId: card.run.id } };
             if (input.kind === "item" && card.item) return { ok: true, target: { kind: "item", itemId: card.item.id } };
             return { ok: true };
+          }
+          if (limitsApproval && (method === "retryCard" || method === "takeOverCard")) {
+            window.__limitsRequests.push({ name, input });
           }
           return commitApproval(method, input);
         }

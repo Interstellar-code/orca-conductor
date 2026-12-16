@@ -28,7 +28,7 @@ describe("approval queue selection", () => {
     expect(cards(all, { filter: "ui" })).toEqual([ui.id]);
     expect(summarize(all, fixtures.factory.memberPlans, approvedToday)).toMatchObject({
       waitingOnYou: 7, waitingOnLeads: 1, oldestSince: fixtures.factory.cards[2].since,
-      byKind: { brief: 1, "plan-gate": 1, "release-gate": 1, "generic-gate": 1, "ui-check": 1, escalation: 1, decision: 1, route: 1 },
+      byKind: { brief: 1, "plan-gate": 1, "release-gate": 1, "generic-gate": 1, "ui-check": 1, escalation: 1, held: 0, decision: 1, route: 1 },
       actionableByKind: { brief: 1, "plan-gate": 1, "release-gate": 1, "generic-gate": 1, "ui-check": 1, escalation: 0, decision: 1, route: 1 },
       byFilter: { all: 8, plans: 6, ui: 1, escalations: 1 }, actionableByFilter: { all: 7, plans: 6, ui: 1, escalations: 0 }, approvedToday,
     });
@@ -73,6 +73,10 @@ describe("approval card controls", () => {
   it("does not offer Retry for a stage-time escalation or mutations for flow problems", () => {
     expect(approvalControls("escalation", "stage-time", { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["take-over"]);
     expect(approvalControls("escalation", "command-stopped", { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["retry", "take-over"]);
+    for (const reason of ["out-of-credits", "agent-off", "skill-missing"] as const) {
+      expect(approvalControls("escalation", reason, { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["retry", "take-over"]);
+    }
+    expect(approvalControls("escalation", "stalled", { links: ["item"] }).actions.map(({ name }) => name)).toEqual(["take-over"]);
     expect(approvalControls("escalation", "flow-problems", { links: ["run", "item"] })).toEqual({ actions: [], links: [{ kind: "item", label: "Open item" }] });
     expect(approvalControls("ui-check", null, { links: ["run-report"] })).toEqual({ actions: [], links: [] });
   });

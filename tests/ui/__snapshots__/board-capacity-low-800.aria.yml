@@ -1,0 +1,67 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 of 2 slots
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Settings":
+    - heading "Factory settings" [level=2]
+    - paragraph:
+      - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+      - code: .conductor/factory.json
+      - text: in this project. You confirm every change in the Conductor sidebar.
+    - button "Open factory.json"
+    - navigation "Settings sections":
+      - heading "Factory" [level=3]
+      - button "Automations"
+      - button "Intake"
+      - button "Archive"
+      - button "Capacity"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
+      - heading "Safety" [level=3]
+      - button "Gates and guardrails"
+      - button "Decisions"
+    - region "Capacity":
+      - heading "Capacity" [level=3]
+      - paragraph: How much runs at once.
+      - term: Items in flight Across all workstreams. One-off runs do not count. 6 of 2 slots
+      - definition:
+        - button "Decrease Items in flight": −
+        - text: "2"
+        - button "Increase Items in flight": +
+      - term: Development at once development 3 of 3 slots
+      - definition:
+        - button "Decrease Development at once": −
+        - text: "3"
+        - button "Increase Development at once": +
+      - term: Docs at once docs 0 of 1 slots
+      - definition:
+        - button "Decrease Docs at once": −
+        - text: "1"
+        - button "Increase Docs at once": +
+      - term: Support at once support 3 of 0 slots 0 means nothing new starts in Support.
+      - definition:
+        - button "Decrease Support at once" [disabled]: −
+        - text: "0"
+        - button "Increase Support at once": +
+      - paragraph:
+        - text: "The lowest limit wins: items in flight (2), the workstream's own cap, and each agent's At once (8 in total)."
+        - button "Agents →"
+    - status: No changes.
+    - button "Discard" [disabled]
+    - button "Review changes" [disabled]

@@ -194,6 +194,10 @@ const scenarios: Record<Scenario, Sources> = {
   factory,
   decisionRoute: { items: [decision, route] },
   genericGate: { items: [generic] },
+  skillMissing: { items: [stage(issue(48, "Improve the settings page", "escalated"), "development", "build", ago(1800), {
+    kind: "escalation", code: "skill-missing", at: ago(1800), round: 1,
+    reason: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry.",
+  })] },
   approvalMissing: { items: [recovery] },
   releaseShip: { items: [release("development")] },
   releaseTeam: { items: [release("development")], releaseStage: true },

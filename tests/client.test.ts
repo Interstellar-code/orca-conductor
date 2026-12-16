@@ -27,7 +27,7 @@ import { WorkItems } from "../src/worker/work-items";
 import { handleClient, handleOwnerAction, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
-import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
+import type { LeadView, ProjectView, RunListPage, RunListQuery, SkillsView, StartInput } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, IntakeApi, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 import { intakeIssuesFixture, intakePendingFixture, partialIntakeSweepFixture } from "./fixtures/intake-view";
@@ -120,6 +120,137 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; preset
   return { run, started, sent, queries, factory };
 }
 
+describe("limits CLI", () => {
+  const since = "2026-12-16T10:05:00.000Z";
+  const reset = "2026-12-16T15:04:00.000Z";
+  const expiry = "2026-12-16T16:07:00.000Z";
+  const time = (value: string) => {
+    const date = new Date(value);
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  };
+  const entry = (key: string, model: string, resetsAt: string | null, active = true) => ({
+    key, agent: key.split(":")[0], model, since, resetsAt, expiresAt: resetsAt ?? expiry,
+    source: "screen", matcherId: "example", quote: "limit reached", hits: 2, active, sessions: [],
+  });
+  const entries = [entry("claude:haiku", "haiku", reset), entry("codex:gpt-5.5", "gpt-5.5", null), entry("omp:old", "old", reset, false)];
+  const view = { ok: true, now: since, limits: entries, builtin: { claude: [], codex: [], gemini: [], opencode: [], omp: [] }, problem: "Limits file is damaged." };
+  const commands = (limits = view) => {
+    const clearLimit = vi.fn(async ({ key }: { key: string }) => key === "missing" ? { ok: false, error: "No such limit." } : { ok: true });
+    const api = { limits: async () => limits, clearLimit } as unknown as Api;
+    const run = (...args: string[]) => handleClient({ command: "limits", input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/", client: true },
+      { api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] });
+    return { run, clearLimit };
+  };
+
+  it("lists active model labels with local reset times and the problem", async () => {
+    const { run } = commands();
+    const result = await run();
+    expect(result.isError).toBe(false);
+    const lines = result.text.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("haiku");
+    expect(lines[0]).toContain(`limited since ${since}`);
+    expect(lines[0]).toContain(`resets at ${time(reset)}`);
+    expect(lines[1]).toContain("gpt-5.5");
+    expect(lines[1]).toContain(`limited since ${since}`);
+    expect(lines[1]).toContain(`reset time unknown, assumed free by ${time(expiry)}`);
+    expect(result.text).not.toContain("old");
+    expect(result.text).toContain(view.problem);
+    expect((await run("--json")).data).toEqual(view);
+  });
+
+  it("reports no active limits without hiding a problem", async () => {
+    const { run } = commands({ ...view, limits: [entries[2]!] });
+    expect(await run()).toMatchObject({ isError: false, text: expect.stringContaining("No model is limited.") });
+    expect((await run()).text).toContain(view.problem);
+  });
+
+  it("clears exact keys or unambiguous model names and refuses ambiguity or unknown names", async () => {
+    const { run, clearLimit } = commands({ ...view, limits: [...entries, entry("omp:haiku", "haiku", null)] });
+    const ambiguous = await run("clear", "haiku");
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous.text).toContain("claude:haiku");
+    expect(ambiguous.text).toContain("omp:haiku");
+    expect(clearLimit).not.toHaveBeenCalled();
+    expect((await run("clear", "claude:haiku")).isError).toBe(false);
+    expect((await run("clear", "gpt-5.5")).isError).toBe(false);
+    expect(clearLimit.mock.calls).toEqual([[{ key: "claude:haiku" }], [{ key: "codex:gpt-5.5" }]]);
+    expect(await run("clear", "missing")).toMatchObject({ isError: true, text: expect.stringContaining("No such limit.") });
+  });
+
+  it("advertises list and clear in client help", async () => {
+    const help = (await harness().run("help")).text;
+    expect(help).toContain("orca-conductor limits");
+    expect(help).toContain("orca-conductor limits clear <model|key>");
+  });
+});
+
+describe("skills CLI", () => {
+  const entries: SkillsView["entries"] = [
+    { name: "review", kind: "skill", source: "user", agents: ["claude"] },
+    { name: "codegraph", kind: "mcp", source: "user", agents: ["codex"] },
+  ];
+  const view: SkillsView = {
+    scan: {
+      scannedAt: "2026-12-16T10:00:00.000Z", scanning: false, cli: "ok",
+      agents: { claude: { skills: "ok", mcp: "off" }, codex: { skills: "ok", mcp: "ok" } },
+      entries, sharedSkillNames: [],
+    },
+    entries,
+    givenTo: {
+      review: [{ label: "Builders · reviewer", route: { tab: "teams", projectId: "p1", team: "web" } }],
+      codegraph: [{ label: "stage Build", route: { tab: "workstreams", projectId: "p1", workstream: "dev", block: "build" } }],
+    },
+    problems: [],
+  };
+  const commands = (rejectRescan = false) => {
+    const skills = vi.fn(async (_selector: unknown) => view);
+    const skillsRescan = vi.fn(async (_selector: unknown) => {
+      if (rejectRescan) throw new Error("Scan failed");
+      return view;
+    });
+    const api = { skills, skillsRescan } as unknown as Api;
+    const run = (...args: string[]) => handleClient(
+      { command: "skills", input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/work/place", client: true },
+      { api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] },
+    );
+    return { run, skills, skillsRescan };
+  };
+
+  it("returns the exact view and defaults to a machine-only query", async () => {
+    const { run, skills, skillsRescan } = commands();
+    expect(await run("--json")).toMatchObject({ isError: false, data: view });
+    expect(skills).toHaveBeenCalledExactlyOnceWith({});
+    expect(skillsRescan).not.toHaveBeenCalled();
+  });
+
+  it("forwards explicit project ids and caller-relative paths to both operations", async () => {
+    const { run, skills, skillsRescan } = commands();
+    expect(await run("--project", "p1", "--json")).toMatchObject({ isError: false, data: view });
+    expect(await run("rescan", "--project", "src/../app", "--json")).toMatchObject({ isError: false, data: view });
+    expect(skills).toHaveBeenCalledExactlyOnceWith({ projectId: "p1" });
+    expect(skillsRescan).toHaveBeenCalledExactlyOnceWith({ workspacePath: "/work/place/app" });
+    expect(await run("rescan", "--json")).toMatchObject({ isError: false, data: view });
+    expect(skillsRescan).toHaveBeenLastCalledWith({});
+  });
+
+  it("prints names and their use labels", async () => {
+    const { run } = commands();
+    const result = await run("--project", "p1");
+    expect(result.isError).toBe(false);
+    for (const text of ["review", "codegraph", "Builders · reviewer", "stage Build"]) {
+      expect(result.text).toContain(text);
+    }
+  });
+
+  it("reports a rejected rescan as an error", async () => {
+    const { run, skillsRescan } = commands(true);
+    const result = await run("rescan", "--project", "p1");
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining("Scan failed") });
+    expect(skillsRescan).toHaveBeenCalledExactlyOnceWith({ projectId: "p1" });
+  });
+});
+
 describe("orca-conductor's arguments", () => {
   it("takes values only for flags that have them, so a switch never swallows the request", () => {
     expect(parseArgs({ args: ["~/app", "--team", "web", "--wait", "Add", "dark mode"] })).toEqual({ words: ["~/app", "Add", "dark mode"], flags: { team: "web", wait: true } });
@@ -154,6 +285,7 @@ describe("offline CLI bundles", () => {
           expect(result.stdout).toMatch(/Lead commands:[\s\S]*agent-team brief[\s\S]*Member commands:[\s\S]*agent-team task/);
           expect(result.stdout).toContain("agent-team check-team");
           expect(result.stdout).toContain("agent-team help <command>");
+          expect(result.stdout).not.toMatch(/agent-team limits\b/);
         }
       }
     });
@@ -820,7 +952,7 @@ describe("factory settings and workstreams CLI", () => {
     const calls: [string, unknown][] = [];
     const settings = defaultFactorySettings();
     const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
-      paused: true, pausedSince: null, settings, revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
+      paused: true, pausedSince: null, settings, memberLimitStrategy: "lead-reassign", revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
     const status = { ok: true, projectId: "p1", paused: false, pausedSince: null, heldCount: 0,
       sweep: { state: "running", pausedReason: "busy" } } as const;
     const list = { ok: true, projectId: "p1", root, flows: [file], bad: [],
@@ -980,6 +1112,11 @@ describe("approvals CLI", () => {
   const at = "2026-12-08T17:00:00.000Z";
   const context = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
 
+  it("keeps the shared IPC contract byte-identical to the baseline", () => {
+    expect(createHash("sha256").update(readFileSync("src/shared/ipc.ts")).digest("hex"))
+      .toBe("6097a80809c04a5536d5d051b3a698b6e0df7d7304b99a543c1338ffeba73c3a");
+  });
+
   it("refuses an actual non-TTY approval action before contacting a worker", () => {
     const root = mkdtempSync(join(tmpdir(), "conductor-approvals-cli-"));
     try {
@@ -1125,6 +1262,35 @@ describe("approvals CLI", () => {
       const operation = { origin: "owner", operationId: reviewed.operationId, projectId, expectedRevision: snapshot!.revision, expectedVisit: snapshot!.visit,
         request: { mode: "force-rules", expectedTarget: { workstream: "support", block: "fix" } } } as const;
       expect(await items.routeReceipt(waiting.id, operation)).toMatchObject({ outcome: { outcome: "routed", via: "rule" } });
+
+      const retryItem = await items.create({ kind: "chore", title: "Retry stage", source: "manual", projectId }, at);
+      const retryFlow = step({ ...factory, itemId: retryItem.id, projectId, at }, null,
+        { type: "enter", receiptId: "retry-seed", workstream: "support", block: "tri", at }).state!;
+      await items.setFlowState(retryItem.id, { ...retryFlow, awaiting: {
+        kind: "escalation", code: "rework-limit", reason: "Failed twice", at, round: 2, limit: 2,
+        continuation: { kind: "same-stage", target: { workstream: "support", block: "tri" } },
+      } }, "escalated", at, { expectedRevision: 0, openVisit: { workstream: "support", stage: "tri" } });
+      const retryCard = (await reads.read({ projectId })).cards.find((card) => card.item?.id === retryItem.id)!;
+      const retryArgs = ["retry", retryCard.id, "--model", "claude:sonnet", "--project", projectId];
+      const direct = { command: "approvals", input: { args: retryArgs }, client: false, terminalId: "agent", workspaceId: null, userDataPath: null, cwd: root };
+      expect(await handleOwnerAction(direct, registry, api)).toMatchObject({ isError: true, data: { code: "GRANT_FORBIDDEN" } });
+      itemAction.mockClear();
+      itemAction.mockResolvedValueOnce({ ok: true, message: "Retried", last: null });
+      const retried = await requestOwnerAction({ verb: "approvals", args: retryArgs }, {
+        send: (command, body) => wire(command, body),
+        prompt: async () => {
+          const [challenge] = await pending();
+          expect(challenge.action).toBe("retryCard");
+          expect(payload(challenge.detail)).toMatchObject({ name: "retry", cardId: retryCard.id, revision: retryCard.revision, model: "claude:sonnet" });
+          expect(itemAction).not.toHaveBeenCalled();
+          return challenge.code;
+        },
+        report: () => undefined,
+      });
+      expect(retried).toMatchObject({ isError: false });
+      expect(itemAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        name: "retry", cardId: retryCard.id, revision: retryCard.revision, model: "claude:sonnet",
+      }), expect.objectContaining({ principal: { type: "owner", via: "cli", osUser: "owner" } }));
 
       const legacy = await items.create({ kind: "chore", title: "Open Inbox item", source: "manual", projectId }, at);
       expect(await wire("owner-action-request", { verb: "intake-route", args: ["route", legacy.id, "Support/Triage", "--project", projectId] })).toMatchObject({ isError: false });

@@ -14,7 +14,8 @@ import type { EngineProject } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { createGateService } from "../src/worker/gates";
+import { createGateService, createRetryModels } from "../src/worker/gates";
+import { Store } from "../src/worker/store";
 import { readPlanDigest } from "../src/worker/plan-import";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -42,7 +43,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-function services() {
+function services(retryModels?: ReturnType<typeof createRetryModels>) {
   const events = new EventLog(namespace, { stateRoot: root });
   const state = new FactoryState(root, namespace);
   const writer = new FactoryWriter(items, events, () => now);
@@ -54,7 +55,7 @@ function services() {
       return item?.projectId === id && visit?.stage === blockId ? visit.at : null;
     } });
   return { gates: createGateService({ items, approvals, state, writer, project, clock: () => now }),
-    queue: createApprovalQueue({ items, events, store: { allRuns: () => [] }, project, targets: async () => [], clock: () => now }) };
+    queue: createApprovalQueue({ items, events, store: { allRuns: () => [] }, project, targets: async () => [], clock: () => now, retryModels }) };
 }
 
 async function park(workstream: string, block: string, options: { timedOut?: boolean; proof?: PlanImportProof; visitAt?: string } = {}) {
@@ -76,6 +77,63 @@ function withFlow(workstream: string, flow: Flow) {
 }
 
 describe("worker approvals queue", () => {
+  it("keeps Retry disabled if a held card has no verified predecessor even when the stage model is free", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const { itemId } = await park(workstream, block);
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, { ...item.flow!, pendingEffect: null, awaiting: { kind: "decision", code: "decision-held", point: "stuck", at,
+      reason: "Usage limit", continuation: { kind: "same-stage", target: { workstream, block } } } }, "waiting", at);
+    const retryModels = createRetryModels({ runs: new Store(namespace),
+      stageLead: async () => ({ agent: "claude", model: "sonnet", effort: null }),
+      isLimited: () => null,
+    });
+    const { queue } = services(retryModels);
+    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [
+      { name: "retry", enabled: false, why: expect.stringContaining("could not be verified") }, { name: "take-over", enabled: true },
+    ] }]);
+  });
+
+  it("shows a generic escalation when an awaiting escalation code has no specialized card", async () => {
+    const { itemId } = await park("development", "pgate");
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, {
+      ...item.flow!, pendingEffect: null, awaiting: { kind: "escalation", code: "invalid-flow", at, reason: "The linked flow could not be read." },
+    }, "escalated", at);
+    const view = await services().queue.read(context, { filter: "escalations" });
+    expect(view.cards).toEqual([expect.objectContaining({
+      kind: "escalation", id: `escalation:${itemId}:${at}`, escalation: null,
+      summary: "The linked flow could not be read.", actions: [], links: [{ kind: "item", label: "Open item" }],
+    })]);
+    expect(view.counts).toMatchObject({ escalated: 1, waitingOnYou: 0 });
+  });
+
+  it.each([
+    ["stuck", true, "waiting", true],
+    ["stuck", false, "waiting", false],
+    ["plancheck", true, "waiting", false],
+    ["stuck", true, "escalated", false],
+  ] as const)("projects a held card for %s / same-stage=%s / %s only when eligible", async (point, continuation, status, visible) => {
+    const { itemId } = await park("development", "pgate");
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, {
+      ...item.flow!, pendingEffect: null,
+      awaiting: { kind: "decision", code: "decision-held", at, point, reason: "Held until you choose.",
+        ...(continuation && { continuation: { kind: "same-stage", target: { workstream: "development", block: "pgate" } } }) },
+    }, status, at);
+    const { queue } = services();
+    const id = `held:${itemId}:${at}`;
+    const view = await queue.read(context, { filter: "escalations" });
+    expect(view.cards).toHaveLength(visible ? 1 : 0);
+    expect(view.counts).toMatchObject({ escalated: 0, byFilter: { escalations: visible ? 1 : 0 } });
+    if (visible) {
+      expect(view.cards[0]).toMatchObject({ id, kind: "held", actions: [{ name: "retry", enabled: true }, { name: "take-over", enabled: true }] });
+      expect(await queue.resolve(context, id)).toMatchObject({ card: { id } });
+    } else {
+      expect(await queue.resolve(context, id)).toBeNull();
+    }
+  });
+
   it.each([
     ["development", false, false, "ship", "rel"],
     ["development", true, false, "team", "rel"],

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { CapacityView } from "../src/shared/board-views";
 import type { FactorySummary } from "../src/shared/views";
 import { headerOf, pauseSummary, projectForAll, stripOf, type BoardData } from "../src/ui/board/board-model";
+import { waitingRows } from "../src/ui/board/workstreams/model";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const summary: FactorySummary = {
@@ -12,7 +14,10 @@ const summary: FactorySummary = {
     { name: "Stage hand-off", enabled: true, lastRunAt: "2026-12-08T16:59:00Z", nextAt: null, reason: null, detail: null, state: "error" },
   ],
 };
-const data: BoardData = { summary, statuses: [false], intake: { github: true, manual: true }, summaryError: null, statusError: null, settingsError: null };
+const data: BoardData = { summary, capacity: null, statuses: [false], intake: { github: true, manual: true }, summaryError: null, statusError: null, settingsError: null };
+const capacity = (projectId: string, used: number, max: number | null): CapacityView => ({
+  projectId, inFlight: { used, max }, workstreams: [], agents: [], waiting: [],
+});
 
 it("prefers a valid pick, then the open project, then the first project in All projects", () => {
   const projects = ["api", "web", "docs"].map((projectId) => ({ projectId, name: projectId }));
@@ -24,8 +29,52 @@ it("prefers a valid pick, then the open project, then the first project in All p
 
 describe("fixture-backed board projections", () => {
   it("takes waiting from the Approvals count, not Intake, and preserves real zeros", () => {
-    expect(headerOf(data, now)).toMatchObject({ inFlight: 0, waiting: 3, status: "Running", note: "Updated 2 min ago", failedAutomation: "Stage hand-off" });
+    expect(headerOf(data, now)).toMatchObject({ inFlight: "0 in flight", waiting: 3, status: "Running", note: "Updated 2 min ago", failedAutomation: "Stage hand-off" });
     expect(stripOf(data, false, now)).toMatchObject({ intake: "GitHub label · Manual", automations: "2 automations · last check 1 min ago", inFlight: "0 items", shipped: "1 item", escalations: "0 open" });
+  });
+
+  it("uses the applied capacity count even when the summary has a different count", () => {
+    const limited = { ...data, capacity: capacity("web", 7, 6) };
+    expect(headerOf(limited, now).inFlight).toBe("7 of 6 slots");
+    expect(stripOf(limited, false, now).inFlight).toBe("7 of 6 slots");
+  });
+
+  it("sums all returned projects only when every project has an applied limit", () => {
+    const web = capacity("web", 6, 6);
+    const api = capacity("api", 2, 4);
+    const all = { ...data, summary: { ...summary, inFlight: 9 }, capacity: [web, api, capacity("docs", 1, 2)] };
+    expect(headerOf(all, now).inFlight).toBe("9 of 12 slots");
+    expect(stripOf(all, true, now).inFlight).toBe("9 of 12 slots");
+
+    for (const views of [[web, api, capacity("docs", 1, null)], []]) {
+      const unavailable = { ...all, capacity: views };
+      expect(headerOf(unavailable, now).inFlight).toBe("9 in flight");
+      expect(stripOf(unavailable, true, now).inFlight).toBe("9 items");
+    }
+  });
+
+  it("keeps the existing labels when capacity was not applied", () => {
+    const notApplied = { ...data, summary: { ...summary, inFlight: 6 }, capacity: capacity("web", 7, null) };
+    expect(headerOf(notApplied, now).inFlight).toBe("6 in flight");
+    expect(stripOf(notApplied, false, now).inFlight).toBe("6 items");
+  });
+
+  it("projects queued waits in worker order, not hand-offs or stored item IDs", () => {
+    const warm = capacity("web", 2, null);
+    warm.workstreams.push({ id: "dev", name: "Development", used: 2, cap: 2 });
+    const entry = {
+      workstreamId: "dev", title: "Keep filters", since: summary.at,
+      limit: "workstream", text: "Waiting for a free slot (2 of 2 slots)",
+    } as const;
+    warm.waiting.push(
+      { ...entry, itemId: "W000300", label: "#92", kind: "start" },
+      { ...entry, itemId: "W000200", label: "#21", kind: "handoff" },
+      { ...entry, itemId: "W000100", label: "#35", kind: "start" },
+    );
+    expect(waitingRows(warm)).toMatchObject([
+      { itemId: "W000300", label: "#92", title: "Keep filters", workstream: "Development", text: entry.text },
+      { itemId: "W000100", label: "#35", title: "Keep filters", workstream: "Development", text: entry.text },
+    ]);
   });
 
   it("ignores a disabled automation's more recent check", () => {

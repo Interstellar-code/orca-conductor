@@ -74,6 +74,17 @@ export const RoleSchema = RuntimeSchema.extend({
   start: StartSchema.optional(),
   skills: CapabilitySchema(3).optional(),
   mcp: CapabilitySchema(4).optional(),
+  fallback: z.object({ agent: optionalText, model: optionalText }).transform(({ agent, model }, ctx) => {
+    if (!agent || !model) {
+      ctx.addIssue({ code: "custom", message: "Choose an agent and model for the fallback." });
+      return z.NEVER;
+    }
+    return { agent, model };
+  }).optional(),
+}).superRefine((role, ctx) => {
+  if (role.fallback?.agent === role.agent && role.fallback.model === (role.model ?? "default")) {
+    ctx.addIssue({ code: "custom", path: ["fallback"], message: "Choose a fallback different from the role's own model." });
+  }
 });
 
 /**

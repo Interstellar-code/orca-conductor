@@ -5,16 +5,27 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { input } from "zod";
 import { LaunchRefused, OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
+import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
+import { createApprovalQueue } from "../src/worker/approval-queue";
+import { createGateService, createRetryModels } from "../src/worker/gates";
+import { readPlanDigest } from "../src/worker/plan-import";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { FactoryState } from "../src/worker/factory-state";
+import { createEngine, createStageObserver } from "../src/worker/engine";
+import { StageRunner } from "../src/worker/stage-runner";
+import * as factorySettingsModule from "../src/worker/factory-settings";
 import { createBoardOwner } from "../src/worker/board-owner";
-import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
+import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy } from "../src/worker/collab";
+import * as collaborationModule from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
+import * as limitsModule from "../src/worker/limits";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { countApprovalsToday, Store, type LeadSession } from "../src/worker/store";
 import { EventLog } from "../src/worker/event-log";
@@ -23,14 +34,16 @@ import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
-import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, markMemberLimit, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
-import type { Flow } from "../src/shared/workstream-flow";
+import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
+import type { LimitsView, SkillsView } from "../src/shared/views";
+import type { AppendFactoryEventInput } from "../src/shared/work-items";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -66,13 +79,13 @@ class FakeOrca extends OrcaAdapter {
   launched: { terminalId: string; agent: string; model?: string; prompt: string; surface: string }[] = [];
   sent: { terminalId: string; text: string }[] = [];
   private next = 1;
-  constructor() {
-    super(worker);
+  constructor(host = worker) {
+    super(host);
   }
   override async listWorkspaces(): Promise<WorkspaceRow[]> {
     return [];
   }
-  override async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; surface?: "chat" | "terminal" }) {
+  override async launch(input: Parameters<OrcaAdapter["launch"]>[0]): ReturnType<OrcaAdapter["launch"]> {
     const terminalId = `term_m${this.next++}`;
     const surface = input.surface ?? "terminal";
     this.launched.push({ terminalId, agent: input.agent, model: input.model, prompt: input.prompt, surface });
@@ -653,12 +666,1833 @@ it("includes bounded focused-project sessions beyond the global recent limit", a
   expect(state.leads.filter((entry) => entry.projectId === "project-b")).toHaveLength(40);
 });
 
+let restoreInventoryCli: () => void;
 beforeEach(async () => {
+  const skills = vi.spyOn(OrcaAdapter.prototype, "skillsInstalled").mockResolvedValue({ skills: [] });
+  const mcp = vi.spyOn(OrcaAdapter.prototype, "mcpServers").mockResolvedValue({ servers: [] });
+  restoreInventoryCli = () => { skills.mockRestore(); mcp.mockRestore(); };
   root = mkdtempSync(join(tmpdir(), "oat-"));
   fake = new FakeOrca();
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+});
+afterEach(() => restoreInventoryCli());
+
+it("serves one background skills scan to the Board, the catalogue and concurrent rescans", async () => {
+  const home = realpathSync(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const projectId = "skills-project";
+  const checkout = join(home, "checkout");
+  const file = ".conductor/teams/build.team.json";
+  const flow = FLOW_PRESETS.find(({ id }) => id === "docs")!.flow;
+  const command = "private-fixture-command";
+  const url = "https://invalid.example/private";
+  const token = "private-fixture-token";
+  const inventory = { skills: [{ id: command, description: `${url} ${token}`, name: "available", providers: ["claude"], sourceKind: "plugin", sourceLabel: "Tools" }] };
+  mkdirSync(join(checkout, dirname(file)), { recursive: true });
+  writeFileSync(join(checkout, file), JSON.stringify({
+    version: 1, name: "Build Team", lead: { agent: "claude" },
+    roles: [{ name: "builder", agent: "codex", skills: { mode: "add", names: ["available", "plugin:review"] } }],
+  }));
+  mkdirSync(join(checkout, ".conductor", "workstreams"), { recursive: true });
+  writeFileSync(join(checkout, ".conductor", "workstreams", "docs.flow.json"), JSON.stringify({
+    ...flow, blocks: flow.blocks.map((block) => block.kind === "team" ? { ...block, team: "build", skills: ["review"] } : block),
+  }));
+  writeFileSync(join(checkout, ".conductor", "workstreams", "preset-docs.flow.json"), JSON.stringify({
+    ...flow, blocks: flow.blocks.map((block) => block.kind === "team" ? { ...block, team: "preset:skills-preset", skills: [] } : block),
+  }));
+  const preset = {
+    id: "skills-preset", updatedAt: "2026-12-16T12:00:00.000Z",
+    team: { version: 1, name: "Preset Team", lead: { agent: "claude" },
+      roles: [{ name: "writer", agent: "claude", skills: { mode: "add", names: ["available"] } }] },
+  };
+  const storage = new Map<string, unknown>([["presets", [preset, { ...preset, id: "unused-preset" }]]]);
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  type Context = Parameters<Handler>[1];
+  const handlers = new Map<string, Handler>();
+  const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+  const logs: string[] = [];
+  let finish!: (listing: unknown) => void;
+  const startup = new Promise((resolve) => { finish = resolve; });
+  let scans = 0;
+  let nextListing: unknown = inventory;
+  const post = vi.fn<OrcaWorker["panels"]["post"]>();
+  restoreInventoryCli();
+  const rawCli = vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("not available in this test"));
+  const runCli = vi.spyOn(OrcaAdapter.prototype, "runCli").mockImplementation(async <T,>(args: string[]) => {
+    if (args[0] === "skills") {
+      expect(logs.some((log) => log.includes("ready: socket"))).toBe(true);
+      scans++;
+      return (scans === 1 ? await startup : nextListing) as T;
+    }
+    if (args[0] === "mcp") return { servers: [{ name: "private-server", agentsOff: null, command, url, env: { TOKEN: token } }] } as T;
+    if (args.join(" ") === "agent models --agent claude") return {
+      models: [{ id: "model-one", label: "Model One", isDefault: true, efforts: [{ value: "high" }], defaultEffort: "high" }],
+      listingInProgress: false,
+    } as T;
+    return (args.join(" ") === "agent installed" ? { agents: [{ id: "claude" }, { id: "codex" }] } : {}) as T;
+  });
+  const host: OrcaWorker = { ...worker, host: {
+    has: () => false,
+    call: async <T,>(method: string) => (method === "project.list"
+      ? { projects: [{ id: projectId, name: "Skills project", path: checkout, hostId: "local" }] } : {}) as T,
+  }, panels: {
+    handle: (name, handler) => { handlers.set(name, handler); return { dispose() {} }; },
+    post,
+  }, storage: {
+    get: async (key) => storage.get(key) ?? null,
+    set: async (key, value) => { storage.set(key, value); },
+  }, log: (message) => logs.push(message) };
+  const call = (name: string, input: { projectId?: string; agent?: string; wait?: boolean } = {}) => handlers.get(`api.${name}`)!(input, board);
+  const selector = { projectId };
+  try {
+    await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
+    expect(scans).toBe(1);
+    expect(await call("installedAgents")).toEqual(["claude", "codex"]);
+    expect(await call("agentModels", { agent: "claude", wait: true })).toEqual({
+      source: "orca", listing: false,
+      models: [{ id: "model-one", label: "Model One", isDefault: true, efforts: ["high"], defaultEffort: "high" }],
+    });
+    expect(await call("skills")).toMatchObject({ scan: { scanning: true, scannedAt: null }, givenTo: {}, problems: [] });
+    const waiting = call("skillsRescan", selector);
+    post.mockClear();
+    finish(inventory);
+    const view = await waiting as SkillsView;
+    expect(scans).toBe(1);
+    expect(post).toHaveBeenCalledWith("changed", { runs: [] });
+    expect(view).toMatchObject({
+      scan: { scanning: false, entries: [{ name: "available", kind: "plugin-skill", source: "Tools", agents: ["claude"] }] },
+      entries: [{ name: "available" }, { name: "plugin:review", agents: [] }],
+      givenTo: {
+        available: [
+          { label: "Build Team · builder", route: { tab: "teams", projectId, team: file } },
+          { label: "Preset Team · writer", route: { tab: "teams", projectId, team: "preset:skills-preset" } },
+        ],
+        review: [
+          { label: "Build Team · builder", route: { tab: "teams", projectId, team: file } },
+          { label: "stage Write", route: { tab: "workstreams", projectId, workstream: "docs", block: "write" } },
+        ],
+      },
+      problems: [
+        { name: "available", agents: ["codex"], allMissing: true },
+        { name: "plugin:review", agents: ["codex"], allMissing: true },
+        { name: "review", agents: ["claude", "codex"], allMissing: true },
+      ],
+    });
+    expect(await call("capabilityCatalog")).toMatchObject({
+      skills: [{ name: "available", source: "Tools", agents: ["claude"] }], mcp: [],
+    });
+    const mcpStatus = view.scan.agents.claude?.mcp;
+    const mcpOff = mcpStatus === "off";
+    if (!mcpOff) {
+      expect(mcpStatus).toBe("unreadable");
+      expect(view.scan.agents.claude?.mcpError?.kind).toBe("unreadable");
+    }
+    expect(await call("skills", selector)).toEqual(view);
+
+    nextListing = { skills: [{ providers: null, command, url, token }] };
+    const failed = await call("skillsRescan", selector) as SkillsView;
+    expect(scans).toBe(2);
+    expect(failed).toMatchObject({ scan: { agents: { claude: { skillsError: { kind: "unreadable" } } }, entries: [{ name: "available" }] }, problems: [] });
+    expect(await call("capabilityCatalog")).toMatchObject({ unknownAgents: { skills: ["claude", "codex"] } });
+    expect(failed.scan.agents.claude?.mcp).toBe(mcpStatus);
+    const scanFile = join(home, ".orca-conductor", "skills-scan.json");
+    const persistedScan = readFileSync(scanFile, "utf8");
+    for (const privateField of [command, url, token, "private-server"]) {
+      expect(JSON.stringify(view)).not.toContain(privateField);
+      expect(JSON.stringify(failed)).not.toContain(privateField);
+      expect(persistedScan).not.toContain(privateField);
+    }
+    expect(runCli.mock.calls.filter(([args]) => args[0] === "mcp")).toHaveLength(mcpOff ? 0 : 2);
+
+    rmSync(scanFile);
+    mkdirSync(scanFile);
+    await expect(call("skillsRescan", selector)).rejects.toThrow("Could not save the skills scan cache.");
+  } finally {
+    finish(inventory);
+    deactivateWorker();
+    rawCli.mockRestore();
+    runCli.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("does not write the startup skills cache after worker deactivation", async () => {
+  const home = realpathSync(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const skills = { skills: [] };
+  let finish!: (listing: unknown) => void;
+  const startup = new Promise((resolve) => { finish = resolve; });
+  vi.mocked(OrcaAdapter.prototype.skillsInstalled).mockReturnValueOnce(startup);
+  const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
+  const host: OrcaWorker = { ...worker, panels: {
+    ...worker.panels,
+    handle: (name, handler) => { handlers.set(name, handler); return { dispose() {} }; },
+  } };
+  const scanFile = join(home, ".orca-conductor", "skills-scan.json");
+  try {
+    await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
+    expect(OrcaAdapter.prototype.skillsInstalled).toHaveBeenCalledOnce();
+    expect(existsSync(scanFile)).toBe(false);
+    // Join the blocked startup scan so we can wait for its persistence path without a timer.
+    const rescan = Promise.resolve(handlers.get("api.skillsRescan")!({}, {})).catch((error: unknown) => error);
+    deactivateWorker();
+    finish(skills);
+    const outcome = await rescan;
+    expect(existsSync(scanFile)).toBe(false);
+    expect(outcome).toEqual(new Error("The skills scan was stopped."));
+  } finally {
+    deactivateWorker();
+    finish(skills);
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+describe("factory lead limit handling", () => {
+  const agent = "omp";
+  const model = "fast";
+  const workstream = "test";
+  const block = "work";
+  const projectId = "test-project";
+  const graph = FlowSchema.parse({ version: 1, name: "Test", color: "#123456", blocks: [
+    { id: "start", kind: "start", title: "Start", sub: "", x: 0, y: 0 },
+    { id: block, kind: "team", title: "Work", team: ".conductor/teams/test.team.json", skills: [], exit: { by: "lead" }, x: 0, y: 0 },
+    { id: "end", kind: "end", title: "Done", sub: "", x: 0, y: 0 },
+  ], links: [{ id: "next", from: "start", to: block, on: "next" }, { id: "done", from: block, to: "end", on: "next" }] } satisfies input<typeof FlowSchema>);
+  const dir = () => join(realpathSync(root), ".data");
+  const clock = () => new Date().toISOString();
+  const settingsResult = (settings: FactorySettings) => ({ ok: true as const, settings });
+  const memberHit = (agentId: string, resetsAt: string | null = null) => ({
+    agentId, modelKey: "claude:haiku", from: { agent: "claude", model: "haiku", effort: null },
+    source: "screen" as const, strategy: "replace" as const, resetsAt,
+  });
+
+  async function factory(settings: FactorySettings, kickoff = true, options: {
+    chat?: boolean;
+    plan?: boolean;
+    afterStart?(id: string, emit: (hit: limitsModule.LimitHit) => Promise<void>): Promise<void>;
+  } = {}) {
+    const path = realpathSync(root);
+    const team = lead("team").team;
+    mkdirSync(join(path, ".conductor", "teams"), { recursive: true });
+    writeFileSync(join(path, ".conductor", "teams", "test.team.json"), JSON.stringify({ ...team,
+      lead: { ...team.lead, agent, model, surface: options.chat ? "chat" : "terminal" },
+    }));
+    if (options.chat) {
+      const launch = fake.launch.bind(fake);
+      vi.spyOn(fake, "launch").mockImplementation(async (request) => {
+        const started = await launch(request);
+        const id = `structured-agent-session-${started.terminalId}`;
+        fake.agents.set(id, { ...fake.agents.get(started.terminalId)!, terminalId: id });
+        fake.agents.delete(started.terminalId);
+        fake.launched.at(-1)!.terminalId = id;
+        return { ...started, terminalId: id };
+      });
+    }
+    vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", path, projectId, name: "Test", kind: "worktree", hostId: "local", branch: "test" }]);
+    vi.spyOn(fake, "closeTerminal").mockImplementation(async (id) => { fake.gone.add(id); });
+    const items = new WorkItems(dir(), { stateRoot: path });
+    const log = new EventLog(dir(), { stateRoot: path });
+    const writer = new FactoryWriter(items, log, clock);
+    const state = new FactoryState(path, dir());
+    const planGate = "plan";
+    const flowGraph = options.plan ? FlowSchema.parse({ ...graph,
+      blocks: [...graph.blocks, { id: planGate, kind: "gate", purpose: "plan", who: "owner", title: "Plan", x: 0, y: 0 }],
+      links: [{ id: "to-plan", from: "start", to: planGate, on: "next" }, { id: "approved", from: planGate, to: block, on: "approved" },
+        graph.links[1]!],
+    } satisfies input<typeof FlowSchema>) : graph;
+    const project = { root: path, settings, flows: { [workstream]: { flow: flowGraph } } };
+    const item = await items.create({ title: "Work", projectId, kind: "bug", source: "manual" }, clock());
+    const at = clock();
+    const approvals = new ApprovalService(dir(), { stateRoot: path, clock, writer, openVisit: async (project, id, gate) =>
+      options.plan && project === projectId && id === item.id && gate === planGate ? at : null });
+    const flow = step({ ...project, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "enter", workstream, block, at });
+    const planState = { ...flow.state!, workspacePath: path };
+    if (options.plan) {
+      const planPath = "docs/plans/feature.md";
+      mkdirSync(join(path, "docs/plans"), { recursive: true });
+      writeFileSync(join(path, planPath), "# Approved plan\n");
+      const digest = await readPlanDigest(path, planPath);
+      await items.setFlowState(item.id, planState, "needs", at, { expectedRevision: 0, openVisit: { workstream, stage: planGate } });
+      const grant = await approvals.grantPlanApproval({ principal: { type: "owner", via: "panel", osUser: "owner" },
+        scope: { repo: projectId, planPath, phase: null }, planDigest: digest, workspaceRoot: path,
+        factoryGrant: { itemId: item.id, blockId: planGate, visitAt: at }, operationId: "approve-plan" });
+      planState.gateOutcome = { decision: "approved", operationId: "approve-plan", visit: `v:${workstream}/${planGate}`, note: "Approved", approvalId: grant.id };
+      planState.planImport = { repo: projectId, canonicalPath: planPath, phase: null, digest, labels: [1],
+        tasks: [{ title: "Implement the approved work" }], review: "required-passed" };
+    }
+    await items.setFlowState(item.id, planState, flow.status, at, {
+      expectedRevision: options.plan ? 1 : 0, openVisit: { workstream, stage: block, ...(options.plan && { via: "approved" }) },
+    });
+
+    const limits = new Map<string, { since: string; resetsAt: string | null }>();
+    const isLimited = (agent: string, model?: string) => limits.get(`${agent}:${model ?? "default"}`) ?? null;
+    let listener: (hit: limitsModule.LimitHit) => Promise<void>;
+    const emit = (hit: limitsModule.LimitHit) => listener(hit);
+    const modelPorts = () => createRetryModels({ runs: store, isLimited, stageLead: async () => ({ agent, model, effort: null }) });
+    function connect() {
+      const runner = new StageRunner({ adapter: fake, store, clock, readHead: async () => "a".repeat(40), modelBlockReason: modelPorts().modelBlockReason });
+      const engine = createEngine({ items, writer, state, clock, project: async () => project,
+        start: async (request) => {
+          const receipt = await runner.start(request);
+          if (receipt.kind === "stage") await options.afterStart?.(receipt.leadId, emit);
+          return receipt;
+        },
+        lookup: (request) => runner.lookup(request),
+        replacement: { runs: store, busy: replacementBusy, closeLead: closeReplacedLead },
+        observe: createStageObserver({ runs: store, terminalAlive: (id) => fake.terminalAlive(id) }),
+      });
+      initCollaboration(fake, store, async (session) => ({ team: session.team, source: "Test Team" }), "agent-team",
+        { approvals, item: (id) => items.get(id), admitStaffing: async () => false }, undefined, {
+          settings: async () => settingsResult(settings), leadSettings: async () => settingsResult(settings),
+          isLimited, choices: async () => [{ id: model, label: "Fast", isDefault: false, efforts: null }],
+          appendEvent: (event, at) => log.append(event, at), leadLimited: (id, signal) => engine.handle(id, signal),
+        });
+      listener = (hit) => onMemberLimit(hit.runId, hit);
+      engine.onTick("limits", reconcileMemberLimits);
+      return engine;
+    }
+    const engine = connect();
+    await engine.tick();
+    const original = fake.launched[0]!.terminalId;
+    if (kickoff) expect(await shim(original, "kickoff", {})).toMatchObject({ isError: false });
+    const run = store.leadRun(original, true);
+    const visit = (await items.get(item.id))!.flow!.visit!;
+    const hit = (resetsAt: string | null = null): limitsModule.LimitHit => ({
+      key: `${agent}:${model}`, agent, model, sessionId: original, role: "lead", runId: run?.id ?? null,
+      memberRole: null, projectId, workspaceId: "w", source: "screen", scope: "model",
+      matcherId: null, quote: null, since: clock(), resetsAt, expiresAt: resetsAt ?? clock(), firstForKey: true,
+    });
+    function ownerPorts(activeEngine = engine) {
+      const retryModels = modelPorts();
+      const gates = createGateService({ items, state, writer, project: async () => project, approvals, clock, retryModels, runs: store });
+      const queue = createApprovalQueue({ items, store, events: log, project: async () => project, retryModels, clock, targets: async () => [] });
+      const context = { scope: { projectId, allProjects: false, reason: null }, projects: [{ id: projectId, name: "Test", path }],
+        projectsByPath: new Map([[path, projectId]]), leads: store.leads() };
+      const ownerActions = createApprovalOwnerActions({ items, store, events: log, engine: activeEngine, gates, clock,
+        journal: new ApprovalJournal(dir(), path), limitedLead: retryModels.limitedLead,
+        routing: { routeOwner: async () => { throw new Error("Not a routing action."); } },
+        terminals: { alive: (id) => fake.terminalAlive(id), close: (id) => fake.closeTerminal(id) } });
+      return { queue, context, ownerActions };
+    }
+    return { items, id: item.id, log, engine, connect, emit, hit, run, visit, original, ownerPorts, state, approvals, limits };
+  }
+
+  it("holds an OMP lead wait across restart, suppresses mail and switches once on the next hit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const settings = defaultFactorySettings();
+      settings.onLimit = { policy: "wait-or-switch", waitMaxMinutes: 30 };
+      settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+      const { items, id, engine, connect, emit, hit, run, original, log } = await factory(settings);
+      const reset = Date.now() + 60_000;
+      const first = hit(new Date(reset).toISOString());
+      fake.idle(original);
+      await onAgentStatus({ terminalId: original, state: "done" }); // OMP has no turn outcome.
+      await emit(first);
+      await emit(first);
+      const waiting = store.get(run!.id)!;
+      expect(waiting.swaps).toMatchObject([{ scope: "lead", from: { agent, model }, to: null, outcome: "waiting" }]);
+      const sent = fake.sent.length;
+      await advance(run!.id);
+      await engine.tick();
+      expect(fake.sent).toHaveLength(sent);
+      store = new Store(dir());
+      await store.load();
+      const restarted = connect();
+      vi.setSystemTime(reset + 1);
+      await restarted.tick();
+      expect(fake.sent.slice(sent).map(({ text }) => text)).toEqual([expect.stringContaining("has reset")]);
+      expect(store.get(run!.id)!.limitWait).toEqual([]);
+      fake.idle(original);
+      await emit({ ...hit(new Date(reset + 60_000).toISOString()), since: first.since });
+      const pending = (await items.get(id))!.flow!.replacement!;
+      expect(pending.to).toMatchObject({ agent: "claude", model: "sonnet" });
+      await restarted.tick();
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+      expect(store.get(run!.id)).toMatchObject({ endReason: "replaced", supersededBy: pending.successorRunId });
+      expect((await items.get(id))!.visits.at(-1)?.runId).toBeNull();
+      expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+      expect(store.get(pending.successorRunId)?.restart).toMatchObject({ cause: "limit", fromRunId: run!.id, to: pending.to });
+      expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "stage-restarted")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["escalate", "send-to-owner", "hold"] as const)("uses stuck fallback %s when there is no free model", async (fallback) => {
+    const settings = defaultFactorySettings();
+    settings.decisions.stuck = { fallback };
+    const { items, id, emit, hit, original, engine, log } = await factory(settings);
+    fake.idle(original);
+    const signal = hit();
+    await emit(signal);
+    await emit(signal);
+    await engine.tick();
+    const held = fallback === "hold";
+    expect(await items.get(id)).toMatchObject({ status: held ? "waiting" : "escalated", flow: { pendingEffect: null, awaiting: {
+      code: held ? "decision-held" : "out-of-credits", reason: "OMP · Fast hit its usage limit (reset time unknown). No other model in its chain is free.",
+      continuation: { kind: "same-stage", target: { workstream, block } },
+    } } });
+    expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "escalated" || action === "held")
+      .map(({ action }) => action)).toEqual([held ? "held" : "escalated"]);
+    expect(fake.launched).toHaveLength(1);
+  });
+
+  it("buffers hits from each signed admission before the engine records either receipt", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"], "claude:sonnet": ["codex:gpt-5.5"] };
+    const seen: string[] = [];
+    const { items, id, connect, emit, hit, original } = await factory(settings, false, {
+      async afterStart(sessionId, listener) {
+        const launched = fake.launched.at(-1)!;
+        if (launched.agent === "codex") return;
+        const { agent, model } = launched;
+        const at = clock();
+        fake.idle(sessionId);
+        seen.push(`${agent}:${model}`);
+        await listener({ key: `${agent}:${model}`, agent: agent === "omp" ? "omp" : "claude", model: model ?? null,
+          sessionId, role: "lead", runId: null, memberRole: null, projectId, workspaceId: "w", source: "screen",
+          scope: "model", matcherId: null, quote: null, since: at, resetsAt: null, expiresAt: at, firstForKey: true });
+        if (agent === "claude") throw new Error("worker interrupted after host acceptance");
+      },
+    });
+    const pending = (await items.get(id))!.flow!.replacement!;
+    expect(pending).toMatchObject({ predecessorLeadId: original, predecessorRunId: null, to: { agent: "claude" } });
+    await expect(connect().tick()).rejects.toThrow("worker interrupted after host acceptance");
+    expect(fake.launched).toHaveLength(2);
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.recover();
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched.map(({ agent }) => agent)).toEqual(["omp", "claude", "codex"]);
+    expect(seen).toEqual(["omp:fast", "claude:sonnet"]);
+    await emit(hit());
+    expect((await items.get(id))!.flow!.replacement).toBeUndefined();
+  });
+
+  it.each([["idle", false], ["gone", false], ["idle", true], ["gone", true]] as const)("proves a chat lead is %s from a scoped host response after restart (owner Retry: %s)", async (state, retry) => {
+    let agents: { sessionId: string; state: string }[] | undefined;
+    const call = vi.fn(async (_method: string, _args?: unknown) => {
+      if (!agents) throw new Error("host unavailable");
+      return { agents };
+    });
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: retry ? "ask" : "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, ownerPorts } = await factory(settings, false, { chat: true });
+    const sessionId = "host-session";
+    await store.patchLead(original, { agentSessionId: sessionId });
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    fake.agents.clear();
+    const restarted = connect();
+    if (retry) {
+      const { queue, context, ownerActions } = ownerPorts(restarted);
+      const [card] = (await queue.read(context)).cards;
+      const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+      expect(await ownerActions.perform(command, owner("chat-retry"))).toMatchObject({ ok: true });
+    }
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    agents = state === "idle" ? [{ sessionId, state: "done" }] : [];
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(state === "idle" ? 2 : 1);
+    if (state === "gone") {
+      agents = undefined;
+      await restarted.tick();
+      agents = [];
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+    }
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").every(([, args]) => JSON.stringify(args) === '{"workspaceId":"w"}')).toBe(true);
+    expect(store.lead(original)?.endedAt).toBeTruthy();
+  });
+
+  it("does not start the replacement until the last working member finishes", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, at));
+    fake.idle(original);
+    const sent = fake.sent.length;
+    await emit(hit());
+    await advance(run!.id);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.sent).toHaveLength(sent);
+    await store.mutate(run!.id, (current) => finishMember(current, "builder", "completed", null, at));
+    fake.agents.set("builder", { ...fake.agents.get(original)!, terminalId: "builder" });
+    fake.busy("builder");
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle("builder");
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(store.get(run!.id)?.endReason).toBe("replaced");
+  });
+
+  it.each([
+    ["asked", false], ["exhausted", false], ["asked", true], ["exhausted", true],
+  ] as const)("settles a fenced %s member whose done event was missed (reload: %s)", async (outcome, reload) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, connect, emit, hit, original, run } = await factory(settings);
+    const id = "term_builder";
+    const runId = run!.id;
+    const at = clock();
+    const task = run!.tasks.find(({ role }) => role === "writer")!.id;
+    fake.idle(original);
+    const row = { ...fake.agents.get(original)!, terminalId: id, agent: "claude" as const, state: "working" as const };
+    fake.agents.set(id, row);
+    await store.mutate(runId, (current) => {
+      const staffed = upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at);
+      return markMemberLimit(claimTask(staffed, id, task, at).run, memberHit(id), { outcome }, at);
+    });
+    const sent = fake.sent.length;
+    await emit(hit());
+    let active = engine;
+    if (reload) {
+      store = new Store(dir());
+      await store.load();
+      active = connect();
+    }
+    await active.tick();
+    fake.agents.delete(id);
+    vi.spyOn(fake, "probeState").mockResolvedValue(null);
+    await active.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(runId)?.tasks.find(({ id }) => id === task)).toMatchObject({ state: "doing", owner: id });
+    expect(fake.sent).toHaveLength(sent);
+
+    fake.agents.set(id, row);
+    fake.idle(id); // No status callback: recovery must use the observed idle endpoint.
+    await active.tick();
+    const settled = store.get(runId)!;
+    expect(settled.members).toMatchObject([{ state: "failed", retired: true }]);
+    expect(settled.tasks.find(({ id }) => id === task)).toMatchObject({ state: "todo", owner: null, returnedBy: id });
+    await active.tick(); // The first launch pass after settlement.
+    expect(fake.launched.map(({ agent, model }) => [agent, model])).toEqual([["omp", "fast"], ["claude", "sonnet"]]);
+    await active.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.sent).toHaveLength(sent);
+    expect(store.get(runId)?.endReason).toBe("replaced");
+  });
+
+  it.each(["working", "blocked"] as const)("waits for a retired failed member that is still %s until the terminal is proven gone", async (live) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    await store.mutate(run!.id, (current) => updateMember(
+      upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, at),
+      "builder", { state: "failed", retired: true }, at));
+    fake.idle(original);
+    fake.agents.set("builder", { ...fake.agents.get(original)!, terminalId: "builder", state: live, at: Date.now() - 60_000 });
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    // Orca may retain the last reported working state after the terminal disappears.
+    fake.gone.add("builder");
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("moves past a member still recorded as working once its terminal is proven gone", async () => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, clock()));
+    fake.idle(original);
+    fake.gone.add("builder");
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it.each([
+    ["lead", false], ["lead", true], ["member", false], ["member", true],
+  ] as const)("does not replace a team on a stale %s handle (known local: %s)", async (endpoint, knownLocal) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, items, id: itemId, original, run } = await factory(settings);
+    const id = endpoint === "lead" ? original : "builder";
+    const incarnationId = knownLocal ? "local-incarnation" : undefined;
+    if (endpoint === "lead") {
+      await store.patchLead(original, { incarnationId });
+      fake.agents.delete(original);
+      vi.spyOn(fake, "probeState").mockResolvedValue(null);
+    } else {
+      const at = clock();
+      await store.setMember({ terminalId: id, leadTerminalId: original, role: "writer", agent: "claude",
+        title: "Builder", createdAt: at, incarnationId });
+      await store.mutate(run!.id, (current) => upsertMember(current,
+        { agentId: id, role: "writer", title: "Builder", task: "Write" }, at));
+      fake.idle(original);
+    }
+    const fakeAlive = fake.terminalAlive.bind(fake);
+    vi.spyOn(fake, "terminalAlive").mockImplementation((terminalId) => terminalId === id
+      ? OrcaAdapter.prototype.terminalAlive.call(fake, id) : fakeAlive(terminalId));
+    let exited = false;
+    const runCli = fake.runCli.bind(fake);
+    vi.spyOn(fake, "runCli").mockImplementation(async (args) => {
+      if (args?.[0] !== "terminal" || args[1] !== "show" || args[3] !== id) return runCli(args);
+      if (exited) return { terminal: { status: "exited" } };
+      throw Object.assign(new Error("terminal_handle_stale"), { code: "terminal_handle_stale" });
+    });
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(run!.id)?.status).toBe("active");
+    if (endpoint === "member" && knownLocal) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
+        await engine.tick();
+        expect(fake.launched).toHaveLength(1);
+        expect(await items.get(itemId)).toMatchObject({ status: "escalated", flow: { awaiting: {
+          code: "out-of-credits", reason: "Builder did not stop within 10 minutes; the replacement did not start.",
+        } } });
+      } finally {
+        vi.useRealTimers();
+      }
+      return;
+    }
+    exited = true;
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it.each(["working", "missing output", "stale"] as const)("checks uncached terminal members after worker reload (%s)", async (response) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = "builder";
+    const at = clock();
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    fake.idle(original);
+    const fakeAlive = fake.terminalAlive.bind(fake);
+    vi.spyOn(fake, "terminalAlive").mockImplementation((terminalId) => terminalId === id
+      ? OrcaAdapter.prototype.terminalAlive.call(fake, id) : fakeAlive(terminalId));
+    let quiet = false;
+    const runCli = fake.runCli.bind(fake);
+    vi.spyOn(fake, "runCli").mockImplementation(async (args) => {
+      if (args?.[0] !== "terminal" || args[1] !== "show" || args[3] !== id) return runCli(args);
+      if (!quiet && response === "stale") throw Object.assign(new Error("terminal_handle_stale"), { code: "terminal_handle_stale" });
+      return { terminal: { connected: true, writable: true,
+        lastOutputAt: quiet ? Date.now() - 60_000 : response === "working" ? Date.now() : undefined } };
+    });
+    const restarted = connect();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      quiet = true;
+      vi.setSystemTime(Date.now() + 11_000);
+      await restarted.tick();
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["working", "blocked"] as const)("waits for a closed run's chat member when scoped host says %s", async (busy) => {
+    let memberState: "working" | "blocked" | "done" = busy;
+    const call = vi.fn(async () => ({ agents: [{ sessionId: "member", state: memberState }] }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    const id = "structured-agent-session-member";
+    // A closed run's stale assigned state no longer updates; exact host state must settle it.
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at));
+    await emit(hit());
+    await store.mutate(run!.id, (current) => endRun(current, { endReason: "lead-gone", now: clock() }));
+    store = new Store(dir());
+    await store.load();
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    memberState = "done";
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("requires two consecutive scoped answers before treating a busy chat member as gone", async () => {
+    let agents: { sessionId: string; state: string }[] | undefined;
+    const call = vi.fn(async (_method: string, _args?: unknown) => {
+      if (!agents) throw new Error("host unavailable");
+      return { agents };
+    });
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const id = "structured-agent-session-builder";
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, clock()));
+    fake.idle(original);
+    fake.agents.set(id, { ...fake.agents.get(original)!, terminalId: id, sessionId: "member-session", state: "blocked", at: Date.now() - 60_000 });
+    await emit(hit());
+    agents = [{ sessionId: "member-session", state: "blocked" }];
+    await engine.tick();
+    agents = [];
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    agents = undefined;
+    await engine.tick();
+    agents = [];
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").map(([, args]) => args)).toEqual(
+      Array.from({ length: 5 }, () => ({ workspaceId: "w" })));
+  });
+
+  it.each(["scoped", "unscoped", "malformed"] as const)("recovers a finished chat member with only its saved handle (%s)", async (kind) => {
+    const call = vi.fn(async (_method: string, _args?: unknown) => ({
+      agents: [{ sessionId: "builder", state: "done" }],
+    }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: kind === "unscoped" ? 9 : 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = `structured-agent-session-${kind === "malformed" ? "" : "builder"}`;
+    const at = clock();
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    expect(fake.agents.has(id)).toBe(false);
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(kind === "scoped" ? 2 : 1);
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").map(([, args]) => args))
+      .toEqual(kind === "scoped" ? [{ workspaceId: "w" }] : []);
+  });
+
+  it.each([false, true])("never infers disappearance from a mismatched handle suffix (observed ID saved: %s)", async (observed) => {
+    let memberState = "working";
+    const call = vi.fn(async (_method: string, _args?: unknown) => ({
+      agents: [{ sessionId: "member-session", state: memberState }],
+    }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = "structured-agent-session-builder";
+    const at = clock();
+    await store.setMember({ terminalId: id, leadTerminalId: original, role: "writer", agent: "claude",
+      title: "Builder", surface: "chat", createdAt: at });
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    if (observed) await onAgentStatus({ terminalId: id, state: "working", sessionId: "member-session" });
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    expect(store.member(id)?.agentSessionId).toBe(observed ? "member-session" : undefined);
+    expect(fake.agents.has(id)).toBe(false);
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    memberState = "blocked";
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    memberState = "done";
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(observed ? 2 : 1);
+  });
+
+  it("cancels a member wait without sending its reset notice while a replacement starts", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    const id = "term_waiting_member";
+    await store.mutate(run!.id, (current) => markMemberLimit(
+      finishMember(upsertMember(current, { agentId: id, role: "writer", title: "Writer", task: "" }, at), id, "completed", null, at),
+      memberHit(id, at), { outcome: "waiting", until: at }, at));
+    fake.idle(original);
+    fake.agents.set(id, { ...fake.agents.get(original)!, terminalId: id, agent: "claude" });
+    await emit(hit());
+    expect(store.get(run!.id)?.limitWait).toEqual([]);
+    expect(store.get(run!.id)?.members.find(({ agentId }) => agentId === id)?.limit).toBeUndefined();
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.sent).not.toEqual(expect.arrayContaining([expect.objectContaining({ terminalId: id })]));
+  });
+
+  const owner = (operationId: string) => ({ projectId, operationId, principal: { type: "owner" as const, via: "panel" as const, osUser: "owner" } });
+
+  it.each([
+    ["hold", "retry"], ["hold", "take-over"], ["escalate", "retry"], ["escalate", "take-over"],
+  ] as const)("parks team work for stuck fallback %s across reset and reload until owner %s", async (fallback, action) => {
+    const settings = defaultFactorySettings();
+    settings.decisions.stuck = { fallback };
+    const { items, id, connect, emit, hit, engine, ownerPorts, original, run, limits } = await factory(settings);
+    const runId = run!.id;
+    const at = clock();
+    const reset = new Date(Date.parse(at) - 1).toISOString();
+    await store.setMember({ terminalId: "writer", leadTerminalId: original, role: "writer", title: "Writer", agent: "claude", createdAt: at });
+    const seeded = await store.mutate(runId, (current) => addTasks(
+      upsertMember(current, { agentId: "writer", role: "writer", title: "Writer", task: "Write" }, at),
+      [{ title: "Still needs an owner", role: "writer" }], "lead", at).run);
+    const queued = seeded.tasks.at(-1)!.id;
+    const running = seeded.tasks.find((task) => task.id !== queued && task.role === "writer")!.id;
+    fake.idle(original);
+    fake.agents.set("writer", { ...fake.agents.get(original)!, terminalId: "writer" });
+    expect(await shim("writer", "task", { action: "claim", id: running })).toMatchObject({ isError: false });
+    fake.busy("writer");
+    await store.mutate(runId, (current) => markMemberLimit(current, memberHit("writer", reset), { outcome: "waiting", until: reset }, at));
+    limits.set("omp:fast", { since: at, resetsAt: reset });
+    const sent = fake.sent.length;
+    await emit(hit(reset));
+    expect(store.get(runId)).toMatchObject({ restarting: true, limitWait: [] });
+    expect(store.get(runId)?.members.find(({ agentId }) => agentId === "writer")?.limit).toBeUndefined();
+    await advance(runId);
+    await engine.tick();
+    expect(fake.sent).toHaveLength(sent);
+    expect(await shim("writer", "task", { action: "claim", id: queued })).toMatchObject({ isError: true, text: expect.stringContaining("run is parked") });
+    expect(await shim("writer", "task", { action: "done", id: running, result: "Finished the existing work" })).toMatchObject({ isError: false });
+    expect(await shim("writer", "post", { kind: "question", text: "Lead notice", to: ["lead"] })).toMatchObject({ isError: false });
+    fake.idle("writer");
+    await onAgentStatus({ terminalId: "writer", state: "done" });
+    expect(fake.sent).toHaveLength(sent);
+    limits.clear();
+    // For Retry, simulate crashing after the card write but before the run fence reaches disk.
+    if (action === "retry") await store.mutate(runId, (current) => ({ ...current, restarting: false }));
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.recover();
+    expect(await shim("writer", "task", { action: "claim", id: queued })).toMatchObject({ isError: true, text: expect.stringContaining("run is parked") });
+    fake.idle("writer");
+    await restarted.tick();
+    await advance(runId);
+    expect(fake.sent).toHaveLength(sent);
+    expect((await items.get(id))?.flow?.awaiting?.code).toBe(fallback === "hold" ? "decision-held" : "out-of-credits");
+    expect(store.get(runId)?.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: running, state: "done" }),
+      expect.objectContaining({ id: queued, state: "todo", owner: null }),
+    ]));
+    const { queue, context, ownerActions } = ownerPorts(restarted);
+    const [card] = (await queue.read(context)).cards;
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: action });
+    expect(await ownerActions.perform(command, owner(`release-held-${action}`))).toMatchObject({ ok: true });
+    if (action === "retry") {
+      // Finishing a task doesn't prove that the Claude member's current turn has stopped.
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      fake.gone.add("writer");
+    }
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(action === "retry" ? 2 : 1);
+    expect(store.get(runId)).toMatchObject({ status: "closed", endReason: action === "retry" ? "replaced" : "taken-over" });
+    if (action === "take-over") expect(store.get(runId)?.restarting).toBeFalsy();
+  });
+
+  it.each(["active", "closed", "agent-off"] as const)("retries a Build behind its used Plan grant when the prior run is %s", async (previous) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: previous === "agent-off" ? "switch" : "ask", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, engine, ownerPorts, original, run, approvals } = await factory(settings, true, { plan: true });
+    const tries = (await items.get(id))!.flow!.tries;
+    fake.idle(original);
+    if (previous === "closed") await store.mutate(run!.id, (current) => endRun(current, { endReason: "lead-closed", now: clock() }));
+    // A hit before the next kickoff sees a lead, not an active run.
+    await emit(previous === "closed" ? { ...hit(), runId: null } : hit());
+    if (previous === "agent-off") {
+      settings.agents.claude = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+      await engine.tick();
+      expect((await items.get(id))!.flow!.awaiting?.code).toBe("agent-off");
+      expect(fake.launched).toHaveLength(1);
+      settings.agents.claude.on = true;
+    }
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    expect(card?.kind).toBe("escalation");
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision },
+      { name: "retry", model: "claude:sonnet" });
+    expect(await ownerActions.perform(command, owner("build-retry"))).toMatchObject({ ok: true });
+    const pending = (await items.get(id))!.flow!.replacement!;
+    expect(pending).toMatchObject({ origin: "owner-retry", predecessorRunId: run!.id, to: { agent: "claude", model: "sonnet" } });
+    await engine.tick();
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: true });
+    expect(store.allRuns().filter(({ status }) => status === "active").map(({ id }) => id)).toEqual([pending.successorRunId]);
+    expect((await approvals.readApprovalRecords()).map(({ status }) => status)).toEqual(["used"]);
+    expect((await items.get(id))!.flow!.tries).toEqual(tries);
+    const { api } = factoryApi();
+    const successor = store.get(pending.successorRunId)!;
+    expect(await api.runDetail({ runId: successor.id })).toMatchObject({ restart: successor.restart });
+    expect((await api.leadRuns({ terminalId: successor.leadAgentId }))).toEqual(expect.arrayContaining([expect.objectContaining({ restart: successor.restart })]));
+  });
+
+  it.each([
+    ["escalation", "retry"], ["held", "retry"],
+    ["escalation", "take-over"], ["held", "take-over"],
+    ["escalation", "different visit"], ["held", "different visit"], ["held", "unverified"],
+  ] as const)("handles an ended lead on a %s card: %s", async (kind, action) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: kind === "held" ? "hold" : "escalate" };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, connect, emit, hit, ownerPorts, original, run, approvals } = await factory(settings, true, { plan: true });
+    const runId = run!.id;
+    const memberId = "builder";
+    if (action === "retry") {
+      const at = clock();
+      await store.mutate(runId, (current) => finishMember(
+        upsertMember(current, { agentId: memberId, role: "writer", title: "Builder", task: "Write" }, at),
+        memberId, "completed", null, at));
+    }
+    await emit(hit());
+    await store.patchLead(original, { endedAt: clock() });
+    // A predecessor may already have been closed by an older worker without the fence.
+    await store.mutate(runId, (current) => endRun(current, { endReason: "lead-gone", now: clock() }));
+    expect(store.get(runId)?.status).toBe("closed");
+
+    if (action === "different visit") {
+      await items.withFlowLock(async (save) => {
+        const { item, revision } = (await items.routeSnapshot(id))!;
+        await save(id, { ...item.flow!, visit: "another-visit" }, item.status, clock(), { expectedRevision: revision });
+      });
+    } else if (action === "unverified") {
+      const binding = store.lead(original)!.factory!;
+      await store.patchLead(original, { factory: { ...binding, briefDigest: "forged" } });
+    }
+    if (action === "retry") {
+      if (kind === "held") fake.busy(original);
+      else fake.gone.add(original);
+      fake.agents.set(memberId, { ...fake.agents.get(original)!, terminalId: memberId,
+        state: kind === "held" ? "blocked" : "working" });
+    }
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    const { queue, context, ownerActions } = ownerPorts(restarted);
+    const [card] = (await queue.read(context)).cards;
+    const unverified = action === "different visit" || action === "unverified";
+    expect(card).toMatchObject({ kind, retryModel: unverified ? null : "claude:sonnet" });
+    const selector = { cardId: card!.id, revision: card!.revision };
+    if (action === "different visit" || action === "unverified") {
+      expect(card!.actions).toContainEqual(expect.objectContaining({ name: "retry", enabled: false }));
+      const command = prepareOwnerAction(await queue.resolve(context, card!.id), selector, { name: "take-over" });
+      expect(await ownerActions.perform(command, owner("take-over-other-visit"))).toMatchObject({ ok: true });
+      expect((await items.get(id))?.flow?.takenOver?.cleanup).toMatchObject({ leadId: null, terminals: [] });
+      expect(fake.gone.has(original)).toBe(false);
+      expect(fake.launched).toHaveLength(1);
+      return;
+    }
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), selector, { name: action });
+    expect(await ownerActions.perform(command, owner(`ended-lead-${action}`))).toMatchObject({ ok: true });
+    if (action === "take-over") {
+      expect((await items.get(id))?.flow?.takenOver?.cleanup).toMatchObject({ leadId: original, runId });
+      expect(fake.gone.has(original)).toBe(true);
+      expect(fake.launched).toHaveLength(1);
+      return;
+    }
+    const pending = (await items.get(id))?.flow?.replacement;
+    expect(pending).toMatchObject({ predecessorLeadId: original, predecessorRunId: runId });
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle(memberId);
+    if (kind === "held") {
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      fake.idle(original);
+    }
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.gone.has(original)).toBe(true);
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+    expect(store.activeRuns().map(({ id }) => id)).toEqual([pending!.successorRunId]);
+    expect((await approvals.readApprovalRecords()).map(({ status }) => status)).toEqual(["used"]);
+  });
+
+  it("enables Retry on the verified held lead's original model after reset with no fallback chain", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: "hold" };
+    const { emit, hit, ownerPorts, original, limits, engine } = await factory(settings);
+    fake.idle(original);
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    limits.set("omp:fast", { since: clock(), resetsAt: reset });
+    await emit(hit(reset));
+    const { queue, context, ownerActions } = ownerPorts();
+    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [{ name: "take-over", enabled: true }],
+      summary: expect.stringMatching(/Your rule is Ask me\. No model in the chain is free\. Earliest reset \d\d:\d\d\.$/) }]);
+    const [blocked] = (await queue.read(context)).cards;
+    const blockedRef = { cardId: blocked!.id, revision: blocked!.revision };
+    const source = await queue.resolve(context, blocked!.id);
+    expect(() => prepareOwnerAction(source, blockedRef, { name: "retry" })).toThrow("not available");
+    // The CLI may still name another model; the gate checks it.
+    expect(prepareOwnerAction(source, blockedRef, { name: "retry", model: "claude:sonnet" })).toMatchObject({ name: "retry", model: "claude:sonnet" });
+    limits.clear();
+    const [card] = (await queue.read(context)).cards;
+    expect(card).toMatchObject({ kind: "held", retryModel: "omp:fast", actions: [
+      { name: "retry", enabled: true }, { name: "take-over", enabled: true },
+    ] });
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+    expect(await ownerActions.perform(command, owner("held-retry-after-reset"))).toMatchObject({ ok: true });
+    await engine.tick();
+    expect(fake.launched.map(({ agent, model }) => [agent, model])).toEqual([["omp", "fast"], ["omp", "fast"]]);
+  });
+
+  it("releases a held no-run lead once on the selected model after Pause and a worker restart", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: "hold" };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, engine, ownerPorts, original, state, connect, limits } = await factory(settings, false);
+    fake.idle(original);
+    await emit(hit());
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    expect(card).toMatchObject({ kind: "held", retryModel: "claude:sonnet" });
+    expect((await items.routeSnapshot(id))?.launch).toBeUndefined();
+    const tries = (await items.get(id))!.flow!.tries;
+    limits.set("claude:sonnet", { since: clock(), resetsAt: null });
+    const blocked = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry", model: "claude:sonnet" });
+    expect(await ownerActions.perform(blocked, owner("held-limited-retry"))).toMatchObject({ ok: false, message: expect.stringContaining("is limited now") });
+    expect(fake.launched).toHaveLength(1);
+    expect((await items.get(id))?.flow?.awaiting?.code).toBe("decision-held");
+    limits.clear();
+    await state.setPaused(projectId, true, clock());
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+    expect(await ownerActions.perform(command, owner("held-retry"))).toMatchObject({ ok: true });
+    expect(await items.get(id)).toMatchObject({ flow: { retry: { startBypass: false, model: { agent: "claude" },
+      replacement: { predecessorLeadId: original, predecessorRunId: null } }, pendingEffect: null } });
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched.map(({ agent }) => agent)).toEqual(["omp", "claude"]);
+    expect((await items.get(id))?.flow?.tries).toEqual(tries);
+    expect(store.lead(original)?.endedAt).toBeTruthy();
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+  });
+
+  it.each(["disallowed", "limited", "already accepted"] as const)("checks a paused Retry for current eligibility only before a fresh launch (%s)", async (change) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    settings.agents.claude = { on: true, models: ["sonnet", "haiku"], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    const accepted = change === "already accepted";
+    const { items, id, log, emit, hit, engine, ownerPorts, original, run, state, connect, limits } = await factory(settings, true, {
+      afterStart: async () => {
+        if (accepted && fake.launched.length > 1) throw new Error("Worker interrupted after host acceptance");
+      },
+    });
+    fake.idle(original);
+    await emit(hit());
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision },
+      { name: "retry", model: "claude:sonnet" });
+    await state.setPaused(projectId, true, clock());
+    expect(await ownerActions.perform(command, owner("recheck-retry"))).toMatchObject({ ok: true });
+    const pending = (await items.get(id))!.flow!.retry!.replacement!;
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    if (accepted) {
+      await engine.resume(projectId, (await state.prepareResumeId(projectId, "first-resume"))!);
+      await expect(engine.tick()).rejects.toThrow("Worker interrupted after host acceptance");
+      expect(fake.launched).toHaveLength(2);
+      expect((await items.routeSnapshot(id))?.launch).toMatchObject({ successorRunId: pending.successorRunId });
+      expect((await items.routeSnapshot(id))?.launch?.receipt).toBeUndefined();
+      expect(store.get(run!.id)?.status).toBe("active");
+    }
+    if (change === "disallowed") settings.agents.claude.models = ["haiku"];
+    else limits.set("claude:sonnet", { since: clock(), resetsAt: null });
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    if (!accepted) await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
+    await restarted.tick();
+    await restarted.tick();
+    const events = (await log.list({ itemId: id })).events.filter(({ action }) => action === "stage-restarted");
+    if (accepted) {
+      expect(fake.launched).toHaveLength(2);
+      expect(store.get(run!.id)).toMatchObject({ status: "closed", supersededBy: pending.successorRunId });
+      expect((await items.routeSnapshot(id))?.launch?.receipt?.kind).toBe("stage");
+      expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+      expect(events).toHaveLength(1);
+    } else {
+      expect(fake.launched).toHaveLength(1);
+      expect(store.get(run!.id)).toMatchObject({ status: "active", restarting: true });
+      expect(await items.get(id)).toMatchObject({ status: "escalated", flow: { replacement: { state: "failed" },
+        awaiting: { code: "out-of-credits", reason: change === "disallowed" ? "claude:sonnet is not allowed in this project." : "claude:sonnet is limited now." } } });
+      expect(events).toHaveLength(0);
+    }
+  });
+
+  it("fences an OMP lead limited before kickoff while it is blocked", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "wait-or-switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, original, engine } = await factory(settings, false);
+    fake.agents.get(original)!.state = "blocked";
+    await emit(hit(new Date(Date.now() + 60_000).toISOString()));
+    expect((await items.get(id))!.flow!.replacement?.predecessorRunId).toBeNull();
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle(original);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+  });
+});
+
+describe("member limit fallback", () => {
+  let settings: FactorySettings;
+  let events: AppendFactoryEventInput[];
+  let limited: Set<string>;
+  let strategy: "replace" | "lead-reassign";
+  let shutdown: boolean;
+  let badSettings: string | null;
+
+  function connect() {
+    initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }),
+      "/plugins/conductor/bin/agent-team", undefined, undefined, {
+        settings: async () => badSettings ? { ok: false, message: badSettings } : { ok: true, settings },
+        isLimited: (agent, model) => limited.has(`${agent}:${model ?? "default"}`)
+          ? { since: new Date().toISOString(), resetsAt: null } : null,
+        appendEvent: (event) => { events.push(event); },
+        strategy, shutdown,
+      });
+  }
+
+  beforeEach(() => {
+    settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "claude:haiku": ["codex:gpt-5.5"] };
+    limited = new Set();
+    events = [];
+    strategy = "replace";
+    shutdown = false;
+    badSettings = null;
+    connect();
+  });
+
+  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId }: {
+    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string;
+  } = {}) {
+    const session = { ...lead("team"), projectId: projectId ?? null };
+    if (formed) session.team = pooled("team");
+    if (roleName !== "writer" || chat || omp) {
+      session.team.roles = session.team.roles.map((role) => role.name === "writer"
+        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }) } : role);
+    }
+    await store.setLead(session);
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    if (chat) {
+      const launch = fake.launch.bind(fake);
+      vi.spyOn(fake, "launch").mockImplementation(async (input) => {
+        const started = await launch(input);
+        if (input.surface !== "chat") return started;
+        const id = `structured-agent-session-${started.terminalId}`;
+        const row = fake.agents.get(started.terminalId)!;
+        fake.agents.delete(started.terminalId);
+        fake.agents.set(id, { ...row, terminalId: id });
+        fake.launched.at(-1)!.terminalId = id;
+        return { ...started, terminalId: id };
+      });
+    }
+    const brief = await shim("lead1", "brief", {
+      brief: { title: "Notes", goal: "Write notes", requirements: ["Write"], acceptance: ["Done"] },
+      tasks: [{ title: "Write notes", role: roleName, files: ["notes/todo.txt"], ...(formed && { candidate: "fast" }) }],
+    });
+    expect(brief.isError).toBe(false);
+    await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
+    expect((await shim("lead1", "kickoff", { userConfirmation: "confirmed" })).isError).toBe(false);
+    const run = store.leadRun("lead1", true)!;
+    const member = fake.launched.find((entry) => entry.prompt.includes(`You are "${roleName}"`))!.terminalId;
+    expect((await shim(member, "task", { action: "claim" })).isError).toBe(false);
+    fake.idle("lead1");
+    return { runId: run.id, member };
+  }
+
+  function hit(runId: string | null, member: string, overrides: Partial<limitsModule.LimitHit> = {}): limitsModule.LimitHit {
+    const now = new Date().toISOString();
+    return { key: "claude:haiku", agent: "claude", model: "haiku", sessionId: member,
+      role: "member", runId, memberRole: "writer", projectId: null, workspaceId: "w",
+      source: "screen", scope: "model", matcherId: null, quote: null, since: now,
+      resetsAt: null, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), firstForKey: true, ...overrides };
+  }
+
+  async function restart() {
+    store = new Store(join(root, ".data"));
+    await store.load();
+    connect();
+  }
+
+  it.each(["replace", "lead-reassign"] as const)("fences claimed work until idle and settles once with %s after restart", async (choice) => {
+    strategy = choice;
+    connect();
+    const { runId, member } = await start({ roleName: "ui", projectId: "test-project" });
+    const before = store.get(runId)!;
+    expect(before.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member, path: "notes/todo.txt" })]));
+    await onMemberLimit(runId, hit(runId, member));
+    await onMemberLimit(runId, hit(runId, member));
+    expect(store.get(runId)).toMatchObject({ tasks: [{ id: "T1", state: "doing", owner: member }],
+      members: [{ agentId: member, retired: true, limit: { outcome: "stopping" } }],
+      swaps: [{ outcome: "stopping", fromAgentId: member }] });
+    expect(store.get(runId)!.claims).toEqual(before.claims);
+    expect(fake.launched).toHaveLength(1);
+    await restart();
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const after = store.get(runId)!;
+    expect(after.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(after.swaps).toHaveLength(1);
+    expect(after.swaps![0]).toMatchObject({ outcome: choice === "replace" ? "swapped" : "lead-reassign" });
+    if (choice === "replace") {
+      expect(fake.launched).toHaveLength(2);
+      expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(after.roleRuntime?.ui).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(after.swaps![0]!.toAgentId).toBe(fake.launched[1]!.terminalId);
+      const successor = fake.launched[1]!.terminalId;
+      expect(after.members).toEqual(expect.arrayContaining([
+        expect.objectContaining({ agentId: member, replacedBy: successor }),
+        expect.objectContaining({ agentId: successor, title: "ui 2", replaces: member }),
+      ]));
+      await store.mutate(runId, (run) => ({
+        ...run, members: run.members.map((entry) => entry.agentId === successor
+          ? { ...entry, dispatchedAt: new Date(Date.now() - 20_000).toISOString() } : entry),
+      }));
+      await onAgentStatus({ terminalId: successor, state: "working" });
+      fake.idle(successor);
+      await onAgentStatus({ terminalId: successor, state: "done", mainAgent: { outcome: "success" } });
+      expect(fake.sent).toContainEqual({ terminalId: successor, text: expect.stringContaining("Write notes") });
+      expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: successor });
+    } else {
+      expect(fake.launched).toHaveLength(1);
+      expect(after.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: member });
+      expect(after.posts.some((post) => /limit/i.test(post.text))).toBe(true);
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "conductor", action: "member-swapped", projectId: "test-project", runId,
+      data: { role: "ui", from: "claude:haiku", fromAgentId: member, to: choice === "replace" ? "codex:gpt-5.5" : null,
+        cause: "limit", toAgentId: after.swaps![0].toAgentId, taskIds: "T1", strategy: choice } });
+  });
+
+  it("completes a fenced terminal swap after restart when the old terminal is gone", async () => {
+    const { runId, member } = await start();
+    await onMemberLimit(runId, hit(runId, member));
+    fake.agents.delete(member);
+    fake.gone.add(member);
+    await restart();
+    const close = vi.spyOn(fake, "closeTerminal");
+    await reconcileMemberLimits();
+    expect(close).not.toHaveBeenCalled();
+    expect(store.get(runId)).toMatchObject({ swaps: [{ outcome: "swapped", fromAgentId: member, toAgentId: fake.launched[1].terminalId }] });
+    expect(store.get(runId)!.claims.some((claim) => claim.agentId === member)).toBe(false);
+  });
+
+  it("uses an explicitly enabled shutdown gate but never releases work on failed shutdown", async () => {
+    shutdown = true;
+    connect();
+    const { runId, member } = await start();
+    const close = vi.spyOn(fake, "closeTerminal").mockRejectedValueOnce(new Error("Orca refused close")).mockResolvedValue(undefined);
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)).toMatchObject({ tasks: [{ state: "doing", owner: member }], swaps: [{ outcome: "stopping" }] });
+    await reconcileMemberLimits();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(store.get(runId)!.swaps?.[0]).toMatchObject({ outcome: "swapped", toAgentId: fake.launched[1].terminalId });
+  });
+
+  it.each(["lead-reassign", "asked", "exhausted", "swapped"] as const)(
+    "releases returned work and the override when the lead moves its formed role after %s", async (outcome) => {
+      if (outcome === "lead-reassign") strategy = "lead-reassign";
+      if (outcome === "asked") settings.onLimit.policy = "ask";
+      if (outcome === "exhausted") settings.fallbacks = {};
+      connect();
+      const { runId, member } = await start({ formed: true });
+      const working = fake.noteWorking.bind(fake);
+      vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+      if (outcome === "swapped") vi.spyOn(fake, "launch").mockRejectedValueOnce(new LaunchRefused("not-started", "wait for the lead"));
+      await onMemberLimit(runId, hit(runId, member));
+      fake.idle(member);
+      await reconcileMemberLimits();
+      expect(store.get(runId)!.members[0].limit?.outcome).toBe(outcome);
+      if (outcome !== "swapped") {
+        expect(fake.launched).toHaveLength(1);
+        expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", returnedBy: member, returnedHow: "stopped" });
+        expect(store.get(runId)!.posts.some((post) => post.text.includes("move the role to another model"))).toBe(true);
+      }
+      expect(await shim("lead1", "role", { name: "writer", candidate: "gpt-5.5" })).toMatchObject({ isError: false });
+      expect(store.get(runId)!.roleRuntime?.writer).toBeUndefined();
+      if (outcome !== "swapped") expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: null, returnedHow: null });
+      expect(fake.launched.at(-1)).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(fake.launched).toHaveLength(2);
+    },
+  );
+
+  it("moves an idle fallback member back to the formed role's original candidate only when explicitly selected", async () => {
+    const { runId, member } = await start({ formed: true });
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+
+    const fallback = fake.launched[1]!.terminalId;
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    const original = { name: "writer", candidate: "fast" };
+    expect(await shim("lead1", "role", { name: "writer", instructions: "Keep the original formatting." })).toMatchObject({ isError: false });
+    expect(await shim("lead1", "role", original)).toMatchObject({ isError: true, text: expect.stringContaining("still working") });
+    expect(store.get(runId)!.roleRuntime?.writer).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(fake.launched).toHaveLength(2);
+
+    expect(await shim(fallback, "task", { action: "claim" })).toMatchObject({ isError: false });
+    const at = new Date(Date.now() - 20_000).toISOString();
+    await store.mutate(runId, (run) => updateMember(run, fallback, { dispatchedAt: at, reminders: MAX_REMINDERS }, at));
+    await onAgentStatus({ terminalId: fallback, state: "working" });
+    fake.idle(fallback);
+    await onAgentStatus({ terminalId: fallback, state: "done", mainAgent: { outcome: "success" } });
+    expect(store.get(runId)!.members.find(({ agentId }) => agentId === fallback)).toMatchObject({ state: "done", retired: false });
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: fallback });
+
+    expect(await shim("lead1", "role", original)).toMatchObject({ isError: false });
+    const run = store.get(runId)!;
+    expect(run.members.find(({ agentId }) => agentId === fallback)?.retired).toBe(true);
+    expect(run.roleRuntime?.writer).toBeUndefined();
+    expect(fake.launched).toHaveLength(3);
+    expect(fake.launched[2]).toMatchObject({ agent: "claude", model: "haiku" });
+    expect(run.members.find(({ agentId }) => agentId === fake.launched[2]!.terminalId)).toMatchObject({ title: "writer 3", retired: false });
+  });
+
+  it.each(["lead-reassign", "swapped"] as const)("re-forms a removed role on the selected model after %s", async (outcome) => {
+    strategy = outcome === "lead-reassign" ? "lead-reassign" : "replace";
+    connect();
+    const { runId, member } = await start({ formed: true });
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const starts = fake.launched.length;
+    expect(store.get(runId)!.swaps?.[0]?.outcome).toBe(outcome);
+    if (outcome === "swapped") {
+      const fallback = fake.launched[1]!.terminalId;
+      fake.idle(fallback);
+      await store.mutate(runId, (run) => finishMember(run, fallback, "completed", null, new Date().toISOString()));
+      expect(store.get(runId)!.roleRuntime?.writer).toMatchObject({ agent: "codex" });
+    } else {
+      expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: member, returnedHow: "stopped" });
+    }
+
+    expect((await shim("lead1", "role", { name: "writer", remove: true })).isError).toBe(false);
+    expect(store.get(runId)!.roleRuntime?.writer).toBeUndefined();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo" });
+    if (outcome === "lead-reassign") expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: null, returnedHow: null });
+    expect(fake.launched).toHaveLength(starts);
+    const candidate = outcome === "swapped" ? "fast" : "gpt-5.5";
+    expect((await shim("lead1", "role", { name: "writer", candidate })).isError).toBe(false);
+    expect(fake.launched).toHaveLength(starts + 1);
+    expect(fake.launched.at(-1)).toMatchObject(outcome === "swapped"
+      ? { agent: "claude", model: "haiku" } : { agent: "codex", model: "gpt-5.5" });
+  });
+
+  it("notifies once and retries reopened work when a linked replacement's model limit clears", async () => {
+    const { runId, member } = await start();
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+
+    const fallback = fake.launched[1]!.terminalId;
+    expect(store.get(runId)!.swaps?.[0]?.toAgentId).toBe(fallback);
+    expect((await shim(fallback, "task", { action: "claim" })).isError).toBe(false);
+    limited.add("codex:gpt-5.5");
+    await onMemberLimit(runId, hit(runId, fallback, { key: "codex:gpt-5.5", agent: "codex", model: "gpt-5.5" }));
+    fake.idle(fallback);
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", returnedBy: fallback });
+    expect((await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo" }] })).isError).toBe(false);
+
+    await restart();
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const notices = () => store.get(runId)!.posts.filter((post) => post.text.includes("codex:gpt-5.5 is still limited"));
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]?.to).toEqual(["lead"]);
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: null });
+    expect(fake.launched).toHaveLength(2);
+
+    limited.clear();
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(fake.launched).toHaveLength(3);
+    expect(fake.launched[2]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(notices()).toHaveLength(1);
+  });
+
+  it.each(["ask", "exhausted"] as const)("keeps claims while the %s member's turn is blocked, then returns work without restarting", async (kind) => {
+    if (kind === "ask") settings.onLimit.policy = "ask";
+    else settings.fallbacks = {};
+    const { runId, member } = await start();
+    expect((await shim(member, "claim", { paths: ["extra.txt"] })).isError).toBe(false);
+    const mutate = store.mutate.bind(store);
+    let admitted = 0;
+    let continueTools!: () => void;
+    const gate = new Promise<void>((resolve) => { continueTools = resolve; });
+    const pause = vi.spyOn(store, "mutate").mockImplementation(async (id, change, options) => {
+      admitted++;
+      await gate;
+      return mutate(id, change, options);
+    });
+    const actions = [
+      shim(member, "task", { action: "done", id: "T1", result: "Finished" }),
+      shim(member, "task", { action: "release", id: "T1" }),
+      shim(member, "claim", { paths: ["notes/todo.txt"], release: true }),
+      shim(member, "post", { kind: "done", text: "Finished" }),
+    ];
+    try {
+      await vi.waitFor(() => expect(admitted).toBe(actions.length));
+      pause.mockRestore();
+      await onMemberLimit(runId, hit(runId, member));
+    } finally {
+      pause.mockRestore();
+      continueTools();
+    }
+    const refuse = { isError: true, text: expect.stringContaining("Your tasks and claims stay with you") };
+    for (const result of await Promise.all(actions)) expect(result).toMatchObject(refuse);
+    const { api, workItems } = factoryApi();
+    const item = await workItems.create({ title: "Keep going", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
+    await store.mutate(runId, (run) => ({ ...run, itemId: item.id }));
+    const before = await workItems.get(item.id);
+    const cards = (await api.approvals()).cards;
+    const blocked = store.get(runId)!;
+    expect(blocked.members[0]!.limit?.outcome).toBe(kind === "ask" ? "asked" : "exhausted");
+    expect(blocked.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(blocked.claims.filter((claim) => claim.agentId === member).map((claim) => claim.path)).toEqual(["notes/todo.txt", "extra.txt"]);
+    expect(blocked.posts.some((post) => post.agentId === member && post.kind === "done")).toBe(false);
+    fake.idle(member);
+    await onAgentStatus({ terminalId: member, state: "done", mainAgent: { outcome: "failure" } });
+    await reconcileMemberLimits();
+    const done = store.get(runId)!;
+    expect(done.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: member });
+    expect(done.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(fake.launched).toHaveLength(1);
+    expect(done.posts.filter((post) => post.text.includes("hit its usage limit"))).toHaveLength(1);
+    expect(await workItems.get(item.id)).toEqual(before);
+    expect((await api.approvals()).cards).toEqual(cards);
+  });
+
+  it("keeps a wait quiet across restart, resumes once, then switches on a repeated hit", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ omp: true, projectId: "test-project" });
+    settings.fallbacks = { "omp:fast": ["codex:gpt-5.5"] };
+    const until = new Date(Date.now() + 20 * 60_000).toISOString();
+    const signal = hit(runId, member, { agent: "omp", model: "fast", key: "omp:fast", resetsAt: until });
+    await onMemberLimit(runId, signal);
+    const waiting = store.get(runId)!;
+    expect(waiting.limitWait).toEqual([expect.objectContaining({ agentId: member, until })]);
+    const sent = fake.sent.length;
+    await onMemberLimit(runId, signal);
+    fake.idle(member);
+    await onAgentStatus({ terminalId: member, state: "done" });
+    await restart();
+    await reconcileMemberLimits();
+    expect(fake.sent).toHaveLength(sent);
+    expect(store.get(runId)!.swaps).toHaveLength(1);
+    await store.mutate(runId, (run) => ({ ...run, limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })) }));
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.limitWait ?? []).toHaveLength(0);
+    expect(fake.sent.filter((entry) => entry.terminalId === member)).toHaveLength(1);
+    fake.busy(member);
+    await onMemberLimit(runId, signal);
+    expect(store.get(runId)!.swaps?.map((swap) => swap.outcome)).toEqual(["waiting", "stopping"]);
+    fake.idle(member);
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.swaps?.map((swap) => swap.outcome)).toEqual(["waiting", "swapped"]);
+    expect(events.map((event) => [event.action, event.projectId, event.runId])).toEqual([
+      ["limit-wait", "test-project", runId], ["limit-resumed", "test-project", runId], ["member-swapped", "test-project", runId],
+    ]);
+  });
+
+  it("joins a second member on the same model to the first member's active wait", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    const second = "term_second";
+    const at = new Date().toISOString();
+    await store.setMember({ ...store.member(member)!, terminalId: second, role: "checker", title: "checker" });
+    await store.mutate(runId, (run) => {
+      const staffed = upsertMember(run, { role: "checker", agentId: second, title: "checker", task: "Check notes" }, at);
+      const next = addTasks(staffed, [{ title: "Check notes", role: "checker" }], "lead", at);
+      return claimTask(next.run, second, next.added[0].id, at).run;
+    });
+    const until = new Date(Date.now() + 20 * 60_000).toISOString();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: until }));
+    await onMemberLimit(runId, hit(runId, second, { memberRole: "checker", resetsAt: null }));
+    expect(store.get(runId)!.limitWait).toEqual([
+      { agentId: member, modelKey: "claude:haiku", until },
+      { agentId: second, modelKey: "claude:haiku", until },
+    ]);
+  });
+
+  it.each([null, 120, 20])("switches immediately for a wait-or-switch reset of %s minutes when ineligible", async (minutes) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    if (minutes === 20) await store.mutate(runId, (run) => ({
+      ...run, tasks: run.tasks.map((task) => ({ ...task, state: "done" })), claims: [],
+    }));
+    const resetsAt = minutes === null ? null : new Date(Date.now() + minutes * 60_000).toISOString();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt }));
+    expect(store.get(runId)?.swaps?.[0]).toMatchObject({ outcome: "stopping" });
+    expect(store.get(runId)?.limitWait ?? []).toHaveLength(0);
+  });
+
+  it.each(["replace", "lead-reassign"] as const)("drops the delegated packet only after its owner stops under %s", async (choice) => {
+    strategy = choice;
+    connect();
+    await store.setLead(lead("delegation"));
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    expect(await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes" }] })).toMatchObject({ isError: false });
+    const runId = store.leadRun("lead1", true)!.id;
+    const member = fake.launched[0].terminalId;
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    fake.idle(member);
+    await reconcileMemberLimits();
+    expect(store.get(runId)).toMatchObject({
+      tasks: [{ state: "dropped", owner: member, result: expect.stringContaining("claude:haiku") }],
+      swaps: [{ outcome: "lead-reassign", to: null, toAgentId: null }],
+    });
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(runId)!.posts.some((post) => post.text.includes("delegate it again"))).toBe(true);
+  });
+
+  it.each(["retired", "task-lost"] as const)("silently clears a %s wait without waking the member", async (reason) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({ ...run,
+      members: run.members.map((entry) => entry.agentId === member && reason === "retired" ? { ...entry, retired: true } : entry),
+      tasks: reason === "task-lost" ? run.tasks.map((task) => ({ ...task, state: "done" as const, owner: null, ownerTitle: null })) : run.tasks,
+      limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })),
+    }));
+    const sent = fake.sent.length;
+    const count = events.length;
+    await restart();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.limitWait ?? []).toHaveLength(0);
+    expect(fake.sent).toHaveLength(sent);
+    expect(events).toHaveLength(count);
+  });
+
+  it.each(["terminal", "chat"] as const)("recovers an expired wait for a departed %s after restart", async (surface) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: surface === "chat" });
+    const send = fake.send.bind(fake);
+    vi.spyOn(fake, "send").mockImplementation((id, text) => id === member ? Promise.resolve(false) : send(id, text));
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    const sessionId = "waiting-agent-session";
+    fake.noteStatus({ terminalId: member, state: "done", sessionId, workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({ ...run, limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })) }));
+    await restart();
+
+    const stillWaiting = () => {
+      expect(store.get(runId)?.limitWait).toHaveLength(1);
+      expect(store.get(runId)?.tasks[0]).toMatchObject({ state: "doing", owner: member });
+      expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(true);
+      expect(fake.launched).toHaveLength(1);
+    };
+    await reconcileMemberLimits();
+    stillWaiting(); // An idle but live member whose send failed is not treated as gone.
+    fake.agents.delete(member);
+    fake.gone.add(member);
+    if (surface === "chat") {
+      const listing = vi.spyOn(fake, "listAgents").mockResolvedValue([]);
+      await reconcileMemberLimits();
+      stillWaiting();
+      listing.mockRestore();
+      await reconcileMemberLimits();
+      stillWaiting(); // One non-empty listing without its session id is not enough.
+    }
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const run = store.get(runId)!;
+    expect(run.limitWait).toHaveLength(0);
+    expect(run.members.find(({ agentId }) => agentId === member)).toMatchObject({ state: "failed", retired: true, limit: undefined });
+    expect(run.tasks[0]).toMatchObject({ state: "todo", owner: null });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(run.posts.filter((post) => post.to.includes("lead") && post.text.includes("stopped before it could resume"))).toHaveLength(1);
+    expect(events.some((event) => event.action === "limit-resumed")).toBe(false);
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it.each(["done", "waiting"] as const)("settles a fenced chat with known %s status even when it is old and has no session id", async (state) => {
+    const { runId, member } = await start({ chat: true });
+    fake.agents.set(member, { ...fake.agents.get(member)!, state, at: Date.now() - 60_000 });
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)?.swaps?.[0]).toMatchObject({ outcome: "swapped", fromAgentId: member });
+    expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("warns once after ten minutes when an expired chat wait has no session id, keeping its claims", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: true });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    fake.agents.delete(member);
+    const ageWait = (minutes: number) => store.mutate(runId, (run) => ({
+      ...run, limitWait: run.limitWait!.map((wait) => ({ ...wait, until: new Date(Date.now() - minutes * 60_000).toISOString() })),
+    }));
+    const warnings = () => store.get(runId)!.posts.filter((post) => post.text.includes("could not be resumed") && post.to.includes("lead"));
+    await ageWait(9);
+    await restart();
+    await reconcileMemberLimits();
+    expect(warnings()).toHaveLength(0);
+    await ageWait(11);
+    await reconcileMemberLimits();
+    await restart();
+    await reconcileMemberLimits();
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]?.text).toContain("Its session id is missing");
+    const run = store.get(runId)!;
+    expect(run.limitWait).toHaveLength(1);
+    expect(run.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(true);
+    expect(fake.launched).toHaveLength(1);
+  });
+
+  it.each([
+    { route: "direct", idle: "waiting" },
+    { route: "direct", idle: "done" },
+    { route: "dispatch", idle: "done" },
+  ] as const)("resumes a chat through $route after restart only when the saved session is $idle", async ({ route, idle }) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ chat: true, projectId: "chat-project" });
+    const sessionId = "live-waiting-chat";
+    fake.noteStatus({ terminalId: member, state: "blocked", sessionId, workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({
+      ...run, limitWait: run.limitWait!.map((wait) => ({ ...wait, until: new Date(Date.now() - 1000).toISOString() })),
+    }));
+    const launched = fake.launched;
+    const native = route === "dispatch" ? new OrchestratingOrca() : undefined;
+    if (native) {
+      await store.setMember({ ...store.member(member)!, dispatchId: "ctx_wait", orcaRunId: "native-run" });
+      native.responses.set("orchestration send", { delivery: "follow_up", dispatchId: "ctx_resumed", followUpOf: "ctx_wait" });
+      fake = native;
+    } else {
+      fake.agents.delete(member);
+    }
+    const row = { terminalId: null, sessionId, title: null, stateStartedAt: 0, agent: "claude", at: Date.now(), workspaceId: "w" };
+    const listing = vi.spyOn(fake, "listAgents");
+    await restart();
+    if (native) expect(await detectOrchestration(native)).toBe(true);
+    const nudges = () => fake.sent.filter(({ terminalId, text }) => terminalId === member && text.includes("has reset"));
+    for (const rows of [[], [{ ...row, sessionId: "other", state: "done" }],
+      [{ ...row, state: "working" }], [{ ...row, state: "blocked" }]] satisfies Awaited<ReturnType<FakeOrca["listAgents"]>>[]) {
+      listing.mockResolvedValue(rows);
+      await reconcileMemberLimits();
+      expect(nudges()).toHaveLength(0);
+      if (native) expect(native.callsOf("orchestration send")).toHaveLength(0);
+      expect(store.get(runId)?.limitWait).toHaveLength(1);
+      expect(store.get(runId)?.claims.some((claim) => claim.agentId === member)).toBe(true);
+    }
+
+    listing.mockResolvedValue([{ ...row, state: idle }]);
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    if (native) {
+      expect(native.callsOf("orchestration send")).toEqual([
+        expect.arrayContaining(["dispatch:ctx_wait", expect.stringContaining("has reset")]),
+      ]);
+      expect(store.member(member)?.dispatchId).toBe("ctx_resumed");
+      expect(nudges()).toHaveLength(0);
+    } else {
+      expect(nudges()).toHaveLength(1);
+    }
+    expect(store.get(runId)?.limitWait).toHaveLength(0);
+    expect(store.get(runId)?.members[0]).toMatchObject({ state: "working", limit: undefined });
+    expect(events.filter((event) => event.action === "limit-resumed")).toEqual([
+      expect.objectContaining({ projectId: "chat-project", runId, data: { role: "writer", modelKey: "claude:haiku" } }),
+    ]);
+    expect(launched).toHaveLength(1);
+    if (native) expect(native.launched).toHaveLength(0);
+  });
+
+  it("retains the fence and warns only once when a chat has no session id for ten minutes", async () => {
+    const { runId, member } = await start({ chat: true });
+    await onMemberLimit(runId, hit(runId, member));
+    await store.mutate(runId, (run) => ({ ...run, members: run.members.map((entry) => entry.agentId === member
+      ? { ...entry, limit: { ...entry.limit!, at: new Date(Date.now() - 11 * 60_000).toISOString() } } : entry) }));
+    await restart();
+    await reconcileMemberLimits();
+    const first = store.get(runId)!;
+    expect(first.members[0]).toMatchObject({ retired: true, limit: { outcome: "stopping", stopTold: true } });
+    expect(first.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member })]));
+    expect(first.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(fake.launched).toHaveLength(1);
+    const count = first.posts.length;
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.posts).toHaveLength(count);
+  });
+
+  it.each(["idle", "closed", "gone", "idle-close-failed"] as const)("uses positive %s chat evidence across restart without requiring close", async (proof) => {
+    shutdown = proof === "idle-close-failed";
+    connect();
+    const log = vi.spyOn(fake.orca, "log");
+    const { runId, member } = await start({ chat: true });
+    fake.noteStatus({ terminalId: member, state: "blocked", sessionId: "chat-agent-session", workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member));
+    expect(store.get(runId)!.members[0].limit?.sessionId).toBe("chat-agent-session");
+    if (proof === "closed") await store.mutate(runId, (run) => ({
+      ...run, members: run.members.map((entry) => entry.agentId === member ? { ...entry, closedAt: new Date().toISOString() } : entry),
+    }));
+    const close = vi.spyOn(fake, "closeTerminal").mockRejectedValue(new Error("Orca cannot close this chat"));
+    fake.agents.delete(member);
+    await restart();
+    if (proof !== "closed") {
+      const rows = vi.spyOn(fake, "listAgents").mockResolvedValueOnce([]);
+      await reconcileMemberLimits();
+      expect(store.get(runId)!.members[0].limit?.outcome).toBe("stopping");
+      const row = { title: null, agent: "claude", stateStartedAt: 0, workspaceId: "w", at: Date.now() };
+      rows.mockResolvedValue(proof !== "gone"
+        ? [{ ...row, terminalId: null, state: "waiting", sessionId: "chat-agent-session" }]
+        : [{ ...row, terminalId: "another", state: "done", sessionId: "another-session" }]);
+      if (proof === "gone") {
+        await reconcileMemberLimits();
+        expect(store.get(runId)!.members[0].limit?.outcome).toBe("stopping");
+      }
+    }
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.members[0].limit?.outcome).toBe("swapped");
+    if (proof === "idle-close-failed") {
+      expect(close).toHaveBeenCalledExactlyOnceWith(member);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("Orca cannot close this chat"));
+    } else expect(close).not.toHaveBeenCalled();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it.each(["terminal", "chat"] as const)("keeps tasks and the override if Orca refuses the explicit replacement model from %s", async (surface) => {
+    const { runId, member } = await start({ chat: surface === "chat" });
+    await onMemberLimit(runId, hit(runId, member));
+    const launch = vi.spyOn(fake, "launch").mockClear().mockImplementation((input) => OrcaAdapter.prototype.launch.call(fake, input));
+    const cli = vi.spyOn(fake, "runCli").mockImplementation(async <T,>(args?: string[]) => {
+      if (args?.slice(0, 2).join(" ") !== "agent launch") return {} as T;
+      if (surface === "chat" && args.includes("chat")) throw new Error("Agent cannot open as a chat");
+      if (args.includes("--model")) throw new Error("Agent does not support launch-time model selection");
+      return { outcome: { handle: "would-be-wrong-default" } } as T;
+    });
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const run = store.get(runId)!;
+    expect(run.tasks[0]).toMatchObject({ state: "todo", owner: null });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(run.roleRuntime?.writer).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(run.swaps![0]).toMatchObject({ outcome: "swapped", toAgentId: null });
+    expect(run.posts.some((post) => post.text.includes("replacement could not start") && post.text.includes("does not support launch-time model selection"))).toBe(true);
+    expect(run.members).toHaveLength(1);
+    expect(fake.agents.has("would-be-wrong-default")).toBe(false);
+    expect(launch.mock.calls.every(([input]) => input.strictModel)).toBe(true);
+    const launchCalls = () => cli.mock.calls.filter(([args]) => args?.slice(0, 2).join(" ") === "agent launch");
+    expect(launchCalls()).toHaveLength(surface === "chat" ? 2 : 1);
+    fake.idle("lead1");
+    await advance(runId);
+    expect(launchCalls()).toHaveLength(surface === "chat" ? 4 : 2);
+    for (const [args] of launchCalls()) expect(args).toContain("gpt-5.5");
+  });
+
+  it.each(["agent off", "invalid_settings"] as const)("rechecks a role blocked by %s without repeating its notice", async (problem) => {
+    if (problem === "invalid_settings") badSettings = "Could not read factory.json.";
+    settings.agents.claude = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    limited.add("codex:gpt-5.5");
+    await store.setLead(lead("team"));
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    const at = new Date().toISOString();
+    const draft = createRun({ id: "R00000711", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Notes", now: at,
+      brief: { title: "Notes", goal: "Write notes", requirements: ["Write"], acceptance: ["Done"], constraints: [], outOfScope: [], userConfirmation: "confirmed" } });
+    const runId = (await store.create({ ...addTasks(draft, [{ title: "Write notes", role: "writer" }], "lead", at).run, initialStaffing: ["writer"] })).id;
+    await advance(runId);
+    expect(fake.launched).toHaveLength(0);
+    expect(store.get(runId)!.swaps).toEqual([expect.objectContaining({ cause: "agent-off", outcome: "exhausted", fromAgentId: "" })]);
+    const posts = store.get(runId)!.posts.length;
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.posts).toHaveLength(posts);
+    if (badSettings) expect(store.get(runId)!.posts.some((post) => post.text.includes(`invalid_settings: ${badSettings}`))).toBe(true);
+    expect(store.get(runId)!.initialStaffing ?? []).toHaveLength(0);
+    badSettings = null;
+    limited.clear();
+    await reconcileMemberLimits();
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.launched[0]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+  });
+
+  it("records an ad-hoc lead's limit once without treating an unsigned item link as factory authority", async () => {
+    const { runId } = await start();
+    const { api, workItems } = factoryApi();
+    const item = await workItems.create({ title: "Keep working", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
+    await store.mutate(runId, (run) => ({ ...run, itemId: item.id }));
+    const before = store.get(runId);
+    const beforeItem = await workItems.get(item.id);
+    const beforeCards = (await api.approvals()).cards;
+    const sent = fake.sent.length;
+    const signal = hit(runId, "lead1", { role: "lead", memberRole: null });
+    await onMemberLimit(runId, signal);
+    await onMemberLimit(null, { ...signal, runId: null });
+    expect(store.get(runId)).toMatchObject({ tasks: before!.tasks, swaps: [{ scope: "lead", outcome: "asked", to: null }] });
+    expect(await workItems.get(item.id)).toEqual(beforeItem);
+    expect((await api.approvals()).cards).toEqual(beforeCards);
+    expect(fake.sent).toHaveLength(sent);
+    expect(events).toEqual([]);
+  });
 });
 
 it("reports terminal focus outcome from Orca's CLI when the host cannot focus it", async () => {
@@ -828,6 +2662,77 @@ describe("factory read API", () => {
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
   });
 
+  it("reads project fallback chains with their users and current limit states", async () => {
+    const otherRoot = join(root, "other");
+    const teamsDir = join(root, ".conductor", "teams");
+    mkdirSync(teamsDir, { recursive: true });
+    mkdirSync(join(otherRoot, ".conductor"), { recursive: true });
+    const settingsFile = join(root, ".conductor", "factory.json");
+    writeFileSync(settingsFile, JSON.stringify({ version: 1, agents: { gemini: { on: false } }, fallbacks: {
+      "claude:haiku": ["codex:gpt-5.5"], "codex:gpt-5.5": ["claude:haiku"], "gemini:default": ["claude:haiku"],
+    } }));
+    writeFileSync(join(teamsDir, "notes.team.json"), JSON.stringify(team("team")));
+    writeFileSync(join(otherRoot, ".conductor", "factory.json"), JSON.stringify({ version: 1, fallbacks: { "omp:fast": ["claude:haiku"] } }));
+    vi.spyOn(worker.host, "call").mockResolvedValue({ projects: [
+      { id: "project-a", path: root, hostId: "local" }, { id: "project-b", path: otherRoot, hostId: "local" },
+    ] });
+    const resetsAt = "2026-12-08T19:00:00.000Z";
+    let limited = true;
+    const isLimited = (agent: string, model: string | undefined) => limited && agent === "claude" && model === "haiku" ? {
+      key: "claude:haiku", agent: "claude" as const, model: "haiku", since: at, lastHitAt: at, resetsAt,
+      source: "screen" as const, matcherId: null, quote: null, hits: 1, projectId: null, runId: null,
+    } : null;
+    const { workItems, eventLog } = factoryApi();
+    const api = createApi({ adapter: fake, store, workItems, eventLog, intake,
+      settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [],
+      limits: { isLimited, list: async () => { throw new Error("Unexpected limits list"); }, clear: async () => false },
+    });
+    const rows = [
+      { key: "claude:haiku", chain: ["codex:gpt-5.5"], usedBy: [{ file: ".conductor/teams/notes.team.json", team: "notes", roles: ["lead", "writer"] }], state: { kind: "limited", resetsAt } },
+      { key: "codex:gpt-5.5", chain: ["claude:haiku"], usedBy: [{ file: ".conductor/teams/notes.team.json", team: "notes", roles: ["checker"] }], state: { kind: "ok" } },
+      { key: "gemini:default", chain: ["claude:haiku"], usedBy: [], state: { kind: "off" } },
+    ];
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual({ ok: true, projectId: "project-a", rows });
+    limited = false;
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual({ ok: true, projectId: "project-a", rows: [
+      { ...rows[0], state: { kind: "ok" } }, rows[1], rows[2],
+    ] });
+    expect(await api.fallbackChains({ projectId: "project-b" })).toEqual({ ok: true, projectId: "project-b", rows: [
+      { key: "omp:fast", chain: ["claude:haiku"], usedBy: [], state: { kind: "ok" } },
+    ] });
+    writeFileSync(settingsFile, "{");
+    const settings = await api.factorySettings({ projectId: "project-a" });
+    expect(settings.ok).toBe(false);
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual(settings);
+    expect(await api.fallbackChains({ projectId: "missing" })).toEqual(await api.factorySettings({ projectId: "missing" }));
+  });
+
+  it("projects swap and limit fields unchanged through run readers", async () => {
+    await store.setLead(lead("team"));
+    let run = createRun({ id: "R0000BEEF", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Swapped", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "old", title: "writer", task: "" }, at);
+    run = upsertMember(run, { role: "writer", agentId: "new", title: "writer 2", task: "" }, at);
+    const from = { agent: "claude", model: "haiku", effort: null };
+    const to = { agent: "codex", model: "gpt-5.5", effort: "high" };
+    const limit = { at, resetsAt: null, modelKey: "claude:haiku", outcome: "swapped" as const, stopTold: true, sessionId: "old" };
+    const swaps = [{ id: "swap-1", at, scope: "member" as const, role: "writer", cause: "limit" as const,
+      source: "screen" as const, from, to, fromAgentId: "old", toAgentId: "new", resetsAt: null,
+      taskIds: ["task-1"], strategy: "replace" as const, outcome: "swapped" as const }];
+    const roleRuntime = { writer: to };
+    const limitWait = [{ agentId: "new", modelKey: "codex:gpt-5.5", until: "2026-12-08T19:00:00Z" }];
+    run = { ...run, swaps, roleRuntime, limitWait, members: run.members.map((member) => member.agentId === "old"
+      ? { ...member, limit, replacedBy: "new" } : { ...member, replaces: "old" }) };
+    await store.create(run);
+    const { api } = factoryApi();
+    const fields = { swaps, roleRuntime, limitWait, members: [
+      expect.objectContaining({ agentId: "old", limit, replacedBy: "new" }),
+      expect.objectContaining({ agentId: "new", replaces: "old" }),
+    ] };
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining(fields)]);
+    expect(await api.runDetail({ runId: run.id })).toMatchObject(fields);
+    expect((await api.runs({ scope: "all" })).entries).toEqual([expect.objectContaining({ id: run.id, limitWait })]);
+  });
+
   it("rejects malformed filters", async () => {
     const { api } = factoryApi();
     for (const limit of [1.5, "10", 0, 201]) {
@@ -986,6 +2891,14 @@ describe("delegation through agent-team", () => {
     await store.setLead({ ...lead("auto") });
     expect((await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "x" }] })).isError).toBe(false);
     expect(store.lead("lead1")!.locked).toBe("delegation");
+  });
+
+  it("does not expose limits clearing through agent-team", async () => {
+    await store.setLead(lead("delegation"));
+    await store.setMember({ terminalId: "term_writer", leadTerminalId: "lead1", role: "writer", agent: "claude", title: "writer", createdAt: new Date().toISOString() });
+    expect(await shim("term_writer", "limits", { args: ["clear", "claude:haiku"] })).toMatchObject({
+      isError: true, text: expect.stringContaining('Unknown command "limits".'),
+    });
   });
 
   it("explains a bad input with the command's fields", async () => {
@@ -2332,6 +4245,298 @@ it("builds the API without an intake dependency and rejects intake calls", async
   const dir = join(root, ".data");
   const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});
+
+it("reports unavailable limit detection safely without the dependency", async () => {
+  const dir = join(root, ".data");
+  const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+  expect(await api.limits()).toMatchObject({ ok: false, limits: [], problem: "Limit detection is not running." });
+  expect(await api.clearLimit({ key: "claude:haiku" })).toEqual({ ok: false, error: "Limit detection is not running." });
+});
+
+describe("limit detection through the worker status hook", () => {
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  const handlers = new Map<string, Handler>();
+  const events = new Map<string, (payload: never) => void>();
+  const hits: limitsModule.LimitHit[] = [];
+  const logs: string[] = [];
+  let namespace: string;
+  let detector: limitsModule.Limits;
+  let detectorDeps: Parameters<typeof limitsModule.createLimits>[0];
+  let screen: string[];
+  let rejectScreen: boolean;
+  let conversation: string;
+  let throwListener: boolean;
+  let swapStrategy: "replace" | "lead-reassign";
+
+  beforeEach(async () => {
+    const home = realpathSync(root);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const stateRoot = join(home, ".orca-conductor");
+    mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+    chmodSync(stateRoot, 0o700);
+    mkdirSync(join(home, "checkout"), { recursive: true });
+    namespace = dataDir(realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src")), process.platform, home);
+    const seed = new Store(namespace);
+    await seed.load();
+    await seed.setLead({ ...lead("team"), path: join(home, "stage-worktree"), projectId: "project-limits" });
+    await seed.setLead({ ...lead("team"), terminalId: "lead-no-project", path: join(home, "stage-worktree"), projectId: null });
+    await seed.setLead({ ...lead("team"), terminalId: "lead-runtime", path: join(home, "stage-worktree"),
+      runtime: { agent: "omp", model: "fast", effort: null } });
+    const at = new Date(Date.now() - 60_000).toISOString();
+    for (const [id, agent, model, surface] of [
+      ["term_claude", "claude", "haiku", "terminal"],
+      ["term_omp", "omp", "fast", "terminal"],
+      ["structured-agent-session-chat", "claude", "sonnet", "chat"],
+    ] as const) {
+      await seed.setMember({ terminalId: id, leadTerminalId: "lead1", role: "writer", agent, model, surface, title: "writer", createdAt: at });
+    }
+    let run = createRun({ id: "R00000801", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Limits", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "term_omp", title: "writer", task: "Write" }, at);
+    await seed.create(run);
+    await seed.create(createRun({ id: "R00000803", leadAgentId: "lead-runtime", workspaceId: "w", mode: "team", title: "Ad hoc", now: at }));
+    await seed.setLead({ ...lead("team"), terminalId: "lead-order", path: join(home, "checkout"), projectId: "project-limits" });
+    await seed.setMember({ terminalId: "term_order", leadTerminalId: "lead-order", role: "writer", agent: "claude",
+      model: "haiku", surface: "terminal", title: "writer", createdAt: at });
+    const ordering = createRun({ id: "R00000802", leadAgentId: "lead-order", workspaceId: "w", mode: "team", title: "Ordering", now: at,
+      brief: { title: "Ordering", goal: "Keep open work", requirements: [], acceptance: [], constraints: [], outOfScope: [], userConfirmation: "confirmed" } });
+    const board = addTasks(ordering, [{ title: "Keep claimed work", role: "writer", files: ["notes/keep.txt"] }], "lead", at).run;
+    const staffed = upsertMember(board, { role: "writer", agentId: "term_order", title: "writer", task: "Keep claimed work" }, at);
+    await seed.create(claimTask(staffed, "term_order", "T1", at).run);
+    for (const [index, state] of ["active", "retired", "closed-member", "stopped", "closed-run"].entries()) {
+      const id = `term_${state}`;
+      const runId = `R0000081${index}`;
+      await seed.setMember({ terminalId: id, leadTerminalId: "lead1", role: "writer", agent: "omp", surface: "terminal", title: "writer", createdAt: at,
+        launchedFor: { runId, runCreatedAt: at, leadCreatedAt: at, launchId: id } });
+      let fixture = createRun({ id: runId, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: state, now: at });
+      fixture = upsertMember(fixture, { role: "writer", agentId: id, title: "writer", task: "Write" }, at);
+      if (state === "retired") fixture = { ...fixture, members: fixture.members.map((member) => ({ ...member, retired: true })) };
+      if (state === "closed-member") fixture = { ...fixture, members: fixture.members.map((member) => ({ ...member, closedAt: at })) };
+      if (state === "stopped") fixture = { ...fixture, stop: { operationId: id, approvedAt: at, phase: "claimed", targets: [], binding: { runId, runCreatedAt: at, leadId: "lead1", leadCreatedAt: at, leadSessionId: null, projectId: "project-limits", workspaceId: "w", worktreePath: home } } };
+      if (state === "closed-run") fixture = endRun(fixture, { endReason: "stopped", now: at });
+      await seed.create(fixture);
+    }
+    hits.length = 0;
+    logs.length = 0;
+    screen = [];
+    conversation = "";
+    rejectScreen = false;
+    throwListener = false;
+    swapStrategy = "lead-reassign";
+    const initialize = collaborationModule.initCollaboration;
+    vi.spyOn(collaborationModule, "initCollaboration").mockImplementation((adapter, runs, readTeam, teamBin, kickoff, commands, limits) => {
+      initialize(adapter, runs, readTeam, teamBin, kickoff, commands, limits && {
+        ...limits, get strategy() { return swapStrategy; },
+      });
+    });
+    const create = limitsModule.createLimits;
+    vi.spyOn(limitsModule, "createLimits").mockImplementation((deps) => {
+      detectorDeps = deps;
+      detector = create(deps);
+      detector.onLimitHit((hit) => {
+        hits.push(hit);
+        if (throwListener) throw new Error("listener failure");
+      });
+      return detector;
+    });
+    vi.spyOn(OrcaAdapter.prototype, "readScreen").mockImplementation(async () => {
+      if (rejectScreen) throw new Error("screen failure");
+      return screen;
+    });
+    vi.spyOn(OrcaAdapter.prototype, "readTerminal").mockResolvedValue([]);
+    vi.spyOn(OrcaAdapter.prototype, "terminalAlive").mockResolvedValue(true);
+    vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("no cli"));
+    vi.spyOn(OrcaAdapter.prototype, "runCli").mockImplementation(async <T,>(args: string[]) => (args[0] === "agent" && args[1] === "read"
+      ? { entries: [{ kind: "message", role: "user", text: "question" }, { kind: "message", role: "assistant", text: conversation }] }
+      : {}) as T);
+    const host: OrcaWorker = {
+      ...worker,
+      host: { ...worker.host, call: async <T,>(method: string) => (method === "project.list"
+        ? { projects: [{ id: "project-limits", hostId: "local", path: join(home, "checkout") }] } : {}) as T },
+      log: (message) => { logs.push(message); },
+      events: { on(name, fn) { events.set(name, fn as (payload: never) => void); return { dispose() { events.delete(name); } }; } },
+      panels: { ...worker.panels, handle(name, fn) { handlers.set(name, fn); return { dispose() { handlers.delete(name); } }; } },
+    };
+    await activateWorker(host, { scheduledIntake: false });
+  });
+
+  afterEach(() => {
+    deactivateWorker();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    handlers.clear();
+    events.clear();
+  });
+
+  const status = (id: string, state: string, outcome?: string) => {
+    const handle = id.startsWith("structured-agent-session-") ? { paneKey: `${id}:pane` } : { terminalId: id };
+    events.get("agent.status.changed")!({ ...handle, workspaceId: "w", state, ...(outcome ? { mainAgent: { outcome } } : {}) } as never);
+  };
+  const list = async () => await handlers.get("api.limits")!({}, {} as never) as LimitsView;
+  const eventLog = () => new EventLog(namespace).list();
+
+  it.each([
+    ["term_claude", "failure", "You've hit your session limit", "claude:haiku", "claude-session-limit", "screen"],
+    ["term_omp", undefined, "Anthropic account usage limit reached; resets in 2h30m", "omp:fast", "omp-account-limit-reset", "screen"],
+    ["structured-agent-session-chat", "failure", "You've hit your session limit", "claude:sonnet", "claude-session-limit", "conversation"],
+  ] as const)("records %s through its status event, view, event and callback", async (id, outcome, text, key, matcherId, source) => {
+    screen = [text];
+    conversation = text;
+    status(id, "done", outcome);
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key, sessionId: id, role: "member", memberRole: "writer", source, matcherId, quote: text, firstForKey: true });
+    expect(await list()).toMatchObject({ ok: true, problem: null, limits: [expect.objectContaining({ key, matcherId, source, quote: text, active: true })] });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "conductor", action: "limit-hit", data: expect.objectContaining({ key, sessionId: id, quote: text }) })]));
+    expect(await handlers.get("api.clearLimit")!({ key }, {} as never)).toEqual({ ok: true });
+    expect((await list()).limits).toEqual([]);
+  });
+
+  it.each([
+    ["replace", "switch", "swapped"], ["lead-reassign", "switch", "lead-reassign"],
+    ["replace", "wait-or-switch", "waiting"], ["replace", "ask", "asked"],
+  ] as const)("persists %s / %s before a real Claude failed status can settle its work", async (strategy, policy, outcome) => {
+    swapStrategy = strategy;
+    const dir = join(realpathSync(root), "checkout", ".conductor");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "factory.json"), JSON.stringify({ version: 1, onLimit: { policy }, fallbacks: { "claude:haiku": ["codex:gpt-5.5"] } }));
+    const launched = vi.spyOn(OrcaAdapter.prototype, "launch").mockResolvedValue({ terminalId: "term_replacement", surface: "terminal", note: null });
+    vi.spyOn(OrcaAdapter.prototype, "closeTerminal").mockResolvedValue(undefined);
+    const before = new Date(Date.now() + 20 * 60_000);
+    screen = [`You've hit your session limit; resets ${before.toISOString().slice(11, 16)} UTC`];
+    status("term_order", "done", "failure");
+    const persisted = () => JSON.parse(readFileSync(join(namespace, "runs", "R00000802.json"), "utf8")) as Run;
+    await vi.waitFor(() => {
+      const current = persisted();
+      expect(current.swaps?.[0]?.outcome).toBe(outcome);
+      if (outcome === "swapped") expect(current.swaps?.[0].toAgentId).toBe("term_replacement");
+      if (outcome === "asked") expect(current.members[0].state).toBe("failed");
+    });
+    expect(launched.mock.calls.map(([runtime]) => runtime.agent)).toEqual(outcome === "swapped" ? ["codex"] : []);
+    expect(persisted().tasks[0]).toMatchObject(outcome === "waiting"
+      ? { state: "doing", owner: "term_order" } : { state: "todo" });
+    expect(persisted().claims.some((claim) => claim.agentId === "term_order")).toBe(outcome === "waiting");
+  });
+
+  it("keys an OMP lead without a turn outcome by its launched runtime and asks on an ad-hoc run", async () => {
+    screen = ["Anthropic account usage limit reached; resets in 2h30m"];
+    status("lead-runtime", "done");
+    const persisted = () => JSON.parse(readFileSync(join(namespace, "runs", "R00000803.json"), "utf8")) as Run;
+    await vi.waitFor(() => {
+      expect(hits[0]).toMatchObject({ key: "omp:fast", sessionId: "lead-runtime", role: "lead", runId: "R00000803" });
+      expect(persisted().swaps).toMatchObject([{ scope: "lead", outcome: "asked", from: { agent: "omp", model: "fast" } }]);
+    });
+    status("lead-runtime", "done");
+    expect(persisted().swaps).toHaveLength(1);
+  });
+
+  it("writes the hit and manual clear event copy and data", async () => {
+    const quote = "Anthropic account usage limit reached; resets in 2h30m";
+    screen = [quote];
+    status("term_omp", "done");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    const hit = hits[0];
+    const reset = new Date(hit.resetsAt!).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-hit", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: `OMP · fast hit its usage limit (resets ${reset})`,
+      data: { key: "omp:fast", agent: "omp", model: "fast", source: "screen", matcherId: "omp-account-limit-reset", resetsAt: hit.resetsAt, sessionId: "term_omp", runId: hit.runId, quote },
+    })]));
+    expect(await handlers.get("api.clearLimit")!({ key: "omp:fast" }, {} as never)).toEqual({ ok: true });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-cleared", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: "OMP · fast is available again", data: { key: "omp:fast", reason: "manual" },
+    })]));
+  });
+
+  it("persists and signals a hit when the event log rejects it", async () => {
+    vi.spyOn(EventLog.prototype, "append").mockRejectedValue(new Error("event append failure"));
+    screen = ["You've hit your session limit"];
+    status("term_claude", "done", "failure");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "term_claude", source: "screen", matcherId: "claude-session-limit", firstForKey: true });
+    expect(JSON.parse(readFileSync(join(realpathSync(root), ".orca-conductor", "limits.json"), "utf8"))).toMatchObject({
+      version: 1, limits: [expect.objectContaining({ key: "claude:haiku", quote: "You've hit your session limit" })],
+    });
+    expect(logs).toEqual(expect.arrayContaining([expect.stringContaining("limits: event limit-hit: Error: event append failure")]));
+  });
+
+  it("ignores a successful chat reply, a nonmatching screen and working status", async () => {
+    conversation = "You've hit your session limit";
+    screen = ["ordinary output"];
+    status("structured-agent-session-chat", "done", "success");
+    status("term_claude", "done", "failure");
+    await vi.waitFor(() => expect(vi.mocked(OrcaAdapter.prototype.readScreen)).toHaveBeenCalledWith("term_claude"));
+    await vi.waitFor(() => expect(vi.mocked(OrcaAdapter.prototype.runCli)).toHaveBeenCalledWith(expect.arrayContaining(["agent", "read"]), expect.any(Number)));
+    screen = ["You've hit your session limit"];
+    status("lead1", "working", "failure");
+    expect((await list()).limits).toEqual([]);
+    expect(hits).toEqual([]);
+    expect((await eventLog()).events.filter((event) => event.action === "limit-hit")).toEqual([]);
+  });
+
+  it("allows limits and fallback chains from the Board but not clearing there", async () => {
+    const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as never;
+    expect(await handlers.get("api.limits")!({}, board)).toMatchObject({ ok: true, limits: [] });
+    const dir = join(realpathSync(root), "checkout", ".conductor");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "factory.json"), JSON.stringify({ version: 1, fallbacks: { "claude:haiku": ["codex:gpt-5.5"] } }));
+    expect(await handlers.get("api.fallbackChains")!({ projectId: "project-limits" }, board)).toEqual({
+      ok: true, projectId: "project-limits", rows: [{ key: "claude:haiku", chain: ["codex:gpt-5.5"], usedBy: [], state: { kind: "ok" } }],
+    });
+    await expect(handlers.get("api.clearLimit")!({ key: "claude:haiku" }, board)).rejects.toThrow("not available in the Factory Board");
+  });
+
+  it("reads owner settings from the project root, never the stage worktree or a lead without a project", async () => {
+    const read = vi.spyOn(factorySettingsModule, "readFactorySettings");
+    expect(await detectorDeps.ownerSettings("term_claude")).toEqual(defaultFactorySettings());
+    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledWith(join(realpathSync(root), "checkout"));
+    read.mockClear();
+    expect(await detectorDeps.ownerSettings("lead-no-project")).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("recognizes members and runs ended by the worker", () => {
+    expect(detectorDeps.endedByWorker("term_active")).toBe(false);
+    for (const state of ["retired", "closed-member", "stopped", "closed-run"]) {
+      expect(detectorDeps.endedByWorker(`term_${state}`), state).toBe(true);
+    }
+  });
+
+  it("checks the lead and stops the detector on deactivation", async () => {
+    screen = ["You've hit your session limit"];
+    status("lead1", "done", "failure");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "lead1", role: "lead", source: "screen" });
+    const stop = vi.spyOn(detector, "stop");
+    deactivateWorker();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["read", "listener"] as const)("leaves ordinary member settlement intact when %s fails", async (failure) => {
+    status("term_omp", "blocked");
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("attention");
+    });
+    status("term_omp", "working");
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("working");
+    });
+    rejectScreen = failure === "read";
+    throwListener = failure === "listener";
+    screen = ["Anthropic account usage limit reached; resets in 2h30m"];
+    status("term_omp", "done", "failure");
+    await vi.waitFor(() => expect(logs.some((line) => line.includes(failure === "read" ? "screen failure" : "listener failure"))).toBe(true));
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("failed");
+    });
+    if (failure === "listener") expect((await list()).limits).toEqual([expect.objectContaining({ key: "omp:fast" })]);
+    else expect((await list()).limits).toEqual([]);
+  });
 });
 
 describe("live workstream approval", () => {

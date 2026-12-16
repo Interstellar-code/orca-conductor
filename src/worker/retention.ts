@@ -4,7 +4,7 @@ import { isWorkItemId } from "../shared/factory-ids";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { planRetention, type RetentionSettings } from "../shared/retention";
 import type { ProjectSelector } from "../shared/views";
-import { writeAtomic } from "./atomic-write";
+import { writeAtomicSync } from "./atomic-write";
 import type { EventLog } from "./event-log";
 import type { FactoryRootResult } from "./factory-root";
 import type { FactorySettingsReadResult } from "./factory-settings";
@@ -192,9 +192,11 @@ export function createRetention(deps: RetentionDeps) {
     } catch (error) { errors.push(String(error)); }
     current.error = errors.length ? errors.join("; ") : null;
     if (!current.error && !stopped) current.lastOkAt = now;
+    // Shutdown is synchronous: after it nothing is written, and the check and the write do not yield.
+    if (stopped) return current;
     validateFactoryPaths(deps.stateRoot, deps.stateDir);
     validateStateFile(statePath);
-    await writeAtomic(statePath, JSON.stringify(current, null, 2) + "\n");
+    writeAtomicSync(statePath, JSON.stringify(current, null, 2) + "\n");
     deps.store.onChange(null);
     return current;
   }

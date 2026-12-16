@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { settingsPathEntry, validateSettingsPatches, type SettingsPatch, type SettingsPath } from "../../../shared/board-settings";
+import { settingsMessage, settingsPathEntry, validateSettingsPatches, type SettingsPatch, type SettingsPath } from "../../../shared/board-settings";
 import { toJson } from "../../../shared/json";
 import type { SettingsDraft } from "../../../shared/settings-review";
 import type { BoardTab } from "../../../shared/board-views";
+import { t } from "../../i18n";
 import { call, orca } from "../../orca";
 import { RefreshEpoch } from "../../panel/use-polled";
 import { useLeaveGuard } from "../leave-guard";
@@ -39,7 +40,16 @@ function ProjectSettings({ projectId, section, go, hasWorkstreams }: { projectId
     read(path) { const patch = patches.find(item => key(item.path) === key(path)); return patch ? ("remove" in patch ? undefined : patch.value) : get(settings, path); },
     change(path, next) { setMessage(""); setPatches(current => { const rest = current.filter(item => key(item.path) !== key(path)); const saved = get(settings, path); return Object.is(next, saved) || (saved === null && next === "" && path[0] === "intake" && path[2] === "repository") ? rest : [...rest, { path: [...path], value: next }]; }); },
     remove(path) { setMessage(""); setPatches(current => { const rest = current.filter(item => key(item.path) !== key(path)); return get(settings, path) === undefined ? rest : [...rest, { path: [...path], remove: true }]; }); },
-    error(path) { const issue = validation && !validation.ok ? validation.issues.find(item => key(item.path) === key(path)) : undefined; if (!issue) return undefined; if (path[1] === "github" && path[2] === "repository") return "Use owner/name, for example Interstellar-code/orca-conductor."; if (path[1] === "github" && path[2] === "label") return "Use 1 to 50 characters without a comma."; return "Choose a valid value."; },
+    error(path) {
+      const issue = validation && !validation.ok
+        ? validation.issues.find(item => item.path.length >= path.length && path.every((part, index) => item.path[index] === part))
+        : undefined;
+      if (!issue) return undefined;
+      if (path[1] === "github" && path[2] === "repository") return "Use owner/name, for example Interstellar-code/orca-conductor.";
+      if (path[1] === "github" && path[2] === "label") return "Use 1 to 50 characters without a comma.";
+      const { key: message, params } = settingsMessage(issue);
+      return t(message, params);
+    },
   };
   const failure = value && !value.ok ? value.error : null;
   const canOpen = value?.ok ? value.source === "file" : failure && repairable.includes(failure.code);

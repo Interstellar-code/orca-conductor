@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { buildSync } from "esbuild";
+import type { limitsApprovalHost as LimitsApprovalHost } from "../../dev/limits-approval-host";
 import { expect, test, type Page } from "@playwright/test";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES } from "../fixtures/approvals-view";
+import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_WIDTHS } from "./harness";
 
 const panel = (page: Page) => page.getByRole("tabpanel", { name: /^Approvals/ });
@@ -8,6 +14,7 @@ const open = (page: Page, approvals: string, params: Record<string, string> = {}
   openSidebar(page, { tab: "Approvals", width, params: { approvals, ...params } });
 interface ApprovalHarness {
   __approvalRequests: { name: string; input: Record<string, unknown> }[];
+  __limitsRequests: { name: string; input: Record<string, unknown> }[];
   __setApprovalFault(kind: string, fault: string): void;
   orca: { plugin: { request(method: string, input: unknown): Promise<unknown> } };
 }
@@ -17,6 +24,109 @@ const requests = (page: Page) => page.evaluate(() => {
 });
 const workerCalls = async (page: Page, name: string) => (await requests(page)).filter((row) => row.name === `api.${name}`).map(({ input }) => input);
 const approvalAria = (name: string) => readFileSync(`tests/ui/__snapshots__/approvals/${name}.aria.yml`, "utf8");
+
+test.describe("F16.3 limits approvals", () => {
+  for (const [scenario, fixture] of Object.entries(LIMIT_APPROVALS_FIXTURES)) {
+    for (const width of [1400, 1100, 800]) {
+      test(`${scenario} at ${width}px`, async ({ page }) => {
+        await open(page, `worker:${scenario}`, {}, width);
+        const queue = panel(page);
+        const card = fixture.cards[0];
+        const article = queue.getByRole("article", { name: card.title, exact: true });
+        await expect(article).toBeVisible();
+        await expect(article).toContainText(card.summary);
+        if (scenario === "out-of-credits") {
+          await expect(article).toContainText("No model in the chain is free. Earliest reset 18:00.");
+          await expect(article.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+          await expect(article.getByRole("button", { name: "Take over" })).toBeEnabled();
+        }
+        if (scenario === "held-for-you") {
+          await expect(article.getByText("Held for you", { exact: true })).toBeVisible();
+          await expect(article.getByRole("button", { name: "Retry on Opus 5.5" })).toBeEnabled();
+          await expect(article.getByRole("button", { name: "Take over" })).toBeEnabled();
+          await expect(article.locator("strong").filter({ hasText: "Held for you" })).toHaveAttribute("style", /--c-reports/);
+          const view = await page.evaluate(async () => {
+            const harness = window as unknown as ApprovalHarness;
+            return harness.orca.plugin.request("api.approvals", { projectId: "project" });
+          });
+          expect(view).toMatchObject({ counts: { escalated: 0, byKind: { held: 1 } } });
+        }
+        if (scenario === "retry-refused") {
+          await article.getByRole("button", { name: "Retry on Opus 5.5" }).click();
+          await expect(article.getByText("Orca refused to start Opus 5.5. The item is still waiting.")).toBeVisible();
+        }
+        await expectNoSideScroll(page);
+        await expect(queue).toMatchAriaSnapshot({ name: `f163-${scenario}-${width}.aria.yml` });
+        await expectLook(page, queue, ["approvals", `f163-${scenario}-${width}.png`]);
+      });
+    }
+  }
+
+  for (const [scenario, action] of [["out-of-credits", "retry"], ["held-for-you", "retry"], ["held-for-you", "take-over"]] as const) {
+    test(`${scenario} ${action} reaches the real worker`, async ({ page }) => {
+      const root = await mkdtemp(join(tmpdir(), "limits-approval-ui-"));
+      try {
+        const bundle = join(root, "host.mjs");
+        buildSync({ entryPoints: ["dev/limits-approval-host.ts"], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "silent" });
+        // Playwright's loader cannot import worker JSON; the isolated Node bundle is created at runtime.
+        const { limitsApprovalHost } = await import(pathToFileURL(bundle).href) as { limitsApprovalHost: typeof LimitsApprovalHost };
+        const host = await limitsApprovalHost(join(root, "project"), scenario);
+        await page.exposeFunction("__limitsWorker", (name: string, input: unknown) => host.request(name, input));
+        await open(page, `worker:${scenario}`);
+        const article = panel(page).getByRole("article").first();
+        await expect(article).toBeVisible();
+        if (action === "retry") {
+          await article.getByRole("button", { name: "Retry on Opus 5.5", exact: true }).click();
+        } else {
+          await article.getByRole("button", { name: "Take over", exact: true }).click();
+          await article.getByRole("group", { name: /^Take over .*leave the worktree/ }).getByRole("button", { name: "Take over", exact: true }).click();
+        }
+        await expect(article).toHaveCount(0);
+        expect(host.results).toMatchObject([{ ok: true }]);
+        if (action === "retry") await expect(panel(page).getByText(/Retry accepted/)).toHaveCount(1);
+        const calls = await page.evaluate(() => {
+          const harness = window as unknown as ApprovalHarness;
+          return harness.__limitsRequests;
+        });
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({ name: action === "retry" ? "api.retryCard" : "api.takeOverCard",
+          input: { projectId: "project", ...(action === "retry" && { model: "claude:claude-opus-5-5" }) } });
+        if (action === "retry") {
+          expect(host.launches).toHaveLength(1);
+          expect(host.launches[0]).toMatchObject({ item: { id: host.itemId }, model: { agent: "claude", model: "claude-opus-5-5" }, cause: "limit" });
+          expect(host.run()).toMatchObject({ status: "closed", endReason: "replaced" });
+        } else {
+          expect(host.closed).toContain("old-lead");
+          expect(host.run()).toMatchObject({ status: "closed", endReason: "taken-over" });
+          expect(await host.item()).toMatchObject({ status: "needs", flow: { takenOver: { cleanup: { finished: true } } } });
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  for (const scenario of ["retry-on", "retry-plain", "retry-refused"] as const) {
+    test(`${scenario} sends only the worker's model and keeps refusals`, async ({ page }) => {
+      await open(page, `worker:${scenario}`);
+      const card = LIMIT_APPROVALS_FIXTURES[scenario].cards[0];
+      const article = panel(page).getByRole("article", { name: card.title, exact: true });
+      await article.getByRole("button", { name: scenario === "retry-plain" ? "Retry" : "Retry on Opus 5.5", exact: true }).click();
+      if (scenario === "retry-refused") {
+        await expect(article).toBeVisible();
+        await expect(article.getByText("Orca refused to start Opus 5.5. The item is still waiting.")).toBeVisible();
+      } else await expect(article).toHaveCount(0);
+      const calls = await page.evaluate(() => {
+        const host = window as unknown as ApprovalHarness;
+        return host.__limitsRequests;
+      });
+      expect(calls).toEqual([{ name: "api.retryCard", input: {
+        projectId: "project", cardId: card.id, revision: card.revision,
+        ...(scenario !== "retry-plain" && { model: "claude:claude-opus-5-5" }),
+      } }]);
+    });
+  }
+});
 
 test("parked work can be returned only after confirmation and refreshes the list", async ({ page }) => {
   await open(page, "empty", { takenOver: "yes" });
@@ -185,13 +295,15 @@ const actionCases = [
   ["sidebar", "confirmBriefCard", "Confirm and start", "confirm-brief"],
   ["releaseShip", "approveCard", "I released it", "approve"],
   ["sidebar", "retryCard", "Retry", "retry"],
+  ["retry-plain", "retryCard", "Retry", "retry"],
   ["decisionRoute", "answerDecision", "Answer no", "answer-no"],
   ["decisionRoute", "routeCard", "Pick a route", "route"],
 ] as const;
 for (const [fixture, handler, label, action] of actionCases) {
-  test(`${handler} sends the displayed selector and revision only`, async ({ page }) => {
+  test(`${handler} sends the displayed selector and revision (${fixture})`, async ({ page }) => {
     await open(page, `worker:${fixture}`);
-    const card = APPROVALS_FIXTURES[fixture].cards.find(({ actions }) => actions.some(({ name }) => name === action))!;
+    const dataset = fixture === "retry-plain" ? LIMIT_APPROVALS_FIXTURES[fixture] : APPROVALS_FIXTURES[fixture];
+    const card = dataset.cards.find(({ actions }) => actions.some(({ name }) => name === action))!;
     const article = panel(page).getByRole("article", { name: card.title, exact: true });
     const button = article.getByRole("button", { name: label, exact: true });
     let body = {};
@@ -202,6 +314,7 @@ for (const [fixture, handler, label, action] of actionCases) {
       body = { destination: { workstream, block } };
     }
     if (handler === "answerDecision") body = { answer: "no" };
+    if (handler === "retryCard" && card.retryModel !== null) body = { model: card.retryModel };
     await button.click();
     await expect(article).toHaveCount(0);
     expect(await workerCalls(page, handler)).toEqual([{ projectId: "project", cardId: card.id, revision: card.revision, ...body }]);
@@ -327,6 +440,12 @@ test("an All-projects action and its Undo use only the global selector", async (
     allProjects: true, cardId: release.id, revision: release.revision,
   }]);
   await expect(panel(page).getByText("You can undo this until the next block starts.")).toBeVisible();
+  const { message } = await page.evaluate(async () => {
+    const host = window as unknown as ApprovalHarness;
+    const { last } = await host.orca.plugin.request("api.approvals", { allProjects: true }) as { last: { message: string } };
+    return last;
+  });
+  await expect(panel(page).getByText(message)).toHaveCount(1);
   await panel(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(card).toHaveCount(1);
   expect(await workerCalls(page, "undoLast")).toEqual([{ allProjects: true, actionId: "action-2" }]);

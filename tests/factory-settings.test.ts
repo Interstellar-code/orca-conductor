@@ -35,7 +35,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const actual = await vi.importActual<typeof fs>("node:fs/promises");
 const settings = defaultFactorySettings();
 const edited = { ...settings, gates: { ...settings.gates, planApproval: false } };
-const canonical = `${JSON.stringify(edited, null, 2)}\n`;
+const canonical = `${JSON.stringify({
+  version: edited.version, intake: edited.intake, routing: edited.routing, gates: edited.gates,
+  archive: edited.archive, decisions: edited.decisions, commands: edited.commands,
+}, null, 2)}\n`;
 const original = '{"version":1}';
 const malformed = '{"private-json-marker":';
 const messages = {

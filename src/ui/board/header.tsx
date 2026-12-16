@@ -9,7 +9,7 @@ const scopeOptions = [
   { value: "all", label: t("board.scope.allProjects") },
 ] as const;
 
-export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, bulkAction, bulkBusy, openApprovals, openAutomation }: {
+export function BoardHeader({ projectName, projectMissing, scope, selectScope, data, now, loading, refresh, bulkAction, bulkBusy, openApprovals, openAutomation, extraChips }: {
   projectName?: string;
   projectMissing: boolean;
   scope: ScopeChoice | null;
@@ -22,6 +22,7 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
   bulkBusy?: boolean;
   openApprovals?: () => void;
   openAutomation?: () => void;
+  extraChips?: ReactNode;
 }) {
   const view = headerOf(data, now);
   const waiting = view.waiting === null ? null : t("board.header.waitingOnYou", { count: view.waiting });
@@ -53,7 +54,8 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
       <div className="fb-chips row wrap">
         {(scope === "all" || projectName) && <span className="fb-project"><Badge tone="var(--c-tasks)">{scope === "all" ? t("board.scope.allProjects") : projectName}</Badge></span>}
         {view.status && <span className="fb-status"><Badge tone={data.statuses.some(Boolean) ? "var(--muted-fg)" : "var(--primary)"}><span className="fb-status-dot" aria-hidden="true" />{view.status}</Badge></span>}
-        {view.inFlight !== null && <Badge>{t("board.header.inFlight", { count: view.inFlight })}</Badge>}
+        {view.inFlight !== null && <Badge>{view.inFlight}</Badge>}
+        {extraChips}
         {scope !== null && <Segmented value={scope} options={scopeOptions} onChange={selectScope} />}
       </div>
       {projectMissing && <p className="fb-project-missing" role="status">{t("board.projectGone")}</p>}

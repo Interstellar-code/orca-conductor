@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { BoardProjectView, BoardTab } from "../../../shared/board-views";
+import { ITEM_STATE_ICONS, type BoardProjectView, type BoardTab } from "../../../shared/board-views";
 import type { WorkstreamDraft } from "../../../shared/workstream-draft";
 import { t } from "../../i18n";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { WorkstreamCanvas, readWorkstreamDraft } from "./edit-canvas";
 import { newDraft, type Draft } from "./edit-model";
-import { buildFlowModel } from "./model";
+import { StageSkillWarnings } from "./inspector-shell";
+import { buildFlowModel, waitingRows, type WaitingRow } from "./model";
 import { useWorkstreams } from "./use-workstreams";
 
 type Props = BoardTabProps & {
@@ -16,6 +17,22 @@ type ViewState = { projectId?: string; workstream?: string; block?: string; show
 type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean; initialDirty?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
+
+function WaitingRail({ title, rows, error = false }: { title: string; rows: readonly WaitingRow[]; error?: boolean }) {
+  if (!error && !rows.length) return null;
+  return <section className="wf-waiting" aria-label={title}>
+    <h4 className="wf-cap">{title}</h4>
+    {error ? <small className="wf-note">{t("board.waiting.unavailable")}</small> : <>
+      <ol className="wf-waiting-list" role="list">
+        {rows.slice(0, 5).map((item) => <li className="wf-running" key={item.itemId}>
+          <span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span>
+          <span className="wf-run-copy"><strong>{item.label} {item.title}</strong><small>{item.workstream}</small><small>{item.text}</small></span>
+        </li>)}
+      </ol>
+      {rows.length > 5 && <small className="wf-note">{t("board.waiting.more", { count: rows.length - 5 })}</small>}
+    </>}
+  </section>;
+}
 
 export function WorkstreamsTab(props: Props) {
   const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as ViewState;
@@ -32,7 +49,7 @@ export function WorkstreamsTab(props: Props) {
 function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "route"> & {
   projectId: string; state: ViewState; route: Extract<BoardTabProps["route"], { tab: "workstreams" }> | null;
 }) {
-  const { value, error, loading, retry } = useWorkstreams(projectId, props.refreshKey);
+  const { value, error, capacity, capacityError, skills, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [draft, setDraft] = useState<OpenDraft | null>(null);
@@ -89,9 +106,11 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   const settings = value?.settings;
   const view = useMemo(() => baseId && baseFlow ? {
     flow: baseFlow, id: baseId, live: canvasLive, problems: baseProblems, stages: baseStages,
-    settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
-  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, state.showRuns, allFlows]);
+    settings, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
+  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, skills, state.showRuns, allFlows]);
   const model = useMemo(() => view && buildFlowModel(view), [view]);
+  const waiting = waitingRows(capacity);
+  const handoffs = new Map((capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
   const block = entry?.flow.blocks.find((item) => item.id === selected);
   const routeDraft = useRef("");
   useEffect(() => {
@@ -117,6 +136,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   if (!draft && ((loading && !value) || !recovery || recovery.draft)) return <p role="status">{text("loading")}</p>;
   const projectPicker = "allProjects" in props.scope && props.projects.length > 1 &&
     <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>;
+  const waitingRail = <WaitingRail title={t("board.waiting.title")} rows={waiting} error={capacityError} />;
   return <section className="wf-host">
     {applied?.projectId === projectId && <><p role="status">{applied.message}</p>{applied.warning && <p role="alert">{applied.warning}</p>}</>}
     {recoveryError && <p role="alert">{recoveryError} <button className="btn sm" type="button" onClick={() => {
@@ -125,6 +145,8 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
     {!value && projectPicker}
+    {!model && waitingRail}
+    {error && (!value || !model) && <WaitingRail title={t("board.waiting.handoffs")} rows={waitingRows(capacity, "handoff")} />}
     {value && <>
       <header className="wf-header">
         {projectPicker && <div inert={!!draft} className="wf-picker">{projectPicker}</div>}
@@ -178,8 +200,10 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
                 <span className="wf-run-copy">
                   <strong>{row.stage && <span className="wf-stchip">{text("stage", { stage: row.stage })}</span>} {row.title}</strong>
                   <small>{row.text}</small>
+                  {model.items.filter((item) => item.blockId === row.id && item.state === "waiting" && handoffs.has(item.itemId)).map((item) => <small className="wf-wait-reason" key={item.itemId}><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {item.title} · {handoffs.get(item.itemId)}</small>)}
                 </span>
               </button>)}
+            {waitingRail}
             <div className="wf-glow">
               <h4 className="wf-cap">{text("glow")}</h4>
               {glowStates.map((status) => <span className="wf-key" key={status}>
@@ -194,14 +218,16 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
           </aside>} inspector={block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
             {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
-            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label><label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
+            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label>
+              <StageSkillWarnings warnings={model.nodes.find(node => node.id === block.id)?.skillWarnings} />
+              <label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
             {block.kind === "decision" && <><label>Question<input className="input" readOnly value={block.question} /></label><label>Decision point<input className="input" readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
             {block.kind === "command" && <label>{text("command")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
             {block.kind === "end" && <p>{block.sub}</p>}
             {block.kind === "gate" && <p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p>}
             {block.kind === "command" && <p>{text("whatItDoes")}: {text(block.mode === "run" ? "runThenContinue" : "checkYesNo")}</p>}
             {value?.settingsError && <p role="alert">{text("commandsError", { message: value.settingsError })}</p>}
-            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p></div>)}{props.panelFooter}</aside>} />
+            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p>{item.state === "waiting" && handoffs.has(item.itemId) && <p className="wf-wait-reason"><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {handoffs.get(item.itemId)}</p>}</div>)}{props.panelFooter}</aside>} />
       </>}
     {teamName && <dialog ref={modal} className="wf-modal-backdrop" aria-modal="true" aria-label={teamName}
       onCancel={(event) => { event.preventDefault(); closeTeam(); }}

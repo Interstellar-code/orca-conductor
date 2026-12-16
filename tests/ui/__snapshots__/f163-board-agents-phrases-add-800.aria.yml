@@ -1,0 +1,31 @@
+- dialog "Limit messages":
+  - heading "Limit messages" [level=3]
+  - button "Close"
+  - paragraph: /The factory reads each member's terminal for these phrases\. A match marks the member out of credits and starts the fallback\. A time in the message, such as "resets \d+[hmsp]+", becomes the reset time\./
+  - region "Claude":
+    - heading "Claude" [level=4]
+    - text: You've hit your limit built in Usage limit reached; try again later
+    - button "Remove Usage limit reached; try again later"
+  - region "Codex":
+    - heading "Codex" [level=4]
+    - text: You've hit your usage limit built in
+  - region "Gemini":
+    - heading "Gemini" [level=4]
+    - text: Quota exhausted built in unverified
+  - region "OpenCode":
+    - heading "OpenCode" [level=4]
+  - region "OMP":
+    - heading "OMP" [level=4]
+  - paragraph: "Also counts as out of credits: failed right after start, twice on the same model."
+  - text: Agent
+  - combobox "Agent":
+    - option "Claude" [selected]
+    - option "Codex"
+    - option "Gemini"
+    - option "OpenCode"
+    - option "OMP"
+  - text: Limit phrase
+  - textbox "Limit phrase": A team has run out of usage
+  - button "Add phrase"
+  - button "+ Add a phrase"
+  - button "Done"

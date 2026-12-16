@@ -1,6 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
-import type { EndReason, PendingBrief, Run, RunOutcome, StopSummary } from "./collab";
+import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -8,6 +8,7 @@ import type {
   IntakeAbandonedOutcome, IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
   IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
 } from "./intake";
+import type { LimitAgent, LimitScope } from "./limits";
 import type { CollabMode, TeamMode } from "./modes";
 import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
@@ -15,6 +16,44 @@ import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemSt
 import type { ItemAwaiting, QualifiedBlock } from "./item-flow";
 import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
+
+export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
+export interface LimitSessionView {
+  sessionId: string;
+  role: "lead" | "member";
+  runId: string | null;
+  memberRole: string | null;
+  projectId: string | null;
+  workspaceId: string | null;
+}
+
+export interface LimitView {
+  /** Uses the model name as launched; aliases are not merged. */
+  key: string;
+  agent: LimitAgent;
+  model: string | null;
+  since: string;
+  resetsAt: string | null;
+  expiresAt: string;
+  source: "screen" | "conversation" | "start-failure" | "manual";
+  scope: LimitScope;
+  matcherId: string | null;
+  quote: string | null;
+  hits: number;
+  active: boolean;
+  sessions: LimitSessionView[];
+}
+
+export interface LimitsView {
+  ok: boolean;
+  now: string;
+  limits: LimitView[];
+  builtin: Record<LimitAgent, { id: string; text: string; verified: boolean; cliVersions: string | null }[]>;
+  problem: string | null;
+}
+
+export type ClearLimitResult = { ok: true } | { ok: false; error: string };
 
 /** Project-scoped factory reads never silently widen to all projects. */
 export interface ProjectSelector {
@@ -204,6 +243,7 @@ export type FactorySettingsView = {
   source: "file" | "defaults";
   revision: string;
   settings: FactorySettings;
+  memberLimitStrategy: SwapRecord["strategy"];
   paused: boolean;
   pausedSince: string | null;
   stateError?: FactoryServiceError<"state_unreadable">;
@@ -358,8 +398,10 @@ export interface RunFactory {
 }
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
+type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait" | "restart">;
+type RunMemberLimitFields = Pick<RunMember, "limit" | "replacedBy" | "replaces">;
 
-export interface RunView extends RunEndFields {
+export interface RunView extends RunEndFields, RunLimitFields {
   id: string;
   stopCleanup?: StopSummary;
   itemId: string | null;
@@ -373,7 +415,7 @@ export interface RunView extends RunEndFields {
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; acceptance: string[] } | null;
-  members: { role: string; agentId: string; title: string; state: "working" | "done" | "attention" | "failed"; task: string; retired: boolean; agent: string | null; model: string | null }[];
+  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
   tasks: { id: string; title: string; role: string | null; state: "todo" | "doing" | "done" | "dropped"; ownerTitle: string | null; waitingOn: string[]; plan: "pending" | "approved" | "rejected" | null; sentBack: boolean }[];
   posts: { seq: number; round: number; author: string; kind: string; text: string; to: string[]; at: string }[];
   postCount: number;
@@ -444,7 +486,7 @@ export interface FactoryEventPage {
   nextBefore: string | null;
 }
 
-export interface RunDetail extends RunEndFields {
+export interface RunDetail extends RunEndFields, RunLimitFields {
   id: string;
   itemId: string | null;
   factory?: RunFactory;
@@ -471,7 +513,7 @@ export interface RunDetail extends RunEndFields {
   plan: NonNullable<Run["plan"]> | null;
   signals: NonNullable<Run["signals"]> | null;
   leadReadSeq: number;
-  members: { role: string; agentId: string; title: string; state: "working" | "done" | "attention" | "failed"; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null }[];
+  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
   tasks: { id: string; title: string; detail: string; role: string | null; deps: string[]; waitingOn: string[]; files: string[]; state: "todo" | "doing" | "done" | "dropped"; owner: string | null; ownerTitle: string | null; result: string; plan: { text: string; status: "pending" | "approved" | "rejected"; feedback: string; delivered: boolean } | null; feedback: string; createdBy: string; updatedAt: string }[];
   posts: { seq: number; round: number; author: string; agentId: string; kind: string; text: string; to: string[]; files: string[]; at: string }[];
   claims: { role: string; agentId: string; path: string; at: string }[];
@@ -516,9 +558,10 @@ export interface RunListQuery {
   cursor?: string;
 }
 
-export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "decision" | "route";
+export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "held" | "decision" | "route";
 export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
-export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
+export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle"
+  | "out-of-credits" | "agent-off" | "stalled" | "skill-missing";
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;
@@ -679,7 +722,7 @@ export interface FactorySummary {
 }
 
 /** One run as a list row: what a run needs to be listed, and nothing more. */
-export interface RunListEntry {
+export interface RunListEntry extends Pick<Run, "limitWait"> {
   id: string;
   factory?: RunFactory;
   archived: boolean;

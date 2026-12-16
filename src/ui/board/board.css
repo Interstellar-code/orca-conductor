@@ -14,6 +14,9 @@
 .fb-heading { flex: 1 1 280px; --gap: 5px; }
 .fb-title { margin: 0; margin-inline-end: auto; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
 .fb-chips { --gap: 6px; }
+.fb-limit-chip { display: flex; min-width: 0; }
+.fb-limit-chip > .ellipsis { min-width: 0; }
+.fb-limit-chip > span:last-child { flex: none; white-space: pre; }
 .fb-chips .seg { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
 .fb-project { min-width: 0; max-width: 100%; }
 .fb-project .badge { height: auto; min-height: 20px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

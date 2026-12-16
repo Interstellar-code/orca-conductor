@@ -1,0 +1,33 @@
+- text: "/Data flow Left: who takes part\\. Right: the parts of the collaboration mode\\. Lines show the latest flows; a moving dot means the last \\d+ seconds\\. Tap a part for its details\\./"
+- button "Orchestrator"
+- button "ui ui · out of credits":
+  - img
+  - text: ""
+- button "api api · working":
+  - img
+  - text: ""
+- button "tester tester · idle":
+  - img
+  - text: ""
+- button "docs docs · idle":
+  - img
+  - text: ""
+- 'button "Brief: Details"': Brief confirmed · 4 acceptance criteria brief sent to term_ui 3 h ago
+- 'button "Task board: Details"': Task board 2 in progress · 1 to do · 2 done api took T4 3 h ago
+- 'button "Plan approval: Details"': Plan approval 1 waiting · 3 approved · 0 sent back Orchestrator approved the plan of T4 3 h ago
+- 'button "Team board: Details"': "Team board 7 posts tester posted #7 3 h ago"
+- 'button "File claims: Details"': File claims 3 paths held tester was refused src/boot.ts 3 h ago
+- text: Latest flows
+- 'button "Team board · tester posted #7 3 h ago update: Waiting for T2 before I write the E2E test; drafting the fixtures meanwhile."'
+- button "File claims · tester was refused src/boot.ts 3 h ago held by api"
+- button "File claims · api claimed index.html 3 h ago"
+- button "Plan approval · Orchestrator approved the plan of T4 3 h ago Yes. Add a test for the cookie fallback."
+- button "Plan approval · api submitted a plan for T4 3 h ago Move the boot script into <head> before the stylesheet link, and read the cookie mirror so it works before JS bundles load."
+- button "File claims · api claimed src/boot.ts 3 h ago"
+- button "Task board · api took T4 3 h ago Restore the theme before first paint"
+- button "Plan approval · orchestrator told that the plan of T2 waits 3 h ago"
+- button "Plan approval · term_ui submitted a plan for T2 3 h ago A Segmented control (Light / Dark / System) in Appearance; optimistic update, rollback on API error; matchMedia listener while System is on."
+- button "File claims · term_ui claimed src/ui/settings/ThemeToggle.tsx 3 h ago"
+- button "Task board · term_ui took T2 3 h ago Theme toggle in Settings → Appearance"
+- button "Team board · round 2 started 3 h ago"
+- button /All flows \(\d+\)/

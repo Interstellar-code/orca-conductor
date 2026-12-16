@@ -149,7 +149,13 @@ export function overviewOf(run: RunDetail): RunView {
     derivedOutcome: run.derivedOutcome,
     outcomeNote: run.outcomeNote,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
-    members: run.members.map((member) => ({ role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: clip(member.task, 280), retired: member.retired, agent: member.agent ?? null, model: member.model ?? null })),
+    swaps: run.swaps,
+    limitWait: run.limitWait,
+    members: run.members.map((member) => ({
+      role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: clip(member.task, 280),
+      retired: member.retired, agent: member.agent ?? null, model: member.model ?? null,
+      limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
+    })),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.waitingOn, plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: run.posts.slice(-40).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: post.text, to: post.to, at: post.at })),
     postCount: run.posts.length,
@@ -166,8 +172,9 @@ export const leadIdOf = (run: object): string | null => {
   return typeof id === "string" && id ? id : null;
 };
 
-/** A member's state color and whether it pulses: Orca's live agent state when known, else the run's. */
-export function memberTone(member: { state: RunView["members"][number]["state"]; retired: boolean }, live?: string | null): { tone: string; pulse: boolean } {
+/** Recorded limits take precedence over Orca's live status and the run's ordinary states. */
+export function memberTone(member: Pick<RunView["members"][number], "state" | "retired">, live?: string | null, limit?: "limit" | "replaced" | null): { tone: string; pulse: boolean } {
+  if (limit === "limit") return { tone: "var(--c-brief)", pulse: false };
   if (member.retired) return { tone: TONE.idle, pulse: false };
   if (live) return { tone: stateTone(live), pulse: live === "working" };
   return { tone: TONE[member.state], pulse: member.state === "working" };

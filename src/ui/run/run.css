@@ -358,6 +358,22 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 .r-member-sub { font-size: 11px; color: var(--muted-fg); }
 .r-member-sub .mono { font-size: 10.5px; }
 .r-member-state { font-size: 11px; font-weight: 650; color: color-mix(in srgb, var(--tone) var(--c-ink), var(--fg)); white-space: nowrap; }
+.r-member.retired.r-member-limit { opacity: 1; background: var(--soft); }
+.r-member.retired.r-member-limit .r-member-avatar { opacity: .55; }
+.r-member.retired.r-member-limit .r-member-name { color: var(--muted-fg); }
+.r-member-limit .r-member-state { white-space: normal; }
+.r-member-replaced { border-style: dashed; }
+.r-party.retired.r-member-replaced, .r-party-chip.r-member-replaced { opacity: 1; color: var(--muted-fg); }
+.r-member-replaced .r-party-avatar { opacity: .55; }
+.r-member-note { font-size: 11px; color: var(--muted-fg); overflow-wrap: anywhere; }
+.r-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted-fg); font-size: 11px; }
+.r-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.r-legend-working { --tone: var(--warn); }
+.r-legend-idle { --tone: var(--ok); }
+.r-legend-replaced { --tone: var(--muted-fg); }
+.r-legend-needs { --tone: var(--bad); }
+.r-legend-limit { --tone: var(--c-brief); }
+.r-legend-replaced .dot { background: none; border: 1px dashed currentColor; }
 
 .r-diagram-panel { padding: 14px 16px 16px; }
 .r-aside-flows { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-height: 100%; }

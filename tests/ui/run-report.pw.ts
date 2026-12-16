@@ -12,6 +12,70 @@ declare global {
 // Structure is checked with ARIA snapshots and the look with screenshots; both live in tests/ui/__snapshots__ and are
 // refreshed with npm run test:ui -- --update-snapshots=changed after a reviewed UI change; a missing reference fails. They do not prove live Orca behaviour.
 
+test.describe("F16.3 report member limits", () => {
+  const scenes = ["limit-replaced", "limit-waiting", "limit-unknown-reset", "limit-two-replaced", "limit-lead-reassign", "limit-stopping", "retired-no-record"] as const;
+  for (const scene of scenes) {
+    for (const width of [1400, 1100, 800, 400, 480, 560]) {
+      test(`${scene} at ${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 1000 });
+        await openRun(page, scene);
+        const members = page.locator(".r-members");
+        const legend = members.locator(".r-legend");
+        const retired = members.locator(".r-member.retired").filter({ hasText: /^ui/ }).first();
+        const replaced = scene === "limit-replaced" || scene === "limit-unknown-reset" || scene === "limit-two-replaced";
+        const count = scene === "retired-no-record" ? 3 : scene === "limit-lead-reassign" || scene === "limit-stopping" ? 3 : 4;
+        await expect(members.locator(".r-members-row .r-member:not(.retired)")).toHaveCount(count);
+        await expect(members).toContainText(new RegExp(`Members\\s*${count}`));
+        if (scene === "retired-no-record") {
+          await expect(retired).toContainText("replaced");
+          await expect(members).not.toContainText("out of credits");
+          await expect(members).not.toContainText("usage limit");
+          await expect(legend).toHaveCount(0);
+        } else {
+          await expect(legend.locator(":scope > span")).toContainText(["working", "idle", "needs you", "replaced", "out of credits"]);
+          const idleMember = members.getByRole("button", { name: /^tester idle\b/ });
+          const idleTone = await idleMember.locator(".r-member-dot").evaluate(dot => getComputedStyle(dot).backgroundColor);
+          await expect(legend.locator(".r-legend-idle .dot")).toHaveCSS("background-color", idleTone);
+          if (scene === "limit-waiting") {
+            await expect(members).toContainText("Waiting for Haiku 5.5 to reset at 15:00.");
+          } else {
+            await expect(retired).toContainText(scene === "limit-stopping" ? "Out of credits · stopping" : "out of credits");
+            await expect(retired).toContainText(scene === "limit-unknown-reset" ? "reset time unknown" : "resets 15:00");
+            if (scene === "limit-lead-reassign") await expect(retired).toContainText("Tasks returned to the lead for reassignment.");
+          }
+          if (replaced) {
+            await expect(members).toContainText(scene === "limit-two-replaced" ? "2 replaced" : "1 replaced");
+            await expect(retired).toHaveClass(/r-member-replaced/);
+            await expect(retired).toHaveCSS("border-style", "dashed");
+            await expect(retired).toContainText("The fallback chain moved the role to Sonnet 5.5 as ui 2; its open tasks went with it.");
+            await expect(members.locator(".r-member").filter({ hasText: "replaces ui" })).toContainText("ui 2");
+            if (scene === "limit-two-replaced") {
+              await expect(members.locator(".r-member.retired").filter({ hasText: /^docs/ })).toContainText("The fallback chain moved the role to Opus 5.5 as docs 2; its open tasks went with it.");
+              await expect(members.locator(".r-member").filter({ hasText: "replaces docs" })).toContainText("docs 2");
+            }
+          } else {
+            await expect(members).not.toContainText(/\d replaced|replaces ui/);
+          }
+        }
+        const diagram = page.locator(".r-diagram").first();
+        await expect(diagram).toBeVisible();
+        if (scene === "retired-no-record") {
+          await expect(diagram).not.toContainText("out of credits");
+        } else {
+          await expect(diagram).toContainText(scene === "limit-stopping" ? "Out of credits · stopping" : "out of credits");
+          if (replaced) await expect(diagram.locator(".r-member-replaced").first()).toBeVisible();
+        }
+        await expectNoSideScroll(page);
+        const name = `f163-report-${scene}-${width}`;
+        await expect(members).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+        await expectLook(page, members, `${name}.png`);
+        await expect(diagram).toMatchAriaSnapshot({ name: `${name}-diagram.aria.yml` });
+        await expectLook(page, diagram, `${name}-diagram.png`);
+      });
+    }
+  }
+});
+
 test.describe("Plan and signals panel (F5.5)", () => {
   const panel = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Plan and signals" });
 

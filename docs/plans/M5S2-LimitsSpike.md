@@ -72,7 +72,7 @@ Hidden, not faked: S2 draws no product screen and writes no product code. Probes
    - V3, V4: a distinct state or outcome is read first, text only names model and reset; with none, "twice on the same model" is the only signal, its window fixed from V3's seconds. A delay in V4 means F16.1 polls working members silent for a set time on the engine tick.
    - W1 to W3: if W2 and W3 work, F16.2 builds the swap as retire plus `staff` with `cause: "limit"`, no new tool; if W3 fails it adds the hand-over; if W2 fails the umbrella fallback applies (end the member, tasks open, the lead reassigns; risk 2).
    - W4: if the retired agent keeps running, F16.2 closes its terminal before staffing (a step in `collab.ts`); if unsafe, it waits for idle.
-   - W5: if a lead restarts only by a new session, F16.2 records old and new session ids on the run (umbrella 5.2 Gaps 2 and 3).
+   - W5: if a lead restarts only by a new session, F16.2b records old and new session ids on the run (umbrella 5.2 Gaps 2 and 3).
    - T1, T2: a click that opens nothing means F18's toast says where to look ("Approvals") and promises no deep link; otherwise F18 plans the target as a Q. Toasts lost while Orca is closed or in Focus go in F18's Not in scope with no delivery promise (digest and Approvals stay the record); if Orca keeps them, F18 says "kept until you open Orca".
    - T3, T4: the measured length, rate, duplicates and sound become F18's batching rule: one toast per event cut to the measured length, a batch line above the measured rate.
    - C1 to C3: per-agent answers go into F19's table as is; Claude-only answers make other columns "not scanned"; an absent or failing command makes F19 plan a file scan Q (blocks: none) and hide its worker side until answered.

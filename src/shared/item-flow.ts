@@ -52,6 +52,7 @@ export const ITEM_AWAITING_CODES = [
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
   "decision-held",
   "handoff-capacity",
+  "out-of-credits", "agent-off", "stalled", "skill-missing",
 ] as const;
 
 export const itemAwaitingSchema = z.strictObject({
@@ -69,6 +70,10 @@ export const itemAwaitingSchema = z.strictObject({
   limit: reworkLimitSchema.optional(),
 });
 export type ItemAwaiting = z.infer<typeof itemAwaitingSchema>;
+
+export function isHeldForOwner(awaiting: ItemAwaiting | null | undefined): boolean {
+  return awaiting?.code === "decision-held" && awaiting.point === "stuck" && awaiting.continuation?.kind === "same-stage";
+}
 
 const repoRelativePath = z.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path));
 
@@ -96,9 +101,24 @@ export const planImportSchema = z.strictObject({
 }).refine(({ labels, tasks }) => labels.length === tasks.length);
 export type PlanImportProof = z.infer<typeof planImportSchema>;
 
+export const modelRefSchema = z.strictObject({ agent: id, model: id.nullable(), effort: id.nullable() });
+export function isCreditRetry(awaiting: ItemAwaiting | null | undefined): boolean {
+  return isHeldForOwner(awaiting) || (awaiting?.kind === "escalation" && awaiting.continuation?.kind === "same-stage"
+    && (awaiting.code === "out-of-credits" || awaiting.code === "agent-off"));
+}
+const restartCauseSchema = z.enum(["limit", "agent-off", "retry"]);
+const replacementSchema = z.strictObject({
+  id, visit: id, predecessorLeadId: id, predecessorRunId: id.nullable(), successorRunId: id,
+  cause: restartCauseSchema, origin: z.enum(["auto", "owner-retry"]), to: modelRefSchema,
+  state: z.enum(["pending", "failed"]), waitingSince: id.optional(), at: id,
+});
+export type ReplacementIntent = z.infer<typeof replacementSchema>;
+export type RestartCause = z.infer<typeof restartCauseSchema>;
+
 const effectIdentity = { id, visit: id, started: z.literal(true).optional() };
 const pendingEffectSchema = z.discriminatedUnion("type", [
-  z.strictObject({ ...effectIdentity, type: z.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: z.string() }),
+  z.strictObject({ ...effectIdentity, type: z.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: z.string(),
+    model: modelRefSchema.optional(), cause: restartCauseSchema.optional() }),
   z.strictObject({ ...effectIdentity, type: z.literal("evaluate-exit"), runId: id,
     how: z.enum(["checks", "checks-then-jev", "lead", "command", "pr-checks"]) }),
   z.strictObject({ ...effectIdentity, type: z.literal("run-command"), command: id, line: id, source: z.enum(["named", "inline"]),
@@ -119,8 +139,10 @@ export const itemFlowSchema = z.strictObject({
   tries: z.record(qualifiedBlockKeySchema, count),
   extraRounds: z.record(qualifiedBlockKeySchema, count),
   retry: z.strictObject({ authorizationId: id, continuation: reworkContinuationSchema, authorized: z.boolean(),
-    startBypass: z.boolean().optional(),
+    startBypass: z.boolean().optional(), model: modelRefSchema.optional(), cause: restartCauseSchema.optional(),
+    replacement: replacementSchema.optional(),
   }).nullable(),
+  replacement: replacementSchema.optional(),
   appliedRetryAuthorizationIds: z.array(id),
   sendBackBypass: z.strictObject({ operationId: id, gateVisitId: id }).nullable(),
   awaiting: itemAwaitingSchema.nullable(),

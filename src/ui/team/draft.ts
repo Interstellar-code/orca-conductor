@@ -20,6 +20,7 @@ export interface RoleDraft extends RuntimeDraft {
   start?: Start;
   skills?: Role["skills"];
   mcp?: Role["mcp"];
+  fallback?: Role["fallback"];
 }
 
 export interface CandidateDraft extends RuntimeDraft {
@@ -88,7 +89,18 @@ export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
   const roles = listOf(raw.roles, lost, "roles").flatMap((entry, index): RoleDraft[] => {
     if (!isObject(entry)) return (lost.push(`roles.${index}`), []);
     const folders = listOf(entry.folders, lost, `roles.${index}.folders`).filter((folder): folder is string => typeof folder === "string" || (lost.push(`roles.${index}.folders`), false));
-    return [{ ...entry, name: text(entry.name, lost, `roles.${index}.name`), ...runtimeOf(entry, lost, `roles.${index}`), folders, instructions: text(entry.instructions, lost, `roles.${index}.instructions`) }];
+    const saved = entry.fallback;
+    let fallback: RoleDraft["fallback"];
+    if (saved !== undefined) {
+      if (isObject(saved) && typeof saved.agent === "string" && typeof saved.model === "string") {
+        const agent = saved.agent.trim();
+        const model = saved.model.trim();
+        if (agent && model) fallback = { ...saved, agent, model };
+      }
+      if (!fallback) lost.push(`roles.${index}.fallback`);
+    }
+    return [{ ...entry, name: text(entry.name, lost, `roles.${index}.name`), ...runtimeOf(entry, lost, `roles.${index}`), folders, instructions: text(entry.instructions, lost, `roles.${index}.instructions`),
+      ...(saved !== undefined && { fallback }) }];
   });
   const candidates = listOf(raw.candidates, lost, "candidates").flatMap((entry, index): CandidateDraft[] => {
     if (!isObject(entry)) return (lost.push(`candidates.${index}`), []);
@@ -182,6 +194,23 @@ export function newRole(team: TeamDraft): RoleDraft {
 
 export function newCandidate(team: TeamDraft): CandidateDraft {
   return { name: "", agent: team.lead.agent || "claude", model: undefined, effort: undefined, notes: "" };
+}
+
+/** Compare the same default model key as the team schema and worker. */
+export function usesModel(runtime: RuntimeDraft, choice: NonNullable<RoleDraft["fallback"]>): boolean {
+  return runtime.agent.trim() === choice.agent && (runtime.model?.trim() || "default") === choice.model;
+}
+
+export function withRoleFallback(role: RoleDraft, fallback: RoleDraft["fallback"]): RoleDraft {
+  if (fallback) return { ...role, fallback };
+  if (!("fallback" in role)) return role;
+  const { fallback: _, ...rest } = role;
+  return rest;
+}
+
+export function withRoleRuntime(role: RoleDraft, runtime: RuntimeDraft): RoleDraft {
+  const next = { ...role, ...cleanRuntime(runtime) };
+  return next.fallback && usesModel(next, next.fallback) ? withRoleFallback(next, undefined) : next;
 }
 
 /** A runtime with empty model and effort dropped, so they are left out of the file. */

@@ -56,8 +56,10 @@ async function request(block: string, existingPath = true): Promise<LaunchReques
   return { item, effect, project, admittedAt: at };
 }
 
-function setup() {
-  const worker = { storage: { get: async () => PRESET_TEAMS.map((preset) => ({ ...preset, updatedAt: at })) }, log() {} } as unknown as OrcaWorker;
+function setup(leadAgent?: string) {
+  const worker = { storage: { get: async () => PRESET_TEAMS.map((preset) => ({
+    ...preset, updatedAt: at, team: leadAgent ? { ...preset.team, lead: { ...preset.team.lead, agent: leadAgent } } : preset.team,
+  })) }, log() {} } as unknown as OrcaWorker;
   const adapter = new OrcaAdapter(worker);
   vi.spyOn(adapter, "send").mockResolvedValue(true);
   vi.spyOn(adapter, "listWorkspaces").mockResolvedValue([{ id: "repo::item", path, projectId: "repo", branch: "stage", hostId: "local", kind: "worktree", name: "Item" }]);
@@ -109,6 +111,35 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
   expect(prompts[0]).toContain("worker-held");
   await expect(new StageRunner({ adapter, store: restarted, clock: () => at }).lookup(input))
     .resolves.toMatchObject({ status: "accepted", receipt: { leadId: "terminal-stage", workspacePath: path } });
+});
+
+it("refuses an off team agent before launching and reads settings again at start", async () => {
+  const { runner, launch } = setup();
+  const input = await request("plan");
+  await mkdir(join(root, ".conductor"), { recursive: true });
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, agents: { claude: { on: false } } }));
+  await expect(runner.start(input)).rejects.toMatchObject({ code: "agent-off", message: expect.stringContaining("claude") });
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("starts nothing when settings become invalid after admission", async () => {
+  const { runner, launch } = setup();
+  const input = await request("plan");
+  await mkdir(join(root, ".conductor"), { recursive: true });
+  await writeFile(join(root, ".conductor", "factory.json"), "{ invalid");
+  await expect(runner.start(input)).rejects.toMatchObject({ code: "invalid_settings" });
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("applies the requested lead model before checking agents and launching", async () => {
+  const { runner, launch } = setup("old-agent");
+  const input = await request("plan");
+  await mkdir(join(root, ".conductor"), { recursive: true });
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, agents: { "old-agent": { on: false } } }));
+  const model = { agent: "claude", model: "claude-sonnet-5-5", effort: "high" as const };
+  await runner.start({ ...input, model, cause: "agent-off" });
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({ agent: model.agent, model: model.model, effort: model.effort }));
+  expect(store.lead("terminal-stage")?.team.lead).toMatchObject(model);
 });
 
 it("renders a GitHub issue title only within its untrusted brief boundary", async () => {

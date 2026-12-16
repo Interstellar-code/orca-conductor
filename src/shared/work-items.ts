@@ -23,6 +23,8 @@ export const FACTORY_EVENT_ACTIONS = {
     "routed", "needs-route", "stage-started", "stage-moved", "handed-off", "shipped",
     "gate-waiting", "gate-skipped", "escalated", "held", "returned-to-inbox",
     "approval-used", "approval-refused", "approval-expired", "paused",
+    "limit-hit", "limit-cleared",
+    "member-swapped", "stage-restarted", "limit-wait", "limit-resumed",
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
@@ -41,6 +43,18 @@ export type FactoryEventAction<K extends FactoryEventKind = FactoryEventKind> = 
 
 const eventDataSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).nullable().default(null);
 export type FactoryEventData = NonNullable<z.output<typeof eventDataSchema>>;
+
+export type LimitEventData = {
+  "member-swapped": {
+    role: string; from: string; to: string | null; cause: "limit" | "agent-off" | "retry";
+    source: "screen" | "conversation" | "start-failure" | "agent-off" | "retry";
+    resetsAt: string | null; taskIds: string; fromAgentId: string; toAgentId: string | null;
+    strategy: "replace" | "lead-reassign"; chain: "project" | "role" | null; decisionId?: string;
+  };
+  "stage-restarted": { blockId: string; from: string; to: string; cause: "limit" | "agent-off" | "retry" };
+  "limit-wait": { role: string; modelKey: string; until: string };
+  "limit-resumed": { role: string; modelKey: string };
+};
 
 const projectIdSchema = z.string().nullable().default(null);
 const workItemRoutingSchema = z.object({

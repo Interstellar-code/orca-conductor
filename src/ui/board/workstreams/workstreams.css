@@ -15,7 +15,10 @@
 .wf-rail > aside + aside { margin-top: 20px; }
 .wf-cap { margin: 0 0 8px; color: var(--muted-fg); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
 .wf-note { color: var(--muted-fg); }
-.wf-run-copy { display: grid; min-width: 0; gap: 4px; }
+.wf-run-copy { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.wf-waiting { margin-top: 20px; min-width: 0; overflow-wrap: anywhere; }
+.wf-waiting-list { margin: 0; padding: 0; list-style: none; }
+.wf-wait-reason { overflow-wrap: anywhere; }
 .wf-run-copy small { color: var(--muted-fg); }
 .wf-stchip { display: inline-block; padding: 2px 5px; border-radius: 4px; background: color-mix(in srgb, var(--primary) 18%, transparent); font-size: 10px; }
 .wf-live-dot { flex: 0 0 7px; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--wf-live-tone, var(--muted-fg)); }
@@ -67,6 +70,8 @@
 .wf-node-stage { flex: none; margin-left: auto; padding: 2px 5px; border-radius: 4px; color: var(--fg); background: color-mix(in srgb, var(--primary) 18%, transparent); font-weight: 650; }
 .wf-node-tags { display: flex; gap: 4px; overflow: hidden; }
 .wf-node-tag { flex: 0 0 auto; max-width: 100%; padding: 1px 6px; border-radius: 999px; color: var(--fg); border: 1px solid color-mix(in srgb, var(--c-board) 45%, transparent); background: color-mix(in srgb, var(--c-board) 12%, transparent); }
+.wf-node-tag-missing { color: color-mix(in srgb, var(--warn) 80%, var(--fg)); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.wf-node-tag-partial { border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .wf-node-diamond { width: 68%; margin-inline: auto; align-items: center; padding: 0; text-align: center; gap: 3px; }
 .wf-node-diamond .wf-node-head { width: 100%; flex-direction: column; gap: 3px; }
 .wf-node-diamond .wf-node-icon { flex-basis: 20px; width: 20px; }
@@ -116,6 +121,7 @@
 .wf-edit-panel h3 { margin: 0 0 8px; }
 .wf-edit-panel .select { display: block; max-width: 100%; margin-top: 4px; }
 .wf-edit-fields { display: grid; gap: 8px; margin-block: 8px; max-width: 32rem; }
+.wf-edit-fields > .wf-skill-warning { margin: 0; }
 .wf-edit-fields .input { display: block; width: 100%; margin-top: 4px; }
 .wf-edit-fields textarea { min-height: 4em; resize: vertical; }
 .wf-edit-problem { color: var(--c-plans); }

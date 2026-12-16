@@ -53,6 +53,7 @@ export function runEntry(run: Run, lead: LeadLike | undefined): RunListEntry {
     projectName: lead?.projectName ?? null,
     tasks: counts.tasks,
     members: counts.members,
+    ...(run.limitWait && { limitWait: run.limitWait }),
   };
 }
 

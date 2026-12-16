@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
@@ -51,4 +51,19 @@ it("preview agrees with removal and damaged item records stop deletion", async (
   expect(reopened.archivedRuns()).toHaveLength(50);
   expect(reopened.archivedRuns().some((row) => row.id === "R00000000")).toBe(false);
   expect((await service.preview({ projectId: "p" })).wouldRemove).toBe(0);
+});
+
+it("writes no state after a stop, so nothing outlives the worker", async () => {
+  const root = mkdtempSync(join(tmpdir(), "retention-")); roots.push(root);
+  const dir = join(root, "state"); mkdirSync(dir);
+  const store = new Store(dir); await store.load();
+  const service = createRetention({ store, workItems: new WorkItems(dir, { stateRoot: root }), eventLog: new EventLog(dir, { stateRoot: root }), stateDir: dir, stateRoot: root, clock: () => "2026-01-01T04:00:00.000Z", log: () => {}, projects: { factoryRoot: async () => ({ ok: true, root, projectId: "p" }), readFactorySettings } });
+  const running = service.runOnce("2026-01-01T04:00:00.000Z");
+  service.stop();
+  await running;
+  expect(readdirSync(dir).filter((name) => name.startsWith("retention-state"))).toEqual([]);
+  // The same run without a stop does write it, so the check above is not empty.
+  const second = createRetention({ store, workItems: new WorkItems(dir, { stateRoot: root }), eventLog: new EventLog(dir, { stateRoot: root }), stateDir: dir, stateRoot: root, clock: () => "2026-01-01T04:00:00.000Z", log: () => {}, projects: { factoryRoot: async () => ({ ok: true, root, projectId: "p" }), readFactorySettings } });
+  await second.runOnce("2026-01-01T04:00:00.000Z");
+  expect(readdirSync(dir).filter((name) => name.startsWith("retention-state"))).toEqual(["retention-state.json"]);
 });

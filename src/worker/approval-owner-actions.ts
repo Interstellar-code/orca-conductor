@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isChatHandle } from "../shared/agents";
+import { isCreditRetry, isHeldForOwner } from "../shared/item-flow";
 import type { ApprovalResult } from "../shared/views";
 import { currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import {
@@ -10,7 +11,7 @@ import type { ApprovalGateVisit, ApprovalSource } from "./approval-queue";
 import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
 import type { OwnerDecisionCommand } from "./engine";
 import type { EventLog } from "./event-log";
-import type { Store } from "./store";
+import type { LeadSession, Store } from "./store";
 import { RouteMutationError, type RouteOperation, type RouteReceipt, type WorkItems } from "./work-items";
 
 const id = z.string().min(1);
@@ -18,7 +19,7 @@ const target = { cardId: id, revision: id, projectId: id, itemId: id, awaitingAt
 const visit = z.strictObject({ itemId: id, workstream: id, block: id, visit: id, visitAt: id });
 const destination = z.strictObject({ workstream: id, block: id.nullable() });
 const ownerAction = z.discriminatedUnion("name", [
-  z.strictObject({ ...target, name: z.literal("retry"), visit }),
+  z.strictObject({ ...target, name: z.literal("retry"), visit, model: id.optional() }),
   z.strictObject({ ...target, name: z.literal("take-over"), runId: id.nullable() }),
   z.strictObject({ ...target, name: z.literal("answer"), visit: id, answer: z.enum(["yes", "no"]) }),
   z.strictObject({ ...target, name: z.literal("route"), destination, expectedRevision: z.int().nonnegative(),
@@ -29,11 +30,15 @@ export type PreparedOwnerAction = z.infer<typeof ownerAction>;
 type TakeOver = Extract<PreparedOwnerAction, { name: "take-over" }>;
 type Route = Extract<PreparedOwnerAction, { name: "route" }>;
 type OwnerRoute = Extract<RouteOperation, { origin: "owner" }>;
-type OwnerActionInput = { name: "retry" | "take-over" } | { name: "answer"; answer: "yes" | "no" }
+type OwnerActionInput = { name: "retry"; model?: string } | { name: "take-over" } | { name: "answer"; answer: "yes" | "no" }
   | { name: "route"; destination: Route["destination"]; mode?: Route["mode"] };
 
 export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalCardRef, input: OwnerActionInput): PreparedOwnerAction {
-  const checked = requireApprovalAction(source, ref.revision, input.name === "answer" ? `answer-${input.answer}` : input.name);
+  // A missing or disabled recommended Retry does not forbid an explicit, independently validated alternative.
+  const explicitAlternative = input.name === "retry" && input.model !== undefined && source && "item" in source
+    && source.card.revision === ref.revision
+    && isCreditRetry(source.item.flow?.awaiting);
+  const checked = explicitAlternative ? source : requireApprovalAction(source, ref.revision, input.name === "answer" ? `answer-${input.answer}` : input.name);
   if (!("item" in checked) || checked.card.id !== ref.cardId || !checked.item.projectId || !checked.item.flow?.awaiting) {
     throw new ApprovalActionRefused("unsupported", "This action requires a waiting factory item.");
   }
@@ -54,7 +59,9 @@ export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalC
     }
     case "retry": {
       const open = currentVisit(item);
-      if (open && flow.visit) return { ...base, name: "retry", visit: { itemId: item.id, workstream: open.workstream, block: open.stage, visit: flow.visit, visitAt: open.at } };
+      const model = input.model ?? (isCreditRetry(flow.awaiting) ? checked.card.retryModel ?? undefined : undefined);
+      if (open && flow.visit) return { ...base, name: "retry", visit: { itemId: item.id, workstream: open.workstream, block: open.stage, visit: flow.visit, visitAt: open.at },
+        ...(model !== undefined && { model }) };
       break;
     }
   }
@@ -65,7 +72,8 @@ interface OwnerActionDeps {
   journal: ApprovalJournal;
   items: Pick<WorkItems, "all" | "withFlowLock" | "routeSnapshot" | "routeReceipt">;
   store: Pick<Store, "get" | "lead" | "leadRun" | "mutate" | "patchLead">;
-  gates: { retry(input: ApprovalGateVisit & { escalatedAt: string }, owner: ApprovalOwnerOperation): Promise<WorkItem> };
+  gates: { retry(input: ApprovalGateVisit & { escalatedAt: string; model?: string }, owner: ApprovalOwnerOperation): Promise<WorkItem> };
+  limitedLead?(item: WorkItem): Promise<LeadSession | undefined>;
   engine: { answerOwner(id: string, input: OwnerDecisionCommand): Promise<WorkItem | undefined>; recover(): Promise<void> };
   routing: { routeOwner(id: string, input: Omit<OwnerRoute, "origin">): Promise<RouteReceipt> };
   events: Pick<EventLog, "list">;
@@ -74,7 +82,10 @@ interface OwnerActionDeps {
   log?(message: string): void;
 }
 
-const TAKEOVER_REASONS = ["rework-limit", "command-stopped", "stage-time", "lead-never-started", "approval-missing", "handoff-capacity-cycle"] as const;
+const TAKEOVER_REASONS = [
+  "rework-limit", "command-stopped", "stage-time", "lead-never-started", "approval-missing", "handoff-capacity-cycle",
+  "out-of-credits", "agent-off", "stalled", "skill-missing",
+] as const;
 
 function routeOperation(input: Route, operationId: string): OwnerRoute {
   return { origin: "owner", projectId: input.projectId, operationId, expectedRevision: input.expectedRevision, expectedVisit: input.expectedVisit,
@@ -88,7 +99,7 @@ export interface ApprovalOwnerActions {
   recover(): Promise<void>;
 }
 /** Only called with normalized server-owned data behind the panel/CLI authority registry. */
-export function createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock, log }: OwnerActionDeps): ApprovalOwnerActions {
+export function createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock, log, limitedLead }: OwnerActionDeps): ApprovalOwnerActions {
   async function markTakeOver(input: TakeOver, operationId: string, at: string): Promise<void> {
     await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(input.itemId);
@@ -97,17 +108,21 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       const flow = item.flow;
       if (flow?.takenOver?.cleanup?.operationId === operationId && item.projectId === input.projectId) return;
       const awaiting = flow?.awaiting;
-      if (item.projectId !== input.projectId || !flow || flow.takenOver || item.status !== "escalated" || awaiting?.kind !== "escalation"
+      const held = item.status === "waiting" && isHeldForOwner(awaiting);
+      if (item.projectId !== input.projectId || !flow || flow.takenOver || !awaiting || (!held && (item.status !== "escalated" || awaiting.kind !== "escalation"))
         || awaiting.at !== input.awaitingAt || awaiting.at !== input.revision) throw new ApprovalActionRefused("stale", "The escalation changed.");
-      if (!TAKEOVER_REASONS.some((code) => code === awaiting.code)) throw new ApprovalActionRefused("unsupported", "This escalation does not support Take over.");
+      if (!held && !TAKEOVER_REASONS.some((code) => code === awaiting.code)) throw new ApprovalActionRefused("unsupported", "This escalation does not support Take over.");
       const receipt = snapshot.launch?.receipt;
       const stage = receipt?.kind === "stage" ? receipt : null;
-      const linkedRunId = awaiting.runId ?? currentVisit(item)?.runId ?? stage?.runId ?? input.runId;
+      const credit = isCreditRetry(awaiting) || (awaiting.code === "lead-never-started" && flow.replacement?.state === "failed");
+      const limited = credit ? await limitedLead?.(item) : undefined;
+      const linkedRunId = limited ? store.leadRun(limited.terminalId, false)?.id ?? null
+        : credit ? null : awaiting.runId ?? currentVisit(item)?.runId ?? stage?.runId ?? input.runId;
       if (input.runId && linkedRunId !== input.runId) throw new ApprovalActionRefused("stale", "The escalation now has a different run.");
       const run = linkedRunId ? store.get(linkedRunId) : undefined;
       if (run && (run.itemId !== item.id || (run.projectId && run.projectId !== item.projectId))) throw new ApprovalActionRefused("stale", "The recorded run no longer belongs to the item.");
       if (run?.stop) throw new ApprovalActionRefused("stale", "The run is stopping.");
-      const leadId = run?.leadAgentId ?? stage?.leadId ?? null;
+      const leadId = credit ? limited?.terminalId ?? null : run?.leadAgentId ?? stage?.leadId ?? null;
       const lead = store.lead(leadId);
       const active = leadId ? store.leadRun(leadId, true) : undefined;
       if (active && active.itemId !== item.id) {
@@ -118,7 +133,8 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       const worktreePath = flow.workspacePath ?? item.workspacePath ?? stage?.workspacePath ?? lead?.path ?? null;
       const workspaceId = run?.workspaceId ?? lead?.workspaceId ?? item.workspaceId ?? null;
       await save(item.id, { ...flow, takenOver: { at, worktreePath,
-        cleanup: { operationId, runId: run?.id ?? null, leadId, workspaceId, terminals: [...terminalIds].filter((id) => !isChatHandle(id)), closed: [], finished: false },
+        cleanup: { operationId, runId: run?.id ?? null, leadId, workspaceId,
+          terminals: [...terminalIds].filter((id) => !isChatHandle(id) || id === limited?.terminalId), closed: [], finished: false },
       } }, "needs", at, { expectedRevision: revision, events: [{ operationId: `take-over:${operationId}`, at,
         event: { kind: "you", action: "taken-over", actor: "user", text: `You took over ${itemLabel(item)}`, runId: run?.id, data: { operationId } },
       }] });
@@ -137,6 +153,7 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       const closed = new Set(cleanup.closed);
       try {
         if (runId && store.get(runId)?.status === "active") await endRunByOwner(store, runId, { reason: "taken-over", at: take.at });
+        if (runId && store.get(runId)?.restarting) await store.mutate(runId, (run) => run.restarting ? { ...run, restarting: undefined } : run);
         if (leadId && store.lead(leadId) && !store.lead(leadId)?.endedAt) await store.patchLead(leadId, { endedAt: take.at });
       } catch (error) {
         failures.push(`Run or lead closure: ${String(error)}`);
@@ -222,7 +239,7 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
         let failure: unknown;
         try {
           switch (input.name) {
-            case "retry": await gates.retry({ ...input.visit, escalatedAt: input.awaitingAt }, owner); break;
+            case "retry": await gates.retry({ ...input.visit, escalatedAt: input.awaitingAt, ...(input.model !== undefined && { model: input.model }) }, owner); break;
             case "take-over": await markTakeOver(input, operationId, at); break;
             case "answer":
               if (!await engine.answerOwner(input.itemId, { projectId: input.projectId, operationId, visit: input.visit, awaitingAt: input.awaitingAt, answer: input.answer })) {

@@ -1,50 +1,10 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { buildSync } from "esbuild";
-import { pathToFileURL } from "node:url";
-import type { settingsReviewHost as SettingsReviewHost } from "../../dev/settings-review-host";
 import { openBoardPage, BOARD_WIDTHS } from "./board-harness";
-import { expectLook, expectNoSideScroll, openSidebar } from "./harness";
+import { expectLook, expectNoSideScroll } from "./harness";
+import { setup } from "./settings-review-setup";
 
-type Schedule = (callback: () => void, delay: number) => NodeJS.Timeout;
-async function setup(board: Page, sidebar: Page, width = 1400, schedule?: Schedule) {
-  const root = await mkdtemp(join(tmpdir(), "board-settings-ui-"));
-  const bundle = join(root, "host.mjs");
-  // Replace only the bundled host's timer, not Playwright's retry and timeout machinery.
-  buildSync({
-    entryPoints: ["dev/settings-review-host.ts"], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "silent",
-    ...(schedule && {
-      define: { setTimeout: "scheduleHostTimer" },
-      banner: { js: "let scheduleHostTimer = globalThis.setTimeout; export function setScheduler(next) { scheduleHostTimer = next; }" },
-    }),
-  });
-  // Playwright's loader cannot import the worker's JSON dependency; load an isolated Node bundle instead.
-  const { settingsReviewHost, setScheduler } = await import(pathToFileURL(bundle).href) as {
-    settingsReviewHost: typeof SettingsReviewHost; setScheduler?: (schedule: Schedule) => void;
-  };
-  if (schedule) setScheduler!(schedule);
-  const host = settingsReviewHost(root, (event, value) => {
-    if (event === "changed") void board.evaluate(() => {
-      (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
-    }).catch(() => {});
-    void sidebar.evaluate(({ event, value }) => {
-      const frame = window as unknown as { __settingsEvent?: (event: string, value: unknown) => void };
-      frame.__settingsEvent?.(event, value);
-    }, { event, value }).catch(() => {});
-  });
-  let sidebarOpened = 0;
-  const bind = (page: Page, surface: "board" | "sidebar") => page.exposeFunction("__settingsWorker", (name: string, input: unknown) => {
-    if (name === "api.factorySettings") return host.settings();
-    if (name === "api.openConductorPanel") { sidebarOpened++; return null; }
-    return host.request(name, input, surface);
-  });
-  await bind(board, "board"); await bind(sidebar, "sidebar");
-  await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
-  await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "settings", width });
-  return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
-}
 const section = (page: Page, name: string) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: new RegExp(`^${name}(?: Unsaved changes)?$`) });
 
 for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Settings review: ${action}`, async ({ page, context }) => {
@@ -102,10 +62,10 @@ test("confirmed intake changes refresh the board strip", async ({ page, context 
 test("unanswered review expires without saving", async ({ page, context }) => {
   const sidebar = await context.newPage();
   let fireExpiry: (() => void) | undefined;
-  const env = await setup(page, sidebar, 1400, (callback, delay) => {
+  const env = await setup(page, sidebar, 1400, { schedule: (callback, delay) => {
     if (delay === 60_000) fireExpiry = callback;
     return setTimeout(callback, delay);
-  });
+  } });
   try {
     await section(page, "Intake").click();
     const label = page.getByRole("textbox", { name: "Label", exact: true });

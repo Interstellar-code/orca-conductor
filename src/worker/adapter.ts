@@ -241,7 +241,10 @@ export class OrcaAdapter {
           }
           if (parsed?.ok) return resolve(parsed.result as T);
           const message = parsed?.error?.message ?? error?.message ?? (String(stdout).trim() || "orca CLI failed");
-          reject(Object.assign(new Error(message), { code: parsed?.error?.code ?? (typeof error?.code === "string" ? error.code : undefined) }));
+          const code = parsed?.error?.code ?? (typeof error?.code === "string" ? error.code : undefined);
+          const cliFailure = error?.killed && error.signal === "SIGTERM" && error.code == null ? "timeout"
+            : !error && parsed?.ok !== false && !parsed?.error ? "unreadable" : undefined;
+          reject(Object.assign(new Error(message), { code }, cliFailure ? { cliFailure } : undefined));
         });
       } catch (error) {
         // Node throws some failures before the call starts; Windows' length limit gets its own message, others stay as they are.
@@ -334,8 +337,10 @@ export class OrcaAdapter {
     let state: AgentState | null = null;
     try {
       const result = await this.runCli<{ terminal: { connected?: boolean; lastOutputAt?: number; agentIdentity?: string | null } }>(["terminal", "show", "--terminal", terminalId], 15_000);
-      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
-      state = result.terminal.connected === false ? null : quiet > 15_000 ? "done" : "working";
+      const { connected, lastOutputAt } = result.terminal;
+      if (connected === true && typeof lastOutputAt === "number" && Number.isFinite(lastOutputAt) && lastOutputAt > 0) {
+        state = Date.now() - lastOutputAt > 15_000 ? "done" : "working";
+      }
     } catch {
       state = null;
     }
@@ -361,6 +366,25 @@ export class OrcaAdapter {
       if (strict) throw error;
       return [];
     }
+  }
+
+  async readScreen(terminalId: string): Promise<string[]> {
+    const result = await this.runCli<{ terminal?: { source?: string; tail?: string[]; tailRows?: { wrapped?: boolean; trailingSpaces?: number }[] } }>(
+      ["terminal", "read", "--screen", "--terminal", terminalId], 15_000);
+    const { source, tail, tailRows } = result?.terminal ?? {};
+    if (source !== "screen") throw new Error(`Terminal screen is unavailable (${source ?? "missing source"}).`);
+    if (!Array.isArray(tail) || tail.some((line) => typeof line !== "string")) throw new Error("Terminal screen is missing its tail.");
+    if (!Array.isArray(tailRows)) return tail;
+    const lines: string[] = [];
+    for (let index = 0; index < tail.length; index++) {
+      if (tailRows[index]?.wrapped && lines.length) {
+        const spaces = tailRows[index - 1]?.trailingSpaces ?? 0;
+        lines[lines.length - 1] += " ".repeat(spaces) + tail[index];
+      } else {
+        lines.push(tail[index]);
+      }
+    }
+    return lines;
   }
 
   /** Chats that refused mail as gone: their tab was closed. */
@@ -390,7 +414,13 @@ export class OrcaAdapter {
       if (status === "exited") return false;
       return !(connected === false && writable === false);
     } catch (error) {
-      return !/not.found|unknown|no terminal|exited/i.test(String((error as Error).message));
+      const failure = error as { code?: string; message?: string } | null;
+      if (failure?.code === "terminal_not_found") return false;
+      // A transport failure (including a missing Orca CLI) does not prove that the terminal exited.
+      const message = (failure?.message ?? "").replace(/^error:\s*/i, "");
+      if (/^(?:terminal(?: handle)? (?:not found|(?:has )?exited)|no such terminal|unknown terminal)(?:[.!:]|$)/i.test(message)) return false;
+      const named = /^terminal(?: handle)? (\S+) (?:not found|(?:has )?exited)(?:[.!:]|$)/i.exec(message);
+      return named?.[1] !== terminalId;
     }
   }
 
@@ -439,9 +469,9 @@ export class OrcaAdapter {
   /**
    * Starts an agent in the workspace at `path`, as a chat or in a terminal, with an optional model, effort and first
    * prompt. When Orca refuses the model, the launch is retried where the model works (an agent that takes one only as a
-   * chat) or without it, and `note` says which. Throws LaunchRefused when Orca refuses the surface before starting.
+   * chat) or without it, and `note` says which. A strict model can change surface or drop effort, but never changes model.
    */
-  async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; chatPrompt?: string; focus?: boolean; surface?: Surface; as?: string | null }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
+  async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; chatPrompt?: string; focus?: boolean; surface?: Surface; as?: string | null; strictModel?: boolean }): Promise<{ terminalId: string; surface: Surface; note: LaunchNote }> {
     return this.withModelFallback(input, (reduced) => this.launchOnce({ ...input, ...reduced }));
   }
 
@@ -466,7 +496,7 @@ export class OrcaAdapter {
    * chat (`"chat"`); any other agent Orca won't give a model is started without it (`"model"`), and its own configured
    * model applies; an effort Orca won't pass is dropped alone (`"effort"`). A chat refusal stays a LaunchRefused for the caller, which retries in a terminal.
    */
-  private async withModelFallback<R extends { terminalId: string; surface: Surface }>(input: { model?: string; effort?: string; surface?: Surface; chatPrompt?: string }, run: (input: { model?: string; effort?: string; surface?: Surface; prompt?: string }) => Promise<R>): Promise<R & { note: LaunchNote }> {
+  private async withModelFallback<R extends { terminalId: string; surface: Surface }>(input: { model?: string; effort?: string; surface?: Surface; chatPrompt?: string; strictModel?: boolean }, run: (input: { model?: string; effort?: string; surface?: Surface; prompt?: string }) => Promise<R>): Promise<R & { note: LaunchNote }> {
     const surface = input.surface ?? "terminal";
     try {
       return { ...(await run(input)), note: null };
@@ -492,11 +522,13 @@ export class OrcaAdapter {
             return { ...(await inChat(undefined)), note: "chat" };
           }
         } catch (again) {
-          if (!(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
+          if (input.strictModel || !(again instanceof LaunchRefused) || again.reason !== "chat") throw again;
         }
         return { ...(await run({ ...input, model: undefined, effort: undefined, surface: "terminal" })), note: "model" };
       }
-      if (error.reason === "model" || error.reason === "model-chat") return { ...(await run({ ...input, model: undefined, effort: undefined })), note: "model" };
+      if (!input.strictModel && (error.reason === "model" || error.reason === "model-chat")) {
+        return { ...(await run({ ...input, model: undefined, effort: undefined })), note: "model" };
+      }
       throw error;
     }
   }
@@ -651,6 +683,15 @@ export class OrcaAdapter {
     }
     this.installed = { at: Date.now(), agents };
     return agents;
+  }
+
+  /** Orca lists all skill providers in one call, not one call per agent. */
+  skillsInstalled(): Promise<unknown> {
+    return this.runCli<unknown>(["skills", "installed"], 20_000);
+  }
+
+  mcpServers(): Promise<unknown> {
+    return this.runCli<unknown>(["mcp", "list"], 20_000);
   }
 
   /** pi's models as `provider/id`. */

@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, type FactorySettings } from "./factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
+import { modelLabel } from "./limit-model-label";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -9,13 +10,41 @@ export interface SettingsPathEntry {
   valueText(value: unknown, path: SettingsPath): string;
 }
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
-const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
+const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
+const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+const agentId = FactorySettingsSchema.shape.agents.unwrap().keyType;
+const agentSegment = (segment: string) => agentId.safeParse(segment).success;
+const fallbackModelKey = FactorySettingsSchema.shape.fallbacks.unwrap().keyType;
+const policyValues: Record<string, string> = {
+  switch: "Switch now", "wait-or-switch": "Wait if reset is soon, else switch", ask: "Ask me",
+};
 const days = (value: unknown) => value === null ? "Forever" : `${value} days`;
 const duration = (value: unknown) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
+  { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
+  { path: ["capacity", "perWorkstream", (segment) => workstreamIdSchema.safeParse(segment).success], section: "capacity",
+    label: (path) => `${path[2]} at once`, valueText: (value) => String(value ?? 1) },
+  ...([
+    ["on", "On", (value: unknown) => text(value ?? true)],
+    ["models", "models", (value: unknown) => Array.isArray(value) && value.length ? text(value) : "Any model"],
+    ["defaultEffort", "default effort", (value: unknown) => text(value ?? "default")],
+    ["limitPhrases", "limit phrases", text],
+  ] as const).map(([field, label, valueText]) => ({
+    path: ["agents", agentSegment, field], section: "agents",
+    label: ([, agent]: SettingsPath) => `${Object.hasOwn(agentNames, agent!) ? agentNames[agent!] : agent} ${label}`, valueText,
+  })),
+  { path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success], section: "agents",
+    label: (path) => `${modelLabel(path[1]!)} fallbacks`,
+    valueText: (value) => Array.isArray(value) && value.length ? value.map(modelLabel).join(", ") : text(value) },
+  { path: ["onLimit", "policy"], section: "agents", label: () => "When a member runs out",
+    valueText: (value) => {
+      const policy = String(value ?? "wait-or-switch");
+      return Object.hasOwn(policyValues, policy) ? policyValues[policy]! : text(value);
+    } },
   ...([
     [["intake", "github", "enabled"], "intake", "GitHub issues", text],
     [["intake", "github", "label"], "intake", "Label", text],
@@ -23,6 +52,7 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["intake", "manual", "enabled"], "intake", "Manual requests", text],
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
+    [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value: unknown) => value === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
@@ -40,10 +70,7 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
-  capacity: "F17",
   notifications: "F18",
-  agents: "F16",
-  skills: "F19",
   commands: "F20",
   uitest: "F21",
 } as const;
@@ -59,6 +86,7 @@ type PatchValidation<T = FactorySettings> = { ok: true; settings: T } | { ok: fa
 
 const labelPath = ["intake", "github", "label"];
 const repositoryPath = ["intake", "github", "repository"];
+const stuckFallbackPath = ["decisions", "stuck", "fallback"];
 
 // The result is a draft, not a parsed document: REMOVE must leave the key absent.
 export function applyPatch(settings: unknown, path: SettingsPath, value: unknown, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): unknown {
@@ -118,6 +146,9 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
       value = label;
     }
     if (samePath(path, repositoryPath) && value === "") value = null;
+    if (samePath(path, stuckFallbackPath) && value !== REMOVE && !STUCK_FALLBACK_CHOICES.some((choice) => choice === value)) {
+      return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
+    }
     draft = applyPatch(draft, path, value, registry);
   }
   const parsed = schema.safeParse(draft);
@@ -129,12 +160,24 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
   return { ok: true, settings: parsed.data };
 }
 
+type LimitMessage = "phrase_length" | "phrase_count" | "phrase_duplicate" | "chain_count" | "chain_duplicate";
+
 export function settingsMessage({ path, code }: SettingsIssue): {
-  key: `board.settings.err.${SettingsIssue["code"]}`;
+  key: `board.settings.err.${SettingsIssue["code"] | LimitMessage}`;
   params?: Record<string, string | number>;
 } {
   const key = `board.settings.err.${code}` as const;
   if (samePath(path, labelPath) && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
   if (samePath(path, repositoryPath) && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
+  if (path[0] === "agents" && path[2] === "limitPhrases") {
+    if (code === "too_short" || code === "too_long") {
+      return { key: path.length > 3 ? "board.settings.err.phrase_length" : "board.settings.err.phrase_count" };
+    }
+    if (code === "not_allowed") return { key: "board.settings.err.phrase_duplicate" };
+  }
+  if (path[0] === "fallbacks") {
+    if (code === "too_long") return { key: "board.settings.err.chain_count" };
+    if (code === "not_allowed" && path.length === 3) return { key: "board.settings.err.chain_duplicate" };
+  }
   return { key };
 }

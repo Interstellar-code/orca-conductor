@@ -1,0 +1,3 @@
+- 'button /plan-build: open the run for #\d+/':
+  - strong: plan-build
+  - text: "/◷ waiting for a reset #\\d+ · Dark mode for the settings page · 4 of \\d+ tasks resets \\d+:\\d+/"

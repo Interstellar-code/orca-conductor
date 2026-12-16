@@ -48,6 +48,19 @@ for (const [label, tab] of [["Open factory", null], ["Open Teams", "teams"], ["O
   });
 }
 
+test("Settings › Agents from an agent-off approval opens the main workspace board", async ({ page }) => {
+  const { orca, api } = await connectWorker(page);
+  await openSidebar(page, { tab: "Approvals", scenario: "runs-none", params: { overview: "board", approvals: "worker:agent-off" } });
+  await setFocus(page, "feature");
+  const button = page.getByRole("button", { name: "Settings › Agents", exact: true });
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect.poll(() => orca.tabs).toEqual([{ workspaceId: "main", path: BOARD }]);
+  expect(orca.shown).toBe("main");
+  expect(await api.boardRoute({ projectId: "project" })).toEqual({ tab: "settings", section: "agents" });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("Open factory says why when Orca cannot show the workspace", async ({ page }) => {
   const { orca } = await connectWorker(page, { refuse: true });
   await openSidebar(page, { tab: "Overview", scenario: "runs-none" });

@@ -122,12 +122,13 @@ export interface OverviewEdge {
   count: number;
   lastAt: string | null;
 }
-export type OverviewTeamState = "working" | "waiting" | "needs" | "escalated" | "idle";
+export type OverviewTeamState = "working" | "waiting" | "limited" | "needs" | "escalated" | "idle";
 export interface OverviewTeam {
   name: string;
   state: OverviewTeamState;
   roles: number;
-  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null; go: { to: "run" | "approvals"; id: string } | null } | null;
+  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null;
+    go: { to: "run" | "approvals"; id: string } | null; reason?: "out-of-credits"; resetsAt?: string } | null;
   extra: number;
   last: { label: string; title: string; at: string; runId: string | null } | null;
 }
@@ -159,6 +160,23 @@ export interface BoardOverviewView {
   directRuns: OverviewDirectRun[];
   edges: OverviewEdge[];
   errors: { events: string | null; teams: string | null; directRuns: string | null };
+}
+
+export interface CapacityView {
+  projectId: string;
+  inFlight: { used: number; max: number | null };
+  workstreams: { id: string; name: string; used: number; cap: number | null }[];
+  agents: { agent: string; used: number; max: number | null; on: boolean }[];
+  waiting: {
+    itemId: string;
+    label: string;
+    title: string;
+    workstreamId: string;
+    since: string;
+    limit: "items" | "workstream" | "agent" | "settings";
+    text: string;
+    kind: "start" | "handoff";
+  }[];
 }
 
 export interface TakenOverRow {

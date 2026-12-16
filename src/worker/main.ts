@@ -1,6 +1,7 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { chatSessionId, isChatHandle } from "../shared/agents";
 import { ApprovalError } from "../shared/approvals";
 import { boardInboxCommand } from "../shared/board-inbox";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
@@ -9,6 +10,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
+import { LIMIT_AGENTS } from "../shared/limits";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
 import { currentVisit } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
@@ -17,7 +19,7 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api } from "./api";
+import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api, type ApiDeps } from "./api";
 import { createApprovalActions } from "./approval-actions";
 import { createReturnToFactory } from "./return-to-factory";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
@@ -28,7 +30,7 @@ import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN } from "../shared/client-help";
 import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps } from "./collab";
+import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -37,7 +39,7 @@ import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
-import { FactorySettingsSchema } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
@@ -51,16 +53,22 @@ import { localStopCleanup } from "./stop-cleanup";
 import { registerBulkFactoryReview } from "./bulk-factory-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
-import { createGateService } from "./gates";
+import { createGateService, createRetryModels } from "./gates";
+import { leadRuntime, type LimitLookup } from "./fallback";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
+import { createLimits, type LimitSession } from "./limits";
+import { modelChoices } from "./model-choices";
+import { OrcaModels } from "./orca-models";
+import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
 import { createRetention } from "./retention";
+import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
@@ -165,7 +173,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       workspaces: () => adapter.listWorkspaces() }) : undefined;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
-    const stages = new StageRunner({ adapter, store, clock });
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
@@ -200,7 +207,27 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       },
     });
     const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
-    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
+    let currentLimit: LimitLookup | undefined;
+    const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
+    const choices = async (agent: string) => (await modelChoices(agent, false, {
+      orca: (name, wait) => models.list(name, wait), cli: (name) => adapter.agentModels(name),
+    })).models;
+    const retryModels = createRetryModels({ runs: store, isLimited: (agent, model) => {
+      if (!currentLimit) throw new Error("Limit detection is not running.");
+      return currentLimit(agent, model);
+    }, choices,
+    async stageLead(item, project) {
+      const flow = item.flow;
+      const target = flow?.awaiting?.continuation?.target;
+      const workstream = target?.workstream ?? flow?.workstream;
+      const loaded = workstream && project.flows[workstream];
+      const block = loaded && "flow" in loaded && loaded.flow.blocks.find(({ id }) => id === (target?.block ?? flow?.block));
+      if (!block || block.kind !== "team") return;
+      const resolved = await resolveNamedTeam(orca, project.root, block.team.replace(/^preset:/, ""), "");
+      if (resolved) return leadRuntime(resolved);
+    } });
+    const stages = new StageRunner({ adapter, store, clock, modelBlockReason: retryModels.modelBlockReason });
+    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock, retryModels, runs: store });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
@@ -231,6 +258,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return { kind: "command", handle };
       },
       lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
+      replacement: { runs: store, busy: replacementBusy, closeLead: closeReplacedLead },
       observe: createStageObserver({ runs: store, commands, terminalAlive: (id) => adapter.terminalAlive(id),
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
@@ -252,6 +280,20 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     if (cancelled) throw cancelledError;
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
+    closers.push(scanner.stop);
+    let announced: Promise<unknown> | undefined;
+    const skillsScan = {
+      snapshot: scanner.snapshot,
+      scan() {
+        const pending = scanner.scan();
+        if (pending !== announced) {
+          announced = pending;
+          void pending.then(() => { if (!cancelled) changed(); }, () => { if (!cancelled) changed(); });
+        }
+        return pending;
+      },
+    };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed, kickoffChanged: changed,
       admitStaffing: (run) => factoryStaffingAllowed(workItems, factoryState, run, clock()),
@@ -273,14 +315,15 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const journal = new ApprovalJournal(namespace, root);
     const gateActions = createApprovalActions({ journal, gates, items: workItems });
     const itemActions = createApprovalOwnerActions({ journal, items: workItems, store, gates, engine, routing, events: eventLog, clock, log,
+      limitedLead: retryModels.limitedLead,
       terminals: {
         alive: (id) => adapter.terminalAlive(id),
-        close: async (terminalId) => { await orca.host.call("terminal.close", { terminalId }); },
+        close: (id) => isChatHandle(id) ? adapter.closeTerminal(id) : orca.host.call<void>("terminal.close", { terminalId: id }),
       },
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
+    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last, retryModels });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
@@ -328,7 +371,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, intakePorts);
+    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -346,6 +389,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
     resolveReady(attached.serve);
+    void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
     close();
@@ -474,10 +518,11 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
-  routing: RoutingService, engine: { tick(): Promise<void>; observeItem(id: string): Promise<void>; onTick(name: string, handler: () => Promise<void>): () => void },
+  routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle">,
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
-  intakePorts?: ActivateOptions["intakePorts"]) {
+  modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
+  skillsScan: NonNullable<ApiDeps["skillsScan"]>, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
@@ -588,7 +633,6 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     orca.log(`intake recovery: ${String(error)}`);
   });
   checkActive();
-  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands);
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
 
@@ -604,8 +648,89 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     projects: { factoryRoot: (selector) => factoryRoot(adapter, selector), readFactorySettings },
     clock: () => new Date().toISOString(), log: (message) => orca.log(message), stateDir: store.dir, stateRoot,
   });
+  const limitSessionOf = (id: string): LimitSession | undefined => {
+    const member = store.member(id);
+    const lead = store.lead(member ? member.leadTerminalId : id);
+    if (!member && lead?.endedAt) return undefined;
+    const runtime = member ?? lead?.runtime ?? lead?.team.lead;
+    const agent = LIMIT_AGENTS.find((name) => name === runtime?.agent);
+    if (!runtime || !agent) return undefined;
+    const recordedRunId = member?.dispatchedFor ?? member?.launchedFor?.runId;
+    const run = member ? store.memberRun(id) ?? (recordedRunId ? store.get(recordedRunId) : undefined) : store.leadRun(id, true);
+    return {
+      agent, model: runtime.model ?? undefined, role: member ? "member" : "lead", memberRole: member?.role,
+      surface: member?.surface ?? (isChatHandle(id) ? "chat" : "terminal"), createdAt: member?.createdAt ?? lead?.createdAt,
+      projectId: run?.projectId ?? lead?.projectId, runId: run?.id, workspaceId: run?.workspaceId ?? lead?.workspaceId, itemId: run?.itemId,
+    };
+  };
+  const limitSettingsErrors = new Map<string, number>();
+  const limits = createLimits({
+    dir: stateRoot, now: () => new Date(), sessionOf: limitSessionOf,
+    readScreen: (id) => adapter.readScreen(id),
+    async readConversation(id) {
+      const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
+      if (!messages) throw new Error("Orca could not read the conversation.");
+      return messages.findLast(({ role }) => role === "assistant")?.text.split(/\r?\n/) ?? [];
+    },
+    alive: (id) => adapter.terminalAlive(id),
+    endedByWorker(id) {
+      const session = store.member(id);
+      const runId = session?.launchedFor?.runId;
+      const run = runId ? store.get(runId) : store.memberRun(id);
+      const member = run?.members.find(({ agentId }) => agentId === id);
+      return !run || run.status !== "active" || !!run.stop || !member || !!member.retired || !!member.closedAt;
+    },
+    async ownerSettings(id) {
+      const projectId = limitSessionOf(id)?.projectId;
+      if (!projectId) return undefined;
+      const selected = await factoryRoot(adapter, { projectId });
+      if (!selected.ok && selected.error.code !== "host_failed") return undefined;
+      const config = selected.ok ? await readFactorySettings(selected.root) : selected;
+      if (config.ok) return config.settings;
+      const root = selected.ok ? selected.root : projectId;
+      const now = Date.now();
+      if (now - (limitSettingsErrors.get(root) ?? -Infinity) >= 60_000) {
+        limitSettingsErrors.set(root, now);
+        orca.log(`limits: settings read ${root}: ${config.error.message}`);
+      }
+      return undefined;
+    },
+    appendEvent: (input, at) => eventLog.append(input, at),
+    log: (message) => orca.log(message),
+  });
+  modelPorts.setLimit(limits.isLimited);
+  async function limitSettings(projectId: string | null | undefined, path: string | undefined): Promise<LimitSettings> {
+    if (!projectId && !path) return { ok: true, settings: defaultFactorySettings() };
+    const selected = await factoryRoot(adapter, projectId ? { projectId } : { workspacePath: path });
+    if (!selected.ok) return !projectId && selected.error.code === "no_project"
+      ? { ok: true, settings: defaultFactorySettings() } : { ok: false, message: selected.error.message };
+    const config = await readFactorySettings(selected.root);
+    return config.ok ? { ok: true, settings: config.settings } : { ok: false, message: `${config.error.path}: ${config.error.message}` };
+  }
+  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
+    settings(run) {
+      const lead = store.lead(run.leadAgentId);
+      return limitSettings(run.projectId ?? lead?.projectId, lead?.path);
+    },
+    leadSettings: (lead) => limitSettings(lead.projectId, lead.path),
+    leadLimited: (id, input) => engine.handle(id, input),
+    isLimited: limits.isLimited,
+    choices: modelPorts.choices,
+    appendEvent: (input, at) => eventLog.append(input, at),
+  });
+  const limitDecisions = new Map<string, Promise<void>>();
+  const stopLimitListener = limits.onLimitHit((hit) => {
+    if (hit.role === "member" && !hit.runId) return;
+    const job = (limitDecisions.get(hit.sessionId) ?? Promise.resolve())
+      .then(() => onMemberLimit(hit.runId, hit))
+      .catch((error) => orca.log(`limits: ${hit.role} decision: ${String(error)}`))
+      .finally(() => { if (limitDecisions.get(hit.sessionId) === job) limitDecisions.delete(hit.sessionId); });
+    limitDecisions.set(hit.sessionId, job);
+    return job;
+  });
+  const stopLimitTick = engine.onTick("member-limits", reconcileMemberLimits);
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
@@ -614,12 +739,12 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     workstreamReviewAvailable: true,
   });
   const boardMethods = new Set<string>([
-    "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
+    "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
-    "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
+    "capabilityCatalog", "capacity", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
+    "intakePending", "intakeStatus", "limits", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
+    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";
@@ -887,15 +1012,24 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   void updateStatusBar();
 
   // ----- Agent status
-  orca.events.on("agent.status.changed", (payload) => {
+  const statusTurns = new Map<string, Promise<void>>();
+  const stopStatus = orca.events.on("agent.status.changed", (payload) => {
     // A chat's status carries no terminal id: its pane key names the chat.
     const terminalId = OrcaAdapter.handleOf(payload) ?? undefined;
     if (process.env.AGENT_TEAM_DEBUG || debugStatus) {
       const role = store.lead(terminalId) ? "lead" : store.member(terminalId)?.title ?? "-";
       orca.log(`status ${role} ${terminalId?.slice(5, 13)} ${payload.state} main=${payload.mainAgent?.state ?? "-"}/${payload.mainAgent?.outcome ?? "-"}`);
     }
-    adapter.noteStatus({ ...payload, terminalId });
-    void onAgentStatus({ ...payload, terminalId }).catch((error) => orca.log(`status: ${String(error)}`));
+    if (!terminalId) return;
+    const status = { ...payload, terminalId };
+    adapter.noteStatus(status);
+    const job = (statusTurns.get(terminalId) ?? Promise.resolve()).then(async () => {
+      await limits.observeStatus(status).catch((error) => orca.log(`limits: ${String(error)}`));
+      await limitDecisions.get(terminalId);
+      await onAgentStatus(status);
+    }).catch((error) => orca.log(`status: ${String(error)}`))
+      .finally(() => { if (statusTurns.get(terminalId) === job) statusTurns.delete(terminalId); });
+    statusTurns.set(terminalId, job);
   });
   orca.events.on("workspace.removed", (payload: { workspaceId: string; path: string }) => {
     void (async () => {
@@ -1002,6 +1136,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      stopStatus.dispose();
+      stopLimitListener();
+      stopLimitTick();
+      limits.stop();
       reviews.stop();
       stopHandler.dispose();
       confirmStopCleanup.dispose();

@@ -7,17 +7,18 @@ import { step } from "../src/shared/engine";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { checkTeam } from "../src/shared/team";
+import type { WorkItem } from "../src/shared/work-items";
 import { createApprovalQueue, type ApprovalQueueScope } from "../src/worker/approval-queue";
 import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
-import { createEngine, type EngineProject } from "../src/worker/engine";
+import { createEngine, type EngineDeps, type EngineProject } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { createGateService } from "../src/worker/gates";
+import { createGateService, createRetryModels } from "../src/worker/gates";
 import { createRouting } from "../src/worker/routing";
-import { Store } from "../src/worker/store";
+import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { listWorkstreamFlows } from "../src/worker/workstream-flows";
 
@@ -48,35 +49,179 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
-function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) }) {
+function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) },
+  limitedLead?: (item: WorkItem) => Promise<LeadSession | undefined>,
+  models: Partial<Pick<Parameters<typeof createRetryModels>[0], "stageLead" | "isLimited">> = {}, start?: EngineDeps["start"]) {
   const project = async (id: string) => id === projectId ? selected : null;
   const factoryProject = { ok: true, projectId, root } as const;
   const events = new EventLog(namespace, { stateRoot: root });
   const state = new FactoryState(root, namespace);
   const writer = new FactoryWriter(items, events, () => now);
   const approvals = new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now, openVisit: async () => null });
-  const gates = createGateService({ items, approvals, state, writer, project, clock: () => now });
+  const retryModels = createRetryModels({ runs: store, isLimited: () => null,
+    stageLead: async () => ({ agent: "codex", model: null, effort: null }), ...models });
+  const gates = createGateService({ items, approvals, state, writer, project, clock: () => now, retryModels, runs: store });
   const routing = createRouting({ items, writer, project: async () => factoryProject, clock: () => now,
     readFlows: (resolved) => listWorkstreamFlows(resolved, async () => true) });
-  const engine = createEngine({ items, routing, state, writer, project, clock: () => now });
+  const engine = createEngine({ items, routing, state, writer, project, start, clock: () => now });
   const journal = new ApprovalJournal(namespace, root);
   const log = vi.fn();
-  const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log });
-  const queue = createApprovalQueue({ items, store, events, project, clock: () => now, targets: () => routing.targets(factoryProject),
+  const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log, limitedLead });
+  const queue = createApprovalQueue({ items, store, events, project, retryModels, clock: () => now, targets: () => routing.targets(factoryProject),
     last: async () => (await journal.current())?.record ?? null });
   return { actions, engine, events, gates, journal, log, queue, routing, terminals };
 }
 
-async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "escalated") {
+async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "waiting" | "escalated") {
   const item = await items.create({ title: "Factory item", kind: "bug", source: "manual", projectId, projectPath: root }, at);
   const entered = step({ ...selected, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", workstream, block, at });
   return items.setFlowState(item.id, { ...entered.state!, awaiting, workspacePath: worktree }, status, at,
     { expectedRevision: 0, openVisit: { workstream, stage: block, runId: awaiting?.runId } });
 }
 
+const primary = { agent: "claude", model: "sonnet", effort: null };
+
+async function seedLegacyRetry(code: "rework-limit" | "command-stopped", model = primary.model) {
+  const workstream = "development";
+  const block = code === "rework-limit" ? "qa" : "xcheck";
+  const target = { workstream, block };
+  const runId = "R00000001";
+  const leadId = "old-lead";
+  const continuation = { kind: code === "rework-limit" ? "same-stage" : "command-retry", target } as const;
+  const item = await seed(workstream, block, { kind: "escalation", code, reason: "Stopped", at, round: 2, limit: 2, continuation, runId }, "escalated");
+  await items.setFlowState(item.id, { ...item.flow!, pendingEffect: null, tries: { [`${workstream}/${block}`]: 2 } }, "escalated", at);
+  const valid = checkTeam({ version: 1, name: "QA", mode: "team", lead: { agent: primary.agent, model }, roles: [{ name: "qa", agent: primary.agent }] });
+  if (!valid.ok) throw new Error(valid.errors.join(", "));
+  const lead: LeadSession = { terminalId: leadId, workspaceId: "ws-item", path: worktree, projectId, projectName: "Project", source: { kind: "inline" },
+    team: valid.team, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null };
+  await store.setLead(lead);
+  await store.create(createRun({ id: runId, leadAgentId: leadId, workspaceId: "ws-item", mode: "team", title: item.title, now: at, factoryLink: { itemId: item.id, projectId } }));
+  context.leads = [lead];
+  return { item, target, key: `${workstream}/${block}` };
+}
+
+describe("legacy Retry cards and owner actions", () => {
+  it("passes the card's valid qualified model through Retry and buys exactly one round", async () => {
+    const { item, key } = await seedLegacyRetry("rework-limit");
+    const configuredLead = { ...primary, model: "opus" };
+    selected.settings.fallbacks["claude:opus"] = ["claude:sonnet"];
+    const start = vi.fn<NonNullable<EngineDeps["start"]>>(async () => ({
+      kind: "stage", leadId: "new-lead", runId: "R00000002", workspacePath: worktree,
+    }));
+    const { actions, queue, engine } = services(undefined, undefined, { stageLead: async () => configuredLead }, start);
+    const [card] = (await queue.read(context)).cards;
+    expect(card.retryModel).toBe("claude:sonnet");
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision },
+      { name: "retry", ...(card.retryModel !== null && { model: card.retryModel }) });
+    const op = owner("rework-retry");
+    expect(await actions.perform(prepared, op)).toMatchObject({ ok: true });
+    expect(await actions.perform(prepared, op)).toMatchObject({ ok: true });
+    await engine.tick();
+    await engine.tick();
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      item: expect.objectContaining({ id: item.id }), effect: expect.objectContaining({ type: "start-stage", round: 3 }),
+      model: primary, cause: "retry",
+    }));
+    const snapshot = await items.routeSnapshot(item.id);
+    expect(snapshot?.item.flow).toMatchObject({ extraRounds: { [key]: 1 }, appliedRetryAuthorizationIds: ["rework-retry"] });
+    expect(snapshot?.launch?.receipt).toMatchObject({ kind: "stage", leadId: "new-lead", runId: "R00000002" });
+  });
+
+  it.each(["off", "limited", "unlisted", "invalid key"] as const)("keeps rework Retry model-free when the prior model is %s", async (reason) => {
+    await seedLegacyRetry("rework-limit", reason === "unlisted" ? "unlisted" : reason === "invalid key" ? "invalid key" : primary.model);
+    if (reason === "off") {
+      selected.settings.agents.claude = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    }
+    const { queue } = services(undefined, undefined, {
+      stageLead: async () => primary,
+      isLimited: () => reason === "limited" ? { since: at, resetsAt: null } : null,
+    });
+    const [card] = (await queue.read(context)).cards;
+    expect(card.retryModel).toBeNull();
+    expect(card.actions).toContainEqual(expect.objectContaining({ name: "retry", enabled: true }));
+  });
+
+  it("passes no model to Retry for a command even when an earlier team run named a model", async () => {
+    selected.settings.commands = [{ id: "unit", name: "Unit tests", line: "exit 0", timeoutMinutes: 5, scope: null }];
+    const { item, key } = await seedLegacyRetry("command-stopped");
+    const { actions, queue } = services(undefined, undefined, { stageLead: async () => primary });
+    const [card] = (await queue.read(context)).cards;
+    expect(card.retryModel).toBeNull();
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision },
+      { name: "retry", ...(card.retryModel !== null && { model: card.retryModel }) });
+    expect(await actions.perform(prepared, owner("command-retry"))).toMatchObject({ ok: true });
+    const flow = (await items.get(item.id))?.flow;
+    expect(flow).toMatchObject({ appliedRetryAuthorizationIds: ["command-retry"],
+      pendingEffect: { type: "run-command", command: "unit" }, tries: { [key]: 2 } });
+    expect(flow?.pendingEffect).not.toHaveProperty("model");
+    expect(flow?.extraRounds).not.toHaveProperty(key);
+  });
+});
+
 const triage = { workstream: "support", block: "tri" };
 
 describe("scoped owner mutations", () => {
+  it("persists the selected retry model in the prepared journal and passes the same model to the real gate", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "escalation", code: "agent-off", reason: "Agent refused at start", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "escalated");
+    const { actions, queue, gates } = services();
+    const [card] = (await queue.read(context)).cards;
+    const model = card.retryModel;
+    expect(model).toBe("codex:default");
+    const ref = { cardId: card.id, revision: card.revision };
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), ref, { name: "retry", ...(model !== null && { model }) });
+    expect(prepared).toMatchObject({ name: "retry", revision: card.revision, awaitingAt: at, model });
+    const retry = gates.retry.bind(gates);
+    vi.spyOn(gates, "retry").mockImplementation(async (request, operation) => {
+      const journal = JSON.parse(await readFile(join(namespace, "approval-journal.json"), "utf8"));
+      expect(journal.pending).toEqual({ operationId: "model-retry", payload: prepared });
+      expect(request).toMatchObject({ itemId: item.id, escalatedAt: at, model });
+      return retry(request, operation);
+    });
+    expect(await actions.perform(prepared, owner("model-retry"))).toMatchObject({ ok: true });
+    const journal = JSON.parse(await readFile(join(namespace, "approval-journal.json"), "utf8"));
+    expect(journal.committed.at(-1).payload).toEqual(prepared);
+    expect((await items.get(item.id))?.flow?.appliedRetryAuthorizationIds).toContain("model-retry");
+  });
+
+  it("takes over a stuck hold and closes its pre-kickoff lead after the launch receipt was cleared", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "decision", code: "decision-held", point: "stuck", reason: "Limit reached", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "waiting");
+    const valid = checkTeam({ version: 1, name: "QA", mode: "team", lead: { agent: "codex" }, roles: [{ name: "qa", agent: "codex" }] });
+    if (!valid.ok) throw new Error(valid.errors.join(", "));
+    await store.setLead({ terminalId: "limited-lead", workspaceId: "ws-item", path: worktree, projectId, projectName: "Project", source: { kind: "inline" },
+      team: valid.team, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null });
+    expect((await items.routeSnapshot(item.id))?.launch?.receipt).toBeUndefined();
+    const limitedLead = vi.fn(async () => store.lead("limited-lead"));
+    const { actions, queue, terminals } = services(undefined, limitedLead);
+    const [card] = (await queue.read(context)).cards;
+    expect(card.kind).toBe("held");
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, { name: "take-over" });
+    expect(await actions.perform(prepared, owner("held-take-over"))).toMatchObject({ ok: true, workspaceId: "ws-item", worktreePath: worktree });
+    expect(limitedLead).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }));
+    expect(store.lead("limited-lead")?.endedAt).toBe(now);
+    expect(terminals.close).toHaveBeenCalledWith("limited-lead");
+    expect(await items.get(item.id)).toMatchObject({ status: "needs", flow: { takenOver: { cleanup: {
+      runId: null, leadId: "limited-lead", finished: true,
+    } } } });
+  });
+
+  it("does not allow Take over on a decision held at another point", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "decision", code: "decision-held", point: "route", reason: "Held", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "waiting");
+    const { actions, queue } = services();
+    expect((await queue.read(context)).cards).toEqual([]);
+    expect(await actions.perform({ name: "take-over", cardId: `held:${item.id}:${at}`, revision: at, awaitingAt: at,
+      projectId, itemId: item.id, runId: null }, owner("wrong-hold"))).toMatchObject({ ok: false });
+    expect(await items.get(item.id)).toMatchObject({ status: "waiting", flow: { awaiting: { code: "decision-held", point: "route" } } });
+  });
+
   it("rejects a stale F7 revision and a substituted route destination, preserving the original receipt", async () => {
     const { actions, queue, routing } = services();
     const item = await items.create({ title: "No rule", kind: "chore", source: "manual", projectId }, at);

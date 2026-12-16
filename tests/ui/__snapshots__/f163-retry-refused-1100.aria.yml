@@ -1,0 +1,15 @@
+- tabpanel "Approvals 1":
+  - heading "1 waiting · oldest 5 min ago" [level=2]
+  - group "Filter approvals":
+    - button "All" [pressed]
+    - button "Plans"
+    - button "UI"
+    - button "Escalations"
+  - article /#\d+ Keep the factory running overnight/:
+    - strong: Escalation
+    - text: · Development › Build waiting 5 min
+    - strong: /#\d+ Keep the factory running overnight/
+    - text: /Claude · Haiku 5\.5 hit its usage limit \(resets \d+:\d+\)\. Your rule is Ask me\./
+    - button "Retry on Opus 5.5"
+    - button "Take over"
+    - alert: Orca refused to start Opus 5.5. The item is still waiting.

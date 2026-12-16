@@ -70,6 +70,7 @@ html.light .bs-tone { color: color-mix(in srgb, var(--bs-tone) 65%, var(--fg)); 
 .bs-panel .bs-warning { color: var(--warn); }
 .bs-bad { color: var(--bad); }
 .bs-link { min-height: 22px; height: auto; padding: 0 4px; color: var(--primary); white-space: normal; }
+.bs-skills .btn.bs-link { display: inline; min-height: 0; height: auto; padding: 0; border: 0; text-align: start; overflow-wrap: anywhere; }
 .bs-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .bs-panel-content { flex: 1; min-height: 0; padding: 16px 18px; overflow: auto; }
 .bs-panel-content > section { display: flex; flex-direction: column; gap: 10px; }

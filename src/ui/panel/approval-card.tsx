@@ -1,7 +1,9 @@
-import { type CSSProperties, type ReactNode, type Ref } from "react";
+import { useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { ApprovalAction, ApprovalCard as Card, ApprovalKind, ApprovalLink } from "../../shared/views";
 import { t } from "../i18n";
-import { Button, Icon } from "../kit";
+import { Banner, Button, Icon } from "../kit";
+import { modelLabel } from "../limits/model";
+import { call } from "../orca";
 import { durationText } from "../run/common";
 
 export type ApprovalDisposition = { kind: "dispatch" }
@@ -16,12 +18,13 @@ const KIND: Record<ApprovalKind, readonly [icon: string, tone: string]> = {
   "generic-gate": ["clipboard", "var(--c-plans)"],
   "ui-check": ["eye", "var(--c-tasks)"],
   escalation: ["alert", "var(--bad)"],
+  held: ["pause", "var(--c-reports)"],
   decision: ["help", "var(--c-reports)"],
   route: ["split", "var(--c-split)"],
 };
 
 export function retryLabel(card: Card): string {
-  return card.actions.find(({ name }) => name === "retry")?.label ?? t("approvals.actions.retry");
+  return card.retryModel ? t("board.limits.retryOn", { model: modelLabel(card.retryModel) }) : t("approvals.actions.retry");
 }
 
 export function approvalActionLabel(card: Card, action: ApprovalAction): string {
@@ -60,7 +63,32 @@ function briefSummary(card: Card): string {
   ].join(" · ")}.`;
 }
 
-function CardDetail({ card }: { card: Card }) {
+function AgentOffReason({ card, openAgents }: { card: Card; openAgents?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const label = t("board.limits.agentsLink");
+  const index = card.summary.indexOf(label);
+  const projectId = card.project.id;
+  if (index < 0 || !projectId && !openAgents) return <span className="small muted">{card.summary}</span>;
+  const open = async () => {
+    if (openAgents) { openAgents(); return; }
+    if (!projectId || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await call("openBoard", { projectId, route: { tab: "settings", section: "agents" } });
+      if (!result.ok) setError(result.error.message);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally { setBusy(false); }
+  };
+  return <>
+    <span className="small muted">{card.summary.slice(0, index)}<button type="button" className="btn inline-link" disabled={busy} onClick={() => void open()}>{label}</button>{card.summary.slice(index + label.length)}</span>
+    {error && <Banner tone="error">{t("approvals.openFailed", { error })}</Banner>}
+  </>;
+}
+
+function CardDetail({ card, openAgents, compact }: { card: Card; openAgents?: () => void; compact?: boolean }) {
   switch (card.kind) {
     case "brief":
       return <span className="small muted">{briefSummary(card)}</span>;
@@ -76,6 +104,7 @@ function CardDetail({ card }: { card: Card }) {
       </>;
     }
     case "escalation": {
+      if (!compact && card.escalation?.reason === "agent-off") return <AgentOffReason card={card} openAgents={openAgents} />;
       const retry = card.escalation?.retry;
       return <span className="small muted" title={retry ? card.actions.find(({ name }) => name === "retry")?.why ?? undefined : undefined}>{card.summary}</span>;
     }
@@ -84,6 +113,7 @@ function CardDetail({ card }: { card: Card }) {
         <span className="small muted">{card.decision?.question ?? card.summary}</span>
         {card.decision?.point && <span className="tiny muted">{card.decision.point}</span>}
       </>;
+    case "held":
     case "route":
       return <span className="small muted">{card.summary}</span>;
     case "ui-check":
@@ -111,10 +141,11 @@ function OpenLinks({ links, onOpen, disabled }: { links: ApprovalLink[]; onOpen(
   </>;
 }
 
-export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy }: {
+export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy, openAgents }: {
   card: Card; now: number; policy: ApprovalPolicy; onOpen(link: ApprovalLink): void;
   renderActions(policy: ApprovalPolicy, open: ReactNode): ReactNode;
   targetRef?: Ref<HTMLElement>; openBusy?: boolean;
+  openAgents?: () => void;
 }) {
   const aged = waitingMs(card, now) > 3_600_000;
   const tone = KIND[card.kind][1];
@@ -124,7 +155,7 @@ export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetR
   }}>
     <Header card={card} now={now} />
     <strong>{card.title}</strong>
-    <CardDetail card={card} />
+    <CardDetail card={card} openAgents={openAgents} />
     {renderActions(policy, <OpenLinks links={card.links} onOpen={onOpen} disabled={openBusy} />)}
   </article>;
 }
@@ -136,6 +167,6 @@ export function ApprovalCardCompact({ card, now, onOpen }: { card: Card; now: nu
     <Header card={card} now={now} />
     <strong>{card.title}</strong>
     {context && <span className="tiny muted">{context}</span>}
-    <CardDetail card={card} />
+    <CardDetail card={card} compact />
   </button>;
 }

@@ -13,6 +13,7 @@ import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeReq
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { resolveTarget } from "../shared/routing";
+import { skillNameKey } from "../shared/skills";
 import { matchPreset, teamTitle, type Preset } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
@@ -45,7 +46,7 @@ const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project",
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
 const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 const ROUTING_VALUED: ReadonlySet<string> = new Set(["kind", "label", "files"]);
-const APPROVALS_VALUED: ReadonlySet<string> = new Set(["filter", "revision", "note"]);
+const APPROVALS_VALUED: ReadonlySet<string> = new Set(["filter", "revision", "note", "model"]);
 const APPROVAL_MUTATIONS: ReadonlySet<string> = new Set(["approve", "send-back", "retry", "take-over", "undo", "answer", "route"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
@@ -155,8 +156,9 @@ async function requestApprovalCommand(
   const [verb, cardId, parameter] = words;
   const count = verb === "undo" ? 1 : verb === "answer" || verb === "route" ? 3 : 2;
   if (!APPROVAL_MUTATIONS.has(verb) || words.length !== count
-    || Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && (flag !== "revision" || verb === "undo") && (flag !== "note" || verb !== "send-back"))
-    || isBlankFlag(flags.revision)) return fail(`See ${CLIENT_BIN} help for the approvals actions.`);
+    || Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && (flag !== "revision" || verb === "undo")
+      && (flag !== "note" || verb !== "send-back") && (flag !== "model" || verb !== "retry"))
+    || isBlankFlag(flags.revision) || isBlankFlag(flags.model)) return fail(`See ${CLIENT_BIN} help for the approvals actions.`);
   const selector = queueSelector(request.cwd, flags);
   if (typeof selector === "string") return fail(selector);
   const note = text(flags.note)?.trim();
@@ -179,7 +181,7 @@ async function requestApprovalCommand(
     switch (verb) {
       case "approve": action = card.kind === "brief" ? "confirmBriefCard" : "approveCard"; break;
       case "send-back": action = "sendBackCard"; input.note = note; break;
-      case "retry": action = "retryCard"; break;
+      case "retry": action = "retryCard"; if (flags.model !== undefined) input.model = text(flags.model); break;
       case "take-over": action = "takeOverCard"; break;
       case "answer": action = "answerDecision"; input.answer = parameter; break;
       case "route": {
@@ -713,6 +715,33 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     case "-h":
       return ok([CLIENT_HELP], { help: CLIENT_HELP });
 
+    case "skills": {
+      const project = text(flags.project);
+      const rescan = words[0] === "rescan";
+      if (words.length !== (rescan ? 1 : 0) || isBlankFlag(flags.project) ||
+        (flags.json !== undefined && flags.json !== true) || Object.keys(flags).some((flag) => flag !== "project" && flag !== "json")) {
+        return fail(`Use ${CLIENT_BIN} skills [rescan] [--project <id|path>] [--json].`);
+      }
+      const selector = project ? factorySelector(request.cwd, project) : {};
+      try {
+        const view = await (rescan ? api.skillsRescan(selector) : api.skills(selector));
+        const { scan, entries, givenTo, problems } = view;
+        const diagnostic = Object.values(scan.agents).find((agent) => agent?.skillsError)?.skillsError?.text;
+        const status = scan.cli === "missing" ? "Could not read skills from Orca: the CLI was not found."
+          : diagnostic ? `Could not read skills from Orca: ${diagnostic}`
+            : scan.scanning ? "Scanning skills on this Mac…"
+              : !scan.scannedAt ? "Not scanned yet." : `Mac · scanned ${age(scan.scannedAt, now())} ago`;
+        return ok([status, ...entries.map(({ name, kind, agents }) => {
+          const key = skillNameKey(name);
+          const uses = Object.hasOwn(givenTo, key) ? givenTo[key] : [];
+          return `${name} · ${kind} · ${agents.join(", ") || "—"}${uses.map(({ label }) => ` · ${label}`).join("")}`;
+        }),
+        ...problems.map(({ label, name, kind, agents }) => `${label}: ${name} ${kind === "mcp" ? "is turned off for" : "is not installed for"} ${agents.join(", ")}`)], view);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : "Could not read the skills view.");
+      }
+    }
+
     case "projects": {
       const state = await api.state();
       const lines: string[] = [];
@@ -1054,6 +1083,33 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         return fail(error instanceof Error ? error.message : String(error));
       }
       return ok(items.length ? items.map((item) => `${item.label}  ${item.status}  ${item.title} · ${item.currentStage ?? "-"} · ${item.projectName ?? "-"} · ${item.runCount} runs`) : ["No items match."], { items });
+    }
+
+    case "limits": {
+      if (words.length && (words[0] !== "clear" || words.length !== 2)) {
+        return fail(`Usage: ${CLIENT_BIN} limits [clear <model|key>]`);
+      }
+      const view = await api.limits();
+      if (!view.ok) return { ...fail(view.problem ?? "Limit detection is not running."), data: view };
+      if (words[0] === "clear") {
+        const name = words[1]!;
+        let key = view.limits.find((limit) => limit.key === name)?.key;
+        if (!key) {
+          const keys = view.limits.filter((limit) => (limit.model ?? "default") === name).map((limit) => limit.key);
+          if (keys.length > 1) return fail(`Model "${name}" matches multiple limits: ${keys.join(", ")}. Use a key.`);
+          key = keys[0];
+        }
+        if (!key) return fail("No such limit.");
+        const result = await api.clearLimit({ key });
+        return result.ok ? ok([`Cleared the limit for ${key}.`], result) : fail(result.error);
+      }
+
+      const clock = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      const lines = view.limits.filter((limit) => limit.active).map(({ model, since, resetsAt, expiresAt }) =>
+        `${model ?? "default"} limited since ${since}; ${resetsAt ? `resets at ${clock(resetsAt)}` : `reset time unknown, assumed free by ${clock(expiresAt)}`}`,
+      );
+      if (!lines.length) lines.push("No model is limited.");
+      return ok([...lines, view.problem], view);
     }
 
     case "events": {

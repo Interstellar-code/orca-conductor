@@ -69,7 +69,7 @@ Needs Rohit's go, because it restarts Conductor. Best with no active runs.
 3. Check the version, the fresh "ready" line, and that the sessions match the saved list.
 4. While it is still off, change the automation. In its check, `refs/heads/main` becomes `refs/heads/install`. Its prompt becomes the text below.
 5. Turn it on.
-6. Switch other hosts that follow `main` the same way, then delete `tests/plugin-size.test.ts`.
+6. Switch other hosts that follow `main` the same way. `tests/plugin-size.test.ts` was deleted on 2026-12-16 by owner decision: the Mac follows `install`, `Orca Ubu 7of9` has no Conductor, and `Win11 7of9` could not be reached. If it still follows `main`, its updates fail until it is switched.
 
 New prompt:
 

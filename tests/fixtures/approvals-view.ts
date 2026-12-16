@@ -1,4 +1,5 @@
 import type { ApprovalAction, ApprovalCard, ApprovalCounts, ApprovalFilter, ApprovalsView, FactorySummary } from "../../src/shared/views";
+import { limitsApproval } from "../../dev/board-limits-fixtures";
 
 export const APPROVALS_FIXTURE_AT = "2026-12-08T17:00:00.000Z";
 const project = { id: "conductor", name: "Conductor", path: "/projects/conductor" };
@@ -54,7 +55,7 @@ const escalation = card({
   summary: "QA failed 2 rounds, the retry limit",
   escalation: { reason: "rework-limit", round: 2, retry: { limit: 2, extra: 0, used: 2, nextRound: 3, pastLimit: true }, lastFinding: "The OMP launch drops the effort flag." },
   run: { id: "qa-46", leadAgentId: "qa-lead", team: "qa-live", round: 2, rounds: 2, progress: { done: 3, total: 4 } },
-  worktreePath: "/worktrees/qa-46", retryModel: "opus", links: [openRun, openReport, openItem], actions: [retry, takeOver],
+  worktreePath: "/worktrees/qa-46", links: [openRun, openReport, openItem], actions: [retry, takeOver],
 });
 const sidebarEscalation = card({
   ...escalation, id: `escalation:${itemId(131)}:${ago(10800)}`, item: item(131, "Export to CSV"), title: "#131 Export to CSV", where: where("Development", "QA"),
@@ -63,6 +64,16 @@ const sidebarEscalation = card({
   run: { id: "test-131", leadAgentId: "test-lead", team: "qa-live", round: 3, rounds: 3, progress: { done: 2, total: 3 } },
   worktreePath: "/worktrees/test-131",
 });
+export function skillMissingApproval(): ApprovalCard {
+  return card({
+    id: `escalation:${itemId(48)}:${ago(1800)}`, kind: "escalation",
+    item: item(48, "Improve the settings page"), where: where("Development", "Build"), waitingSeconds: 1800,
+    summary: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry.",
+    escalation: { reason: "skill-missing", round: 1, retry: null, lastFinding: null },
+    actions: [retry, takeOver],
+  });
+}
+
 const flowProblems = card({
   kind: "escalation", item: item(47, "Update the workstream"), where: where("Development", "Build"), waitingSeconds: 14400,
   summary: "The flow has validation problems.", escalation: { reason: "flow-problems", workstreamId: "development", round: 1, retry: null, lastFinding: null },
@@ -135,11 +146,12 @@ function counts(
   oldestSince: string | null = null, waitingOnLeads = 0, approvedToday = { byYou: 0, byLeads: 0 },
 ): ApprovalCounts {
   const normalize = (entries: Partial<ApprovalCounts["byKind"]>): ApprovalCounts["byKind"] => ({
-    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0, ...entries,
+    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, held: 0, decision: 0, route: 0, ...entries,
   });
   const filters = (k: ApprovalCounts["byKind"]): Record<ApprovalFilter, number> => {
     const plans = k.brief + k["plan-gate"] + k["release-gate"] + k["generic-gate"] + k.decision + k.route;
-    return { all: plans + k["ui-check"] + k.escalation, plans, ui: k["ui-check"], escalations: k.escalation };
+    const escalations = k.escalation + k.held;
+    return { all: plans + k["ui-check"] + escalations, plans, ui: k["ui-check"], escalations };
   };
   const byKind = normalize(kinds);
   const actionableByKind = normalize(actionable);
@@ -169,6 +181,26 @@ const factory = view([flowProblems, escalation, planGate], counts(factoryKinds, 
     ],
   }, { runId: "build-36", title: "Rebrand Ensemble to Conductor", team: "plan-build", item: { id: itemId(36), label: "#36" }, counts: { waiting: 0, sentBack: 0, approved: 0 }, plans: [] }],
 });
+function limitQueue(row: ApprovalCard): ApprovalsView {
+  const item = row.item ? { ...row.item, id: itemId(52) } : null;
+  return view([{ ...row, item, project }], counts({ [row.kind]: 1 }, undefined, row.since));
+}
+
+const credit = limitsApproval("out-of-credits")!;
+const retryOn = {
+  ...credit, retryModel: "claude:claude-opus-5-5", actions: [retry, takeOver],
+  summary: "Claude · Haiku 5.5 hit its usage limit (resets 18:00). Your rule is Ask me.",
+};
+
+export const LIMIT_APPROVALS_FIXTURES = {
+  "retry-on": limitQueue(retryOn),
+  "retry-plain": limitQueue({ ...sidebarEscalation, retryModel: null }),
+  "retry-refused": limitQueue(retryOn),
+  "out-of-credits": limitQueue(credit),
+  "agent-off": limitQueue(limitsApproval("agent-off")!),
+  "held-for-you": limitQueue(limitsApproval("held-for-you")!),
+};
+
 const empty = view([], counts());
 const singlePlan = counts({ "plan-gate": 1 }, undefined, recovery.since);
 const singleRelease = counts({ "release-gate": 1 }, undefined, release.since);
@@ -191,6 +223,7 @@ export const APPROVALS_FIXTURES = {
   releaseTeam: view([releaseTeam], singleRelease),
   releaseEnd: view([releaseEnd], singleRelease),
   gateTimeout: view([timeout], counts({ escalation: 1 }, undefined, timeout.since)),
+  skillMissing: view([skillMissingApproval()], counts({ escalation: 1 }, undefined, ago(1800))),
   openOnly: view([flowProblems], counts({ escalation: 1 }, {})),
   lastAction: view([], counts(), { last: { actionId: "approved-plan", cardId: planGate.id, message: "Plan approved", at: ago(10), undoable: true, undoUntil: "next-block-start" } }),
   noFocusedProject: { ...empty, scope: { projectId: null, allProjects: false, reason: "no-focused-project" } },

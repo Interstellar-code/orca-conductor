@@ -1,0 +1,55 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 of 6 slots
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Settings":
+    - heading "Factory settings" [level=2]
+    - paragraph:
+      - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+      - code: .conductor/factory.json
+      - text: in this project. You confirm every change in the Conductor sidebar.
+    - button "Open factory.json"
+    - navigation "Settings sections":
+      - heading "Factory" [level=3]
+      - button "Automations"
+      - button "Intake"
+      - button "Archive"
+      - button "Capacity"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
+      - heading "Safety" [level=3]
+      - button "Gates and guardrails"
+      - button "Decisions"
+    - region "Capacity":
+      - heading "Capacity" [level=3]
+      - paragraph: How much runs at once.
+      - term: Items in flight Across all workstreams. One-off runs do not count. 6 of 6 slots
+      - definition:
+        - button "Decrease Items in flight": −
+        - text: "6"
+        - button "Increase Items in flight": +
+      - alert:
+        - text: "Could not load workstreams: The workstream catalog could not be read."
+        - button "Retry"
+      - paragraph:
+        - text: "The lowest limit wins: items in flight (6), the workstream's own cap, and each agent's At once (8 in total)."
+        - button "Agents →"
+    - status: No changes.
+    - button "Discard" [disabled]
+    - button "Review changes" [disabled]

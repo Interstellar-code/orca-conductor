@@ -41,6 +41,45 @@ describe("role capabilities", () => {
     expect(problems.join(" ")).toContain("missing");
     expect(configured.mcp.names).toEqual(["linear"]);
   });
+  it("does not mark uncertain shared-provider or unreadable-agent skills unavailable", () => {
+    const configured = { ...role, agent: "codex", skills: { mode: "add" as const, names: ["shared", "absent"] } };
+    const uncertain = {
+      skills: [{ name: "shared", agents: ["claude"], unknownFor: ["codex"] }],
+      mcp: [],
+      unknownAgents: { skills: ["codex"] },
+    };
+    expect(capabilityPlan(configured, uncertain).skills.names.map((entry) => entry.usable)).toEqual([true, true]);
+    expect(agentChangeNote(configured, "codex", uncertain)).toBeNull();
+    expect(capabilityProblems({ roles: [configured] }, uncertain)).toEqual([]);
+  });
+  it("distinguishes enabled and disabled registered MCP servers from unlisted servers", () => {
+    const configured = { ...role, mcp: { mode: "add" as const, names: ["enabled", "disabled", "unlisted"] } };
+    const catalog = { skills: [], mcp: [
+      { name: "enabled", agents: ["claude"] },
+      { name: "disabled", agents: ["codex"] },
+    ] };
+    expect(capabilityPlan(configured, catalog).mcp.names.map((entry) => entry.usable)).toEqual([true, false, true]);
+    expect(capabilityProblems({ roles: [configured] }, catalog).join(" ")).toContain("disabled");
+    expect(capabilityProblems({ roles: [configured] }, catalog).join(" ")).not.toContain("unlisted");
+  });
+  it("matches skill plugin names and MCP names without case sensitivity", () => {
+    const configured = {
+      ...role,
+      skills: { mode: "add" as const, names: ["REVIEW"] },
+      mcp: { mode: "add" as const, names: ["LINEAR"] },
+    };
+    const catalog = {
+      skills: [{ name: "plugin:review", agents: ["claude"] }],
+      mcp: [{ name: "linear", agents: ["claude"] }],
+    };
+    expect(capabilityPlan(configured, catalog).skills.names[0].usable).toBe(true);
+    expect(capabilityPlan(configured, catalog).mcp.names[0].usable).toBe(true);
+  });
+  it("does not reject a registered name when availability for the agent is unknown", () => {
+    const configured = { ...role, mcp: { mode: "add" as const, names: ["linear"] } };
+    const catalog = { skills: [], mcp: [{ name: "linear", agents: ["codex"], unknownFor: ["claude"] }] };
+    expect(capabilityPlan(configured, catalog).mcp.names[0].usable).toBe(true);
+  });
   it("adds the correct capability advice to member and formed role prompts", () => {
     const configured = { ...role, skills: { mode: "add" as const, names: ["review"] }, mcp: { mode: "only" as const, names: ["linear"] } };
     expect(memberSystemPrompt(team(), configured)).toContain("Skills for this role: use review when they fit your task.");

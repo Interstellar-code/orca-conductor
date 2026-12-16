@@ -1,0 +1,22 @@
+- text: "/Data flow Left: who takes part\\. Right: the parts of the collaboration mode\\. Lines show the latest flows; a moving dot means the last \\d+ seconds\\. Tap a part for its details\\./"
+- button "Orchestrator"
+- button "ui ui · out of credits":
+  - img
+  - text: ""
+- button "ui 2 ui · working":
+  - img
+  - text: ""
+- button "api api · working":
+  - img
+  - text: ""
+- button "tester tester · idle":
+  - img
+  - text: ""
+- button "docs docs · idle":
+  - img
+  - text: ""
+- 'button "Brief: Details"': Brief confirmed · 4 acceptance criteria brief sent to ui 2 3 h ago
+- 'button "Task board: Details"': Task board 2 in progress · 1 to do · 2 done api took T4 3 h ago
+- 'button "Plan approval: Details"': Plan approval 1 waiting · 3 approved · 0 sent back Orchestrator approved the plan of T4 3 h ago
+- 'button "Team board: Details"': "Team board 7 posts tester posted #7 3 h ago"
+- 'button "File claims: Details"': File claims 3 paths held tester was refused src/boot.ts 3 h ago

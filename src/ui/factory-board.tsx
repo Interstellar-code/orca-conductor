@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { parseBoardLink, type BoardProjectView, type BoardRoute } from "../shared/board-views";
 import { BoardHeader } from "./board/header";
+import { LimitChips } from "./board/limit-chips";
 import { boardRegistry } from "./board/registry";
 import { BoardShell } from "./board/shell";
 import { BoardStrip } from "./board/strip";
@@ -15,6 +16,7 @@ import { call, onPanelScope, orca, syncTheme } from "./orca";
 
 const reads: BoardReads = {
   summary: (scope) => call("factorySummary", scope),
+  capacity: (scope) => call("capacity", scope),
   settings: (scope) => call("factorySettings", scope),
   status: (scope) => call("factoryStatus", scope),
 };
@@ -97,13 +99,14 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     : projects ? <Empty icon="alert">{t("board.projectGone")} <Button onClick={() => selectScope("all")}>{t("board.scope.allProjects")}</Button></Empty>
     : <div role="status"><Spinner /> {t("board.loading")}</div>}</div>;
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation} subscribeScope={subscribeScope} scope={scope} refreshKey={refreshKey}
-    renderHeader={({ go, changeScope }) => <>
+    renderHeader={({ go, changeScope, tab }) => <>
       <BoardHeader projectName={project?.name} projectMissing={!project && selection === "project"}
         scope={selection ?? "project"} selectScope={(choice) => {
           if (choice !== selection) changeScope(() => selectScope(choice), choice === "project" ? projectId : undefined);
         }}
         data={bulk.data} now={now} loading={loading || readingCatalog} refresh={refreshScope} bulkAction={bulk.action} bulkBusy={bulk.busy}
-        openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })} />
+        openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })}
+        extraChips={<LimitChips go={go} from={tab} now={now} />} />
       {bulk.notice}
       {error && <p role="alert">{error}</p>}
       {draftError && <p role="alert">{t("board.workstreams.edit.recoveryReadFailed", { message: draftError })}</p>}
