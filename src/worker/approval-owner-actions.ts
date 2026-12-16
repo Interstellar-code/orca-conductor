@@ -117,12 +117,12 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
       const credit = isCreditRetry(awaiting) || (awaiting.code === "lead-never-started" && flow.replacement?.state === "failed");
       const limited = credit ? await limitedLead?.(item) : undefined;
       const linkedRunId = limited ? store.leadRun(limited.terminalId, false)?.id ?? null
-        : awaiting.runId ?? currentVisit(item)?.runId ?? stage?.runId ?? (credit ? null : input.runId);
+        : credit ? null : awaiting.runId ?? currentVisit(item)?.runId ?? stage?.runId ?? input.runId;
       if (input.runId && linkedRunId !== input.runId) throw new ApprovalActionRefused("stale", "The escalation now has a different run.");
       const run = linkedRunId ? store.get(linkedRunId) : undefined;
       if (run && (run.itemId !== item.id || (run.projectId && run.projectId !== item.projectId))) throw new ApprovalActionRefused("stale", "The recorded run no longer belongs to the item.");
       if (run?.stop) throw new ApprovalActionRefused("stale", "The run is stopping.");
-      const leadId = limited?.terminalId ?? run?.leadAgentId ?? stage?.leadId ?? null;
+      const leadId = credit ? limited?.terminalId ?? null : run?.leadAgentId ?? stage?.leadId ?? null;
       const lead = store.lead(leadId);
       const active = leadId ? store.leadRun(leadId, true) : undefined;
       if (active && active.itemId !== item.id) {

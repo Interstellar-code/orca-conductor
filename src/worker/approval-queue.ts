@@ -209,11 +209,11 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const targetFlow = target && project?.flows[target.workstream];
         const targetBlock = targetFlow && "flow" in targetFlow ? targetFlow.flow.blocks.find(({ id }) => id === target?.block) : undefined;
         const credit = isCreditRetry(awaiting);
-        const limitLead = credit || (awaiting.code === "lead-never-started" && flow.replacement?.state === "failed")
-          ? await deps.retryModels?.limitedLead(item) : undefined;
+        const limited = credit || (awaiting.code === "lead-never-started" && flow.replacement?.state === "failed");
+        const limitLead = limited ? await deps.retryModels?.limitedLead(item) : undefined;
         const runId = awaiting.runId ?? visit?.runId;
-        const run = limitLead ? runsByLead.get(limitLead.terminalId)
-          : (runId ? runsById.get(runId) : undefined) ?? (credit ? undefined : recentRuns.get(item.id));
+        const run = limited ? limitLead && runsByLead.get(limitLead.terminalId)
+          : (runId ? runsById.get(runId) : undefined) ?? recentRuns.get(item.id);
         // A timed-out gate is still the gate the owner has been waiting on: its age counts from the gate visit,
         // not from the timeout. The escalation time stays the card identity and is shown as its own field (#141).
         const waitingFrom = gate && reason ? gate.visitAt : since;

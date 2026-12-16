@@ -284,6 +284,17 @@ function revocationInput(action: GateActionReceipt, itemId: string) {
     approvalId: action.approvalId, grantOperationId: action.actionId, operationId: action.operationId, at: action.at };
 }
 
+function failedReplacement(flow: WorkItem["flow"]) {
+  const intent = flow?.replacement;
+  return intent?.state === "failed" && intent.visit === flow?.visit ? intent : undefined;
+}
+
+function needsCreditPredecessor(flow: NonNullable<WorkItem["flow"]>): boolean {
+  return isCreditRetry(flow.awaiting) && (flow.awaiting?.code !== "agent-off" || !!failedReplacement(flow));
+}
+
+const missingCreditPredecessor = "The limited lead could not be verified; take over before starting again.";
+
 export function createRetryModels({ runs, stageLead, isLimited, choices }: {
   runs: Pick<Store, "dir" | "lead" | "leads">;
   stageLead(item: WorkItem, project: EngineProject): Promise<ModelRef | undefined>;
@@ -293,13 +304,23 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
   async function limitedLead(item: WorkItem): Promise<LeadSession | undefined> {
     const flow = item.flow;
     if (!flow?.visit) return;
-    if (flow.replacement?.state === "failed" && flow.replacement.visit === flow.visit) {
-      return runs.lead(flow.replacement.predecessorLeadId);
+    const { visit, workstream, block } = flow;
+    async function bindingOf(lead: LeadSession) {
+      if (lead.projectId !== item.projectId || lead.factory?.itemId !== item.id) return;
+      const binding = await verifyStageBinding(runs.dir, lead);
+      if (binding?.workstream === workstream && binding?.blockId === block) return binding;
     }
-    const candidates = runs.leads().filter((lead) => !lead.endedAt && lead.factory?.itemId === item.id && lead.projectId === item.projectId
-      && "visit" in lead.factory && lead.factory.visit === flow.visit).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const failed = failedReplacement(flow);
+    if (failed) {
+      const prior = runs.lead(failed.predecessorLeadId);
+      // The persisted retry can reopen the block on a new visit while retaining this signed predecessor.
+      if (prior && await bindingOf(prior)) return prior;
+    }
+    const candidates = runs.leads().filter((lead) => lead.factory?.itemId === item.id && lead.projectId === item.projectId
+      && "visit" in lead.factory && lead.factory.visit === visit)
+      .sort((a, b) => Number(!!a.endedAt) - Number(!!b.endedAt) || b.createdAt.localeCompare(a.createdAt));
     for (const lead of candidates) {
-      if ((await verifyStageBinding(runs.dir, lead))?.visit === flow.visit) return lead;
+      if ((await bindingOf(lead))?.visit === visit) return lead;
     }
   }
 
@@ -315,6 +336,7 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
   }
 
   async function recommend(item: WorkItem, project: EngineProject, lead: LeadSession | undefined) {
+    if (!lead && item.flow && needsCreditPredecessor(item.flow)) return { next: null, why: missingCreditPredecessor };
     const runtime = await from(item, project, lead);
     const own = runtime && !modelBlockReason(runtime, project.settings) ? runtime : null;
     const none = { next: null, why: "No model in the chain is free." };
@@ -531,15 +553,17 @@ export function createGateService({ items, state, writer, approvals, project, cl
           model = next;
         }
         cause = credit ? awaiting.code === "agent-off" ? "agent-off" : "limit" : "retry";
-        const failed = flow.replacement?.state === "failed" && flow.replacement.visit === flow.visit ? flow.replacement : undefined;
-        const needsReplacement = credit && (awaiting.code !== "agent-off" || !!failed);
+        const failed = failedReplacement(flow);
+        const needsReplacement = needsCreditPredecessor(flow);
         if (needsReplacement && lead && runs) {
-          const prior = (failed?.predecessorRunId ? runs.get(failed.predecessorRunId) : undefined) ?? runs.leadRun(lead.terminalId, false);
+          const retryRun = failed?.predecessorLeadId === lead.terminalId ? failed.predecessorRunId : null;
+          const prior = (retryRun ? runs.get(retryRun) : undefined) ?? runs.leadRun(lead.terminalId, false);
           if (prior?.stop) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The old run is stopping.");
-          replacement = { id: operationId, visit: flow.visit!, predecessorLeadId: lead.terminalId, predecessorRunId: prior?.id ?? null,
+          replacement = { id: operationId, visit: flow.visit!, predecessorLeadId: lead.terminalId,
+            predecessorRunId: prior?.id ?? retryRun ?? awaiting.runId ?? null,
             successorRunId: runs.newId(), cause, origin: "owner-retry", to: model, state: "pending", at };
         } else if (needsReplacement) {
-          throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The limited lead could not be verified; take over before starting again.");
+          throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", missingCreditPredecessor);
         }
       }
       const result = step({ ...current, itemId, projectId, at, paused }, flow, { type: "retry", authorizationId: operationId, model, cause, replacement });

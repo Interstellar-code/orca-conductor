@@ -77,25 +77,20 @@ function withFlow(workstream: string, flow: Flow) {
 }
 
 describe("worker approvals queue", () => {
-  it("enables a held card's original model once its limit expires with no fallback chain", async () => {
+  it("keeps Retry disabled if a held card has no verified predecessor even when the stage model is free", async () => {
     const workstream = "development";
     const block = "qa";
     const { itemId } = await park(workstream, block);
     const item = (await items.get(itemId))!;
     await items.setFlowState(itemId, { ...item.flow!, pendingEffect: null, awaiting: { kind: "decision", code: "decision-held", point: "stuck", at,
       reason: "Usage limit", continuation: { kind: "same-stage", target: { workstream, block } } } }, "waiting", at);
-    let limited = true;
     const retryModels = createRetryModels({ runs: new Store(namespace),
       stageLead: async () => ({ agent: "claude", model: "sonnet", effort: null }),
-      isLimited: () => limited ? { since: at, resetsAt: now } : null,
+      isLimited: () => null,
     });
     const { queue } = services(retryModels);
     expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [
-      { name: "retry", enabled: false, why: expect.stringContaining("Earliest reset") }, { name: "take-over", enabled: true },
-    ] }]);
-    limited = false;
-    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: "claude:sonnet", actions: [
-      { name: "retry", enabled: true }, { name: "take-over", enabled: true },
+      { name: "retry", enabled: false, why: expect.stringContaining("could not be verified") }, { name: "take-over", enabled: true },
     ] }]);
   });
 

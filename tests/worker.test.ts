@@ -1245,6 +1245,115 @@ describe("factory lead limit handling", () => {
     expect((await api.leadRuns({ terminalId: successor.leadAgentId }))).toEqual(expect.arrayContaining([expect.objectContaining({ restart: successor.restart })]));
   });
 
+  it.each([
+    ["escalation", "retry"], ["held", "retry"],
+    ["escalation", "take-over"], ["held", "take-over"],
+    ["escalation", "different visit"], ["held", "different visit"], ["held", "unverified"],
+  ] as const)("handles an ended lead on a %s card: %s", async (kind, action) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: kind === "held" ? "hold" : "escalate" };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, connect, emit, hit, ownerPorts, original, run, approvals } = await factory(settings, true, { plan: true });
+    const runId = run!.id;
+    const memberId = "builder";
+    if (action === "retry") {
+      const at = clock();
+      await store.mutate(runId, (current) => finishMember(
+        upsertMember(current, { agentId: memberId, role: "writer", title: "Builder", task: "Write" }, at),
+        memberId, "completed", null, at));
+    }
+    await emit(hit());
+    await store.patchLead(original, { endedAt: clock() });
+    if (kind === "held") {
+      // A predecessor may already have been closed (for example by an older worker).
+      await store.mutate(runId, (current) => endRun(current, { endReason: "lead-gone", now: clock() }));
+    } else await endOrphanedRuns();
+    expect(store.get(runId)?.status).toBe("closed");
+
+    if (action === "different visit") {
+      await items.withFlowLock(async (save) => {
+        const { item, revision } = (await items.routeSnapshot(id))!;
+        await save(id, { ...item.flow!, visit: "another-visit" }, item.status, clock(), { expectedRevision: revision });
+      });
+    } else if (action === "unverified") {
+      const binding = store.lead(original)!.factory!;
+      await store.patchLead(original, { factory: { ...binding, briefDigest: "forged" } });
+    }
+    if (action === "retry") {
+      if (kind === "held") fake.busy(original);
+      else fake.gone.add(original);
+      fake.agents.set(memberId, { ...fake.agents.get(original)!, terminalId: memberId,
+        state: kind === "held" ? "blocked" : "working" });
+    }
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    const { queue, context, ownerActions } = ownerPorts(restarted);
+    const [card] = (await queue.read(context)).cards;
+    const unverified = action === "different visit" || action === "unverified";
+    expect(card).toMatchObject({ kind, retryModel: unverified ? null : "claude:sonnet" });
+    const selector = { cardId: card!.id, revision: card!.revision };
+    if (action === "different visit" || action === "unverified") {
+      expect(card!.actions).toContainEqual(expect.objectContaining({ name: "retry", enabled: false }));
+      const command = prepareOwnerAction(await queue.resolve(context, card!.id), selector, { name: "take-over" });
+      expect(await ownerActions.perform(command, owner("take-over-other-visit"))).toMatchObject({ ok: true });
+      expect((await items.get(id))?.flow?.takenOver?.cleanup).toMatchObject({ leadId: null, terminals: [] });
+      expect(fake.gone.has(original)).toBe(false);
+      expect(fake.launched).toHaveLength(1);
+      return;
+    }
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), selector, { name: action });
+    expect(await ownerActions.perform(command, owner(`ended-lead-${action}`))).toMatchObject({ ok: true });
+    if (action === "take-over") {
+      expect((await items.get(id))?.flow?.takenOver?.cleanup).toMatchObject({ leadId: original, runId });
+      expect(fake.gone.has(original)).toBe(true);
+      expect(fake.launched).toHaveLength(1);
+      return;
+    }
+    const pending = (await items.get(id))?.flow?.replacement;
+    expect(pending).toMatchObject({ predecessorLeadId: original, predecessorRunId: runId });
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle(memberId);
+    if (kind === "held") {
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      fake.idle(original);
+    }
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.gone.has(original)).toBe(true);
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+    expect(store.activeRuns().map(({ id }) => id)).toEqual([pending!.successorRunId]);
+    expect((await approvals.readApprovalRecords()).map(({ status }) => status)).toEqual(["used"]);
+  });
+
+  it("enables Retry on the verified held lead's original model after reset with no fallback chain", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: "hold" };
+    const { emit, hit, ownerPorts, original, limits, engine } = await factory(settings);
+    fake.idle(original);
+    const reset = new Date(Date.now() + 30 * 60_000).toISOString();
+    limits.set("omp:fast", { since: clock(), resetsAt: reset });
+    await emit(hit(reset));
+    const { queue, context, ownerActions } = ownerPorts();
+    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [
+      { name: "retry", enabled: false, why: expect.stringContaining("Earliest reset") }, { name: "take-over", enabled: true },
+    ] }]);
+    limits.clear();
+    const [card] = (await queue.read(context)).cards;
+    expect(card).toMatchObject({ kind: "held", retryModel: "omp:fast", actions: [
+      { name: "retry", enabled: true }, { name: "take-over", enabled: true },
+    ] });
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+    expect(await ownerActions.perform(command, owner("held-retry-after-reset"))).toMatchObject({ ok: true });
+    await engine.tick();
+    expect(fake.launched.map(({ agent, model }) => [agent, model])).toEqual([["omp", "fast"], ["omp", "fast"]]);
+  });
+
   it("releases a held no-run lead once on the selected model after Pause and a worker restart", async () => {
     const settings = defaultFactorySettings();
     settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
