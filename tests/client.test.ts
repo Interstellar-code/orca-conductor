@@ -27,7 +27,7 @@ import { WorkItems } from "../src/worker/work-items";
 import { handleClient, handleOwnerAction, parseArgs, type ClientDeps } from "../src/worker/client";
 import { shellWords } from "../src/worker/hooks";
 import { clientPathsFile, currentFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
-import type { LeadView, ProjectView, RunListPage, RunListQuery, StartInput } from "../src/shared/views";
+import type { LeadView, ProjectView, RunListPage, RunListQuery, SkillsView, StartInput } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { EventsQuery, IntakeApi, ItemsQuery, WorkItemSummary } from "../src/shared/views";
 import { intakeIssuesFixture, intakePendingFixture, partialIntakeSweepFixture } from "./fixtures/intake-view";
@@ -182,6 +182,72 @@ describe("limits CLI", () => {
     const help = (await harness().run("help")).text;
     expect(help).toContain("orca-conductor limits");
     expect(help).toContain("orca-conductor limits clear <model|key>");
+  });
+});
+
+describe("skills CLI", () => {
+  const entries: SkillsView["entries"] = [
+    { name: "review", kind: "skill", source: "user", agents: ["claude"] },
+    { name: "codegraph", kind: "mcp", source: "user", agents: ["codex"] },
+  ];
+  const view: SkillsView = {
+    scan: {
+      scannedAt: "2026-12-16T10:00:00.000Z", scanning: false, cli: "ok",
+      agents: { claude: { skills: "ok", mcp: "off" }, codex: { skills: "ok", mcp: "ok" } },
+      entries, sharedSkillNames: [],
+    },
+    entries,
+    givenTo: {
+      review: [{ label: "Builders · reviewer", route: { tab: "teams", projectId: "p1", team: "web" } }],
+      codegraph: [{ label: "stage Build", route: { tab: "workstreams", projectId: "p1", workstream: "dev", block: "build" } }],
+    },
+    problems: [],
+  };
+  const commands = (rejectRescan = false) => {
+    const skills = vi.fn(async (_selector: unknown) => view);
+    const skillsRescan = vi.fn(async (_selector: unknown) => {
+      if (rejectRescan) throw new Error("Scan failed");
+      return view;
+    });
+    const api = { skills, skillsRescan } as unknown as Api;
+    const run = (...args: string[]) => handleClient(
+      { command: "skills", input: { args }, terminalId: null, workspaceId: null, userDataPath: null, cwd: "/work/place", client: true },
+      { api, lastReply: async () => null, send: async () => false, state: () => null, workspaces: async () => [] },
+    );
+    return { run, skills, skillsRescan };
+  };
+
+  it("returns the exact view and defaults to a machine-only query", async () => {
+    const { run, skills, skillsRescan } = commands();
+    expect(await run("--json")).toMatchObject({ isError: false, data: view });
+    expect(skills).toHaveBeenCalledExactlyOnceWith({});
+    expect(skillsRescan).not.toHaveBeenCalled();
+  });
+
+  it("forwards explicit project ids and caller-relative paths to both operations", async () => {
+    const { run, skills, skillsRescan } = commands();
+    expect(await run("--project", "p1", "--json")).toMatchObject({ isError: false, data: view });
+    expect(await run("rescan", "--project", "src/../app", "--json")).toMatchObject({ isError: false, data: view });
+    expect(skills).toHaveBeenCalledExactlyOnceWith({ projectId: "p1" });
+    expect(skillsRescan).toHaveBeenCalledExactlyOnceWith({ workspacePath: "/work/place/app" });
+    expect(await run("rescan", "--json")).toMatchObject({ isError: false, data: view });
+    expect(skillsRescan).toHaveBeenLastCalledWith({});
+  });
+
+  it("prints names and their use labels", async () => {
+    const { run } = commands();
+    const result = await run("--project", "p1");
+    expect(result.isError).toBe(false);
+    for (const text of ["review", "codegraph", "Builders · reviewer", "stage Build"]) {
+      expect(result.text).toContain(text);
+    }
+  });
+
+  it("reports a rejected rescan as an error", async () => {
+    const { run, skillsRescan } = commands(true);
+    const result = await run("rescan", "--project", "p1");
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining("Scan failed") });
+    expect(skillsRescan).toHaveBeenCalledExactlyOnceWith({ projectId: "p1" });
   });
 });
 

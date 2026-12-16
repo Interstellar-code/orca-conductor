@@ -658,12 +658,138 @@ it("includes bounded focused-project sessions beyond the global recent limit", a
   expect(state.leads.filter((entry) => entry.projectId === "project-b")).toHaveLength(40);
 });
 
+let restoreSkillsCli: () => void;
 beforeEach(async () => {
+  const mock = vi.spyOn(OrcaAdapter.prototype, "skillsInstalled").mockResolvedValue({ skills: [] });
+  restoreSkillsCli = () => { mock.mockRestore(); };
   root = mkdtempSync(join(tmpdir(), "oat-"));
   fake = new FakeOrca();
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+});
+afterEach(() => restoreSkillsCli());
+
+it("serves one background skills scan to the Board, the catalogue and concurrent rescans", async () => {
+  const home = realpathSync(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const projectId = "skills-project";
+  const checkout = join(home, "checkout");
+  const file = ".conductor/teams/build.team.json";
+  const flow = FLOW_PRESETS.find(({ id }) => id === "docs")!.flow;
+  const command = "private-fixture-command";
+  const url = "https://invalid.example/private";
+  const token = "private-fixture-token";
+  const inventory = { skills: [{ id: command, description: `${url} ${token}`, name: "available", providers: ["claude"], sourceKind: "plugin", sourceLabel: "Tools" }] };
+  mkdirSync(join(checkout, dirname(file)), { recursive: true });
+  writeFileSync(join(checkout, file), JSON.stringify({
+    version: 1, name: "Build Team", lead: { agent: "claude" },
+    roles: [{ name: "builder", agent: "codex", skills: { mode: "add", names: ["available", "plugin:review"] } }],
+  }));
+  mkdirSync(join(checkout, ".conductor", "workstreams"), { recursive: true });
+  writeFileSync(join(checkout, ".conductor", "workstreams", "docs.flow.json"), JSON.stringify({
+    ...flow, blocks: flow.blocks.map((block) => block.kind === "team" ? { ...block, team: "build", skills: ["review"] } : block),
+  }));
+  writeFileSync(join(checkout, ".conductor", "workstreams", "preset-docs.flow.json"), JSON.stringify({
+    ...flow, blocks: flow.blocks.map((block) => block.kind === "team" ? { ...block, team: "preset:skills-preset", skills: [] } : block),
+  }));
+  const preset = {
+    id: "skills-preset", updatedAt: "2026-12-16T12:00:00.000Z",
+    team: { version: 1, name: "Preset Team", lead: { agent: "claude" },
+      roles: [{ name: "writer", agent: "claude", skills: { mode: "add", names: ["available"] } }] },
+  };
+  const storage = new Map<string, unknown>([["presets", [preset, { ...preset, id: "unused-preset" }]]]);
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  type Context = Parameters<Handler>[1];
+  const handlers = new Map<string, Handler>();
+  const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+  const logs: string[] = [];
+  let finish!: (listing: unknown) => void;
+  const startup = new Promise((resolve) => { finish = resolve; });
+  let scans = 0;
+  let nextListing: unknown = inventory;
+  const post = vi.fn<OrcaWorker["panels"]["post"]>();
+  restoreSkillsCli();
+  const rawCli = vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("not available in this test"));
+  const runCli = vi.spyOn(OrcaAdapter.prototype, "runCli").mockImplementation(async <T,>(args: string[]) => {
+    if (args[0] === "skills") {
+      expect(logs.some((log) => log.includes("ready: socket"))).toBe(true);
+      scans++;
+      return (scans === 1 ? await startup : nextListing) as T;
+    }
+    if (args[0] === "mcp") return { servers: [{ name: "private-server", agentsOff: null, command, url, env: { TOKEN: token } }] } as T;
+    return (args.join(" ") === "agent installed" ? { agents: [{ id: "claude" }, { id: "codex" }] } : {}) as T;
+  });
+  const host: OrcaWorker = { ...worker, host: {
+    has: () => false,
+    call: async <T,>(method: string) => (method === "project.list"
+      ? { projects: [{ id: projectId, name: "Skills project", path: checkout, hostId: "local" }] } : {}) as T,
+  }, panels: {
+    handle: (name, handler) => { handlers.set(name, handler); return { dispose() {} }; },
+    post,
+  }, storage: {
+    get: async (key) => storage.get(key) ?? null,
+    set: async (key, value) => { storage.set(key, value); },
+  }, log: (message) => logs.push(message) };
+  const call = (name: string, input: { projectId?: string } = {}) => handlers.get(`api.${name}`)!(input, board);
+  const selector = { projectId };
+  try {
+    await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
+    expect(scans).toBe(1);
+    expect(await call("skills")).toMatchObject({ scan: { scanning: true, scannedAt: null }, givenTo: {}, problems: [] });
+    const waiting = call("skillsRescan", selector);
+    post.mockClear();
+    finish(inventory);
+    const view = await waiting;
+    expect(scans).toBe(1);
+    expect(post).toHaveBeenCalledWith("changed", { runs: [] });
+    expect(view).toMatchObject({
+      scan: { scanning: false, entries: [{ name: "available", kind: "plugin-skill", source: "Tools", agents: ["claude"] }] },
+      entries: [{ name: "available" }, { name: "plugin:review", agents: [] }],
+      givenTo: {
+        available: [
+          { label: "Build Team · builder", route: { tab: "teams", projectId, team: file } },
+          { label: "Preset Team · writer", route: { tab: "teams", projectId, team: "preset:skills-preset" } },
+        ],
+        review: [
+          { label: "Build Team · builder", route: { tab: "teams", projectId, team: file } },
+          { label: "stage Write", route: { tab: "workstreams", projectId, workstream: "docs", block: "write" } },
+        ],
+      },
+      problems: [
+        { name: "available", agents: ["codex"], allMissing: true },
+        { name: "plugin:review", agents: ["codex"], allMissing: true },
+        { name: "review", agents: ["claude", "codex"], allMissing: true },
+      ],
+    });
+    expect(await call("capabilityCatalog")).toMatchObject({
+      skills: [{ name: "available", source: "Tools", agents: ["claude"] }], mcp: [],
+    });
+    expect(await call("skills", selector)).toEqual(view);
+
+    nextListing = { skills: [{ providers: null, command, url, token }] };
+    const failed = await call("skillsRescan", selector);
+    expect(scans).toBe(2);
+    expect(failed).toMatchObject({ scan: { agents: { claude: { skillsError: { kind: "unreadable" } } }, entries: [{ name: "available" }] }, problems: [] });
+    expect(await call("capabilityCatalog")).toMatchObject({ unknownAgents: { skills: ["claude", "codex"] } });
+    for (const privateField of [command, url, token]) {
+      expect(JSON.stringify(view)).not.toContain(privateField);
+      expect(JSON.stringify(failed)).not.toContain(privateField);
+    }
+    expect(runCli.mock.calls.some(([args]) => args[0] === "mcp")).toBe(false);
+
+    const scanFile = join(home, ".orca-conductor", "skills-scan.json");
+    rmSync(scanFile);
+    mkdirSync(scanFile);
+    await expect(call("skillsRescan", selector)).rejects.toThrow("Could not save the skills scan cache.");
+  } finally {
+    finish(inventory);
+    deactivateWorker();
+    rawCli.mockRestore();
+    runCli.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("member limit fallback", () => {

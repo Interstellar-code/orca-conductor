@@ -13,6 +13,7 @@ import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeReq
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { isTeamMode, TEAM_MODES, type TeamMode } from "../shared/modes";
 import { resolveTarget } from "../shared/routing";
+import { skillNameKey } from "../shared/skills";
 import { matchPreset, teamTitle, type Preset } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
 import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
@@ -712,6 +713,33 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     case "--help":
     case "-h":
       return ok([CLIENT_HELP], { help: CLIENT_HELP });
+
+    case "skills": {
+      const project = text(flags.project);
+      const rescan = words[0] === "rescan";
+      if (words.length !== (rescan ? 1 : 0) || isBlankFlag(flags.project) ||
+        (flags.json !== undefined && flags.json !== true) || Object.keys(flags).some((flag) => flag !== "project" && flag !== "json")) {
+        return fail(`Use ${CLIENT_BIN} skills [rescan] [--project <id|path>] [--json].`);
+      }
+      const selector = project ? factorySelector(request.cwd, project) : {};
+      try {
+        const view = await (rescan ? api.skillsRescan(selector) : api.skills(selector));
+        const { scan, entries, givenTo, problems } = view;
+        const diagnostic = Object.values(scan.agents).find((agent) => agent?.skillsError)?.skillsError?.text;
+        const status = scan.cli === "missing" ? "Could not read skills from Orca: the CLI was not found."
+          : diagnostic ? `Could not read skills from Orca: ${diagnostic}`
+            : scan.scanning ? "Scanning skills on this Mac…"
+              : !scan.scannedAt ? "Not scanned yet." : `Mac · scanned ${age(scan.scannedAt, now())} ago`;
+        return ok([status, ...entries.map(({ name, kind, agents }) => {
+          const key = skillNameKey(name);
+          const uses = Object.hasOwn(givenTo, key) ? givenTo[key] : [];
+          return `${name} · ${kind} · ${agents.join(", ") || "—"}${uses.map(({ label }) => ` · ${label}`).join("")}`;
+        }),
+        ...problems.map(({ label, name, kind, agents }) => `${label}: ${name} ${kind === "mcp" ? "is turned off for" : "is not installed for"} ${agents.join(", ")}`)], view);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : "Could not read the skills view.");
+      }
+    }
 
     case "projects": {
       const state = await api.state();
