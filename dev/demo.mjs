@@ -16,7 +16,7 @@ const { values } = parseArgs({ options: { compare: { type: "string" }, "skip-bui
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "conductor-demo-"));
 process.on("exit", () => rmSync(temp, { recursive: true, force: true }));
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(0));
 
 /** Builds one version's pages and its openBoard handler. */
 async function prepare(root, name) {
@@ -95,5 +95,9 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     send(500, "text/plain", String(error));
   }
+});
+server.on("error", (error) => {
+  console.error(error.code === "EADDRINUSE" ? `Port ${values.port} is in use: stop the other demo or pass --port <n>.` : String(error));
+  process.exit(1);
 });
 server.listen(Number(values.port), "127.0.0.1", () => console.log(`demo ready: http://127.0.0.1:${server.address().port}/`));
