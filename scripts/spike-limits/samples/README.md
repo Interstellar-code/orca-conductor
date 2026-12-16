@@ -36,9 +36,11 @@ For entries in `phrases.json`, use `reset: "clock-time"`, `"duration"`,
 source), `reset`, `cliVersions` (array), `verified` (boolean), `ref` (URL or
 sample path), `sourceDate`, and `sample` (documented text for an unverified
 entry). Do not invent phrases; a phrase without a captured sample stays
-`verified: false`. Reset extraction recognizes numeric clock times, durations
-in seconds through days, ISO dates and month-name dates (including ordinal
-days). A weekday or date before a clock time is kept with it. The matcher
+`verified: false`. Reset extraction recognizes numeric clock times, ISO dates,
+month-name dates (including ordinal days), and durations in seconds through
+days. Durations can use words or compact `d`, `h`, `m`, `s` units, joined or
+spaced (for example `2h30m` or `2h 30m`). A weekday or date before a clock
+time is kept with it. The matcher
 keeps `UTC` and `GMT` with optional signed offsets (for example `GMT+5:30`),
 common uppercase abbreviations such as `EST` and `PST`, and parenthesized
 region zones such as `(America/New_York)`. It does not treat an arbitrary

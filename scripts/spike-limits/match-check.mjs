@@ -15,7 +15,7 @@ const clock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?\b`;
 const zone = /[ \t]+(?:(?:UTC|GMT)(?:[+−-]\d{1,2}(?::[0-5]\d)?)?\b|(?:[ECMP][SD]T|CES?T|EES?T|JST|KST|A[EW]ST|AEDT|NZ[SD]T)\b|\([A-Za-z_]+(?:\/[A-Za-z_+-]+)+\))/y;
 const resets = {
   "clock-time": new RegExp(String.raw`\b(?:(?:${weekday}|${date}),?\s+)?${clock}`, "i"),
-  duration: /\b\d+\s*(?:seconds?|minutes?|hours?|days?)(?:\s+(?:and\s+)?\d+\s*(?:seconds?|minutes?|hours?|days?))*\b/i,
+  duration: /\b\d+\s*(?:seconds?|minutes?|hours?|days?)(?:\s+(?:and\s+)?\d+\s*(?:seconds?|minutes?|hours?|days?))*\b|(?<![\w.-])\d+(?:\.\d+)?[dhms](?:[ \t]*\d+(?:\.\d+)?[dhms])*(?![\w-])/i,
   date: new RegExp(String.raw`\b${date}(?:,?\s+${clock})?`, "i"),
 };
 
@@ -83,7 +83,10 @@ function selfTest() {
   try {
     mkdirSync(join(root, "samples", "claude"), { recursive: true });
     const phrases = Object.fromEntries(agents.map((agent) => [agent, []]));
-    phrases.claude.push({ id: "synthetic", pattern: "synthetic limit", reset: "clock-time" });
+    phrases.claude.push(
+      { id: "synthetic", pattern: "synthetic limit", reset: "clock-time" },
+      { id: "synthetic-duration", pattern: "synthetic quota", reset: "duration" },
+    );
     writeFileSync(join(root, "phrases.json"), JSON.stringify(phrases));
     const sample = (kind, text) => `agent: claude | cli: test | date: 2026-01-01 | capture: synthetic | kind: ${kind}\n${text}\n`;
     const first = join(root, "samples", "claude", "a.txt");
@@ -109,6 +112,10 @@ function selfTest() {
     ]) {
       writeFileSync(first, sample("limit", body));
       assert.equal(check(root)[0].reset, expected);
+    }
+    for (const duration of ["2h30m", "2h5m", "2h 5m", "45m", "3d2h", "30m15s", "1.5s", "2 hours and 5 minutes", "5mb", "3d-model"]) {
+      writeFileSync(first, sample("limit", `Synthetic quota; resets in ${duration}.`));
+      assert.equal(check(root)[0].reset, ["5mb", "3d-model"].includes(duration) ? null : duration, duration);
     }
     writeFileSync(second, sample("limit", "private@example.invalid"));
     assert.throws(() => check(root), /Sample refused: email pattern detected/);
