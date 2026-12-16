@@ -27,6 +27,12 @@ test("A shared workstream and the shared group both render their own teams", asy
   await expect(page.locator(".overview-group").filter({ hasText: "Shared" })).toBeVisible();
   await expect(page.locator(".overview-team-heading").filter({ hasText: "plan-review" })).toBeVisible();
   await expect(page.getByText("qa-live", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Shared", exact: true }).click();
+  await expect(page.locator(".overview-group strong")).toHaveText(["Shared"]);
+  await expect(page.locator(".overview-team-heading strong")).toHaveText(["qa-live", "release"]);
+  await page.getByRole("button", { name: "Development", exact: true }).click();
+  await expect(page.locator(".overview-group strong")).toHaveText(["Development"]);
+  await expect(page.locator(".overview-team-heading strong")).toHaveText(["plan-review", "plan-build"]);
 });
 
 for (const result of ["success", "error", "transport"] as const) test(`Overview standalone report without Runs: ${result}`, async ({ page }) => {
@@ -46,6 +52,88 @@ for (const result of ["success", "error", "transport"] as const) test(`Overview 
 });
 
 const directOverview = { tab: "overview", scenario: "direct-seven", production: true } as const;
+
+test("Overview badges isolate one group, its arrows and its accessible entries", async ({ page }) => {
+  const errors = await openBoardPage(page, directOverview);
+  const legend = page.locator(".overview-legend");
+  const flow = page.getByRole("region", { name: "Factory flow" });
+  const numbers = flow.getByRole("list", { name: "Factory flow in numbers" });
+  const direct = legend.getByRole("button", { name: "Direct runs" });
+  const support = legend.getByRole("button", { name: "Support" });
+  const edges = () => flow.locator("[data-edge-id]").evaluateAll((elements) => elements.map((el) => el.getAttribute("data-edge-id")).sort());
+  const fixed = ["from-you", "intake-github", "intake-manual", "tick", "to-you"];
+  await expect(legend.getByRole("button")).toHaveText(["Development", "Support", "Shared", "Direct runs"]);
+  await expect(legend.getByText("Gate")).toBeVisible();
+  await support.press("Enter");
+  await expect(support).toHaveAttribute("aria-pressed", "true");
+  await expect(flow.locator(".overview-group strong")).toHaveText(["Support"]);
+  await expect(numbers).toContainText("bug-triage");
+  await expect(numbers).not.toContainText(/plan-review|qa-live|Review the release notes/);
+  expect(await edges()).toEqual([...fixed, "start:bug-triage", "start:bug-fix"].sort());
+  await direct.press("Space");
+  await expect(support).toHaveAttribute("aria-pressed", "false");
+  await expect(direct).toHaveAttribute("aria-pressed", "true");
+  await expect(flow.locator(".overview-group strong")).toHaveText(["Direct runs"]);
+  await expect(flow.locator(".overview-empty-teams")).toHaveCount(0);
+  await expect(flow.locator(".overview-direct-card")).toHaveCount(4);
+  await expect(numbers).toContainText("Inspect logs");
+  await expect(numbers).not.toContainText(/plan-review|bug-triage/);
+  expect(await edges()).toEqual(fixed);
+  await direct.click();
+  await expect(legend.getByRole("button", { pressed: true })).toHaveCount(0);
+  await expect(flow.locator(".overview-group strong")).toHaveText(["Development", "Support", "Shared", "Direct runs"]);
+  await expect(numbers).toContainText("plan-review");
+  expect(errors).toEqual([]);
+});
+
+test("Overview keeps the filter across tabs and forgets it after a project change", async ({ page }) => {
+  await openBoardPage(page, directOverview);
+  await page.getByRole("tab", { name: "All projects" }).click();
+  const shared = page.getByRole("button", { name: "Shared", exact: true });
+  await shared.click();
+  const nav = page.getByRole("navigation", { name: "Factory views" });
+  await nav.getByRole("button", { name: "Teams" }).click();
+  await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+  await nav.getByRole("button", { name: "Overview" }).click();
+  await expect(shared).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".overview-group strong")).toHaveText(["Shared"]);
+  const project = page.getByRole("combobox");
+  await project.selectOption("api");
+  await expect(page.getByText("api-maintenance", { exact: true })).toBeVisible();
+  await project.selectOption("web");
+  await expect(shared).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".overview-group")).toHaveCount(4);
+});
+
+test("Overview clears a vanished Direct runs selection even if new runs arrive", async ({ page }) => {
+  await openBoardPage(page, { ...directOverview, scenario: "direct-refresh" });
+  const direct = page.getByRole("button", { name: "Direct runs", exact: true });
+  const change = (count: number) => page.evaluate((count) => {
+    const fixture = window.__boardFixture;
+    if (!("setDirectRefreshCount" in fixture) || typeof fixture.setDirectRefreshCount !== "function") throw new Error("Missing direct refresh fixture");
+    fixture.setDirectRefreshCount(count, true);
+  }, count);
+  await direct.click();
+  await expect(page.locator(".overview-group strong")).toHaveText(["Direct runs"]);
+  await change(0);
+  await expect(direct).toHaveCount(0);
+  await expect(page.locator(".overview-group")).toHaveCount(4);
+  await change(1);
+  await expect(direct).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".overview-group")).toHaveCount(5);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`Overview filtered flow in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openBoardPage(page, { ...directOverview, theme });
+    const overview = page.getByRole("region", { name: "Overview", exact: true });
+    await overview.getByRole("button", { name: "Support", exact: true }).click();
+    await expect(overview.locator(".overview-group strong")).toHaveText(["Support"]);
+    await expectLook(page, overview, `board-overview-filtered-${theme}.png`);
+    await expectNoSideScroll(page);
+  });
+}
 
 test("Overview refreshes direct runs on changes and every 15 seconds", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-12-08T16:59:00Z") });

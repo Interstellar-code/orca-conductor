@@ -1,11 +1,11 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { Button, Spinner } from "../../kit";
 import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
-import { groupKey } from "./flow-layout";
+import { DIRECT_RUNS, groupKey, hasDirectRuns, hasGroup } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { useOverview } from "./use-overview";
 
@@ -15,8 +15,10 @@ type OverviewProps = BoardTabProps & {
   read(selector: { projectId: string }, signal: AbortSignal): Promise<BoardOverviewView>;
 };
 
+type OverviewState = { picked?: string; filter?: { projectId: string; key: string } };
+
 export function OverviewTab(props: OverviewProps) {
-  const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as { picked?: string };
+  const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as OverviewState;
   const { scope, projects } = props;
   const all = "allProjects" in scope;
   const projectId = all ? projects.find((project) => project.projectId === state.picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
@@ -32,15 +34,24 @@ export function OverviewTab(props: OverviewProps) {
         {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
       </select>
     </label>}
-    <ProjectFlow key={projectId} projectId={projectId} {...props} />
+    <ProjectFlow key={projectId} projectId={projectId} state={state} {...props} />
     </div>
   </section>;
 }
 
-function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: OverviewProps & { projectId: string | null }) {
+function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, setViewState }: OverviewProps & { projectId: string | null; state: OverviewState }) {
   const { view, error, loading, retry, now } = useOverview(projectId, refreshKey, read);
   const [reportError, setReportError] = useState<string | null>(null);
+  const selected = state.filter?.projectId === projectId ? state.filter.key : undefined;
+  useEffect(() => {
+    if (state.filter && (!selected || (view && !hasGroup(view, selected)))) setViewState({ picked: state.picked });
+  }, [state, selected, view, setViewState]);
   if (!projectId || view?.scope.reason === "no-focused-project") return <p className="muted">{t("app.noFocusedProject")}</p>;
+  const badge = (key: string, label: string, tone: string) => <button key={key} type="button" className="row overview-legend-item"
+    style={{ "--legend-tone": tone } as CSSProperties} aria-pressed={selected === key}
+    onClick={() => setViewState({ ...state, filter: selected === key ? undefined : { projectId, key } })}>
+    <span className="overview-swatch" />{label}
+  </button>;
   type DiagramProps = Parameters<typeof FlowDiagram>[0];
   const navigate: DiagramProps["navigate"] = (target) => {
     if (target.to === "inbox" && hasTab("inbox")) go({ tab: "inbox" }, { from: "overview" });
@@ -72,15 +83,12 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope }: Overvie
     {view && <div className={error ? "fb-overview-stale" : undefined}>
       {"allProjects" in scope && view.scope.projectName && <p className="muted">{t("board.overview.showingProject", { project: view.scope.projectName })}</p>}
       <div className="row overview-legend">
-        {view.groups.map((group) => <span className="row overview-legend-item" key={groupKey(group)}
-          style={{ "--legend-tone": group.shared ? flowColors.shared : group.color ?? flowColors.shared } as CSSProperties}>
-          <span className="overview-swatch" />
-          {group.shared ? t("board.overview.shared") : group.name}
-        </span>)}
-        {(view.directRuns.length > 0 || view.errors.directRuns !== null) && <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.shared } as CSSProperties}><span className="overview-swatch" />{t("board.overview.directRuns")}</span>}
+        {view.groups.map((group) => badge(groupKey(group), group.shared ? t("board.overview.shared") : group.name,
+          group.shared ? flowColors.shared : group.color ?? flowColors.shared))}
+        {hasDirectRuns(view) && badge(DIRECT_RUNS, t("board.overview.directRuns"), flowColors.shared)}
         <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.gate } as CSSProperties}><span className="overview-swatch" />{t("board.overview.gate")}</span>
       </div>
-      <FlowDiagram view={view} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)} />
+      <FlowDiagram view={view} filter={selected} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)} />
     </div>}
     {reportError && <p className="fb-error" role="alert">{t("board.overview.reportError", { message: reportError })}</p>}
   </>;

@@ -1,7 +1,10 @@
 - region "Overview":
   - heading "Factory flow" [level=2]
   - paragraph: "/Who hands what to whom\\. Arrows show the direction; a moving dot is a hand-off in the last \\d+ seconds\\. Select a node to open it: intake opens the Inbox, You opens Approvals, a team opens its run\\./"
-  - text: Development Support Shared Gate
+  - button "Development"
+  - button "Support"
+  - button "Shared"
+  - text: Gate
   - region "Factory flow":
     - list "Factory flow in numbers":
       - listitem: "GitHub intake: label: factory · 3 today"
