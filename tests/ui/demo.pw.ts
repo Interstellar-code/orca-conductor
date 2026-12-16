@@ -36,6 +36,44 @@ for (const version of ["New", "Old"]) test(`${version} demo sidebar loads and op
   await expect(board.getByRole("button", { name: "Archive", exact: true })).toHaveAttribute("aria-current", /page|true/);
 });
 
+for (const entry of ["sidebar", "board", "Runs"]) test(`demo Archive shows the same sample from ${entry}`, async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  await page.goto(url);
+  const sidebar = page.frameLocator("#sidebar");
+  const board = page.frameLocator("#board");
+  if (entry === "sidebar") {
+    await sidebar.getByRole("button", { name: "Open Archive", exact: true }).click();
+  } else {
+    await sidebar.getByRole("button", { name: "Open factory", exact: true }).click();
+    if (entry === "Runs") {
+      await board.getByRole("button", { name: "Runs", exact: true }).click();
+      await board.locator(".board-runs").getByRole("button", { name: "Archive", exact: true }).click();
+    } else {
+      await board.getByRole("button", { name: "Archive", exact: true }).click();
+    }
+  }
+  const archive = board.getByRole("region", { name: "Archive", exact: true });
+  await expect(archive.getByText("Showing 4 of 4 ended runs")).toBeVisible();
+  for (const [title, outcome] of [
+    ["Intake through Orca automations", "Done"],
+    ["Sidebar navigation loses the selected tab after refresh", "Partly done"],
+    ["Reviewer effort not passed to the OMP agent", "Failed"],
+    ["One-off cleanup", "Cancelled"],
+  ]) {
+    await expect(archive.getByRole("button", { name: new RegExp(title) }).first()).toContainText(outcome);
+  }
+  const note = archive.locator("blockquote");
+  await expect(note.locator("strong")).toHaveText("All four tasks merged.");
+  await expect(note.getByRole("listitem")).toHaveText([
+    "Route queued requests to their workstream.",
+    "Skip the sweep while the factory is paused.",
+  ]);
+  await expect(note).not.toContainText("Intake through Orca automations");
+  await expect(archive.getByRole("button", { name: /^Build .* · Done$/ })).toBeVisible();
+  await expect(archive.getByRole("button", { name: /^Planning .* · Done$/ })).toHaveAttribute("aria-current", "true");
+  await expect(archive.getByRole("button", { name: "Open its live run →" })).toBeVisible();
+});
+
 test("opening Activity from the demo board shows the full activity sample", async ({ page }) => {
   await page.goto(url);
   const sidebar = page.frameLocator("#sidebar");

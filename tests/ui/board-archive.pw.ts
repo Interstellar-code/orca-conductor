@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type {} from "../../dev/board-harness";
+import type { ArchiveDetail } from "../../src/shared/board-views";
 import { openBoardPage } from "./board-harness";
 import { expectNoSideScroll } from "./harness";
 
@@ -31,7 +32,11 @@ test("pagination keeps its cutoff and cannot use an old cursor while a filter lo
   await expect(page.getByText("Showing 1 of 1 ended runs")).toBeVisible();
   await expect(more).toHaveCount(0);
   await search.fill("no matching record");
-  await expect(page.getByText(/No ended run matches/)).toBeVisible();
+  await expect(page.getByText("No run matches")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(search).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "Sort" })).toHaveValue("newest");
+  await expect(page.getByText("Showing 50 of 52 ended runs")).toBeVisible();
 });
 
 test("historical links reveal an off-page run and preserve selection and tabs during refresh", async ({ page }) => {
@@ -63,7 +68,7 @@ test("historical links reveal an off-page run and preserve selection and tabs du
   await expect(page.getByRole("region", { name: "Teams", exact: true }).getByRole("heading", { name: "Lead", exact: true })).toBeVisible();
   await back.click();
   await expect(heading).toBeVisible();
-  await archive.getByRole("checkbox", { name: "Group by work item" }).check();
+  await archive.getByRole("switch", { name: "Group by work item" }).click();
   await expect(archive.getByRole("heading", { name: "#41 Intake through Orca automations · 2 runs" })).toBeVisible();
   await expect(archive.getByRole("button", { name: /Planning.*plan-review/ })).toBeVisible();
   await expectNoSideScroll(page);
@@ -89,6 +94,23 @@ test("Back to Archive restores the selected run rather than the run opened from 
 });
 
 test("a narrow Archive deep link opens detail and Back restores the selected row", async ({ page }) => {
+  let release!: () => void;
+  const waitForBack = new Promise<void>(resolve => { release = resolve; });
+  await page.exposeFunction("__waitForArchiveBack", () => waitForBack);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        const bridge = window as unknown as { __waitForArchiveBack(): Promise<void> };
+        frame.plugin.request = async <T>(name: string, input?: unknown, options?: { timeoutMs?: number }) => {
+          if (name === "api.archiveRuns" && input && typeof input === "object" && !("endedAfter" in input)) await bridge.__waitForArchiveBack();
+          return request<T>(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  });
   await openBoardPage(page, { tab: "archive", production: true, archive: "paged", width: 720 });
   await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
   await page.evaluate(() => window.__boardFixture.routeTo({ tab: "archive", run: "R40" }));
@@ -97,6 +119,7 @@ test("a narrow Archive deep link opens detail and Back restores the selected row
   await expect(back).toBeFocused();
   await back.click();
   await expect(page.getByRole("heading", { name: "Original intake", exact: true })).toBeHidden();
+  release();
   await expect(page.getByRole("button", { name: /Original intake/, pressed: true })).toBeFocused();
   await expectNoSideScroll(page);
 });
@@ -109,6 +132,179 @@ test("Archive shows waiting and the current stage even before it has an ended ru
 test("Archive distinguishes no history from a filter with no matches", async ({ page }) => {
   await openBoardPage(page, { tab: "archive", feature: "archive", archive: "empty" });
   await expect(page.getByRole("combobox", { name: "Ended" })).toHaveValue("30");
-  await expect(page.getByText("No ended runs yet.")).toBeVisible();
-  await expect(page.getByText(/No ended run matches/)).toHaveCount(0);
+  await expect(page.getByText("No ended runs yet")).toBeVisible();
+  await expect(page.getByText("A run moves here when it ends.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
+});
+
+test("Archive filters the list and opens either run in a journey", async ({ page }) => {
+  await openBoardPage(page, { tab: "archive", production: true });
+  const archive = page.getByRole("region", { name: "Archive", exact: true });
+  const count = archive.getByText(/Showing .* ended runs/);
+  const workstream = archive.getByRole("combobox", { name: "Workstream" });
+  const team = archive.getByRole("combobox", { name: "Team" });
+  const ended = archive.getByRole("combobox", { name: "Ended" });
+  const done = archive.getByRole("button", { name: "Done", exact: true });
+  await workstream.selectOption("development");
+  await ended.selectOption("any");
+  await expect(count).toHaveText("Showing 2 of 2 ended runs");
+  await team.selectOption("plan-review");
+  await expect(count).toHaveText("Showing 1 of 1 ended runs");
+  await done.click();
+  await expect(done).toHaveAttribute("aria-pressed", "true");
+  await archive.getByRole("button", { name: "Failed", exact: true }).click();
+  await done.click();
+  await expect(count).toHaveText("Showing 0 of 0 ended runs");
+  await archive.getByRole("button", { name: "Clear filters" }).click();
+  await expect(workstream).toHaveValue("");
+  await expect(team).toHaveValue("");
+  await expect(ended).toHaveValue("30");
+  await expect(count).toHaveText("Showing 4 of 4 ended runs");
+  await archive.getByRole("button", { name: /^Build .* · Done$/ }).click();
+  await expect(archive.getByRole("heading", { name: "Original intake", exact: true })).toBeVisible();
+  await archive.getByRole("button", { name: /^Planning .* · Done$/ }).click();
+  await expect(archive.getByRole("heading", { name: "Intake through Orca automations", exact: true })).toBeVisible();
+});
+
+test("Archive retries list, detail and pagination errors without losing loaded rows", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        const failures = new Set(["api.archiveRuns", "api.archiveDetail", "page"]);
+        frame.plugin.request = (name, input, options) => {
+          const key = name === "api.archiveRuns" && input && typeof input === "object" && "cursor" in input && input.cursor ? "page" : name;
+          if (failures.delete(key)) return Promise.reject(new Error("Connection lost"));
+          return request(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  });
+  await openBoardPage(page, { tab: "archive", production: true, archive: "paged", params: { report: "error" } });
+  const retry = (scope: string) => page.getByRole("alert").filter({ hasText: scope }).getByRole("button", { name: "Retry" });
+  await retry("Could not load archive: Connection lost").click();
+  await retry("Could not load run: Connection lost").click();
+  await page.getByRole("button", { name: "Load more runs" }).click();
+  await expect(page.getByText("Showing 50 of 52 ended runs")).toBeVisible();
+  await retry("Could not load more runs: Connection lost").click();
+  await expect(page.getByText("Showing 52 of 52 ended runs")).toBeVisible();
+  await page.getByRole("button", { name: "Open full report", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Report unavailable.");
+});
+
+test("Open full report opens the report of the selected run", async ({ page }) => {
+  await page.addInitScript(() => {
+    const opened: unknown[] = [];
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        frame.plugin.request = <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+          if (name === "api.openReport") opened.push(input);
+          return request<T>(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+    (window as unknown as { __openedReports: unknown[] }).__openedReports = opened;
+  });
+  await openBoardPage(page, { tab: "archive", production: true });
+  await page.getByRole("button", { name: "Open full report", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __openedReports: unknown[] }).__openedReports)).toEqual([{ runId: "R41" }]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Archive keeps readable detail when item, journey and events are unavailable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        frame.plugin.request = async <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+          const result = await request<T>(name, input, options);
+          if (name !== "api.archiveDetail" || !result) return result;
+          return {
+            ...result, hasBrief: false, journey: [], now: null, decisions: [], timeline: [],
+            problems: ["item", "journey", "events"].map(part => ({ part, message: "Record unavailable" })),
+          };
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  });
+  await openBoardPage(page, { tab: "archive", production: true });
+  await expect(page.getByText("Could not load item: Record unavailable")).toBeVisible();
+  await expect(page.getByText("Could not load journey: Record unavailable")).toBeVisible();
+  await expect(page.getByText("This run had no brief.")).toBeVisible();
+  for (const tab of ["Decisions and checks", "Timeline"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    const panel = page.getByRole("tabpanel", { name: tab });
+    await expect(panel.getByText("Could not load events: Record unavailable")).toBeVisible();
+    await expect(panel.getByText(/^No .* recorded$/)).toHaveCount(0);
+  }
+});
+
+test("Archive formats the note and expands or collapses a long preview", async ({ page }) => {
+  const note = "# Intake through Orca automations\n\n**Checks passed**\n\n"
+    + Array.from({ length: 15 }, (_, i) => `- Check ${i + 1}`).join("\n");
+  await page.addInitScript(text => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        frame.plugin.request = async <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+          if (name === "api.archiveExport") return { filename: "R41.md", mime: "text/markdown", text } as T;
+          const result = await request<T>(name, input, options);
+          if (name !== "api.archiveDetail" || !result) return result;
+          const detail = result as unknown as ArchiveDetail;
+          return {
+            ...detail, row: { ...detail.row, createdAt: "2026-12-07T18:00:00Z" }, closing: { ...detail.closing, text },
+            criteria: [{ index: 0, text: "Use `automation`", verdict: { met: true, evidence: "**Verified**" } }],
+            members: detail.members.map(member => ({ ...member, result: "_Merged_" })),
+            tasks: detail.tasks.map(task => ({ ...task, title: "Route **intake**", result: "`done`" })),
+            changes: [".conductor/factory.json"],
+            timeline: [
+              { at: "2026-12-07T18:00:00Z", text: "Created the run" },
+              { at: "2026-12-08T10:12:00Z", text: "Closed the run" },
+            ],
+          } as T;
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  }, note);
+  await openBoardPage(page, { tab: "archive", production: true });
+  const quote = page.locator("blockquote");
+  await expect(quote.getByText("Intake through Orca automations", { exact: true })).toHaveCount(0);
+  await expect(quote.locator("strong")).toHaveText("Checks passed");
+  const showAll = quote.getByRole("button", { name: "Show all", exact: true });
+  await expect(showAll).toBeVisible();
+  const preview = quote.locator(".ba-note-preview");
+  const collapsedHeight = (await preview.boundingBox())!.height;
+  await showAll.click();
+  const showLess = quote.getByRole("button", { name: "Show less" });
+  await expect(showLess).toHaveAttribute("aria-expanded", "true");
+  await expect(preview).toHaveCount(0);
+  expect((await quote.locator(".ba-note").boundingBox())!.height).toBeGreaterThan(collapsedHeight);
+  await showLess.click();
+  await expect(showAll).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".ba-criteria code")).toHaveText("automation");
+  await expect(page.locator(".ba-criteria strong")).toHaveText("Verified");
+  await expect(page.getByRole("tabpanel", { name: "Members" }).locator("em").first()).toHaveText("Merged");
+  await page.getByRole("tab", { name: "Tasks" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Tasks" }).locator("b strong")).toHaveText("intake");
+  await expect(page.getByRole("tabpanel", { name: "Tasks" }).locator("small code")).toHaveText("done");
+  await page.getByRole("tab", { name: "Decisions and checks" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Decisions and checks" })).toContainText("Approve plan");
+  await page.getByRole("tab", { name: "Changes" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Changes" }).getByRole("listitem")).toHaveText(".conductor/factory.json");
+  await page.getByRole("tab", { name: "Timeline" }).click();
+  const timeline = page.getByRole("tabpanel", { name: "Timeline" });
+  await expect(timeline.getByRole("listitem")).toHaveText([/Created the run/, /Closed the run/]);
+  await expect(timeline.locator("time")).toHaveText([/Dec 7/, /Dec 8/]);
+  await page.getByRole("button", { name: "Export ▾" }).click();
+  await page.getByRole("menuitem", { name: "Markdown summary" }).click();
+  await expect(page.getByRole("textbox", { name: "Exported text" })).toHaveValue(note);
 });
