@@ -101,9 +101,8 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 
 - Whenever you offer options for the user to choose from (architecture, storage, scope, next step), name your recommended option and why in one or two lines, then let the user choose.
 - Present the choice with the interactive options picker (`AskUserQuestion`) where the harness has one, with the recommended option first and marked "(Recommended)"; plain chat otherwise.
-- This applies inside EGM skills too: it replaces their "do not rank the options or mark a default" rule in this repo.
 
-## Plans and EGM review artifacts
+## Plans and review files
 
-- EGM artifact directory: docs/plans
-- Plans live in `docs/plans/<name>.md`. Files that EGM skills (`egm-draft`, `egm-review`, `egm-review-loop`, `egm-resolve`) create for a document go in the same folder as that document, named after it, never in the repo root: `<name>.review.jsonl` (one finding per line, all rounds: round, reviewer, severity, lines, issue, verdict, edit, outcome) and `<name>.review-state.json` (loop setup, rounds, settled findings). Prefer JSON or JSONL over Markdown reports such as `goldfish_review_report.md`. A brief or draft for a document still being written takes the name the document will have.
+- Plans live in `docs/plans/<name>.md`. Every plan gets a separate review by an agent that did not write it before a team builds from it.
+- Review files for a plan go in the same folder, named after it, never in the repo root: `<name>.review.jsonl` (one finding per line: round, reviewer, severity, lines, issue, verdict, edit, outcome). Prefer JSON or JSONL over Markdown reports. A brief or draft for a document still being written takes the name the document will have.
