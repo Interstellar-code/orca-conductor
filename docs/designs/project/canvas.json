@@ -29,6 +29,14 @@
       "x": 1480,
       "y": 6200
     },
+    "FactorySkillsStates.dc.html": {
+      "h": 2500,
+      "page": "factory",
+      "title": "Factory · Skills states",
+      "w": 1400,
+      "x": 5920,
+      "y": 6200
+    },
     "FactoryWorkstreamsStates.dc.html": {
       "h": 1500,
       "page": "factory",
@@ -296,6 +304,7 @@
     "DesignSystem.dc.html",
     "Factory.dc.html",
     "FactoryCapacityStates.dc.html",
+    "FactorySkillsStates.dc.html",
     "FactoryWorkstreamsStates.dc.html",
     "FactoryWorkstreamsEditStates.dc.html",
     "FactoryActivityStates.dc.html",

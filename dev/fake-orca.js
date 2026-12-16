@@ -27,7 +27,7 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
-    if (id.startsWith("factory-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
+    if (id.startsWith("factory-") || id.startsWith("run-skills") || (id.startsWith("outcome-") && run.status === "closed")) continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
@@ -249,7 +249,7 @@
   const approvalsFixtures = window.__APPROVALS_FIXTURES;
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
   const [approvalsFamily, fixtureKey] = approvalsScenario.split(":");
-  const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey;
+  const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
   const targets = overview === "targets" || overview === "actionable-cap";

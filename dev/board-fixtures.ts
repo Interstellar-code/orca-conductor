@@ -9,6 +9,8 @@ import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
 import { boardCapacityScenarios } from "./board-capacity-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
+import { skillMissingApproval } from "../tests/fixtures/approvals-view";
+import type { SkillsScan, SkillsView } from "../src/shared/skills";
 
 export const scenarios = [
   "running", "quiet", "paused", "all-projects", "all-paused", "bulk-open-error", "bulk-scope-unresolved", "summary-error", "automation-error",
@@ -18,6 +20,8 @@ export const scenarios = [
   "activity-loading", "activity-error", "activity-older-error", "activity-empty", "activity-long-text",
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
+  "skills-board", "skills-never-scanned", "skills-scanning", "skills-rescan-failed-after-good", "skills-cli-missing", "skills-agent-unreadable", "skills-mcp-off", "skills-filtered-claude", "skills-empty-given-to", "skills-long-given-to", "skills-on-missing-warn", "skills-rescan-timeout", "skills-worker-unavailable",
+  "role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan", "ws-block-skill-missing", "ws-block-skill-partial", "stage-skill-warned", "stage-skill-unchecked", "skill-missing",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
 ] as const;
@@ -26,6 +30,47 @@ export type BoardScenario = (typeof scenarios)[number];
 const now = Date.parse("2026-12-08T17:00:00Z");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const projectId = "web";
+
+export function boardSkillsView(scenario: string): SkillsView {
+  const entries: SkillsScan["entries"] = [
+    { name: "codegraph", kind: "mcp", source: "CodeGraph MCP server and CLI", agents: ["codex"] },
+    { name: "egm-draft", kind: "plugin-skill", source: "EGM plugin for Claude Code", agents: ["claude"] },
+    { name: "egm-review", kind: "plugin-skill", source: "EGM plugin for Claude Code", agents: ["claude"] },
+    { name: "test-driven-development", kind: "plugin-skill", source: "superpowers plugin for Claude Code", agents: ["claude"] },
+    { name: "impeccable", kind: "skill", source: "Personal skills", agents: ["codex"] },
+    { name: "archify", kind: "skill", source: "Personal skills", agents: ["claude"] },
+    { name: "orca-cli", kind: "skill", source: "Orca, bundled", agents: ["claude", "codex"] },
+    { name: "orchestration", kind: "skill", source: "Orca, bundled", agents: ["claude", "codex"] },
+    { name: "orca-conductor", kind: "skill", source: "orca-skills repo", agents: ["claude", "codex"] },
+  ];
+  const isPartial = scenario === "ws-block-skill-partial";
+  const missing = scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable";
+  const route = { tab: "workstreams" as const, projectId, workstream: "development", block: "build" };
+  const roleRoute = { tab: "teams" as const, projectId, team: ".conductor/teams/plan-build.team.json" };
+  const givenTo: SkillsView["givenTo"] = scenario === "skills-empty-given-to" ? {} : {
+    codegraph: [{ label: "plan-build · builder", route: roleRoute }, { label: "stage Build", route }],
+    impeccable: [{ label: "stage UI fix", route: { ...route, workstream: "support", block: "ui" } }],
+    orchestration: [{ label: "plan-review · lead", route: roleRoute }],
+    "accessibility-review": [{ label: "ui-polish · designer", route: roleRoute }],
+  };
+  if (scenario === "skills-long-given-to") givenTo.codegraph = Array.from({ length: 8 }, (_, i) => ({ label: `plan-build · role-${i + 1}`, route: roleRoute }));
+  const problems: SkillsView["problems"] = scenario.startsWith("ws-block-skill-")
+    ? [{ name: missing, kind: "skill", agents: isPartial ? ["claude"] : ["claude", "codex"], allMissing: !isPartial, label: "stage Build", route }]
+    : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: roleRoute }];
+  const unreadable = { kind: "failed" as const, text: "Orca could not read skills." };
+  const never = scenario === "skills-never-scanned" || scenario === "role-unknown-scan";
+  const scan: SkillsScan = {
+    scannedAt: never ? null : ago(2), scanning: scenario === "skills-scanning", cli: scenario === "skills-cli-missing" ? "missing" : "ok",
+    agents: {
+      claude: { skills: scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? { skillsError: unreadable } : {}) },
+      codex: { skills: "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok" },
+      gemini: { skills: "unsupported", mcp: "unsupported" }, opencode: { skills: "unsupported", mcp: "unsupported" }, omp: { skills: "unsupported", mcp: "unsupported" },
+    },
+    entries: never ? [] : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
+    sharedSkillNames: [],
+  };
+  return { scan, entries: never ? [] : scenario === "skills-empty-given-to" ? scan.entries : [...scan.entries, { name: "accessibility-review", kind: "skill", source: "", agents: [] }], givenTo, problems: never || scenario === "skills-cli-missing" || scenario === "skills-agent-unreadable" ? [] : problems };
+}
 
 export function fixtureFor(scenario: BoardScenario) {
   const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects";
@@ -66,6 +111,7 @@ export function fixtureFor(scenario: BoardScenario) {
     if (scenario === "settings-error" || scenario === "capacity-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
+    if (scenario === "skills-on-missing-warn") settings.skills.stageCheck = "warn";
     if (scenario === "slots-not-applied") settings.capacity = { itemsInFlight: 2, perWorkstream: { development: 3 } };
     if (scenario === "capacity" || scenario.startsWith("capacity-")) settings.capacity = {
       itemsInFlight: scenario === "capacity-low" ? 2 : 6,
@@ -131,6 +177,7 @@ export function fixtureFor(scenario: BoardScenario) {
         run: null, worktreePath: null, links: [], actions: [], retryModel: null,
       });
     }
+    if (scenario === "skill-missing" && (input.allProjects || input.projectId === projectId)) cards.push({ ...skillMissingApproval(), project: { id: projectId, name: "web", path: null } });
     if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
     const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
       "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, held: 0, decision: 0, route: 0 };

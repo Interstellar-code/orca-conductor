@@ -63,6 +63,17 @@ const sidebarEscalation = card({
   run: { id: "test-131", leadAgentId: "test-lead", team: "qa-live", round: 3, rounds: 3, progress: { done: 2, total: 3 } },
   worktreePath: "/worktrees/test-131",
 });
+export function skillMissingApproval(): ApprovalCard {
+  return card({
+    id: `escalation:${itemId(48)}:${ago(1800)}`, kind: "escalation",
+    item: item(48, "Improve the settings page"), where: where("Development", "Build"), waitingSeconds: 1800,
+    summary: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry.",
+    continuation: { kind: "team", workstream: "development", block: "build", label: "Build" },
+    escalation: { reason: "skill-missing", round: 1, retry: null, lastFinding: null },
+    actions: [retry, takeOver],
+  });
+}
+
 const flowProblems = card({
   kind: "escalation", item: item(47, "Update the workstream"), where: where("Development", "Build"), waitingSeconds: 14400,
   summary: "The flow has validation problems.", escalation: { reason: "flow-problems", workstreamId: "development", round: 1, retry: null, lastFinding: null },
@@ -192,6 +203,7 @@ export const APPROVALS_FIXTURES = {
   releaseTeam: view([releaseTeam], singleRelease),
   releaseEnd: view([releaseEnd], singleRelease),
   gateTimeout: view([timeout], counts({ escalation: 1 }, undefined, timeout.since)),
+  skillMissing: view([skillMissingApproval()], counts({ escalation: 1 }, undefined, ago(1800))),
   openOnly: view([flowProblems], counts({ escalation: 1 }, {})),
   lastAction: view([], counts(), { last: { actionId: "approved-plan", cardId: planGate.id, message: "Plan approved", at: ago(10), undoable: true, undoUntil: "next-block-start" } }),
   noFocusedProject: { ...empty, scope: { projectId: null, allProjects: false, reason: "no-focused-project" } },
