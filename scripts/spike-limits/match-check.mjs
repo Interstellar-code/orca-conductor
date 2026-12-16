@@ -8,10 +8,14 @@ import assert from "node:assert/strict";
 const agents = ["claude", "codex", "gemini", "opencode", "omp"];
 const email = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
 const header = /^agent: (claude|codex|gemini|opencode|omp) \| cli: (\S+) \| date: (\d{4}-\d{2}-\d{2}) \| capture: (.+) \| kind: (limit|normal)$/;
+const weekday = String.raw`(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)`;
+const month = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)`;
+const date = String.raw`(?:\d{4}-\d{2}-\d{2}|${month}\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b`;
+const clock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?\b(?:[ \t]+(?:UTC\b|GMT\b|\([A-Za-z_]+(?:/[A-Za-z_+-]+)+\)))?`;
 const resets = {
-  "clock-time": /\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?(?:\s+(?:UTC|GMT|[A-Z]{2,5}))?\b/i,
+  "clock-time": new RegExp(String.raw`\b(?:(?:${weekday}|${date}),?\s+)?${clock}`, "i"),
   duration: /\b\d+\s*(?:seconds?|minutes?|hours?|days?)(?:\s+(?:and\s+)?\d+\s*(?:seconds?|minutes?|hours?|days?))*\b/i,
-  date: /\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?\b/i,
+  date: new RegExp(String.raw`\b${date}(?:,?\s+${clock})?`, "i"),
 };
 
 function directory(path) {
@@ -43,12 +47,20 @@ function check(root) {
       const meta = header.exec(first);
       if (!meta || meta[1] !== agent) throw new Error(`Invalid sample header in ${agent}/${name}`);
       const text = body.join("\n");
-      const matched = matchers.filter((entry) => entry.regex.test(text));
-      const found = matched.flatMap((entry) => {
-        const match = resets[entry.reset]?.exec(text);
-        return match ? [{ index: match.index, text: match[0] }] : [];
-      }).sort((a, b) => a.index - b.index)[0];
-      results.push({ sample: `${agent}/${name}`, kind: meta[5], matches: matched.map((entry) => entry.id), reset: found?.text ?? null });
+      const matches = [];
+      let reset = null;
+      let firstReset = Infinity;
+      for (const entry of matchers) {
+        const phrase = entry.regex.exec(text);
+        if (!phrase) continue;
+        matches.push(entry.id);
+        const match = resets[entry.reset]?.exec(text.slice(phrase.index));
+        if (match && phrase.index + match.index < firstReset) {
+          firstReset = phrase.index + match.index;
+          reset = match[0];
+        }
+      }
+      results.push({ sample: `${agent}/${name}`, kind: meta[5], matches, reset });
     }
   }
   return results;
@@ -79,9 +91,19 @@ function selfTest() {
     assert.equal(results[0].reset, "3:45 PM");
     assert.deepEqual(results[1].matches, []);
     report(results);
+    for (const [body, expected] of [
+      ["Synthetic limit · resets Mon 12:00am", "Mon 12:00am"],
+      ["Synthetic limit. Try again at Dec 20th, 2026 3:45 PM.", "Dec 20th, 2026 3:45 PM"],
+      ["12:01 build\nSynthetic limit · resets 3:45pm build", "3:45pm"],
+      ["Synthetic limit · resets 3:45pm UTC", "3:45pm UTC"],
+      ["Synthetic limit · resets Mon 12:00am (America/New_York)", "Mon 12:00am (America/New_York)"],
+    ]) {
+      writeFileSync(first, sample("limit", body));
+      assert.equal(check(root)[0].reset, expected);
+    }
     writeFileSync(second, sample("limit", "private@example.invalid"));
     assert.throws(() => check(root), /Sample refused: email pattern detected/);
-    console.log("Self-test passed (email sample refused).");
+    console.log("Self-test passed (reset formats, phrase position and email refusal).");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
