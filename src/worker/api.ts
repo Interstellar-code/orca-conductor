@@ -27,6 +27,7 @@ import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
 import { builtinLimitViews, type Limits } from "./limits";
+import { chainView } from "./fallback";
 import { isChatHandle, surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
 import { createApprovalQueue, type ApprovalQueueDeps, type ApprovalQueueScope, type ApprovalSource } from "./approval-queue";
@@ -79,7 +80,7 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
-  limits?: Pick<Limits, "list" | "clear">;
+  limits?: Pick<Limits, "list" | "clear" | "isLimited">;
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
   retention?: Pick<ReturnType<typeof createRetention>, "preview">;
   approvals?: ApprovalService;
@@ -144,10 +145,12 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null,
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
@@ -183,13 +186,15 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait,
     brief: run.brief,
     plan: run.plan ?? null,
     signals: run.signals ?? null,
     leadReadSeq: run.leadReadSeq,
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
-      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId) };
+      return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId),
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
@@ -1075,6 +1080,22 @@ export function createApi(deps: ApiDeps) {
     factorySettings: async (selector: ProjectSelector = {}): Promise<FactorySettingsView> => {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
+    },
+    async fallbackChains({ projectId }: { projectId?: string } = {}) {
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) return project;
+      const config = await readFactorySettings(project.root);
+      if (!config.ok) return config;
+      const { settings } = config;
+      if (!Object.keys(settings.fallbacks).length) return { ok: true as const, projectId: project.projectId, rows: [] };
+      try {
+        const teams = (await teamFiles(project.root)).flatMap(({ file, title, team }) =>
+          team ? [{ file, team: title, lead: team.lead, roles: team.roles }] : []);
+        return { ok: true as const, projectId: project.projectId, rows: chainView(settings, deps.limits?.isLimited ?? (() => null), teams) };
+      } catch (error) {
+        if (!(error instanceof TeamDirectoryReadError)) throw error;
+        return { ok: false as const, error: { code: "read_failed" as const, path: join(project.root, TEAMS_DIR), message: error.message } };
+      }
     },
     async settingsOpenFile({ projectId }: { projectId?: string } = {}): Promise<{ ok: boolean; error?: string }> {
       if (typeof projectId !== "string" || !projectId) return { ok: false, error: "Select one Orca project by id." };

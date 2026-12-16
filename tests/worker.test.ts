@@ -1278,6 +1278,77 @@ describe("factory read API", () => {
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
   });
 
+  it("reads project fallback chains with their users and current limit states", async () => {
+    const otherRoot = join(root, "other");
+    const teamsDir = join(root, ".conductor", "teams");
+    mkdirSync(teamsDir, { recursive: true });
+    mkdirSync(join(otherRoot, ".conductor"), { recursive: true });
+    const settingsFile = join(root, ".conductor", "factory.json");
+    writeFileSync(settingsFile, JSON.stringify({ version: 1, agents: { gemini: { on: false } }, fallbacks: {
+      "claude:haiku": ["codex:gpt-5.5"], "codex:gpt-5.5": ["claude:haiku"], "gemini:default": ["claude:haiku"],
+    } }));
+    writeFileSync(join(teamsDir, "notes.team.json"), JSON.stringify(team("team")));
+    writeFileSync(join(otherRoot, ".conductor", "factory.json"), JSON.stringify({ version: 1, fallbacks: { "omp:fast": ["claude:haiku"] } }));
+    vi.spyOn(worker.host, "call").mockResolvedValue({ projects: [
+      { id: "project-a", path: root, hostId: "local" }, { id: "project-b", path: otherRoot, hostId: "local" },
+    ] });
+    const resetsAt = "2026-12-08T19:00:00.000Z";
+    let limited = true;
+    const isLimited = (agent: string, model: string | undefined) => limited && agent === "claude" && model === "haiku" ? {
+      key: "claude:haiku", agent: "claude" as const, model: "haiku", since: at, lastHitAt: at, resetsAt,
+      source: "screen" as const, matcherId: null, quote: null, hits: 1, projectId: null, runId: null,
+    } : null;
+    const { workItems, eventLog } = factoryApi();
+    const api = createApi({ adapter: fake, store, workItems, eventLog, intake,
+      settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [],
+      limits: { isLimited, list: async () => { throw new Error("Unexpected limits list"); }, clear: async () => false },
+    });
+    const rows = [
+      { key: "claude:haiku", chain: ["codex:gpt-5.5"], usedBy: [{ file: ".conductor/teams/notes.team.json", team: "notes", roles: ["lead", "writer"] }], state: { kind: "limited", resetsAt } },
+      { key: "codex:gpt-5.5", chain: ["claude:haiku"], usedBy: [{ file: ".conductor/teams/notes.team.json", team: "notes", roles: ["checker"] }], state: { kind: "ok" } },
+      { key: "gemini:default", chain: ["claude:haiku"], usedBy: [], state: { kind: "off" } },
+    ];
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual({ ok: true, projectId: "project-a", rows });
+    limited = false;
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual({ ok: true, projectId: "project-a", rows: [
+      { ...rows[0], state: { kind: "ok" } }, rows[1], rows[2],
+    ] });
+    expect(await api.fallbackChains({ projectId: "project-b" })).toEqual({ ok: true, projectId: "project-b", rows: [
+      { key: "omp:fast", chain: ["claude:haiku"], usedBy: [], state: { kind: "ok" } },
+    ] });
+    writeFileSync(settingsFile, "{");
+    const settings = await api.factorySettings({ projectId: "project-a" });
+    expect(settings.ok).toBe(false);
+    expect(await api.fallbackChains({ projectId: "project-a" })).toEqual(settings);
+    expect(await api.fallbackChains({ projectId: "missing" })).toEqual(await api.factorySettings({ projectId: "missing" }));
+  });
+
+  it("projects swap and limit fields unchanged through run readers", async () => {
+    await store.setLead(lead("team"));
+    let run = createRun({ id: "R0000BEEF", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Swapped", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "old", title: "writer", task: "" }, at);
+    run = upsertMember(run, { role: "writer", agentId: "new", title: "writer 2", task: "" }, at);
+    const from = { agent: "claude", model: "haiku", effort: null };
+    const to = { agent: "codex", model: "gpt-5.5", effort: "high" };
+    const limit = { at, resetsAt: null, modelKey: "claude:haiku", outcome: "swapped" as const, stopTold: true, sessionId: "old" };
+    const swaps = [{ id: "swap-1", at, scope: "member" as const, role: "writer", cause: "limit" as const,
+      source: "screen" as const, from, to, fromAgentId: "old", toAgentId: "new", resetsAt: null,
+      taskIds: ["task-1"], strategy: "replace" as const, outcome: "swapped" as const }];
+    const roleRuntime = { writer: to };
+    const limitWait = [{ agentId: "new", modelKey: "codex:gpt-5.5", until: "2026-12-08T19:00:00Z" }];
+    run = { ...run, swaps, roleRuntime, limitWait, members: run.members.map((member) => member.agentId === "old"
+      ? { ...member, limit, replacedBy: "new" } : { ...member, replaces: "old" }) };
+    await store.create(run);
+    const { api } = factoryApi();
+    const fields = { swaps, roleRuntime, limitWait, members: [
+      expect.objectContaining({ agentId: "old", limit, replacedBy: "new" }),
+      expect.objectContaining({ agentId: "new", replaces: "old" }),
+    ] };
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining(fields)]);
+    expect(await api.runDetail({ runId: run.id })).toMatchObject(fields);
+    expect((await api.runs({ scope: "all" })).entries).toEqual([expect.objectContaining({ id: run.id, limitWait })]);
+  });
+
   it("rejects malformed filters", async () => {
     const { api } = factoryApi();
     for (const limit of [1.5, "10", 0, 201]) {
@@ -3005,9 +3076,15 @@ describe("limit detection through the worker status hook", () => {
     expect((await eventLog()).events.filter((event) => event.action === "limit-hit")).toEqual([]);
   });
 
-  it("allows the limits view from the Board but not clearing there", async () => {
+  it("allows limits and fallback chains from the Board but not clearing there", async () => {
     const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as never;
     expect(await handlers.get("api.limits")!({}, board)).toMatchObject({ ok: true, limits: [] });
+    const dir = join(realpathSync(root), "checkout", ".conductor");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "factory.json"), JSON.stringify({ version: 1, fallbacks: { "claude:haiku": ["codex:gpt-5.5"] } }));
+    expect(await handlers.get("api.fallbackChains")!({ projectId: "project-limits" }, board)).toEqual({
+      ok: true, projectId: "project-limits", rows: [{ key: "claude:haiku", chain: ["codex:gpt-5.5"], usedBy: [], state: { kind: "ok" } }],
+    });
     await expect(handlers.get("api.clearLimit")!({ key: "claude:haiku" }, board)).rejects.toThrow("not available in the Factory Board");
   });
 

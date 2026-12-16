@@ -1,6 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
-import type { EndReason, PendingBrief, Run, RunOutcome, StopSummary } from "./collab";
+import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -395,8 +395,10 @@ export interface RunFactory {
 }
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
+type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait">;
+type RunMemberLimitFields = Pick<RunMember, "limit" | "replacedBy" | "replaces">;
 
-export interface RunView extends RunEndFields {
+export interface RunView extends RunEndFields, RunLimitFields {
   id: string;
   stopCleanup?: StopSummary;
   itemId: string | null;
@@ -410,7 +412,7 @@ export interface RunView extends RunEndFields {
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; acceptance: string[] } | null;
-  members: { role: string; agentId: string; title: string; state: "working" | "done" | "attention" | "failed"; task: string; retired: boolean; agent: string | null; model: string | null }[];
+  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
   tasks: { id: string; title: string; role: string | null; state: "todo" | "doing" | "done" | "dropped"; ownerTitle: string | null; waitingOn: string[]; plan: "pending" | "approved" | "rejected" | null; sentBack: boolean }[];
   posts: { seq: number; round: number; author: string; kind: string; text: string; to: string[]; at: string }[];
   postCount: number;
@@ -481,7 +483,7 @@ export interface FactoryEventPage {
   nextBefore: string | null;
 }
 
-export interface RunDetail extends RunEndFields {
+export interface RunDetail extends RunEndFields, RunLimitFields {
   id: string;
   itemId: string | null;
   factory?: RunFactory;
@@ -508,7 +510,7 @@ export interface RunDetail extends RunEndFields {
   plan: NonNullable<Run["plan"]> | null;
   signals: NonNullable<Run["signals"]> | null;
   leadReadSeq: number;
-  members: { role: string; agentId: string; title: string; state: "working" | "done" | "attention" | "failed"; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null }[];
+  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
   tasks: { id: string; title: string; detail: string; role: string | null; deps: string[]; waitingOn: string[]; files: string[]; state: "todo" | "doing" | "done" | "dropped"; owner: string | null; ownerTitle: string | null; result: string; plan: { text: string; status: "pending" | "approved" | "rejected"; feedback: string; delivered: boolean } | null; feedback: string; createdBy: string; updatedAt: string }[];
   posts: { seq: number; round: number; author: string; agentId: string; kind: string; text: string; to: string[]; files: string[]; at: string }[];
   claims: { role: string; agentId: string; path: string; at: string }[];
@@ -717,7 +719,7 @@ export interface FactorySummary {
 }
 
 /** One run as a list row: what a run needs to be listed, and nothing more. */
-export interface RunListEntry {
+export interface RunListEntry extends Pick<Run, "limitWait"> {
   id: string;
   factory?: RunFactory;
   archived: boolean;
