@@ -11,7 +11,7 @@ import { ApprovalService } from "../src/worker/approvals";
 import { handleShim, initCollaboration, materializeApprovalKickoff, resumeFactoryStaffing } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
 import { readPlanDigest } from "../src/worker/plan-import";
-import { StageRunner } from "../src/worker/stage-runner";
+import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -291,6 +291,63 @@ it("requires a real owner quote or matching ordinary plan grant, not a factory g
     scope: { repo: "repo", planPath, phase: null }, planDigest: await readPlanDigest(workspace, planPath), workspaceRoot: workspace });
   expect(await start({ approvalId: ordinary.id })).toMatchObject({ isError: false });
   expect(runs.allRuns()).toEqual([expect.objectContaining({ approvalId: ordinary.id })]);
+});
+
+it("uses signed replacement authority for a chain behind one approved Plan, once per reserved successor", async () => {
+  const { approvals, grant, adapter, item, effect, project } = await setup();
+  expect(await start()).toMatchObject({ isError: false });
+  let prior = runs.allRuns()[0]!;
+  const to = { agent: "codex", model: "gpt-5.5-codex", effort: "medium" as const };
+
+  for (const [index, lead] of ["replacement-one", "replacement-two"].entries()) {
+    const runtime = runs.lead(prior.leadAgentId)!.team.lead;
+    const from = { agent: runtime.agent, model: runtime.model ?? null, effort: runtime.effort ?? null };
+    const successorRunId = `R0000000${index + 2}`;
+    const id = `replacement-${index + 1}`;
+    const next = { ...effect, id, started: true as const };
+    item.flow = { ...item.flow!, pendingEffect: next, replacement: {
+      id, visit: effect.visit, predecessorLeadId: prior.leadAgentId, predecessorRunId: prior.id,
+      successorRunId, cause: "limit", origin: "auto", to, state: "pending", at,
+    } };
+    vi.mocked(adapter.launch).mockResolvedValueOnce({ terminalId: lead, surface: "terminal", note: null });
+    const runner = new StageRunner({ adapter, store: runs, clock: () => at, readHead: async () => "a".repeat(40) });
+    const request = { item, effect: next, project, admittedAt: at, model: to, cause: "limit" as const, successorRunId };
+    await runner.start(request);
+    expect(await runner.lookup(request)).toMatchObject({ status: "accepted", receipt: { leadId: lead } });
+    expect(await runner.lookup({ ...request, successorRunId: "another-reservation" })).toEqual({ status: "indeterminate" });
+    const signed = runs.lead(lead)!;
+    expect((await verifyStageBinding(namespace, signed))?.authority)
+      .toEqual({ kind: "replacement", authorizationId: id, priorRunId: prior.id, successorRunId });
+    expect(await verifyStageBinding(namespace, { ...signed, factory: { ...signed.factory!,
+      authority: { kind: "replacement", authorizationId: id, priorRunId: prior.id, successorRunId: "R00000099" } } })).toBeNull();
+    item.flow = { ...item.flow, replacement: undefined, pendingEffect: { ...next, started: true } };
+    expect(await start({}, lead)).toMatchObject({ isError: false });
+    const successor = runs.get(successorRunId)!;
+    expect(successor).toMatchObject({ id: successorRunId, restart: { cause: "limit", fromRunId: prior.id, from, to } });
+    expect(await start({}, lead)).toMatchObject({ isError: true });
+    prior = successor;
+  }
+  expect((await approvals.readApprovalRecords()).find(({ id }) => id === grant!.id)?.status).toBe("used");
+});
+
+it("rejects a signed replacement when its prior run no longer matches the item", async () => {
+  const { adapter, item, effect, project } = await setup();
+  expect(await start()).toMatchObject({ isError: false });
+  const prior = runs.allRuns()[0]!;
+  const to = { agent: "codex", model: "gpt-5.5-codex", effort: "medium" as const };
+  const successorRunId = "R00000002";
+  const next = { ...effect, id: "replacement-mismatch", started: true as const };
+  item.flow = { ...item.flow!, pendingEffect: next, replacement: {
+    id: next.id, visit: effect.visit, predecessorLeadId: prior.leadAgentId, predecessorRunId: prior.id,
+    successorRunId, cause: "limit", origin: "auto", to, state: "pending", at,
+  } };
+  vi.mocked(adapter.launch).mockResolvedValueOnce({ terminalId: "replacement-lead", surface: "terminal", note: null });
+  await new StageRunner({ adapter, store: runs, clock: () => at, readHead: async () => "a".repeat(40) })
+    .start({ item, effect: next, project, admittedAt: at, model: to, cause: "limit", successorRunId });
+  item.flow = { ...item.flow, replacement: undefined, pendingEffect: { ...next, started: true } };
+  await runs.mutate(prior.id, (run) => ({ ...run, itemId: "another-item" }));
+  expect(await start({}, "replacement-lead")).toMatchObject({ isError: true, data: { code: "APPROVAL_SCOPE_MISMATCH" } });
+  expect(runs.get(successorRunId)).toBeUndefined();
 });
 
 it("reuses only a successful Build with the same Plan visit and bytes, and never repeats an archived Retry", async () => {

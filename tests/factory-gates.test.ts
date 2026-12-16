@@ -200,6 +200,25 @@ describe("Support's End and a custom Release edge", () => {
 });
 
 describe("gate timeout", () => {
+  it("keeps a stuck owner hold quiet past timeout and worker restart, but times out other decisions", async () => {
+    const held = await enter("development", "build");
+    const other = await enter("support", "fix");
+    const setDecision = async (item: WorkItem, point: string) => items.setFlowState(item.id, {
+      ...item.flow!, pendingEffect: null,
+      awaiting: { kind: "decision", code: "decision-held", point, reason: "Waiting for you", at: initial,
+        continuation: { kind: "same-stage", target: { workstream: item.flow!.workstream!, block: item.flow!.block! } } },
+    }, "waiting", initial);
+    const saved = await setDecision(held, "stuck");
+    await setDecision(other, "route");
+    now = new Date(Date.parse(initial) + 10 * DAY).toISOString();
+    await gatePass({ items, writer, project: async () => project, clock: () => now, state });
+    reopen();
+    await gatePass({ items, writer, project: async () => project, clock: () => now, state });
+    expect(await items.get(held.id)).toEqual(saved);
+    expect((await actions(held.id)).filter(({ action }) => action === "escalated")).toEqual([]);
+    expect(await items.get(other.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+  });
+
   it("escalates a Development Plan gate after ten days and never approves it, once", async () => {
     const item = await enter("development", "pgate");
     const deps = { items, writer, project: async () => project, clock: () => now, state };

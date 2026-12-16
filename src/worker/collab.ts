@@ -13,6 +13,8 @@ import {
   releaseRoles, resumeLimitedMember, roleMovedAfterLimit, servesRole, swapMember, taskNeedsLimitReassignment,
   type BoardTask, type Brief, type ModelRef, type NewTask, type PendingBrief, type Run, type RunMember, type StopEndpoint, type SwapRecord, type TaskChange,
 } from "../shared/collab";
+import { effectiveFallback } from "../shared/decision-fallbacks";
+import type { ReplacementIntent } from "../shared/item-flow";
 import { checksPass } from "../shared/exit-checks";
 import { logEvents, type FlowParty, type NewEvent } from "../shared/flow";
 import { allowsMode, effectiveMode, LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type CollabMode, type TeamMode } from "../shared/modes";
@@ -29,7 +31,8 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
-import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
+import { LaunchRefused, type AgentRow, type LaunchNote, type OrcaAdapter } from "./adapter";
+import type { LeadLimited } from "./engine";
 import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } from "./approvals";
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
@@ -38,7 +41,7 @@ import { verifyStageBinding, type StageBinding } from "./stage-runner";
 import type { CommandRunner } from "./commands";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
-import { checkAgents, decideOnLimit, fallbackReasonSentence, modelKey, resolveFallback, SWAP_STRATEGY, type LimitLookup } from "./fallback";
+import { checkAgents, decideOnLimit, fallbackReasonSentence, leadRuntime, limitReason, modelKey, resolveFallback, SWAP_STRATEGY, type LimitLookup } from "./fallback";
 import type { LimitHit } from "./limits";
 import type { ModelChoice } from "./model-choices";
 import { createRoleStartCheck } from "./role-start-check";
@@ -104,8 +107,12 @@ let approvalKickoff: ApprovalKickoffDeps | undefined;
 const starting = new Set<string>();
 let roleChecks: ReturnType<typeof createRoleStartCheck> | undefined;
 
+export type LimitSettings = { ok: true; settings: FactorySettings } | { ok: false; message: string };
+
 export interface MemberLimitsDeps {
-  settings(run: Run): Promise<{ ok: true; settings: FactorySettings } | { ok: false; message: string }>;
+  settings(run: Run): Promise<LimitSettings>;
+  leadSettings?(lead: LeadSession): Promise<LimitSettings>;
+  leadLimited?(itemId: string, input: LeadLimited): Promise<unknown>;
   isLimited: LimitLookup;
   choices?(agent: string): Promise<readonly ModelChoice[]>;
   appendEvent(input: AppendFactoryEventInput, at: string): Promise<unknown> | unknown;
@@ -118,6 +125,8 @@ let memberLimits: MemberLimitsDeps | undefined;
 const LIMIT_CLAIMS_HELD = "Your usage limit is still pending. Your tasks and claims stay with you until this turn settles or the wait ends.";
 const limitRecovery = new Set<string>();
 const chatMisses = new Map<string, number>();
+const leadChatMisses = new Map<string, number>();
+const closingLeads = new Set<string>();
 
 export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps): void {
   adapterRef = adapter;
@@ -126,6 +135,7 @@ export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: t
   approvalKickoff = approvals;
   memberLimits = limits;
   chatMisses.clear();
+  leadChatMisses.clear();
   roleChecks = commands && createRoleStartCheck({ store: runs, commands, settings: readFactorySettings,
     advance, log: (message) => adapter.orca.log(message) });
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
@@ -617,7 +627,8 @@ async function sendMember(id: string, text: string, valid: () => boolean = () =>
 async function sendIfIdle(id: string, text: string, valid: () => boolean = () => true): Promise<boolean> {
   if (store.member(id)) return sendMember(id, text, valid);
   const lead = store.lead(id);
-  if (!(await isIdleAgent(id, lead?.workspaceId ?? null)) || !valid() || store.stopsLead(lead)
+  if (!(await isIdleAgent(id, lead?.workspaceId ?? null)) || !valid() || lead?.endedAt || store.stopsLead(lead)
+    || leadUnavailable(store.leadRun(id, true))
     || store.lead(id)?.createdAt !== lead?.createdAt) return false;
   return orca().send(id, text);
 }
@@ -704,11 +715,11 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
 }
 
 const factoryStaffingInFlight = (run: Run) => Boolean(run.itemId) && isStaffing(run.id);
-const canEndRun = (run: Run) => !run.stop && !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
+const canEndRun = (run: Run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
 
 function admitsAgentWork(run: Run, lead: LeadSession): boolean {
   const latest = store.get(run.id);
-  return latest?.status === "active" && !latest.stop && latest.createdAt === run.createdAt
+  return latest?.status === "active" && !latest.stop && !latest.restarting && latest.createdAt === run.createdAt
     && store.leadRun(run.leadAgentId, false)?.id === run.id && store.lead(run.leadAgentId)?.createdAt === lead.createdAt;
 }
 
@@ -774,12 +785,15 @@ async function selectedFactoryVisit(ctx: LeadContext, pending: PendingBrief, mar
       if (authority.kind === "approved") await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, "APPROVAL_SCOPE_MISMATCH");
       return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
     }
-    if (authority.kind === "retry") {
+    if (authority.kind === "retry" || authority.kind === "replacement") {
       const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
       const priorLead = prior && store.lead(prior.leadAgentId);
-      if (authority.authorizationId !== mark.effectId || !prior || !priorLead
+      const admissible = authority.kind === "retry"
+        ? authority.authorizationId === mark.effectId && prior && checksPass(prior).result === "pass"
+        : authority.successorRunId === mark.successorRunId && authority.successorRunId !== authority.priorRunId;
+      if (!admissible || !prior || !priorLead
         || prior.itemId !== mark.itemId || prior.projectId !== ctx.lead.projectId || prior.workstream !== mark.workstream
-        || prior.block !== mark.blockId || checksPass(prior).result !== "pass" || !isDeepStrictEqual(prior.plan, pending.plan)
+        || prior.block !== mark.blockId || !isDeepStrictEqual(prior.plan, pending.plan)
         || (await verifyStageBinding(store.dir, priorLead))?.planVisit !== mark.planVisit) {
         return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
       }
@@ -1001,14 +1015,14 @@ async function checkLaterRole(run: Run, spec: MemberSpec, deps: MemberLimitsDeps
 /** Starts held initial roles and roles with ready work, up to MAX_TEAM_SIZE. */
 async function staff(runId: string): Promise<void> {
   const run = store.get(runId);
-  if (!run || run.stop || run.mode !== "team" || run.status !== "active" || !run.brief) return;
+  if (!run || run.stop || leadUnavailable(run) || run.mode !== "team" || run.status !== "active" || !run.brief) return;
   const readyRoles = unstaffedRoles(run, openRole(run));
   if (!readyRoles.length && !run.initialStaffing?.length) return;
   const roles = run.initialStaffing ? new Set([...run.initialStaffing, ...readyRoles]) : readyRoles;
   const ctx = await leadContext({ id: run.leadAgentId, workspaceId: run.workspaceId });
   for (const role of roles) {
     const current = store.get(runId);
-    if (!current || current.stop || current.status !== "active") break;
+    if (!current || current.stop || current.status !== "active" || leadUnavailable(current)) break;
     const gate = openRole(current);
     if (!gate(role) && !unstaffedRoles(current, gate).some((name) => key(name) === key(role))) continue;
     if (!current.initialStaffing?.includes(role) && current.members.filter((member) => !member.retired).length >= MAX_TEAM_SIZE) continue;
@@ -1031,7 +1045,7 @@ async function staff(runId: string): Promise<void> {
     try {
       if (memberLimits) spec = await checkLaterRole(current, spec, memberLimits);
       const ready = store.get(runId);
-      if (!spec || !ready || !ready.brief || ready.stop || ready.status !== "active") continue;
+      if (!spec || !ready || !ready.brief || ready.stop || ready.status !== "active" || leadUnavailable(ready)) continue;
       if (ready.members.some((member) => key(member.role) === key(roleName) && memberLimitPending(member))) continue;
       const replacement = ready.roleRuntime?.[key(roleName)];
       const limited = replacement && memberLimits?.isLimited(spec.agent, spec.model);
@@ -1163,9 +1177,9 @@ function roleFallbackOf(run: Run, roleName: string): MemberSpec["fallback"] {
   return spec?.fallback;
 }
 
-async function pickFallback(run: Run, from: ModelRef, settings: FactorySettings, deps: MemberLimitsDeps,
+async function pickFallback(run: Run | undefined, from: ModelRef, settings: FactorySettings, deps: MemberLimitsDeps,
   roleFallback?: MemberSpec["fallback"], agentId?: string) {
-  const input = { from, settings, isLimited: deps.isLimited, roleFallback, tried: triedFallbacks(run, agentId) };
+  const input = { from, settings, isLimited: deps.isLimited, roleFallback, tried: run ? triedFallbacks(run, agentId) : undefined };
   let pick = resolveFallback(input);
   if (!from.effort || !deps.choices) return pick;
   const choices: Record<string, Awaited<ReturnType<NonNullable<MemberLimitsDeps["choices"]>>>> = {};
@@ -1176,13 +1190,64 @@ async function pickFallback(run: Run, from: ModelRef, settings: FactorySettings,
   return pick;
 }
 
+const leadWait = (run: Run | undefined) => run?.limitWait?.find(({ agentId }) => agentId === run.leadAgentId);
+const leadUnavailable = (run: Run | undefined) => !!run?.restarting || !!leadWait(run);
+
+async function onLeadLimit(runId: string | null, hit: LimitHit, deps: MemberLimitsDeps) {
+  const lead = store.lead(hit.sessionId);
+  if (!lead || lead.endedAt) return;
+  const run = runId ? store.get(runId) : store.leadRun(lead.terminalId, true);
+  if ((runId && !run) || (run && (run.leadAgentId !== hit.sessionId || run.status !== "active" || run.stop || leadUnavailable(run)))) return;
+  const from = { ...leadRuntime(lead), agent: hit.agent, model: hit.model };
+  const id = `lead-limit:${hit.key}:${hit.since}`;
+  if (run?.swaps?.some((swap) => swap.id === id && (swap.outcome === "waiting" || !lead.factory))) return;
+  const at = now();
+  const mark = lead.factory && await verifyStageBinding(store.dir, lead);
+  if (lead.factory && (!mark || !deps.leadLimited)) return;
+  if (!mark && !run) return;
+  const settings = mark ? await (run ? deps.settings(run) : deps.leadSettings?.(lead)) : undefined;
+  if (mark && !settings?.ok) {
+    orca().orca.log(`limits: invalid_settings for ${mark.itemId}: ${settings?.message ?? "project settings unavailable"}`);
+    return;
+  }
+  const policy = settings?.ok
+    ? decideOnLimit(settings.settings.onLimit, hit.resetsAt, new Date(at), hit.key,
+      run?.swaps?.filter((swap) => swap.scope === "lead" && swap.outcome === "waiting").map((swap) => modelKey(swap.from)) ?? [])
+    : { kind: "ask" as const };
+  const until = policy.kind === "wait" && run ? policy.until : null;
+  const pick = settings?.ok && !until && policy.kind !== "ask" ? await pickFallback(run, from, settings.settings, deps) : null;
+  const to = pick?.ok ? pick.next : null;
+  if (run && !to) {
+    let written = false;
+    const next = await store.mutate(run.id, (current) => {
+      if (current.status !== "active" || current.stop || leadUnavailable(current) || current.swaps?.some((swap) => swap.id === id)) return current;
+      const record: SwapRecord = { id, at, scope: "lead", role: null, cause: "limit", source: hit.source, from, to: null,
+        fromAgentId: hit.sessionId, toAgentId: null, resetsAt: hit.resetsAt, taskIds: [], strategy: deps.strategy ?? SWAP_STRATEGY,
+        outcome: until ? "waiting" : policy.kind === "ask" ? "asked" : "exhausted" };
+      written = true;
+      return { ...current, updatedAt: at, swaps: [...current.swaps ?? [], record],
+        ...(until && { limitWait: [...current.limitWait ?? [], { agentId: hit.sessionId, modelKey: hit.key, until }] }) };
+    });
+    if (until && written) await emitLimitEvent(next, "limit-wait", `The lead waits for ${hit.key} to reset`,
+      { role: "lead", modelKey: hit.key, until }, at);
+  }
+  if (!mark || until || !settings?.ok) return;
+  const label = !to && (await deps.choices?.(from.agent))?.find((choice) => from.model === null ? choice.isDefault : choice.id === from.model)?.label;
+  await deps.leadLimited!(mark.itemId, { type: "lead-limited", leadId: hit.sessionId, runId: run?.id ?? null,
+    visit: mark.visit, effectId: mark.effectId, successorRunId: mark.successorRunId, from, to, at,
+    hold: effectiveFallback("stuck", settings.settings) === "hold",
+    reason: limitReason(hit, label || undefined, policy.kind === "ask") });
+}
+
 /** Persist the first decision before any normal turn settlement can release this member's claims. */
 export async function onMemberLimit(runId: string | null, hit: LimitHit): Promise<void> {
   const deps = memberLimits;
-  if (!deps || !runId || hit.role === "lead") return;
+  if (!deps) return;
+  if (hit.role === "lead") return onLeadLimit(runId, hit, deps);
+  if (!runId) return;
   const run = store.get(runId);
   const member = run && memberOf(run, hit.sessionId);
-  if (!run || run.stop || run.status !== "active" || !member || member.retired || member.limit || run.leadAgentId === hit.sessionId) return;
+  if (!run || run.stop || run.restarting || run.status !== "active" || !member || member.retired || member.limit || run.leadAgentId === hit.sessionId) return;
   const config = await swapSettings(run, deps);
   const from = { agent: hit.agent, model: hit.model, effort: store.member(hit.sessionId)?.effort ?? null };
   const strategy = deps.strategy ?? SWAP_STRATEGY;
@@ -1190,7 +1255,7 @@ export async function onMemberLimit(runId: string | null, hit: LimitHit): Promis
   let wrote = false;
   const next = await store.mutate(runId, (current) => {
     const existing = memberOf(current, hit.sessionId);
-    if (current.stop || current.status !== "active" || !existing || existing.retired || existing.limit) return current;
+    if (current.stop || current.restarting || current.status !== "active" || !existing || existing.retired || existing.limit) return current;
     const activeWait = current.limitWait?.find((entry) => entry.modelKey === hit.key && entry.until > at);
     const waited = current.swaps?.filter((swap) => swap.outcome === "waiting").map((swap) => modelKey(swap.from)) ?? [];
     const decision = decideOnLimit(config.onLimit, hit.resetsAt, new Date(at), hit.key, waited);
@@ -1275,11 +1340,11 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
     if (limit.outcome === "waiting") {
       const wait = run.limitWait?.find((entry) => entry.agentId === agentId);
       const at = now();
-      if (!onTick || !wait || wait.until > at) return false;
+      if (!onTick || run.restarting || !wait || wait.until > at) return false;
       const shouldSend = canResumeMember(run, agentId);
       const eligible = () => {
         const current = valid();
-        return !!current && canResumeMember(current, agentId);
+        return !!current && !current.restarting && canResumeMember(current, agentId);
       };
       let gone = !!member.closedAt;
       if (shouldSend && !gone) {
@@ -1342,7 +1407,7 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
     if (limit.outcome !== "stopping") return false;
     const record = run.swaps?.find((entry) => entry.fromAgentId === agentId && entry.outcome === "stopping");
     if (!record) return false;
-    const pick = run.mode === "team" && record.strategy === "replace"
+    const pick = !run.restarting && run.mode === "team" && record.strategy === "replace"
       ? await pickFallback(run, record.from, await swapSettings(run, deps), deps, roleFallbackOf(run, member.role), agentId) : null;
     if (!valid()) return false;
     if (!await stoppedForLimit(run, member, onTick, deps)) {
@@ -1363,7 +1428,7 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
     const next = await store.mutate(runId, (current) => {
       if (current.stop || memberOf(current, agentId)?.limit !== limit) return current;
       const at = now();
-      const completion = !pick ? { outcome: "lead-reassign" as const }
+      const completion = !pick || current.restarting ? { outcome: "lead-reassign" as const }
         : pick.ok ? { outcome: "swapped" as const, to: pick.next } : { outcome: "exhausted" as const };
       const swapped = swapMember(current, agentId, completion, at);
       completed = swapped !== current;
@@ -1378,12 +1443,92 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
   }
 }
 
+async function leadLimitState(lead: LeadSession): Promise<"idle" | "gone" | null> {
+  const id = lead.terminalId;
+  const adapter = orca();
+  if (!isChatHandle(id)) {
+    if (!await adapter.terminalAlive(id)) return "gone";
+    return await isIdleAgent(id, lead.workspaceId) && (adapter.stateOf(id) ?? await adapter.probeState(id)) === "done" ? "idle" : null;
+  }
+
+  const key = `${id}/${lead.createdAt}`;
+  const known = adapter.agents.get(id);
+  if (known && Date.now() - known.at < 15_000) {
+    leadChatMisses.delete(key);
+    return known.state === "done" ? "idle" : null;
+  }
+  const { api, host } = adapter.orca;
+  const sessionId = lead.agentSessionId ?? known?.sessionId;
+  if (!lead.workspaceId || !sessionId || !(api.major > 1 || api.minor >= 10)) return null;
+  try {
+    const { agents } = await host.call<{ agents: AgentRow[] }>("agents.list", { workspaceId: lead.workspaceId });
+    const row = agents.find((agent) => agent.sessionId === sessionId);
+    if (row) {
+      leadChatMisses.delete(key);
+      return row.state === "done" ? "idle" : null;
+    }
+    const misses = (leadChatMisses.get(key) ?? 0) + 1;
+    leadChatMisses.set(key, misses);
+    return misses >= 2 ? "gone" : null;
+  } catch (error) {
+    leadChatMisses.delete(key);
+    adapter.orca.log(`limits: could not read agents in the lead's workspace: ${String(error)}`);
+    return null;
+  }
+}
+
+export async function replacementBusy(intent: ReplacementIntent): Promise<string | null> {
+  const run = intent.predecessorRunId ? store.get(intent.predecessorRunId) : undefined;
+  if (run?.status === "active") {
+    const member = run.members.find((entry) => entry.limit?.outcome === "stopping" || entry.state === "working" || entry.state === "attention"
+      || (!entry.retired && !entry.closedAt && orca().stateOf(entry.agentId) === "blocked"));
+    if (member) return member.title;
+    if (isStaffing(run.id)) return "A teammate still starting";
+  }
+  const lead = store.lead(intent.predecessorLeadId);
+  if (!lead || !await leadLimitState(lead)) return `The lead (${lead ? modelKey(leadRuntime(lead)) : intent.predecessorLeadId})`;
+  return null;
+}
+
+export async function closeReplacedLead(id: string): Promise<void> {
+  const lead = store.lead(id);
+  if (!lead?.closePending || closingLeads.has(id)) return;
+  closingLeads.add(id);
+  try {
+    if (isChatHandle(id) || await orca().terminalAlive(id)) await orca().closeTerminal(id);
+    await store.patchLead(id, { closePending: undefined });
+  } catch (error) {
+    orca().orca.log(`limits: could not close replaced lead ${id}: ${String(error)}`);
+    if (isChatHandle(id)) await store.patchLead(id, { closePending: undefined });
+  } finally {
+    closingLeads.delete(id);
+  }
+}
+
+async function resumeLeadLimit(run: Run): Promise<boolean> {
+  const wait = leadWait(run);
+  const at = now();
+  const lead = store.lead(run.leadAgentId);
+  if (!wait || wait.until > at || run.restarting || run.stop || !lead) return false;
+  const state = lead.endedAt ? "gone" : await leadLimitState(lead);
+  const valid = (current: Run | undefined) => current?.status === "active" && !current.stop && !current.restarting && leadWait(current) === wait;
+  if (!state || !valid(store.get(run.id))) return false;
+  const sent = state === "idle" && await orca().send(lead.terminalId, `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`);
+  if (state === "idle" && !sent) return false;
+  const next = await store.mutate(run.id, (current) => valid(current) ? { ...current, updatedAt: at,
+    limitWait: current.limitWait!.filter((entry) => entry !== wait) } : current);
+  if (sent) await emitLimitEvent(next, "limit-resumed", `The lead resumed on ${wait.modelKey}`,
+    { role: "lead", modelKey: wait.modelKey }, at);
+  return sent;
+}
+
 export async function reconcileMemberLimits(): Promise<void> {
   if (!memberLimits) return;
+  for (const lead of store.leads()) if (lead.closePending) await closeReplacedLead(lead.terminalId);
   for (const run of store.activeRuns()) {
-    let changed = false;
+    let changed = await resumeLeadLimit(run);
     for (const member of run.members) {
-      if (!memberLimitPending(member)) continue;
+      if (!memberLimitPending(member) || (run.restarting && member.limit?.outcome !== "stopping")) continue;
       try {
         changed = await recoverMemberLimit(run.id, member.agentId, true) || changed;
       } catch (error) {
@@ -1450,7 +1595,7 @@ async function closeMemberTab(runId: string, agentId: string, automatic: boolean
 async function moveAlong(runId: string, depth: number): Promise<void> {
   if (depth > 6) return;
   const runAtStart = store.get(runId);
-  if (!runAtStart || runAtStart.stop || runAtStart.status !== "active") return;
+  if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
   await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
   const location = runAtStart.roleStart ? await roleCheckLocation(runAtStart) : undefined;
   if (roleChecks && location && Object.values(runAtStart.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
@@ -1462,7 +1607,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   let action: Action | null = null;
   try {
     await store.mutate(runId, (current) => {
-    if (current.members.some((member) => closingMembers.has(member.agentId))) return current;
+    if (leadUnavailable(current) || current.members.some((member) => closingMembers.has(member.agentId))) return current;
     const step = nextStep(current, { fallback, commandNotices: !!roleChecks });
     if (step.kind === "dispatch") {
       const next = assignTasks(current, step.assignments, now());
@@ -1527,6 +1672,10 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     return;
   }
   const taken = action as Action | null;
+  const stillWorking = () => {
+    const current = store.get(runId);
+    return current?.status === "active" && !current.stop && !leadUnavailable(current);
+  };
   if (taken?.kind !== "dispatch") {
     const current = store.get(runId);
     if (current) for (const member of closableMembers(current)) await closeMemberTab(runId, member.agentId, true);
@@ -1545,7 +1694,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       const valid = () => {
         const current = store.get(runId);
         const currentMember = current && memberOf(current, agentId);
-        return !!current && !current.stop && current.status === "active" && sameAssignment(current)
+        return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current)
           && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember)
           && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
@@ -1565,7 +1714,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   if (taken.kind === "verdicts") {
     for (const owner of taken.owners) {
       const tasks = owner.taskIds.map((id) => taskOf(taken.run, id)).filter((task): task is BoardTask => !!task);
-      const sent = await sendWhenIdle(owner.agentId, P.planReviewedPrompt(taken.run, tasks)).catch(() => false);
+      const sent = await sendWhenIdle(owner.agentId, P.planReviewedPrompt(taken.run, tasks), 8, stillWorking).catch(() => false);
       if (sent) {
         await store.log(runId, tasks.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [owner.agentId], subject: task.id, note: task.plan?.status ?? "" })));
         continue;
@@ -1609,7 +1758,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   }
   if (taken.kind === "round") {
     for (const member of taken.run.members.filter((entry) => entry.state === "working")) {
-      const sent = await sendWhenIdle(member.agentId, P.teamRoundPrompt(taken.run, member.readSeq)).catch(() => false);
+      const sent = await sendWhenIdle(member.agentId, P.teamRoundPrompt(taken.run, member.readSeq), 8, stillWorking).catch(() => false);
       if (sent) continue;
       // Busy in a turn of its own: it gets the round's prompt once that turn ends. Gone: it fails.
       await notReached(runId, member.agentId, member.dispatchedAt, { round: true, reminded: false });
@@ -1623,7 +1772,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
       const tasks = entry.taskIds.map((id) => taskOf(taken.run, id)).filter((task): task is BoardTask => !!task);
       if (!member || (!entry.round && !tasks.length)) continue;
       const text = entry.round ? P.teamRoundPrompt(taken.run, member.readSeq) : P.taskReminderPrompt(taken.run, tasks);
-      const sent = await sendWhenIdle(entry.agentId, text).catch(() => false);
+      const sent = await sendWhenIdle(entry.agentId, text, 8, stillWorking).catch(() => false);
       if (sent) {
         await store.log(runId, entry.round ? [] : tasks.map((task) => ({ component: "tasks" as const, action: "notify" as const, direction: "out" as const, from: "plugin" as const, to: [entry.agentId], subject: task.id, note: "" })));
         continue;
@@ -1910,7 +2059,7 @@ export function startSweep(onTick?: () => void | Promise<void>): () => void {
 /** Appends the lead's unread messages and the plans waiting for it to a tool result. */
 async function withLeadMail(leadId: string, result: Result): Promise<Result> {
   const run = store.leadRun(leadId, false);
-  if (!run || run.mode !== "team") return result;
+  if (!run || run.mode !== "team" || leadUnavailable(run) || store.lead(leadId)?.endedAt) return result;
   const mail = leadInbox(run);
   const plans = pendingPlans(run);
   if (!mail.length && !plans.length) return result;
@@ -2450,6 +2599,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const mark = (candidate ? await verifyStageBinding(store.dir, ctx.lead).catch(() => null) : null) ?? undefined;
       if (candidate && !mark) return refuseKickoff(ctx.lead.brief && digestBrief(ctx.lead.brief.brief) !== candidate.briefDigest
         ? "APPROVAL_DIGEST_MISMATCH" : "APPROVAL_SCOPE_MISMATCH");
+      if (mark && (ctx.lead.endedAt || (await approvalKickoff?.item(mark.itemId))?.flow?.replacement?.predecessorLeadId === agent.id)) {
+        return refuseKickoff(mark.successorRunId && store.get(mark.successorRunId) ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
+      }
       const selectedId = mark ? (mark.authority?.kind === "approved" ? mark.authority.approvalId : undefined) : approvalId;
       const authorized = !!mark || approvalId !== undefined;
       if (mark && approvalId !== undefined && approvalId !== selectedId) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
@@ -2466,7 +2618,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             return refuseKickoff(!record ? "APPROVAL_NOT_FOUND" : record.status === "used" ? "APPROVAL_USED"
               : record.status === "revoked" ? "APPROVAL_REVOKED" : "APPROVAL_SCOPE_MISMATCH", mark);
           }
-          if (authorized) return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
+          if (authorized) return refuseKickoff(mark?.successorRunId && store.get(mark.successorRunId) ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
           return fail(`No brief is recorded. Finish intake: run ${L.brief} with the brief and task plan, show them to the user and end your turn; start the team after they confirm.`);
         }
         let visit: ApprovalFactoryVisit | undefined;
@@ -2523,7 +2675,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           role: spec.name,
         }));
         const stamp = reservation?.run.createdAt ?? now();
-        let run = createRun({ id: reservation?.run.id ?? store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
+        let run = createRun({ id: reservation?.run.id ?? mark?.successorRunId ?? store.newId(), leadAgentId: agent.id, workspaceId: workspaceId ?? ctx.workspaceId, mode: "team", title: full.title,
           reason: pending.reason, rounds: pending.rounds, brief: full, planApproval: pending.planApproval, plan: pending.plan, approvalId: selectedId, tabs: tabAliases(ctx.team),
           factoryLink: visit ? { ...ctx.lead.runLink, itemId: visit.itemId } : undefined, now: stamp });
         Object.assign(run, reservation ? { roleStart: reservation.run.roleStart } : snapshotRoleStarts(ctx.team));
@@ -2533,7 +2685,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (ctx.lead.followUpOf && !visit) run.followUpOf = ctx.lead.followUpOf;
         if (visit) {
           run.factoryVisit = { blockId: visit.blockId, visitAt: visit.visitAt };
-          if (mark?.authority?.kind === "retry") run.factoryRetryId = mark.authority.authorizationId;
+          if (mark?.authority?.kind === "retry" || mark?.authority?.kind === "replacement") run.factoryRetryId = mark.authority.authorizationId;
+          if (mark?.restart) run.restart = mark.restart;
         }
         const board = addTasks(addPost(run, { author: "lead", agentId: agent.id, kind: "brief", text: briefText(full), to: [], files: [] }, stamp).run, plan, "lead", stamp);
         if (board.errors.length) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(board.errors.join("\n"));

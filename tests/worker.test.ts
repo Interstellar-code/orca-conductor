@@ -5,15 +5,19 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { input } from "zod";
 import { LaunchRefused, OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { FactoryState } from "../src/worker/factory-state";
+import { createEngine, createStageObserver } from "../src/worker/engine";
+import { StageRunner } from "../src/worker/stage-runner";
 import * as factorySettingsModule from "../src/worker/factory-settings";
 import { createBoardOwner } from "../src/worker/board-owner";
-import { advance, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits } from "../src/worker/collab";
+import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy } from "../src/worker/collab";
 import * as collaborationModule from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
@@ -32,7 +36,7 @@ import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
-import type { Flow } from "../src/shared/workstream-flow";
+import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
 import type { LimitsView } from "../src/shared/views";
 import type { AppendFactoryEventInput } from "../src/shared/work-items";
@@ -71,8 +75,8 @@ class FakeOrca extends OrcaAdapter {
   launched: { terminalId: string; agent: string; model?: string; prompt: string; surface: string }[] = [];
   sent: { terminalId: string; text: string }[] = [];
   private next = 1;
-  constructor() {
-    super(worker);
+  constructor(host = worker) {
+    super(host);
   }
   override async listWorkspaces(): Promise<WorkspaceRow[]> {
     return [];
@@ -664,6 +668,280 @@ beforeEach(async () => {
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+});
+
+describe("factory lead limit handling", () => {
+  const agent = "omp";
+  const model = "fast";
+  const workstream = "test";
+  const block = "work";
+  const projectId = "test-project";
+  const graph = FlowSchema.parse({ version: 1, name: "Test", color: "#123456", blocks: [
+    { id: "start", kind: "start", title: "Start", sub: "", x: 0, y: 0 },
+    { id: block, kind: "team", title: "Work", team: ".conductor/teams/test.team.json", skills: [], exit: { by: "lead" }, x: 0, y: 0 },
+    { id: "end", kind: "end", title: "Done", sub: "", x: 0, y: 0 },
+  ], links: [{ id: "next", from: "start", to: block, on: "next" }, { id: "done", from: block, to: "end", on: "next" }] } satisfies input<typeof FlowSchema>);
+  const dir = () => join(realpathSync(root), ".data");
+  const clock = () => new Date().toISOString();
+  const settingsResult = (settings: FactorySettings) => ({ ok: true as const, settings });
+
+  async function factory(settings: FactorySettings, kickoff = true, options: {
+    chat?: boolean;
+    afterStart?(id: string, emit: (hit: limitsModule.LimitHit) => Promise<void>): Promise<void>;
+  } = {}) {
+    const path = realpathSync(root);
+    const team = lead("team").team;
+    mkdirSync(join(path, ".conductor", "teams"), { recursive: true });
+    writeFileSync(join(path, ".conductor", "teams", "test.team.json"), JSON.stringify({ ...team,
+      lead: { ...team.lead, agent, model, surface: options.chat ? "chat" : "terminal" },
+    }));
+    if (options.chat) {
+      const launch = fake.launch.bind(fake);
+      vi.spyOn(fake, "launch").mockImplementation(async (request) => {
+        const started = await launch(request);
+        const id = `structured-agent-session-${started.terminalId}`;
+        fake.agents.set(id, { ...fake.agents.get(started.terminalId)!, terminalId: id });
+        fake.agents.delete(started.terminalId);
+        fake.launched.at(-1)!.terminalId = id;
+        return { ...started, terminalId: id };
+      });
+    }
+    vi.spyOn(fake, "listWorkspaces").mockResolvedValue([{ id: "w", path, projectId, name: "Test", kind: "worktree", hostId: "local", branch: "test" }]);
+    vi.spyOn(fake, "closeTerminal").mockImplementation(async (id) => { fake.gone.add(id); });
+    const items = new WorkItems(dir(), { stateRoot: path });
+    const log = new EventLog(dir(), { stateRoot: path });
+    const writer = new FactoryWriter(items, log, clock);
+    const state = new FactoryState(path, dir());
+    const project = { root: path, settings, flows: { [workstream]: { flow: graph } } };
+    const item = await items.create({ title: "Work", projectId, kind: "bug", source: "manual" }, clock());
+    const at = clock();
+    const flow = step({ ...project, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "enter", workstream, block, at });
+    await items.setFlowState(item.id, { ...flow.state!, workspacePath: path }, flow.status, at, {
+      expectedRevision: 0, openVisit: { workstream, stage: block },
+    });
+
+    let listener: (hit: limitsModule.LimitHit) => Promise<void>;
+    const emit = (hit: limitsModule.LimitHit) => listener(hit);
+    function connect() {
+      const runner = new StageRunner({ adapter: fake, store, clock, readHead: async () => "a".repeat(40) });
+      const engine = createEngine({ items, writer, state, clock, project: async () => project,
+        start: async (request) => {
+          const receipt = await runner.start(request);
+          if (receipt.kind === "stage") await options.afterStart?.(receipt.leadId, emit);
+          return receipt;
+        },
+        lookup: (request) => runner.lookup(request),
+        replacement: { runs: store, busy: replacementBusy, closeLead: closeReplacedLead },
+        observe: createStageObserver({ runs: store, terminalAlive: (id) => fake.terminalAlive(id) }),
+      });
+      const approvals = new ApprovalService(dir(), { stateRoot: path, clock, writer, openVisit: async () => null });
+      initCollaboration(fake, store, async (session) => ({ team: session.team, source: "Test Team" }), "agent-team",
+        { approvals, item: (id) => items.get(id), admitStaffing: async () => false }, undefined, {
+          settings: async () => settingsResult(settings), leadSettings: async () => settingsResult(settings),
+          isLimited: () => null, choices: async () => [{ id: model, label: "Fast", isDefault: false, efforts: null }],
+          appendEvent: (event, at) => log.append(event, at), leadLimited: (id, signal) => engine.handle(id, signal),
+        });
+      listener = (hit) => onMemberLimit(hit.runId, hit);
+      engine.onTick("limits", reconcileMemberLimits);
+      return engine;
+    }
+    const engine = connect();
+    await engine.tick();
+    const original = fake.launched[0]!.terminalId;
+    if (kickoff) expect(await shim(original, "kickoff", {})).toMatchObject({ isError: false });
+    const run = store.leadRun(original, true);
+    const visit = (await items.get(item.id))!.flow!.visit!;
+    const hit = (resetsAt: string | null = null): limitsModule.LimitHit => ({
+      key: `${agent}:${model}`, agent, model, sessionId: original, role: "lead", runId: run?.id ?? null,
+      memberRole: null, projectId, workspaceId: "w", source: "screen", scope: "model",
+      matcherId: null, quote: null, since: clock(), resetsAt, expiresAt: resetsAt ?? clock(), firstForKey: true,
+    });
+    return { items, id: item.id, log, engine, connect, emit, hit, run, visit, original };
+  }
+
+  it("holds an OMP lead wait across restart, suppresses mail and switches once on the next hit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const settings = defaultFactorySettings();
+      settings.onLimit = { policy: "wait-or-switch", waitMaxMinutes: 30 };
+      settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+      const { items, id, engine, connect, emit, hit, run, original, log } = await factory(settings);
+      const reset = Date.now() + 60_000;
+      const first = hit(new Date(reset).toISOString());
+      fake.idle(original);
+      await onAgentStatus({ terminalId: original, state: "done" }); // OMP has no turn outcome.
+      await emit(first);
+      await emit(first);
+      const waiting = store.get(run!.id)!;
+      expect(waiting.swaps).toMatchObject([{ scope: "lead", from: { agent, model }, to: null, outcome: "waiting" }]);
+      const sent = fake.sent.length;
+      await advance(run!.id);
+      await engine.tick();
+      expect(fake.sent).toHaveLength(sent);
+      store = new Store(dir());
+      await store.load();
+      const restarted = connect();
+      vi.setSystemTime(reset + 1);
+      await restarted.tick();
+      expect(fake.sent.slice(sent).map(({ text }) => text)).toEqual([expect.stringContaining("has reset")]);
+      expect(store.get(run!.id)!.limitWait).toEqual([]);
+      fake.idle(original);
+      await emit(hit(new Date(reset + 60_000).toISOString()));
+      const pending = (await items.get(id))!.flow!.replacement!;
+      expect(pending.to).toMatchObject({ agent: "claude", model: "sonnet" });
+      await restarted.tick();
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+      expect(store.get(run!.id)).toMatchObject({ endReason: "replaced", supersededBy: pending.successorRunId });
+      expect((await items.get(id))!.visits.at(-1)?.runId).toBeNull();
+      expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+      expect(store.get(pending.successorRunId)?.restart).toMatchObject({ cause: "limit", fromRunId: run!.id, to: pending.to });
+      expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "stage-restarted")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["escalate", "send-to-owner", "hold"] as const)("uses stuck fallback %s when there is no free model", async (fallback) => {
+    const settings = defaultFactorySettings();
+    settings.decisions.stuck = { fallback };
+    const { items, id, emit, hit, original, engine, log } = await factory(settings);
+    fake.idle(original);
+    const signal = hit();
+    await emit(signal);
+    await emit(signal);
+    await engine.tick();
+    const held = fallback === "hold";
+    expect(await items.get(id)).toMatchObject({ status: held ? "waiting" : "escalated", flow: { pendingEffect: null, awaiting: {
+      code: held ? "decision-held" : "out-of-credits", reason: "OMP · Fast hit its usage limit (reset time unknown). No other model in its chain is free.",
+      continuation: { kind: "same-stage", target: { workstream, block } },
+    } } });
+    expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "escalated" || action === "held")
+      .map(({ action }) => action)).toEqual([held ? "held" : "escalated"]);
+    expect(fake.launched).toHaveLength(1);
+  });
+
+  it("buffers hits from each signed admission before the engine records either receipt", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"], "claude:sonnet": ["codex:gpt-5.5"] };
+    const seen: string[] = [];
+    const { items, id, connect, emit, hit, original } = await factory(settings, false, {
+      async afterStart(sessionId, listener) {
+        const launched = fake.launched.at(-1)!;
+        if (launched.agent === "codex") return;
+        const { agent, model } = launched;
+        const at = clock();
+        fake.idle(sessionId);
+        seen.push(`${agent}:${model}`);
+        await listener({ key: `${agent}:${model}`, agent: agent === "omp" ? "omp" : "claude", model: model ?? null,
+          sessionId, role: "lead", runId: null, memberRole: null, projectId, workspaceId: "w", source: "screen",
+          scope: "model", matcherId: null, quote: null, since: at, resetsAt: null, expiresAt: at, firstForKey: true });
+        if (agent === "claude") throw new Error("worker interrupted after host acceptance");
+      },
+    });
+    const pending = (await items.get(id))!.flow!.replacement!;
+    expect(pending).toMatchObject({ predecessorLeadId: original, predecessorRunId: null, to: { agent: "claude" } });
+    await expect(connect().tick()).rejects.toThrow("worker interrupted after host acceptance");
+    expect(fake.launched).toHaveLength(2);
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.recover();
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched.map(({ agent }) => agent)).toEqual(["omp", "claude", "codex"]);
+    expect(seen).toEqual(["omp:fast", "claude:sonnet"]);
+    await emit(hit());
+    expect((await items.get(id))!.flow!.replacement).toBeUndefined();
+  });
+
+  it.each(["idle", "gone"] as const)("proves a chat lead is %s from a scoped host response after restart", async (state) => {
+    let agents: { sessionId: string; state: string }[] | undefined;
+    const call = vi.fn(async (_method: string, _args?: unknown) => {
+      if (!agents) throw new Error("host unavailable");
+      return { agents };
+    });
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original } = await factory(settings, false, { chat: true });
+    const sessionId = "host-session";
+    await store.patchLead(original, { agentSessionId: sessionId });
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    fake.agents.clear();
+    const restarted = connect();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    agents = state === "idle" ? [{ sessionId, state: "done" }] : [];
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(state === "idle" ? 2 : 1);
+    if (state === "gone") {
+      agents = undefined;
+      await restarted.tick();
+      agents = [];
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+    }
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").every(([, args]) => JSON.stringify(args) === '{"workspaceId":"w"}')).toBe(true);
+    expect(store.lead(original)?.endedAt).toBeTruthy();
+  });
+
+  it("does not start the replacement until the last working member finishes", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, at));
+    fake.idle(original);
+    const sent = fake.sent.length;
+    await emit(hit());
+    await advance(run!.id);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.sent).toHaveLength(sent);
+    await store.mutate(run!.id, (current) => finishMember(current, "builder", "completed", null, at));
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(store.get(run!.id)?.endReason).toBe("replaced");
+  });
+
+  it("cancels a member wait without sending its reset notice while a replacement starts", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    await store.mutate(run!.id, (current) => ({ ...current, limitWait: [{ agentId: "waiting-member", modelKey: "claude:haiku", until: at }] }));
+    fake.idle(original);
+    await emit(hit());
+    expect(store.get(run!.id)?.limitWait).toEqual([]);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.sent).not.toEqual(expect.arrayContaining([expect.objectContaining({ terminalId: "waiting-member" })]));
+  });
+
+  it("fences an OMP lead limited before kickoff while it is blocked", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "wait-or-switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, original, engine } = await factory(settings, false);
+    fake.agents.get(original)!.state = "blocked";
+    await emit(hit(new Date(Date.now() + 60_000).toISOString()));
+    expect((await items.get(id))!.flow!.replacement?.predecessorRunId).toBeNull();
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle(original);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
+  });
 });
 
 describe("member limit fallback", () => {
@@ -1356,7 +1634,7 @@ describe("member limit fallback", () => {
     expect(fake.launched[0]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
   });
 
-  it("ignores lead hits before and after kickoff, including a factory-linked run", async () => {
+  it("records an ad-hoc lead's limit once without treating an unsigned item link as factory authority", async () => {
     const { runId } = await start();
     const { api, workItems } = factoryApi();
     const item = await workItems.create({ title: "Keep working", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
@@ -1365,9 +1643,10 @@ describe("member limit fallback", () => {
     const beforeItem = await workItems.get(item.id);
     const beforeCards = (await api.approvals()).cards;
     const sent = fake.sent.length;
-    await onMemberLimit(runId, hit(runId, "lead1", { role: "lead", memberRole: null }));
-    await onMemberLimit(null, hit(null, "lead1", { role: "lead", memberRole: null }));
-    expect(store.get(runId)).toEqual(before);
+    const signal = hit(runId, "lead1", { role: "lead", memberRole: null });
+    await onMemberLimit(runId, signal);
+    await onMemberLimit(null, { ...signal, runId: null });
+    expect(store.get(runId)).toMatchObject({ tasks: before!.tasks, swaps: [{ scope: "lead", outcome: "asked", to: null }] });
     expect(await workItems.get(item.id)).toEqual(beforeItem);
     expect((await api.approvals()).cards).toEqual(beforeCards);
     expect(fake.sent).toHaveLength(sent);
@@ -3162,6 +3441,8 @@ describe("limit detection through the worker status hook", () => {
     await seed.load();
     await seed.setLead({ ...lead("team"), path: join(home, "stage-worktree"), projectId: "project-limits" });
     await seed.setLead({ ...lead("team"), terminalId: "lead-no-project", path: join(home, "stage-worktree"), projectId: null });
+    await seed.setLead({ ...lead("team"), terminalId: "lead-runtime", path: join(home, "stage-worktree"),
+      runtime: { agent: "omp", model: "fast", effort: null } });
     const at = new Date(Date.now() - 60_000).toISOString();
     for (const [id, agent, model, surface] of [
       ["term_claude", "claude", "haiku", "terminal"],
@@ -3173,6 +3454,7 @@ describe("limit detection through the worker status hook", () => {
     let run = createRun({ id: "R00000801", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Limits", now: at });
     run = upsertMember(run, { role: "writer", agentId: "term_omp", title: "writer", task: "Write" }, at);
     await seed.create(run);
+    await seed.create(createRun({ id: "R00000803", leadAgentId: "lead-runtime", workspaceId: "w", mode: "team", title: "Ad hoc", now: at }));
     await seed.setLead({ ...lead("team"), terminalId: "lead-order", path: join(home, "checkout"), projectId: "project-limits" });
     await seed.setMember({ terminalId: "term_order", leadTerminalId: "lead-order", role: "writer", agent: "claude",
       model: "haiku", surface: "terminal", title: "writer", createdAt: at });
@@ -3293,6 +3575,18 @@ describe("limit detection through the worker status hook", () => {
     expect(persisted().tasks[0]).toMatchObject(outcome === "waiting"
       ? { state: "doing", owner: "term_order" } : { state: "todo" });
     expect(persisted().claims.some((claim) => claim.agentId === "term_order")).toBe(outcome === "waiting");
+  });
+
+  it("keys an OMP lead without a turn outcome by its launched runtime and asks on an ad-hoc run", async () => {
+    screen = ["Anthropic account usage limit reached; resets in 2h30m"];
+    status("lead-runtime", "done");
+    const persisted = () => JSON.parse(readFileSync(join(namespace, "runs", "R00000803.json"), "utf8")) as Run;
+    await vi.waitFor(() => {
+      expect(hits[0]).toMatchObject({ key: "omp:fast", sessionId: "lead-runtime", role: "lead", runId: "R00000803" });
+      expect(persisted().swaps).toMatchObject([{ scope: "lead", outcome: "asked", from: { agent: "omp", model: "fast" } }]);
+    });
+    status("lead-runtime", "done");
+    expect(persisted().swaps).toHaveLength(1);
   });
 
   it("writes the hit and manual clear event copy and data", async () => {

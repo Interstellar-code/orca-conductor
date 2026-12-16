@@ -1,5 +1,5 @@
 import { gateRequiresApproval, gateTimedOut, stageTimedOut } from "../shared/gates";
-import type { ItemAwaiting, ItemFlow } from "../shared/item-flow";
+import { isHeldForOwner, type ItemAwaiting, type ItemFlow } from "../shared/item-flow";
 import { currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import type { EngineDeps, EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
@@ -21,7 +21,8 @@ interface TimedVisit {
 function timedVisit(item: WorkItem): TimedVisit | undefined {
   const { projectId, flow, status } = item;
   const awaiting = flow?.awaiting;
-  if (!projectId || !flow?.visit || !flow.block || !flow.workstream || !awaiting || flow.takenOver || flow.held || flow.pendingHandoff || flow.terminal) return;
+  if (!projectId || !flow?.visit || !flow.block || !flow.workstream || !awaiting || flow.takenOver || flow.held
+    || flow.pendingHandoff || flow.terminal || flow.replacement?.state === "pending" || isHeldForOwner(awaiting)) return;
   const visit = currentVisit(item);
   if (!visit || visit.workstream !== flow.workstream || visit.stage !== flow.block) return;
   const waitingGate = status === "needs" && awaiting.kind === "gate" && awaiting.code === "gate-waiting"
