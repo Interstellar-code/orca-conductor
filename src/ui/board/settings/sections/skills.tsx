@@ -99,7 +99,7 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
   }
 
   const hasCachedRows = !!value?.entries.length;
-  return <section aria-label={SETTINGS_TITLES.skills}>
+  return <section className="bs-skills" aria-label={SETTINGS_TITLES.skills}>
     <header className="row wrap between">
       <div className="bs-section-head grow" style={tile}>
         <span aria-hidden="true"><Icon name="sparkles" /></span>
