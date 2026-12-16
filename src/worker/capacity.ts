@@ -1,10 +1,18 @@
+import { isAbsolute } from "node:path";
+import { z } from "zod";
+import type { CapacityView } from "../shared/board-views";
 import type { Run } from "../shared/collab";
+import { compareAdmissions } from "../shared/engine";
 import { defaultFactorySettings, type FactorySettings } from "../shared/factory-settings";
 import type { Team } from "../shared/team";
-import type { WorkItem } from "../shared/work-items";
+import { itemLabel, type WorkItem } from "../shared/work-items";
+import type { Flow } from "../shared/workstream-flow";
+import { factoryRoot } from "./factory-root";
 import type { FactorySettingsReadResult } from "./factory-settings";
+import type { FactoryState } from "./factory-state";
 import type { LeadSession, MemberSession, Store } from "./store";
-import type { WorkItems } from "./work-items";
+import type { EngineRouteEntry, WorkItems } from "./work-items";
+import { readWorkstreamCatalog } from "./workstream-flows";
 
 interface CapacityLimits {
   inFlight: number | null;
@@ -21,9 +29,9 @@ interface Slots {
   items: number;
   perWorkstream: ReadonlyMap<string, number>;
 }
-type Usage = Slots & { agents?: ReadonlyMap<string, number> };
+type Usage = Slots & { agents?: ReadonlyMap<string, number>; selfWorkstream?: string };
 type AdmissionOptions = { agents?: readonly string[]; handoff?: boolean };
-export type CapacityDenial = { ok: false; limit: "items" | "workstream" | "agent" | "settings"; used: number; max: number; agent?: string };
+export type CapacityDenial = { ok: false; limit: CapacityView["waiting"][number]["limit"]; used: number; max: number; agent?: string };
 type Admission = { ok: true } | CapacityDenial;
 
 const defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
@@ -100,7 +108,7 @@ export function checkLimits(limits: CapacityLimits, usage: Usage, workstream: st
     denial = { ok: false, limit: "items", used: usage.items, max: limits.inFlight };
   }
   const cap = limits.caps.get(workstream);
-  const usedSlots = usage.perWorkstream.get(workstream) ?? 0;
+  const usedSlots = (usage.perWorkstream.get(workstream) ?? 0) - Number(usage.selfWorkstream === workstream);
   if (cap !== undefined && usedSlots >= cap) denial ??= { ok: false, limit: "workstream", used: usedSlots, max: cap };
   if (opts.agents?.length && limits.atOnce.size) {
     const demand = new Map<string, number>();
@@ -143,4 +151,119 @@ export function slotReason({ limit, used, max, agent }: CapacityDenial): string 
     return `Waiting for a free ${name} session (${used} of ${max} at once)`;
   }
   return `Waiting for a free slot (${used} of ${max} slots)`;
+}
+
+function appliedLimits(workstreams: Iterable<string>): CapacityLimits {
+  // F17.1b replaces the current engine's fixed per-workstream rule with the saved limits.
+  return { ...readCapacity({}, workstreams, []), inFlight: null };
+}
+
+interface Candidate {
+  item: WorkItem;
+  itemId: string;
+  workstreamId: string;
+  at: string;
+  kind: "start" | "handoff";
+}
+
+function waitingCandidates(
+  items: readonly WorkItem[], projectId: string, entries: readonly EngineRouteEntry[],
+  workstreams: ReadonlyMap<string, Flow>, settingsReadable: boolean,
+): Candidate[] {
+  const candidates: Candidate[] = [];
+  for (const { item, identity, target } of entries) {
+    const visit = item.visits[identity.ordinal];
+    if (!visit || visit.leftAt || visit.workstream !== target.workstream) continue;
+    const flow = workstreams.get(target.workstream);
+    const block = target.block ?? (flow ? flow.blocks.find(({ kind }) => kind === "start")?.id : visit.stage);
+    if (visit.stage === block && block) {
+      candidates.push({ item, itemId: item.id, workstreamId: target.workstream, at: visit.at, kind: "start" });
+    }
+  }
+  for (const item of items) {
+    const flow = item.flow;
+    const handoff = flow?.pendingHandoff;
+    if (item.projectId !== projectId || !handoff || !flow.visit || !flow.workstream || flow.held || flow.takenOver || flow.terminal
+      || flow.awaiting?.kind === "escalation" || item.status === "escalated" || item.status === "shipped" || item.status === "ended") continue;
+    // The engine cannot retry a hand-off if its source block is missing.
+    if (settingsReadable && !workstreams.get(flow.workstream)?.blocks.some(({ id }) => id === flow.block)) continue;
+    candidates.push({ item, itemId: item.id, workstreamId: handoff.target.workstream, at: handoff.at, kind: "handoff" });
+  }
+  return candidates.sort(compareAdmissions);
+}
+
+const capacitySelector = z.union([
+  z.strictObject({ projectId: z.string().min(1) }),
+  z.strictObject({ allProjects: z.literal(true) }),
+]);
+type CapacitySelector = z.output<typeof capacitySelector>;
+
+interface CapacityApiDeps {
+  adapter: Parameters<typeof factoryRoot>[0];
+  store: AdmissionDeps["store"];
+  items: Pick<WorkItems, "all" | "engineRouteEntries">;
+  state: Pick<FactoryState, "isPaused">;
+  readSettings: AdmissionDeps["readSettings"];
+  log(message: string): void;
+}
+
+export function createCapacityApi({ adapter, store, items, state, readSettings, log }: CapacityApiDeps) {
+  async function capacity(selector: { projectId: string }): Promise<CapacityView>;
+  async function capacity(selector: { allProjects: true }): Promise<CapacityView[]>;
+  async function capacity(selector: CapacitySelector): Promise<CapacityView | CapacityView[]>;
+  async function capacity(selector: CapacitySelector): Promise<CapacityView | CapacityView[]> {
+    const selection = capacitySelector.parse(selector);
+    const allProjects = "allProjects" in selection;
+    let projects: { projectId: string; root: string }[];
+    if (allProjects) {
+      const result = await adapter.orca.host.call<{ projects: { id: string; path: string | null; hostId: string; hidden?: boolean }[] }>("project.list", {});
+      projects = result.projects.flatMap(({ id, path, hostId, hidden }) => hostId === "local" && !hidden && path && isAbsolute(path)
+        ? [{ projectId: id, root: path }] : []);
+    } else {
+      const project = await factoryRoot(adapter, selection);
+      if (!project.ok) throw new Error(project.error.message);
+      projects = [project];
+    }
+    if (!projects.length) return [];
+
+    const [allItems] = await Promise.all([items.all(), store.load()]);
+    const usedAgents = agentUsage(store.allRuns(), store, log);
+    const views = await Promise.all(projects.map(async ({ projectId, root }): Promise<CapacityView> => {
+      const [config, control] = await Promise.all([readSettings(root), state.isPaused(projectId)]);
+      const catalog = await readWorkstreamCatalog(root).catch((error: unknown) => {
+        if (config.ok) throw error;
+        return { files: [], bad: [] };
+      });
+      const workstreams = new Map(catalog.files.map(({ id, flow }) => [id, flow]));
+      const slots = slotUsage(allItems, projectId);
+      // A broken flow can still be occupied; its error is shown by the Workstreams reader.
+      const limits = config.ok ? appliedLimits(new Set([...workstreams.keys(), ...slots.perWorkstream.keys()])) : null;
+      const usage = { ...slots, agents: usedAgents };
+      const waiting: CapacityView["waiting"] = [];
+      if (!control.paused) {
+        const entries = await items.engineRouteEntries(projectId);
+        for (const { item, workstreamId, at, kind } of waitingCandidates(allItems, projectId, entries, workstreams, config.ok)) {
+          const handoff = kind === "handoff";
+          const otherUsage = handoff && item.flow?.workstream === workstreamId ? { ...usage, selfWorkstream: workstreamId } : usage;
+          const denial = limits ? checkLimits(limits, otherUsage, workstreamId, { handoff }) : unreadable;
+          if (!denial.ok) waiting.push({ itemId: item.id, label: itemLabel(item), title: item.title, workstreamId, since: at, kind,
+            limit: denial.limit, text: slotReason(denial) });
+        }
+      }
+      const configured = config.ok ? config.settings.agents : {};
+      const agents = [...new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
+      return {
+        projectId, inFlight: { used: slots.items, max: limits?.inFlight ?? null },
+        workstreams: catalog.files.map(({ id, flow }) => ({
+          id, name: flow.name, used: slots.perWorkstream.get(id) ?? 0, cap: limits?.caps.get(id) ?? null,
+        })),
+        agents: agents.map((agent) => ({
+          agent, used: usedAgents.get(agent) ?? 0, max: limits?.atOnce.get(agent) ?? null, on: configured[agent]?.on ?? true,
+        })),
+        waiting,
+      };
+    }));
+    return allProjects ? views : views[0]!;
+  }
+  return { capacity };
 }
