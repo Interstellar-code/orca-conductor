@@ -57,7 +57,7 @@ For the first release, do Task 4 step 1 before anything is merged. The first rel
 2. `node scripts/publish-install.mjs <merge commit> --candidate`.
 3. Real install test: install `Interstellar-code/orca-conductor@install-next` on an Orca host other than this Mac, proposed `Orca Ubu 7of9`, only when it has no active Conductor runs. If it is busy, wait or ask Rohit. Check that the version and commit are right, the plugin is running, and its log has a fresh "ready" line.
 4. `node scripts/publish-install.mjs <merge commit> --release <candidate commit>`, then the GitHub release on `vX.Y.Z`.
-5. Put the test host on `@install`. Its updates fail while it still points to the deleted `install-next`. If the candidate is dropped, return the host to the source it had before.
+5. Put the test host on `@install`. Its updates fail while it still points to the deleted `install-next`. If the candidate is dropped, return the host to the source it had before. At the first release also check that an install without a version picks the `vX.Y.Z` tag and not `source/vX.Y.Z`: run `orca plugin install Interstellar-code/orca-conductor` on the test host, compare its commit with the head of `install`, then install `@install`. One review read in Orca's code that `source/` tags are ignored; it is not confirmed by a real install.
 6. At the second release only: after step 3 passes and before step 4, put the test host back on `@install`, which is still the old version. After step 4, run `orca plugin update interstellar-code.conductor` there and check version, commit and "ready" line. This replaces step 5 for that release and proves the normal update path once.
 
 ## Task 4: one-time switch on this Mac
