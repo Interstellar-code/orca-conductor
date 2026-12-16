@@ -416,7 +416,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         { expectedRevision: snapshot.revision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
           event: { kind: "conductor", action: hit.hold ? "held" : "escalated", actor: "conductor", text: hit.reason, runId,
             data: { code, reason: hit.reason, blockId: flow.block } } }] });
-      if (hit.hold) await fencePredecessor(runId);
+      await fencePredecessor(awaiting.runId);
     });
     await mirror();
   }
@@ -665,9 +665,22 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     return observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
   }
 
-  async function recover() {
+  function recoverOwnerFence({ flow }: WorkItem) {
+    const awaiting = flow?.awaiting;
+    if (!flow?.takenOver && (awaiting?.code === "out-of-credits" || isHeldForOwner(awaiting))) {
+      return fencePredecessor(awaiting?.runId);
+    }
+  }
+
+  async function recoverOperations() {
     await (gateRecovery ? gateRecovery.recover() : mirror());
     await routing?.drain();
+  }
+
+  async function recover() {
+    // Restore the run-side fence before the worker accepts agent commands.
+    if (replacement) for (const item of await items.all()) await recoverOwnerFence(item);
+    await recoverOperations();
   }
 
   async function resume(projectId: string, operationId: string, notify = true,
@@ -727,7 +740,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return false;
       }
     }
-    if (!await attempt(recover)) return;
+    if (!await attempt(recoverOperations)) return;
     let all = await items.all();
     const projects = new Map<string, EngineProject | null>();
     for (const { projectId } of all) if (projectId && !projects.has(projectId)) {
@@ -742,8 +755,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       all = await items.all();
     }
     // Finish parking a predecessor if the item write committed before the run fence did.
-    for (const { flow } of all) {
-      if (!flow?.takenOver && isHeldForOwner(flow?.awaiting)) await attempt(() => fencePredecessor(flow?.awaiting?.runId));
+    for (const item of all) {
+      const fence = recoverOwnerFence(item);
+      if (fence) await attempt(() => fence);
     }
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {

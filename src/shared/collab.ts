@@ -913,6 +913,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   const member = memberOf(run, agentId);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
+  if (run.restarting) return { run, error: "This run is parked because the lead hit a usage limit. Finish only the work you already hold." };
   const gate = openRole(run);
   const ready = run.tasks.filter((task) => taskReady(run, task) && !taskNeedsLimitReassignment(run, task) && gate(task.role ?? member.role) && mayTake(member, task, run));
   const task = id
