@@ -31,7 +31,9 @@ function resetOrder(limit: LimitView): number {
 export function limitChips(limits: readonly LimitView[], now: number) {
   const sorted = limits.filter((limit) => stillShown(limit, now)).sort((a, b) => resetOrder(a) - resetOrder(b));
   return {
-    chips: sorted.slice(0, 3).map(({ key, resetsAt }) => ({ key, text: t("board.limits.chip", { model: modelLabel(key), reset: resetText(resetsAt, now) }) })),
+    chips: sorted.slice(0, 3).map(({ key, resetsAt }) => ({
+      key, model: modelLabel(key), status: t("board.limits.chipStatus", { reset: resetText(resetsAt, now) }),
+    })),
     more: sorted.length > 3 ? t("board.limits.more", { count: sorted.length - 3 }) : null,
   };
 }

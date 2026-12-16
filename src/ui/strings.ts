@@ -1225,7 +1225,7 @@ export const STRINGS = {
   "board": {
    "title": "Software factory",
    "limits": {
-    "chip": "{{model}} limited · {{reset}} →",
+    "chipStatus": "limited · {{reset}} →",
     "more": "+{{count}} more",
     "resets": "resets {{time}}",
     "resetTomorrow": "resets tomorrow {{time}}",

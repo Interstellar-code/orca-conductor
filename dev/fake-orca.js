@@ -989,6 +989,14 @@
           const view = await readApprovals(input);
           return overviewRead("preview", input, overview === "incomplete" ? { ...view, problems: ["Approval data is incomplete."] } : view);
         }
+        if (sidebar && ["out-of-credits", "held-for-you"].includes(fixtureKey) && window.__limitsWorker
+          && ["approvals", "retryCard", "takeOverCard"].includes(method)) {
+          approvalRequests.push({ name, input });
+          if (method !== "approvals") window.__limitsRequests.push({ name, input });
+          const result = await window.__limitsWorker(name, input, fixtureKey);
+          if (method !== "approvals" && result.ok) changed();
+          return result;
+        }
         if (overview && (method === "approvals" || Object.hasOwn(queueAction, method))) overviewRequests.push({ name, input });
         if (method === "approvals" || method === "factorySummary" || method === "openApprovalLink" || method === "openWorktree"
           || method === "pendingGrants" || method === "denyGrantRequest" || Object.hasOwn(queueAction, method)) {

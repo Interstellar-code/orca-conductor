@@ -17,8 +17,8 @@ export function LimitChips({ go, from, now }: { go: BoardGo; from: BoardTab; now
   const open = () => go({ tab: "settings", section: "agents" }, { from });
   const title = t("board.limits.openAgents");
   return <>
-    {chips.map(({ key, text }) => <Chip key={key} on color="var(--c-brief)" onClick={open} title={title}>
-      <span className="ellipsis" title={text}>{text}</span>
+    {chips.map(({ key, model, status }) => <Chip key={key} on color="var(--c-brief)" onClick={open} title={title}>
+      <span className="fb-limit-chip" title={`${model} ${status}`}><span className="ellipsis">{model}</span><span>{` ${status}`}</span></span>
     </Chip>)}
     {more && <Chip on color="var(--c-brief)" onClick={open} title={title}>{more}</Chip>}
   </>;

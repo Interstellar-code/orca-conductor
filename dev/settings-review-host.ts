@@ -4,6 +4,13 @@ import type { OrcaWorker } from "../src/worker/adapter";
 import { SWAP_STRATEGY } from "../src/worker/fallback";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
+import { boardAgentSettings } from "./board-limits-fixtures";
+
+export async function seedLimitsSettings(root: string, scenario: string) {
+  if (!scenario.startsWith("agents") || scenario === "agents-no-chains") return;
+  const result = await updateFactorySettings(root, current => boardAgentSettings(scenario, current));
+  if (!result.ok) throw new Error(result.error.message);
+}
 
 /** A fake Orca transport around the actual review and settings-file handlers. */
 export function settingsReviewHost(root: string, changed: (event: string, value: unknown, panel?: string) => void) {

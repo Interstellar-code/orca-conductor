@@ -15,6 +15,97 @@ const lastTeam = (page: Page) => page.evaluate(() => {
   throw new Error("Missing team editor document harness");
 });
 
+test.describe("F16.3 role fallback", () => {
+  const scenes = ["role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error"] as const;
+  for (const scene of scenes) {
+    for (const width of [1400, 1100, 800]) {
+      test(`${scene} at ${width}`, async ({ page }) => {
+        await page.clock.setFixedTime(new Date("2026-12-08T17:00:00Z"));
+        await page.setViewportSize({ width, height: 1000 });
+        await openEditor(page, `scenario=${scene}`);
+        await page.getByRole("button", { name: "Edit team" }).click();
+        await page.getByLabel("Team name").fill("Web app limits");
+        for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /Next/ }).click();
+        await page.getByRole("button", { name: "Edit frontend" }).click();
+        const panel = page.getByRole("dialog", { name: "Edit role" });
+        const fallback = panel.getByLabel("Fallback model");
+        const agent = panel.getByRole("combobox", { name: "Agent" });
+        await expect(panel.getByText("Opens as")).toBeVisible();
+        expect(await panel.getByText("Opens as").evaluate((el) =>
+          !!(el.compareDocumentPosition(document.querySelector('[aria-label="Fallback model"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+        await expect(fallback.locator('option[value="claude:claude-haiku-5-5"]')).toHaveCount(scene === "role-fallback-invalid" ? 1 : 0);
+
+        if (scene === "role-fallback-none") {
+          await expect(fallback).toHaveValue("");
+          await expect(fallback.locator('option[value="codex:gpt-5.5-codex"]')).toHaveText("gpt-5.5-codex (off)");
+          await fallback.selectOption("codex:gpt-5.5-codex");
+          await expect(fallback).toHaveValue("codex:gpt-5.5-codex");
+          await fallback.selectOption("");
+          await agent.fill("gemini");
+          await panel.getByRole("combobox", { name: "Model", exact: true }).fill("gemini-2.5-pro");
+        } else if (scene === "role-fallback-invalid") {
+          await agent.fill("codex");
+          await expect(panel.getByRole("status")).toContainText("Fallback cleared: the role now uses that model.");
+          await expect(fallback).toHaveValue("");
+          await expect(fallback.locator('option[value="codex:gpt-5.5-codex"]')).toHaveCount(0);
+        } else if (scene === "role-fallback") {
+          await expect(fallback).toHaveValue("codex:gpt-5.5-codex");
+          await fallback.selectOption("claude:claude-sonnet-5-5");
+          await agent.fill("gemini");
+          await expect(fallback).toHaveValue("claude:claude-sonnet-5-5");
+          await panel.getByRole("combobox", { name: "Model", exact: true }).fill("gemini-2.5-pro");
+        } else {
+          await expect(fallback).toHaveValue("codex:gpt-5.5-codex");
+          if (scene === "role-fallback-lead-reassign") {
+            await fallback.selectOption("");
+            await expect(fallback.locator('option[value="codex:gpt-5.5-codex"]')).toHaveText("gpt-5.5-codex (off)");
+            await fallback.selectOption("codex:gpt-5.5-codex");
+          }
+        }
+
+        if (scene === "role-fallback-lead-reassign") {
+          await expect(panel).toContainText("The lead will reassign its open tasks after the member stops.");
+        } else if (scene === "role-fallback-settings-error") {
+          await expect(panel).toContainText("The factory's member limit policy could not be read.");
+        } else {
+          await expect(panel).toContainText("then the chain in Settings › Agents. Its open tasks go with it.");
+        }
+        await panel.getByLabel("Name", { exact: true }).focus();
+        await expect(agent).toHaveAttribute("aria-expanded", "false");
+        await expectNoSideScroll(page);
+        const name = `f163-editor-${scene}-${width}`;
+        await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+        await expectLook(page, panel, `${name}.png`);
+
+        if (scene === "role-fallback-lead-reassign" || scene === "role-fallback-settings-error") {
+          await expect(fallback).toBeEnabled();
+          return;
+        }
+        await panel.getByRole("button", { name: "Apply" }).click();
+        await page.getByRole("button", { name: /Next/ }).click();
+        await page.getByRole("button", { name: /Next/ }).click();
+        const review = page.locator(".tz-sec").filter({ has: page.getByRole("heading", { name: "Review", exact: true }) });
+        if (scene === "role-fallback-none" || scene === "role-fallback-invalid") {
+          await expect(review).not.toContainText("fallback ");
+        } else {
+          await expect(review).toContainText("fallback Sonnet 5.5");
+        }
+        await page.getByRole("button", { name: "Save changes" }).click();
+        const savedRole = async () => {
+          const team = await lastTeam(page) as { roles: { name: string; fallback?: { agent: string; model: string } }[] } | null;
+          return team?.roles.find((role) => role.name === "frontend");
+        };
+        if (scene === "role-fallback-none" || scene === "role-fallback-invalid") {
+          await expect.poll(savedRole).toBeDefined();
+          expect(await savedRole()).not.toHaveProperty("fallback");
+        } else {
+          await expect.poll(savedRole).toMatchObject({ fallback: { agent: "claude", model: "claude-sonnet-5-5" } });
+        }
+      });
+    }
+  }
+});
+
 test("wizard saves an explicit edit without losing unknown fields", async ({ page }) => {
   await openEditor(page);
   await page.getByRole("button", { name: "Edit team" }).click();

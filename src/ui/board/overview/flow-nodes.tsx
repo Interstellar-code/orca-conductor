@@ -53,11 +53,15 @@ export function GroupHeader({ group, y }: { group: OverviewGroup; y: number }) {
   return <div className="overview-group" style={{ left: 906, top: y, width: 394, "--group-color": color } as CSSProperties}><span className="overview-swatch" /><strong>{group.shared ? t("board.overview.shared") : group.name}</strong><span className="overview-group-count" title={t("board.overview.rolesHint")}>{t("board.overview.teams", { count: group.teams.length })} · {t("board.overview.roles", { count: group.teams.reduce((sum, team) => sum + team.roles, 0) })}</span></div>;
 }
 
+function itemDescription(item: NonNullable<OverviewTeam["item"]>, extra: number) {
+  const progress = item.tasks && item.tasks.total > 0 ? t("board.overview.tasks", item.tasks) : item.round && item.round > 1 ? t("board.overview.round", { round: item.round }) : "";
+  return { title: [item.label, item.title].filter(Boolean).join(" · "), detail: `${progress ? ` · ${progress}` : ""}${extra ? ` +${extra}` : ""}` };
+}
+
 export function teamDescription(team: OverviewTeam, now: number): string {
   if (team.item) {
-    const item = team.item;
-    const progress = item.tasks && item.tasks.total > 0 ? t("board.overview.tasks", item.tasks) : item.round && item.round > 1 ? t("board.overview.round", { round: item.round }) : "";
-    return [item.label, item.title, progress].filter(Boolean).join(" · ") + (team.extra ? ` +${team.extra}` : "");
+    const { title, detail } = itemDescription(team.item, team.extra);
+    return title + detail;
   }
   if (!team.last) return t("board.overview.noItem");
   const date = new Date(team.last.at);
@@ -77,11 +81,15 @@ export function TeamCard({ team, group, rect, now, ...nav }: { team: OverviewTea
   const teamLabel = overviewTeamLabel(team.name);
   const label = target ? t(target.to === "approvals" ? "board.overview.goTeamApproval" : "board.overview.goRun", { team: teamLabel, item: team.item?.label ?? team.last?.label ?? "" }) : undefined;
   const symbols = { working: "▶", waiting: "◷", limited: "◷", needs: "▲", escalated: "▲", idle: "" };
-  const description = teamDescription(team, now);
   const limit = teamLimitState(team, now);
+  const waitingItem = limit?.reset && team.item ? itemDescription(team.item, team.extra) : null;
+  const description = waitingItem ? waitingItem.title + waitingItem.detail : teamDescription(team, now);
   return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={{ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties}>
     <div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {limit?.text ?? t(`board.overview.${team.state}`)}</span></div>
-    {limit?.reset ? <div className="overview-team-item overview-team-reset"><span className="ellipsis" title={description}>{description}</span><span>{limit.reset}</span></div>
+    {limit?.reset ? <div className="overview-team-item overview-team-reset">
+      <span title={description}><span className="ellipsis">{waitingItem?.title ?? description}</span><span>{waitingItem?.detail}</span></span>
+      <span>{limit.reset}</span>
+    </div>
       : <div className="overview-team-item" title={description}>{description}</div>}
   </Node>;
 }

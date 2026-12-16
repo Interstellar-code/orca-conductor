@@ -8,7 +8,7 @@ import type { settingsReviewHost as SettingsReviewHost } from "../../dev/setting
 import { openBoardPage } from "./board-harness";
 import { openSidebar } from "./harness";
 
-export async function setup(board: Page, sidebar: Page, width = 1400) {
+export async function setup(board: Page, sidebar: Page, width = 1400, scenario: "settings" | "agents" = "settings") {
   const root = await mkdtemp(join(tmpdir(), "board-settings-ui-"));
   const bundle = join(root, "host.mjs");
   buildSync({ entryPoints: ["dev/settings-review-host.ts"], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "silent" });
@@ -31,6 +31,6 @@ export async function setup(board: Page, sidebar: Page, width = 1400) {
   });
   await bind(board, "board"); await bind(sidebar, "sidebar");
   await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
-  await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "settings", width });
+  await openBoardPage(board, { tab: "settings", feature: "settings", scenario, width });
   return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
 }

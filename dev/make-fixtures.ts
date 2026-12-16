@@ -288,7 +288,7 @@ const swapOf = (member: ReportMember, successor: ReportMember | null, outcome: R
 });
 const limitedUi = hit(oldUi, "swapped", resetsAt, nextUi);
 const precedingDocs = { ...docs, agentId: "term_docs_old", agent: "claude", model: "claude-haiku-5-5" };
-const nextDocs = { ...docs, agent: "claude", model: "claude-opus-5-5", replaces: precedingDocs.agentId };
+const nextDocs = { ...docs, title: "docs 2", agent: "claude", model: "claude-opus-5-5", replaces: precedingDocs.agentId };
 const waitingUi = { ...oldUi, agentId: nextUi.agentId, retired: false, state: "working" as const };
 const reportLimitFixtures: RunDetail[] = [
   { ...active, id: "limit-replaced", members: [limitedUi, nextUi, ...remaining, docs], swaps: [swapOf(oldUi, nextUi, "swapped", resetsAt)] },

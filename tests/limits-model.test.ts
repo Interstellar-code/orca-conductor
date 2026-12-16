@@ -43,16 +43,16 @@ describe("model limits display", () => {
   it("sorts by recorded reset, leaves unknown last, then caps at three", () => {
     const caps = [limit(codex, null), limit("gemini:flash", tomorrow), limit(haiku), limit(opus, "later-time-unknown")];
     expect(limitChips(caps, now)).toEqual({ chips: [
-      { key: haiku, text: "Haiku 5.5 limited · resets 15:00 →" },
-      { key: "gemini:flash", text: "Gemini · flash limited · resets tomorrow 02:00 →" },
-      { key: codex, text: "Codex · gpt-5.5-codex limited · reset unknown →" },
+      { key: haiku, model: "Haiku 5.5", status: "limited · resets 15:00 →" },
+      { key: "gemini:flash", model: "Gemini · flash", status: "limited · resets tomorrow 02:00 →" },
+      { key: codex, model: "Codex · gpt-5.5-codex", status: "limited · reset unknown →" },
     ], more: "+1 more" });
     expect(limitChips([], now)).toEqual({ chips: [], more: null });
   });
 
   it("does not clear a recorded reset locally after it passes, or show an inactive unknown reset", () => {
     expect(limitChips([limit(haiku, since, false), limit(codex, null, false)], now).chips).toEqual([
-      { key: haiku, text: "Haiku 5.5 limited · reset passed, checking →" },
+      { key: haiku, model: "Haiku 5.5", status: "limited · reset passed, checking →" },
     ]);
     expect(resetText(later, now)).toBe("resets 15:00");
     expect(resetText(tomorrow, now)).toBe("resets tomorrow 02:00");

@@ -3,9 +3,9 @@ import { boardAgentModels, boardChainRows, boardLimitActivity, boardLimitTeams, 
 export function fakeBoardLimits(scenario, changed) {
   let limits = boardLimitsView(scenario);
   window.__limitsRequests = [];
-  window.__setBoardLimits = (view) => {
+  window.__setBoardLimits = (view, notify = true) => {
     limits = view;
-    changed();
+    if (notify) changed();
   };
   return {
     read: () => limits,

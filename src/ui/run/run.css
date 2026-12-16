@@ -369,7 +369,8 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 .r-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted-fg); font-size: 11px; }
 .r-legend > span { display: inline-flex; align-items: center; gap: 5px; }
 .r-legend-working { --tone: var(--warn); }
-.r-legend-idle, .r-legend-replaced { --tone: var(--muted-fg); }
+.r-legend-idle { --tone: var(--ok); }
+.r-legend-replaced { --tone: var(--muted-fg); }
 .r-legend-needs { --tone: var(--bad); }
 .r-legend-limit { --tone: var(--c-brief); }
 .r-legend-replaced .dot { background: none; border: 1px dashed currentColor; }
