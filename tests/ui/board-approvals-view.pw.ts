@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openBoardPage } from "./board-harness";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
 const openLabel = "Open in the Conductor panel";
@@ -14,6 +14,28 @@ const requests = (page: Page) => page.evaluate(() => {
   // The fake board bridge owns this test-only request log.
   const host = window as unknown as { __boardRequests: { name: string; input: unknown }[] };
   return host.__boardRequests;
+});
+
+test("M5 escalation-stalled board hands Take over to the sidebar", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "approvals", feature: "approvals", scenario: "escalation-stalled", production: true });
+  const card = page.getByRole("article").filter({ hasText: "No progress for 45 min" });
+  await expect(card).toContainText("Escalation · Development › Test");
+  await expect(card).toContainText("No progress for 45 min; 2 nudges got no answer.");
+  await expect(card).toContainText("Opens the Conductor panel to confirm.");
+  await expect(card.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await expect(card).not.toContainText(/usage limit|reset|Jev|Daily digest/i);
+  await expect(card).toMatchAriaSnapshot({ name: "board-escalation-stalled.aria.yml" });
+  await expectLook(page, card, "board-escalation-stalled.png");
+  for (const width of BOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
+  await card.getByRole("button", { name: "Take over", exact: true }).click();
+  await expect(card).toBeVisible();
+  expect((await requests(page)).filter(({ name }) => ["api.openConductorPanel", "api.takeOverCard", "api.retryCard"].includes(name))).toEqual([
+    { name: "api.openConductorPanel", input: {} },
+  ]);
+  expect(errors).toEqual([]);
 });
 
 for (const state of ["loaded", "empty"] as const) test(`Factory Board Approvals is view-only (${state})`, async ({ page }) => {

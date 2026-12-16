@@ -16,6 +16,7 @@ import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { createGithubClient, GithubError, type GithubClient, type GithubIssue } from "./github";
 import { IntakeStoreError, requestResult, trackIntakeOperation, type DuplicateCloseRecord, type IntakeClaim, type IntakeProject, type IntakeSendChunk, type IntakeSendIntent, type IntakeStore } from "./intake-store";
+import { startHold, StartHoldError, type StartHold } from "./start-hold";
 import { WorkLockBusyError } from "./work-lock";
 import type { WorkItems } from "./work-items";
 
@@ -34,7 +35,10 @@ export interface SendLabelEvidence {
   label: string;
 }
 
-export interface IntakeServiceDeps {
+export type IntakeServiceDeps = (
+  | { startHold(projectId: string, now: Date, settings: FactorySettings): Promise<StartHold>; isPaused?: never }
+  | { isPaused: FactoryState["isPaused"]; startHold?: never }
+) & {
   store: IntakeStore;
   writer: AuditWriter;
   items: Pick<WorkItems, "all">;
@@ -42,7 +46,6 @@ export interface IntakeServiceDeps {
   listProjects?(): Promise<IntakeProject[]>;
   recoverProject?(project: IntakeProject): Promise<void>;
   readSettings?: typeof readFactorySettings;
-  isPaused: FactoryState["isPaused"];
   github?(repository: string, root: string): IntakeGithub;
   validateTarget?(root: string, target: NonNullable<IntakeAddFields["goesTo"]>): Promise<boolean>;
   stageName?(project: IntakeProject, workstream: string, stage: string): Promise<string | null>;
@@ -50,7 +53,7 @@ export interface IntakeServiceDeps {
   clock?(): string;
 }
 
-export type IntakeContext = { project: IntakeProject; settings: FactorySettings; revision: string; paused: boolean };
+export type IntakeContext = { project: IntakeProject; settings: FactorySettings; revision: string; hold: StartHold; paused: boolean };
 export type IntakeCandidate = IntakeClaim & { confirmCreate?: true };
 export type IntakeInspection = {
   view: IntakePendingView;
@@ -93,15 +96,15 @@ function duplicateCandidates(issues: GithubIssue[]) {
 }
 
 export function intakeError(error: unknown): { code: string; message: string } {
-  if (error instanceof GithubError || error instanceof IntakeStoreError) return { code: error.code, message: error.message };
+  if (error instanceof GithubError || error instanceof IntakeStoreError || error instanceof StartHoldError) return { code: error.code, message: error.message };
   if (error instanceof WorkLockBusyError) return { code: "state-lock-busy", message: error.message };
   if (error instanceof z.ZodError) return { code: "invalid-input", message: error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ") };
   return { code: "intake-failed", message: error instanceof Error ? error.message : String(error) };
 }
 
-/** Pause gates everything; durable evidence can finish an audit for a disabled source, never admission. */
+/** Durable evidence can finish an audit for a disabled source, never admission. */
 export function intakeEligibility(context: IntakeContext, source: IntakeSource, phase: "admission" | "committed-audit"): boolean {
-  return !context.paused && (phase === "committed-audit" || (context.settings.intake[source].enabled
+  return !context.hold.held && (phase === "committed-audit" || (context.settings.intake[source].enabled
     && (source === "manual" || context.settings.intake.github.repository !== null)));
 }
 
@@ -137,12 +140,12 @@ export class IntakeService {
   }
 
   async contextFor(project: IntakeProject): Promise<IntakeContext> {
-    const [settings, state] = await Promise.all([
-      (this.deps.readSettings ?? readFactorySettings)(project.projectPath), this.deps.isPaused(project.projectId),
-    ]);
-    if (!state.ok) throw new IntakeStoreError(state.error.code, state.error.message);
+    const settings = await (this.deps.readSettings ?? readFactorySettings)(project.projectPath);
     if (!settings.ok) throw new IntakeStoreError(settings.error.code, settings.error.message);
-    return { project, settings: settings.settings, revision: settings.revision, paused: state.paused };
+    const now = new Date(this.now());
+    const hold = this.deps.startHold ? await this.deps.startHold(project.projectId, now, settings.settings)
+      : await startHold({ state: { isPaused: this.deps.isPaused }, quietHours: settings.settings.quietHours }, project.projectId, now);
+    return { project, settings: settings.settings, revision: settings.revision, hold, paused: hold.held && hold.reason === "paused" };
   }
 
   resolveProject(selector: ProjectSelector = {}): Promise<IntakeProject> {
@@ -188,7 +191,7 @@ export class IntakeService {
   }
 
   private async statusFor(context: IntakeContext): Promise<ProjectIntakeStatus> {
-    const { project, settings, paused } = context;
+    const { project, settings, paused, hold } = context;
     const sweep = await this.store.sweepState(project.projectId);
     const { manual, github } = settings.intake;
     const enabled = github.enabled && github.repository !== null;
@@ -199,7 +202,8 @@ export class IntakeService {
         enabled, readiness: readiness === undefined ? "unknown" : readiness === null ? "ready" : "failed",
         error: readiness ?? null,
       },
-      paused, pausedReason: paused ? "paused" : !manual.enabled && !enabled ? "intake-off" : null,
+      paused, pausedReason: hold.held ? hold.reason : !manual.enabled && !enabled ? "intake-off" : null,
+      hold: hold.held ? hold.reason === "paused" ? { reason: "paused", until: null } : { reason: hold.reason, until: hold.until } : null,
       sweepMinutes: sweepIntervalMinutes(settings), lastSweepAt: sweep?.at ?? null,
       nextSweepAt: sweep ? nextSweepAt(sweep.at, settings) : null, sweepResult: sweep?.result ?? null, sweepReason: sweep?.reason ?? null,
     };
@@ -629,13 +633,14 @@ export class IntakeService {
   }
 
   async inspect(context: IntakeContext, { discover = true }: { discover?: boolean } = {}): Promise<IntakeInspection> {
-    const { project, settings, paused } = context;
+    const { project, settings, paused, hold } = context;
+    const holdReason = hold.held ? hold.reason : null;
     const { projectId } = project;
     const { github } = settings.intake;
     const [{ requests, sends, claims }, items] = await Promise.all([
       this.store.snapshot(projectId), this.deps.items.all(),
     ]);
-    const view: IntakePendingView = { work: false, count: 0, paused, pausedReason: paused ? "paused" : null, manual: [], github: [], blocked: [], githubError: null };
+    const view: IntakePendingView = { work: false, count: 0, paused, pausedReason: holdReason, manual: [], github: [], blocked: [], githubError: null };
     const state: IntakeInspection = { view, candidates: [], requestAudits: [], sendAudits: [], claimAudits: [], discoveryError: null };
     const stage = new Set<string>();
     const blocked = new Map<string, BlockedIntakeRow>();
@@ -662,7 +667,7 @@ export class IntakeService {
         stage.add(key);
         state.sendAudits.push({ chunk, number, operationId: intent.operationId, at: intent.at, confirmed });
       } else {
-        blocked.set(key, { source: "github", key, title: `#${number}`, reason: confirmed ? "paused" : "uncertain-send", since: intent.at });
+        blocked.set(key, { source: "github", key, title: `#${number}`, reason: confirmed && hold.held ? hold.reason : "uncertain-send", since: intent.at });
       }
     }
     for (const claim of claims) {
@@ -674,7 +679,7 @@ export class IntakeService {
         stage.add(claim.key);
         state.candidates.push(claim);
       } else if (!blocked.has(claim.key)) {
-        blocked.set(claim.key, { source: claim.source, key: claim.key, title: claim.title, reason: paused ? "paused" : "source-off", since: claim.at });
+        blocked.set(claim.key, { source: claim.source, key: claim.key, title: claim.title, reason: holdReason ?? "source-off", since: claim.at });
       }
     }
     const claimKeys = new Set(claims.map(({ key }) => key));
@@ -709,7 +714,7 @@ export class IntakeService {
       }
       if (request.openIssue?.state === "abandoned") continue;
       if (request.openIssue && !request.issue) {
-        blocked.set(key, { source: "manual", key, title: request.title, reason: paused ? "paused" : manualAllowed ? "uncertain-create" : "source-off", since: request.createdAt, resumeRequestId: request.id });
+        blocked.set(key, { source: "manual", key, title: request.title, reason: holdReason ?? (manualAllowed ? "uncertain-create" : "source-off"), since: request.createdAt, resumeRequestId: request.id });
         if (discover && manualAllowed && request.openIssue.state === "in-flight") {
           const { repository } = request.openIssue;
           let group = unresolved.get(repository);
@@ -730,7 +735,7 @@ export class IntakeService {
           admitManual(request, key, labels);
         }
       } else if (!blocked.has(key)) {
-        blocked.set(key, { source: "manual", key, title: request.title, reason: paused ? "paused" : "source-off", since: request.createdAt });
+        blocked.set(key, { source: "manual", key, title: request.title, reason: holdReason ?? "source-off", since: request.createdAt });
       }
     }
     for (const [repository, group] of unresolved) {
@@ -786,7 +791,7 @@ export class IntakeService {
     view.count = stage.size;
     view.work = view.count > 0;
     view.blocked = [...blocked.values()];
-    if (!paused && !manualAllowed && !githubAllowed && !view.work) view.pausedReason = "intake-off";
+    if (!hold.held && !manualAllowed && !githubAllowed && !view.work) view.pausedReason = "intake-off";
     return state;
   }
 
@@ -821,17 +826,19 @@ export class IntakeService {
     if (!this.deps.listProjects) throw new IntakeStoreError("invalid-selector", "All-project reads are unavailable.");
     const projects = await this.deps.listProjects();
     const aggregate: AggregateIntakePendingView = { work: false, count: 0, paused: projects.length > 0, pausedReason: null, manual: [], github: [], blocked: [], githubError: null };
+    let allHeld = projects.length > 0;
     for (const { projectId, projectName, projectPath } of projects) {
       const view = await this.pendingFor({ projectId, projectName, projectPath });
       aggregate.count += view.count;
       aggregate.paused &&= view.paused;
+      allHeld &&= view.pausedReason === "paused" || view.pausedReason === "quiet-hours";
       aggregate.githubError ??= view.githubError;
       for (const row of view.manual) aggregate.manual.push({ ...row, projectId, projectName });
       for (const row of view.github) aggregate.github.push({ ...row, projectId, projectName });
       for (const row of view.blocked) aggregate.blocked.push({ ...row, projectId, projectName });
     }
     aggregate.work = aggregate.count > 0;
-    aggregate.pausedReason = aggregate.paused ? "paused" : null;
+    aggregate.pausedReason = aggregate.paused ? "paused" : allHeld ? "quiet-hours" : null;
     return aggregate;
   }
 

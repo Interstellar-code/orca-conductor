@@ -6,12 +6,12 @@ const actions = {
   conductor: {
     item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
     run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped", "paused", "limit-hit", "limit-cleared",
-      "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait"],
+      "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended"],
     hidden: ["held", "approval-used", "approval-refused", "approval-expired"],
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
-  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned"], hidden: [] },
+  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], hidden: [] },
   github: { item: ["labeled"], run: [], hidden: [] },
   team: { item: [], run: ["finished", "plan-approved"], hidden: [] },
   you: {

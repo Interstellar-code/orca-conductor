@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <title>Factory · Quiet hours and stall watch states</title>
+  <script src="./support.js"></script>
+</head>
+<body><x-dc><helmet><style>
+@import url("../../../src/ui/styles.css");
+.sheet{width:1400px;padding:2rem;color:var(--fg);background:var(--bg)}
+.sheet h1,.sheet h2,.sheet h3,.sheet p{margin:0}
+.sheet h2{margin-block:1.75rem .75rem}
+.sheet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.sheet-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sheet-grid .full{grid-column:1/-1}
+.sheet input,.sheet select{border:1px solid var(--border);border-radius:var(--radius);background:var(--muted);padding:.25rem .5rem}
+.sheet input{inline-size:6ch;box-sizing:content-box;font-variant-numeric:tabular-nums}
+.sheet .callout{--tone:var(--warn)}
+.sheet dl,.sheet dd,.sheet ul{margin:0;padding:0}
+.sheet li{list-style:none;padding-block:.5rem;border-bottom:1px solid var(--border)}
+.sheet li:last-child{border-bottom:0}
+.sheet .pill{border:1px solid var(--border);border-radius:var(--radius);padding:.125rem .5rem;white-space:nowrap}
+</style></helmet>
+<main class="sheet">
+  <h1>Factory · Quiet hours and stall watch</h1>
+  <p class="muted">The board proposes changes. Only confirmation in the Conductor sidebar saves them.</p>
+
+  <h2>Settings › Automations</h2>
+  <div class="sheet-grid">
+    <section class="card stack">
+      <h3 class="h3">Quiet hours · Off</h3>
+      <p class="muted">For every automation: nothing new starts. Work in flight goes on, and gates wait for you.</p>
+      <div class="row"><button class="kit-switch" role="switch" aria-label="Quiet hours" aria-checked="false"><span></span></button><span class="pill">22:00 to 07:00</span></div>
+      <div class="row"><input aria-label="Quiet hours from" value="22:00"><span>to</span><input aria-label="Quiet hours to" value="07:00"></div>
+    </section>
+    <section class="card stack">
+      <h3 class="h3">Quiet hours · On</h3>
+      <p class="muted">For every automation: nothing new starts. Work in flight goes on, and gates wait for you.</p>
+      <div class="row"><button class="kit-switch" role="switch" aria-label="Quiet hours" aria-checked="true"><span></span></button><span class="pill">22:00 to 07:00</span></div>
+      <div class="row"><input aria-label="Quiet hours from" value="22:00"><span>to</span><input aria-label="Quiet hours to" value="07:00"></div>
+    </section>
+    <section class="card stack full">
+      <h3 class="h3">Quiet hours · Invalid end time</h3>
+      <div class="row"><input aria-label="Quiet hours from" value="22:00"><span>to</span><input aria-label="Quiet hours to" aria-invalid="true" value="22:00"></div>
+      <small class="bad">Choose an end time different from the start time.</small>
+      <small class="warn">Not saved. Now: 07:00</small>
+      <div class="row"><button class="btn sm">Discard</button><button class="btn sm primary" disabled>Review changes</button></div>
+    </section>
+  </div>
+  <div class="sheet-grid three" style="margin-top:1rem">
+    <section class="card stack">
+      <div class="row between"><h3 class="h3">Stall watch</h3><button class="kit-switch" role="switch" aria-label="Stall watch" aria-checked="false"><span></span></button></div>
+      <p class="muted">After <select aria-label="Stall watch after"><option>15 min</option></select> with no progress</p>
+      <p>Conductor · no agent</p><p class="small muted">No nudges</p>
+    </section>
+    <section class="card stack">
+      <div class="row between"><h3 class="h3">Stall watch</h3><button class="kit-switch" role="switch" aria-label="Stall watch" aria-checked="true"><span></span></button></div>
+      <p class="muted">After <select aria-label="Stall watch after"><option>15 min</option></select> with no progress</p>
+      <p>Conductor · no agent</p><p class="small muted">6 min ago · 1 nudge</p>
+    </section>
+    <section class="card stack">
+      <div class="row between"><h3 class="h3">Stall watch</h3><button class="kit-switch" role="switch" aria-label="Stall watch" aria-checked="true"><span></span></button></div>
+      <p class="muted">After <select aria-label="Stall watch after"><option>15 min</option></select> with no progress</p>
+      <p>Conductor · no agent</p><p class="small muted">Never</p>
+    </section>
+  </div>
+
+  <h2>Settings › Gates and guardrails</h2>
+  <div class="sheet-grid">
+    <section class="card stack"><h3 class="h3">Three limits</h3><p>Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after 3 rounds, or 4 h in one stage.</p></section>
+    <section class="card stack"><h3 class="h3">Three limits · Quiet hours on</h3><p>Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after 3 rounds, or 4 h in one stage.</p><p class="muted small">Time inside quiet hours does not count toward 4 h.</p></section>
+  </div>
+
+  <h2>Overview · Orca automation</h2>
+  <div class="sheet-grid">
+    <section class="card stack"><div class="row between"><h3 class="h3">Orca automation</h3><span class="pill small">every 5 min</span></div><p>Sweeps intake, nudges teams</p><p class="small warn">Quiet hours until 07:00 · nothing new starts</p><p class="muted small">Automations · Quiet until 07:00</p></section>
+    <section class="card stack"><div class="row between"><h3 class="h3">Orca automation</h3><span class="pill small">every 5 min</span></div><p>Sweeps intake</p><p class="muted small">Ran 1 min ago · next in 4 min</p></section>
+  </div>
+
+  <h2>Board and sidebar headers</h2>
+  <div class="sheet-grid">
+    <section class="card stack"><div class="row between"><h3 class="h3">Software factory</h3><span class="pill small">Running</span></div><div class="callout row between"><span>Quiet hours until 07:00: nothing new starts</span><a href="#settings">Settings</a></div></section>
+    <section class="card stack"><div class="row between"><h3 class="h3">All projects</h3><span class="pill small">Running</span></div><div class="callout row between"><span>Quiet hours in 2 of 3 projects.</span><a href="#settings">Settings</a></div></section>
+    <section class="card stack"><div class="row between"><h3 class="h3">Software factory</h3><span class="pill small">Paused</span></div><div class="callout">Factory paused. Nothing new starts; running teams finish their stage.</div></section>
+    <section class="card stack"><h3 class="h3">Conductor Software Factory</h3><div class="callout">Quiet hours until 07:00: nothing new starts</div><small class="muted">Quiet hours until 07:00, so the sweep waits.</small></section>
+  </div>
+
+  <h2>Approvals · Board and sidebar</h2>
+  <div class="sheet-grid">
+    <section class="card stack"><p class="muted">Escalation · Development › Test</p><h3 class="h3">#40 Keep report filters after a refresh</h3><p>No progress for 45 min; 2 nudges got no answer.</p><div class="row"><button class="btn sm">Take over</button></div></section>
+    <section class="card stack" style="max-width:30rem"><p class="muted">Escalation · Development › Test</p><h3 class="h3">#40 Keep report filters after a refresh</h3><p>No progress for 45 min; 2 nudges got no answer.</p><div class="row"><button class="btn sm">Take over</button></div></section>
+  </div>
+
+  <h2>Activity</h2>
+  <ul class="card">
+    <li class="row wrap"><span class="pill small">Automations</span><a href="#run">Stall watch nudged bug-fix</a><span class="muted small">#40 · no progress for 15 min after the e2e failure</span></li>
+    <li class="row wrap"><span class="pill small">Conductor</span><span>Quiet hours ended: held work starts</span><span class="muted small">2 held</span></li>
+    <li class="row wrap"><span class="pill small">Conductor</span><span>Quiet hours began: nothing new starts until 07:00</span><span class="muted small">2 held</span></li>
+  </ul>
+</main></x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":2060}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+</body></html>

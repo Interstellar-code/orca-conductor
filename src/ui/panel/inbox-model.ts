@@ -1,7 +1,7 @@
 import type { IntakeSweepResult } from "../../shared/intake";
 import type { BlockedIntakeRow, GithubPendingRow, IntakePendingView, IntakeStatus, ManualPendingRow, ProjectIntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
-import { agoText } from "../run/common";
+import { agoText, holdTime } from "../run/common";
 import type { InboxSelector } from "../../shared/inbox-actions";
 
 export function inboxSources(status: IntakeStatus | null) {
@@ -63,9 +63,11 @@ export function sweepReason(code: string): string {
 export function sweepEstimate(status: IntakeStatus | null, aggregate: boolean, now: number) {
   if (aggregate) return { text: null, reason: null };
   if (!status) return { text: null, reason: t("inbox.timingUnavailable") };
-  if (status.paused || (!status.manual.enabled && !status.github.enabled)) {
-    return { text: null, reason: sweepReason(status.paused ? "paused" : "intake-off") };
+  if (status.paused) return { text: null, reason: sweepReason("paused") };
+  if (status.hold?.reason === "quiet-hours") {
+    return { text: null, reason: t("factory.pausedReason.quiet-hours", { time: holdTime(status.hold.until) }) };
   }
+  if (!status.manual.enabled && !status.github.enabled) return { text: null, reason: sweepReason("intake-off") };
   const interval = status.sweepMinutes;
   if (!status.lastSweepAt) return { text: t("inbox.noLastSweep", { interval }), reason: null };
   const ms = status.nextSweepAt ? Date.parse(status.nextSweepAt) - now : NaN;

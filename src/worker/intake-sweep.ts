@@ -2,24 +2,26 @@ import { randomUUID } from "node:crypto";
 import type { InboxSweepBinding } from "../shared/inbox-actions";
 import type { IntakeSweepResult } from "../shared/intake";
 import { sourceKeyOf } from "../shared/intake";
+import { quietWindow } from "../shared/quiet-hours";
 import type { ProjectSelector } from "../shared/views";
 import type { CreateWorkItemInput, WorkItem } from "../shared/work-items";
 import type { FactoryWriter } from "./factory-writer";
 import { intakeEligibility, intakeError, issueKeyForItem, nextSweepAt, type IntakeCandidate, type IntakeContext, type IntakeService } from "./intake";
 import { IntakeStoreError, type IntakeClaim, type IntakeProject } from "./intake-store";
 import { RoutingReadError, type RoutingService } from "./routing";
+import type { StartHoldReason } from "./start-hold";
 import type { WorkItems } from "./work-items";
 
 /** Routing owns the durable item receipt; a sweep advances its claim only after the receipt audit. */
 export interface IntakeReceiptPort {
-  route(item: WorkItem, operation: { id: string; useStoredTarget: true }): Promise<"routed" | "needs" | "escalated">;
+  route(item: WorkItem, operation: { id: string; useStoredTarget: true }, admit: () => Promise<void>): Promise<"routed" | "needs" | "escalated">;
 }
 
 export function intakeRoutingReceipt(routing: Pick<RoutingService, "routeIntake">): IntakeReceiptPort {
   return {
-    route: async (item, operation) => {
+    route: async (item, operation, admit) => {
       try {
-        const receipt = await routing.routeIntake(item.id, item.projectId, operation.id);
+        const receipt = await routing.routeIntake(item.id, item.projectId, operation.id, admit);
         if (!receipt.acknowledged) throw new IntakeStoreError("invalid-receipt", "Routing did not acknowledge the receipt.");
         return receipt.outcome.outcome;
       } catch (error) {
@@ -54,6 +56,20 @@ function matchesSweepBinding(context: IntakeContext, binding?: InboxSweepBinding
     && (checkPaused && binding.paused !== undefined ? context.paused === binding.paused : true)
     && (repository?.toLowerCase() ?? null) === (binding.repository?.toLowerCase() ?? null)
     && github.label === binding.label;
+}
+
+class SweepHeld extends Error {
+  constructor(readonly reason: StartHoldReason) { super(reason); }
+}
+
+class SweepSourceOff extends Error {}
+
+function quietEndedSince(settings: IntakeContext["settings"], last: string, now: Date): boolean {
+  const quiet = settings.quietHours;
+  if (!quiet?.enabled || quiet.from === quiet.to) return false;
+  const today = quietWindow(quiet, now);
+  const end = today.end <= now ? today.end : quietWindow(quiet, now, -1).end;
+  return end > new Date(last);
 }
 
 function staleSweepTarget(): IntakeStoreError {
@@ -113,17 +129,24 @@ export class IntakeSweep {
         record = false;
         throw staleSweepTarget();
       }
-      // Check durable progress even when a scheduled run is not yet due.
-      const previous = await intake.store.sweepState(projectId);
-      if (scheduled && (context.paused
-        || (previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at)))) {
-        record = false;
+      if (context.hold.held) {
+        result.skipped = context.hold.reason;
+        result.nextAt = context.hold.until ?? nextSweepAt(result.at, context.settings);
+        record = !scheduled;
         return result;
       }
-      if (!context.paused) await intake.recoverProject(project);
+      // A quiet expiry releases work on the first timer tick, not on the old sweep cadence.
+      if (scheduled) {
+        const previous = await intake.store.sweepState(projectId);
+        if (previous !== null && Date.parse(nextSweepAt(previous.at, context.settings)) > Date.parse(result.at)
+          && !quietEndedSince(context.settings, previous.at, new Date(result.at))) {
+          record = false;
+          return result;
+        }
+      }
+      await intake.recoverProject(project);
       result.nextAt = nextSweepAt(result.at, context.settings);
-      if (context.paused) result.skipped = "paused";
-      else await this.process(context, result, binding);
+      await this.process(context, result, binding);
     } catch (error) {
       if (error instanceof IntakeStoreError && error.code === "stale-target") {
         if (record) result.errors.push({ source: "sweep", ...intakeError(error) });
@@ -188,8 +211,8 @@ export class IntakeSweep {
     }
     const fresh = await intake.contextFor(context.project);
     if (binding && !matchesSweepBinding(fresh, binding)) throw staleSweepTarget();
-    if (fresh.paused) {
-      result.skipped = "paused";
+    if (fresh.hold.held) {
+      result.skipped = fresh.hold.reason;
       return;
     }
     const inspection = await intake.inspect(fresh);
@@ -197,12 +220,17 @@ export class IntakeSweep {
     if (inspection.discoveryError) result.errors.push({ source: "github", ...inspection.discoveryError });
     for (const candidate of inspection.candidates) {
       if (failedKeys.has(candidate.key) || (candidate.requestId && failedRequests.has(candidate.requestId))) continue;
-      const current = await intake.contextFor(context.project);
-      if (binding && !matchesSweepBinding(current, binding)) throw staleSweepTarget();
       try {
-        if (!intakeEligibility(current, candidate.source, "admission")) continue;
-        await this.advance(current, candidate, result, receipt, binding);
+        await this.advance(fresh, candidate, result, receipt, binding);
       } catch (error) {
+        if (error instanceof SweepSourceOff) continue;
+        if (error instanceof SweepHeld) {
+          if (!result.claimed.length && !result.routed && !result.errors.length) {
+            result.ran = false;
+            result.skipped = error.reason;
+          }
+          break;
+        }
         if (error instanceof IntakeStoreError && error.code === "stale-target") throw error;
         result.errors.push({ source: candidate.source, ...intakeError(error) });
       }
@@ -212,23 +240,28 @@ export class IntakeSweep {
   private async advance(context: IntakeContext, { confirmCreate, ...candidate }: IntakeCandidate, result: IntakeSweepResult,
     receipt: IntakeReceiptPort, binding?: InboxSweepBinding): Promise<void> {
     const { intake, items, writer, beforeRoute } = this.deps;
-    if (candidate.requestId) {
-      const request = confirmCreate && candidate.issue
-        ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels)
-        : await intake.store.getRequest(context.project.projectId, candidate.requestId);
-      if (!request) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
-      if (request.issueLabels) candidate.labels = request.issueLabels;
-      await intake.auditRequest(request);
-    }
-    if (binding && !matchesSweepBinding(await intake.contextFor(context.project), binding)) throw staleSweepTarget();
-    const claim = await intake.store.bindClaim({ ...candidate, at: result.at });
+    const admit = async () => {
+      const latest = await intake.contextFor(context.project);
+      if (!matchesSweepBinding(latest, binding)) throw staleSweepTarget();
+      if (latest.hold.held) throw new SweepHeld(latest.hold.reason);
+      if (!intakeEligibility(latest, candidate.source, "admission")) throw new SweepSourceOff();
+      return latest;
+    };
+    const request = candidate.requestId ? confirmCreate && candidate.issue
+      ? await intake.store.confirmCreate(context.project.projectId, candidate.requestId, candidate.issue, candidate.labels)
+      : await intake.store.getRequest(context.project.projectId, candidate.requestId) : null;
+    if (candidate.requestId && !request) throw new IntakeStoreError("unverified-claim", "The original manual request could not be verified.");
+    if (request?.issueLabels) candidate.labels = request.issueLabels;
+    let admitted = context;
+    const claim = await intake.store.bindClaim({ ...candidate, at: result.at }, async () => { admitted = await admit(); });
+    if (request) await intake.auditRequest(request);
     let item: WorkItem;
     if (claim.itemId) {
       const existing = await items.get(claim.itemId);
       if (!existing || !itemMatchesClaim(existing, claim)) throw new IntakeStoreError("unverified-claim", "The saved intake item could not be verified.");
       item = existing;
     } else {
-      const label = context.settings.intake.github.label;
+      const label = admitted.settings.intake.github.label;
       const sourceRef: CreateWorkItemInput["sourceRef"] = claim.issue
         ? { kind: "github", id: String(claim.issue.number), url: claim.issue.url, label }
         : { kind: "manual", id: claim.requestId!, url: null, label: null };
@@ -242,12 +275,15 @@ export class IntakeSweep {
     }
     const latest = await intake.contextFor(context.project);
     if (binding && !matchesSweepBinding(latest, binding)) throw staleSweepTarget();
-    if (!intakeEligibility(latest, claim.source, "committed-audit")) return;
+    // Finish the already-bound claim, even when quiet hours began during item creation.
+    // Preserve Pause's existing behavior of deferring the audit.
+    if (latest.paused) throw new SweepHeld("paused");
     await this.auditClaim(latest, claim, item);
-    if (!intakeEligibility(latest, claim.source, "admission")) return;
     if (!claim.routeAcknowledged) {
       if (await beforeRoute?.(item) === "hold") return;
-      const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true });
+      if (latest.hold.held) throw new SweepHeld(latest.hold.reason);
+      if (!intakeEligibility(latest, claim.source, "admission")) return;
+      const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true }, async () => { await admit(); });
       if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
         throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");
       }
@@ -279,7 +315,7 @@ export class IntakeSweep {
   }
 
   private async recordResult(projectId: string, result: IntakeSweepResult, save: boolean): Promise<void> {
-    if (save && result.nextAt !== null) {
+    if (save && result.nextAt !== null && result.skipped !== "quiet-hours") {
       const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
       try {
         await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome, reason: result.errors[0]?.code ?? result.skipped });

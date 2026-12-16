@@ -47,6 +47,7 @@
   const sidebar = params.get("sidebar");
   const overview = params.get("overview");
   const overviewFixtures = window.__OVERVIEW_FIXTURES;
+  const quietBanner = overview === "quiet-banner" || sidebar === "quiet-banner";
   const overviewQuiet = !overview || overview === "quiet";
   const factoryLine = sidebar === "runs-factory-line";
   const factoryCase = params.get("factoryCase");
@@ -664,7 +665,9 @@
         : inbox === "github-missing" ? { code: "no-repository", message: "No GitHub repository is configured." } : null,
     },
     paused: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)),
-    pausedReason: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? "paused" : inbox === "intake-off" ? "intake-off" : null,
+    pausedReason: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? "paused" : quietBanner && projectId === "project" ? "quiet-hours" : inbox === "intake-off" ? "intake-off" : null,
+    hold: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? { reason: "paused", until: null }
+      : quietBanner && projectId === "project" ? { reason: "quiet-hours", until: overviewFixtures.quietHold.until } : null,
     sweepMinutes: 5, lastSweepAt: inbox === "no-last" ? null : new Date(Date.now() - 60_000).toISOString(),
     nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
   });
@@ -855,8 +858,10 @@
   if (overview === "activity-pages" && params.get("activityHold") === "1") window.__holdOverview("events");
   const statusOf = (projectId) => {
     const pausedSince = pausedProjects.get(projectId) ?? null;
-    return { ok: true, projectId, paused: pausedSince !== null, pausedSince, heldCount: pausedSince ? 2 : 0,
-      sweep: { state: pausedSince ? "waiting" : "off", pausedReason: pausedSince ? "paused" : null } };
+    const hold = pausedSince ? { reason: "paused", until: null, heldCount: 2 }
+      : quietBanner && projectId === "project" ? overviewFixtures.quietHold : null;
+    return { ok: true, projectId, paused: pausedSince !== null, pausedSince, hold, heldCount: hold?.heldCount ?? 0,
+      sweep: { state: hold ? "waiting" : "off", pausedReason: hold?.reason ?? null } };
   };
   const factoryFailure = (message) => ({ ok: false, error: { code: "state_unreadable", path: "", message } });
   const overviewEvents = overviewQuiet ? [] : overview === "long-text" ? overviewFixtures.events.map((event) => ({
@@ -989,7 +994,7 @@
           const view = await readApprovals(input);
           return overviewRead("preview", input, overview === "incomplete" ? { ...view, problems: ["Approval data is incomplete."] } : view);
         }
-        if (sidebar && ["out-of-credits", "held-for-you"].includes(fixtureKey) && window.__limitsWorker
+        if (sidebar && ["out-of-credits", "held-for-you", "escalation-stalled"].includes(fixtureKey) && window.__limitsWorker
           && ["approvals", "retryCard", "takeOverCard"].includes(method)) {
           approvalRequests.push({ name, input });
           if (method !== "approvals") window.__limitsRequests.push({ name, input });

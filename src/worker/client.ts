@@ -464,13 +464,13 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
   if (action === "route") return fail(`Route overrides require a verified owner. Run ${CLIENT_BIN} intake route in an interactive owner terminal.`);
   const allowed: Record<string, readonly string[]> = {
     add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], abandon: [], issues: ["filter", "search", "limit"],
-    send: ["outcome"], pending: [], sweep: [], automations: ["create"],
+    send: ["outcome"], pending: factory ? [] : ["all-projects"], sweep: [], automations: ["create"],
   };
   try {
     if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|abandon|issues|send|pending|sweep|automations.");
     for (const [name, value] of Object.entries(flags)) {
       if (name !== "project" && !allowed[action]!.includes(name)) throw new Error(`Unknown flag --${name} for intake ${action}.`);
-      if (name === "open-issue" || name === "create") {
+      if (name === "open-issue" || name === "create" || name === "all-projects") {
         if (value !== true) throw new Error(`--${name} does not take a value.`);
       } else if (value === true || (name !== "details" && name !== "search" && isBlankFlag(value))) {
         throw new Error(`--${name} needs a value.`);
@@ -539,7 +539,8 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
       }
       case "pending": {
         if (args.length) throw new Error("pending does not take positional arguments.");
-        const rows = factory ? null : await api.intakePending(project);
+        if (flags["all-projects"] && flags.project !== undefined) throw new Error("Use --project or --all-projects, not both.");
+        const rows = factory ? null : await api.intakePending(flags["all-projects"] ? { allProjects: true } : project);
         const result = rows ?? await api.factoryPending(project);
         const error = !result.work && !result.paused ? result.githubError : null;
         return intakeReply([
@@ -1005,6 +1006,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         if (!status.ok) return factoryFailure(status);
         return ok([
           status.paused ? `Factory paused${status.pausedSince ? ` since ${status.pausedSince}` : ""}.` : "Factory running.",
+          status.hold?.reason === "quiet-hours" ? `Quiet hours until ${new Date(status.hold.until).toTimeString().slice(0, 5)}` : null,
           `${status.heldCount} held · intake sweep ${status.sweep.state}`,
         ], status);
       }

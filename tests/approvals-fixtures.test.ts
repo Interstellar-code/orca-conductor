@@ -263,11 +263,17 @@ describe("published approvals fixtures", () => {
 
   it("reproduces the factory header with the same actionable totals and qualified automation history", async () => {
     const { queue, context, events, items } = fixtureWorker(factory);
+    const [sweep, github, ...handoffs] = APPROVALS_FIXTURES.summary.automations;
     expect(await buildFactorySummary(context, items, await queue.read(context), {
       events, settings: async (id) => id === projectId ? settings : null,
       // Only a positively verified installation can make this supported row visible.
       installedHandoffs: async () => new Set([projectId]),
-    })).toStrictEqual(APPROVALS_FIXTURES.summary);
+    })).toStrictEqual({
+      ...APPROVALS_FIXTURES.summary,
+      automations: [sweep, github, {
+        name: "Stall watch", enabled: true, state: "never", lastRunAt: null, nextAt: null, reason: null, detail: "No nudges",
+      }, ...handoffs],
+    });
   });
 
   it("keeps UI evidence in full design examples, not M2 views", () => {

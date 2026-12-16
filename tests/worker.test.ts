@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { input } from "zod";
 import { LaunchRefused, OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
@@ -31,6 +31,7 @@ import { countApprovalsToday, Store, type LeadSession } from "../src/worker/stor
 import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
+import { quietNow } from "../src/worker/start-hold";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
@@ -1869,6 +1870,12 @@ describe("member limit fallback", () => {
   }
 
   it.each(["replace", "lead-reassign"] as const)("fences claimed work until idle and settles once with %s after restart", async (choice) => {
+    const during = new Date(2026, 11, 10, 23);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(during);
+    settings.quietHours = { enabled: true, from: "22:00", to: "07:00" };
+    expect((await quietNow({ quietHours: settings.quietHours }, "test-project", new Date())).active).toBe(true);
     strategy = choice;
     connect();
     const { runId, member } = await start({ roleName: "ui", projectId: "test-project" });

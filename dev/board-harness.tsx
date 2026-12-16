@@ -144,6 +144,7 @@ function FixtureBoard({ projectId }: { projectId: string }) {
         loading={loading || (selection === null && scopeError === null)} refresh={refresh} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={hasTab("approvals") ? () => go({ tab: "approvals" }) : undefined}
         openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined}
+        openSettings={hasTab("settings") ? () => go({ tab: "settings", section: "automations" }) : undefined}
         extraChips={hasTab("settings") && <LimitChips go={go} from={tab} now={now} />} />
       {bulk.notice}
       {scopeError && <p role="alert">{scopeError}</p>}

@@ -691,10 +691,11 @@ export class IntakeStore {
     return claims;
   }
 
-  bindClaim(claim: IntakeClaim): Promise<IntakeClaim> {
+  bindClaim(claim: IntakeClaim, admit?: () => Promise<void>): Promise<IntakeClaim> {
     return this.transaction(async (tx) => {
       const name = claimFile(claim.key);
       const existing = await this.readClaim(name);
+      await admit?.();
       if (existing) return existing;
       await tx.put(name, claimSchema.parse(claim));
       return claim;

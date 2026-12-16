@@ -151,7 +151,9 @@ export function boardActivity(deps: ActivityDeps) {
       const value = await item;
       let target: BoardRoute | null = null;
       try {
-        if (event.action === "paused" || event.action === "resumed") target = null;
+        if (event.action === "paused" || event.action === "resumed"
+          || (event.kind === "conductor" && (event.action === "quiet-started" || event.action === "quiet-ended"))) target = null;
+        else if (event.kind === "automation" && event.action === "stall-nudged") target = runTarget(event.runId);
         else if (event.kind === "automation" && event.action === "sweep-ran") target = projectId === undefined ? null : { tab: "settings", section: "automations" };
         else if (event.kind === "you" && event.action === "settings-changed") {
           if (projectId !== undefined && event.data?.section === "intake") target = { tab: "settings", section: "intake" };

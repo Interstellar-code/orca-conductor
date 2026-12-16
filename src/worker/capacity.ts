@@ -13,6 +13,7 @@ import { StageRefused, type ResolvedStageTeam, type StageRunner } from "./stage-
 import { factoryRoot } from "./factory-root";
 import type { FactorySettingsReadResult } from "./factory-settings";
 import type { FactoryState } from "./factory-state";
+import { StartHoldError, startAllowed } from "./start-hold";
 import type { LeadSession, MemberSession, Store } from "./store";
 import type { EngineRouteEntry, WorkItems } from "./work-items";
 import { flowContext, readWorkstreamCatalog } from "./workstream-flows";
@@ -336,7 +337,9 @@ export function createCapacityApi({ adapter, store, items, state, readSettings, 
     const reserved = await reservationsFor(items, allItems, runs, store);
     const usedAgents = agentUsage(runs, store, log, reserved);
     const views = await Promise.all(projects.map(async ({ projectId, root }): Promise<CapacityView> => {
-      const [config, control] = await Promise.all([readSettings(root), state.isPaused(projectId)]);
+      const config = await readSettings(root);
+      const allowed = await startAllowed({ state, quietHours: config.ok ? config.settings.quietHours : undefined }, projectId, new Date())
+        .catch((error: unknown) => { if (error instanceof StartHoldError) return false; throw error; });
       const catalog = await readWorkstreamCatalog(root).catch((error: unknown) => {
         if (config.ok) throw error;
         return { files: [], bad: [] };
@@ -357,7 +360,7 @@ export function createCapacityApi({ adapter, store, items, state, readSettings, 
       const agents = [...new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
       const limits = config.ok ? readCapacity(config.settings, new Set([...Object.keys(flows), ...slots.perWorkstream.keys()]), agents) : null;
       const waiting: CapacityView["waiting"] = [];
-      if (control.ok && !control.paused && !control.resume) {
+      if (allowed) {
         const entries = await items.engineRouteEntries(projectId);
         const candidates = waitingCandidates(allItems, projectId, entries, flows, config.ok);
         for (const item of allItems) {

@@ -111,10 +111,11 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
-  ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
-                                                 Pending exits 4 when there is no actionable work and no overriding error.
+  ${CLIENT_BIN} intake pending [--project <id|path> | --all-projects]
+                                                 Exits 4 when there is no actionable work and no overriding error.
+  ${CLIENT_BIN} intake sweep [--project <id|path>]
                                                  Sweep exits 1 if it reports any errors, even when skipped.
-                                                 Otherwise it exits 4 if skipped (e.g. paused, off, busy or receipt-unwired), or 0 if completed, even with zero items.
+                                                 Otherwise it exits 4 if skipped (e.g. paused, quiet hours, off, busy or receipt-unwired), or 0 if completed, even with zero items.
   ${CLIENT_BIN} intake route <id> <workstream>[/<block>] | --auto [--project <id|path>]
                                                  Route with a one-time code from the Conductor panel
   ${CLIENT_BIN} routing list [--project <id|path> | --all-projects]

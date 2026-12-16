@@ -155,7 +155,7 @@ export interface BoardOverviewView {
   intake: { github: { enabled: boolean; label: string | null; today: number }; manual: { enabled: boolean; today: number } };
   conductor: { routedToday: number; handoffsToday: number; reworkLimit: number };
   you: { waiting: number; approvedToday: number };
-  automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean };
+  automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean; quietUntil?: string | null; stallWatchEnabled?: boolean };
   groups: OverviewGroup[];
   directRuns: OverviewDirectRun[];
   edges: OverviewEdge[];

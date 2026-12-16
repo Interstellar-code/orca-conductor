@@ -43,7 +43,8 @@ export function useSweep(scope: PanelScope) {
   const deny = !actions.enabled ? t("inbox.liveDenied")
     : !status ? t("inbox.timingUnavailable")
       : status.paused ? t("factory.pausedReason.paused")
-        : !status.manual.enabled && !status.github.enabled ? t("factory.pausedReason.intake-off") : null;
+        : status.hold?.reason === "quiet-hours" ? sweepEstimate(status, false, 0).reason
+          : !status.manual.enabled && !status.github.enabled ? t("factory.pausedReason.intake-off") : null;
   let cache = sweeps.get(actions);
   if (!cache) { cache = new Map(); sweeps.set(actions, cache); }
   let session = projectId ? cache.get(projectId) : undefined;

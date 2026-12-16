@@ -146,7 +146,7 @@ export const itemFlowSchema = z.strictObject({
   appliedRetryAuthorizationIds: z.array(id),
   sendBackBypass: z.strictObject({ operationId: id, gateVisitId: id }).nullable(),
   awaiting: itemAwaitingSchema.nullable(),
-  held: z.strictObject({ reason: z.literal("paused"), since: z.string(), next: qualifiedBlockSchema,
+  held: z.strictObject({ reason: z.enum(["paused", "quiet-hours"]), since: z.string(), next: qualifiedBlockSchema,
     move: z.strictObject({ ...qualifiedEdge, linkId: id.nullable(), rework: z.enum(["owner", "machine"]).optional(),
       note: z.string(), spendTry: z.literal(false).optional() }).optional(),
   }).nullable(),

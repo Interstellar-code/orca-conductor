@@ -592,6 +592,7 @@ export const STRINGS = {
    },
    "pausedReason": {
     "paused": "The factory is paused, so the sweep waits.",
+    "quiet-hours": "Quiet hours until {{time}}, so the sweep waits.",
     "intake-off": "Intake is off for this project, so there is nothing to sweep.",
     "busy": "A sweep is already running. Try again in a moment."
    }
@@ -1302,6 +1303,9 @@ export const STRINGS = {
    },
    "banner": {
     "paused": "Factory paused.",
+    "quiet": "Quiet hours until {{time}}: nothing new starts",
+    "quietAll": "Quiet hours in {{count}} of {{total}} projects.",
+    "quietSettings": "Settings",
     "mixed": "{{paused}} of {{total}} projects paused.",
     "note": "Nothing new starts; running teams finish their stage.",
     "resume": "Resume",
@@ -1331,6 +1335,7 @@ export const STRINGS = {
     "lastCheck": "last check {{age}} ago",
     "neverRun": "never run",
     "paused": "Paused",
+    "quiet": "Quiet until {{time}}",
     "inFlight": "In flight",
     "shipped": "Shipped this week",
     "items_one": "{{count}} item",
@@ -1354,6 +1359,34 @@ export const STRINGS = {
     "failed": "Could not open the factory: {{error}}"
    },
    "settings": {
+    "automations": {
+     "quietTitle": "Quiet hours",
+     "quietDescription": "For every automation: nothing new starts. Work in flight goes on, and gates wait for you.",
+     "quietFrom": "Quiet hours from",
+     "quietTo": "Quiet hours to",
+     "quietRange": "{{from}} to {{to}}",
+     "quietTimeFormat": "Use a 24-hour time in HH:MM format.",
+     "quietDifferentTimes": "Choose an end time different from the start time.",
+     "stallTitle": "Stall watch",
+     "stallDescription_one": "Nudges a team with no progress; after {{count}} nudge it escalates to you.",
+     "stallDescription_other": "Nudges a team with no progress; after {{count}} nudges it escalates to you.",
+     "stallTriggerBefore": "After",
+     "stallTriggerAfter": "with no progress",
+     "stallAfter": "Stall watch after",
+     "stallMinutes": "{{count}} min",
+     "stallRunner": "Conductor · no agent",
+     "stallNever": "Never",
+     "stallNoNudges": "No nudges",
+     "stallLastRun": "{{age}} · {{detail}}"
+    },
+    "gates": {
+     "limits3": "Three limits can send an item to you, and the first one reached wins: stall watch after {{nudges}}, the rework limit after {{rounds}}, or {{time}} in one stage.",
+     "nudges_one": "{{count}} nudge",
+     "nudges_other": "{{count}} nudges",
+     "rounds_one": "{{count}} round",
+     "rounds_other": "{{count}} rounds",
+     "quietClocks": "Time inside quiet hours does not count toward {{time}}."
+    },
     "agents": {
      "title": "Agents",
      "description": "Which coding agents and models the factory may start, and what takes over when one hits its limit. Roles and their models live in each team file.",
@@ -1785,6 +1818,8 @@ export const STRINGS = {
     "automation": "Orca automation",
     "everyMinutes": "every {{count}} min",
     "sweepsIntake": "Sweeps intake",
+    "sweepsAndNudges": "Sweeps intake, nudges teams",
+    "automationQuiet": "Quiet hours until {{time}} · nothing new starts",
     "automationRan": "Ran {{age}} ago · next in {{next}}",
     "automationNever": "Not run yet",
     "automationPaused": "Paused · nothing new starts",
@@ -1982,6 +2017,7 @@ export const STRINGS = {
     "runEnded": "{{title}} ended.",
     "runOutsideScope": "This run is outside the current project scope.",
     "openPanel": "Open in the Conductor panel",
+    "stalledHandoff": "Opens the Conductor panel to confirm.",
     "openPanelFailed": "Could not open the Conductor panel: {{error}}",
     "unavailable": "Undo is available in sidebar Approvals."
    },

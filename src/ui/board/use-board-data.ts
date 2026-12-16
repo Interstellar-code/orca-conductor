@@ -47,7 +47,9 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
     summary: summary.status === "fulfilled" ? summary.value : null,
     capacity: capacity.status === "fulfilled" ? capacity.value : null,
     summaryError: summary.status === "rejected" ? message(summary.reason) : null,
-    statuses: paused, statusError,
+    statuses: paused,
+    holds: statuses.map((result, index) => result.status === "fulfilled" && result.value.ok && result.value.projectId === ids[index] ? result.value.hold : null),
+    statusError,
     settingsError: settings.status === "rejected" ? message(settings.reason) : settings.value && !settings.value.ok ? settings.value.error.message : null,
     intake: intake ? { github: intake.github.enabled, manual: intake.manual.enabled } : null,
   };

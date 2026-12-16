@@ -111,6 +111,7 @@ export interface IntakeStatus {
   };
   paused: boolean;
   pausedReason: string | null;
+  hold?: FactoryStartHold | null;
   sweepMinutes: number;
   lastSweepAt: string | null;
   nextSweepAt: string | null;
@@ -144,7 +145,7 @@ export interface BlockedIntakeRow {
   source: IntakeSource;
   key: string;
   title: string;
-  reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim" | "uncertain-create";
+  reason: "source-off" | "paused" | "quiet-hours" | "uncertain-send" | "unverified-claim" | "uncertain-create";
   since: string;
   resumeRequestId?: string;
 }
@@ -158,11 +159,15 @@ export interface FactoryPendingView {
   githubError: string | null;
 }
 
+type FactoryStartHold = { reason: "paused"; until: null } | { reason: "quiet-hours"; until: string };
+export type FactoryStartHoldView = FactoryStartHold & { heldCount: number };
+
 export interface FactoryStatusView {
   projectId: string;
   paused: boolean;
   pausedSince: string | null;
   heldCount: number;
+  hold: FactoryStartHoldView | null;
   sweep: {
     state: "waiting" | "running" | "off";
     pausedReason: "paused" | "intake-off" | "busy" | "quiet-hours" | null;
@@ -246,6 +251,7 @@ export type FactorySettingsView = {
   memberLimitStrategy: SwapRecord["strategy"];
   paused: boolean;
   pausedSince: string | null;
+  hold: FactoryStartHoldView | null;
   stateError?: FactoryServiceError<"state_unreadable">;
   decisions: ResolvedDecisionPoint[];
 } | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };

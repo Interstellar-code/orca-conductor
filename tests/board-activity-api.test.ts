@@ -84,6 +84,32 @@ describe("board activity", () => {
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
+  it("projects stall nudges and quiet edges with only their intended targets", async () => {
+    const nudge = (n: number, after?: string) => event(n, {
+      kind: "automation", action: "stall-nudged", actor: "conductor", itemId, runId: "live",
+      text: "Stall watch nudged bug-fix",
+      meta: `#52 · no progress for 15 min${after ? ` after ${after}` : ""}`,
+      data: { runId: "live", team: "bug-fix", nudge: n, silentMinutes: 15, ...(after && { after }) },
+    });
+    const quiet = (n: number, action: "quiet-started" | "quiet-ended") => event(n, {
+      kind: "conductor", action, actor: "conductor", itemId, runId: "live",
+      text: action === "quiet-started" ? "Quiet hours began: nothing new starts until 07:00" : "Quiet hours ended: held work starts",
+      meta: "", data: { heldCount: 2 },
+    });
+    const read = fixture([nudge(1, "the e2e failure"), nudge(2), quiet(3, "quiet-started"), quiet(4, "quiet-ended")],
+      { [itemId]: item("open") }, { live: "active" });
+    const rows = (await read()).rows;
+    expect(rows.map(({ filter, text, meta, target }) => ({ filter, text, meta, target }))).toEqual([
+      { filter: "conductor", text: "Quiet hours ended: held work starts", meta: "", target: null },
+      { filter: "conductor", text: "Quiet hours began: nothing new starts until 07:00", meta: "", target: null },
+      { filter: "automation", text: "Stall watch nudged bug-fix", meta: "#52 · no progress for 15 min", target: { tab: "runs", run: "live" } },
+      { filter: "automation", text: "Stall watch nudged bug-fix", meta: "#52 · no progress for 15 min after the e2e failure", target: { tab: "runs", run: "live" } },
+    ]);
+    expect((await read({ filter: "automation", tabs: ["inbox"] })).rows.every((row) => row.target === null)).toBe(true);
+    const unavailable = fixture([nudge(1)], { [itemId]: item("open") });
+    expect((await unavailable()).rows[0].target).toBeNull();
+    expect((await read({ filter: "conductor" })).rows).toHaveLength(2);
+  });
   it("projects member swap events with their actual causes and destinations", async () => {
     const resetsAt = new Date(2026, 0, 1, 15, 0).toISOString();
     const swap: LimitEventData["member-swapped"] = {

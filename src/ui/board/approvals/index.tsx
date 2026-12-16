@@ -123,7 +123,7 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
           renderActions={(_, links) => <>
             {card.escalation?.reason === "flow-problems" && card.escalation.workstreamId && card.project.id &&
               <Button size="sm" onClick={() => go({ tab: "workstreams", projectId: card.project.id!, workstream: card.escalation!.workstreamId, edit: true, problems: true }, { from: "approvals" })}>{t("board.workstreams.edit.openFromEscalation")}</Button>}
-            <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} />
+            <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} takeOver={card.escalation?.reason === "stalled"} />
           </>} />)}
         {!runId && <TakenOver scope={scope} owner={false} />}
         {!runId && view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}

@@ -90,6 +90,7 @@ export interface FlowSet {
   itemId: string;
   projectId: string | null;
   at: string;
+  holdReason?: "paused" | "quiet-hours";
   paused?: boolean;
   /** Seed fresh entries with the durable item revision to avoid reusing effect IDs after removal. */
   previousSeq?: number;
@@ -128,6 +129,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   const at = input.at ?? context.at;
   const result: StepResult = { state, effects: [], events: [], status: itemStatus(state), visit: null };
   const settings = context.settings;
+  const holdReason = context.holdReason ?? (context.paused ? "paused" : undefined);
   let draft: ItemFlow | undefined;
   const nextSeq = (state?.seq ?? context.previousSeq ?? 0) + 1;
 
@@ -305,10 +307,10 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         return;
       }
     }
-    if (context.paused) {
-      current.held = { reason: "paused", since: at, next: target, move: change };
+    if (holdReason) {
+      current.held = { reason: holdReason, since: at, next: target, move: change };
       current.pendingEffect = null;
-      wait({ kind: "held", code: "paused", reason: "Factory paused" });
+      wait({ kind: "held", code: "paused", reason: holdReason === "paused" ? "Factory paused" : "Quiet hours" });
       return;
     }
     if (link?.on === "approved" && current.gateOutcome?.decision === "approved" && current.gateOutcome.visit === current.visit
@@ -386,7 +388,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function admitHandoff(current: ItemFlow, handoff: Handoff): void {
-    if (input.type !== "handoff-admitted" || !context.items || context.paused || current.awaiting?.kind === "escalation"
+    if (input.type !== "handoff-admitted" || !context.items || holdReason || current.awaiting?.kind === "escalation"
       || input.visit !== current.visit || input.linkId !== handoff.linkId) return;
     const denial = context.denials?.get(context.itemId);
     if (denial?.limit === "workstream" || (!denial && full(handoff.target.workstream))) {
@@ -447,7 +449,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function enter(): void {
-    if (input.type !== "enter" || context.paused || !input.receiptId || state?.workstream != null || state?.entryReceiptId === input.receiptId) return;
+    if (input.type !== "enter" || holdReason || !input.receiptId || state?.workstream != null || state?.entryReceiptId === input.receiptId) return;
     const target = { workstream: input.workstream, block: input.block };
     if (context.denials?.has(context.itemId) || full(target.workstream) || earlierWaiter(target.workstream, input.at)) return;
     const current = edit();
@@ -484,7 +486,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const matches = (signal: EffectResult, type: PendingEngineEffect["type"]) => active?.type === type
       && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
     if (current.held) {
-      if (input.type === "resume" && !context.paused && current.held.move) move(current.held.move);
+      if (input.type === "resume" && !holdReason && current.held.move) move(current.held.move);
       return;
     }
     switch (input.type) {
@@ -583,7 +585,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           || !!resolveBlockCommand(candidate, target.workstream, (id, ws) => resolveCommand(settings.commands, id, ws));
         if (recovery.kind === "entry") {
           // This item already holds a slot; repairing its entry does not require readmission.
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || holdReason) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
@@ -594,7 +596,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           return;
         }
         if (recovery.kind === "command") {
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || holdReason) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetBlock.kind !== "command" || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
@@ -605,7 +607,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           return;
         }
         if (recovery.kind === "link") {
-          if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+          if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || holdReason) return;
           const loaded = context.flows[recovery.source.workstream];
           const branch = loaded && "flow" in loaded ? loaded.flow.links.find(({ from, on }) => from === recovery.source.block && on === recovery.on) : undefined;
           if (!branch) return;
@@ -620,7 +622,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
             ...(recovery.on === "changes" ? { rework: "owner" as const } : recovery.on === "no" ? { rework: "machine" as const } : {}) });
           return;
         }
-        if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+        if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || holdReason) return;
         const targetBlock = findBlock(recovery.target);
         if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
         if (recovery.linkId !== null) {

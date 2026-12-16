@@ -1,0 +1,31 @@
+- region "Activity":
+  - heading "Activity" [level=2]
+  - paragraph: "What happened in the factory: the conductor, its automations, GitHub and you on the left; every hand-off inside a run on the right."
+  - heading "Factory events" [level=3]
+  - button "All" [pressed]
+  - button "Conductor"
+  - button "Commands"
+  - button "Automations"
+  - button "GitHub"
+  - button "Team"
+  - button "You"
+  - heading "Today" [level=4]
+  - 'button /Automation Stall watch nudged bug-fix #\d+ · no progress for \d+ min after the e2e failure/':
+    - text: ""
+    - strong: Stall watch nudged bug-fix
+    - text: ""
+  - time: 6 min ago
+  - 'button /Show only #\d+/'
+  - text: Conductor
+  - strong: "Quiet hours ended: held work starts"
+  - text: 2 held
+  - time: /\d+ h ago/
+  - heading "Earlier" [level=4]
+  - text: Conductor
+  - strong: "/Quiet hours began: nothing new starts until \\d+:\\d+/"
+  - text: 2 held
+  - time: /Dec 7, \d+:\d+/
+  - heading "Hand-offs in a run" [level=3]
+  - button "Pick a run ▾" [disabled]
+  - strong: No runs yet
+  - text: Start a run from the Conductor sidebar. Its hand-offs show here.

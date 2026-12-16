@@ -81,6 +81,7 @@ function cases(): Array<[string, string]> {
     call("planReviewedPrompt", en.planReviewedPrompt, gated, [approved, rejected]),
     call("teamRoundPrompt", en.teamRoundPrompt, plain, 7),
     call("taskReminderPrompt", en.taskReminderPrompt, plain, [task]),
+    call("stallNudgePrompt", en.stallNudgePrompt, 15, 2, 3),
     call("stalledLine", en.stalledLine, stalled),
     call("stalledLine (not stalled)", en.stalledLine, plain),
     call("leadNoticePrompt (stalled task)", en.leadNoticePrompt, stalled),
@@ -116,6 +117,14 @@ describe("agent prompts", () => {
   it.each(cases())("%s says something, or nothing for a run with no stalled task", (label, output) => {
     if (label === "stalledLine (not stalled)") expect(output).toBe("");
     else expect(output.trim()).not.toBe("");
+  });
+});
+
+describe("stall watch prompt", () => {
+  it("tells the lead how long the team has stalled and how to respond", () => {
+    const prompt = en.stallNudgePrompt(15, 2, 3);
+    expect(prompt).toContain("no team progress for 15 min (nudge 2 of 3)");
+    expect(prompt).toContain("Check the board, unblock or reassign work as needed, and post a status update.");
   });
 });
 

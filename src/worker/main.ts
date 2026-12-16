@@ -44,6 +44,7 @@ import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
+import { createQuietHoursReader, createQuietReconciler, startHold } from "./start-hold";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -63,6 +64,7 @@ import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
+import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
@@ -174,6 +176,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       workspaces: () => adapter.listWorkspaces() }) : undefined;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
+    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const quiet = {
+      roots: async () => (await localFactoryProjects(orca)).map(({ projectId, projectPath: root }) => ({ projectId, root })),
+      read: createQuietHoursReader({ readSettings: readFactorySettings, note: (projectId, error) =>
+        log(`Factory ${projectId}: settings-unreadable: ${error.message}`) }),
+      reconcile: createQuietReconciler({ dir: store.dir, items: workItems, events: eventLog,
+        changed: () => { if (!eventLog.onChange) changed(); } }),
+    };
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
@@ -243,7 +253,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
     };
     const engine = createEngine({
-      items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam,
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam, quiet,
       ...projects,
       gateRecovery: {
         recover: async () => { await recoverFactoryAudit(); await gates.recover(); },
@@ -273,8 +283,19 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
     if (stop) closers.push(engine.onTick("stop-cleanup", stop.recover));
-    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
+    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log,
+      reconcileQuiet: quiet.reconcile },
       recoverFactoryAudit));
+    const stallWatch = createStallWatch({
+      dir: store.dir, items: workItems, runs: store, events: eventLog, state: factoryState, adapter, clock, log,
+      readChat: (id) => lastAssistantMessage(adapter, id),
+      async settings(projectId) {
+        const selected = await factoryRoot(adapter, { projectId });
+        const config = selected.ok ? await readFactorySettings(selected.root) : selected;
+        return config.ok ? config.settings.stallWatch : null;
+      },
+    });
+    closers.push(engine.onTick("stall-watch", stallWatch));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
     // the engine tick retry, which reports the same typed error until the cause is fixed.
     const recovering = (what: string) => (error: unknown) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error instanceof Error ? error.message : String(error)}`);
@@ -289,7 +310,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
-    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
     closers.push(scanner.stop);
     let announced: Promise<unknown> | undefined;
@@ -386,7 +406,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
-    void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
     const bridges = new Set(otherVersions(pluginRoot).map((version) => socketPath(version, process.platform, home)));
@@ -401,6 +420,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     log(`${PLUGIN_MESSAGE_PREFIX} ready: socket ${ownSocket}, data ${namespace}, cli ${adapter.cliPath ?? "missing"}`);
     resolveReady(attached.serve);
+    // Launches can use the attached socket; activation still owns the initial recovery tick.
+    await engine.tick().catch(recovering("Factory recovery"));
+    if (cancelled) throw cancelledError;
     void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
@@ -522,6 +544,22 @@ export function publishRunChanges(
 
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
+async function localFactoryProjects(orca: OrcaWorker) {
+  return (await factoryProjectRows(orca)).flatMap(({ id, path, name, hostId, hidden }) =>
+    hostId === "local" && !hidden && path && isAbsolute(path)
+      ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+}
+
+async function factoryProjectRows(orca: OrcaWorker) {
+  return (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
+}
+
+async function lastAssistantMessage(adapter: OrcaAdapter, id: string): Promise<string | null> {
+  const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
+  if (!messages) throw new Error("Orca could not read the conversation.");
+  return messages.findLast(({ role }) => role === "assistant")?.text ?? null;
+}
+
 export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
   const openItems = new Set<string>();
   for (const { id, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id);
@@ -536,10 +574,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
-  const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
-  const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
-    hostId === "local" && !hidden && path && isAbsolute(path)
-      ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+  const projectRows = () => factoryProjectRows(orca);
+  const listProjects = () => localFactoryProjects(orca);
   type IntakeProject = Awaited<ReturnType<typeof listProjects>>[number];
   const recoveredProjects = new Set<string>();
   const recoveringProjects = new Map<string, Promise<void>>();
@@ -551,15 +587,15 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const recovery = (async () => {
       checkActive();
       const context = await intake.contextFor(project);
-      if (context.paused) return;
+      if (context.hold.held) return;
       const local = await intake.inspect(context, { discover: false });
       for (const request of local.requestAudits) {
-        if ((await intake.contextFor(project)).paused) return;
+        if ((await intake.contextFor(project)).hold.held) return;
         checkActive();
         await intake.auditRequest(request);
       }
       for (const audit of local.sendAudits) {
-        if ((await intake.contextFor(project)).paused) return;
+        if ((await intake.contextFor(project)).hold.held) return;
         checkActive();
         await intake.auditSend(audit);
       }
@@ -586,7 +622,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   };
   const intake = new IntakeService({
     ...intakePorts, store: intakeStore, writer: factoryWriter, items: workItems,
-    isPaused: (projectId) => factoryState.isPaused(projectId),
+    startHold: (projectId, now, settings) => startHold({ state: factoryState, quietHours: settings.quietHours }, projectId, now),
     listProjects, recoverProject,
     resolveProject: async (selector) => {
       const project = await factoryRoot(adapter, selector);
@@ -680,9 +716,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     dir: stateRoot, now: () => new Date(), sessionOf: limitSessionOf,
     readScreen: (id) => adapter.readScreen(id),
     async readConversation(id) {
-      const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
-      if (!messages) throw new Error("Orca could not read the conversation.");
-      return messages.findLast(({ role }) => role === "assistant")?.text.split(/\r?\n/) ?? [];
+      return (await lastAssistantMessage(adapter, id))?.split(/\r?\n/) ?? [];
     },
     alive: (id) => adapter.terminalAlive(id),
     endedByWorker(id) {

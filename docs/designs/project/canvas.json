@@ -37,6 +37,14 @@
       "x": 1480,
       "y": 6200
     },
+    "FactoryQuietStallStates.dc.html": {
+      "h": 2060,
+      "page": "factory",
+      "title": "Factory · Quiet hours and stall watch states",
+      "w": 1400,
+      "x": 2960,
+      "y": 6200
+    },
     "FactorySkillsStates.dc.html": {
       "h": 2500,
       "page": "factory",
@@ -313,6 +321,7 @@
     "Factory.dc.html",
     "FactoryLimitsStates.dc.html",
     "FactoryCapacityStates.dc.html",
+    "FactoryQuietStallStates.dc.html",
     "FactorySkillsStates.dc.html",
     "FactoryWorkstreamsStates.dc.html",
     "FactoryWorkstreamsEditStates.dc.html",

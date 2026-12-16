@@ -51,6 +51,7 @@ export class EventLog {
     const cache = this.automationCache;
     if (!cache || event.kind !== "automation" || !event.projectId) return;
     const type = event.action === "handoff-fired" ? "handoff"
+      : event.action === "stall-nudged" ? "stall"
       : event.action === "sweep-ran" && event.data?.automation === "GitHub label trigger" ? "github"
       : event.action === "sweep-ran" && (!event.data?.automation || event.data.automation === "Intake sweep") ? "sweep" : null;
     if (!type) return;

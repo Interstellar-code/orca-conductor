@@ -24,11 +24,11 @@ export const FACTORY_EVENT_ACTIONS = {
     "gate-waiting", "gate-skipped", "escalated", "held", "returned-to-inbox",
     "approval-used", "approval-refused", "approval-expired", "paused",
     "limit-hit", "limit-cleared",
-    "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait",
+    "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended",
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
-  automation: ["sweep-ran", "handoff-fired", "archive-cleaned"],
+  automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"],
   github: ["labeled"],
   team: ["finished", "plan-approved"],
   you: [

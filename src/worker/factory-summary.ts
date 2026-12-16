@@ -1,4 +1,5 @@
 import type { FactorySettings } from "../shared/factory-settings";
+import { resolveStallWatch } from "../shared/stall";
 import type { ApprovalCounts, ApprovalsView, FactorySummary } from "../shared/views";
 import { compareTimestamps, currentVisit, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { approvalItemProject, type ApprovalQueueScope } from "./approval-queue";
@@ -68,6 +69,7 @@ export async function buildFactorySummary(
   let sweep: FactoryEvent | undefined;
   let github: FactoryEvent | undefined;
   let handoff: FactoryEvent | undefined;
+  let stall: FactoryEvent | undefined;
   const shipped = new Set<string>();
   for (const event of await deps.events.latestAutomations(at)) {
     if (!event.projectId || !ids.has(event.projectId)) continue;
@@ -79,6 +81,9 @@ export async function buildFactorySummary(
       }
     } else if (event.action === "handoff-fired" && installed?.has(event.projectId) && (!handoff || compareTimestamps(event.at, handoff.at) > 0)) {
       handoff = event;
+    } else if (event.action === "stall-nudged") {
+      const byTime = stall ? compareTimestamps(event.at, stall.at) : 1;
+      if (byTime > 0 || (byTime === 0 && event.id > stall!.id)) stall = event;
     }
   }
   let before: string | undefined;
@@ -99,6 +104,10 @@ export async function buildFactorySummary(
     result.automations.push(row("Intake sweep", enabled.some(({ intake }) => intake.manual.enabled || intake.github.enabled), sweep,
       sweep && sweepConfig ? nextSweepAt(sweep.at, sweepConfig) : null));
     result.automations.push(row("GitHub label trigger", enabled.some(({ intake }) => intake.github.enabled && Boolean(intake.github.repository)), github));
+    result.automations.push({
+      ...row("Stall watch", enabled.some(({ stallWatch }) => resolveStallWatch(stallWatch).enabled), stall),
+      detail: stall ? "1 nudge" : "No nudges",
+    });
   }
   if (handoffVisible) result.automations.push(row("Stage hand-off", true, handoff));
   return result;

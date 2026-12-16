@@ -93,7 +93,7 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     return { ...receipt, acknowledged: true };
   }
 
-  async function routeWorkItem(id: string, operation: RouteOperation): Promise<RouteReceipt> {
+  async function routeWorkItem(id: string, operation: RouteOperation, admit?: () => Promise<void>): Promise<RouteReceipt> {
     const replay = await items.routeReceipt(id, operation);
     if (replay) return audit(replay);
     const snapshot = await items.routeSnapshot(id);
@@ -109,6 +109,7 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
     const checkUnderLock = request.mode === "force-rules" && request.expectedTarget !== undefined;
     const input = resolvedProject && !checkUnderLock ? await load(resolvedProject) : undefined;
     return audit(await items.route(id, operation, clock(), async (item) => {
+      await admit?.();
       const current = resolvedProject && checkUnderLock ? await load(resolvedProject) : input;
       if (!current) return { outcome: { outcome: "escalated", code: "no-project", reason: "No project for this item" } };
       const { rules, flows, fallback, repository } = current;
@@ -133,7 +134,8 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
 
   return {
     /** Only the intake worker and the verified owner registry hold the write entry points. */
-    routeIntake: (itemId: string, projectId: string | null, operationId: string) => routeWorkItem(itemId, { origin: "intake", projectId, operationId }),
+    routeIntake: (itemId: string, projectId: string | null, operationId: string, admit?: () => Promise<void>) =>
+      routeWorkItem(itemId, { origin: "intake", projectId, operationId }, admit),
     routeOwner: (itemId: string, operation: Omit<OwnerRoute, "origin">) => routeWorkItem(itemId, { ...operation, origin: "owner" }),
     drain: () => draining ??= drain().finally(() => { draining = undefined; }),
     queuedItems: (projectId: string): Promise<QueuedRouteEntry[]> => items.queuedRouteEntries(projectId),

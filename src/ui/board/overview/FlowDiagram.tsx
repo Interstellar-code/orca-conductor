@@ -6,7 +6,7 @@ import { teamLimitState } from "../../limits/model";
 import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
-import { automationStatus, AutomationNode, ConductorNode, countText, DirectRunCard, directRunDetails, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
+import { automationDescription, automationStatus, AutomationNode, ConductorNode, countText, DirectRunCard, directRunDetails, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
 
 export type { FlowTarget } from "./flow-nodes";
 
@@ -15,7 +15,10 @@ const moreTarget = { to: "runs" } as const;
 export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view: BoardOverviewView; filter?: string; now: number; navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean }) {
   const [directErrorHeight, setDirectErrorHeight] = useState<number>();
   const [teamNoticeHeight, setTeamNoticeHeight] = useState<number>();
-  const layout = useMemo(() => layoutFlow(view, { filter, directErrorHeight, teamNoticeHeight }), [view, filter, directErrorHeight, teamNoticeHeight]);
+  const layout = useMemo(() => layoutFlow(view, {
+    filter, directErrorHeight, teamNoticeHeight,
+    automationHeight: view.automation.quietUntil && !view.automation.paused ? 88 : undefined,
+  }), [view, filter, directErrorHeight, teamNoticeHeight]);
   const container = useRef<HTMLDivElement>(null);
   const directError = useRef<HTMLDivElement>(null);
   const teamNotice = useRef<HTMLDivElement>(null);
@@ -69,7 +72,7 @@ export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view
       <li>{t("board.overview.manualIntake")}: {view.intake.manual.enabled ? t("board.overview.manualToday", { count: countText(view, view.intake.manual.today) }) : t("board.overview.off")}</li>
       <li>{t("board.overview.conductor")}: {t("board.overview.routedToday")} {countText(view, view.conductor.routedToday)}, {t("board.overview.handoffsToday")} {countText(view, view.conductor.handoffsToday)}, {t("board.overview.retryLimit")} {view.conductor.reworkLimit}</li>
       <li>{t("board.overview.you")}: {view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting")}; {t("board.overview.approvedToday", { count: view.you.approvedToday })}</li>
-      <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {t("board.overview.sweepsIntake")}, {automationStatus(view.automation, now)}</li>
+      <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {automationDescription(view.automation)}, {automationStatus(view.automation, now)}</li>
       {layout.groups.flatMap(({ id }) => groups.get(id)!.teams.map((team) => {
         const limit = teamLimitState(team, now);
         return <li key={`${id}:${team.name}`}>{overviewTeamLabel(team.name)}: {limit?.text ?? t(`board.overview.${team.state}`)}, {teamDescription(team, now)}{limit?.reset ? ` · ${limit.reset}` : ""}</li>;

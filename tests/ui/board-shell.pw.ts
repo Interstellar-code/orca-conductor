@@ -37,6 +37,38 @@ const requests = (page: Page) => page.evaluate(() => (window as unknown as {
   __boardRequests: { name: string; input: Record<string, unknown> }[];
 }).__boardRequests);
 
+for (const scenario of ["quiet-banner", "quiet-banner-all-projects", "paused-wins"] as const) test(`M5 shell ${scenario}`, async ({ page }) => {
+  const paused = scenario === "paused-wins";
+  const single = scenario === "quiet-banner";
+  const errors = await openBoardPage(page, { tab: "overview", feature: paused ? "overview" : undefined, scenario, production: single });
+  const header = page.locator(".fb-header");
+  if (paused) {
+    await expect(header).toContainText("Nothing new starts; running teams finish their stage.");
+    await expect(page.locator(".overview-automation")).toContainText("Paused · nothing new starts");
+    await expect(strip(page)).toContainText("Paused");
+    await expect(root(page)).not.toContainText(/Quiet hours|Quiet until/);
+  } else {
+    await expect(header).toContainText(single ? "Quiet hours until 07:00: nothing new starts" : "Quiet hours in 2 of 3 projects.");
+    await expect(header).toContainText("Running");
+    await expect(header.getByRole("button", { name: /^Resume/ })).toHaveCount(0);
+    if (single) await expect(strip(page).getByRole("button", { name: "Quiet until 07:00" })).toBeVisible();
+  }
+  await expect(header).toMatchAriaSnapshot({ name: `shell-${scenario}.aria.yml` });
+  await expectLook(page, header, `shell-${scenario}.png`);
+  for (const width of BOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
+  if (single) {
+    await header.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Automations", exact: true })).toBeVisible();
+    await expect(header.getByRole("tab", { name: "This project" })).toHaveAttribute("aria-selected", "true");
+    await expect(header).toContainText("web");
+    await expect(page.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute("aria-checked", "true");
+  }
+  expect(errors).toEqual([]);
+});
+
 for (const view of ["overview", "teams"] as const) {
   test(`${view} keeps the open project in All projects until the user picks another`, async ({ page }) => {
     const errors = await openBoardPage(page, { tab: view, production: true, params: { apiFirst: "yes" } });
