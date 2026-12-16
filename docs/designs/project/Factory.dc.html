@@ -1075,7 +1075,7 @@ Acceptance:
 <sc-if value="{{ ss_automationsOn }}" hint-placeholder-val="{{ true }}">
 <section aria-label="Automations" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
 <h3 style="margin:0;font-size:15px">Automations</h3>
-<span style="font-size:12px;color:#9aa3ad">Orca automations the factory owns. The sweep's precheck is <span class="mono">orca-conductor factory pending</span>.</span>
+<span style="font-size:12px;color:#9aa3ad">Automations the factory owns. The sweep's precheck is <span class="mono">orca-conductor factory pending</span>.</span>
 <div class="fs-note" style="display:flex;align-items:center;gap:10px"><span style="flex:1"><b>Quiet hours</b><br><span style="font-size:11px;color:#9aa3ad">For every automation: nothing new starts. Work in flight goes on, and gates wait for you.</span></span><input type="time" class="fs-pick" aria-label="Quiet hours start" value="{{ quietStart }}" onChange="{{ quietChangeStart }}"><span>to</span><input type="time" class="fs-pick" aria-label="Quiet hours end" value="{{ quietEnd }}" onChange="{{ quietChangeEnd }}"></div>
 <div style="display:grid;grid-template-columns:1.5fr 1.3fr 1.2fr .9fr .8fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Automation</span><span>Configured trigger</span><span>Runs as configured</span><span>Last run</span><span>Status</span></div>
 <sc-for list="{{ autoRows }}" as="a" hint-placeholder-count="2">
