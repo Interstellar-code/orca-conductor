@@ -178,7 +178,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 ## T2. Notification delivery
 
 - **Question:** What happens backgrounded, minimised, closed or in Focus, and are missed notifications kept?
-- **Command or action:** Owner uses `api.notify` in each state; for closed, sends immediately then quits, checks Notification Centre and reopens.
+- **Command or action:** For backgrounded and minimised delivery, the owner selects **T2 · Send in 5 seconds**, then switches apps or minimises Orca before it fires. Test Focus separately. For closed, send immediately then quit, check Notification Centre and reopen Orca. Record each result and whether missed notifications are kept.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
 - **Verdict:** not tested — owner live probe required.
