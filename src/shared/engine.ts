@@ -582,11 +582,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         const commandReady = (target: QualifiedBlock, candidate: FlowBlock) => candidate.kind !== "command"
           || !!resolveBlockCommand(candidate, target.workstream, (id, ws) => resolveCommand(settings.commands, id, ws));
         if (recovery.kind === "entry") {
-          // The item was admitted before it escalated, so it already holds this workstream's capacity
-          // and a queued entry for the same workstream can never be admitted while it waits. Comparing
-          // queued entries against the reconcile time would deadlock the two, so only occupancy counts.
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source)
-            || context.paused || full(recovery.target.workstream)) return;
+          // This item already holds a slot; repairing its entry does not require readmission.
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
