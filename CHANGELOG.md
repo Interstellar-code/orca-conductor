@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
 ### Changed
-- Plan review is one pass by a separate reviewer who did not write the plan. It replaces the two EGM verdicts and needs no extra skill. The plan header is now `Review: required`; `egm-required` is still read as the same. Import needs one passing `review` verdict for the exact plan bytes, so plans with only the old `egm` and `readiness` verdicts need a new review. The Plan review team no longer has an `egm-check` role, and the Development workstream's Planning stage no longer names the EGM skills.
+- Plan review is one pass by a separate reviewer who did not write the plan. It replaces the two EGM verdicts and needs no extra skill. The plan header is now `Review: required`; `egm-required` is still read as the same. Import needs one passing `review` verdict for the exact plan bytes, so plans with only the old `egm` and `readiness` verdicts need a new review. Old passes never count; an old failed verdict for the exact current bytes still blocks, and a malformed old verdict line is refused. The Plan review team no longer has an `egm-check` role, and the Development workstream's Planning stage no longer names the EGM skills.
+- Projects with their own copy of the Plan review team (`.conductor/teams/plan-review.team.json`) or the Development workstream (`.conductor/workstreams/development.flow.json`) must update those copies: remove the `egm-check` role and the `egm-draft` and `egm-review` skills, and have the reviewer return the single `review` verdict. Conductor does not change project copies.
 
 ## [0.12.5] - 2026-12-15
 ### Added

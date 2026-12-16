@@ -299,7 +299,7 @@ The import records the brief and the task plan; the lead shows them, the owner c
 {"type":"verdict","reviewer":"review","result":"pass","digest":"sha256:<64 lowercase hex characters>"}
 ```
 
-The digest is the SHA-256 of the exact plan bytes. A verdict for older bytes does not count, a failed verdict blocks, and a blocker or major finding must be resolved first. Conductor checks the recorded verdict, not who wrote it. Older plans that say `Review: egm-required` are read as `required`; their old `egm` and `readiness` verdicts are ignored, so such a plan needs a new review before import.
+The digest is the SHA-256 of the exact plan bytes. A verdict for older bytes does not count, a failed verdict blocks, and a blocker or major finding must be resolved first. Conductor checks the recorded verdict, not who wrote it. Older plans that say `Review: egm-required` are read as `required`; their old `egm` and `readiness` passes never count, so such a plan needs a new review before import. An old failed verdict for the exact current bytes still blocks, one for older bytes is ignored, and a malformed old verdict line is refused like any other.
 
 **Stops and refusals.** A risk at level 5 makes the lead stop before dispatching the affected task and ask the owner for risk-specific approval; kickoff confirmation alone is not that approval. A selected phase that an open question still blocks is refused before anything starts, naming the question; a question about another phase, or an advisory one, does not block. `Status:` in the plan is informational: it is never authorization, and only the owner's confirmation starts the run.
 

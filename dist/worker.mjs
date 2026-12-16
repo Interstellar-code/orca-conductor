@@ -26520,12 +26520,16 @@ async function reviewIssues(root, path, digest6) {
     }
     if (record2.type === "verdict") {
       const { reviewer, result: result2, digest: evidenceDigest } = record2;
-      if (RETIRED_REVIEWERS.includes(reviewer)) continue;
-      if (Object.keys(record2).length !== 4 || reviewer !== "review" || result2 !== "pass" && result2 !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+      const retired = RETIRED_REVIEWERS.includes(reviewer);
+      if (Object.keys(record2).length !== 4 || reviewer !== "review" && !retired || result2 !== "pass" && result2 !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
         errors.push(issue3("REVIEW_FORMAT", 'Expected a verdict with exactly type, reviewer "review", result and a lowercase SHA-256 digest.', line));
         continue;
       }
       if (evidenceDigest !== digest6) continue;
+      if (retired) {
+        if (result2 === "fail") errors.push(issue3("REVIEW_FAILED", "An earlier plan review failed for this plan digest.", line));
+        continue;
+      }
       if (reviewed) errors.push(issue3("REVIEW_DUPLICATE", "Duplicate plan review verdict for this plan digest.", line));
       else {
         reviewed = true;

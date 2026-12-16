@@ -115,6 +115,10 @@ describe("importPlan", () => {
     ["a stale digest", [summary(plan)], "REVIEW_REQUIRED", null],
     ["only the retired verdicts", [summary(required, "pass", "egm"), summary(required, "pass", "readiness")], "REVIEW_REQUIRED", null],
     ["a fail beside the retired passes", [summary(required, "pass", "egm"), summary(required, "pass", "readiness"), summary(required, "fail")], "REVIEW_FAILED", 3],
+    ["a retired fail for these bytes beside a pass", [summary(required), summary(required, "fail", "egm")], "REVIEW_FAILED", 2],
+    ["a retired readiness fail for these bytes beside a pass", [summary(required, "fail", "readiness"), summary(required)], "REVIEW_FAILED", 1],
+    ["a retired verdict with additional keys beside a pass", [summary(required), { ...summary(required, "pass", "egm"), extra: true }], "REVIEW_FORMAT", 2],
+    ["a retired verdict with a missing key beside a pass", [summary(required), { type: "verdict", reviewer: "readiness", result: "fail" }], "REVIEW_FORMAT", 2],
     ["additional verdict keys", [{ ...summary(required), extra: true }], "REVIEW_FORMAT", 1],
     ["an unknown reviewer", [summary(required, "pass", "assistant"), summary(required)], "REVIEW_FORMAT", 1],
     ["a bad digest", [{ ...summary(required), digest: "sha256:nope" }], "REVIEW_FORMAT", 1],
@@ -128,9 +132,9 @@ describe("importPlan", () => {
     expect(result).toMatchObject({ ok: false, errors: expect.arrayContaining([expect.objectContaining({ path: reviewPath, code, line })]) });
   });
 
-  it("ignores retired egm and readiness verdicts beside a passing plan review", async () => {
+  it("ignores retired passes and stale retired fails beside a passing plan review", async () => {
     await writeFile(join(root, planPath), required);
-    await reviews(summary(required, "pass", "egm"), summary(plan, "fail", "readiness"), summary(plan), summary(required));
+    await reviews(summary(required, "pass", "egm"), summary(required, "pass", "readiness"), summary(plan, "fail", "egm"), summary(plan, "fail", "readiness"), summary(plan), summary(required));
     expect(await run()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed", digest: digest(required) } } });
   });
 

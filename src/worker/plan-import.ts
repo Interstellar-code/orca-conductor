@@ -112,7 +112,7 @@ export async function readPlanDigest(root: string, path: string): Promise<string
 }
 
 const REVIEW_MISSING = 'Add a passing plan review verdict (reviewer "review") for these exact plan bytes.';
-// Verdicts from the retired two-part review: kept as history in old files, never counted.
+// Verdicts from the retired two-part review: a pass never counts, but a failure for these exact bytes still blocks.
 const RETIRED_REVIEWERS: readonly unknown[] = ["egm", "readiness"];
 
 async function reviewIssues(root: string, path: string, digest: string): Promise<ImportIssue[]> {
@@ -141,12 +141,16 @@ async function reviewIssues(root: string, path: string, digest: string): Promise
     }
     if (record.type === "verdict") {
       const { reviewer, result, digest: evidenceDigest } = record;
-      if (RETIRED_REVIEWERS.includes(reviewer)) continue;
-      if (Object.keys(record).length !== 4 || reviewer !== "review" || (result !== "pass" && result !== "fail") || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+      const retired = RETIRED_REVIEWERS.includes(reviewer);
+      if (Object.keys(record).length !== 4 || (reviewer !== "review" && !retired) || (result !== "pass" && result !== "fail") || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
         errors.push(issue("REVIEW_FORMAT", 'Expected a verdict with exactly type, reviewer "review", result and a lowercase SHA-256 digest.', line));
         continue;
       }
       if (evidenceDigest !== digest) continue;
+      if (retired) {
+        if (result === "fail") errors.push(issue("REVIEW_FAILED", "An earlier plan review failed for this plan digest.", line));
+        continue;
+      }
       if (reviewed) errors.push(issue("REVIEW_DUPLICATE", "Duplicate plan review verdict for this plan digest.", line));
       else {
         reviewed = true;
