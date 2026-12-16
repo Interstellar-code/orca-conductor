@@ -52,7 +52,10 @@ let item: WorkItem | undefined;
 const refreshGate = vi.fn();
 const handle = vi.fn(() => ({ dispose() {} }));
 const noSubscription = () => ({ dispose() {} });
-const host = { has: () => false, call: vi.fn(async () => { throw new Error("unsupported fake operation"); }) };
+const host = { has: () => false, call: vi.fn(async (operation: string) => {
+  if (operation === "project.list") return { projects: [] };
+  throw new Error(`Unexpected fake host operation: ${operation}`);
+}) };
 const fakeOrca = { host, api: { major: 1, minor: 0 }, panels: { handle, post: vi.fn() }, events: { on: noSubscription },
   hooks: { on: noSubscription }, commands: { register: noSubscription }, log: vi.fn(), storage: {}, settings: {} } as unknown as OrcaWorker;
 const adapter = { orca: fakeOrca, learnProfile() {}, noteWorking() {}, listWorkspaces: async () => [], send: async () => true,
@@ -323,7 +326,8 @@ describe("approval-bound kickoff", () => {
     await writeFile(join(namespace, "approval-transitions", "APR-0badf00d.json"), "{}", { mode: 0o600 });
     vi.mocked(fakeOrca.log).mockClear();
     await expect(activate(fakeOrca, { cliPath: "/fake/orca" })).resolves.toBeUndefined();
-    expect(vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n")).toMatch(/Factory recovery failed at startup: The approval could not be verified/);
+    expect(vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n"))
+      .toContain(`Approval start recovery failed at startup: ${new ApprovalError("APPROVAL_UNREADABLE").message}`);
   });
 
   it("starts and reports by name a stray file in the approval journal folder instead of failing recovery (#122)", async () => {
@@ -333,7 +337,7 @@ describe("approval-bound kickoff", () => {
     await expect(activate(fakeOrca, { cliPath: "/fake/orca" })).resolves.toBeUndefined();
     const logged = vi.mocked(fakeOrca.log).mock.calls.map(([message]) => String(message)).join("\n");
     expect(logged).toContain('approvals: skipped "notes.json" in approval-transitions');
-    expect(logged).not.toMatch(/Factory recovery failed at startup: The approval could not be verified/);
+    expect(logged).not.toContain("Approval start recovery failed at startup");
   });
 
   it("adopts a matching durable run despite edited bytes, and never creates an absent run from changed bytes", async () => {

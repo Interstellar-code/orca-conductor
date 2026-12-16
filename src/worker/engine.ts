@@ -885,15 +885,19 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (!await attempt(() => applyLaunch(id, selected, true))) interrupted.add(id);
     }
     // Observe in-flight work before admitting new effects. Automatic replacement is the same try.
+    const queuedDecisions = new Map<string, string>();
     for (const { id, projectId, flow, status } of all) {
       const selected = projectId ? projects.get(projectId) : null;
       if (!selected || !flow || flow.takenOver || status === "ended" || status === "shipped" || interrupted.has(id)) continue;
+      const pending = flow.pendingEffect;
+      if (pending?.type === "decide" && !pending.started) queuedDecisions.set(id, pending.id);
       await attempt(async () => {
         await mirror();
         if (flow.replacement?.origin === "auto") await applyLaunch(id, selected);
         if (!observe) return;
         const snapshot = await items.routeSnapshot(id);
         const effect = snapshot?.item.flow?.pendingEffect;
+        // Non-command exit checks are observations of a closed stage, not new starts.
         if (!snapshot || !effect || (!effect.started && (effect.type !== "evaluate-exit" || effect.how === "command"))) return;
         const signal = await observation(snapshot, selected);
         if (signal) await transition(id, selected, signal);
@@ -953,10 +957,17 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           if (input) await transition(id, selected, input, () => { itemsFull = true; });
           await mirror();
           await applyLaunch(id, selected);
+          // Entry into a decision block and evaluating it are separate tick steps.
+          const queued = queuedDecisions.get(id);
+          if (!queued) return;
           const snapshot = await items.routeSnapshot(id);
-          if (snapshot?.item.flow?.pendingEffect?.type !== "decide" || snapshot.item.flow.pendingEffect.started) return;
+          const effect = snapshot?.item.flow?.pendingEffect;
+          if (!snapshot || effect?.type !== "decide" || effect.started || effect.id !== queued) return;
           const signal = await observation(snapshot, selected);
-          if (signal) await transition(id, selected, signal);
+          if (!signal) return;
+          await transition(id, selected, signal);
+          await mirror();
+          await applyLaunch(id, selected);
         });
       }
     }
