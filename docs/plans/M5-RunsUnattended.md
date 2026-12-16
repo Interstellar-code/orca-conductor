@@ -1,7 +1,7 @@
 # M5: Runs unattended (milestone plan)
 
 *   **Author:** Rohit Sharma (drafted with Claude)
-*   **Status:** Approved by the owner 2026-12-09 (all ten recommendations in section 7 accepted). Nothing here is built yet; each feature still needs its own reviewed plan.
+*   **Status:** Approved by the owner 2026-12-09 (all ten recommendations in section 7 accepted). M5 ships in two pull requests (decision 12); part 1 is built on the shared M5 branch. Each feature has its own reviewed plan before it is built.
 *   **Roadmap:** milestone M5 "Runs unattended", four cards: F16 "Fallback chains, credit limits", F17 "Capacity, quiet hours, stall watch", F18 "Notifications, daily digest", F19 "Skills scan per host" ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
 *   **Covers:** the four cards, split into nine features, a spike and a design pass (section 4), plus every item the M2, M3 and M4 plans hand to "M5", "F16", "F17", "F18" or "F19" (section 2).
 *   **Grounded in:** the Factory board (`Factory.dc.html`): the header chip and strip, Overview's automation node, Approvals' "Retry on Opus 5.5", the run report's members ("Members 4 · 1 replaced", "Skills: codegraph"), Activity's stall-watch and fallback rows, and Settings › Automations (Quiet hours, Stall watch, Daily digest), Agents (agent table, Fallback chains, "When a member runs out", Limit messages), Capacity and hosts, Notifications, Skills, Gates' limits note and Decisions › "Stuck or out of credits". The role panel's "Fallback model" in `docs/designs/src/wsflow/app.tsx`. The settled decisions on the risks board and risk R4.
@@ -197,7 +197,7 @@ Scan the Mac's skills and MCP servers per agent, Settings › Skills with Rescan
 
 ### M5 exit
 
-Section 1's five steps on this repo, with Rohit's live check in Orca on the Mac.
+Section 1's five steps on this repo, seen in Rohit's daily use in Orca on the Mac after part 2 (decision 12); there is no separate live-check gate per feature or per pull request.
 
 ## 5. Running alongside M2, M3 and M4
 
@@ -293,7 +293,7 @@ Items 1 to 4, 8 and the rest of 9 are not on main, so F16.2b, F17.1b and F17.2 r
 10. **Settings saves and section files:** both Settings PRs are merged to `origin/main`. Settings PR 1 (#250, merged as `bffa18b`) split `settings-tab.tsx` into `src/ui/board/settings/sections/<id>.tsx`, with `sections/index.ts` as the only section list. Settings PR 2 (#251, merged to `origin/main` as `f4d9f55`, `docs/plans/BoardSettingsProposeConfirm.md`) delivers the one save path, first for Intake, Gates, Decisions and Archive: controls edit drafts, "Review changes" proposes all drafts of a project at once, and the verified sidebar confirms or declines the whole (Rohit, 2026-12-16). The Settings tasks of F16.3, F17.1, F17.1b, F17.2, F18 and F19 need PR 2 on the shared M5 branch (item 13); their other tasks do not wait. No M5 plan builds a direct-save handler. Its "Extension contract" binds them: a path is a list of segments, never a dotted string; each path has one registry entry (`src/shared/board-settings.ts`) with section, card label and value text; rules across keys live in F16.2's schema; every section, Automations included, gets the draft props. PR 2 also owns `controls.tsx` (`Switch`, `Stepper`, `SelectField`, `TextField`, `FieldError`); F17.2 task 6 adds `TimeField`, which F18 task 8 reuses. `isRegistered(id)` in `sections/index.ts` is F18 task 7's.
 11. **Engine files (`src/shared/engine.ts`, `src/worker/engine.ts`, `src/worker/stage-runner.ts`):** edited one plan at a time, in this order: F16.2b, F17.1b, F17.2, F19 task 5. F17.1 reads them and edits none.
 12. **Board reads:** a new `api.*` read is joined in `createApi` (`src/worker/api.ts`) and works on the board only when its name is in `boardMethods` (`src/worker/main.ts`).
-13. **Shared M5 branch:** all M5 plans build on one shared branch started from `origin/main` at `bffa18b` (Settings PR 1). The lead merges `origin/main` at `f4d9f55` (Settings PR 2, #251) or later into it before the first Settings task; "merged" between M5 plans means present on that branch.
+13. **Shared M5 branch:** all M5 plans of part 1 build on one shared branch, which reaches `main` as the first of two pull requests (section 7, decision 12). It started from `origin/main` at `bffa18b` (Settings PR 1). The lead merges `origin/main` at `f4d9f55` (Settings PR 2, #251) or later into it before the first Settings task; "merged" between M5 plans means present on that branch.
 
 ### 5.5 Order
 
@@ -351,7 +351,7 @@ Three lanes: limits (F16.x), capacity and quiet (F17.x, then F18), skills (F19).
 3.  **Settings needs PR 2 on the M5 branch.** PR 1 and PR 2 (#251, `docs/plans/BoardSettingsProposeConfirm.md`) are merged to `origin/main`; the shared M5 branch gets PR 2 by a merge of `origin/main` before the first Settings task (5.4 item 13).
 4.  **Quiet hours and gates.** Gates keep waiting at night and on main the 4 h "escalate after" clock keeps running. F17.2 holds the clocks during quiet hours, with no switch, so no gate or stage timeout escalates at 03:00. Work a running team still has to do, staffing its members included, goes on.
 5.  **Notifications while Orca is closed** may be lost (S2 item 4). The digest and Approvals stay the record.
-6.  **Live check:** harnesses don't prove limits or nights. The exit needs one real overnight run on the Mac.
+6.  **Live check:** harnesses don't prove limits or nights. Rohit's daily use is the live check (decision 12); the exit still needs one real overnight run on the Mac, after part 2.
 
 ## 7. Decisions
 
@@ -368,5 +368,11 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 9.  **Ask the M2 to M4 plans for the small additions in section 5.3** through a plan correction with a separate review, rather than M5 reopening merged code. Those plans are merged now, so M5 carries what main lacks (section 5.3).
 10. **Date:** no deadline (Rohit, 2026-12-16; replaces "Dec 23 stays"). Quality decides when a feature is done; due dates in this plan and the feature plans are void, and nothing is cut to meet one.
 11. **Owner answers (Rohit, 2026-12-16):** (a) an item under "Hold the item for you" shows a quiet "Held for you" card with Retry on a model and Take over, no notification and no automatic resume (F16.2b); (b) queued items show in a "Waiting to start" list in the Workstreams tab (F17.1); (c) an agent whose skills cannot be read never stops a stage, it starts with the warning "could not check {agent}" (F19); (d) a stage whose skill no agent has escalates with its own code `skill-missing`, with Retry and Take over (F16.2 declares it, F19 raises it).
+12. **Two pull requests (Rohit, 2026-12-16):** M5 ships in two parts.
+    *   Part 1: S2, D5, F16.1, F16.2, F16.2b, F16.3, F17.1 and F19 tasks 1 to 4 and 7 to 10.
+    *   Part 2: F17.1b, F17.2, the rest of F19 (tasks 5, 6 and 11 to 14) and F18.
+    *   Rohit's daily use replaces the separate owner live-check gates. This overrides any such gate in a feature plan.
+    *   Automatic member replacement stays off (`SWAP_STRATEGY` is `lead-reassign`) until a real limit case has worked.
+    *   Known limitation left for part 2: when a model limit and an account limit overlap, the Settings screen can show a wrong reset time (`list()` in `src/worker/limits.ts`; display only).
 
 No question waits for the owner here. F16.2 Q5 is answered (2026-12-16): an account limit skips every model of that account, a model limit only its model. Each feature plan raises its own.
