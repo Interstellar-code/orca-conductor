@@ -260,6 +260,53 @@ const active = {
   createdAt: "2026-11-16T09:00:00.000Z",
   updatedAt: "2026-11-16T10:00:00.000Z",
 };
+type ReportMember = RunDetail["members"][number];
+type ReportSwap = NonNullable<RunDetail["swaps"]>[number];
+const hitAt = "2026-11-16T11:55:00.000Z";
+const resetsAt = "2026-11-16T15:00:00.000Z";
+const modelKey = "claude:claude-haiku-5-5";
+const oldUi: ReportMember = {
+  ...active.members.find(({ agentId }) => agentId === "term_ui_old")!,
+  agent: "claude", model: "claude-haiku-5-5",
+};
+const nextUi: ReportMember = {
+  ...active.members.find(({ agentId }) => agentId === "term_ui")!,
+  agent: "claude", model: "claude-sonnet-5-5", live: "working", replaces: oldUi.agentId,
+};
+const remaining = active.members.filter(({ role }) => role !== "ui");
+const docs: ReportMember = { ...remaining[0]!, role: "docs", title: "docs", agentId: "term_docs", live: "waiting" };
+const hit = (member: ReportMember, outcome: ReportSwap["outcome"], reset: string | null, successor?: ReportMember): ReportMember => ({
+  ...member, retired: outcome !== "waiting", limit: { at: hitAt, resetsAt: reset, modelKey, outcome },
+  ...(successor && { replacedBy: successor.agentId }),
+});
+const swapOf = (member: ReportMember, successor: ReportMember | null, outcome: ReportSwap["outcome"], reset: string | null): ReportSwap => ({
+  id: `swap:${member.agentId}`, at: hitAt, scope: "member", role: member.role, cause: "limit", source: "screen",
+  from: { agent: "claude", model: "claude-haiku-5-5", effort: null },
+  to: successor ? { agent: "claude", model: successor.model, effort: null } : null,
+  resetsAt: reset, fromAgentId: member.agentId, toAgentId: successor?.agentId ?? null,
+  strategy: successor ? "replace" : "lead-reassign", taskIds: ["T3"], outcome,
+});
+const limitedUi = hit(oldUi, "swapped", resetsAt, nextUi);
+const precedingDocs = { ...docs, agentId: "term_docs_old", agent: "claude", model: "claude-haiku-5-5" };
+const nextDocs = { ...docs, agent: "claude", model: "claude-opus-5-5", replaces: precedingDocs.agentId };
+const waitingUi = { ...oldUi, agentId: nextUi.agentId, retired: false, state: "working" as const };
+const reportLimitFixtures: RunDetail[] = [
+  { ...active, id: "limit-replaced", members: [limitedUi, nextUi, ...remaining, docs], swaps: [swapOf(oldUi, nextUi, "swapped", resetsAt)] },
+  { ...active, id: "limit-two-replaced", members: [limitedUi, nextUi, ...remaining, hit(precedingDocs, "swapped", resetsAt, nextDocs), nextDocs],
+    swaps: [swapOf(oldUi, nextUi, "swapped", resetsAt), swapOf(precedingDocs, nextDocs, "swapped", resetsAt)] },
+  { ...active, id: "limit-waiting", members: [hit(waitingUi, "waiting", resetsAt), ...remaining, docs],
+    limitWait: [{ agentId: waitingUi.agentId, modelKey, until: resetsAt }] },
+  { ...active, id: "limit-unknown-reset", members: [hit(oldUi, "swapped", null, nextUi), nextUi, ...remaining, docs],
+    swaps: [swapOf(oldUi, nextUi, "swapped", null)] },
+  { ...active, id: "limit-lead-reassign", members: [hit(oldUi, "lead-reassign", resetsAt), ...remaining, docs],
+    swaps: [swapOf(oldUi, null, "lead-reassign", resetsAt)] },
+  { ...active, id: "limit-stopping", members: [hit(oldUi, "stopping", resetsAt), ...remaining, docs],
+    swaps: [swapOf(oldUi, null, "stopping", resetsAt)] },
+  { ...active, id: "retired-no-record" },
+];
+for (const fixture of reportLimitFixtures) fixtures[fixture.id] = fixture.id === "retired-no-record"
+  ? fixture : { ...fixture, updatedAt: hitAt };
+
 type SkillsMember = RunDetail["members"][number] & { skills: string[]; skillsMissing: string[] };
 type SkillsDetail = Omit<RunDetail, "members"> & { members: SkillsMember[] };
 const skillsMembers: SkillsMember[] = active.members.map((member, index) => ({

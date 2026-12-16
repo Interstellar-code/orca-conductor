@@ -27,7 +27,7 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
-    if (id.startsWith("factory-") || id.startsWith("run-skills") || (id.startsWith("outcome-") && run.status === "closed")) continue;
+    if (id.startsWith("factory-") || id.startsWith("run-skills") || id.startsWith("limit-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }

@@ -6,6 +6,7 @@ import { componentsOf, flowTotals, type RunComponent, type RunEvent } from "../.
 import type { PendingBriefView, RunDetail } from "../../shared/views";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Chip, Empty, Icon, TONE } from "../kit";
+import { memberLimitState } from "../limits/model";
 import {
   aboutText, agoText, Bullets, COMPONENT_ICON, componentColor, componentName, durationText, EventRow, Field, History, liveText, LongText, memberTone, partyName, PartyTag, SectionTitle, tint, Usage, type ComponentPage,
 } from "./common";
@@ -655,8 +656,9 @@ export function ContextsPage({ run, now, onFocusAgent }: PageProps) {
           const packets = run.tasks.filter((task) => task.owner === member.agentId);
           const latest = contexts.at(-1);
           const runtime = runtimeOf(run, member);
-          const { tone, pulse } = memberTone(member, member.live);
-          const busy = member.state === "working" || member.state === "attention";
+          const state = memberLimitState(member, run, run.members);
+          const { tone, pulse } = memberTone(member, member.live, state.tone);
+          const busy = state.tone !== "limit" && (member.state === "working" || member.state === "attention");
           return (
             <article key={member.agentId} className={`r-context${member.retired ? " retired" : ""}`}>
               <header className="r-context-head">
@@ -665,13 +667,15 @@ export function ContextsPage({ run, now, onFocusAgent }: PageProps) {
                   <PartyTag name={member.title} tone={tone} pulse={pulse} onClick={onFocusAgent ? () => onFocusAgent(member.agentId) : undefined} />
                   <div className="tiny muted">{member.role}</div>
                 </div>
-                <Badge tone={tone}>{member.retired ? t("session.retired") : t(`session.state.${member.state}`)}</Badge>
+                <Badge tone={tone}>{state.text ?? t(`session.state.${member.state}`)}</Badge>
               </header>
+              {state.note && <p className="r-member-note">{state.note}</p>}
+              {state.replaces && <div className="tiny muted">{state.replaces}</div>}
               <Facts
                 items={[
                   [t("report.runtime"), runtime ? <span className="mono">{runtime}</span> : <span className="muted">{t("report.unknown")}</span>],
                   [t("report.context"), latest ? (latest.action === "continue" ? t("flow.contexts.continued") : t("flow.contexts.started")) : "–"],
-                  member.live ? [t("report.liveState"), liveText(member.live)] : null,
+                  member.live && state.tone !== "limit" ? [t("report.liveState"), liveText(member.live)] : null,
                   busy ? [t("report.elapsed"), durationText(now - Date.parse(member.dispatchedAt))] : null,
                   attention > 0 && [t("report.attention"), <span className="bad">{t("report.attentionCount", { count: attention })}</span>],
                 ]}
@@ -714,9 +718,10 @@ export function ReportsPage({ run, now, wide, onFocusAgent }: PageProps) {
     <div className="stack" style={{ "--gap": "12px" } as CSSProperties}>
       {run.members.map((member) => {
         const at = reportAt(run, member.agentId, member.dispatchedAt);
-        const busy = member.state === "working" || member.state === "attention";
-        const { tone, pulse } = memberTone(member, member.live);
-        const status = busy ? { text: t("flow.reports.working"), tone: TONE.working } : member.collected ? { text: t("flow.reports.collected"), tone: TONE.done } : { text: t("flow.reports.waiting"), tone: "var(--c-reports)" };
+        const state = memberLimitState(member, run, run.members);
+        const busy = state.tone !== "limit" && (member.state === "working" || member.state === "attention");
+        const { tone, pulse } = memberTone(member, member.live, state.tone);
+        const status = state.tone === "limit" ? { text: state.text, tone } : busy ? { text: t("flow.reports.working"), tone: TONE.working } : member.collected ? { text: t("flow.reports.collected"), tone: TONE.done } : { text: t("flow.reports.waiting"), tone: "var(--c-reports)" };
         return (
           <article key={member.agentId} className={`r-rcard${member.retired ? " retired" : ""}`} style={tint(tone)}>
             <header className="r-rcard-head">
@@ -726,6 +731,8 @@ export function ReportsPage({ run, now, wide, onFocusAgent }: PageProps) {
               {at ? <span className="tiny muted"><Icon name="timer" size={11} /> {t("flow.took", { time: durationText(Date.parse(at) - Date.parse(member.dispatchedAt)) })}</span> : busy ? <span className="tiny muted"><Icon name="timer" size={11} /> {durationText(now - Date.parse(member.dispatchedAt))}</span> : null}
               <Badge tone={status.tone}>{status.text}</Badge>
             </header>
+            {state.note && <p className="r-member-note">{state.note}</p>}
+            {state.replaces && <div className="tiny muted">{state.replaces}</div>}
             <div className={wide ? "r-two" : "stack"}>
               {member.task ? <Field label={t("flow.reports.task")}><LongText text={member.task} lines={wide ? 9 : 5} /></Field> : null}
               <Field label={t("flow.reports.result")}>

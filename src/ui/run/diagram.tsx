@@ -6,6 +6,8 @@ import { componentsOf, type RunComponent, type RunEvent } from "../../shared/flo
 import type { PendingBriefView, RunView } from "../../shared/views";
 import { t } from "../i18n";
 import { AgentAvatar, Icon, TONE } from "../kit";
+import { memberLimitRecord } from "../limits/data";
+import { memberLimitState } from "../limits/model";
 import { agoText, COMPONENT_ICON, componentColor, componentName, describeEvent, LIVE_MS, liveText, memberTone, partyName, summaryOf, tint, useWidth, type ComponentPage } from "./common";
 
 type Link = { party: string; component: RunComponent; direction: "in" | "out"; count: number; live: boolean };
@@ -27,7 +29,11 @@ function linksOf(events: readonly RunEvent[], parties: ReadonlySet<string>, now:
 
 /** The parties to draw: the user when it took part lately, the lead, the members, and the plugin when it wrote lately. */
 function partiesOf(run: RunView, recent: readonly RunEvent[]): string[] {
-  const members = run.members.filter((member) => !member.retired || recent.some((event) => event.from === member.agentId || event.to.includes(member.agentId)));
+  const members = run.members.filter((member) => {
+    if (!member.retired) return true;
+    const { limit, swap } = memberLimitRecord(member, run);
+    return limit || swap?.cause === "limit" || recent.some((event) => event.from === member.agentId || event.to.includes(member.agentId));
+  });
   return [
     ...(recent.some((event) => event.from === "user" || event.to.includes("user")) ? ["user"] : []),
     "lead",
@@ -80,10 +86,12 @@ export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen,
 
   const stateOf = (party: string) => {
     const member = run.members.find((entry) => entry.agentId === party);
-    if (!member) return { tone: party === "lead" ? "var(--lead)" : TONE.idle, pulse: false, text: "" };
+    if (!member) return { tone: party === "lead" ? "var(--lead)" : TONE.idle, pulse: false, text: "", limited: false, replaced: false };
     const state = live?.[party];
     // Orca's live state says what the agent does right now; the run's state is the fallback.
-    return { ...memberTone(member, state), text: member.retired ? t("session.retired") : state ? liveText(state) : t(`session.state.${member.state}`) };
+    const limit = memberLimitState(member, run, run.members);
+    return { ...memberTone(member, state, limit.tone), text: limit.text ?? (state ? liveText(state) : t(`session.state.${member.state}`)),
+      limited: limit.tone === "limit", replaced: limit.replaced };
   };
   const focusId = (party: string) => (party === "lead" ? leadId ?? null : run.members.some((member) => member.agentId === party) ? party : null);
 
@@ -154,14 +162,15 @@ export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen,
             const member = run.members.find((entry) => entry.agentId === party);
             const linked = links.filter((link) => link.party === party);
             return (
-              <button key={party} type="button" className={`r-party-chip${party === "lead" ? " lead" : ""}`} disabled={!id || !onFocusAgent} onClick={() => id && onFocusAgent?.(id)} title={id && onFocusAgent ? t("report.focus") : state.text || undefined}>
+              <button key={party} type="button" className={`r-party-chip${party === "lead" ? " lead" : ""}${state.replaced ? " r-member-replaced" : ""}`} disabled={!id || !onFocusAgent} onClick={() => id && onFocusAgent?.(id)} title={id && onFocusAgent ? t("report.focus") : state.text || undefined}>
                 {member ? (
                   <AgentAvatar agent={member.agent ?? "unknown"} model={member.model} size={18} />
                 ) : (
                   <span className={`dot${state.pulse ? " live" : ""}`} style={{ "--tone": state.tone } as CSSProperties} />
                 )}
-                <span className="ellipsis">{partyName(party, run.members)}</span>
-                {linked.some((link) => link.live) ? <span className="r-live-dot small" /> : null}
+                <span className="ellipsis">{partyName(party, run.members)}{state.limited && <> · {state.text}</>}</span>
+                {state.limited ? <span className="dot" style={{ "--tone": state.tone } as CSSProperties} />
+                  : linked.some((link) => link.live) ? <span className="r-live-dot small" /> : null}
               </button>
             );
           })}
@@ -215,7 +224,7 @@ export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen,
                 key={party}
                 ref={(node) => { if (node) partyNodes.current.set(party, node); else partyNodes.current.delete(party); }}
                 type="button"
-                className={`r-party${party === "lead" ? " lead" : ""}${member?.retired ? " retired" : ""}${hot !== null && hot !== party && !links.some((link) => link.party === party && link.component === hot) ? " dim" : ""}`}
+                className={`r-party${party === "lead" ? " lead" : ""}${member?.retired ? " retired" : ""}${state.replaced ? " r-member-replaced" : ""}${hot !== null && hot !== party && !links.some((link) => link.party === party && link.component === hot) ? " dim" : ""}`}
                 disabled={!id || !onFocusAgent}
                 onClick={() => id && onFocusAgent?.(id)}
                 onMouseEnter={() => setHot(party)}

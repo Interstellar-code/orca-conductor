@@ -1235,6 +1235,8 @@ export const STRINGS = {
     "outOfCredits": "out of credits",
     "members": "Members {{active}}",
     "membersReplaced": "Members {{active}} · {{replaced}} replaced",
+    "replacedCount": "{{count}} replaced",
+    "memberLegend": "Member status legend",
     "working": "working",
     "idle": "idle",
     "needs": "needs you",
