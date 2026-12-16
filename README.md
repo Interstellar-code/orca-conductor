@@ -112,6 +112,20 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
+### Model usage limits
+
+Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
+
+Limits are shared across projects on this Mac and survive restarts in `~/.orca-conductor/limits.json`. A limit expires at the reported reset time; if none is known, Conductor assumes the model is free 60 minutes after the last hit. The owner phrase list, `agents.<agent>.limitPhrases` in the project's root `.conductor/factory.json`, requires the later settings schema. Do not add it to the current settings file.
+
+```sh
+orca-conductor limits                    # active limits, earliest expiry first
+orca-conductor limits --json             # details, including built-in phrases and verification status
+orca-conductor limits clear <model|key>   # clear one recorded limit
+```
+
+Use the exact model name from launch, or the key `<agent>:<model>` (`<agent>:default` when no model was specified). If a model name matches more than one key, use the key. A damaged or unreadable state file is reported alongside any limits still known in memory. Clearing a record does not reset the provider's quota. Detection does not switch models, stop agents or restart them; that requires the later fallback feature.
+
 ### Approvals queue
 
 The queue lists owner briefs, gates, escalations, decisions and routes, oldest first. Member plans that team leads approve are shown separately; they are not owner actions. The `ui` filter is reserved for a later UI-check feature.
