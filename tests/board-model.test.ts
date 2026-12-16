@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FactorySummary } from "../src/shared/views";
-import { headerOf, pauseSummary, stripOf, type BoardData } from "../src/ui/board/board-model";
+import { headerOf, pauseSummary, projectForAll, stripOf, type BoardData } from "../src/ui/board/board-model";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const summary: FactorySummary = {
@@ -13,6 +13,14 @@ const summary: FactorySummary = {
   ],
 };
 const data: BoardData = { summary, statuses: [false], intake: { github: true, manual: true }, summaryError: null, statusError: null, settingsError: null };
+
+it("prefers a valid pick, then the open project, then the first project in All projects", () => {
+  const projects = ["api", "web", "docs"].map((projectId) => ({ projectId, name: projectId }));
+  expect(projectForAll(projects, "web", "docs")).toBe("docs");
+  expect(projectForAll(projects, "web", "removed")).toBe("web");
+  expect(projectForAll(projects, "removed")).toBe("api");
+  expect(projectForAll([], "web", "docs")).toBeNull();
+});
 
 describe("fixture-backed board projections", () => {
   it("takes waiting from the Approvals count, not Intake, and preserves real zeros", () => {

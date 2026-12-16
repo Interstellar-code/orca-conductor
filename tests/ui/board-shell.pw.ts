@@ -37,6 +37,23 @@ const requests = (page: Page) => page.evaluate(() => (window as unknown as {
   __boardRequests: { name: string; input: Record<string, unknown> }[];
 }).__boardRequests);
 
+for (const view of ["overview", "teams"] as const) {
+  test(`${view} keeps the open project in All projects until the user picks another`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: view, production: true, params: { apiFirst: "yes" } });
+    await page.getByRole("tab", { name: "All projects" }).click();
+    const project = page.getByRole("combobox", { name: /project/i });
+    await expect(project).toHaveValue("web");
+    await expect(project.getByRole("option").first()).toHaveText("api");
+    if (view === "overview") await expect(page.getByText("Showing web.")).toBeVisible();
+    else await expect(page.getByRole("button", { name: /plan-build.*Build/ })).toBeVisible();
+    await project.selectOption("docs");
+    await expect(project).toHaveValue("docs");
+    if (view === "overview") await expect(page.getByText("docs-maintenance", { exact: true })).toBeVisible();
+    else await expect(page.getByText(/No teams in/)).toBeVisible();
+    await checkSurface(page, errors);
+  });
+}
+
 test("the production board shares scope with the sidebar and handles a scoped reopen", async ({ page }) => {
   const errors = await openBoardPage(page, { scenario: "all-projects", tab: "runs", production: true });
   await active(page, "Runs");

@@ -3,6 +3,7 @@ import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../sha
 import { t } from "../../i18n";
 import { Button, Spinner } from "../../kit";
 import { call } from "../../orca";
+import { projectForAll } from "../board-model";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
 import { DIRECT_RUNS, groupKey, hasDirectRuns, hasGroup } from "./flow-layout";
@@ -11,6 +12,7 @@ import { useOverview } from "./use-overview";
 
 type OverviewProps = BoardTabProps & {
   projects: readonly BoardProjectView[];
+  defaultProjectId?: string;
   hasTab(tab: BoardTab): boolean;
   read(selector: { projectId: string }, signal: AbortSignal): Promise<BoardOverviewView>;
 };
@@ -21,7 +23,7 @@ export function OverviewTab(props: OverviewProps) {
   const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as OverviewState;
   const { scope, projects } = props;
   const all = "allProjects" in scope;
-  const projectId = all ? projects.find((project) => project.projectId === state.picked)?.projectId ?? projects[0]?.projectId ?? null : scope.projectId;
+  const projectId = all ? projectForAll(projects, props.defaultProjectId, state.picked) : scope.projectId;
   return <section className="stack">
     <div className="ov-flow">
     <header className="ov-flow-head">

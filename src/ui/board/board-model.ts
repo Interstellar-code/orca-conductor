@@ -1,3 +1,4 @@
+import type { BoardProjectView } from "../../shared/board-views";
 import type { FactorySummary } from "../../shared/views";
 import { t } from "../i18n";
 import { age } from "../panel/runs-model";
@@ -9,6 +10,12 @@ export interface BoardData {
   summaryError: string | null;
   statusError: string | null;
   settingsError: string | null;
+}
+
+export function projectForAll(projects: readonly BoardProjectView[], defaultProjectId?: string, picked?: string): string | null {
+  if (picked && projects.some((project) => project.projectId === picked)) return picked;
+  if (defaultProjectId && projects.some((project) => project.projectId === defaultProjectId)) return defaultProjectId;
+  return projects[0]?.projectId ?? null;
 }
 
 export function pauseSummary(statuses: BoardData["statuses"]): string | null {

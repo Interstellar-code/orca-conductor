@@ -318,7 +318,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               emit("bulk-factory-review-changed", null);
             }
           }
-          case "api.boardProjects": return fixture.projects;
+          case "api.boardProjects": return params.get("apiFirst") === "yes" ? [fixture.projects[1], fixture.projects[0], ...fixture.projects.slice(2)] : fixture.projects;
           case "api.boardInbox": {
             if (requested === "inbox-review" && !["checkAdd", "checkSend"].includes(input.action)) {
               if (!await window.__requestInboxReview(input)) throw new Error("Inbox action declined in the sidebar.");
