@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { FactorySettingsSchema, type FactorySettings } from "./factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, type FactorySettings } from "./factory-settings";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -11,6 +11,7 @@ export interface SettingsPathEntry {
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
+const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
   ...([
     [["intake", "github", "enabled"], "intake", "GitHub intake"],
@@ -24,7 +25,10 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["gates", "escalateAfterHours"], "gates", "Escalate after"],
   ] as [string[], string, string][]).map(([path, section, label]) => ({ path, section, label: () => label, valueText: text })),
   ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
-    valueText: (value: unknown) => typeof value === "string" ? decisionValues[value] ?? value : text(value) })),
+    valueText: (value: unknown, path: SettingsPath) => {
+      const resolved = value ?? decisionDefaults.get(path[1]!);
+      return typeof resolved === "string" ? decisionValues[resolved] ?? resolved : text(resolved);
+    } })),
 ];
 export function settingsPathEntry(path: SettingsPath, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): SettingsPathEntry | undefined {
   if (!path.length || path.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return undefined;

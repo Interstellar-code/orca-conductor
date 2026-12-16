@@ -1,9 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { settingsPathEntry, validateSettingsPatches, type SettingsPathEntry } from "../shared/board-settings";
 import { settingsProposal, type SettingsProposal, type SettingsReview } from "../shared/settings-review";
 import { toJson } from "../shared/json";
 import type { OrcaWorker } from "./adapter";
 import { fromPanel } from "./approval-grants";
+
+export function settingsReviewChanges<T>(current: unknown, command: SettingsProposal, registry: readonly SettingsPathEntry[], schema: z.ZodType<T>) {
+  const validated = validateSettingsPatches(current, command.patches, registry, schema);
+  if (!validated.ok) throw new Error("The settings changes are invalid. Check the fields and try again.");
+  const valueAt = (value: unknown, path: readonly string[]) => path.reduce<unknown>((object, key) =>
+    object && typeof object === "object" ? (object as Record<string, unknown>)[key] : undefined, value);
+  return command.patches.map(({ path }) => {
+    const entry = settingsPathEntry(path, registry)!;
+    return { section: entry.section, label: entry.label(path),
+      oldValue: entry.valueText(valueAt(current, path), path),
+      newValue: entry.valueText(valueAt(validated.settings, path), path) };
+  });
+}
 
 type Snapshot = Omit<SettingsReview, "token" | "expiresAt"> & { command: SettingsProposal };
 type Pending = { snapshot: Snapshot; board: string; expiresAt: number; tokens: Map<string, string>; signal?: AbortSignal; resolve(value: unknown): void; reject(reason: unknown): void; clear(): void };
@@ -28,7 +42,7 @@ export function registerSettingsReview(panels: OrcaWorker["panels"], fromBoard: 
     if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar to review settings changes.");
     return panel.id;
   };
-  const read = panels.handle("api.settingsReview", async (input, context) => {
+  const read = panels.handle("api.settingsReview", async (input, context): Promise<unknown> => {
     if (fromBoard(context?.panel)) {
       const command = settingsProposal.parse(input);
       const board = (context.panel as { id?: unknown }).id;
