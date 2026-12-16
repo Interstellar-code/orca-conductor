@@ -110,7 +110,7 @@ The findings file opens with a header block (dates, `orca --version`, CLI versio
 
 ### Where it hands over (applies to: 4)
 
-F16.1 reads P1 to P6 and V1 to V4; F16.2 W1 to W5 and P6; F16.3 P6; F18 T1 to T4; F19 C1 to C3. S2 edits no M5 feature plan: when a finding changes one, the findings list the sentence and the plan's own EGM round applies it.
+F16.1 reads P1 to P6 and V1 to V4; F16.2 W1 to W5 and P6; F16.3 P6; F18 T1 to T4; F19 C1 to C3. S2 edits no feature plan: if one must change, the findings list the sentence; a plan correction with a separate review applies it.
 
 ## Constraints
 
