@@ -59,7 +59,10 @@ function TeamNode({ id, data, selected }: NodeProps<Node<TeamData>>) {
     <div className="wf-head"><span className="wf-icon" style={{ color: C.dev, background: C.dev + "22" }}>{people}</span><b>{data.stage}</b><span className="wf-kind wf-stno">Stage {StageRef.current[id] || "–"}</span></div>
     <div className="wf-mono">{data.team || "Pick a team…"}</div>
     <div className="wf-sub">{data.team ? leadOf(data.team) + " · " + plural(Shared.teams[data.team]?.roles.length || 0, "role") : "No team yet"}</div>
-    <div className="wf-tags">{data.skills.map((s) => <span key={s} className="wf-tag">{s}</span>)}</div>
+    <div className="wf-tags">{data.skills.map((s) => {
+      const installed = capOnMac("skills", s);
+      return <span key={s} className={installed ? "wf-tag" : "wf-tag bad"} title={installed ? undefined : macWarning(s)}>{s}</span>;
+    })}</div>
     <div className="wf-foot"><span>{data.exitBy === "cmd" ? "▷ " + (cmdById(data.exitCmd || "")?.name || "command") : data.exitBy === "pr-checks" ? "PR checks pass" : data.exitBy === "code" ? "checks pass" : "team lead decides"} · {data.retry} reworks max</span><LiveChip live={data.live} show={ShowLive.current} /></div>
     <Handle type="source" position={Position.Right} id="out" />
   </div>;
@@ -220,8 +223,8 @@ function newNode(kind: AnyData["kind"], pos: { x: number; y: number }): Node<Any
 
 // ----- Teams: one shared store for the Teams tab and the Workstreams canvas
 type Surface = "chat" | "terminal";
-type Runtime = { agent: string; model: string; eff: string; surface: Surface; skills: string[]; fallback: string };
-type RoleT = Runtime & { name: string; folders: string[]; instr: string; start?: any; ui?: { on: boolean; testers: string[] } };
+type Runtime = { agent: string; model: string; eff: string; surface: Surface; skills: string[] };
+type RoleT = Runtime & { name: string; folders: string[]; instr: string; start?: StartT; ui?: { on: boolean; testers: string[] }; fallback?: string };
 type CandT = Runtime & { name: string; notes: string };
 type ModeT = "auto" | "team" | "delegation" | "none";
 type TeamT = { display: string; goal: string; mode: ModeT; lang: "orca" | "en"; lead: Runtime; roles: RoleT[]; cands: CandT[] };
@@ -238,8 +241,12 @@ const SKINFO: Record<string, [string, string, string[]]> = {
 };
 const canUse = (s: string, agent: string) => !!SKINFO[s] && SKINFO[s][2].includes(agent);
 const full = (r: Runtime) => r.agent + "/" + r.model;
-const rt = (m: string, eff: string, skills: string[] = [], fallback = ""): Runtime => { const [agent, model] = m.split("/"); return { agent, model, eff, surface: CHAT_AGENTS.includes(agent) ? "chat" : "terminal", skills, fallback }; };
-const role = (name: string, m: string, eff: string, skills: string[] = [], folders: string[] = [], instr = "", fallback = ""): RoleT => ({ ...rt(m, eff, skills, fallback), name, folders, instr });
+const rt = (m: string, eff: string, skills: string[] = [], fallback = ""): Runtime & { fallback: string } => { const [agent, model] = m.split("/"); return { agent, model, eff, surface: CHAT_AGENTS.includes(agent) ? "chat" : "terminal", skills, fallback }; };
+const role = (name: string, m: string, eff: string, skills: string[] = [], folders: string[] = [], instr = "", fallback = ""): RoleT => {
+  const fixed: RoleT = { ...rt(m, eff, skills, fallback), name, folders, instr };
+  if (!fallback) delete fixed.fallback;
+  return fixed;
+};
 const cand = (name: string, m: string, eff: string, notes: string): CandT => ({ ...rt(m, eff), name, notes });
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const TEAM_SEED: Record<string, TeamT> = {
@@ -648,11 +655,16 @@ function StartField({ v, set, others }: { v: any; set(p: any): void; others: str
 }
 
 const ALL_AG = Object.keys(AGENT_MODELS);
-/** Orca's MCP list (orca mcp list --json): which agents Orca writes each server for, and hosts that lack it. */
-const MCPINFO: Record<string, [string, string[], string[]]> = {
-  codegraph: ["Code graph of the repo · stdio", ALL_AG, []], github: ["GitHub issues and PRs · HTTP, signed in", ALL_AG, []], linear: ["Linear issues · HTTP, signed in", ["claude", "codex", "opencode"], []],
-  sentry: ["Sentry errors · HTTP", ["claude", "codex"], []], playwright: ["Browser automation · stdio", ALL_AG, []], context7: ["Library docs · HTTP", ALL_AG, []], "chrome-devtools": ["Chrome DevTools: console, network, clicks · stdio", ["claude", "codex", "gemini"], []],
+/** Orca's MCP list (orca mcp list --json): which agents Orca writes each server for. */
+const MCPINFO: Record<string, [string, string[]]> = {
+  codegraph: ["Code graph of the repo · stdio", ALL_AG], github: ["GitHub issues and PRs · HTTP, signed in", ALL_AG], linear: ["Linear issues · HTTP, signed in", ["claude", "codex", "opencode"]],
+  sentry: ["Sentry errors · HTTP", ["claude", "codex"]], playwright: ["Browser automation · stdio", ALL_AG], context7: ["Library docs · HTTP", ALL_AG], "chrome-devtools": ["Chrome DevTools: console, network, clicks · stdio", ["claude", "codex", "gemini"]],
 };
+// The canvas catalogs represent the default Mac scan. An emulator can seed items missing from that scan without changing team files.
+type MacScanOmissions = Partial<Record<"skills" | "mcp", readonly string[]>>;
+const missingMac = (window as Window & { __factoryMissingMac?: MacScanOmissions }).__factoryMissingMac;
+const capOnMac = (cap: "skills" | "mcp", name: string) => Object.hasOwn(cap === "skills" ? SKINFO : MCPINFO, name) && !missingMac?.[cap]?.includes(name);
+const macWarning = (name: string) => name + " is not installed on this Mac.";
 type CapMode = "off" | "add" | "only";
 const capOf = (r: any, cap: "skills" | "mcp"): { mode: CapMode; list: string[] } => { const list: string[] = r[cap] || []; return { mode: r[cap + "Mode"] || (list.length ? "add" : "off"), list }; };
 const capOk = (cap: "skills" | "mcp", s: string, agent: string) => cap === "skills" ? canUse(s, agent) : !!MCPINFO[s] && MCPINFO[s][1].includes(agent);
@@ -665,7 +677,7 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
   const [pick, setPick] = useState(false);
   const { mode, list } = capOf(v, cap);
   const max = cap === "skills" ? 3 : 4;
-  const cat = cap === "skills" ? Object.keys(SKINFO) : Object.keys(MCPINFO);
+  const cat = (cap === "skills" ? Object.keys(SKINFO) : Object.keys(MCPINFO)).filter((s) => capOnMac(cap, s));
   const found = cat.filter((s) => capOk(cap, s, v.agent)).length;
   const what = cap === "skills" ? "skill" : "MCP server";
   const setMode = (m: CapMode) => set({ [cap + "Mode"]: m });
@@ -676,8 +688,12 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
       <button role="switch" aria-checked={mode !== "off"} aria-label={"Assign " + what + "s"} className={"cap-sw" + (mode !== "off" ? " on" : "")} onClick={() => setMode(mode === "off" ? "add" : "off")}><span /></button><small>{mode === "off" ? "Own setup" : "Assigned"}</small></span>
     {mode === "off" ? <small>Off: {AGL[v.agent]} loads every {what} it already has ({found} found by Orca{cap === "mcp" ? ", plus its global and repo servers" : ""}). This switch adds nothing and holds nothing back.</small> : <>
       <Seg label={(cap === "skills" ? "Skills" : "MCP servers") + " mode"} value={mode as "add" | "only"} options={[["add", "Add to its own"], ["only", "Only these"]]} onChange={(m) => setMode(m)} />
-      <div className="wf-tags">{list.map((s) => <span key={s} className={(cap === "skills" ? "wf-tag" : "cap-mcp") + (capOk(cap, s, v.agent) ? "" : " bad")} title={cap === "skills" ? SKINFO[s]?.[1] : MCPINFO[s]?.[0]}>{cap === "mcp" ? "⧉ " : ""}{s}<button aria-label={"Remove " + what + " " + s} onClick={() => set({ [cap]: list.filter((x) => x !== s) })}>✕</button></span>)}{list.length < max && <button className={"wf-add" + (pick ? " on" : "")} onClick={() => setPick(!pick)}>+ {cap === "skills" ? "skill" : "server"}</button>}</div>
-      {pick && <div className="wf-tags tm-skpick">{cat.filter((s) => !list.includes(s)).map((s) => { const ok = capOk(cap, s, v.agent); const miss = cap === "mcp" ? MCPINFO[s][2] : []; return <button key={s} className={"wf-opt" + (ok ? "" : " off")} disabled={!ok} title={ok ? (cap === "skills" ? SKINFO[s][0] + " · " + SKINFO[s][1] : MCPINFO[s][0]) + (miss.length ? " · missing on " + miss.join(", ") : "") : "Not available for " + AGL[v.agent]} onClick={() => { set({ [cap]: [...list, s] }); setPick(false); }}>{s}{miss.length ? " ⚠" : ""}</button>; })}</div>}
+      <div className="wf-tags">{list.map((s) => {
+        const installed = capOnMac(cap, s);
+        return <span key={s} className={(cap === "skills" ? "wf-tag" : "cap-mcp") + (installed && capOk(cap, s, v.agent) ? "" : " bad")} title={installed ? (cap === "skills" ? SKINFO[s]?.[1] : MCPINFO[s]?.[0]) : macWarning(s)}>{cap === "mcp" ? "⧉ " : ""}{s}<button aria-label={"Remove " + what + " " + s} onClick={() => set({ [cap]: list.filter((x) => x !== s) })}>✕</button></span>;
+      })}{list.length < max && <button className={"wf-add" + (pick ? " on" : "")} onClick={() => setPick(!pick)}>+ {cap === "skills" ? "skill" : "server"}</button>}</div>
+      {list.filter((s) => !capOnMac(cap, s)).map((s) => <small key={s} className="cap-warn">{macWarning(s)}</small>)}
+      {pick && <div className="wf-tags tm-skpick">{cat.filter((s) => !list.includes(s)).map((s) => { const ok = capOk(cap, s, v.agent); return <button key={s} className={"wf-opt" + (ok ? "" : " off")} disabled={!ok} title={ok ? (cap === "skills" ? SKINFO[s][0] + " · " + SKINFO[s][1] : MCPINFO[s][0]) : "Not available for " + AGL[v.agent]} onClick={() => { set({ [cap]: [...list, s] }); setPick(false); }}>{s}</button>; })}</div>}
       <small>Up to {max}, from what Orca {cap === "skills" ? "found" : "lists (orca mcp list)"} for {AGL[v.agent]}. {mode === "add" ? "The member keeps everything it has and is told to use these." : enforced ? AGL[v.agent] + " " + how + ". Smaller starting context." : v.surface === "chat" ? "Chats have no launch setting: set Opens as to Terminal (CLI) to hold the others back." : "Told to use only these, but " + AGL[v.agent] + " has no launch setting to hold the others back: not enforced."}</small>
       {cap === "mcp" && <small>The team file keeps server names only; commands, URLs and sign-ins stay in Orca.</small>}
     </>}
@@ -687,6 +703,7 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
   const [folder, setFolder] = useState("");
   const [agentNote, setAgentNote] = useState("");
   const panel = { kind };
+  const withoutDuplicateFallback = (model: string) => kind === "role" && v.fallback === model ? { fallback: undefined } : {};
   /** A new agent: reset the model, drop skills it cannot use, and say what else needs a look. */
   const changeAgent = (a: string) => {
     const dropped = (v.skills || []).filter((s: string) => !canUse(s, a));
@@ -695,12 +712,14 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
     if (dropped.length) note.push("Not available for " + AGL[a] + ", shown in red: skills " + dropped.join(", ") + ".");
     if (badMcp.length) note.push("Not available for " + AGL[a] + ", shown in red: MCP " + badMcp.join(", ") + ".");
     setAgentNote(note.join(" "));
-    set({ agent: a, model: AGENT_MODELS[a][0], surface: CHAT_AGENTS.includes(a) ? v.surface : "terminal" });
+    set({ agent: a, model: AGENT_MODELS[a][0], surface: CHAT_AGENTS.includes(a) ? v.surface : "terminal", ...withoutDuplicateFallback(a + "/" + AGENT_MODELS[a][0]) });
   };
   return <>      {panel.kind !== "lead" && <label className="tm-f">Name<input value={v.name} onChange={(e) => set({ name: e.target.value })} />{panel.kind === "cand" && <small>Empty uses the model's handle.</small>}</label>}
       <div className="tm-three"><label className="tm-f">Agent<select value={v.agent} onChange={(e) => changeAgent(e.target.value)}>{Object.keys(AGENT_MODELS).map((a) => <option key={a} value={a}>{a}</option>)}</select></label>
-        <label className="tm-f">Model<select value={v.model} onChange={(e) => set({ model: e.target.value })}>{AGENT_MODELS[v.agent].map((m) => <option key={m}>{m}</option>)}</select></label>
-        <label className="tm-f">Effort<select value={v.eff} onChange={(e) => set({ eff: e.target.value })}>{EFFORTS.map((m) => <option key={m}>{m}</option>)}</select></label></div>
+        <label className="tm-f">Model<select value={v.model} onChange={(e) => set({ model: e.target.value, ...withoutDuplicateFallback(v.agent + "/" + e.target.value) })}>{AGENT_MODELS[v.agent].map((m) => <option key={m}>{m}</option>)}</select></label>
+        <label className="tm-f">Effort<select value={v.eff} onChange={(e) => set({ eff: e.target.value })}>{EFFORTS.map((m) => <option key={m}>{m}</option>)}</select></label>
+        {kind === "role" && <label className="tm-f" style={{ gridColumn: "2 / -1" }}>Fallback model<select value={v.fallback ?? ""} onChange={(e) => set({ fallback: e.target.value || undefined })}><option value="">Use Settings chain</option>{ALL_MODELS.filter((m) => m !== v.agent + "/" + v.model).map((m) => <option key={m}>{m}</option>)}</select><small>Used when {v.agent}/{v.model} is out of credit or rate-limited; the member restarts on it.</small></label>}
+      </div>
       {agentNote && <small className="cap-warn" role="status">{agentNote}</small>}
       <div className="tm-f">Opens as<div className="tm-chips"><button className={"tm-chip" + (v.surface === "chat" ? " on" : "")} aria-pressed={v.surface === "chat"} disabled={!CHAT_AGENTS.includes(v.agent)} onClick={() => set({ surface: "chat" })}>Chat (GUI)</button><button className={"tm-chip" + (v.surface === "terminal" ? " on" : "")} aria-pressed={v.surface === "terminal"} onClick={() => set({ surface: "terminal" })}>Terminal (CLI)</button></div>{!CHAT_AGENTS.includes(v.agent) && <small>{AGL[v.agent]} opens in a terminal only.</small>}</div>
       {panel.kind === "role" && <><CapField cap="skills" v={v} set={set} /><CapField cap="mcp" v={v} set={set} /></>}
@@ -777,12 +796,13 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
   return <aside className="wf-insp" aria-label={"Block: " + (d.kind === "team" ? d.stage : d.title)}>
     <div className="wf-insp-head"><span className="wf-cap">{d.kind === "team" ? "Team stage" + (StageRef.current[node.id] ? " " + StageRef.current[node.id] : "") : d.kind === "decision" ? "Decision" : d.kind === "gate" ? "Approval gate" : d.kind === "command" ? "Command" : d.kind === "start" ? "Intake" : "End"}</span><button className="wf-x" aria-label="Close the block panel" onClick={close}>✕</button></div>
     {d.kind === "team" && d.team ? <button className="wf-btn" onClick={openTeam}>See this team…</button> : null}
-    <fieldset className="wf-fs" disabled={ro}>
+    <fieldset className="wf-fs" disabled={ro && d.kind !== "gate"}>
     {d.kind === "team" && <>
       <label>Stage name<input value={d.stage} onChange={(e) => update({ stage: e.target.value })} /></label>
       <label>Team<select value={d.team} onChange={(e) => update({ team: e.target.value })}>{!d.team && <option value="">Pick a team…</option>}{Object.keys(Shared.teams).map((t) => <option key={t}>{t}</option>)}</select><small>{d.team ? leadOf(d.team) : "No team yet. Pick one, or make one in the Teams tab."}</small></label>
-      <div className="wf-field"><span>Stage skills <small>· added to every role in this stage, even a role set to "Only these"</small></span><div className="wf-tags">{d.skills.map((s) => <span key={s} className="wf-tag">{s}<button aria-label={"Remove skill " + s} onClick={() => update({ skills: d.skills.filter((x) => x !== s) })}>✕</button></span>)}<button className="wf-add" aria-expanded={picking} onClick={() => setPicking(!picking)}>+ skill</button></div>
-        {picking && <div className="wf-tags wf-pick">{SKILLS.filter((s) => !d.skills.includes(s)).map((s) => <button key={s} onClick={() => { update({ skills: [...d.skills, s] }); setPicking(false); }}>{s}</button>)}</div>}</div>
+      <div className="wf-field"><span>Stage skills <small>· added to every role in this stage, even a role set to "Only these"</small></span><div className="wf-tags">{d.skills.map((s) => <span key={s} className={capOnMac("skills", s) ? "wf-tag" : "wf-tag bad"}>{s}<button aria-label={"Remove skill " + s} onClick={() => update({ skills: d.skills.filter((x) => x !== s) })}>✕</button></span>)}<button className="wf-add" aria-expanded={picking} onClick={() => setPicking(!picking)}>+ skill</button></div>
+        {d.skills.filter((s) => !capOnMac("skills", s)).map((s) => <small key={s} className="cap-warn">{macWarning(s)}</small>)}
+        {picking && <div className="wf-tags wf-pick">{SKILLS.filter((s) => capOnMac("skills", s) && !d.skills.includes(s)).map((s) => <button key={s} onClick={() => { update({ skills: [...d.skills, s] }); setPicking(false); }}>{s}</button>)}</div>}</div>
       <div className="wf-field"><span>Done when</span><Seg label="Done when" value={d.exitBy} options={[["code", "Checks pass"], ["pr-checks", "PR checks"], ["cmd", "Command"], ["lead", "Team lead"]]} onChange={(v) => update({ exitBy: v, ...(v === "cmd" && !d.exitCmd ? { exitCmd: "unit" } : {}) })} /><small>{EXIT_HELP[d.exitBy]}</small></div>
       {d.exitBy === "cmd" && <div className="wf-field"><span>Done when this passes</span><CmdPick value={d.exitCmd || ""} scope={wsName} from="Workstreams" onChange={(v) => update({ exitCmd: v })} /></div>}
       <div className="wf-row"><span>Rework limit<small>Rounds sent back before it comes to you</small></span><Stepper label="rework limit" value={d.retry} step={1} min={1} max={5} fmt={(v) => String(v)} onChange={(v) => update({ retry: v })} /></div>
@@ -806,9 +826,10 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
       {cmdById(d.cmd) && <div className="wf-items"><span className="wf-cap">Last run</span><ResultChip last={cmdById(d.cmd)!.last} /></div>}
     </>}
     {d.kind === "gate" && <>
-      <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
+      <label>Name<input disabled={ro} value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
       <div className="wf-field"><span>Approved by</span><b className="wf-val">You</b><small>A gate always stops for you. Approve sends the item on; Changes sends it back.</small></div>
-      <label>Escalate after<select value={d.timeout} onChange={(e) => update({ timeout: e.target.value })}><option>4 h</option><option>1 day</option><option>3 days</option></select><small>If the item waits here this long, it escalates to you in Approvals. It is never approved for you.</small></label>
+      <label>Escalate after<select disabled={ro} value={d.timeout} onChange={(e) => update({ timeout: e.target.value })}><option>4 h</option><option>1 day</option><option>3 days</option></select><small>If the item waits here this long, it escalates to you in Approvals. It is never approved for you.</small></label>
+      <small>You get an Orca notification; <button type="button" className="st-link" onClick={() => goToSettings("notifications", "Workstreams")}>Settings › Notifications</button></small>
     </>}
     {d.kind === "end" && <>
       <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
