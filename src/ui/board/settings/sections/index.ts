@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { FactorySettings, ResolvedDecisionPoint } from "../../../../shared/factory-settings";
+import type { SettingsDraft } from "../../../../shared/settings-review";
 import type { BoardGo } from "../../tabs";
 import { Automations } from "./automations";
 import { Archive } from "./archive";
@@ -13,6 +14,8 @@ export interface SettingsSectionProps {
   decisions: readonly ResolvedDecisionPoint[];
   go: BoardGo;
   hasWorkstreams: boolean;
+  draft: SettingsDraft;
+  disabled: boolean;
 }
 
 export interface SettingsSection {

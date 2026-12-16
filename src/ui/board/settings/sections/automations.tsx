@@ -23,6 +23,7 @@ export function Automations({ projectId, settings, go }: SettingsSectionProps) {
   const { rows, reason } = buildAutomationRows(settings.intake, probe.value ?? undefined, history, Date.now());
   return <section aria-label="Automations">
     <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>Orca automations the factory owns. The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
+    <p className="bs-note">Automations are read-only.</p>
     {probe.error && <ReadError retry={probe.retry}>Could not load automations: {probe.error}</ReadError>}
     {summary.error && <ReadError retry={summary.retry}>Could not load automation history: {summary.error}</ReadError>}
     {summary.value?.problems?.map((problem) => <p className="bs-note" key={problem}>{problem}</p>)}

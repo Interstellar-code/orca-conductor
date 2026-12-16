@@ -1,4 +1,5 @@
 import { call } from "../../../orca";
+import { SelectField, Stepper, Unsaved } from "../controls";
 import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
 
@@ -7,7 +8,7 @@ function size(bytes: number): string {
   return `${(bytes / unit[0]).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit[1]}`;
 }
 
-export function Archive({ projectId, settings: { archive } }: SettingsSectionProps) {
+export function Archive({ projectId, settings: { archive }, draft, disabled }: SettingsSectionProps) {
   const { value, error, retry } = useSettingsRead(projectId, () => call("archiveRetention", { projectId }));
   const { keepDays, keepAtLeast } = archive;
   const previewError = error ?? (value && !value.ok ? value.error.message : null);
@@ -15,8 +16,8 @@ export function Archive({ projectId, settings: { archive } }: SettingsSectionPro
   return <section aria-label="Archive">
     <div className="bs-section-head" data-icon="archive"><span aria-hidden="true">▤</span><div><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p></div></div>
     <div className="bs-note-box stack">
-      <dl className="bs-rows"><div><dt>Keep ended runs</dt><dd>{keepDays === null ? "Forever" : `${keepDays} days`}</dd></div>
-        <div><dt>Always keep at least<small>The newest runs stay even when they are older than the limit.</small></dt><dd>{keepAtLeast} runs</dd></div></dl>
+      <dl className="bs-rows"><div><dt>Keep ended runs<small>Older runs are removed at the nightly clean-up.</small><Unsaved draft={draft} path={["archive", "keepDays"]} saved={keepDays} /></dt><dd><SelectField draft={draft} path={["archive", "keepDays"]} label="Keep ended runs" disabled={disabled} saved={keepDays} choices={[{value: 30, label: "30 days"}, {value: 90, label: "90 days"}, {value: 180, label: "180 days"}, {value: null, label: "Forever"}]} /></dd></div>
+        <div><dt>Always keep at least<small>The newest runs stay even when they are older than the limit.</small><Unsaved draft={draft} path={["archive", "keepAtLeast"]} saved={keepAtLeast} /></dt><dd><Stepper draft={draft} path={["archive", "keepAtLeast"]} label="Always keep at least" saved={keepAtLeast} disabled={disabled} min={50} max={2000} step={50} unit="runs" /></dd></div></dl>
       <p className="bs-small">Runs linked to an open item are never removed.</p>
       {keepDays === null && <p className="bs-small">Runs are not deleted automatically.</p>}
       {previewError ? <ReadError retry={retry}>Could not load clean-up preview: {previewError}</ReadError> : !current ? <p className="bs-note" role="status">Loading clean-up preview…</p> : <>

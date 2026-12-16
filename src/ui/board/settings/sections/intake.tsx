@@ -1,10 +1,11 @@
 import type { CSSProperties } from "react";
+import { FieldError, Switch, TextField, Unsaved } from "../controls";
 import { call } from "../../../orca";
 import { buildRoutingRows } from "../rules-model";
 import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
 
-export function Intake({ projectId, settings, go, hasWorkstreams }: SettingsSectionProps) {
+export function Intake({ projectId, settings, go, hasWorkstreams, draft, disabled }: SettingsSectionProps) {
   const routing = useSettingsRead(projectId, () => call("routing", { projectId }));
   const workstreams = useSettingsRead(projectId, () => call("workstreams", { projectId }));
   const details = routing.value?.ok && "rules" in routing.value ? routing.value : undefined;
@@ -14,10 +15,17 @@ export function Intake({ projectId, settings, go, hasWorkstreams }: SettingsSect
   const { github, manual: manualIntake } = settings.intake;
   return <section aria-label="Intake">
     <div className="bs-section-head" data-icon="intake"><span aria-hidden="true">↳</span><div><h3>Intake</h3><p>Where work items come from and where they go first.</p></div></div>
-    <dl className="bs-rows"><div><dt>GitHub issues<small>{github.repository ? <code>{github.repository}</code> : "No GitHub repository configured"} · label: <code>{github.label}</code></small></dt><dd><span className="bs-badge">{github.enabled && github.repository ? "On" : "Off"}</span></dd></div>
-      <div><dt>Manual<small>You add a request from the Inbox or with <code>orca-conductor intake add</code>.</small></dt><dd><span className="bs-badge">{manualIntake.enabled ? "On" : "Off"}</span></dd></div></dl>
-    {(!github.enabled || !github.repository) && !manualIntake.enabled && <p className="bs-warning">Both sources are off. Nothing new joins the factory.</p>}
-    <h4>Routing rules</h4>
+    <dl className="bs-rows">
+      {([
+        { path: ["intake", "github", "enabled"], label: "GitHub issues", description: "New issues with the label join the factory.", saved: github.enabled, control: "switch" },
+        { path: ["intake", "github", "repository"], label: "Repository", description: "owner/name", saved: github.repository, control: "text" },
+        { path: ["intake", "github", "label"], label: "Label", description: "1 to 50 characters, no comma", saved: github.label, control: "text" },
+        { path: ["intake", "manual", "enabled"], label: "Manual requests", description: "You add a request from the Inbox or the command line.", saved: manualIntake.enabled, control: "switch" },
+      ] as const).map(row => <div key={row.label}><dt>{row.label}<small>{row.description}</small><Unsaved draft={draft} path={row.path} saved={row.saved} /><FieldError draft={draft} path={row.path} /></dt><dd>{row.control === "switch" ? <Switch {...row} draft={draft} disabled={disabled} /> : <TextField {...row} draft={draft} disabled={disabled} />}</dd></div>)}
+    </dl>
+    {Boolean(draft.read(["intake", "github", "enabled"])) && !draft.read(["intake", "github", "repository"]) && <p className="bs-note">GitHub intake is off until a repository is configured.</p>}
+    {(!draft.read(["intake", "github", "enabled"]) || !draft.read(["intake", "github", "repository"])) && !draft.read(["intake", "manual", "enabled"]) && <p className="bs-warning">Both sources are off. Nothing new joins the factory.</p>}
+    <h4>Routing rules</h4><p className="bs-note">Routing rules are read-only.</p>
     {routingError && <ReadError retry={routing.retry}>Could not load routing: {routingError}</ReadError>}
     {workstreams.error && <ReadError retry={workstreams.retry}>Could not load workstreams: {workstreams.error}</ReadError>}
     {!rows.length ? <p className="bs-note">No routing rules.</p> : <table className="bs-table bs-routing"><thead><tr><th scope="col">When</th><th scope="col">Goes to</th><th scope="col">First stage</th></tr></thead><tbody>
