@@ -91,6 +91,25 @@ const headerScenes = {
 
 test.describe("F16.3 board", () => {
   for (const width of BOARD_WIDTHS) {
+    test(`default model limits name the agent at ${width}px`, async ({ page }, info) => {
+      await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "limits-chip", width, production: true });
+      const view = boardLimitsView("limits-chip");
+      const [hit] = view.limits;
+      const defaultHit = { ...hit, key: "claude:default", model: null };
+      await page.evaluate((view) => window.__setBoardLimits(view), { ...view, limits: [defaultHit] });
+      await page.getByRole("button", { name: "Claude · default model limited · resets 18:00 →", exact: true }).click();
+      const claude = agents(page).getByRole("rowheader", { name: /^Claude/ });
+      await expect(claude.getByText("Default model limited until 18:00", { exact: true })).toBeVisible();
+
+      // Keep the default record's own reset, even when another Claude model has a known reset.
+      await page.evaluate((view) => window.__setBoardLimits(view), { ...view, limits: [hit, { ...defaultHit, resetsAt: null }] });
+      await expect(page.getByRole("button", { name: "Claude · default model limited · reset unknown →", exact: true })).toBeVisible();
+      await expect(claude.getByText("Default model limited, reset unknown", { exact: true })).toBeVisible();
+      await expect(claude.getByText("Haiku 5.5 limited until 18:00", { exact: true })).toBeVisible();
+      await expectNoSideScroll(page);
+      if (width === 800) await page.screenshot({ path: info.outputPath("default-model-limits.png"), fullPage: true });
+    });
+
     for (const scenario of agentsScenes) test(`${scenario} at ${width}px`, async ({ page }) => {
       const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario, width, production: true });
       await section(page, "Agents").click();

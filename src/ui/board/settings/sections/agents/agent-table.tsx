@@ -67,9 +67,10 @@ export function AgentTable({ agents, settings, draft, disabled, models, limits, 
             <span className="bs-agent-tile" aria-hidden="true" style={{ "--bs-agent": tone } as CSSProperties}>{letter}</span>
             <div className="grow"><b>{label}</b><small>{t(`board.settings.agents.sub.${id}`)}</small></div>
           </div>
-          {limits?.filter((limit) => limit.agent === id && limit.model && (limit.active || (limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now))).map((limit) => {
-            const status = modelNow(limit.key, {}, limits, now);
-            const text = `${id === "claude" ? modelLabel(limit.key) : limit.model} ${status.text}`;
+          {limits?.filter((limit) => limit.agent === id && (limit.active || (limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now))).map((limit) => {
+            const status = modelNow(limit.key, {}, [limit], now);
+            const model = limit.model === null ? "Default model" : id === "claude" ? modelLabel(limit.key) : limit.model;
+            const text = `${model} ${status.text}`;
             return <Badge key={limit.key} tone="var(--c-limit-ink)"><span className="ellipsis" title={text}>{text}</span></Badge>;
           })}
           {!on && count > 0 && <small className="bs-warning">{t(count === 1 ? "board.settings.agents.roleUses" : "board.settings.agents.rolesUse", { agent: label, count })}</small>}

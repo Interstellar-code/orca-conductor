@@ -15,6 +15,6 @@ export function modelLabel(key: string): string {
   if (colon < 0) return claudeModelLabel(key);
   const agent = key.slice(0, colon);
   const model = key.slice(colon + 1);
-  if (agent === "claude") return claudeModelLabel(model);
-  return `${Object.hasOwn(agentNames, agent) ? agentNames[agent] : agent} · ${model}`;
+  if (agent === "claude" && model !== "default") return claudeModelLabel(model);
+  return `${Object.hasOwn(agentNames, agent) ? agentNames[agent] : agent} · ${model === "default" ? "default model" : model}`;
 }

@@ -60,6 +60,16 @@ describe("model limits display", () => {
     expect(resetText(later, Date.parse(later))).toBe("reset passed, checking");
   });
 
+  it("names the agent on a default model limit even when its reset is unknown", () => {
+    expect(limitChips([
+      { ...limit("claude:default", null), agent: "claude", model: null },
+      { ...limit("codex:default"), agent: "codex", model: null },
+    ], now).chips).toEqual([
+      { key: "codex:default", model: "Codex · default model", status: "limited · resets 15:00 →" },
+      { key: "claude:default", model: "Claude · default model", status: "limited · reset unknown →" },
+    ]);
+  });
+
   it("formats qualified models and F10's bare model ids without losing provider names", () => {
     expect(modelLabel(haiku)).toBe("Haiku 5.5");
     expect(modelLabel("claude:haiku-5.5")).toBe("Haiku 5.5");
