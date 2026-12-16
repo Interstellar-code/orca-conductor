@@ -1561,7 +1561,8 @@ export async function reconcileMemberLimits(): Promise<void> {
   for (const run of store.activeRuns()) {
     let changed = await resumeLeadLimit(run);
     for (const member of run.members) {
-      if (!memberLimitPending(member) || (run.restarting && member.limit?.outcome !== "stopping")) continue;
+      // A parked run must not resume a wait, but a finished turn still needs to release its work.
+      if (!memberLimitPending(member) || (run.restarting && member.limit?.outcome === "waiting")) continue;
       try {
         changed = await recoverMemberLimit(run.id, member.agentId, true) || changed;
       } catch (error) {

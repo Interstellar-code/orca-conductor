@@ -34,7 +34,7 @@ import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
-import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, markMemberLimit, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
@@ -688,6 +688,10 @@ describe("factory lead limit handling", () => {
   const dir = () => join(realpathSync(root), ".data");
   const clock = () => new Date().toISOString();
   const settingsResult = (settings: FactorySettings) => ({ ok: true as const, settings });
+  const memberHit = (agentId: string, resetsAt: string | null = null) => ({
+    agentId, modelKey: "claude:haiku", from: { agent: "claude", model: "haiku", effort: null },
+    source: "screen" as const, strategy: "replace" as const, resetsAt,
+  });
 
   async function factory(settings: FactorySettings, kickoff = true, options: {
     chat?: boolean;
@@ -963,6 +967,53 @@ describe("factory lead limit handling", () => {
     expect(store.get(run!.id)?.endReason).toBe("replaced");
   });
 
+  it.each([
+    ["asked", false], ["exhausted", false], ["asked", true], ["exhausted", true],
+  ] as const)("settles a fenced %s member whose done event was missed (reload: %s)", async (outcome, reload) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, connect, emit, hit, original, run } = await factory(settings);
+    const id = "term_builder";
+    const runId = run!.id;
+    const at = clock();
+    const task = run!.tasks.find(({ role }) => role === "writer")!.id;
+    fake.idle(original);
+    const row = { ...fake.agents.get(original)!, terminalId: id, agent: "claude" as const, state: "working" as const };
+    fake.agents.set(id, row);
+    await store.mutate(runId, (current) => {
+      const staffed = upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at);
+      return markMemberLimit(claimTask(staffed, id, task, at).run, memberHit(id), { outcome }, at);
+    });
+    const sent = fake.sent.length;
+    await emit(hit());
+    let active = engine;
+    if (reload) {
+      store = new Store(dir());
+      await store.load();
+      active = connect();
+    }
+    await active.tick();
+    fake.agents.delete(id);
+    vi.spyOn(fake, "probeState").mockResolvedValue(null);
+    await active.tick();
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(runId)?.tasks.find(({ id }) => id === task)).toMatchObject({ state: "doing", owner: id });
+    expect(fake.sent).toHaveLength(sent);
+
+    fake.agents.set(id, row);
+    fake.idle(id); // No status callback: recovery must use the observed idle endpoint.
+    await active.tick();
+    const settled = store.get(runId)!;
+    expect(settled.members).toMatchObject([{ state: "failed", retired: true }]);
+    expect(settled.tasks.find(({ id }) => id === task)).toMatchObject({ state: "todo", owner: null, returnedBy: id });
+    await active.tick(); // The first launch pass after settlement.
+    expect(fake.launched.map(({ agent, model }) => [agent, model])).toEqual([["omp", "fast"], ["claude", "sonnet"]]);
+    await active.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(fake.sent).toHaveLength(sent);
+    expect(store.get(runId)?.endReason).toBe("replaced");
+  });
+
   it.each(["working", "blocked"] as const)("waits for a retired failed member that is still %s until the terminal is proven gone", async (live) => {
     const settings = defaultFactorySettings();
     settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
@@ -1211,13 +1262,18 @@ describe("factory lead limit handling", () => {
     settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
     const { engine, emit, hit, original, run } = await factory(settings);
     const at = clock();
-    await store.mutate(run!.id, (current) => ({ ...current, limitWait: [{ agentId: "waiting-member", modelKey: "claude:haiku", until: at }] }));
+    const id = "term_waiting_member";
+    await store.mutate(run!.id, (current) => markMemberLimit(
+      finishMember(upsertMember(current, { agentId: id, role: "writer", title: "Writer", task: "" }, at), id, "completed", null, at),
+      memberHit(id, at), { outcome: "waiting", until: at }, at));
     fake.idle(original);
+    fake.agents.set(id, { ...fake.agents.get(original)!, terminalId: id, agent: "claude" });
     await emit(hit());
     expect(store.get(run!.id)?.limitWait).toEqual([]);
+    expect(store.get(run!.id)?.members.find(({ agentId }) => agentId === id)?.limit).toBeUndefined();
     await engine.tick();
     expect(fake.launched).toHaveLength(2);
-    expect(fake.sent).not.toEqual(expect.arrayContaining([expect.objectContaining({ terminalId: "waiting-member" })]));
+    expect(fake.sent).not.toEqual(expect.arrayContaining([expect.objectContaining({ terminalId: id })]));
   });
 
   const owner = (operationId: string) => ({ projectId, operationId, principal: { type: "owner" as const, via: "panel" as const, osUser: "owner" } });
@@ -1241,12 +1297,12 @@ describe("factory lead limit handling", () => {
     fake.agents.set("writer", { ...fake.agents.get(original)!, terminalId: "writer" });
     expect(await shim("writer", "task", { action: "claim", id: running })).toMatchObject({ isError: false });
     fake.busy("writer");
-    await store.mutate(runId, (current) => ({ ...current,
-      limitWait: [{ agentId: "writer", modelKey: "claude:haiku", until: reset }] }));
+    await store.mutate(runId, (current) => markMemberLimit(current, memberHit("writer", reset), { outcome: "waiting", until: reset }, at));
     limits.set("omp:fast", { since: at, resetsAt: reset });
     const sent = fake.sent.length;
     await emit(hit(reset));
     expect(store.get(runId)).toMatchObject({ restarting: true, limitWait: [] });
+    expect(store.get(runId)?.members.find(({ agentId }) => agentId === "writer")?.limit).toBeUndefined();
     await advance(runId);
     await engine.tick();
     expect(fake.sent).toHaveLength(sent);
