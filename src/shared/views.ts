@@ -1,6 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
-import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary } from "./collab";
+import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -243,6 +243,7 @@ export type FactorySettingsView = {
   source: "file" | "defaults";
   revision: string;
   settings: FactorySettings;
+  memberLimitStrategy: SwapRecord["strategy"];
   paused: boolean;
   pausedSince: string | null;
   stateError?: FactoryServiceError<"state_unreadable">;

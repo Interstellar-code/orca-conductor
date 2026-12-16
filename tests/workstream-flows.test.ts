@@ -115,10 +115,16 @@ describe("project workstreams", () => {
       problems: expect.arrayContaining([expect.objectContaining({ text: "Tests pass?: pick a command" })]),
     });
     expect(list.flows[0].problems.map(({ text }) => text)).not.toContain("Build: pick a team");
-    expect(await api.factorySettings({ workspacePath: workspace })).toMatchObject({
-      ok: true, projectId, root, path: config, source: "file", paused: true, pausedSince: at, settings,
+    const settingsView = await api.factorySettings({ workspacePath: workspace });
+    expect(settingsView).toMatchObject({
+      ok: true, projectId, root, path: config, source: "file", paused: true, pausedSince: at, settings, memberLimitStrategy: "lead-reassign",
       decisions: expect.arrayContaining([expect.objectContaining({ id: "route", fallback: "hold" })]),
     });
+    expect(settingsView).not.toHaveProperty("settings.memberLimitStrategy");
+    await writeFile(config, "{");
+    const failed = await api.factorySettings({ workspacePath: workspace });
+    expect(failed).toMatchObject({ ok: false, error: { code: "invalid_json" } });
+    expect(failed).not.toHaveProperty("memberLimitStrategy");
     expect(await api.flows({ projectId, allProjects: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_selector" } });
   });
 
@@ -219,10 +225,13 @@ describe("project workstreams", () => {
     ] } };
     const previous = await api.factorySettings(selector);
     if (!previous.ok) throw new Error(previous.error.message);
+    expect(previous).toMatchObject({ source: "defaults", memberLimitStrategy: "lead-reassign" });
     const saved = await api.saveFactorySettings({ ...selector, settings: current, expectedRevision: previous.revision }, owner);
     if (!saved.ok) throw new Error(saved.error.message);
+    expect(saved).toMatchObject({ source: "file", memberLimitStrategy: "lead-reassign" });
     const path = join(root, ".conductor", "factory.json");
     const bytes = await readFile(path, "utf8");
+    expect(JSON.parse(bytes)).not.toHaveProperty("memberLimitStrategy");
     for (const goesTo of [{ workstream: "development", block: "missing" }, { workstream: "wrong-checkout", block: null }]) {
       const settings = { ...current, routing: { rules: current.routing.rules.map((rule) => rule.id === "new" ? { ...rule, goesTo } : rule) } };
       expect(await api.saveFactorySettings({ ...selector, settings, expectedRevision: saved.revision }, owner)).toMatchObject({ ok: false, error: { code: "invalid_routing_target" } });

@@ -21,7 +21,7 @@ function setup() {
     const settings = defaultFactorySettings();
     Object.assign(settings.intake.github, target, { enabled: true });
     return { ok: true, projectId: project.projectId, root: "/tmp/project", path: "/tmp/project/.conductor/factory.json",
-      source: "file", revision: "1", settings, paused: false, pausedSince: null, decisions: [] };
+      source: "file", revision: "1", settings, memberLimitStrategy: "lead-reassign", paused: false, pausedSince: null, decisions: [] };
   });
   const api = {
     factorySettings, intakeStatus: vi.fn(async () => status),

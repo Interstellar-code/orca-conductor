@@ -952,7 +952,7 @@ describe("factory settings and workstreams CLI", () => {
     const calls: [string, unknown][] = [];
     const settings = defaultFactorySettings();
     const settingsView = { ok: true, projectId: "p1", root, path: join(root, ".conductor", "factory.json"), source: "defaults",
-      paused: true, pausedSince: null, settings, revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
+      paused: true, pausedSince: null, settings, memberLimitStrategy: "lead-reassign", revision: "defaults", decisions: resolveDecisionPoints(settings) } as const;
     const status = { ok: true, projectId: "p1", paused: false, pausedSince: null, heldCount: 0,
       sweep: { state: "running", pausedReason: "busy" } } as const;
     const list = { ok: true, projectId: "p1", root, flows: [file], bad: [],

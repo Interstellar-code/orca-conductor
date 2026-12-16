@@ -1,6 +1,7 @@
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../src/shared/board-settings";
 import { FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
 import type { OrcaWorker } from "../src/worker/adapter";
+import { SWAP_STRATEGY } from "../src/worker/fallback";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
 
@@ -29,7 +30,7 @@ export function settingsReviewHost(root: string, changed: (event: string, value:
   return {
     async settings() {
       const result = await readFactorySettings(root);
-      return result.ok ? { ...result, projectId: "web", root, decisions: resolveDecisionPoints(result.settings) } : result;
+      return result.ok ? { ...result, projectId: "web", root, decisions: resolveDecisionPoints(result.settings), memberLimitStrategy: SWAP_STRATEGY } : result;
     },
     request(name: string, input: unknown, surface: "board" | "sidebar") {
       const handler = handlers.get(name);

@@ -49,6 +49,7 @@ import { InvalidPlanTeamFileError, readPlanDigest, resolvePlanTeamFromFiles } fr
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
+import { SWAP_STRATEGY } from "./fallback";
 import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
 import { launchLead, noteLaunchAdjustment } from "./stage-runner";
@@ -572,7 +573,7 @@ export function createApi(deps: ApiDeps) {
     return {
       ...result, ...project, paused: state.paused, pausedSince: state.since,
       ...(!state.ok && { stateError: state.error }),
-      decisions: resolveDecisionPoints(result.settings),
+      decisions: resolveDecisionPoints(result.settings), memberLimitStrategy: SWAP_STRATEGY,
     };
   }
 
