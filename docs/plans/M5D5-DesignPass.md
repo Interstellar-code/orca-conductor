@@ -1,6 +1,6 @@
 # M5 D5: Design pass
 Template: conductor-plan v1
-Status: draft
+Status: approved (Rohit, 2026-12-16)
 Review: egm-required
 Mode: team
 Rounds: 2

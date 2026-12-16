@@ -328,6 +328,6 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 7.  **Digest delivery:** an Orca notification at 18:00 with the counts, plus an Activity row that opens the full digest grouped by project. Nothing written into the repo, the same rule as M4 decision 7 (no files in the repo).
 8.  **Mac only:** Settings › "Capacity and hosts" becomes "Capacity", the Skills scan covers the Mac only, all Ubuntu text goes (M2 decision 2).
 9.  **Ask the M2 to M4 plans for the small additions in section 5.3** during their current EGM rounds, rather than M5 reopening merged code. This is the main lever on the Dec 23 date.
-10. **Date:** Dec 23 stays, with the worker-first start of section 5.1 and the slip order in risk 3.
+10. **Date:** no deadline (Rohit, 2026-12-16; replaces "Dec 23 stays"). Quality decides when a feature is done; due dates in this plan and the feature plans are void, and nothing is cut to meet one.
 
 No questions are open. Each feature plan raises its own.

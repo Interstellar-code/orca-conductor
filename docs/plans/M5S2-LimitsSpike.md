@@ -1,6 +1,6 @@
 # M5 S2: Limits spike
 Template: conductor-plan v1
-Status: draft
+Status: approved (Rohit, 2026-12-16)
 Review: egm-required
 Mode: team
 Rounds: 2
@@ -76,7 +76,7 @@ Hidden, not faked: S2 draws no product screen and writes no product code. Probes
    - T3, T4: the measured length, rate, duplicates and sound become F18's batching rule: one toast per event cut to the measured length, a batch line above the measured rate.
    - C1 to C3: per-agent answers go into F19's table as is; Claude-only answers make other columns "not scanned"; an absent or failing command makes F19 plan a file scan Q (blocks: none) and hide its worker side until answered.
    (applies to: 4)
-7. Dates. Today is Dec 9. Probes are built by Dec 11; the owner runs the live tests Dec 12 to 16 (W2, T1 to T4, V1 to V4, C1 to C3); the findings merge by Dec 17; Dec 18 is the margin for R4. P1 to P5 reading may finish earlier and is not blocked by the probes. A P finding with no live sample by Dec 18 is delivered as `works with limits` (source only, `unverified` phrases): R4's date is a decision date.
+7. No deadline (Rohit, 2026-12-16): quality decides when the spike is done, and every due date elsewhere in this plan is void. P1 to P5 reading is not blocked by the probes. A P finding with no live sample when the other findings are complete is delivered as `works with limits` (source only, `unverified` phrases).
    (applies to: 1)
 8. Not a model test. The spike never calls a model on purpose to exhaust credit, never uses another person's account, and never reads the owner's CLI config or transcripts beyond the sample header and a scrubbed screen.
    (applies to: 1, 2)
