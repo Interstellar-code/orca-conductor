@@ -83,7 +83,7 @@ const schemas = {
   approveCard: queueSchemas.approveCard,
   sendBackCard: z.strictObject({ ...card, note: z.string().trim().min(1) }),
   undoLast: z.strictObject({ ...project, actionId: id }),
-  retryCard: queueSchemas.retryCard,
+  retryCard: z.strictObject(card),
   takeOverCard: z.strictObject(card),
   confirmBriefCard: z.strictObject({ ...project, terminalId: id, expectedRevision: digest }),
   answerDecision: z.strictObject({ ...card, answer: z.string().trim().min(1) }),
