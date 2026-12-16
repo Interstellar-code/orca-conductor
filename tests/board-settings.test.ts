@@ -299,6 +299,7 @@ describe("Settings registration and messages", () => {
     const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([
       "agents", "archive", "automations", "capacity", "commands", "decisions", "gates", "intake",
       "notifications", "skills", "uitest",

@@ -261,6 +261,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       },
       async request(name, input) {
         requests.push({ name, input });
+        limits.record(name, input);
         if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
         if (edit?.has(name)) {
           const result = await edit.request(name, input);
@@ -280,6 +281,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
         }
         switch (name) {
           case "api.limits": return limits.read();
+          case "api.agentModels": return limits.models(input.agent);
+          case "api.fallbackChains": return limits.chains(settingsFor(input.projectId));
+          case "api.settingsReview": return limits.refusal();
           case "api.skills":
             if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
@@ -528,8 +532,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return promise;
             }
             if (params.get("tab") === "archive") return { ...boardTeamsFixture, files: fixtureTeamFiles };
-            return { ...skillsTeams, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...skillsTeams.presets, { ...skillsTeams.presets[0], id: "saved-preset", team: { ...skillsTeams.presets[0].team, name: "Saved preset" } }] : skillsTeams.presets,
-              files: skillsTeams.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => ({ ...(savedTeams.get(entry.file) ?? entry), digest: revisions.get(entry.file) ?? "fixture" })), usage: teamUsageUnavailable ? null : skillsTeams.usage };
+            return limits.teams({ ...skillsTeams, presets: params.get("preset") === "saved" && !deletedPresets.has("saved-preset") ? [...skillsTeams.presets, { ...skillsTeams.presets[0], id: "saved-preset", team: { ...skillsTeams.presets[0].team, name: "Saved preset" } }] : skillsTeams.presets,
+              files: skillsTeams.files.filter(({ file }) => !deletedTeams.has(file)).map((entry) => ({ ...(savedTeams.get(entry.file) ?? entry), digest: revisions.get(entry.file) ?? "fixture" })), usage: teamUsageUnavailable ? null : skillsTeams.usage });
           }
           case "api.openBoardTeam": {
             if (scenario !== "teams-open-error") return { ok: true };

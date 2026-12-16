@@ -69,7 +69,6 @@ const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && 
 
 export const HIDDEN_SECTIONS = {
   notifications: "F18",
-  agents: "F16",
   commands: "F20",
   uitest: "F21",
 } as const;

@@ -1,0 +1,21 @@
+.bs-section-head[data-icon="agents"] { --bs-icon: var(--c-contexts); }
+.bs-agents-table th:nth-child(1) { width: 28%; }
+.bs-agents-table th:nth-child(2) { width: 44%; }
+.bs-agents-table th:nth-child(3) { width: 17%; }
+.bs-agent-identity { gap: 6px; min-width: 0; }
+.bs-agent-identity small { margin-top: 1px; }
+.bs-agent-tile {
+  display: grid; place-items: center; flex: none; width: 24px; height: 24px;
+  color: var(--bs-agent); background: color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: var(--radius); font-weight: 650;
+}
+.bs-agents-table .badge { max-width: 100%; margin-top: 4px; }
+.bs-agents-table .badge .ellipsis { display: block; min-width: 0; }
+.bs-agent-models { gap: 4px; }
+.bs-agent-models .chip .ellipsis { min-width: 0; }
+.bs-agents-policy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bs-agents-policy > div:first-child { flex: 1 1 160px; }
+.bs-agents-policy > div[role="group"] { flex: 1 1 auto; min-width: 0; }
+.bs-agents-policy .seg { flex-wrap: wrap; }
+.bs-agents-policy .seg button { white-space: normal; }
+html.light .bs-agent-tile { color: color-mix(in srgb, var(--bs-agent) 65%, var(--fg)); }
