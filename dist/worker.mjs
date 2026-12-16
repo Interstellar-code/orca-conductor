@@ -37595,6 +37595,7 @@ function createBoardApi({ adapter, changed }) {
         const workspace = workspaces.find((row3) => row3.projectId === project4.projectId && row3.path === project4.root && (row3.hostId === "local" || row3.hostId === null));
         if (!workspace) return { ok: false, error: { code: "no_project", path: project4.root, message: "The project's root workspace is not available in Orca." } };
         await boardFile(project4.root, project4.projectId);
+        await adapter.orca.host.call("workspace.open", { workspaceId: workspace.id });
         await adapter.openFile(workspace.id, relative5);
         if (route) {
           routes.set(project4.projectId, route);

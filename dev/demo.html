@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Conductor demo (fake Orca)</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:#0b0d10;color:#e6e8eb;font:13px system-ui}
+button{font:inherit;color:inherit;background:#1b1f25;border:1px solid #343a42;border-radius:6px;padding:6px 11px;cursor:pointer}
+button[aria-pressed=true]{background:#1f5c38;border-color:#2f8f57}
+iframe{border:0;width:100%;height:100%}
+.bar{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid #2a2f36}
+#status{margin-left:auto}
+.main{flex:1;display:grid;grid-template-columns:170px 1fr 420px;min-height:0}
+nav,.editor{border-right:1px solid #2a2f36;min-width:0}
+nav{padding:12px 8px}nav h2{font-size:12px;font-weight:500;color:#9aa3ad;margin:0 6px 8px}
+nav button{display:block;width:100%;text-align:left;margin-bottom:6px;background:none;border-color:transparent}
+nav button[aria-current=true]{background:#232a33;border-color:#3d4855}
+.editor{display:flex;flex-direction:column}
+#tab{padding:9px 14px;border-bottom:1px solid #2a2f36;color:#9aa3ad}
+#empty{flex:1;display:grid;place-content:center;color:#9aa3ad}
+</style></head>
+<body>
+<div class="bar"><b>Fake Orca (sample data)</b><button id="old" hidden></button><button id="new">New code</button><button id="reset">Reset</button><span id="status" role="status"></span></div>
+<div class="main">
+  <nav aria-label="Workspaces"><h2>Workspaces</h2><button id="main">sample-main</button><button id="feature">sample-worktree</button></nav>
+  <section class="editor" aria-label="Editor"><div id="tab"></div><div id="empty">No tab open in this workspace</div><iframe id="board" title="Factory Board" hidden></iframe></section>
+  <iframe id="sidebar" title="Conductor sidebar"></iframe>
+</div>
+<script>
+// dev/demo.mjs serves this page. The sidebar and board are the real built pages; openBoard runs the real worker handler.
+const $ = (id) => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+const compare = document.documentElement.dataset.compare;
+const names = { main: "sample-main", feature: "sample-worktree" };
+let version = "new", shown = "feature", tab = null;
+
+function draw(status) {
+  for (const id of ["main", "feature"]) $(id).setAttribute("aria-current", String(shown === id));
+  for (const id of ["old", "new"]) $(id).setAttribute("aria-pressed", String(version === id));
+  const visible = tab?.workspaceId === shown;
+  $("tab").textContent = visible ? tab.path.split("/").pop() : "(no tab)";
+  $("board").hidden = !visible;
+  $("empty").hidden = visible;
+  $("status").textContent = status;
+}
+function reset(next = version) {
+  version = next; shown = "feature"; tab = null;
+  $("board").src = "about:blank";
+  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", theme: query.get("theme") ?? "dark" })}`;
+  draw(`You are in ${names[shown]}.`);
+}
+async function openBoard(input) {
+  const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(input) })).json();
+  shown = next;
+  if (!result.ok) { draw(result.error.message); return result; }
+  tab = tabs.at(-1);
+  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? "board", theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview" })}`;
+  draw(tab.workspaceId === shown ? "The board opened and you were taken to it." : `The board opened in ${names[tab.workspaceId]}, but you are still in ${names[shown]}.`);
+  return result;
+}
+$("sidebar").onload = () => {
+  const frame = $("sidebar").contentWindow;
+  if (!frame.orca) return;
+  const { orca } = frame;
+  // Only openBoard leaves the canned fake; every other request keeps its sample answer.
+  frame.orca = { ...orca, plugin: { ...orca.plugin, request: (name, input, ...rest) =>
+    name === "api.openBoard" ? openBoard(input) : orca.plugin.request(name, input, ...rest) } };
+  frame.__setFocus("feature");
+};
+for (const id of ["main", "feature"]) $(id).onclick = () => { shown = id; draw(`You are in ${names[id]}.`); };
+$("old").onclick = () => reset("old");
+$("new").onclick = () => reset("new");
+$("reset").onclick = () => reset();
+if (compare) { $("old").hidden = false; $("old").textContent = `Old code (${compare})`; }
+reset();
+</script>
+</body></html>

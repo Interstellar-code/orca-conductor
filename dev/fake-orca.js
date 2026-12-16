@@ -1173,6 +1173,8 @@
         }
         if (name === "api.openBoard") {
           window.__boardOpenRequests.push(input);
+          // A test can answer with the worker's real handler (exposed from Node) instead of a canned result.
+          if (window.__openBoardWorker) return window.__openBoardWorker(input);
           if (params.get("reportLinks") === "transport") throw new Error("Transport failed");
           const harness = params.get("boardHarness");
           if (harness && input.projectId === "web") {
