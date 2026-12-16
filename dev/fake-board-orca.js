@@ -284,7 +284,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               const text = "The Orca CLI call timed out.";
               const agents = Object.fromEntries(Object.entries(skillsGood.scan.agents).map(([agent, report]) => [agent,
                 report.skills === "ok" ? { ...report, skills: "unreadable", skillsError: { kind: "timeout", text } } : report]));
-              skillsView = { ...skillsGood, scan: { ...skillsGood.scan, scannedAt: skillsGood.scan.scannedAt, scanning: false, agents }, problems: [] };
+              skillsView = { ...skillsGood, entries: skillsGood.scan.entries, scan: { ...skillsGood.scan, scannedAt: skillsGood.scan.scannedAt, scanning: false, agents }, problems: [] };
             } else {
               skillsView = boardSkillsView("skills-board");
               skillsView.scan.scannedAt = new Date(openedAt).toISOString();
