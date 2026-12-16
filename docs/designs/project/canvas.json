@@ -30,7 +30,7 @@
       "y": 6200
     },
     "FactoryCapacityStates.dc.html": {
-      "h": 2500,
+"h": 2800,
       "page": "factory",
       "title": "Factory · Capacity states",
       "w": 1400,
@@ -224,10 +224,10 @@
     "capacityDelta": {
       "fill": "blue",
       "page": "factory",
-      "text": "F17.1 Capacity: workstream rows come from the project; the Workstreams rail shows queued waits and hand-off reasons. Limits are saved but not applied until F17.1b; the present engine admits one item per workstream. Header and strip show slot totals only when an applied limit is available. F17.1b adds the Agents At once column below this board.",
+      "text": "Capacity: workstream rows come from the project; the Workstreams rail shows queued waits and hand-off reasons. Items in flight, each workstream cap and each agent's At once limit apply. The Agents states show the At once column and its sidebar confirmation.",
       "w": 340,
       "x": 1480,
-      "y": 8800
+      "y": 9100
     },
     "boardHidden": {
       "fill": "blue",
