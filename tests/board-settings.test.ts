@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import {
-  applyPatch, HIDDEN_SECTIONS, REMOVE, settingsMessage, validateSettingsPatch,
+  applyPatch, HIDDEN_SECTIONS, REMOVE, settingsMessage, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
 import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
@@ -26,7 +26,7 @@ describe("Settings patches", () => {
     ["intake.manual.enabled", 0, "bad_format"],
     ["intake.sweepMinutes", 10, "unknown_path"],
     ["routing.rules", [], "unknown_path"],
-    ["gates.reworkLimit", 1, "unknown_path"],
+    ["gates.reworkLimit", 0, "out_of_range"],
     ["__proto__", {}, "unknown_path"],
     ["constructor", false, "unknown_path"],
   ])("rejects %s = %j with a stable issue", (path, value, code) => {
@@ -52,6 +52,32 @@ describe("Settings patches", () => {
     expect(validateSettingsPatch(current, "intake.github.label", REMOVE)).toMatchObject({
       ok: true, settings: { intake: { github: { enabled: false, label: "factory" } } },
     });
+  });
+
+  it.each<[string, unknown, unknown]>([
+    ["intake.github.enabled", false, "yes"], ["intake.manual.enabled", false, 0],
+    ["intake.github.repository", "example/repo", "bad repo"], ["intake.github.label", "bugs", ""],
+    ["archive.keepDays", 90, 6], ["archive.keepAtLeast", 200, 49],
+    ["gates.planApproval", false, "false"], ["gates.reworkLimit", 5, 6],
+    ["gates.escalateAfterHours", 24, 169],
+    ...["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].map(id => [`decisions.${id}.fallback`, "hold", "invalid"] as [string, unknown, unknown]),
+  ])("validates editable path %s", (path, good, bad) => {
+    expect(validateSettingsPatch(defaultFactorySettings(), path, good).ok).toBe(true);
+    expect(validateSettingsPatch(defaultFactorySettings(), path, bad).ok).toBe(false);
+  });
+
+  it("validates a batch together and removes empty decision overrides", () => {
+    const current = defaultFactorySettings();
+    current.decisions.exit = { fallback: "hold" };
+    const result = validateSettingsPatches(current, [
+      { path: "decisions.exit.fallback", value: REMOVE },
+      { path: "archive.keepDays", value: 90 },
+      { path: "intake.github.label", value: " bugs " },
+    ]);
+    expect(result).toMatchObject({ ok: true, settings: { decisions: {}, archive: { keepDays: 90 }, intake: { github: { label: "bugs" } } } });
+    expect(current.decisions.exit).toEqual({ fallback: "hold" });
+    expect(validateSettingsPatches(current, [{ path: "gates.reworkLimit", value: 9 }, { path: "archive.keepDays", value: 90 }]).ok).toBe(false);
+    expect(validateSettingsPatches(current, [{ path: "gates.reworkLimit", value: 1 }, { path: "gates.reworkLimit", value: 2 }]).ok).toBe(false);
   });
 
   it("patches a missing parent without filling in unrelated defaults", () => {

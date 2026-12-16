@@ -6,6 +6,18 @@ export const PATCHABLE_PATHS = {
   "intake.github.label": "intake",
   "intake.github.repository": "intake",
   "intake.manual.enabled": "intake",
+  "archive.keepDays": "archive",
+  "archive.keepAtLeast": "archive",
+  "gates.planApproval": "gates",
+  "gates.reworkLimit": "gates",
+  "gates.escalateAfterHours": "gates",
+  "decisions.route.fallback": "decisions",
+  "decisions.plancheck.fallback": "decisions",
+  "decisions.exit.fallback": "decisions",
+  "decisions.cmdcheck.fallback": "decisions",
+  "decisions.uicheck.fallback": "decisions",
+  "decisions.docscheck.fallback": "decisions",
+  "decisions.rolestart.fallback": "decisions",
 } as const;
 
 export const HIDDEN_SECTIONS = {
@@ -37,14 +49,26 @@ function isPatchable(path: string): path is PatchablePath {
 // The result is a draft, not a parsed document: REMOVE must leave the key absent.
 export function applyPatch(settings: SettingsDocument, path: string, value: unknown): unknown {
   if (!isPatchable(path)) throw new Error("Unregistered Settings path");
-  const [, source, key] = path.split(".") as ["intake", "github" | "manual", string];
-  const current = settings.intake?.[source];
-  if (value === REMOVE && (!current || !Object.hasOwn(current, key))) return settings;
-
-  const fields: Record<string, unknown> = { ...current };
-  if (value === REMOVE) delete fields[key];
-  else fields[key] = value;
-  return { ...settings, intake: { ...settings.intake, [source]: fields } };
+  const parts = path.split(".");
+  const update = (object: Record<string, unknown>, index: number): Record<string, unknown> => {
+    const key = parts[index]!;
+    if (index === parts.length - 1) {
+      if (value === REMOVE && !Object.hasOwn(object, key)) return object;
+      const next = { ...object };
+      if (value === REMOVE) delete next[key];
+      else next[key] = value;
+      return next;
+    }
+    const current = object[key] as Record<string, unknown> | undefined;
+    if (!current && value === REMOVE) return object;
+    const child = update(current ?? {}, index + 1);
+    if (child === current) return object;
+    const next = { ...object };
+    if (value === REMOVE && !Object.keys(child).length) delete next[key];
+    else next[key] = child;
+    return next;
+  };
+  return update(settings as Record<string, unknown>, 0);
 }
 
 function settingsIssueCode(issue: z.core.$ZodIssue): SettingsIssue["code"] {
@@ -58,20 +82,34 @@ function settingsIssueCode(issue: z.core.$ZodIssue): SettingsIssue["code"] {
   }
 }
 
-export function validateSettingsPatch(current: SettingsDocument, path: string, value: unknown): PatchValidation {
-  if (!isPatchable(path)) return { ok: false, issues: [{ path, code: "unknown_path" }] };
-  if (value === undefined) return { ok: false, issues: [{ path, code: "required" }] };
-  if (path === labelPath && typeof value === "string") value = value.trim();
-  if (path === repositoryPath && value === "") value = null;
+export type SettingsPatch = { path: string; value: unknown };
 
-  const parsed = FactorySettingsSchema.safeParse(applyPatch(current, path, value));
+export function validateSettingsPatch(current: SettingsDocument, path: string, value: unknown): PatchValidation {
+  return validateSettingsPatches(current, [{ path, value }]);
+}
+
+export function validateSettingsPatches(current: SettingsDocument, patches: readonly SettingsPatch[]): PatchValidation {
+  let draft: SettingsDocument = current;
+  const seen = new Set<string>();
+  for (const patch of patches) {
+    const { path } = patch;
+    let { value } = patch;
+    if (!isPatchable(path) || seen.has(path)) return { ok: false, issues: [{ path, code: "unknown_path" }] };
+    seen.add(path);
+    if (value === undefined) return { ok: false, issues: [{ path, code: "required" }] };
+    if (path === labelPath && typeof value === "string") {
+      const label = value.trim();
+      if (label.includes(",")) return { ok: false, issues: [{ path, code: "not_allowed" }] };
+      value = label;
+    }
+    if (path === repositoryPath && value === "") value = null;
+    draft = applyPatch(draft, path, value) as SettingsDocument;
+  }
+  const parsed = FactorySettingsSchema.safeParse(draft);
   if (!parsed.success) {
     return { ok: false, issues: parsed.error.issues.map((issue) => ({
       path: issue.path.join("."), code: settingsIssueCode(issue),
     })) };
-  }
-  if (path === labelPath && typeof value === "string" && value.includes(",")) {
-    return { ok: false, issues: [{ path, code: "not_allowed" }] };
   }
   return { ok: true, settings: parsed.data };
 }
