@@ -9,6 +9,7 @@ import "../activity/activity.css";
 import { call, onChanged, orca } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { followUpDraft } from "./follow-up-draft";
+import { ClosingNote, InlineNote, Note, withoutRepeatedTitle } from "./note";
 import "./archive.css";
 
 type Query = ArchiveQuery & { allProjects?: boolean };
@@ -157,11 +158,19 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   }, [routeRun]);
   useEffect(() => {
     if (narrowDetail) backButton.current?.focus();
-    else if (restoreListFocus.current) {
-      restoreListFocus.current = false;
-      list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-    }
   }, [narrowDetail]);
+  useEffect(() => {
+    if (narrowDetail || !restoreListFocus.current) return;
+    if (document.activeElement !== document.body && document.activeElement !== backButton.current) {
+      restoreListFocus.current = false;
+      return;
+    }
+    const row = list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (row) {
+      restoreListFocus.current = false;
+      row.focus();
+    }
+  }, [narrowDetail, page, detail, stale, selected]);
   useEffect(() => {
     let active = true;
     setDetailError(null);
@@ -223,7 +232,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
     ? () => go({ tab: "teams", projectId, team: teamFile }, { from: "archive" }) : undefined;
   function rowButton(row: ArchiveRow, grouped = false) {
     return <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}>
-      <span className="ba-row-top"><Outcome row={row} /><b>{grouped ? row.stage || row.title : row.itemTitle || row.title}</b><span className="ba-when">{date(row.endedAt ?? row.createdAt)}</span></span>
+      <span className="ba-row-top"><Outcome row={row} /><b><InlineNote text={grouped ? row.stage || row.title : row.itemTitle || row.title} /></b><span className="ba-when">{date(row.endedAt ?? row.createdAt)}</span></span>
       <span className="ba-sub">{!grouped && row.itemLabel && <span className="ba-mono">{row.itemLabel}</span>}{!grouped && <RunLocation row={row} />}{row.team && <span className="ba-mono">{row.team}</span>}
         <span>{duration(row)}</span>
         {row.tasks.total > 0 && <span>tasks {row.tasks.done}/{row.tasks.total}</span>}
@@ -259,7 +268,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
           : <ArchiveEmpty title="No ended runs yet"><span>A run moves here when it ends.</span></ArchiveEmpty>)}
         {[...groups].map(([key, rows]) => {
           const grouped = group && !!rows[0].itemId;
-          return <div className="ba-group-rows" key={key}>{grouped && <h3>{rows[0].itemLabel} {rows[0].itemTitle || rows[0].title} · {rows[0].itemRuns} runs</h3>}
+          return <div className="ba-group-rows" key={key}>{grouped && <h3>{rows[0].itemLabel} <InlineNote text={rows[0].itemTitle || rows[0].title} /> · {rows[0].itemRuns} runs</h3>}
             {rows.map(row => rowButton(row, grouped))}</div>;
         })}
       </div>
@@ -391,7 +400,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     : [followUpWhy && `Follow-up run is off: ${archiveReason[followUpWhy]}`, reopenWhy && `Reopen item is off: ${archiveReason[reopenWhy]}`].filter(Boolean).join(" ");
   const whyId = `${tabId}-why`;
   return <><header className="ba-det-h"><div className="ba-det-top"><Outcome row={row} />{row.itemLabel && <span className="ba-mono">{row.itemLabel}</span>}{openStage ? <button className="ba-link" onClick={openStage}><RunLocation row={row} /> →</button> : <RunLocation row={row} />}<span className="ba-mono ba-id">{row.id}</span></div>
-    <h2>{row.itemTitle || row.title}</h2>
+    <h2><InlineNote text={row.itemTitle || row.title} /></h2>
     <p className="ba-meta">{row.team && <>team {openTeam ? <button className="ba-link ba-mono" onClick={openTeam}>{row.team} →</button> : <span className="ba-mono">{row.team}</span>} · </>}
       {detail.lead && (detail.lead.agent || detail.lead.model) && <>team lead <span className="ba-mono">{[detail.lead.agent, detail.lead.model].filter(Boolean).join(" / ")}</span> · </>}
       {row.mode === "team" ? "Team mode" : "Delegation mode"}</p>
@@ -416,7 +425,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     <div className="ba-scroll ba-body">
     {confirmation === "follow-up" && <div className="ba-confirm" role="alertdialog" aria-labelledby="ba-follow-up-title" onKeyDown={event => { if (event.key === "Escape" && !followingUp) { event.stopPropagation(); setError(null); setConfirmation(null); } }}>
       <h3 id="ba-follow-up-title">Start a follow-up run?</h3>
-      <p>Open a lead from {row.team} to follow up on {row.title}. Members will not start until you confirm the brief.</p>
+      <p>Open a lead from {row.team} to follow up on <InlineNote text={row.title} />. Members will not start until you confirm the brief.</p>
       {error && <p className="ba-alert" role="alert">{error}</p>}
       <button type="button" className="btn sm" disabled={followingUp} onClick={() => { setError(null); setConfirmation(null); }}>Cancel</button>
       <button type="button" className="btn sm primary" ref={confirmButton} disabled={followingUp || !detail.followUp.ok} onClick={() => void startFollowUp()}>Start follow-up</button>
@@ -424,7 +433,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     {confirmation === "reopen" && <div className="ba-confirm" role="alertdialog" aria-labelledby="ba-reopen-title" onKeyDown={event => { if (event.key === "Escape" && !reopening) { event.stopPropagation(); setConfirmation(null); } }}>
       <h3 id="ba-reopen-title">Reopen {row.itemLabel || "item"}?</h3>
       <p>It goes back to the Inbox with this run's closing note (up to {REOPEN_NOTE_MAX} characters).</p>
-      <blockquote>{trimReopenNote(detail.closing.text)}</blockquote>
+      <blockquote className="ba-note"><Note text={trimReopenNote(detail.closing.text)} /></blockquote>
       {reopenError && <p className="ba-alert" role="alert">{reopenError}</p>}
       <button type="button" className="btn sm" disabled={reopening} onClick={() => setConfirmation(null)}>Cancel</button>
       <button type="button" className="btn sm primary" ref={confirmButton} disabled={reopening || !detail.reopen.ok} onClick={() => void reopenItem()}>Reopen item</button>
@@ -433,17 +442,16 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3>
       {orca().files ? <button type="button" className="btn sm" disabled={savingExport} onClick={() => void saveExport()}>Save file</button> : <p>Copy the exported text and save it as a file.</p>}
       <button type="button" className="btn sm" onClick={() => void copyExport()}>Copy</button><textarea className="textarea" aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
-    <section><h3>What happened</h3><blockquote className="ba-close"><p>{detail.closing.text}</p><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></blockquote></section>
+    <section><h3>What happened</h3><blockquote className="ba-close"><ClosingNote text={withoutRepeatedTitle(detail.closing.text, row.title, row.itemTitle)} /><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></blockquote></section>
     {detail.problems.filter(problem => problem.part === "item").map((problem, index) => <p key={index}>Could not load item: {problem.message}</p>)}
     {detail.problems.filter(problem => problem.part === "journey").map(problem => <p className="ba-alert" key={problem.part}>Could not load journey: {problem.message}</p>)}
     {row.itemId && (detail.journey.length > 1 || now || openActivity) && <section>
-      <div className="ba-section-heading"><h3>Journey of {row.itemLabel} {row.itemTitle || row.title}</h3>
+      <div className="ba-section-heading"><h3>Journey of {row.itemLabel} <InlineNote text={row.itemTitle || row.title} /></h3>
         {openActivity && <button type="button" className="ba-link" onClick={openActivity}>Activity for this item →</button>}</div>
       <div className="ba-journey">
         {detail.journey.map((run, index) => <div className="ba-jstep" key={run.id}>{index > 0 && <Icon name="arrow-right" size={12} />}
-          <button className={`ba-jbtn ba-out-${run.outcome ?? "unknown"}`} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}
-            aria-label={`${run.stage || run.title} · ${day(run.endedAt ?? run.createdAt)} · ${outcome(run)}`}>
-            <i aria-hidden className="ba-dot" />{run.stage || run.title}<small>{day(run.endedAt ?? run.createdAt)}</small>
+          <button className={`ba-jbtn ba-out-${run.outcome ?? "unknown"}`} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>
+            <i aria-hidden className="ba-dot" /><InlineNote text={run.stage || run.title} /><small>{day(run.endedAt ?? run.createdAt)}</small><span className="ba-visually-hidden"> · {outcome(run)}</span>
           </button></div>)}
         {now && <div className="ba-jstep">{detail.journey.length > 0 && <Icon name="arrow-right" size={12} />}
           <span className="ba-jnext">Now: {now.status === "waiting" ? "Waiting" : now.status === "needs" ? "Needs input" : nowLabel[now.kind]}{nowStage ? ` · ${nowStage}` : ""}</span></div>}
@@ -452,7 +460,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     <section><h3>Brief against result</h3>{!detail.hasBrief ? <ArchiveEmpty title="No brief">This run had no brief.</ArchiveEmpty> : <ul className="ba-criteria">{detail.criteria.map(({ index, text, verdict }) => {
       const met = verdict?.met;
       return <li key={index}><span role="img" className={`ba-tick ${met === true ? "ok" : met === false ? "bad" : "mid"}`} aria-label={met === true ? "Met" : met === false ? "Not met" : "Not checked"}>{met === true ? "✓" : met === false ? "✕" : "·"}</span>
-        <span>{text}</span><small>{met == null ? "No verdict recorded" : "lead verified"}{verdict?.evidence && <> · {verdict.evidence}</>}</small></li>;
+        <span><InlineNote text={text} /></span><small>{met == null ? "No verdict recorded" : "lead verified"}{verdict?.evidence && <> · <InlineNote text={verdict.evidence} /></>}</small></li>;
     })}</ul>}</section>
     <div role="tablist" aria-label="Run details" className="ba-tabs" onKeyDown={event => {
       const next = event.key === "ArrowRight" ? (tabIndex + 1) % tabs.length : event.key === "ArrowLeft" ? (tabIndex + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
@@ -463,11 +471,11 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
       {tab === "Members" && (detail.members.length ? detail.members.map((member, index) => <ArchiveEntry key={index}
         mark={member.agent && <span aria-hidden><AgentAvatar agent={member.agent} model={member.model} size={23} /></span>}
         label={<><b>{member.role}</b><span className="ba-mono">{[member.agent, member.model].filter(Boolean).join(" / ")}</span></>}
-        state={member.state} result={member.result}
+        state={member.state} result={member.result && <InlineNote text={member.result} />}
       />) : <ArchiveEmpty title="No members recorded"><span>No members took part in this run.</span></ArchiveEmpty>)}
       {tab === "Tasks" && (detail.tasks.length ? detail.tasks.map(task => <ArchiveEntry key={task.id}
-        mark={<span className="ba-mono ba-entry-id">{task.id}</span>} label={<b>{task.title}</b>} state={task.state}
-        result={[task.owner, task.result, task.sentBack && "sent back"].filter(Boolean).join(" · ")}
+        mark={<span className="ba-mono ba-entry-id">{task.id}</span>} label={<b><InlineNote text={task.title} /></b>} state={task.state}
+        result={<>{task.owner}{task.owner && task.result && " · "}{task.result && <InlineNote text={task.result} />}{task.sentBack && (task.owner || task.result ? " · sent back" : "sent back")}</>}
       />) : <ArchiveEmpty title="No tasks recorded"><span>This run has no task board entries.</span></ArchiveEmpty>)}
       {tab === "Decisions and checks" && (detail.decisions.length ? detail.decisions.map((decision, index) => <ArchiveEntry key={index}
         mark={<Icon name={decision.by === "exit code" ? "terminal" : "clipboard"} />}
