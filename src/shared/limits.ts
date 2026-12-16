@@ -46,8 +46,8 @@ export function expiresAt(entry: { lastHitAt: string; resetsAt: string | null })
 
 type OwnerSettings = { agents?: Partial<Record<LimitAgent, { limitPhrases?: readonly string[] }>> };
 
-export function ownerLimitMatchers(settings: unknown, agent: LimitAgent): LimitMatcher[] {
-  const phrases = (settings as OwnerSettings | null | undefined)?.agents?.[agent]?.limitPhrases;
+export function ownerLimitMatchers(settings: OwnerSettings | null | undefined, agent: LimitAgent): LimitMatcher[] {
+  const phrases = settings?.agents?.[agent]?.limitPhrases;
   if (!Array.isArray(phrases)) return [];
   return phrases.slice(0, 20).flatMap((value: unknown, index) => {
     if (typeof value !== "string") return [];

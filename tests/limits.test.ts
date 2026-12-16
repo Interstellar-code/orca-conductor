@@ -142,6 +142,24 @@ describe("matcher configuration", () => {
     expect(matchers[0]).toMatchObject({ id: "owner:claude:1", agent: "claude", source: "owner", match: { phrase: "Account limit reached" } });
   });
 
+  it("reads only the selected agent's first twenty structurally configured phrases", () => {
+    const longest = "x".repeat(120);
+    const settings = { agents: {
+      claude: { limitPhrases: ["  abcdef  ", ` ${longest} `, ...Array.from({ length: 18 }, (_, i) => `Rate limited ${i}`), "One too many"] },
+      omp: { limitPhrases: ["Owner quota exhausted"] },
+    } } as const;
+
+    const claude = ownerLimitMatchers(settings, "claude");
+    expect(claude).toHaveLength(20);
+    expect(claude[0]?.match).toEqual({ phrase: "abcdef" });
+    expect(claude[1]?.match).toEqual({ phrase: longest });
+    expect(claude[19]).toMatchObject({ id: "owner:claude:19", match: { phrase: "Rate limited 17" } });
+    expect(ownerLimitMatchers(settings, "omp")).toMatchObject([
+      { id: "owner:omp:0", source: "owner", match: { phrase: "Owner quota exhausted" } },
+    ]);
+    expect(ownerLimitMatchers(settings, "codex")).toEqual([]);
+  });
+
   it("keeps model keys as launched and uses default when absent", () => {
     expect(limitKey("claude", "haiku")).toBe("claude:haiku");
     expect(limitKey("claude", undefined)).toBe("claude:default");
