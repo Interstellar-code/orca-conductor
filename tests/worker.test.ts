@@ -963,6 +963,69 @@ describe("factory lead limit handling", () => {
     expect(store.get(run!.id)?.endReason).toBe("replaced");
   });
 
+  it.each(["working", "blocked"] as const)("waits for a retired failed member that is still %s until the terminal is proven gone", async (live) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    await store.mutate(run!.id, (current) => updateMember(
+      upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, at),
+      "builder", { state: "failed", retired: true }, at));
+    fake.idle(original);
+    fake.agents.set("builder", { ...fake.agents.get(original)!, terminalId: "builder", state: live, at: Date.now() - 60_000 });
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    // Orca may retain the last reported working state after the terminal disappears.
+    fake.gone.add("builder");
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("moves past a member still recorded as working once its terminal is proven gone", async () => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: "builder", role: "writer", title: "Builder", task: "Write" }, clock()));
+    fake.idle(original);
+    fake.gone.add("builder");
+    await emit(hit());
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it("requires two consecutive scoped answers before treating a busy chat member as gone", async () => {
+    let agents: { sessionId: string; state: string }[] | undefined;
+    const call = vi.fn(async (_method: string, _args?: unknown) => {
+      if (!agents) throw new Error("host unavailable");
+      return { agents };
+    });
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { engine, emit, hit, original, run } = await factory(settings);
+    const id = "structured-agent-session-builder";
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, clock()));
+    fake.idle(original);
+    fake.agents.set(id, { ...fake.agents.get(original)!, terminalId: id, sessionId: "member-session", state: "blocked", at: Date.now() - 60_000 });
+    await emit(hit());
+    agents = [{ sessionId: "member-session", state: "blocked" }];
+    await engine.tick();
+    agents = [];
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    agents = undefined;
+    await engine.tick();
+    agents = [];
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").map(([, args]) => args)).toEqual(
+      Array.from({ length: 5 }, () => ({ workspaceId: "w" })));
+  });
+
   it("cancels a member wait without sending its reset notice while a replacement starts", async () => {
     const settings = defaultFactorySettings();
     settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };

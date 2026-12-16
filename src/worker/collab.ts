@@ -31,7 +31,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
-import { LaunchRefused, type AgentRow, type LaunchNote, type OrcaAdapter } from "./adapter";
+import { LaunchRefused, type AgentRow, type AgentState, type LaunchNote, type OrcaAdapter } from "./adapter";
 import type { LeadLimited } from "./engine";
 import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } from "./approvals";
 import { asCaller, type Caller as ShellCaller } from "./caller";
@@ -125,7 +125,7 @@ let memberLimits: MemberLimitsDeps | undefined;
 const LIMIT_CLAIMS_HELD = "Your usage limit is still pending. Your tasks and claims stay with you until this turn settles or the wait ends.";
 const limitRecovery = new Set<string>();
 const chatMisses = new Map<string, number>();
-const leadChatMisses = new Map<string, number>();
+const scopedChatMisses = new Map<string, number>();
 const closingLeads = new Set<string>();
 
 export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps): void {
@@ -135,7 +135,7 @@ export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: t
   approvalKickoff = approvals;
   memberLimits = limits;
   chatMisses.clear();
-  leadChatMisses.clear();
+  scopedChatMisses.clear();
   roleChecks = commands && createRoleStartCheck({ store: runs, commands, settings: readFactorySettings,
     advance, log: (message) => adapter.orca.log(message) });
   orchestra = new Orchestra(adapter, (leadId) => store.lead(leadId)?.terminalId ?? null);
@@ -1447,6 +1447,33 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
   }
 }
 
+async function scopedChatState(id: string, key: string, workspaceId: string | null, savedSessionId?: string | null): Promise<AgentState | "gone" | null> {
+  const adapter = orca();
+  const known = adapter.agents.get(id);
+  if (known && Date.now() - known.at < 15_000) {
+    scopedChatMisses.delete(key);
+    return known.state;
+  }
+  const { api, host } = adapter.orca;
+  const sessionId = savedSessionId ?? known?.sessionId;
+  if (!workspaceId || !sessionId || !(api.major > 1 || api.minor >= 10)) return null;
+  try {
+    const { agents } = await host.call<{ agents: AgentRow[] }>("agents.list", { workspaceId });
+    const row = agents.find((agent) => agent.sessionId === sessionId);
+    if (row) {
+      scopedChatMisses.delete(key);
+      return row.state;
+    }
+    const misses = (scopedChatMisses.get(key) ?? 0) + 1;
+    scopedChatMisses.set(key, misses);
+    return misses >= 2 ? "gone" : null;
+  } catch (error) {
+    scopedChatMisses.delete(key);
+    adapter.orca.log(`limits: could not read agents in the workspace: ${String(error)}`);
+    return null;
+  }
+}
+
 async function leadLimitState(lead: LeadSession): Promise<"idle" | "gone" | null> {
   const id = lead.terminalId;
   const adapter = orca();
@@ -1454,43 +1481,27 @@ async function leadLimitState(lead: LeadSession): Promise<"idle" | "gone" | null
     if (!await adapter.terminalAlive(id)) return "gone";
     return await isIdleAgent(id, lead.workspaceId) && (adapter.stateOf(id) ?? await adapter.probeState(id)) === "done" ? "idle" : null;
   }
-
-  const key = `${id}/${lead.createdAt}`;
-  const known = adapter.agents.get(id);
-  if (known && Date.now() - known.at < 15_000) {
-    leadChatMisses.delete(key);
-    return known.state === "done" ? "idle" : null;
-  }
-  const { api, host } = adapter.orca;
-  const sessionId = lead.agentSessionId ?? known?.sessionId;
-  if (!lead.workspaceId || !sessionId || !(api.major > 1 || api.minor >= 10)) return null;
-  try {
-    const { agents } = await host.call<{ agents: AgentRow[] }>("agents.list", { workspaceId: lead.workspaceId });
-    const row = agents.find((agent) => agent.sessionId === sessionId);
-    if (row) {
-      leadChatMisses.delete(key);
-      return row.state === "done" ? "idle" : null;
-    }
-    const misses = (leadChatMisses.get(key) ?? 0) + 1;
-    leadChatMisses.set(key, misses);
-    return misses >= 2 ? "gone" : null;
-  } catch (error) {
-    leadChatMisses.delete(key);
-    adapter.orca.log(`limits: could not read agents in the lead's workspace: ${String(error)}`);
-    return null;
-  }
+  const state = await scopedChatState(id, `${id}/${lead.createdAt}`, lead.workspaceId, lead.agentSessionId);
+  return state === "done" ? "idle" : state === "gone" ? state : null;
 }
 
 export async function replacementBusy(intent: ReplacementIntent): Promise<string | null> {
   const run = intent.predecessorRunId ? store.get(intent.predecessorRunId) : undefined;
   if (run?.status === "active") {
-    const member = run.members.find((entry) => {
-      if (entry.limit?.outcome === "stopping" || entry.state === "working" || entry.state === "attention") return true;
-      if (entry.retired || entry.closedAt) return false;
-      const live = orca().stateOf(entry.agentId);
-      return live === "working" || live === "blocked";
-    });
-    if (member) return member.title;
+    const adapter = orca();
+    for (const member of run.members) {
+      if (member.limit?.outcome === "stopping") return member.title;
+      if (member.closedAt) continue;
+      const id = member.agentId;
+      const assigned = member.state === "working" || member.state === "attention";
+      if (isChatHandle(id)) {
+        const live = await scopedChatState(id, `${run.id}/${id}`, run.workspaceId, member.limit?.sessionId);
+        if (live !== "gone" && (live === null || assigned || live === "working" || live === "blocked")) return member.title;
+      } else {
+        const live = adapter.stateOf(id);
+        if ((assigned || live === "working" || live === "blocked") && await adapter.terminalAlive(id)) return member.title;
+      }
+    }
     if (isStaffing(run.id)) return "A teammate still starting";
   }
   const lead = store.lead(intent.predecessorLeadId);
