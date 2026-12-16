@@ -21,7 +21,7 @@ function atLocalTime(day: Date, time: string, offset = 0): Date {
   return local;
 }
 
-function quietWindow(q: QuietHours, day: Date, offset = 0) {
+export function quietWindow(q: QuietHours, day: Date, offset = 0) {
   return {
     start: atLocalTime(day, q.from, offset),
     end: atLocalTime(day, q.to, offset + Number(q.from > q.to)),
