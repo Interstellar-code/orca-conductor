@@ -5,7 +5,7 @@ Review: egm-required
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .conductor/teams/plan-build.team.json
+Team: .conductor/teams/m5-build.team.json
 
 ## Goal
 
@@ -22,7 +22,7 @@ Part of [M5: Runs unattended](./M5-RunsUnattended.md): section 2 (what M4 hands 
 
 Depends on: [M2F5.6](./M2F5.6-FactoryContracts.md) (events, `awaiting.code`), [M2F6](./M2F6-Intake.md) (GitHub client), [M2F8](./M2F8-WorkstreamEngine.md) (`engine.onTick`), [M2F9](./M2F9-GatesAndPause.md) (gate and escalation events, pause), [M2F10](./M2F10-ApprovalsQueue.md) (cards), [M4F12.1](./M4F12.1-BoardShell.md) (`BoardRoute`, `ITEM_STATE_ICONS`), [M4F12.5](./M4F12.5-ActivityTab.md) (rows, targets), [M4F13.1](./M4F13.1-WorkstreamsDisplay.md) and [M4F13.2](./M4F13.2-WorkstreamsEdit.md) (gate panel), [M4F15.1](./M4F15.1-SettingsShellIntakeAutomations.md) (registry, `settingsPatch`, `PATCHABLE_PATHS`). Within M5: F16.2 (the one schema commit with `notifications` and `digest`, the limit events), F16.3, F17.2 (`startHold`, quiet hours, stall escalations) and the S2 spike findings T1 to T4 (click behaviour, loss while Orca is closed).
 
-Team: `plan-build`, not `ui-build`: two thirds of the work is worker code. `builder-ui` builds the screens (one section, one row, one view, one sentence) and `reviewer` does the board comparison (Task 13).
+Team: `m5-build`, as for all M5 features; two thirds of the work is worker code. `builder-ui` builds the screens (one section, one row, one view, one sentence) and `reviewer` does the board comparison (Task 13).
 
 Hidden, not faked: Jev (F22), Commands (F20), UI evidence (F21), Telegram (v2), Skills warnings (F19), host text, and the design's "a line in the conductor chat" (decision 6).
 
@@ -134,8 +134,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - After: 1
 - Files: `src/worker/notify.ts`, `src/worker/adapter.ts`, `src/worker/main.ts`, `tests/notify.test.ts`
 - Done when: `npm test -- tests/notify.test.ts` and `npm run typecheck` pass with fake adapter, event log, `quietNow` and clock: one event gives one notification; a restart mid-way gives none extra; switches off give none; pause alone never defers; a quiet-hours hold defers to `until` (also when paused) and releases oldest first; 5 due entries become one summary; a failed `notify` stays pending, retries after 5 min and after 24 h writes one `notify-failed` event; a limit swap followed by an `out-of-credits` escalation sends one and `limit-hit` alone sends none; startup catch-up delivers once.
-- Detail: `OrcaAdapter.notify` returns `{ ok }` (Requirement 6); keep both old callers working. Chain `eventLog.onChange`, do not replace it. Register `drain` on `engine.onTick` (from M2F8) and a one-minute timer.
-- Restart test interrupts just before and just after the single `notify-state.json` replacement: no cursor-only advance, no duplicate notification.
+- Detail: `OrcaAdapter.notify` returns `{ ok }` (Requirement 6); keep both old callers working. Chain `eventLog.onChange`, do not replace it. Register `drain` on `engine.onTick` (from M2F8) and a one-minute timer. Restart test interrupts just before and just after the single `notify-state.json` replacement: no cursor-only advance, no duplicate notification.
 
 ### 3. GitHub comment on an escalated item
 - Role: builder-core
@@ -156,8 +155,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - After: 2, 4
 - Files: `src/worker/digest.ts`, `src/worker/api.ts`, `src/worker/main.ts`, `src/worker/client.ts`, `tests/digest-timer.test.ts`
 - Done when: `npm test -- tests/digest-timer.test.ts tests/socket.test.ts tests/client.test.ts` and `npm run typecheck` pass: `dueSlots` is correct for a normal day, a slot already done, a 13 h late slot (skipped), a 2 h late slot (sent late), spring and autumn DST changes, two slots, `digest.enabled` false; a due slot saves the file, writes one `digest-built` event per project with content and queues one notification; an empty day writes nothing; `api.digest` returns the saved view or `gone`; `orca-conductor digest --send` builds and delivers once.
-- Detail: Requirements 13 to 15. The CLI verb is one `case` line in `src/worker/client.ts`; keep socket ownership checks. Prune digests to 14.
-- Also test: two projects with different slots each get their own shipments; a changed slot keeps the project's cutoff; `--send` leaves it unchanged.
+- Detail: Requirements 13 to 15. The CLI verb is one `case` line in `src/worker/client.ts`; keep socket ownership checks. Prune digests to 14. Also test: two projects with different slots each get their own shipments; a changed slot keeps the project's cutoff; `--send` leaves it unchanged.
 
 ### 6. Strings, patchable paths and fixtures
 - Role: builder-ui
@@ -218,7 +216,7 @@ Q4 â€” Is the digest route `{ tab: "activity", digest }` or a tab of its own? â€
 - After: 11, 12
 - Files: none
 - Done when: each scenario at 1400 px, and `notifications`, `digest-open` and `digest-row-on` at 1100 and 800 px, is compared with `Factory.dc.html` and `FactoryNotifyStates.dc.html`; only the listed departures remain; the report names each harness URL.
-- Detail: stands in for `ui-verifier`, which `plan-build` lacks.
+- Detail: written before `m5-build`, whose `ui-verifier` also passes each UI task.
 - Screens: states notifications, digest-row-on, digest-open and block-gate-notify; boards Factory.dc.html and FactoryNotifyStates.dc.html
 
 ### 14. Document

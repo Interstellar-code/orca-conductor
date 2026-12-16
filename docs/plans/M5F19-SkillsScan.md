@@ -5,7 +5,7 @@ Review: egm-required
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .conductor/teams/plan-build.team.json
+Team: .conductor/teams/m5-build.team.json
 
 ## Goal
 

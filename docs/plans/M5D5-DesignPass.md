@@ -5,7 +5,7 @@ Review: egm-required
 Mode: team
 Rounds: 2
 Plan approval: no
-Team: .conductor/teams/ui-build.team.json
+Team: .conductor/teams/m5-build.team.json
 
 ## Goal
 
@@ -161,7 +161,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Detail: If D4 is not merged or the note is missing, stop and tell the lead (K1). Edit nothing.
 
 ### 2. Board: header, Overview, Approvals, Runs, Activity
-- Role: builder-docs
+- Role: builder-tests-docs
 - After: 1
 - Files: docs/designs/project/Factory.dc.html
 - Done when: rows R16.3a, R16.3c, R16.3d, R16.3e, R16.3f, R17.1a, R17.2b (Overview), R17.2c, R18b (Activity row) and R19b of the Per-feature table are drawn with the Changes table's wording; the quiet-hours banner and the three escalation cards exist; `rg -n "Haiku 5.5 limited|of 6 slots|nudges teams|Retry on Opus 5.5|out of credits|1 replaced|Skills: |Moved ui from|Stall watch nudged|Quiet hours until 07:00|Daily digest" docs/designs/project/Factory.dc.html` finds each string at least once; `rg -ni "jev|ubuntu|telegram|conductor chat" docs/designs/project/Factory.dc.html` finds nothing; the board script passes `node --check`.
@@ -169,7 +169,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Detail: Port the hidden rows from the pre-D4 commit into D4's version of each kept block (D4's header, Approvals, Runs, Activity and Overview edits stay), then apply the Changes table. Rows of a restored block whose text is Jev or Ubuntu are rewritten per Requirement 5; do not restore the Decisions filter or Jev rows.
 
 ### 3. Board: Settings
-- Role: builder-docs
+- Role: builder-tests-docs
 - After: 2
 - Files: docs/designs/project/Factory.dc.html
 - Done when: rows R16.3b, R16.3g, R17.1b, R17.2a, R17.2b (Stall watch row), R17.2d, R18a, R18b (Daily digest row) and R19a are drawn; the section list has Agents and Skills under "Agents and tools" and Intake, Capacity, Notifications and Archive in Factory (Decision 3); `rg -n "Capacity and hosts|Team runs host|Conductor host|Ubuntu|conductor chat|Claude · Haiku 5.5 · low" docs/designs/project/Factory.dc.html` finds nothing in Settings (the last pattern is the old Runs-as picker); `rg -n "Conductor · no agent" ...` finds the Stall watch and Daily digest rows; the Gates note names three limits; the Notifications row reads "nothing reaches you; it arrives at 07:00" and has the GitHub comment switch and the hold switch; every "Settings ›" link points at a section that exists; the script passes `node --check`.
@@ -185,7 +185,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Detail: `Role.fallback` is optional and the field sits under Model. The gate sentence goes under "Escalate after"; do not change D4's wording of that field.
 
 ### 5. Rebuild and test pages
-- Role: builder-docs
+- Role: builder-tests-docs
 - After: 4
 - Files: docs/designs/project/WorkstreamFlow.js, docs/designs/src/wsflow/test/u1.html, docs/designs/src/wsflow/test/u2.html, docs/designs/src/wsflow/test/c1.html
 - Done when: `cd docs/designs/src/wsflow && node build.mjs` succeeds; each remaining test page, opened in headless Chrome (`--headless=new --virtual-time-budget=9000 --window-size=1440,1500 --dump-dom`), ends with `<pre id="res">` showing `err:[]`; `git diff --stat` shows `WorkstreamFlow.js` changed only by the rebuild.
@@ -193,7 +193,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Detail: Edit a test page only if a restored element needs a new click step.
 
 ### 6. canvas.json
-- Role: builder-docs
+- Role: builder-tests-docs
 - After: 3, 5
 - Files: docs/designs/project/canvas.json
 - Done when: reserve y 6200, x = 1480 × n (F16.3 at 0, F17.1 at 1, F17.2 at 2, F18 at 3, F19 at 4), below D4's maximum bottom y 6100; preserve D4 entries, validate JSON and confirm `boardHidden` no longer names M5 items while retaining F20 to F22 and Telegram, `factoryNote` lists nine Settings sections, and note positions are unchanged.
