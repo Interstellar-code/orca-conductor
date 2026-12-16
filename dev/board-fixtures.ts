@@ -47,16 +47,18 @@ export function boardSkillsView(scenario: string): SkillsView {
   const missing = scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable";
   const route = { tab: "workstreams" as const, projectId, workstream: "development", block: "build" };
   const roleRoute = { tab: "teams" as const, projectId, team: ".conductor/teams/plan-build.team.json" };
+  const planningRoute = { ...roleRoute, team: ".conductor/teams/plan-review.team.json" };
+  const designRoute = { ...roleRoute, team: ".conductor/teams/ui-polish.team.json" };
   const givenTo: SkillsView["givenTo"] = scenario === "skills-empty-given-to" ? {} : {
-    codegraph: [{ label: "plan-build · builder", route: roleRoute }, { label: "stage Build", route }],
+    codegraph: [{ label: "Build · builder", route: roleRoute }, { label: "stage Build", route }],
     impeccable: [{ label: "stage UI fix", route: { ...route, workstream: "support", block: "ui" } }],
-    orchestration: [{ label: "plan-review · lead", route: roleRoute }],
-    "accessibility-review": [{ label: "ui-polish · designer", route: roleRoute }],
+    orchestration: [{ label: "plan-review · planner", route: planningRoute }],
+    "accessibility-review": [{ label: "ui-polish · designer", route: designRoute }],
   };
-  if (scenario === "skills-long-given-to") givenTo.codegraph = Array.from({ length: 8 }, (_, i) => ({ label: `plan-build · role-${i + 1}`, route: roleRoute }));
+  if (scenario === "skills-long-given-to") givenTo.codegraph = Array.from({ length: 8 }, () => ({ label: "Build · builder", route: roleRoute }));
   const problems: SkillsView["problems"] = scenario.startsWith("ws-block-skill-")
     ? [{ name: missing, kind: "skill", agents: isPartial ? ["claude"] : ["claude", "codex"], allMissing: !isPartial, label: "stage Build", route }]
-    : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: roleRoute }];
+    : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: designRoute }];
   const unreadable = { kind: "failed" as const, text: "Orca could not read skills." };
   const never = scenario === "skills-never-scanned" || scenario === "role-unknown-scan";
   const scan: SkillsScan = {
@@ -235,6 +237,8 @@ export const boardTeamsFixture: TeamsView = {
         { ...planBuildPreset.team.roles[0]!, folders: ["src/"], instructions: "Build the approved change." },
         { ...planBuildPreset.team.roles[2]!, instructions: "Check correctness and regression coverage." },
       ] }, errors: [], digest: "fixture" },
+    { file: ".conductor/teams/plan-review.team.json", title: "plan-review", team: { ...PRESET_TEAMS.find(({ id }) => id === "plan-review")!.team, name: "plan-review" }, errors: [], digest: "fixture" },
+    { file: ".conductor/teams/ui-polish.team.json", title: "ui-polish", team: { ...planBuildPreset.team, name: "ui-polish", roles: [{ ...planBuildPreset.team.roles[0]!, name: "designer" }] }, errors: [], digest: "fixture" },
     { file: ".conductor/teams/qa-unused.team.json", title: "QA spare", team: { ...planBuildPreset.team, name: "QA spare",
       goal: "Verify the delivered change.", roles: [] }, errors: [], digest: "fixture" },
     { file: brokenTeamFile, title: "broken", team: null, errors: ["Invalid JSON: unexpected end of input."], digest: "fixture" },
