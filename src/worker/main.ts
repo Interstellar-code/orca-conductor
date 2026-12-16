@@ -30,7 +30,7 @@ import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN } from "../shared/client-help";
 import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps } from "./collab";
+import { endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -39,7 +39,7 @@ import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
-import { FactorySettingsSchema } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
@@ -59,6 +59,8 @@ import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./i
 import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
+import { modelChoices } from "./model-choices";
+import { OrcaModels } from "./orca-models";
 import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
@@ -592,7 +594,6 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     orca.log(`intake recovery: ${String(error)}`);
   });
   checkActive();
-  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands);
   const problems: string[] = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
 
@@ -615,7 +616,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const agent = LIMIT_AGENTS.find((name) => name === runtime?.agent);
     if (!runtime || !agent) return undefined;
     const recordedRunId = member?.dispatchedFor ?? member?.launchedFor?.runId;
-    const run = member ? (recordedRunId ? store.get(recordedRunId) : store.memberRun(id)) : store.leadRun(id, true);
+    const run = member ? store.memberRun(id) ?? (recordedRunId ? store.get(recordedRunId) : undefined) : store.leadRun(id, true);
     return {
       agent, model: runtime.model, role: member ? "member" : "lead", memberRole: member?.role,
       surface: member?.surface ?? (isChatHandle(id) ? "chat" : "terminal"), createdAt: member?.createdAt ?? lead?.createdAt,
@@ -657,8 +658,37 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     appendEvent: (input, at) => eventLog.append(input, at),
     log: (message) => orca.log(message),
   });
+  const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
+  initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
+    async settings(run) {
+      const lead = store.lead(run.leadAgentId);
+      const projectId = run.projectId ?? lead?.projectId;
+      if (!projectId && !lead?.path) return { ok: true, settings: defaultFactorySettings() };
+      const selected = await factoryRoot(adapter, projectId ? { projectId } : { workspacePath: lead?.path });
+      if (!selected.ok) return !projectId && selected.error.code === "no_project"
+        ? { ok: true, settings: defaultFactorySettings() } : { ok: false, message: selected.error.message };
+      const config = await readFactorySettings(selected.root);
+      return config.ok ? { ok: true, settings: config.settings } : { ok: false, message: `${config.error.path}: ${config.error.message}` };
+    },
+    isLimited: limits.isLimited,
+    choices: async (agent) => (await modelChoices(agent, false, {
+      orca: (name, wait) => models.list(name, wait), cli: (name) => adapter.agentModels(name),
+    })).models,
+    appendEvent: (input, at) => eventLog.append(input, at),
+  });
+  const limitDecisions = new Map<string, Promise<void>>();
+  const stopLimitListener = limits.onLimitHit((hit) => {
+    if (hit.role === "lead" || !hit.runId) return;
+    const job = (limitDecisions.get(hit.sessionId) ?? Promise.resolve())
+      .then(() => onMemberLimit(hit.runId, hit))
+      .catch((error) => orca.log(`limits: member decision: ${String(error)}`))
+      .finally(() => { if (limitDecisions.get(hit.sessionId) === job) limitDecisions.delete(hit.sessionId); });
+    limitDecisions.set(hit.sessionId, job);
+    return job;
+  });
+  const stopLimitTick = engine.onTick("member-limits", reconcileMemberLimits);
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
@@ -940,16 +970,24 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   void updateStatusBar();
 
   // ----- Agent status
-  orca.events.on("agent.status.changed", (payload) => {
+  const statusTurns = new Map<string, Promise<void>>();
+  const stopStatus = orca.events.on("agent.status.changed", (payload) => {
     // A chat's status carries no terminal id: its pane key names the chat.
     const terminalId = OrcaAdapter.handleOf(payload) ?? undefined;
     if (process.env.AGENT_TEAM_DEBUG || debugStatus) {
       const role = store.lead(terminalId) ? "lead" : store.member(terminalId)?.title ?? "-";
       orca.log(`status ${role} ${terminalId?.slice(5, 13)} ${payload.state} main=${payload.mainAgent?.state ?? "-"}/${payload.mainAgent?.outcome ?? "-"}`);
     }
-    adapter.noteStatus({ ...payload, terminalId });
-    void onAgentStatus({ ...payload, terminalId }).catch((error) => orca.log(`status: ${String(error)}`));
-    void limits.observeStatus({ ...payload, terminalId }).catch((error) => orca.log(`limits: ${String(error)}`));
+    if (!terminalId) return;
+    const status = { ...payload, terminalId };
+    adapter.noteStatus(status);
+    const job = (statusTurns.get(terminalId) ?? Promise.resolve()).then(async () => {
+      await limits.observeStatus(status).catch((error) => orca.log(`limits: ${String(error)}`));
+      await limitDecisions.get(terminalId);
+      await onAgentStatus(status);
+    }).catch((error) => orca.log(`status: ${String(error)}`))
+      .finally(() => { if (statusTurns.get(terminalId) === job) statusTurns.delete(terminalId); });
+    statusTurns.set(terminalId, job);
   });
   orca.events.on("workspace.removed", (payload: { workspaceId: string; path: string }) => {
     void (async () => {
@@ -1056,6 +1094,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      stopStatus.dispose();
+      stopLimitListener();
+      stopLimitTick();
       limits.stop();
       reviews.stop();
       stopHandler.dispose();

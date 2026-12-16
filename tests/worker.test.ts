@@ -13,7 +13,8 @@ import { ApprovalJournal } from "../src/worker/approvals-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import * as factorySettingsModule from "../src/worker/factory-settings";
 import { createBoardOwner } from "../src/worker/board-owner";
-import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
+import { advance, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits } from "../src/worker/collab";
+import * as collaborationModule from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
 import * as limitsModule from "../src/worker/limits";
@@ -28,12 +29,13 @@ import { closingOf, criteriaOf } from "../src/shared/archive-detail";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 import type { Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
 import type { LimitsView } from "../src/shared/views";
+import type { AppendFactoryEventInput } from "../src/shared/work-items";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -75,7 +77,7 @@ class FakeOrca extends OrcaAdapter {
   override async listWorkspaces(): Promise<WorkspaceRow[]> {
     return [];
   }
-  override async launch(input: { path: string; agent: string; model?: string; effort?: string; prompt: string; surface?: "chat" | "terminal" }) {
+  override async launch(input: Parameters<OrcaAdapter["launch"]>[0]): ReturnType<OrcaAdapter["launch"]> {
     const terminalId = `term_m${this.next++}`;
     const surface = input.surface ?? "terminal";
     this.launched.push({ terminalId, agent: input.agent, model: input.model, prompt: input.prompt, surface });
@@ -662,6 +664,451 @@ beforeEach(async () => {
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
+});
+
+describe("member limit fallback", () => {
+  let settings: FactorySettings;
+  let events: AppendFactoryEventInput[];
+  let limited: Set<string>;
+  let strategy: "replace" | "lead-reassign";
+  let shutdown: boolean;
+  let badSettings: string | null;
+
+  function connect() {
+    initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }),
+      "/plugins/conductor/bin/agent-team", undefined, undefined, {
+        settings: async () => badSettings ? { ok: false, message: badSettings } : { ok: true, settings },
+        isLimited: (agent, model) => limited.has(`${agent}:${model ?? "default"}`)
+          ? { since: new Date().toISOString(), resetsAt: null } : null,
+        appendEvent: (event) => { events.push(event); },
+        strategy, shutdown,
+      });
+  }
+
+  beforeEach(() => {
+    settings = defaultFactorySettings();
+    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.fallbacks = { "claude:haiku": ["codex:gpt-5.5"] };
+    limited = new Set();
+    events = [];
+    strategy = "replace";
+    shutdown = false;
+    badSettings = null;
+    connect();
+  });
+
+  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId }: {
+    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string;
+  } = {}) {
+    const session = { ...lead("team"), projectId: projectId ?? null };
+    if (formed) session.team = pooled("team");
+    if (roleName !== "writer" || chat || omp) {
+      session.team.roles = session.team.roles.map((role) => role.name === "writer"
+        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }) } : role);
+    }
+    await store.setLead(session);
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    if (chat) {
+      const launch = fake.launch.bind(fake);
+      vi.spyOn(fake, "launch").mockImplementation(async (input) => {
+        const started = await launch(input);
+        if (input.surface !== "chat") return started;
+        const id = `structured-agent-session-${started.terminalId}`;
+        const row = fake.agents.get(started.terminalId)!;
+        fake.agents.delete(started.terminalId);
+        fake.agents.set(id, { ...row, terminalId: id });
+        fake.launched.at(-1)!.terminalId = id;
+        return { ...started, terminalId: id };
+      });
+    }
+    const brief = await shim("lead1", "brief", {
+      brief: { title: "Notes", goal: "Write notes", requirements: ["Write"], acceptance: ["Done"] },
+      tasks: [{ title: "Write notes", role: roleName, files: ["notes/todo.txt"], ...(formed && { candidate: "fast" }) }],
+    });
+    expect(brief.isError).toBe(false);
+    await store.setPendingBrief("lead1", { ...store.pendingBrief("lead1")!, confirmedBy: "panel" });
+    expect((await shim("lead1", "kickoff", { userConfirmation: "confirmed" })).isError).toBe(false);
+    const run = store.leadRun("lead1", true)!;
+    const member = fake.launched.find((entry) => entry.prompt.includes(`You are "${roleName}"`))!.terminalId;
+    expect((await shim(member, "task", { action: "claim" })).isError).toBe(false);
+    fake.idle("lead1");
+    return { runId: run.id, member };
+  }
+
+  function hit(runId: string | null, member: string, overrides: Partial<limitsModule.LimitHit> = {}): limitsModule.LimitHit {
+    const now = new Date().toISOString();
+    return { key: "claude:haiku", agent: "claude", model: "haiku", sessionId: member,
+      role: "member", runId, memberRole: "writer", projectId: null, workspaceId: "w",
+      source: "screen", scope: "model", matcherId: null, quote: null, since: now,
+      resetsAt: null, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), firstForKey: true, ...overrides };
+  }
+
+  async function restart() {
+    store = new Store(join(root, ".data"));
+    await store.load();
+    connect();
+  }
+
+  it.each(["replace", "lead-reassign"] as const)("fences claimed work until idle and settles once with %s after restart", async (choice) => {
+    strategy = choice;
+    connect();
+    const { runId, member } = await start({ roleName: "ui", projectId: "test-project" });
+    const before = store.get(runId)!;
+    expect(before.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member, path: "notes/todo.txt" })]));
+    await onMemberLimit(runId, hit(runId, member));
+    await onMemberLimit(runId, hit(runId, member));
+    expect(store.get(runId)).toMatchObject({ tasks: [{ id: "T1", state: "doing", owner: member }],
+      members: [{ agentId: member, retired: true, limit: { outcome: "stopping" } }],
+      swaps: [{ outcome: "stopping", fromAgentId: member }] });
+    expect(store.get(runId)!.claims).toEqual(before.claims);
+    expect(fake.launched).toHaveLength(1);
+    await restart();
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    const after = store.get(runId)!;
+    expect(after.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(after.swaps).toHaveLength(1);
+    expect(after.swaps![0]).toMatchObject({ outcome: choice === "replace" ? "swapped" : "lead-reassign" });
+    if (choice === "replace") {
+      expect(fake.launched).toHaveLength(2);
+      expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(after.roleRuntime?.ui).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(after.swaps![0]!.toAgentId).toBe(fake.launched[1]!.terminalId);
+      const successor = fake.launched[1]!.terminalId;
+      expect(after.members).toEqual(expect.arrayContaining([
+        expect.objectContaining({ agentId: member, replacedBy: successor }),
+        expect.objectContaining({ agentId: successor, title: "ui 2", replaces: member }),
+      ]));
+      await store.mutate(runId, (run) => ({
+        ...run, members: run.members.map((entry) => entry.agentId === successor
+          ? { ...entry, dispatchedAt: new Date(Date.now() - 20_000).toISOString() } : entry),
+      }));
+      await onAgentStatus({ terminalId: successor, state: "working" });
+      fake.idle(successor);
+      await onAgentStatus({ terminalId: successor, state: "done", mainAgent: { outcome: "success" } });
+      expect(fake.sent).toContainEqual({ terminalId: successor, text: expect.stringContaining("Write notes") });
+      expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: successor });
+    } else {
+      expect(fake.launched).toHaveLength(1);
+      expect(after.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: member });
+      expect(after.posts.some((post) => /limit/i.test(post.text))).toBe(true);
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "conductor", action: "member-swapped", projectId: "test-project", runId,
+      data: { role: "ui", from: "claude:haiku", fromAgentId: member, to: choice === "replace" ? "codex:gpt-5.5" : null,
+        cause: "limit", toAgentId: after.swaps![0].toAgentId, taskIds: "T1", strategy: choice } });
+  });
+
+  it("completes a fenced terminal swap after restart when the old terminal is gone", async () => {
+    const { runId, member } = await start();
+    await onMemberLimit(runId, hit(runId, member));
+    fake.agents.delete(member);
+    fake.gone.add(member);
+    await restart();
+    const close = vi.spyOn(fake, "closeTerminal");
+    await reconcileMemberLimits();
+    expect(close).not.toHaveBeenCalled();
+    expect(store.get(runId)).toMatchObject({ swaps: [{ outcome: "swapped", fromAgentId: member, toAgentId: fake.launched[1].terminalId }] });
+    expect(store.get(runId)!.claims.some((claim) => claim.agentId === member)).toBe(false);
+  });
+
+  it("uses an explicitly enabled shutdown gate but never releases work on failed shutdown", async () => {
+    shutdown = true;
+    connect();
+    const { runId, member } = await start();
+    const close = vi.spyOn(fake, "closeTerminal").mockRejectedValueOnce(new Error("Orca refused close")).mockResolvedValue(undefined);
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)).toMatchObject({ tasks: [{ state: "doing", owner: member }], swaps: [{ outcome: "stopping" }] });
+    await reconcileMemberLimits();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(store.get(runId)!.swaps?.[0]).toMatchObject({ outcome: "swapped", toAgentId: fake.launched[1].terminalId });
+  });
+
+  it.each(["lead-reassign", "asked", "exhausted", "swapped"] as const)(
+    "releases returned work and the override when the lead moves its formed role after %s", async (outcome) => {
+      if (outcome === "lead-reassign") strategy = "lead-reassign";
+      if (outcome === "asked") settings.onLimit.policy = "ask";
+      if (outcome === "exhausted") settings.fallbacks = {};
+      connect();
+      const { runId, member } = await start({ formed: true });
+      const working = fake.noteWorking.bind(fake);
+      vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+      if (outcome === "swapped") vi.spyOn(fake, "launch").mockRejectedValueOnce(new LaunchRefused("not-started", "wait for the lead"));
+      await onMemberLimit(runId, hit(runId, member));
+      fake.idle(member);
+      await reconcileMemberLimits();
+      expect(store.get(runId)!.members[0].limit?.outcome).toBe(outcome);
+      if (outcome !== "swapped") {
+        expect(fake.launched).toHaveLength(1);
+        expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "todo", returnedBy: member, returnedHow: "stopped" });
+        expect(store.get(runId)!.posts.some((post) => post.text.includes("move the role to another model"))).toBe(true);
+      }
+      expect(await shim("lead1", "role", { name: "writer", candidate: "gpt-5.5" })).toMatchObject({ isError: false });
+      expect(store.get(runId)!.roleRuntime?.writer).toBeUndefined();
+      if (outcome !== "swapped") expect(store.get(runId)!.tasks[0]).toMatchObject({ returnedBy: null, returnedHow: null });
+      expect(fake.launched.at(-1)).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+      expect(fake.launched).toHaveLength(2);
+    },
+  );
+
+  it.each(["ask", "exhausted"] as const)("keeps claims while the %s member's turn is blocked, then returns work without restarting", async (kind) => {
+    if (kind === "ask") settings.onLimit.policy = "ask";
+    else settings.fallbacks = {};
+    const { runId, member } = await start();
+    await onMemberLimit(runId, hit(runId, member));
+    const { api, workItems } = factoryApi();
+    const item = await workItems.create({ title: "Keep going", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
+    await store.mutate(runId, (run) => ({ ...run, itemId: item.id }));
+    const before = await workItems.get(item.id);
+    const cards = (await api.approvals()).cards;
+    const blocked = store.get(runId)!;
+    expect(blocked.members[0]!.limit?.outcome).toBe(kind === "ask" ? "asked" : "exhausted");
+    expect(blocked.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(blocked.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member })]));
+    fake.idle(member);
+    await onAgentStatus({ terminalId: member, state: "done", mainAgent: { outcome: "failure" } });
+    await reconcileMemberLimits();
+    const done = store.get(runId)!;
+    expect(done.tasks[0]).toMatchObject({ state: "todo", owner: null, returnedBy: member });
+    expect(done.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(fake.launched).toHaveLength(1);
+    expect(done.posts.filter((post) => post.text.includes("hit its usage limit"))).toHaveLength(1);
+    expect(await workItems.get(item.id)).toEqual(before);
+    expect((await api.approvals()).cards).toEqual(cards);
+  });
+
+  it("keeps a wait quiet across restart, resumes once, then switches on a repeated hit", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start({ omp: true, projectId: "test-project" });
+    settings.fallbacks = { "omp:fast": ["codex:gpt-5.5"] };
+    const until = new Date(Date.now() + 20 * 60_000).toISOString();
+    const signal = hit(runId, member, { agent: "omp", model: "fast", key: "omp:fast", resetsAt: until });
+    await onMemberLimit(runId, signal);
+    const waiting = store.get(runId)!;
+    expect(waiting.limitWait).toEqual([expect.objectContaining({ agentId: member, until })]);
+    const sent = fake.sent.length;
+    await onMemberLimit(runId, signal);
+    fake.idle(member);
+    await onAgentStatus({ terminalId: member, state: "done" });
+    await restart();
+    await reconcileMemberLimits();
+    expect(fake.sent).toHaveLength(sent);
+    expect(store.get(runId)!.swaps).toHaveLength(1);
+    await store.mutate(runId, (run) => ({ ...run, limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })) }));
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.limitWait ?? []).toHaveLength(0);
+    expect(fake.sent.filter((entry) => entry.terminalId === member)).toHaveLength(1);
+    fake.busy(member);
+    await onMemberLimit(runId, signal);
+    expect(store.get(runId)!.swaps?.map((swap) => swap.outcome)).toEqual(["waiting", "stopping"]);
+    fake.idle(member);
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.swaps?.map((swap) => swap.outcome)).toEqual(["waiting", "swapped"]);
+    expect(events.map((event) => [event.action, event.projectId, event.runId])).toEqual([
+      ["limit-wait", "test-project", runId], ["limit-resumed", "test-project", runId], ["member-swapped", "test-project", runId],
+    ]);
+  });
+
+  it("joins a second member on the same model to the first member's active wait", async () => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    const second = "term_second";
+    const at = new Date().toISOString();
+    await store.setMember({ ...store.member(member)!, terminalId: second, role: "checker", title: "checker" });
+    await store.mutate(runId, (run) => {
+      const staffed = upsertMember(run, { role: "checker", agentId: second, title: "checker", task: "Check notes" }, at);
+      const next = addTasks(staffed, [{ title: "Check notes", role: "checker" }], "lead", at);
+      return claimTask(next.run, second, next.added[0].id, at).run;
+    });
+    const until = new Date(Date.now() + 20 * 60_000).toISOString();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: until }));
+    await onMemberLimit(runId, hit(runId, second, { memberRole: "checker", resetsAt: null }));
+    expect(store.get(runId)!.limitWait).toEqual([
+      { agentId: member, modelKey: "claude:haiku", until },
+      { agentId: second, modelKey: "claude:haiku", until },
+    ]);
+  });
+
+  it.each([null, 120, 20])("switches immediately for a wait-or-switch reset of %s minutes when ineligible", async (minutes) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    if (minutes === 20) await store.mutate(runId, (run) => ({
+      ...run, tasks: run.tasks.map((task) => ({ ...task, state: "done" })), claims: [],
+    }));
+    const resetsAt = minutes === null ? null : new Date(Date.now() + minutes * 60_000).toISOString();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt }));
+    expect(store.get(runId)?.swaps?.[0]).toMatchObject({ outcome: "stopping" });
+    expect(store.get(runId)?.limitWait ?? []).toHaveLength(0);
+  });
+
+  it.each(["replace", "lead-reassign"] as const)("drops the delegated packet only after its owner stops under %s", async (choice) => {
+    strategy = choice;
+    connect();
+    await store.setLead(lead("delegation"));
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    expect(await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "Write notes" }] })).toMatchObject({ isError: false });
+    const runId = store.leadRun("lead1", true)!.id;
+    const member = fake.launched[0].terminalId;
+    await onMemberLimit(runId, hit(runId, member));
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    fake.idle(member);
+    await reconcileMemberLimits();
+    expect(store.get(runId)).toMatchObject({
+      tasks: [{ state: "dropped", owner: member, result: expect.stringContaining("claude:haiku") }],
+      swaps: [{ outcome: "lead-reassign", to: null, toAgentId: null }],
+    });
+    expect(fake.launched).toHaveLength(1);
+    expect(store.get(runId)!.posts.some((post) => post.text.includes("delegate it again"))).toBe(true);
+  });
+
+  it.each(["retired", "task-lost"] as const)("silently clears a %s wait without waking the member", async (reason) => {
+    settings.onLimit.policy = "wait-or-switch";
+    const { runId, member } = await start();
+    await onMemberLimit(runId, hit(runId, member, { resetsAt: new Date(Date.now() + 60_000).toISOString() }));
+    await store.mutate(runId, (run) => ({ ...run,
+      members: run.members.map((entry) => entry.agentId === member && reason === "retired" ? { ...entry, retired: true } : entry),
+      tasks: reason === "task-lost" ? run.tasks.map((task) => ({ ...task, state: "done" as const, owner: null, ownerTitle: null })) : run.tasks,
+      limitWait: run.limitWait!.map((entry) => ({ ...entry, until: new Date(Date.now() - 1000).toISOString() })),
+    }));
+    const sent = fake.sent.length;
+    const count = events.length;
+    await restart();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.limitWait ?? []).toHaveLength(0);
+    expect(fake.sent).toHaveLength(sent);
+    expect(events).toHaveLength(count);
+  });
+
+  it("retains the fence and warns only once when a chat has no session id for ten minutes", async () => {
+    const { runId, member } = await start({ chat: true });
+    await onMemberLimit(runId, hit(runId, member));
+    await store.mutate(runId, (run) => ({ ...run, members: run.members.map((entry) => entry.agentId === member
+      ? { ...entry, limit: { ...entry.limit!, at: new Date(Date.now() - 11 * 60_000).toISOString() } } : entry) }));
+    await restart();
+    await reconcileMemberLimits();
+    const first = store.get(runId)!;
+    expect(first.members[0]).toMatchObject({ retired: true, limit: { outcome: "stopping", stopTold: true } });
+    expect(first.claims).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: member })]));
+    expect(first.tasks[0]).toMatchObject({ state: "doing", owner: member });
+    expect(fake.launched).toHaveLength(1);
+    const count = first.posts.length;
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.posts).toHaveLength(count);
+  });
+
+  it.each(["idle", "closed", "gone", "idle-close-failed"] as const)("uses positive %s chat evidence across restart without requiring close", async (proof) => {
+    shutdown = proof === "idle-close-failed";
+    connect();
+    const log = vi.spyOn(fake.orca, "log");
+    const { runId, member } = await start({ chat: true });
+    fake.noteStatus({ terminalId: member, state: "blocked", sessionId: "chat-agent-session", workspaceId: "w" });
+    await onMemberLimit(runId, hit(runId, member));
+    expect(store.get(runId)!.members[0].limit?.sessionId).toBe("chat-agent-session");
+    if (proof === "closed") await store.mutate(runId, (run) => ({
+      ...run, members: run.members.map((entry) => entry.agentId === member ? { ...entry, closedAt: new Date().toISOString() } : entry),
+    }));
+    const close = vi.spyOn(fake, "closeTerminal").mockRejectedValue(new Error("Orca cannot close this chat"));
+    fake.agents.delete(member);
+    await restart();
+    if (proof !== "closed") {
+      const rows = vi.spyOn(fake, "listAgents").mockResolvedValueOnce([]);
+      await reconcileMemberLimits();
+      expect(store.get(runId)!.members[0].limit?.outcome).toBe("stopping");
+      const row = { title: null, agent: "claude", stateStartedAt: 0, workspaceId: "w", at: Date.now() };
+      rows.mockResolvedValue(proof !== "gone"
+        ? [{ ...row, terminalId: null, state: "waiting", sessionId: "chat-agent-session" }]
+        : [{ ...row, terminalId: "another", state: "done", sessionId: "another-session" }]);
+      if (proof === "gone") {
+        await reconcileMemberLimits();
+        expect(store.get(runId)!.members[0].limit?.outcome).toBe("stopping");
+      }
+    }
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.members[0].limit?.outcome).toBe("swapped");
+    if (proof === "idle-close-failed") {
+      expect(close).toHaveBeenCalledExactlyOnceWith(member);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("Orca cannot close this chat"));
+    } else expect(close).not.toHaveBeenCalled();
+    expect(fake.launched).toHaveLength(2);
+  });
+
+  it.each(["terminal", "chat"] as const)("keeps tasks and the override if Orca refuses the explicit replacement model from %s", async (surface) => {
+    const { runId, member } = await start({ chat: surface === "chat" });
+    await onMemberLimit(runId, hit(runId, member));
+    const launch = vi.spyOn(fake, "launch").mockClear().mockImplementation((input) => OrcaAdapter.prototype.launch.call(fake, input));
+    const cli = vi.spyOn(fake, "runCli").mockImplementation(async <T,>(args?: string[]) => {
+      if (args?.slice(0, 2).join(" ") !== "agent launch") return {} as T;
+      if (surface === "chat" && args.includes("chat")) throw new Error("Agent cannot open as a chat");
+      if (args.includes("--model")) throw new Error("Agent does not support launch-time model selection");
+      return { outcome: { handle: "would-be-wrong-default" } } as T;
+    });
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const run = store.get(runId)!;
+    expect(run.tasks[0]).toMatchObject({ state: "todo", owner: null });
+    expect(run.claims.some((claim) => claim.agentId === member)).toBe(false);
+    expect(run.roleRuntime?.writer).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(run.swaps![0]).toMatchObject({ outcome: "swapped", toAgentId: null });
+    expect(run.posts.some((post) => post.text.includes("replacement could not start") && post.text.includes("does not support launch-time model selection"))).toBe(true);
+    expect(run.members).toHaveLength(1);
+    expect(fake.agents.has("would-be-wrong-default")).toBe(false);
+    expect(launch.mock.calls.every(([input]) => input.strictModel)).toBe(true);
+    const launchCalls = () => cli.mock.calls.filter(([args]) => args?.slice(0, 2).join(" ") === "agent launch");
+    expect(launchCalls()).toHaveLength(surface === "chat" ? 2 : 1);
+    fake.idle("lead1");
+    await advance(runId);
+    expect(launchCalls()).toHaveLength(surface === "chat" ? 4 : 2);
+    for (const [args] of launchCalls()) expect(args).toContain("gpt-5.5");
+  });
+
+  it.each(["agent off", "invalid_settings"] as const)("rechecks a role blocked by %s without repeating its notice", async (problem) => {
+    if (problem === "invalid_settings") badSettings = "Could not read factory.json.";
+    settings.agents.claude = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    limited.add("codex:gpt-5.5");
+    await store.setLead(lead("team"));
+    fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
+    const at = new Date().toISOString();
+    const draft = createRun({ id: "R00000711", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Notes", now: at,
+      brief: { title: "Notes", goal: "Write notes", requirements: ["Write"], acceptance: ["Done"], constraints: [], outOfScope: [], userConfirmation: "confirmed" } });
+    const runId = (await store.create({ ...addTasks(draft, [{ title: "Write notes", role: "writer" }], "lead", at).run, initialStaffing: ["writer"] })).id;
+    await advance(runId);
+    expect(fake.launched).toHaveLength(0);
+    expect(store.get(runId)!.swaps).toEqual([expect.objectContaining({ cause: "agent-off", outcome: "exhausted", fromAgentId: "" })]);
+    const posts = store.get(runId)!.posts.length;
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    expect(store.get(runId)!.posts).toHaveLength(posts);
+    if (badSettings) expect(store.get(runId)!.posts.some((post) => post.text.includes(`invalid_settings: ${badSettings}`))).toBe(true);
+    expect(store.get(runId)!.initialStaffing ?? []).toHaveLength(0);
+    badSettings = null;
+    limited.clear();
+    await reconcileMemberLimits();
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.launched[0]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+  });
+
+  it("ignores lead hits before and after kickoff, including a factory-linked run", async () => {
+    const { runId } = await start();
+    const { api, workItems } = factoryApi();
+    const item = await workItems.create({ title: "Keep working", kind: "feature", source: "manual", projectPath: root }, new Date().toISOString());
+    await store.mutate(runId, (run) => ({ ...run, itemId: item.id }));
+    const before = store.get(runId);
+    const beforeItem = await workItems.get(item.id);
+    const beforeCards = (await api.approvals()).cards;
+    const sent = fake.sent.length;
+    await onMemberLimit(runId, hit(runId, "lead1", { role: "lead", memberRole: null }));
+    await onMemberLimit(null, hit(null, "lead1", { role: "lead", memberRole: null }));
+    expect(store.get(runId)).toEqual(before);
+    expect(await workItems.get(item.id)).toEqual(beforeItem);
+    expect((await api.approvals()).cards).toEqual(beforeCards);
+    expect(fake.sent).toHaveLength(sent);
+    expect(events).toEqual([]);
+  });
 });
 
 it("reports terminal focus outcome from Orca's CLI when the host cannot focus it", async () => {
@@ -2365,6 +2812,7 @@ describe("limit detection through the worker status hook", () => {
   let rejectScreen: boolean;
   let conversation: string;
   let throwListener: boolean;
+  let swapStrategy: "replace" | "lead-reassign";
 
   beforeEach(async () => {
     const home = realpathSync(root);
@@ -2390,6 +2838,14 @@ describe("limit detection through the worker status hook", () => {
     let run = createRun({ id: "R00000801", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Limits", now: at });
     run = upsertMember(run, { role: "writer", agentId: "term_omp", title: "writer", task: "Write" }, at);
     await seed.create(run);
+    await seed.setLead({ ...lead("team"), terminalId: "lead-order", path: join(home, "checkout"), projectId: "project-limits" });
+    await seed.setMember({ terminalId: "term_order", leadTerminalId: "lead-order", role: "writer", agent: "claude",
+      model: "haiku", surface: "terminal", title: "writer", createdAt: at });
+    const ordering = createRun({ id: "R00000802", leadAgentId: "lead-order", workspaceId: "w", mode: "team", title: "Ordering", now: at,
+      brief: { title: "Ordering", goal: "Keep open work", requirements: [], acceptance: [], constraints: [], outOfScope: [], userConfirmation: "confirmed" } });
+    const board = addTasks(ordering, [{ title: "Keep claimed work", role: "writer", files: ["notes/keep.txt"] }], "lead", at).run;
+    const staffed = upsertMember(board, { role: "writer", agentId: "term_order", title: "writer", task: "Keep claimed work" }, at);
+    await seed.create(claimTask(staffed, "term_order", "T1", at).run);
     for (const [index, state] of ["active", "retired", "closed-member", "stopped", "closed-run"].entries()) {
       const id = `term_${state}`;
       const runId = `R0000081${index}`;
@@ -2409,6 +2865,13 @@ describe("limit detection through the worker status hook", () => {
     conversation = "";
     rejectScreen = false;
     throwListener = false;
+    swapStrategy = "lead-reassign";
+    const initialize = collaborationModule.initCollaboration;
+    vi.spyOn(collaborationModule, "initCollaboration").mockImplementation((adapter, runs, readTeam, teamBin, kickoff, commands, limits) => {
+      initialize(adapter, runs, readTeam, teamBin, kickoff, commands, limits && {
+        ...limits, get strategy() { return swapStrategy; },
+      });
+    });
     const create = limitsModule.createLimits;
     vi.spyOn(limitsModule, "createLimits").mockImplementation((deps) => {
       detectorDeps = deps;
@@ -2469,6 +2932,32 @@ describe("limit detection through the worker status hook", () => {
     expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "conductor", action: "limit-hit", data: expect.objectContaining({ key, sessionId: id, quote: text }) })]));
     expect(await handlers.get("api.clearLimit")!({ key }, {} as never)).toEqual({ ok: true });
     expect((await list()).limits).toEqual([]);
+  });
+
+  it.each([
+    ["replace", "switch", "swapped"], ["lead-reassign", "switch", "lead-reassign"],
+    ["replace", "wait-or-switch", "waiting"], ["replace", "ask", "asked"],
+  ] as const)("persists %s / %s before a real Claude failed status can settle its work", async (strategy, policy, outcome) => {
+    swapStrategy = strategy;
+    const dir = join(realpathSync(root), "checkout", ".conductor");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "factory.json"), JSON.stringify({ version: 1, onLimit: { policy }, fallbacks: { "claude:haiku": ["codex:gpt-5.5"] } }));
+    const launched = vi.spyOn(OrcaAdapter.prototype, "launch").mockResolvedValue({ terminalId: "term_replacement", surface: "terminal", note: null });
+    vi.spyOn(OrcaAdapter.prototype, "closeTerminal").mockResolvedValue(undefined);
+    const before = new Date(Date.now() + 20 * 60_000);
+    screen = [`You've hit your session limit; resets ${before.toISOString().slice(11, 16)} UTC`];
+    status("term_order", "done", "failure");
+    const persisted = () => JSON.parse(readFileSync(join(namespace, "runs", "R00000802.json"), "utf8")) as Run;
+    await vi.waitFor(() => {
+      const current = persisted();
+      expect(current.swaps?.[0]?.outcome).toBe(outcome);
+      if (outcome === "swapped") expect(current.swaps?.[0].toAgentId).toBe("term_replacement");
+      if (outcome === "asked") expect(current.members[0].state).toBe("failed");
+    });
+    expect(launched.mock.calls.map(([runtime]) => runtime.agent)).toEqual(outcome === "swapped" ? ["codex"] : []);
+    expect(persisted().tasks[0]).toMatchObject(outcome === "waiting"
+      ? { state: "doing", owner: "term_order" } : { state: "todo" });
+    expect(persisted().claims.some((claim) => claim.agentId === "term_order")).toBe(outcome === "waiting");
   });
 
   it("writes the hit and manual clear event copy and data", async () => {
