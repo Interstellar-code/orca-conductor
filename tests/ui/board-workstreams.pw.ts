@@ -14,38 +14,51 @@ async function openWideFlow(page: Page, width = 800) {
     const viewport = node.closest(".wf-canvas")!.getBoundingClientRect();
     return { left: left - viewport.left, right: right - viewport.right, top: top - viewport.top };
   });
+  // Fit shows the whole flow: every block sits inside the canvas, clear of the minimap.
   const fit = async () => {
-    await expect.poll(scale).toBeCloseTo(.8, 3);
-    await expect.poll(async () => (await position(intake)).left).toBeCloseTo(12, 0);
-    await expect.poll(async () => (await position(farBlock)).left).toBeGreaterThan(600);
+    await expect.poll(async () => {
+      const box = (await canvas.boundingBox())!;
+      const map = (await canvas.locator(".react-flow__minimap").boundingBox())!;
+      const blocks = await canvas.locator(".react-flow__node").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      const inside = blocks.every(b => b.left >= box.x && b.right <= box.x + box.width && b.top >= box.y && b.bottom <= box.y + box.height);
+      const clear = blocks.every(b => b.right <= map.x || b.bottom <= map.y);
+      return blocks.length > 0 && inside && clear;
+    }).toBe(true);
+    expect(await scale()).toBeGreaterThanOrEqual(.3);
+    expect(await scale()).toBeLessThanOrEqual(1);
   };
   return { canvas, intake, farBlock, scale, position, fit, errors };
 }
 
-test("canvas controls reach the far side of the wide flow and Fit restores the readable left edge", async ({ page }) => {
-  const { farBlock, scale, position, fit, errors } = await openWideFlow(page);
-  await fit();
-  const controls = page.getByRole("group", { name: "Canvas navigation" });
-  const zoomIn = controls.getByRole("button", { name: "Zoom in" });
-  const zoomOut = controls.getByRole("button", { name: "Zoom out" });
-  await zoomOut.click();
-  await expect.poll(scale).toBeLessThan(.8);
-  await zoomIn.focus();
-  await page.keyboard.press("Enter");
-  await expect.poll(scale).toBeCloseTo(.8, 3);
+for (const width of [800, 1400]) {
+  test(`Fit shows the whole wide flow and the canvas controls still pan and zoom at ${width}px`, async ({ page }) => {
+    const { canvas, intake, farBlock, scale, position, fit, errors } = await openWideFlow(page, width);
+    await fit();
+    const fitted = await scale();
+    const controls = page.getByRole("group", { name: "Canvas navigation" });
+    const zoomIn = controls.getByRole("button", { name: "Zoom in" });
+    const zoomOut = controls.getByRole("button", { name: "Zoom out" });
+    await farBlock.click();
+    await expect(page.getByRole("complementary", { name: "Tests pass?" })).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await zoomOut.click();
+    await expect.poll(scale).toBeLessThan(fitted);
+    await zoomIn.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(scale).toBeCloseTo(fitted, 3);
 
-  const panRight = controls.getByRole("button", { name: "Pan right" });
-  for (let i = 0; i < 4; i++) await panRight.click();
-  await expect.poll(async () => (await position(farBlock)).right).toBeLessThan(0);
-  await expect.poll(async () => (await position(farBlock)).left).toBeGreaterThan(0);
-  await farBlock.click();
-  await expect(page.getByRole("complementary", { name: "Tests pass?" })).toBeVisible();
+    const panRight = controls.getByRole("button", { name: "Pan right" });
+    for (let i = 0; i < 4; i++) await panRight.click();
+    await expect.poll(async () => (await position(intake)).left).toBeLessThan(0);
+    await expect(canvas.getByRole("button", { pressed: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Fit", exact: true }).click();
-  await fit();
-  await expectNoSideScroll(page);
-  expect(errors).toEqual([]);
-});
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await fit();
+    expect(await scale()).toBeCloseTo(fitted, 3);
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("keyboard users can pan, zoom, reset, and tab to a clipped block without selecting it", async ({ page }) => {
   const { canvas, intake, farBlock, scale, position, fit, errors } = await openWideFlow(page);

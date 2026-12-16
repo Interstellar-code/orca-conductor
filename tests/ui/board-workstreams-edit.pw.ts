@@ -58,18 +58,75 @@ for (const width of BOARD_WIDTHS) {
   });
 }
 
+for (const width of [800, 1400]) test(`opening the editor and Fit show the whole flow inside the canvas at ${width}px`, async ({ page }) => {
+  const { canvas, errors } = await openDraft(page, "edit-clean", width, true);
+  const whole = async () => {
+    const box = (await canvas.boundingBox())!;
+    const map = (await canvas.locator(".react-flow__minimap").boundingBox())!;
+    const blocks = await canvas.locator(".react-flow__node").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+    return blocks.length > 0 && blocks.every(b => b.left >= box.x && b.right <= box.x + box.width && b.top >= box.y && b.bottom <= box.y + box.height && (b.right <= map.x || b.bottom <= map.y));
+  };
+  await expect.poll(whole).toBe(true);
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Pan right", exact: true }).click();
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await expect.poll(whole).toBe(true);
+  await canvas.focus();
+  await page.keyboard.press("-");
+  await page.keyboard.press("Home");
+  await expect.poll(whole).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+const summaryLine = /\d+ stages? · \d+ decisions? · .*\d+ gates?/;
+
+test("a new workstream shows the flow summary once, in the palette", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-new", width: 1400, production: true });
+  await page.getByRole("button", { name: "New workstream" }).click();
+  const palette = page.getByRole("complementary", { name: "Blocks" });
+  await expect(palette.getByText(summaryLine)).toHaveCount(1);
+  await expect(page.locator(".wf-host").getByText(summaryLine)).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+for (const theme of ["dark", "light"] as const) test(`the block palette shows each block's marker and the flow summary in ${theme}`, async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", width: 1400, theme });
+  await page.getByRole("button", { name: "Edit flow", exact: true }).click();
+  const palette = page.getByRole("complementary", { name: "Blocks" });
+  await expect(palette).toMatchAriaSnapshot(`
+    - heading "Blocks" [level=3]
+    - button /Team stage/
+    - button /Decision/
+    - button /Approval gate/
+    - button /Command/
+    - button /End/
+  `);
+  await expect(palette.getByText(/Select a link and press Delete to remove it/)).toBeVisible();
+  // A saved flow has the running rail below with its own summary, so the palette adds none.
+  await expect(page.locator(".wf-host").getByText(summaryLine)).toHaveCount(1);
+  await expect(palette.getByText(summaryLine)).toHaveCount(0);
+  await expect(palette.locator(".wf-pal-mark")).toHaveCount(5);
+  for (const mark of await palette.locator(".wf-pal-mark").all()) await expect(mark).toHaveAttribute("aria-hidden", "true");
+  await expectLook(page, palette, `board-workstreams-palette-${theme}.png`);
+  expect(errors).toEqual([]);
+});
+
 test("an open inspector does not shift the viewport during a drag, and Delete does not remove a block", async ({ page }) => {
   const { canvas, errors } = await openDraft(page, "edit-clean", 800);
   const intake = canvas.getByLabel("Intake", { exact: true });
   await intake.click();
   await expect(page.getByRole("complementary", { name: "Intake" })).toBeVisible();
   await page.getByRole("button", { name: "Fit", exact: true }).click();
+  // Move Intake away from the canvas edge so the drag cannot auto-pan the view.
+  await page.getByRole("button", { name: "Pan left", exact: true }).click();
   const viewport = canvas.locator(".react-flow__viewport");
+  await expect.poll(async () => (await intake.boundingBox())!.x).toBeGreaterThan(100);
   const transform = await viewport.evaluate(el => getComputedStyle(el).transform);
   const point = (await intake.boundingBox())!;
-  await page.mouse.move(point.x + 30, point.y + 20);
+  const grab = { x: point.x + point.width / 2, y: point.y + point.height / 2 };
+  await page.mouse.move(grab.x, grab.y);
   await page.mouse.down();
-  await page.mouse.move(point.x + 70, point.y + 44, { steps: 6 });
+  await page.mouse.move(grab.x + 40, grab.y + 24, { steps: 6 });
   await page.mouse.up();
   // React Flow consumes the first movement exceeding its drag threshold.
   await expect.poll(async () => Math.abs((await intake.boundingBox())!.x - point.x - 40)).toBeLessThan(8);
@@ -121,6 +178,16 @@ for (const width of BOARD_WIDTHS) test(`a handle cannot connect a block to itsel
   await intake.click();
   const pick = page.getByRole("complementary", { name: "Intake" }).getByRole("combobox", { name: "Leads to" });
   const original = await pick.inputValue();
+  // Keep Intake away from the canvas edge, where a connection drag would auto-pan the view.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __notices: string[] }).__notices = seen;
+    new MutationObserver(() => { const text = document.querySelector(".wf-edit-notice")?.textContent; if (text) seen.push(text); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  const before = (await intake.boundingBox())!.x;
+  await canvas.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await intake.boundingBox())!.x).toBeGreaterThan(before + 50);
   for (const [label, warning] of [
     ["Intake", "A block cannot link to itself."],
     ["Planning", "A link cannot lead to Intake."],
@@ -131,7 +198,8 @@ for (const width of BOARD_WIDTHS) test(`a handle cannot connect a block to itsel
     await page.mouse.down();
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
     await page.mouse.up();
-    await expect(page.getByText(warning)).toBeVisible();
+    // Dropping on the same block also clicks it, which clears the notice again, so read what was shown.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __notices: string[] }).__notices)).toContain(warning);
     await expect(pick).toHaveValue(original);
   }
   const header = page.locator(".wf-edit-header");

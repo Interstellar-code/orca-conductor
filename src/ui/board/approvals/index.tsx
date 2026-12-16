@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import { Banner, Button, Empty, Spinner, useNow } from "../../kit";
 import { call, orca } from "../../orca";
 import { agoText } from "../../run/common";
+import { lastShown, lastText } from "../../panel/approval-last";
 import { ApprovalActions } from "../../panel/approval-actions";
 import { ApprovalCard, type ApprovalPolicy } from "../../panel/approval-card";
 import { readApprovals, useApprovals } from "../../panel/approvals-data";
@@ -111,8 +112,8 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
         {view?.problems.length ? <Banner tone="warn">{t("approvals.incomplete")}<ul>{view.problems.map((problem, i) => <li key={i}>{problem}</li>)}</ul></Banner> : null}
         {openError && <Banner tone="error">{openError}</Banner>}
         {!view && !error && <Spinner />}
-        {view?.last && <Banner tone="info">{view.last.message}</Banner>}
-        {view?.last?.undoable && <p className="tiny muted">{t("board.approvals.unavailable")}</p>}
+        {view?.last && lastShown(view.last, now) && <Banner tone="info">{lastText(view.last, now)}</Banner>}
+        {view?.last && lastShown(view.last, now) && view.last.undoable && <p className="tiny muted">{t("board.approvals.unavailable")}</p>}
         {cardId && target.error && <Banner tone="error" action={<Button size="sm" onClick={target.retry}>{t("app.retry")}</Button>}>{target.error}</Banner>}
         {cardId && target.value?.problems.length ? <Banner tone="warn">{t("approvals.incomplete")}</Banner> : null}
         {cardId && (outsideScope || target.value && !target.error && !target.value.problems.length && !targetCard) && <p role="status">Approval not found in this scope.</p>}
