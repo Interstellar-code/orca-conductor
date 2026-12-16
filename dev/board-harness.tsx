@@ -65,6 +65,7 @@ function BoardHarness({ children }: { children: (projectId: string) => ReactNode
 const { scenario, projects } = window.__boardFixture;
 const reads: BoardReads = {
   summary: (selector) => call("factorySummary", selector),
+  capacity: (selector) => call("capacity", selector),
   settings: (selector) => call("factorySettings", selector),
   status: (selector) => call("factoryStatus", selector),
 };

@@ -22,6 +22,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     flows.push({ id, flow, counts, digest, path: `${root}/.conductor/workstreams/${id}.flow.json`,
       stageNumbers: stages, problems: live.problems, modifiedAt: new Date(fixtureNow).toISOString() });
     const liveByBlock = new Map(live.blocks.map((block) => [block.id, block.live]));
+    const handoffBlock = handoffItem === undefined ? undefined : live.running.find((row) => row.itemId === handoffItem)?.blockId;
+    if (handoffBlock) liveByBlock.set(handoffBlock, { items: 1, state: "waiting" });
     const blocks = flow.blocks.map((block) => {
       const file = block.kind === "team" ? filesByName.get(block.team) : undefined;
       const team = file?.file ?? null;
@@ -34,7 +36,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     const running = live.running.map((row) => ({
       ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
-      ...(row.itemId === handoffItem && { state: "waiting" }),
+      ...(row.itemId === handoffItem && { state: "waiting", awaiting: "held" }),
       go: row.go ? { ...row.go, projectId } : null,
     }));
     if (id === "development" && scenario === "edit-remove-block") {

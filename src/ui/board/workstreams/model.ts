@@ -1,3 +1,4 @@
+import type { CapacityView } from "../../../shared/board-views";
 import { countFlowBlocks } from "../../../shared/flow-presets";
 import { resolveCommand, type FactoryCommand, type ResolvedDecisionPoint } from "../../../shared/factory-settings";
 import type { WorkstreamBlockView, WorkstreamLiveState, WorkstreamRunningItem, WorkstreamsView } from "../../../shared/views";
@@ -30,6 +31,12 @@ export interface FlowNode {
 }
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const stateWord = (state: WorkstreamLiveState) => text(state === "needs" ? "needsYou" : state);
+
+export function waitingRows(view: CapacityView | null) {
+  if (!view) return [];
+  const names = new Map(view.workstreams.map(({ id, name }) => [id, name]));
+  return view.waiting.filter((row) => row.kind === "start").map((row) => ({ ...row, workstream: names.get(row.workstreamId) ?? row.workstreamId }));
+}
 
 export function itemMeta(row: WorkstreamRunningItem, block: FlowBlock, now: number): string {
   let state = stateWord(row.state);

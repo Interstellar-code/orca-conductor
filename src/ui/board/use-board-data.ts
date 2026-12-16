@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { BoardProjectView } from "../../shared/board-views";
+import type { BoardProjectView, CapacityView } from "../../shared/board-views";
 import type { FactorySettingsView, FactoryStatusResult, FactorySummary } from "../../shared/views";
 import type { BoardData } from "./board-model";
 import type { BoardScope } from "./tabs";
@@ -7,11 +7,12 @@ import { onSidebarChanged } from "../panel/changed";
 
 export interface BoardReads {
   summary(scope: BoardScope): Promise<FactorySummary>;
+  capacity(scope: BoardScope): Promise<CapacityView | CapacityView[]>;
   status(project: { projectId: string }): Promise<FactoryStatusResult>;
   settings(project: { projectId: string }): Promise<FactorySettingsView>;
 }
 
-const empty: BoardData = { summary: null, intake: null, statuses: [], summaryError: null, statusError: null, settingsError: null };
+const empty: BoardData = { summary: null, capacity: null, intake: null, statuses: [], summaryError: null, statusError: null, settingsError: null };
 
 function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
@@ -19,8 +20,8 @@ function message(reason: unknown): string {
 
 async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonly BoardProjectView[], signal: AbortSignal, background: boolean): Promise<BoardData> {
   const ids = "projectId" in scope ? [scope.projectId] : projects.map(({ projectId }) => projectId);
-  const [[summary, settings], statuses] = await Promise.all([
-    Promise.allSettled([reads.summary(scope), "projectId" in scope ? reads.settings(scope) : null] as const),
+  const [[summary, capacity, settings], statuses] = await Promise.all([
+    Promise.allSettled([reads.summary(scope), reads.capacity(scope), "projectId" in scope ? reads.settings(scope) : null] as const),
     (async () => {
       if (!background) return Promise.allSettled(ids.map((projectId) => reads.status({ projectId })));
       // Bound background status requests per throttle window for a large catalog.
@@ -44,6 +45,7 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
   });
   return {
     summary: summary.status === "fulfilled" ? summary.value : null,
+    capacity: capacity.status === "fulfilled" ? capacity.value : null,
     summaryError: summary.status === "rejected" ? message(summary.reason) : null,
     statuses: paused, statusError,
     settingsError: settings.status === "rejected" ? message(settings.reason) : settings.value && !settings.value.ok ? settings.value.error.message : null,
