@@ -34,7 +34,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 import type { Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
-import type { LimitsView } from "../src/shared/views";
+import type { LimitsView, SkillsView } from "../src/shared/views";
 import type { AppendFactoryEventInput } from "../src/shared/work-items";
 
 const worker: OrcaWorker = {
@@ -658,17 +658,18 @@ it("includes bounded focused-project sessions beyond the global recent limit", a
   expect(state.leads.filter((entry) => entry.projectId === "project-b")).toHaveLength(40);
 });
 
-let restoreSkillsCli: () => void;
+let restoreInventoryCli: () => void;
 beforeEach(async () => {
-  const mock = vi.spyOn(OrcaAdapter.prototype, "skillsInstalled").mockResolvedValue({ skills: [] });
-  restoreSkillsCli = () => { mock.mockRestore(); };
+  const skills = vi.spyOn(OrcaAdapter.prototype, "skillsInstalled").mockResolvedValue({ skills: [] });
+  const mcp = vi.spyOn(OrcaAdapter.prototype, "mcpServers").mockResolvedValue({ servers: [] });
+  restoreInventoryCli = () => { skills.mockRestore(); mcp.mockRestore(); };
   root = mkdtempSync(join(tmpdir(), "oat-"));
   fake = new FakeOrca();
   store = new Store(join(root, ".data"));
   await store.load();
   initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }), "/plugins/conductor/bin/agent-team");
 });
-afterEach(() => restoreSkillsCli());
+afterEach(() => restoreInventoryCli());
 
 it("serves one background skills scan to the Board, the catalogue and concurrent rescans", async () => {
   const home = realpathSync(root);
@@ -710,7 +711,7 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
   let scans = 0;
   let nextListing: unknown = inventory;
   const post = vi.fn<OrcaWorker["panels"]["post"]>();
-  restoreSkillsCli();
+  restoreInventoryCli();
   const rawCli = vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("not available in this test"));
   const runCli = vi.spyOn(OrcaAdapter.prototype, "runCli").mockImplementation(async <T,>(args: string[]) => {
     if (args[0] === "skills") {
@@ -741,7 +742,7 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     const waiting = call("skillsRescan", selector);
     post.mockClear();
     finish(inventory);
-    const view = await waiting;
+    const view = await waiting as SkillsView;
     expect(scans).toBe(1);
     expect(post).toHaveBeenCalledWith("changed", { runs: [] });
     expect(view).toMatchObject({
@@ -766,20 +767,29 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     expect(await call("capabilityCatalog")).toMatchObject({
       skills: [{ name: "available", source: "Tools", agents: ["claude"] }], mcp: [],
     });
+    const mcpStatus = view.scan.agents.claude?.mcp;
+    const mcpOff = mcpStatus === "off";
+    if (!mcpOff) {
+      expect(mcpStatus).toBe("unreadable");
+      expect(view.scan.agents.claude?.mcpError?.kind).toBe("unreadable");
+    }
     expect(await call("skills", selector)).toEqual(view);
 
     nextListing = { skills: [{ providers: null, command, url, token }] };
-    const failed = await call("skillsRescan", selector);
+    const failed = await call("skillsRescan", selector) as SkillsView;
     expect(scans).toBe(2);
     expect(failed).toMatchObject({ scan: { agents: { claude: { skillsError: { kind: "unreadable" } } }, entries: [{ name: "available" }] }, problems: [] });
     expect(await call("capabilityCatalog")).toMatchObject({ unknownAgents: { skills: ["claude", "codex"] } });
-    for (const privateField of [command, url, token]) {
+    expect(failed.scan.agents.claude?.mcp).toBe(mcpStatus);
+    const scanFile = join(home, ".orca-conductor", "skills-scan.json");
+    const persistedScan = readFileSync(scanFile, "utf8");
+    for (const privateField of [command, url, token, "private-server"]) {
       expect(JSON.stringify(view)).not.toContain(privateField);
       expect(JSON.stringify(failed)).not.toContain(privateField);
+      expect(persistedScan).not.toContain(privateField);
     }
-    expect(runCli.mock.calls.some(([args]) => args[0] === "mcp")).toBe(false);
+    expect(runCli.mock.calls.filter(([args]) => args[0] === "mcp")).toHaveLength(mcpOff ? 0 : 2);
 
-    const scanFile = join(home, ".orca-conductor", "skills-scan.json");
     rmSync(scanFile);
     mkdirSync(scanFile);
     await expect(call("skillsRescan", selector)).rejects.toThrow("Could not save the skills scan cache.");
