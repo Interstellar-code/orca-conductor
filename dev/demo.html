@@ -57,6 +57,7 @@ setInterval(async () => {
   const response = await fetch(`/${version}/settings-events`);
   const frame = $("sidebar").contentWindow;
   for (const { event, value } of await response.json()) {
+    if (event === "changed") $("board").contentWindow?.__boardFixture?.changed();
     if (event === "settings-review" && frame) value.expiresAt += frame.Date.now() - Date.now();
     frame?.__settingsEvent?.(event, value);
   }
