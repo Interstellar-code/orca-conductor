@@ -12,7 +12,7 @@ import { createApprovalQueue, type ApprovalQueueScope } from "../src/worker/appr
 import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
-import { createEngine, type EngineProject } from "../src/worker/engine";
+import { createEngine, type EngineDeps, type EngineProject } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -51,7 +51,7 @@ afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
 function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) },
   limitedLead?: (item: WorkItem) => Promise<LeadSession | undefined>,
-  models: Partial<Pick<Parameters<typeof createRetryModels>[0], "stageLead" | "isLimited">> = {}) {
+  models: Partial<Pick<Parameters<typeof createRetryModels>[0], "stageLead" | "isLimited">> = {}, start?: EngineDeps["start"]) {
   const project = async (id: string) => id === projectId ? selected : null;
   const factoryProject = { ok: true, projectId, root } as const;
   const events = new EventLog(namespace, { stateRoot: root });
@@ -63,7 +63,7 @@ function services(terminals = { alive: vi.fn(async (_id: string) => true), close
   const gates = createGateService({ items, approvals, state, writer, project, clock: () => now, retryModels, runs: store });
   const routing = createRouting({ items, writer, project: async () => factoryProject, clock: () => now,
     readFlows: (resolved) => listWorkstreamFlows(resolved, async () => true) });
-  const engine = createEngine({ items, routing, state, writer, project, clock: () => now });
+  const engine = createEngine({ items, routing, state, writer, project, start, clock: () => now });
   const journal = new ApprovalJournal(namespace, root);
   const log = vi.fn();
   const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log, limitedLead });
@@ -103,7 +103,12 @@ async function seedLegacyRetry(code: "rework-limit" | "command-stopped", model =
 describe("legacy Retry cards and owner actions", () => {
   it("passes the card's valid qualified model through Retry and buys exactly one round", async () => {
     const { item, key } = await seedLegacyRetry("rework-limit");
-    const { actions, queue } = services(undefined, undefined, { stageLead: async () => primary });
+    const configuredLead = { ...primary, model: "opus" };
+    selected.settings.fallbacks["claude:opus"] = ["claude:sonnet"];
+    const start = vi.fn<NonNullable<EngineDeps["start"]>>(async () => ({
+      kind: "stage", leadId: "new-lead", runId: "R00000002", workspacePath: worktree,
+    }));
+    const { actions, queue, engine } = services(undefined, undefined, { stageLead: async () => configuredLead }, start);
     const [card] = (await queue.read(context)).cards;
     expect(card.retryModel).toBe("claude:sonnet");
     const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision },
@@ -111,10 +116,15 @@ describe("legacy Retry cards and owner actions", () => {
     const op = owner("rework-retry");
     expect(await actions.perform(prepared, op)).toMatchObject({ ok: true });
     expect(await actions.perform(prepared, op)).toMatchObject({ ok: true });
-    expect(await items.get(item.id)).toMatchObject({ flow: {
-      extraRounds: { [key]: 1 }, appliedRetryAuthorizationIds: ["rework-retry"],
-      pendingEffect: { type: "start-stage", round: 3, model: primary, cause: "retry" },
-    } });
+    await engine.tick();
+    await engine.tick();
+    expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      item: expect.objectContaining({ id: item.id }), effect: expect.objectContaining({ type: "start-stage", round: 3 }),
+      model: primary, cause: "retry",
+    }));
+    const snapshot = await items.routeSnapshot(item.id);
+    expect(snapshot?.item.flow).toMatchObject({ extraRounds: { [key]: 1 }, appliedRetryAuthorizationIds: ["rework-retry"] });
+    expect(snapshot?.launch?.receipt).toMatchObject({ kind: "stage", leadId: "new-lead", runId: "R00000002" });
   });
 
   it.each(["off", "limited", "unlisted", "invalid key"] as const)("keeps rework Retry model-free when the prior model is %s", async (reason) => {
