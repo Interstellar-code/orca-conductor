@@ -1530,6 +1530,13 @@ export const STRINGS = {
     "numbers": "Factory flow in numbers",
     "gate": "Gate",
     "shared": "Shared",
+    "directRuns": "Direct runs",
+    "directRunning": "{{count}} running",
+    "directMore": "{{count}} more in Runs →",
+    "directError": "Could not load direct runs: {{message}}",
+    "directWaiting": "waiting",
+    "directUnknownTeam": "No team",
+    "directOpen": "{{team}}: open {{title}} ({{status}})",
     "githubIntake": "GitHub intake",
     "manualIntake": "Manual intake",
     "goInbox": "{{intake}}: open the Inbox",
@@ -1683,6 +1690,7 @@ export const STRINGS = {
     "team": "Team",
     "noTeam": "No team",
     "noItem": "No work item",
+    "factoryWhere": "Started by the factory",
     "oneOffWhere": "One-off · no workstream"
    },
    "activity": {

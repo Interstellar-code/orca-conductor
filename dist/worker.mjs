@@ -38650,6 +38650,164 @@ function classifyEdges(events, { since, owners }) {
   return { edges, unattributed, handoffsToday };
 }
 
+// src/shared/board-runs.ts
+var BOARD_RUN_STATUS_MARKS = { ...ITEM_STATE_ICONS, ended: "■" };
+function boardRunStatus(input3) {
+  if (input3.itemStatus === "escalated") return "escalated";
+  if (input3.itemStatus === "shipped") return "shipped";
+  if (!input3.closed && (input3.attention || input3.briefWaiting)) return "needs";
+  if (input3.waitingOnChecks) return "waiting";
+  return input3.closed ? "ended" : "working";
+}
+function filterRows(rows, filter) {
+  return rows.filter((row3) => filter === "all" || (filter === "needs" ? row3.status === "needs" || row3.status === "escalated" : row3.status === "working" || row3.status === "waiting"));
+}
+function splitOrder(rows) {
+  return [...rows].sort((a, b) => {
+    if (!a.endedAt && b.endedAt) return -1;
+    if (a.endedAt && !b.endedAt) return 1;
+    return Date.parse(b.endedAt || b.startedAt) - Date.parse(a.endedAt || a.startedAt);
+  });
+}
+function askedBy(run) {
+  if (run.status !== "active") return null;
+  let member;
+  for (const candidate of run.members) {
+    if (!candidate.retired && candidate.state === "attention" && (!member || candidate.dispatchedAt < member.dispatchedAt)) member = candidate;
+  }
+  if (!member) return null;
+  let question;
+  for (const post of run.posts) {
+    if (post.agentId === member.agentId && post.kind === "question" && (!question || post.seq > question.seq)) question = post;
+  }
+  return { agentId: member.agentId, title: member.title, role: member.role, question: question?.text ?? null, since: member.dispatchedAt };
+}
+
+// src/worker/board-runs-api.ts
+function projectDirectRuns(rows) {
+  const live = rows.filter((row3) => row3.factory === null && !row3.factoryStarted && !row3.endedAt && !row3.archived && (row3.status === "needs" || row3.status === "working" || row3.status === "waiting"));
+  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs") || Date.parse(b.startedAt) - Date.parse(a.startedAt)).map(({ id: id9, team, title: title2, status, tasks }) => ({ id: id9, team, title: title2, status, tasks }));
+}
+var selector = {
+  projectId: external_exports.string().min(1).optional(),
+  allProjects: external_exports.boolean().optional()
+};
+var runsSchema = external_exports.strictObject({ ...selector, filter: external_exports.enum(["all", "needs", "working"]).default("all") }).refine((input3) => !input3.allProjects || !input3.projectId, "Select one project or all projects.");
+var infoSchema = external_exports.strictObject({ ...selector, runId: external_exports.string().min(1) }).refine((input3) => !input3.allProjects || !input3.projectId, "Select one project or all projects.");
+function createBoardRunsApi(deps) {
+  async function entries(query, rows) {
+    let cursor;
+    do {
+      const page = await deps.runs({ ...query, limit: 200, cursor });
+      for (const row3 of page.entries) {
+        if (row3.status === "closed" || !rows.has(row3.id)) rows.set(row3.id, row3);
+      }
+      cursor = page.nextCursor ?? void 0;
+    } while (cursor);
+  }
+  const projectOf = (input3) => input3.allProjects ? void 0 : deps.resolveProject({ projectId: input3.projectId });
+  return {
+    async boardRuns(query = {}) {
+      const input3 = runsSchema.parse(query);
+      const projectId2 = await projectOf(input3);
+      const endedAfter = new Date((deps.now?.() ?? Date.now()) - 24 * 60 * 60 * 1e3).toISOString();
+      const rows = /* @__PURE__ */ new Map();
+      const [leads] = await Promise.all([
+        deps.leadsWithoutRuns(),
+        entries({ scope: "live", status: "active", projectId: projectId2 }, rows),
+        entries({ scope: "all", status: "closed", projectId: projectId2, endedAfter }, rows)
+      ]);
+      const result2 = Array.from(rows.values(), (row3) => {
+        const factory = row3.factory ?? null;
+        return {
+          id: row3.id,
+          leadId: row3.leadAgentId,
+          kind: "run",
+          team: row3.team,
+          title: factory ? `${factory.itemLabel} ${row3.title}` : row3.title,
+          status: boardRunStatus({
+            itemStatus: factory?.itemStatus ?? null,
+            waitingOnChecks: factory?.waitingOn === "checks",
+            attention: row3.members.attention > 0,
+            briefWaiting: false,
+            closed: row3.status === "closed"
+          }),
+          factory,
+          meta: { where: null, detail: null },
+          round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
+          tasks: row3.tasks,
+          endReason: row3.endReason,
+          startedAt: row3.createdAt,
+          endedAt: row3.endedAt,
+          archived: row3.archived,
+          projectId: row3.projectId
+        };
+      });
+      for (const lead of leads) {
+        if (lead.endedAt || projectId2 !== void 0 && lead.projectId !== projectId2) continue;
+        const waiting = !!lead.brief && !lead.brief.confirmedBy;
+        const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0);
+        result2.push({
+          id: `lead:${lead.terminalId}`,
+          leadId: lead.terminalId,
+          kind: "starting",
+          team,
+          title: lead.brief?.brief.title || team,
+          ...waiting && !lead.factory ? { briefCardId: `brief:${lead.terminalId}` } : {},
+          ...lead.factory ? { factoryStarted: true } : {},
+          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, waitingOnChecks: false, closed: false }),
+          factory: null,
+          meta: { where: null, detail: waiting ? "Waiting for the brief" : null },
+          round: null,
+          tasks: { done: 0, total: 0 },
+          endReason: null,
+          startedAt: lead.createdAt,
+          endedAt: null,
+          archived: false,
+          projectId: lead.projectId
+        });
+      }
+      return filterRows(splitOrder(result2), input3.filter);
+    },
+    async openRunWorktree(query) {
+      const input3 = infoSchema.parse(query);
+      const projectId2 = await projectOf(input3);
+      const isStarting = input3.runId.startsWith("lead:");
+      const starting2 = isStarting ? (await deps.leadsWithoutRuns()).find((lead) => lead.terminalId === input3.runId.slice(5) && !lead.endedAt && (projectId2 === void 0 || lead.projectId === projectId2)) : void 0;
+      const row3 = isStarting ? null : await deps.runEntry(input3.runId, projectId2);
+      if (!row3 && !starting2) return { ok: false, error: "This run is no longer available in this project." };
+      const path2 = starting2?.path ?? row3?.projectPath;
+      if (!path2) return { ok: false, error: "No worktree was recorded for this run." };
+      if (!await deps.worktreeExists(path2)) return { ok: false, error: `The worktree is gone: ${path2}` };
+      const leadId = starting2?.terminalId ?? (row3?.status === "active" ? row3.leadAgentId : null);
+      return { ok: true, path: path2, opened: await deps.openWorktree(path2, leadId) };
+    },
+    async boardRunDetail(query) {
+      const input3 = infoSchema.parse(query);
+      const row3 = await deps.runEntry(input3.runId, await projectOf(input3));
+      return row3 ? deps.runDetail({ runId: row3.id }) : null;
+    },
+    async boardRunInfo(query) {
+      const input3 = infoSchema.parse(query);
+      const row3 = await deps.runEntry(input3.runId, await projectOf(input3));
+      if (!row3) return null;
+      const [detail, lead] = await Promise.all([deps.runDetail({ runId: row3.id }), deps.lead(row3.leadAgentId)]);
+      if (!detail) return null;
+      const ask = askedBy(detail);
+      const worktreePath = row3.projectPath;
+      return {
+        runId: row3.id,
+        projectId: row3.projectId,
+        team: row3.team ? { title: row3.team, file: lead?.source.kind === "file" ? lead.source.file : null } : null,
+        worktreePath,
+        worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
+        ask,
+        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title: title2 }) => ({ agentId, title: title2 })) : []
+      };
+    }
+  };
+}
+
 // src/worker/board-overview.ts
 var urgency2 = { idle: 0, working: 1, waiting: 2, needs: 3, escalated: 4 };
 var message = (error62) => error62 instanceof Error ? error62.message : String(error62);
@@ -38723,27 +38881,34 @@ function createOverviewApi(deps) {
       you: { waiting: 0, approvedToday: 0 },
       automation: { name: "Intake sweep", everyMinutes: 5, state: "never", reason: null, lastRunAt: null, nextAt: null, paused: false },
       groups: [],
+      directRuns: [],
       edges: [],
-      errors: { events: null, teams: null }
+      errors: { events: null, teams: null, directRuns: null }
     };
     if (!scope2.projectId || !scope2.root || !scope2.projectName) return base;
     const project4 = { projectId: scope2.projectId, projectName: scope2.projectName, root: scope2.root };
-    const [settings, approvals, runs, automation, events, teams] = await Promise.all([
+    const [settings, approvals, runs, automation, events, teams, direct] = await Promise.all([
       deps.settings(project4),
       deps.approvals(project4),
-      deps.runs(project4),
+      deps.runs(project4).then((value) => ({ ok: true, value }), (error62) => ({ ok: false, error: error62 })),
       deps.automation(project4),
       dayEvents(deps, project4.projectId, since).then((value) => ({ value, error: null }), (error62) => ({ value: null, error: message(error62) })),
-      Promise.all([deps.workstreams(project4), deps.history(project4), deps.items(project4)]).then((value) => ({ value, error: null }), (error62) => ({ value: null, error: message(error62) }))
+      Promise.all([deps.workstreams(project4), deps.history(project4), deps.items(project4)]).then((value) => ({ value, error: null }), (error62) => ({ value: null, error: message(error62) })),
+      deps.boardRuns({ projectId: project4.projectId }).then(
+        (rows) => ({ value: projectDirectRuns(rows), error: null }),
+        (error62) => ({ value: [], error: message(error62) })
+      )
     ]);
+    if (!runs.ok && direct.error === null) throw runs.error;
     base.intake.github = { enabled: settings.intake.github.enabled, label: settings.intake.github.label, today: 0 };
     base.intake.manual.enabled = settings.intake.manual.enabled;
     base.conductor.reworkLimit = settings.gates.reworkLimit;
     base.you = { waiting: approvals.waitingOnYou, approvedToday: approvals.approvedToday.byYou };
     base.automation = { ...automation, everyMinutes: settings.intake.sweepMinutes, nextAt: automation.paused ? null : automation.nextAt };
-    base.errors = { events: events.error, teams: teams.error };
+    base.directRuns = direct.value;
+    base.errors = { events: events.error, teams: teams.error, directRuns: direct.error };
     if (teams.value) {
-      base.groups = groupsOf(teams.value[0], project4.projectId, runs, teams.value[1], teams.value[2]);
+      base.groups = groupsOf(teams.value[0], project4.projectId, runs.ok ? runs.value : [], teams.value[1], teams.value[2]);
       if (!base.groups.length) {
         const problems = teams.value[0].workstreams.filter((w) => w.projectId === project4.projectId).flatMap((w) => w.problems.map((p) => p.text));
         if (problems.length) base.errors.teams = problems.join("; ");
@@ -38842,159 +39007,6 @@ function overviewSweep(events, projectId2, settings, paused) {
     lastRunAt: sweep?.at ?? null,
     nextAt: sweep && !paused ? nextSweepAt(sweep.at, settings) : null,
     paused
-  };
-}
-
-// src/shared/board-runs.ts
-var BOARD_RUN_STATUS_MARKS = { ...ITEM_STATE_ICONS, ended: "■" };
-function boardRunStatus(input3) {
-  if (input3.itemStatus === "escalated") return "escalated";
-  if (input3.itemStatus === "shipped") return "shipped";
-  if (!input3.closed && (input3.attention || input3.briefWaiting)) return "needs";
-  if (input3.waitingOnChecks) return "waiting";
-  return input3.closed ? "ended" : "working";
-}
-function filterRows(rows, filter) {
-  return rows.filter((row3) => filter === "all" || (filter === "needs" ? row3.status === "needs" || row3.status === "escalated" : row3.status === "working" || row3.status === "waiting"));
-}
-function splitOrder(rows) {
-  return [...rows].sort((a, b) => {
-    if (!a.endedAt && b.endedAt) return -1;
-    if (a.endedAt && !b.endedAt) return 1;
-    return Date.parse(b.endedAt || b.startedAt) - Date.parse(a.endedAt || a.startedAt);
-  });
-}
-function askedBy(run) {
-  if (run.status !== "active") return null;
-  let member;
-  for (const candidate of run.members) {
-    if (!candidate.retired && candidate.state === "attention" && (!member || candidate.dispatchedAt < member.dispatchedAt)) member = candidate;
-  }
-  if (!member) return null;
-  let question;
-  for (const post of run.posts) {
-    if (post.agentId === member.agentId && post.kind === "question" && (!question || post.seq > question.seq)) question = post;
-  }
-  return { agentId: member.agentId, title: member.title, role: member.role, question: question?.text ?? null, since: member.dispatchedAt };
-}
-
-// src/worker/board-runs-api.ts
-var selector = {
-  projectId: external_exports.string().min(1).optional(),
-  allProjects: external_exports.boolean().optional()
-};
-var runsSchema = external_exports.strictObject({ ...selector, filter: external_exports.enum(["all", "needs", "working"]).default("all") }).refine((input3) => !input3.allProjects || !input3.projectId, "Select one project or all projects.");
-var infoSchema = external_exports.strictObject({ ...selector, runId: external_exports.string().min(1) }).refine((input3) => !input3.allProjects || !input3.projectId, "Select one project or all projects.");
-function createBoardRunsApi(deps) {
-  async function entries(query, rows) {
-    let cursor;
-    do {
-      const page = await deps.runs({ ...query, limit: 200, cursor });
-      for (const row3 of page.entries) {
-        if (row3.status === "closed" || !rows.has(row3.id)) rows.set(row3.id, row3);
-      }
-      cursor = page.nextCursor ?? void 0;
-    } while (cursor);
-  }
-  const projectOf = (input3) => input3.allProjects ? void 0 : deps.resolveProject({ projectId: input3.projectId });
-  return {
-    async boardRuns(query = {}) {
-      const input3 = runsSchema.parse(query);
-      const projectId2 = await projectOf(input3);
-      const endedAfter = new Date((deps.now?.() ?? Date.now()) - 24 * 60 * 60 * 1e3).toISOString();
-      const rows = /* @__PURE__ */ new Map();
-      const [leads] = await Promise.all([
-        deps.leadsWithoutRuns(),
-        entries({ scope: "live", status: "active", projectId: projectId2 }, rows),
-        entries({ scope: "all", status: "closed", projectId: projectId2, endedAfter }, rows)
-      ]);
-      const result2 = Array.from(rows.values(), (row3) => {
-        const factory = row3.factory ?? null;
-        return {
-          id: row3.id,
-          leadId: row3.leadAgentId,
-          kind: "run",
-          team: row3.team,
-          title: factory ? `${factory.itemLabel} ${row3.title}` : row3.title,
-          status: boardRunStatus({
-            itemStatus: factory?.itemStatus ?? null,
-            waitingOnChecks: factory?.waitingOn === "checks",
-            attention: row3.members.attention > 0,
-            briefWaiting: false,
-            closed: row3.status === "closed"
-          }),
-          factory,
-          meta: { where: null, detail: null },
-          round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
-          tasks: row3.tasks,
-          endReason: row3.endReason,
-          startedAt: row3.createdAt,
-          endedAt: row3.endedAt,
-          archived: row3.archived,
-          projectId: row3.projectId
-        };
-      });
-      for (const lead of leads) {
-        if (lead.endedAt || projectId2 !== void 0 && lead.projectId !== projectId2) continue;
-        const waiting = !!lead.brief && !lead.brief.confirmedBy;
-        const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0);
-        result2.push({
-          id: `lead:${lead.terminalId}`,
-          leadId: lead.terminalId,
-          kind: "starting",
-          team,
-          title: lead.brief?.brief.title || team,
-          ...waiting && !lead.factory ? { briefCardId: `brief:${lead.terminalId}` } : {},
-          status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, waitingOnChecks: false, closed: false }),
-          factory: null,
-          meta: { where: null, detail: waiting ? "Waiting for the brief" : null },
-          round: null,
-          tasks: { done: 0, total: 0 },
-          endReason: null,
-          startedAt: lead.createdAt,
-          endedAt: null,
-          archived: false,
-          projectId: lead.projectId
-        });
-      }
-      return filterRows(splitOrder(result2), input3.filter);
-    },
-    async openRunWorktree(query) {
-      const input3 = infoSchema.parse(query);
-      const projectId2 = await projectOf(input3);
-      const isStarting = input3.runId.startsWith("lead:");
-      const starting2 = isStarting ? (await deps.leadsWithoutRuns()).find((lead) => lead.terminalId === input3.runId.slice(5) && !lead.endedAt && (projectId2 === void 0 || lead.projectId === projectId2)) : void 0;
-      const row3 = isStarting ? null : await deps.runEntry(input3.runId, projectId2);
-      if (!row3 && !starting2) return { ok: false, error: "This run is no longer available in this project." };
-      const path2 = starting2?.path ?? row3?.projectPath;
-      if (!path2) return { ok: false, error: "No worktree was recorded for this run." };
-      if (!await deps.worktreeExists(path2)) return { ok: false, error: `The worktree is gone: ${path2}` };
-      const leadId = starting2?.terminalId ?? (row3?.status === "active" ? row3.leadAgentId : null);
-      return { ok: true, path: path2, opened: await deps.openWorktree(path2, leadId) };
-    },
-    async boardRunDetail(query) {
-      const input3 = infoSchema.parse(query);
-      const row3 = await deps.runEntry(input3.runId, await projectOf(input3));
-      return row3 ? deps.runDetail({ runId: row3.id }) : null;
-    },
-    async boardRunInfo(query) {
-      const input3 = infoSchema.parse(query);
-      const row3 = await deps.runEntry(input3.runId, await projectOf(input3));
-      if (!row3) return null;
-      const [detail, lead] = await Promise.all([deps.runDetail({ runId: row3.id }), deps.lead(row3.leadAgentId)]);
-      if (!detail) return null;
-      const ask = askedBy(detail);
-      const worktreePath = row3.projectPath;
-      return {
-        runId: row3.id,
-        projectId: row3.projectId,
-        team: row3.team ? { title: row3.team, file: lead?.source.kind === "file" ? lead.source.file : null } : null,
-        worktreePath,
-        worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
-        ask,
-        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId, title: title2 }) => ({ agentId, title: title2 })) : []
-      };
-    }
   };
 }
 
@@ -40288,6 +40300,45 @@ ${prompt}`, focus: false });
     } catch {
     }
   } });
+  const boardRuns = createBoardRunsApi({
+    runs: api.runs,
+    runDetail: api.runDetail,
+    resolveProject,
+    async leadsWithoutRuns() {
+      await store2.load();
+      const occupied = new Set([...store2.allRuns(), ...store2.archivedRuns()].map((run) => run.leadAgentId));
+      const leads = store2.leads().filter((lead) => !occupied.has(lead.terminalId));
+      return resolveProjects(leads, leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces() : []);
+    },
+    async lead(id9) {
+      return store2.lead(id9);
+    },
+    async runEntry(id9, projectId2) {
+      await store2.load();
+      const workspaces = await adapter.listWorkspaces();
+      const cursor = listRuns(
+        store2.allRuns().filter((run) => run.id === id9),
+        store2.archivedRuns().filter((run) => run.id === id9),
+        resolveProjects(store2.leads(), workspaces),
+        { scope: "all", projectId: projectId2 },
+        workspaces
+      );
+      return cursor.entries[0] ?? null;
+    },
+    async worktreeExists(path2) {
+      return existsSync3(path2);
+    },
+    async openWorktree(path2, leadId) {
+      if (leadId && !isChatHandle(leadId)) {
+        try {
+          await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
+          return true;
+        } catch {
+        }
+      }
+      return (await openWorktree({ path: path2 })).ok;
+    }
+  });
   return {
     ...api,
     ...board,
@@ -40316,45 +40367,7 @@ ${prompt}`, focus: false });
       },
       runReason: (runId) => store2.get(runId)?.endReason ?? null
     }),
-    ...createBoardRunsApi({
-      runs: api.runs,
-      runDetail: api.runDetail,
-      resolveProject,
-      async leadsWithoutRuns() {
-        await store2.load();
-        const occupied = new Set([...store2.allRuns(), ...store2.archivedRuns()].map((run) => run.leadAgentId));
-        const leads = store2.leads().filter((lead) => !occupied.has(lead.terminalId));
-        return resolveProjects(leads, leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces() : []);
-      },
-      async lead(id9) {
-        return store2.lead(id9);
-      },
-      async runEntry(id9, projectId2) {
-        await store2.load();
-        const workspaces = await adapter.listWorkspaces();
-        const cursor = listRuns(
-          store2.allRuns().filter((run) => run.id === id9),
-          store2.archivedRuns().filter((run) => run.id === id9),
-          resolveProjects(store2.leads(), workspaces),
-          { scope: "all", projectId: projectId2 },
-          workspaces
-        );
-        return cursor.entries[0] ?? null;
-      },
-      async worktreeExists(path2) {
-        return existsSync3(path2);
-      },
-      async openWorktree(path2, leadId) {
-        if (leadId && !isChatHandle(leadId)) {
-          try {
-            await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
-            return true;
-          } catch {
-          }
-        }
-        return (await openWorktree({ path: path2 })).ok;
-      }
-    }),
+    ...boardRuns,
     async archiveRetention(selector2 = {}) {
       const input3 = factorySelectorSchema.parse(selector2);
       if (!deps.retention) return routingFailure("unavailable", "Archive clean-up preview is not available.");
@@ -40469,6 +40482,7 @@ ${prompt}`, focus: false });
       async runs({ projectId: projectId2 }) {
         return (await api.runs({ scope: "live", status: "active", projectId: projectId2, limit: 200 })).entries;
       },
+      boardRuns: boardRuns.boardRuns,
       events: api.events,
       history: ({ projectId: projectId2 }) => overviewHistory.read(projectId2),
       items: async ({ projectId: projectId2 }) => (await workItems.all()).filter((item2) => item2.projectId === projectId2),

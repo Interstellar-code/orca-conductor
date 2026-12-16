@@ -1,7 +1,7 @@
 interface Rect { x: number; y: number; width: number; height: number }
 interface FlowGroup { id: string; shared?: boolean; teams: { name: string }[] }
 interface FlowEdge { id: string; from: string; to: string; kind: string }
-interface FlowInput { groups: FlowGroup[]; edges: FlowEdge[] }
+interface FlowInput { groups: FlowGroup[]; edges: FlowEdge[]; directRuns?: { id: string }[]; errors?: { directRuns?: string | null } }
 interface FlowPath { d: string; label: { x: number; y: number }; midpoint: { x: number; y: number } }
 
 export const groupKey = (group: Pick<FlowGroup, "id" | "shared">) => JSON.stringify([!!group.shared, group.id]);
@@ -12,7 +12,7 @@ function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: my - 6 }, midpoint: { x: mx, y: my } };
 }
 
-export function layoutFlow(view: FlowInput) {
+export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34 } = {}) {
   const groups: { id: string; y: number }[] = [];
   const teams: (Rect & { name: string; groupId: string })[] = [];
   let nextY = 0;
@@ -63,5 +63,18 @@ export function layoutFlow(view: FlowInput) {
       case "tick": paths[edge.id] = { d: `M600,${top + 232} L600,${top + 206}`, label: { x: 608, y: top + 222 }, midpoint: { x: 600, y: top + 219 } }; break;
     }
   }
-  return { width: 1300, height, nodes, groups, teams, paths };
+  const factory = { width: 1300, height, nodes, groups, teams, paths };
+  const runs = view.directRuns;
+  const hasError = view.errors?.directRuns != null;
+  if (!runs?.length && !hasError) return { ...factory, direct: null };
+
+  // Keep appended runs out of the geometry that centers factory nodes and routes edges.
+  const y = Math.max(nextY, 22 + teamNoticeHeight + 10);
+  const cards = runs?.slice(0, 4).map((run, index) => ({ id: run.id, x: 906, y: y + 22 + 62 * index, width: 394, height: 54 })) ?? [];
+  let bottom = y + 22 + 62 * cards.length;
+  const moreY = runs && runs.length > cards.length ? bottom : null;
+  if (moreY !== null) bottom += 28;
+  const errorY = hasError ? bottom : null;
+  bottom += errorY !== null ? directErrorHeight : moreY !== null ? -6 : -8;
+  return { ...factory, height: Math.max(height, bottom), direct: { y, cards, moreY, errorY } };
 }

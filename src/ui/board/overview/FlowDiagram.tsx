@@ -5,13 +5,35 @@ import { t } from "../../i18n";
 import { groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
-import { automationStatus, AutomationNode, ConductorNode, countText, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
+import { automationStatus, AutomationNode, ConductorNode, countText, DirectRunCard, directRunDetails, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
 
 export type { FlowTarget } from "./flow-nodes";
 
+const moreTarget = { to: "runs" } as const;
+
 export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardOverviewView; now: number; navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean }) {
-  const layout = useMemo(() => layoutFlow(view), [view]);
+  const [directErrorHeight, setDirectErrorHeight] = useState<number>();
+  const [teamNoticeHeight, setTeamNoticeHeight] = useState<number>();
+  const layout = useMemo(() => layoutFlow(view, { directErrorHeight, teamNoticeHeight }), [view, directErrorHeight, teamNoticeHeight]);
   const container = useRef<HTMLDivElement>(null);
+  const directError = useRef<HTMLDivElement>(null);
+  const teamNotice = useRef<HTMLDivElement>(null);
+  const hasDirect = layout.direct !== null;
+  const hasDirectError = layout.direct?.errorY != null;
+  const hasTeamNotice = !!view.errors.teams || !layout.teams.length;
+  useEffect(() => {
+    if (!hasDirect || (!hasDirectError && !hasTeamNotice)) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize[0].blockSize;
+        if (entry.target === directError.current) setDirectErrorHeight(height);
+        if (entry.target === teamNotice.current) setTeamNoticeHeight(height);
+      }
+    });
+    if (directError.current) observer.observe(directError.current);
+    if (teamNotice.current) observer.observe(teamNotice.current);
+    return () => observer.disconnect();
+  }, [hasDirect, hasDirectError, hasTeamNotice]);
   const [width, setWidth] = useState(1300);
   useEffect(() => {
     const element = container.current;
@@ -48,6 +70,7 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
       <li>{t("board.overview.you")}: {view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting")}; {t("board.overview.approvedToday", { count: view.you.approvedToday })}</li>
       <li>{t("board.overview.automation")}: {t("board.overview.everyMinutes", { count: view.automation.everyMinutes })}, {t("board.overview.sweepsIntake")}, {automationStatus(view.automation, now)}</li>
       {view.groups.flatMap((group) => group.teams.map((team) => <li key={`${groupKey(group)}:${team.name}`}>{overviewTeamLabel(team.name)}: {t(`board.overview.${team.state}`)}, {teamDescription(team, now)}</li>))}
+      {view.directRuns.map((run) => { const { team, status, progress } = directRunDetails(run); return <li key={run.id}>{team}: {status}, {run.title}{progress && ` · ${progress}`}</li>; })}
     </ul>
     <div className="overview-diagram-scaled" style={{ width: layout.width * scale, height: layout.height * scale }}>
       <div className="overview-diagram-stage" style={{ width: layout.width, height: layout.height, transform: `scale(${scale})`, ...Object.fromEntries(Object.entries(flowColors).map(([name, color]) => [`--flow-${name}`, color])) } as CSSProperties}>
@@ -61,7 +84,13 @@ export function FlowDiagram({ view, now, navigate, canNavigate }: { view: BoardO
         <AutomationNode rect={layout.nodes.automation} view={view} now={now} {...nav} />
         {layout.groups.map(({ id, y }) => { const group = groups.get(id); return group && <GroupHeader key={id} group={group} y={y} />; })}
         {layout.teams.map((rect) => { const group = groups.get(rect.groupId); const team = group?.teams.find((item) => item.name === rect.name); return group && team && <TeamCard key={`${group.id}:${team.name}`} group={group} team={team} rect={rect} now={now} {...nav} />; })}
-        {(view.errors.teams || !layout.teams.length) && <div className="overview-empty-teams" style={{ left: 906, top: 22 }}>{view.errors.teams ? t("board.overview.teamsError", { message: view.errors.teams }) : t("board.overview.noTeams")}</div>}
+        {hasTeamNotice && <div ref={teamNotice} className="overview-empty-teams" style={{ left: 906, top: 22 }}>{view.errors.teams ? t("board.overview.teamsError", { message: view.errors.teams }) : t("board.overview.noTeams")}</div>}
+        {layout.direct && <>
+          <div className="overview-group" style={{ left: 906, top: layout.direct.y, width: 394, "--group-color": flowColors.shared } as CSSProperties}><span className="overview-swatch" /><h3 className="overview-direct-heading"><strong>{t("board.overview.directRuns")}</strong></h3>{view.directRuns.length > 0 && <span className="overview-group-count">{t("board.overview.directRunning", { count: view.directRuns.length })}</span>}</div>
+          {layout.direct.cards.map((rect, index) => <DirectRunCard key={rect.id} run={view.directRuns[index]} rect={rect} {...nav} />)}
+          {layout.direct.moreY !== null && <button type="button" className="overview-direct-more" style={{ left: 906, top: layout.direct.moreY }} onClick={() => navigate(moreTarget)} disabled={canNavigate && !canNavigate(moreTarget)}>{t("board.overview.directMore", { count: view.directRuns.length - layout.direct.cards.length })}</button>}
+          {layout.direct.errorY !== null && <div ref={directError} className="overview-direct-error" style={{ left: 906, top: layout.direct.errorY }} role="alert">{t("board.overview.directError", { message: view.errors.directRuns ?? "" })}</div>}
+        </>}
       </div>
     </div>
   </div>;

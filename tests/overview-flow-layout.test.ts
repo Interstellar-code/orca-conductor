@@ -30,6 +30,45 @@ describe("layoutFlow", () => {
     expect(layout.paths["intake-github"].midpoint).toEqual({ x: 354.5, y: 128.5 });
   });
 
+  it.each([
+    { count: 0, cardY: [], moreY: null, height: 436 },
+    { count: 1, cardY: [466], moreY: null, height: 520 },
+    { count: 4, cardY: [466, 528, 590, 652], moreY: null, height: 706 },
+    { count: 7, cardY: [466, 528, 590, 652], moreY: 714, height: 736 },
+  ])("lays out $count direct runs without moving factory nodes or paths", ({ count, cardY, moreY, height }) => {
+    const factory = { ...sample, edges: [...sample.edges, { id: "start", from: "conductor", to: "team:f", kind: "start" }] };
+    const base = layoutFlow(factory);
+    const directRuns = Array.from({ length: count }, (_, index) => ({ id: `run-${index}` }));
+    const layout = layoutFlow({ ...factory, directRuns });
+    expect(layout).toEqual({ ...base, height, direct: count ? {
+      y: 444,
+      cards: cardY.map((y, index) => ({ id: `run-${index}`, x: 906, y, width: 394, height: 54 })),
+      moreY,
+      errorY: null,
+    } : null });
+  });
+
+  it("puts direct runs after the no-teams notice without recentering the factory", () => {
+    const factory = { groups: [], edges: sample.edges };
+    expect(layoutFlow({ ...factory, directRuns: [{ id: "solo" }] })).toEqual({ ...layoutFlow(factory), direct: {
+      y: 66,
+      cards: [{ id: "solo", x: 906, y: 88, width: 394, height: 54 }],
+      moreY: null,
+      errorY: null,
+    } });
+  });
+
+  it("reserves room for the entire direct-run error without changing factory geometry", () => {
+    const errors = { directRuns: "Could not read runs" };
+    expect(layoutFlow({ ...sample, errors }, { directErrorHeight: 96 })).toEqual({ ...layoutFlow(sample), height: 562, direct: {
+      y: 444, cards: [], moreY: null, errorY: 466,
+    } });
+    const factory = { groups: [], edges: sample.edges };
+    expect(layoutFlow({ ...factory, errors }, { teamNoticeHeight: 70, directErrorHeight: 350 })).toEqual({ ...layoutFlow(factory), height: 474, direct: {
+      y: 102, cards: [], moreY: null, errorY: 124,
+    } });
+  });
+
   it("distinguishes a workstream named shared from the shared team group", () => {
     const layout = layoutFlow({ groups: [
       { id: "shared", shared: false, teams: [{ name: "workstream-team" }] },

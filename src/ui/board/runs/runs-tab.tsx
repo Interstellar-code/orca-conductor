@@ -101,7 +101,7 @@ function StartingRun({ row, scope, go, showApprovals }: { row: BoardRunRow; scop
     </header>
     <dl className="r-head-facts">
       <div><dt>{t("board.runs.team")}</dt><dd className="mono">{row.team}</dd></div>
-      <div><dt>{t("factory.where")}</dt><dd>{row.meta.where ?? t("board.runs.oneOffWhere")}</dd></div>
+      <div><dt>{t("factory.where")}</dt><dd>{row.meta.where ?? t(row.factoryStarted ? "board.runs.factoryWhere" : "board.runs.oneOffWhere")}</dd></div>
       <div><dt>{t("report.created")}</dt><dd>{timeText(row.startedAt)}</dd></div>
     </dl>
     <p className="board-runs-starting-state">{row.meta.detail || t("board.runs.starting")}</p>

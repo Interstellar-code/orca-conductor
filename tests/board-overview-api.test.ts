@@ -3,6 +3,8 @@ import { createOverviewApi, type OverviewDeps } from "../src/worker/board-overvi
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { WorkstreamsView } from "../src/shared/views";
+import type { BoardRunRow } from "../src/worker/board-runs-api";
+import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const at = "2026-12-08T17:00:00.000Z";
 const event = (id: number, kind: FactoryEvent["kind"], action: string, data: FactoryEvent["data"] = null): FactoryEvent => ({
@@ -27,6 +29,7 @@ function deps(events: FactoryEvent[] = []): OverviewDeps {
     workstreams: async () => streams,
     approvals: async () => ({ waitingOnYou: 5, approvedToday: { byYou: 2, byLeads: 0 } }),
     runs: async () => [{ id: "run", projectId: "p", tasks: { done: 4, total: 11 } }],
+    boardRuns: async () => [],
     events: async ({ before, limit }) => { const start = before ? events.findIndex((e) => e.id === before) + 1 : 0; const page = events.slice(start, start + limit!); return { events: page, nextBefore: start + page.length < events.length ? page[page.length - 1].id : null }; },
     history: async () => [],
     items: async () => [],
@@ -131,6 +134,49 @@ describe("board overview projection", () => {
     const view = await createOverviewApi(source).boardOverview({});
     expect(view.errors.teams).toContain("Damaged flow");
   });
+  it("lists live direct runs by urgency and age without changing factory teams", async () => {
+    const source = deps();
+    source.workstreams = async () => ({ ...streams, workstreams: streams.workstreams.map((stream) => ({
+      ...stream, running: [], blocks: stream.blocks.map((block) => block.kind === "team" ? { ...block, live: null } : block),
+    })) });
+    const row = (id: string, attrs: Partial<BoardRunRow> = {}): BoardRunRow => ({
+      id, team: "alpha", title: id, kind: "run", status: "working", startedAt: at, endedAt: null,
+      leadId: id, projectId: "p", factory: null, archived: false, endReason: null,
+      meta: { where: null, detail: null }, round: null, tasks: { done: 3, total: 8 }, ...attrs,
+    });
+    const rows = [
+      row("alpha-older", { startedAt: "2026-12-08T16:00:00Z" }),
+      row("factory", { factory: runWaitingOnChecks }),
+      row("alpha-newer"),
+      row("starting-factory", { kind: "starting", factoryStarted: true }),
+      row("lead:starting", { kind: "starting", status: "needs", startedAt: "2026-12-08T14:00:00Z" }),
+      row("outside-workstreams", { team: "unused", status: "needs", startedAt: "2026-12-08T15:00:00Z" }),
+      row("closed", { status: "ended", endedAt: at }),
+      row("foreign", { projectId: "other" }),
+    ];
+    source.boardRuns = async ({ projectId }) => rows.filter((candidate) => candidate.projectId === projectId);
+    const api = createOverviewApi(source);
+    const factory = await createOverviewApi({ ...source, boardRuns: async () => [] }).boardOverview({});
+    const view = await api.boardOverview({});
+    expect(view.directRuns.map(({ id, team, status }) => [id, team, status])).toEqual([
+      ["outside-workstreams", "unused", "needs"], ["lead:starting", "alpha", "needs"],
+      ["alpha-newer", "alpha", "working"], ["alpha-older", "alpha", "working"],
+    ]);
+    expect(view.directRuns[0]).toMatchObject({ title: "outside-workstreams", tasks: { done: 3, total: 8 } });
+    expect(view.groups).toEqual(factory.groups);
+    expect(view.groups[0].teams[0]).toMatchObject({ state: "idle", item: null });
+    expect(view.edges).toEqual(factory.edges);
+  });
+  it.each([false, true])("reports a failed direct run read without losing factory state (shared failure: %s)", async (sharedFailure) => {
+    const source = deps();
+    source.boardRuns = async () => { throw new Error("Run storage is unavailable."); };
+    if (sharedFailure) source.runs = source.boardRuns;
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.directRuns).toEqual([]);
+    expect(view.errors.directRuns).toBe("Run storage is unavailable.");
+    expect(view.groups[0].teams[0]).toMatchObject({ state: "needs", item: { tasks: sharedFailure ? null : { done: 4, total: 11 } } });
+    expect(view.you.waiting).toBe(5);
+  });
   it("reports an unreadable team source independently", async () => {
     const source = deps(); source.workstreams = async () => { throw new Error("broken flow"); };
     const view = await createOverviewApi(source).boardOverview({});
@@ -151,10 +197,11 @@ describe("board overview projection", () => {
   });
   it("returns no-focused-project without reading project data", async () => {
     const source = deps(); source.resolveScope = async () => ({ projectId: null, projectName: null, root: null, allProjects: true, reason: "no-focused-project" });
-    source.settings = async () => { throw new Error("unexpected read"); };
+    source.settings = source.boardRuns = async () => { throw new Error("unexpected read"); };
     const view = await createOverviewApi(source).boardOverview({ allProjects: true });
     expect(view.scope.reason).toBe("no-focused-project");
-    expect(view.errors).toEqual({ events: null, teams: null });
+    expect(view.directRuns).toEqual([]);
+    expect(view.errors).toEqual({ events: null, teams: null, directRuns: null });
   });
   it.each([[3000, false], [4000, false], [4001, true]])("caps %i events correctly", async (count, truncated) => {
     const view = await createOverviewApi(deps(Array.from({ length: count }, (_, i) => event(i + 1, "github", "labeled")))).boardOverview({});

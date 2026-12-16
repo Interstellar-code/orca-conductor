@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { askedBy, boardRunStatus, filterRows, splitOrder, type BoardRunFilter, type BoardRunStatus } from "../shared/board-runs";
+import type { OverviewDirectRun } from "../shared/board-views";
 import { teamTitle } from "../shared/team";
 import type { EndReason } from "../shared/collab";
 import type { ProjectSelector, RunDetail, RunFactory, RunListEntry, RunListPage, RunListQuery } from "../shared/views";
@@ -14,6 +15,8 @@ export interface BoardRunRow {
   title: string;
   status: BoardRunStatus;
   factory: RunFactory | null;
+  /** A factory launch that has not recorded a run (and thus has no RunFactory). */
+  factoryStarted?: true;
   meta: { where: string | null; detail: string | null };
   round: { round: number; limit: number; extra: number } | null;
   tasks: { done: number; total: number };
@@ -22,6 +25,15 @@ export interface BoardRunRow {
   endedAt: string | null;
   archived: boolean;
   projectId: string | null;
+}
+
+export function projectDirectRuns(rows: readonly BoardRunRow[]): OverviewDirectRun[] {
+  const live = rows.filter((row): row is BoardRunRow & { status: OverviewDirectRun["status"] } =>
+    row.factory === null && !row.factoryStarted && !row.endedAt && !row.archived
+      && (row.status === "needs" || row.status === "working" || row.status === "waiting"));
+  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs")
+    || Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    .map(({ id, team, title, status, tasks }) => ({ id, team, title, status, tasks }));
 }
 
 export interface BoardRunInfo {
@@ -100,6 +112,7 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined);
         result.push({ id: `lead:${lead.terminalId}`, leadId: lead.terminalId, kind: "starting", team, title: lead.brief?.brief.title || team,
           ...(waiting && !lead.factory ? { briefCardId: `brief:${lead.terminalId}` } : {}),
+          ...(lead.factory ? { factoryStarted: true } : {}),
           status: boardRunStatus({ itemStatus: null, attention: false, briefWaiting: waiting, waitingOnChecks: false, closed: false }),
           factory: null, meta: { where: null, detail: waiting ? "Waiting for the brief" : null }, round: null,
           tasks: { done: 0, total: 0 }, endReason: null, startedAt: lead.createdAt, endedAt: null, archived: false, projectId: lead.projectId });
