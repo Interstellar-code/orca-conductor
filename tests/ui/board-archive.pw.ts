@@ -194,6 +194,28 @@ test("Archive retries list, detail and pagination errors without losing loaded r
   await expect(page.getByRole("alert")).toHaveText("Report unavailable.");
 });
 
+test("Open full report opens the report of the selected run", async ({ page }) => {
+  await page.addInitScript(() => {
+    const opened: unknown[] = [];
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        frame.plugin.request = <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+          if (name === "api.openReport") opened.push(input);
+          return request<T>(name, input, options);
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+    (window as unknown as { __openedReports: unknown[] }).__openedReports = opened;
+  });
+  await openBoardPage(page, { tab: "archive", production: true });
+  await page.getByRole("button", { name: "Open full report", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __openedReports: unknown[] }).__openedReports)).toEqual([{ runId: "R41" }]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("Archive keeps readable detail when item, journey and events are unavailable", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, "orca", {

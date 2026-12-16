@@ -13,6 +13,20 @@ describe("Archive notes", () => {
     expect(renderToStaticMarkup(<Note text={text} />)).toBe(`<p>${text}</p>`);
   });
 
+  it("leaves globs and double-underscore file names alone", () => {
+    for (const text of ["src/**/*.ts and lib/**/*.js", "**/*.ts and lib/**", "__init__.py and __main__.py"]) {
+      expect(renderToStaticMarkup(<Note text={text} />)).toBe(`<p>${text}</p>`);
+    }
+    expect(renderToStaticMarkup(<Note text="**Edit src/a.ts** and __done__." />)).toBe("<p><strong>Edit src/a.ts</strong> and <strong>done</strong>.</p>");
+  });
+
+  it("stays fast on a long line of unmatched marks", () => {
+    const started = performance.now();
+    renderToStaticMarkup(<Note text={"**a ".repeat(20_000)} />);
+    renderToStaticMarkup(<Note text={"__a ".repeat(20_000)} />);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("renders HTML and links as plain text, never elements or clickable destinations", () => {
     const html = renderToStaticMarkup(<Note text={'<img src=x onerror="alert(1)">\n[link](https://example.test)'} />);
     expect(html).toBe("<p>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;<br/>[link](https://example.test)</p>");

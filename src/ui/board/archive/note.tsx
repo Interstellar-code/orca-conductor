@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 // A deliberately small Markdown subset for notes: no links, HTML, or fenced blocks.
-const marks = /(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)|(?<!\*)\*\*(?![\s*])(.+?)(?<!\s)\*\*(?!\*)|(?<!\*)\*(?![\s*])([^*\n]+?)(?<!\s)\*(?!\*)|(?<![\p{L}\p{N}_])__(?![\s_])(.+?)(?<!\s)__(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\p{L}\p{N}_])/gu;
+// Globs (`src/**/*.ts`) and names such as `__init__.py` are not bold; the length cap keeps a long line of unmatched marks fast.
+const marks = /(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)|(?<!\*)\*\*(?![\s*/])(.{1,500}?)(?<![\s/])\*\*(?!\*)|(?<!\*)\*(?![\s*])([^*\n]+?)(?<!\s)\*(?!\*)|(?<![\p{L}\p{N}_])__(?![\s_])(.{1,500}?)(?<!\s)__(?!\.?[\p{L}\p{N}_])|(?<![\p{L}\p{N}_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\p{L}\p{N}_])/gu;
 const heading = /^#{1,6}[ \t]+/;
 const item = /^([ \t]*)([-+*]|\d{1,9}[.)])[ \t]+(.*)$/;
 
