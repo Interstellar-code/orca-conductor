@@ -18,7 +18,7 @@ import { teamFileName, TEAM_SUFFIX, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from 
 import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
-import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
+import type { FactoryStartHoldView, FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import type { ClearLimitResult, LimitsView, RunFactory, SkillsScan, SkillsView } from "../shared/views";
@@ -49,6 +49,7 @@ import { InvalidPlanTeamFileError, readPlanDigest, resolvePlanTeamFromFiles } fr
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
+import { startHold } from "./start-hold";
 import { SWAP_STRATEGY } from "./fallback";
 import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
@@ -525,6 +526,15 @@ export function createApi(deps: ApiDeps) {
     });
   }
 
+  async function factoryStatusHold(projectId: string, state: Awaited<ReturnType<FactoryState["isPaused"]>>,
+    settings: FactorySettings, heldCount: number): Promise<FactoryStartHoldView | null> {
+    if (!state.ok) return null;
+    const hold = await startHold({ state: { isPaused: async () => state }, quietHours: settings.quietHours }, projectId, new Date());
+    if (!hold.held) return null;
+    return hold.reason === "paused" ? { reason: "paused", until: null, heldCount }
+      : { reason: "quiet-hours", until: hold.until, heldCount };
+  }
+
   async function factoryControl(selector: ProjectSelector, pause = false, source: "panel" | "cli" | "socket" = "socket",
     reviewed?: ReviewedFactoryControl): Promise<FactoryStatusResult> {
     if (!factorySelectorSchema.safeParse(selector).success) {
@@ -562,17 +572,19 @@ export function createApi(deps: ApiDeps) {
     if (!state.ok) return { ok: false, error: state.error };
     const enabled = config.settings.intake.manual.enabled || config.settings.intake.github.enabled;
     const running = deps.intakeSweepRunning?.(projectId) ?? false;
-    return { ok: true, projectId, paused: state.paused, pausedSince: state.since,
-      heldCount: factoryHeldCount(await workItems.all(), projectId), ...change,
+    const heldCount = factoryHeldCount(await workItems.all(), projectId);
+    const hold = await factoryStatusHold(projectId, state, config.settings, heldCount);
+    return { ok: true, projectId, paused: state.paused, pausedSince: state.since, heldCount, hold, ...change,
       sweep: { state: running ? "running" : enabled ? "waiting" : "off",
-        pausedReason: state.paused ? "paused" : running ? "busy" : enabled ? null : "intake-off" } };
+        pausedReason: hold?.reason === "paused" ? "paused" : running ? "busy" : hold?.reason ?? (enabled ? null : "intake-off") } };
   }
 
   async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
     if (!result.ok) return result;
     const state = await factoryState.isPaused(project.projectId);
+    const hold = await factoryStatusHold(project.projectId, state, result.settings, factoryHeldCount(await workItems.all(), project.projectId));
     return {
-      ...result, ...project, paused: state.paused, pausedSince: state.since,
+      ...result, ...project, paused: state.paused, pausedSince: state.since, hold,
       ...(!state.ok && { stateError: state.error }),
       decisions: resolveDecisionPoints(result.settings), memberLimitStrategy: SWAP_STRATEGY,
     };
