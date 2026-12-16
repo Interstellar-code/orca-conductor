@@ -20,8 +20,8 @@ function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: my - 6 }, midpoint: { x: mx, y: my } };
 }
 
-export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34, filter }: {
-  directErrorHeight?: number; teamNoticeHeight?: number; filter?: string;
+export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34, automationHeight = 70, filter }: {
+  directErrorHeight?: number; teamNoticeHeight?: number; automationHeight?: number; filter?: string;
 } = {}) {
   const selected = filter && hasGroup(view, filter) ? filter : undefined;
   const groups: { id: string; y: number }[] = [];
@@ -37,14 +37,15 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
     }
     nextY += 22 + 62 * (group.teams.length - 1) + 54 + 10;
   }
-  const height = Math.max(436, nextY ? nextY - 8 : 0);
+  const automationOffset = 234;
+  const height = Math.max(436, nextY ? nextY - 8 : 0, 2 * (automationOffset - 100 + automationHeight));
   const top = height / 2 - 100;
   const nodes = {
     github: { x: 0, y: top - 48, width: 230, height: 54 },
     manual: { x: 0, y: top + 28, width: 230, height: 54 },
     you: { x: 0, y: top + 182, width: 230, height: 54 },
     conductor: { x: 485, y: top, width: 230, height: 200 },
-    automation: { x: 485, y: top + 234, width: 230, height: 70 },
+    automation: { x: 485, y: top + automationOffset, width: 230, height: automationHeight },
   };
   const runs = view.directRuns;
   const showDirect = (!selected || selected === DIRECT_RUNS) && hasDirectRuns(view);

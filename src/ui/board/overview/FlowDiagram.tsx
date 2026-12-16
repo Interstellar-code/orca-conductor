@@ -15,7 +15,10 @@ const moreTarget = { to: "runs" } as const;
 export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view: BoardOverviewView; filter?: string; now: number; navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean }) {
   const [directErrorHeight, setDirectErrorHeight] = useState<number>();
   const [teamNoticeHeight, setTeamNoticeHeight] = useState<number>();
-  const layout = useMemo(() => layoutFlow(view, { filter, directErrorHeight, teamNoticeHeight }), [view, filter, directErrorHeight, teamNoticeHeight]);
+  const layout = useMemo(() => layoutFlow(view, {
+    filter, directErrorHeight, teamNoticeHeight,
+    automationHeight: view.automation.quietUntil && !view.automation.paused ? 88 : undefined,
+  }), [view, filter, directErrorHeight, teamNoticeHeight]);
   const container = useRef<HTMLDivElement>(null);
   const directError = useRef<HTMLDivElement>(null);
   const teamNotice = useRef<HTMLDivElement>(null);
