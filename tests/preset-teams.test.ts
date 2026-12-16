@@ -533,7 +533,9 @@ describe("actual F5.6 flow block team references", () => {
     expect(build.team.roles.map((role) => role.name)).toEqual(["builder-core", "builder-ui", "builder-tests-docs", "reviewer"]);
 
     // Exact preset slug wins over another preset whose title equals that slug.
-    const bugFix = resolvedByFlow.get("support:fix:bug-fix")!;
+    // Resolved outside this checkout, whose own bug-fix team file would win over both.
+    expect(resolvedByFlow.get("support:fix:bug-fix")!.source).toEqual({ kind: "file", file: ".conductor/teams/bug-fix.team.json" });
+    const bugFix = (await resolveNamedTeam(orca, join(tmpdir(), "conductor-no-team-files"), "bug-fix", ""))!;
     expect(bugFix.source).toEqual({ kind: "preset", presetId: "bug-fix" });
     expect(bugFix.team.name).toBe("Bug fix team");
 

@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "Live QA team",
+  "mode": "team",
+  "lead": {
+    "agent": "claude",
+    "model": "claude-opus-5-5",
+    "surface": "chat",
+    "effort": "medium"
+  },
+  "goal": "Check the change live in Orca and in the dev harnesses. Record evidence (screenshots, command output) for every check in the run report.",
+  "roles": [
+    {
+      "name": "tester",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "surface": "chat",
+      "folders": [
+        "dev/"
+      ],
+      "instructions": "Drive the harnesses and Orca; report what you saw. Use orca-cli."
+    },
+    {
+      "name": "evidence",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "surface": "chat",
+      "effort": "medium",
+      "folders": [],
+      "instructions": "Collect and label the evidence for each check. Use orca-cli."
+    },
+    {
+      "name": "reviewer",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "surface": "chat",
+      "effort": "high",
+      "folders": [],
+      "instructions": "Decide pass or fail per check from the evidence. Use CodeGraph."
+    }
+  ],
+  "candidates": []
+}

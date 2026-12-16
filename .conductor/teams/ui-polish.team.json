@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "UI polish team",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "surface": "chat",
+    "effort": "medium"
+  },
+  "goal": "Fix UI bugs and polish against the design canvas. Use impeccable.",
+  "roles": [
+    {
+      "name": "designer",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "medium",
+      "folders": [
+        "src/ui/"
+      ],
+      "instructions": "Compare with the design canvas and list what is off. Use impeccable."
+    },
+    {
+      "name": "builder",
+      "agent": "omp",
+      "effort": "medium",
+      "surface": "chat",
+      "folders": [
+        "src/ui/"
+      ],
+      "instructions": "Make the changes the designer listed. Never use git checkout or git stash to undo work, never push, never touch main."
+    },
+    {
+      "name": "checker",
+      "agent": "omp",
+      "effort": "low",
+      "surface": "chat",
+      "folders": [
+        "dev/"
+      ],
+      "instructions": "Check the result in the harness."
+    }
+  ],
+  "candidates": []
+}

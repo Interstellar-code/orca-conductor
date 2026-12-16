@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "name": "Bug triage team",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "surface": "chat",
+    "effort": "medium"
+  },
+  "goal": "Find the cause and the size of the reported bug. Do not fix it.",
+  "roles": [
+    {
+      "name": "tracer",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "medium",
+      "folders": [],
+      "instructions": "Trace the bug to its cause with CodeGraph and the logs."
+    },
+    {
+      "name": "sizer",
+      "agent": "omp",
+      "effort": "low",
+      "surface": "chat",
+      "folders": [],
+      "instructions": "Estimate the size of the fix."
+    }
+  ],
+  "candidates": [
+    {
+      "name": "debugger",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "high",
+      "notes": "Add when a trace needs a second look at a crash or a race."
+    }
+  ]
+}

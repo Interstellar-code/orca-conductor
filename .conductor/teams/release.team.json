@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Release team",
+  "mode": "delegation",
+  "lead": {
+    "agent": "omp",
+    "surface": "chat",
+    "effort": "medium"
+  },
+  "goal": "Prepare the release and report the result; do not autonomously tag, publish or push.",
+  "roles": [
+    {
+      "name": "releaser",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "medium",
+      "folders": [],
+      "instructions": "Run the release steps in order and stop on any failure. Report the files changed and the check output, including any failed step. Do not autonomously tag, publish or push. Never use git checkout or git stash to undo work."
+    }
+  ],
+  "candidates": []
+}
