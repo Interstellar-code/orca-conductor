@@ -134,6 +134,18 @@ For a factory lead, the policy can wait for a near reset or restart the stage on
 
 Before starting a stage, Conductor checks the lead and role agents in its team. If any are off in the project settings, the stage does not start and the item escalates as `agent-off`. An unreadable settings file also prevents a start.
 
+### Fallback chains and limit messages on screen
+
+On the Factory Board, **Settings › Agents** lists each agent's enabled models and default effort, its fallback chains, and the policy for a member that runs out. A chain has up to two fallbacks; **Limit messages** shows built-in phrases and lets you add or remove project-specific phrases. Changes remain drafts until **Review changes** proposes them and you confirm them in the Conductor sidebar. A damaged settings file cannot be edited this way.
+
+The board header shows a chip for each limited model, ordered by reset time; select a chip to open Settings › Agents. If limits cannot be read, it shows **Limits unknown** and Retry instead. In sidebar Approvals, **Retry on** names a model only when the worker supplies one; otherwise the action is **Retry**. Board Approvals are read-only and open the sidebar for action.
+
+The run report shows recorded out-of-credits, waiting, and replacement states, including a replacement count when a member actually has a successor. With the current lead-reassign strategy it instead says the tasks returned to the lead, with no successor or replacement count. Activity records the move or return, and the Overview team card shows a reset wait or out-of-credits escalation.
+
+In a team role, **Fallback model** optionally selects a model to try before the project's chain when automatic replacement is enabled; the default uses the chain in Settings. With the current lead-reassign strategy, the lead reassigns the open tasks instead. A team file without this setting is unchanged. The optional `Role.fallback` is stored as an agent and model in the team file. An older build strips that key when it saves the team; before rolling back, preserve a copy of the file if you want to restore the role fallback after upgrading again.
+
+Capacity controls, quiet hours, notifications, command execution, UI evidence, and decision assistance are not part of this limits screen.
+
 ### Approvals queue
 
 The queue lists owner briefs, gates, escalations, decisions and routes, oldest first. Member plans that team leads approve are shown separately; they are not owner actions. The `ui` filter is reserved for a later UI-check feature.
