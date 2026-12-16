@@ -217,7 +217,7 @@ export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, e
           <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
         </> : <FactoryFacts item={embedded ? (factory.item ? t("board.runs.item", { item: factory.item }) : t("board.runs.noItem")) : factory.item} where={factory.where ?? (embedded ? t("board.runs.oneOffWhere") : null)} /> : embedded ? <FactoryFacts item={run.itemId ? t("board.runs.item", { item: run.itemId }) : t("board.runs.noItem")} where={t("board.runs.oneOffWhere")} /> : null}
         {(embedded || run.boardLocator) && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
-        {embedded && !leadId ? null : <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId ? () => focusAgent(leadId) : undefined} /></dd></div>}
+        {embedded && !leadId ? null : <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId && !(embedded && run.archived) ? () => focusAgent(leadId) : undefined} /></dd></div>}
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (
           <div><dt>{t("runEnd.ended")}</dt><dd><RunEndTime endedAt={run.endedAt} /></dd></div>

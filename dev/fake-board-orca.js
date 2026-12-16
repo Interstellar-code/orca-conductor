@@ -414,7 +414,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (scenario === "runs-long-text" && detail?.id === "first") return { ...detail,
               members: detail.members.map((member, index) => index === 0 ? { ...member, title: "unbrokenmembername".repeat(10) } : member) };
             if ((scenario === "runs-archived" || scenario === "runs-delegation" || scenario === "runs-long-text") && detail?.id === "ended") return { ...detail, ...(scenario === "runs-delegation" ? { mode: "delegation", round: 2 } : {}), archived: true, brief: { title: "Finish the requested update.", goal: "Finish the requested update.", requirements: [], acceptance: [], constraints: [], outOfScope: [], userConfirmation: "" },
-              members: detail.members.map((member, index) => scenario === "runs-long-text" && index === 0 ? { ...member, title: "unbrokenmembername".repeat(10) } : member) };
+              ...(params.get("archived-empty") === "brief" ? { brief: null } : {}),
+              members: params.get("archived-empty") === "members" ? [] : detail.members.map((member, index) => scenario === "runs-long-text" && index === 0 ? { ...member, title: "unbrokenmembername".repeat(10) } : member) };
             return detail;
           }
           case "api.focus": throw new Error("Terminal is gone.");

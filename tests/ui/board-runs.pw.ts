@@ -247,6 +247,35 @@ test("Archived run shows a compact ended record and normal Archive link", async 
   await expect(report.getByRole("button", { name: "Open in Archive →" })).toBeVisible();
 });
 
+for (const width of [360, 700]) {
+  for (const scenario of ["runs-archived", "runs-starting"] as const) {
+    test(`${scenario} title remains wide at ${width}px`, async ({ page }) => {
+      await openBoardPage(page, { tab: "runs", scenario, production: true, width });
+      const report = page.getByRole("region", { name: "Run report" });
+      const title = report.locator(".r-title");
+      await expect(title).toBeVisible();
+      expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(200);
+      await expectNoSideScroll(page);
+    });
+  }
+}
+
+for (const empty of ["brief", "members"]) {
+  test(`archived ${empty} missing remains readable`, async ({ page }) => {
+    await openBoardPage(page, { tab: "runs", scenario: "runs-archived", production: true, params: { "archived-empty": empty } });
+    const report = page.getByRole("region", { name: "Run report" });
+    await expect(report.getByRole("heading", { name: "Brief", exact: true })).toBeVisible();
+    if (empty === "brief") {
+      await expect(report.getByText("Finish the requested update.")).toHaveCount(0);
+      await expect(report.locator(".board-runs-lite-cards .r-panel").first().locator("p")).toHaveCount(1);
+    } else {
+      await expect(report.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
+      await expect(report.getByText("No members recorded.")).toBeVisible();
+    }
+    await expect(report.getByRole("button", { name: "Orchestrator" })).toHaveCount(0);
+  });
+}
+
 test("archived delegation describes batches rather than rounds", async ({ page }) => {
   await openBoardPage(page, { tab: "runs", scenario: "runs-delegation", production: true });
   const report = page.getByRole("region", { name: "Run report" });
@@ -308,6 +337,8 @@ for (const width of [800, 360]) {
   test(`diagram navigation reveals the chosen part at ${width}px`, async ({ page }) => {
     await openBoardPage(page, { tab: "runs", scenario: "runs-board", production: true, width });
     const report = page.getByRole("region", { name: "Run report" });
+    await expect(report.locator(".r-diagram.stacked").getByText("Latest flows")).toBeVisible();
+    await expect(report.locator(".r-diagram.stacked").getByRole("button", { name: /All flows \(/ })).toBeVisible();
     const part = report.getByRole("button", { name: "Task board: Details" });
     await part.scrollIntoViewIfNeeded();
     await part.click();

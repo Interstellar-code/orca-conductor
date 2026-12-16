@@ -8,7 +8,7 @@ import { Button, Icon, Spinner, useNow } from "../../kit";
 import { call, orca } from "../../orca";
 import { usePolled } from "../../panel/use-polled";
 import { boardRunMeta, boardRunTitle } from "../run-meta";
-import { timeText } from "../../run/common";
+import { timeText, useWidth } from "../../run/common";
 import type { BoardGo, BoardScope, BoardTabProps } from "../tabs";
 import { RunDetail, useWorktreeAction, WorktreeNotice } from "./run-detail";
 
@@ -87,7 +87,9 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
 function StartingRun({ row, scope, go, showApprovals }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; showApprovals: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const worktree = useWorktreeAction(row.id, scope);
-  return <div className="board-runs-starting">
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
+  return <div ref={box} className={`board-runs-starting r-root${width < 640 ? " narrow" : ""}`}>
     <header className="r-head-main">
       <span className="r-head-icon" style={{ "--c": "var(--c-tasks)" } as CSSProperties}><Icon name="users" size={20} /></span>
       <div className="grow" style={{ minWidth: 0 }}>

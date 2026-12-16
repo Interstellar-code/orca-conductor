@@ -167,6 +167,7 @@ export function FlowDiagram({ run, pending, now, live, leadId, selected, onOpen,
           })}
         </div>
         <div className="r-cards">{components.map(card)}</div>
+        {asideBelow ? <div className="r-diagram-aside-below">{aside}</div> : null}
       </div>
     );
   }

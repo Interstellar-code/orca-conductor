@@ -14,8 +14,7 @@
   - term: Team
   - definition: plan-review
   - term: Team lead
-  - definition:
-    - button "Orchestrator"
+  - definition: Orchestrator
   - term: Created
   - definition: /Dec 8, \d+:\d+ AM/
   - term: Ended
@@ -25,8 +24,9 @@
   - definition: 7 h
   - toolbar "Run actions":
     - button "Open worktree"
-  - text: Brief
+  - heading "Brief" [level=3]
   - paragraph: Finish the requested update.
   - paragraph: It ended in round 1 of 2.
-  - text: Members · 4 Lead claude-code · opus-5.5 Builder claude-code · sonnet-5.5 Reviewer codex · gpt-5.5-codex Checker gemini · gemini-2.5-pro This run has ended. Its summary, members and files are in Archive.
+  - heading "Members · 4" [level=3]
+  - text: Lead claude-code · opus-5.5 Builder claude-code · sonnet-5.5 Reviewer codex · gpt-5.5-codex Checker gemini · gemini-2.5-pro This run has ended. Its summary, members and files are in Archive.
   - button "Open in Archive →"

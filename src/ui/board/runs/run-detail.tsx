@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { call } from "../../orca";
 import { useRunDetail } from "../../run/data";
 import { RunHeader, RunReport } from "../../run/report";
+import { useWidth } from "../../run/common";
 import { t } from "../../i18n";
 import { Button, Spinner, useNow } from "../../kit";
 import { readApprovals } from "../../panel/approvals-data";
@@ -80,22 +81,27 @@ function RunActivity({ itemId, runId, scope, go, refreshKey }: {
 function LiteRun({ row, scope, go, hasTab, actions }: { row: BoardRunRow; scope: BoardScope; go: BoardGo; hasTab(tab: BoardTab): boolean; actions: ReactNode }) {
   const { run, loading, error, refresh, loadedAt } = useRunDetail(row.id, scope);
   const now = useNow(2000);
-  if (loading) return <div role="status" className="row"><Spinner />{t("report.loading")}</div>;
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box);
   const failure = error && <div role="alert" className="board-runs-error">{t("report.error", { error })} <Button size="sm" onClick={() => void refresh()}>{t("app.retry")}</Button></div>;
+  const content = () => {
+  if (loading) return <div role="status" className="row"><Spinner />{t("report.loading")}</div>;
   if (!run) return failure || <p>{t("board.runs.notFound")}</p>;
   const round = run.mode === "delegation" ? t("board.runs.endedBatch", { round: run.round })
     : row.factory && row.round ? t("board.runs.endedRound", { round: row.round.round, rounds: row.round.limit })
       : t("board.runs.endedRound", { round: run.round, rounds: run.rounds });
   const brief = run.brief?.goal ?? run.brief?.title ?? null;
-  return <div className="board-runs-lite">
+  return <>
     {failure}
     <RunHeader run={run} now={now} leadId={run.leadAgentId} refreshing={false} loadedAt={loadedAt} onRefresh={() => void refresh()} embedded status={row.status} title={boardRunTitle(row)} team={row.team} />
     {actions}
     <div className="board-runs-lite-cards">
-      <section className="r-panel"><div className="r-section-title">{t("session.brief")}</div>{brief ? <p>{brief}</p> : null}<p className="board-runs-lite-round">{round}</p></section>
-      {run.members.length ? <section className="r-panel"><div className="r-section-title">{t("app.members")} · {run.members.length}</div><div className="row wrap">{run.members.map((member) => <span className="board-runs-pill" key={member.agentId}><b>{member.title}</b> <span className="mono">{[member.agent, member.model].filter(Boolean).join(" · ")}</span></span>)}</div></section>
-        : <section className="r-panel"><div className="r-section-title">{t("app.members")}</div><p className="muted">{t("board.runs.noMembers")}</p></section>}
+      <section className="r-panel"><h3 className="r-section-title">{t("session.brief")}</h3>{brief ? <p>{brief}</p> : null}<p className="board-runs-lite-round">{round}</p></section>
+      {run.members.length ? <section className="r-panel"><h3 className="r-section-title">{t("app.members")} · {run.members.length}</h3><div className="row wrap">{run.members.map((member) => <span className="board-runs-pill" key={member.agentId}><b>{member.title}</b> <span className="mono">{[member.agent, member.model].filter(Boolean).join(" · ")}</span></span>)}</div></section>
+        : <section className="r-panel"><h3 className="r-section-title">{t("app.members")}</h3><p className="muted">{t("board.runs.noMembers")}</p></section>}
     </div>
     <div className="board-runs-lite-empty">{t("board.runs.archivedNotice")} {hasTab("archive") && <button type="button" className="r-link" onClick={() => go({ tab: "archive", run: row.id }, { from: "runs" })}>{t("board.runs.openArchive")}</button>}</div>
-  </div>;
+  </>;
+  };
+  return <div ref={box} className={`board-runs-lite r-root${width < 640 ? " narrow" : ""}`}>{content()}</div>;
 }
