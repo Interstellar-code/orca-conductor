@@ -238,6 +238,7 @@ export function activityPage(input: ActivityQuery, long: boolean): ActivityPage 
     { kind: "you", actor: "user", action: "paused", text: "Factory paused", meta: "Nothing new starts", target: null, itemId: null },
     { kind: "team", actor: "lead", action: "started", text: long ? "Long unbroken label " + "release".repeat(90) : "Build started", meta: "Team · Build", target: { tab: "runs", run: "second" }, itemId: activityItem.id },
     { kind: "automation", actor: "automation", action: "sweep-ran", text: "GitHub sweep completed", meta: "3 results", target: { tab: "settings", section: "automations" }, itemId: null },
+    { kind: "command", actor: "user", action: "started", text: "Factory command started", meta: "Command · Review", target: null, itemId: null },
     { kind: "github", actor: "github", action: "labeled", text: "#4 labeled factory", meta: "Repository · orca-conductor", target: { tab: "inbox" }, itemId: null },
     { kind: "you", actor: "user", action: "approval-granted", text: "approval-granted", meta: "", target: null, itemId: null },
     { kind: "decision", actor: "jev", action: "sent-to-you", text: "Jev", meta: "", target: null, itemId: null },
@@ -245,7 +246,7 @@ export function activityPage(input: ActivityQuery, long: boolean): ActivityPage 
   const rows = events.flatMap(({ action, ...event }, index) => {
     const filter = activityFilterOf({ action, ...event });
     return filter && (!input.filter || input.filter === "all" || input.filter === filter) && (!input.itemId || input.itemId === event.itemId)
-      ? [{ ...event, filter, id: `2026-12-00000${7 - index}`, at: ago(index < 4 ? index * 6 + 4 : 1800),
+      ? [{ ...event, filter, id: `2026-12-00000${8 - index}`, at: ago(index < 5 ? index * 6 + 4 : 1800),
         itemLabel: event.itemId ? activityItem.label : null, runId: null }] : [];
   });
   const item = input.itemId === activityItem.id ? activityItem : null;

@@ -47,6 +47,7 @@ test("opening Activity from the demo board shows the full activity sample", asyn
   await expect(activity.getByText("Factory paused", { exact: true })).toBeVisible();
   await expect(activity.getByText("Build started", { exact: true })).toBeVisible();
   await expect(activity.getByText("GitHub sweep completed", { exact: true })).toBeVisible();
+  await expect(activity.getByText("Factory command started", { exact: true })).toBeVisible();
   await expect(activity.getByText("#4 labeled factory", { exact: true })).toBeVisible();
   await expect(activity.getByRole("heading", { name: "Today" })).toBeVisible();
   await expect(activity.getByRole("heading", { name: "Earlier" })).toBeVisible();
