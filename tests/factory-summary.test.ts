@@ -58,7 +58,7 @@ async function wait(projectId: string, kind: "flow-problems" | "stage-time") {
     { expectedRevision: 0, openVisit: { workstream: "development", stage } });
 }
 
-const automation = (projectId: string, action: "sweep-ran" | "handoff-fired", at: string, meta: string) =>
+const automation = (projectId: string, action: "sweep-ran" | "handoff-fired" | "stall-nudged", at: string, meta: string) =>
   events.append({ projectId, kind: "automation", action, text: action, actor: "automation", meta }, at);
 
 describe("factory summary", () => {
@@ -87,21 +87,26 @@ describe("factory summary", () => {
     await automation("a", "handoff-fired", new Date(2026, 11, 8, 13).toISOString(), "Older backfilled handoff");
     await automation("b", "handoff-fired", now, "B handoff");
     await automation("b", "sweep-ran", now, "B sweep");
+    await automation("a", "stall-nudged", earlier, "A nudge");
+    await automation("b", "stall-nudged", now, "B nudge");
+    events = new EventLog(store.dir);
     const api = apiFor(async () => new Set(["a"]));
     const focused = await api.factorySummary();
     expect(focused.automations).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Intake sweep", lastRunAt: later, nextAt: new Date(Date.parse(later) + settings.intake.sweepMinutes * 60_000).toISOString(), detail: "A sweep" }),
       expect.objectContaining({ name: "Stage hand-off", lastRunAt: earlier, nextAt: null, detail: "A handoff" }),
+      expect.objectContaining({ name: "Stall watch", lastRunAt: earlier, detail: "1 nudge" }),
     ]));
     expect((await api.factorySummary({ allProjects: true })).automations).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Intake sweep", lastRunAt: now, detail: "B sweep" }),
       expect.objectContaining({ name: "Stage hand-off", lastRunAt: earlier, detail: "A handoff" }),
+      expect.objectContaining({ name: "Stall watch", lastRunAt: now, detail: "1 nudge" }),
     ]));
     expect((await api.factorySummary({ projectId: "b" })).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
     expect((await apiFor().factorySummary()).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
   });
 
-  it("bounds its event query to this week without missing backfilled events", async () => {
+  it("bounds its event queries with sweep-only history and still reports the latest sweep", async () => {
     await mkdir(join(store.dir, "events"), { recursive: true });
     const old = Array.from({ length: 2400 }, (_, i) => JSON.stringify({
       id: `2026-11-${String(i + 1).padStart(6, "0")}`, at: "2026-11-30T12:00:00.000Z",
@@ -115,7 +120,9 @@ describe("factory summary", () => {
     const result = await apiFor().factorySummary();
     expect(result.automations).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Intake sweep", detail: "Recent sweep" }),
+      expect.objectContaining({ name: "Stall watch", lastRunAt: null, detail: "No nudges" }),
     ]));
+    expect(list.mock.calls.filter(([query]) => query?.kind?.includes("automation"))).toHaveLength(0);
     const summaryCalls = list.mock.calls.filter(([query]) => query?.kind?.includes("conductor"));
     expect(summaryCalls).toHaveLength(1);
     expect(summaryCalls[0]?.[0]).toMatchObject({ since: new Date(2026, 11, 7).toISOString() });

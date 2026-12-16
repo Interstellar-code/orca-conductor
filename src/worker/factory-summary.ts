@@ -81,6 +81,9 @@ export async function buildFactorySummary(
       }
     } else if (event.action === "handoff-fired" && installed?.has(event.projectId) && (!handoff || compareTimestamps(event.at, handoff.at) > 0)) {
       handoff = event;
+    } else if (event.action === "stall-nudged") {
+      const byTime = stall ? compareTimestamps(event.at, stall.at) : 1;
+      if (byTime > 0 || (byTime === 0 && event.id > stall!.id)) stall = event;
     }
   }
   let before: string | undefined;
@@ -95,19 +98,6 @@ export async function buildFactorySummary(
     before = page.nextBefore ?? undefined;
   } while (before);
   result.shippedThisWeek = shipped.size;
-  if (config.size) {
-    before = undefined;
-    do {
-      const page = await deps.events.list({ scope: scopeFilter, kind: ["automation"], before, limit: 200 });
-      for (const event of page.events) {
-        if (event.action === "stall-nudged" && event.projectId && ids.has(event.projectId)
-          && compareTimestamps(event.at, at) <= 0 && (!stall || compareTimestamps(event.at, stall.at) > 0)) stall = event;
-      }
-      before = page.nextBefore ?? undefined;
-      // Event IDs are partitioned by UTC month; older months cannot contain a newer timestamp.
-      if (stall && before && before.slice(0, 7) < stall.id.slice(0, 7)) break;
-    } while (before);
-  }
   const enabled = [...config.values()];
   const sweepConfig = sweep?.projectId ? config.get(sweep.projectId) : undefined;
   if (config.size) {

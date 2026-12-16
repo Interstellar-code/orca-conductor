@@ -77,9 +77,16 @@ describe("factory event log", () => {
     await events.append({ kind: "automation", action: "stall-nudged", text: "Nudged", actor: "conductor", projectId: "a" }, T2);
     await events.append({ kind: "automation", action: "stall-nudged", text: "Older", actor: "conductor", projectId: "a" }, T1);
     await events.append({ kind: "automation", action: "stall-nudged", text: "Other", actor: "conductor", projectId: "b" }, T3);
-    await events.append({ kind: "automation", action: "stall-nudged", text: "Future", actor: "conductor", projectId: "a" }, NEXT_MONTH);
+    const future = await events.append({ kind: "automation", action: "stall-nudged", text: "Future", actor: "conductor", projectId: "a" }, NEXT_MONTH);
+    const sweep = await events.append({ kind: "automation", action: "sweep-ran", text: "A sweep", actor: "automation", projectId: "a" }, T3);
+    const github = await events.append({ kind: "automation", action: "sweep-ran", text: "A label trigger", actor: "automation", projectId: "a",
+      data: { automation: "GitHub label trigger" } }, T1);
     settings.stallWatch.enabled = false;
     expect(await summary()).toMatchObject({ enabled: false, state: "ran", lastRunAt: T2, detail: "1 nudge" });
+    events = new EventLog(dir);
+    expect(await summary()).toMatchObject({ enabled: false, state: "ran", lastRunAt: T2, detail: "1 nudge" });
+    expect((await events.latestAutomations(NEXT_MONTH)).filter(({ projectId }) => projectId === "a"))
+      .toEqual(expect.arrayContaining([future, sweep, github]));
   });
 
   it("loads old action slugs with null project/data and retains new typed facts", async () => {
