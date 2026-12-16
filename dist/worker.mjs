@@ -20186,7 +20186,18 @@ var RoleSchema = RuntimeSchema.extend({
   ownTab: boolean2().optional(),
   start: StartSchema.optional(),
   skills: CapabilitySchema(3).optional(),
-  mcp: CapabilitySchema(4).optional()
+  mcp: CapabilitySchema(4).optional(),
+  fallback: object({ agent: optionalText, model: optionalText }).transform(({ agent, model }, ctx) => {
+    if (!agent || !model) {
+      ctx.addIssue({ code: "custom", message: "Choose an agent and model for the fallback." });
+      return NEVER;
+    }
+    return { agent, model };
+  }).optional()
+}).superRefine((role2, ctx) => {
+  if (role2.fallback?.agent === role2.agent && role2.fallback.model === (role2.model ?? "default")) {
+    ctx.addIssue({ code: "custom", path: ["fallback"], message: "Choose a fallback different from the role's own model." });
+  }
 });
 var CandidateSchema = RuntimeSchema.extend({
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
@@ -20668,11 +20679,11 @@ function endRun(run, { endReason, now: now2, lead }) {
     outcomeNote: lead?.note ?? ""
   };
 }
-function memberOf(run, agentId2) {
-  return run.members.find((member) => member.agentId === agentId2);
+function memberOf(run, agentId3) {
+  return run.members.find((member) => member.agentId === agentId3);
 }
-function updateMember(run, agentId2, patch2, now2) {
-  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId2 ? { ...member, ...patch2 } : member) };
+function updateMember(run, agentId3, patch2, now2) {
+  return { ...run, updatedAt: now2, members: run.members.map((member) => member.agentId === agentId3 ? { ...member, ...patch2 } : member) };
 }
 function upsertMember(run, member, now2) {
   const fresh = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now2, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
@@ -20697,27 +20708,27 @@ function pathsOverlap(a, b) {
   const right = normalizePath(b);
   return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
-function claimPaths(run, agentId2, paths, now2) {
-  const member = memberOf(run, agentId2);
+function claimPaths(run, agentId3, paths, now2) {
+  const member = memberOf(run, agentId3);
   if (!member) return { run, conflicts: [] };
   const wanted = [...new Set(paths.map(normalizePath))];
   const holders = new Set(run.members.filter((entry) => busy2(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
   const conflicts = wanted.flatMap(
-    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId2 && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
+    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId3 && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
   );
   if (conflicts.length) return { run, conflicts };
-  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId2).map((claim2) => claim2.path));
-  const added = wanted.filter((path2) => !own2.has(path2)).map((path2) => ({ role: member.role, agentId: agentId2, path: path2, at: now2 }));
+  const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId3).map((claim2) => claim2.path));
+  const added = wanted.filter((path2) => !own2.has(path2)).map((path2) => ({ role: member.role, agentId: agentId3, path: path2, at: now2 }));
   return { run: { ...run, updatedAt: now2, claims: [...run.claims, ...added] }, conflicts: [] };
 }
-function releaseFreeClaims(run, agentId2) {
-  if (memberLimitPending(memberOf(run, agentId2))) return run;
-  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId2 && task.state === "doing").flatMap((task) => task.files));
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId2 || held.has(claim2.path)) };
+function releaseFreeClaims(run, agentId3) {
+  if (memberLimitPending(memberOf(run, agentId3))) return run;
+  const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId3 && task.state === "doing").flatMap((task) => task.files));
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId3 || held.has(claim2.path)) };
 }
-function releaseClaims(run, agentId2, paths) {
+function releaseClaims(run, agentId3, paths) {
   const drop = paths ? new Set(paths.map(normalizePath)) : null;
-  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId2 || drop !== null && !drop.has(claim2.path)) };
+  return { ...run, claims: run.claims.filter((claim2) => claim2.agentId !== agentId3 || drop !== null && !drop.has(claim2.path)) };
 }
 var busy2 = (member) => member.state === "working" || member.state === "attention";
 function requiresLead(outcome) {
@@ -20744,8 +20755,8 @@ function openTasks(run) {
   return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
 }
 var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
-function heldTasks(run, agentId2) {
-  return run.tasks.filter((task) => task.owner === agentId2 && task.state === "doing" && !waitsForVerdict(task));
+function heldTasks(run, agentId3) {
+  return run.tasks.filter((task) => task.owner === agentId3 && task.state === "doing" && !waitsForVerdict(task));
 }
 function owingMembers(run) {
   if (run.mode !== "team" || run.status !== "active") return [];
@@ -20839,41 +20850,41 @@ function summarizeBatch(run, text3, now2) {
 function markCollected(run, now2, readSeq) {
   return { ...run, updatedAt: now2, leadReadSeq: Math.max(run.leadReadSeq, readSeq ?? run.posts.at(-1)?.seq ?? 0), members: run.members.map((member) => busy2(member) ? member : { ...member, collected: true }) };
 }
-function finishMember(run, agentId2, outcome, lastMessage2, now2) {
-  const member = memberOf(run, agentId2);
+function finishMember(run, agentId3, outcome, lastMessage2, now2) {
+  const member = memberOf(run, agentId3);
   if (!member) return run;
   const limit = member.limit;
   if (limit?.outcome === "stopping" || limit?.outcome === "waiting") {
     const state = outcome === "failed" ? "failed" : "done";
-    return member.state === state ? run : updateMember(run, agentId2, { state }, now2);
+    return member.state === state ? run : updateMember(run, agentId3, { state }, now2);
   }
   if (limit && member.retired) return run;
   if (limit?.outcome === "asked" || limit?.outcome === "exhausted") {
     return returnLimitedWork(run, member, limit, limit.outcome, now2);
   }
   const result2 = excerpt(lastMessage2, 4e3) || null;
-  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId2).length > 0)) {
-    return updateMember(run, agentId2, { state: "done", result: result2, collected: false }, now2);
+  if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId3).length > 0)) {
+    return updateMember(run, agentId3, { state: "done", result: result2, collected: false }, now2);
   }
-  let next = updateMember(run, agentId2, { state: outcome === "failed" ? "failed" : "done", result: result2, collected: false, roundOwed: 0 }, now2);
+  let next = updateMember(run, agentId3, { state: outcome === "failed" ? "failed" : "done", result: result2, collected: false, roundOwed: 0 }, now2);
   if (run.mode === "team" && member.doneRound !== run.round) {
     const text3 = outcome === "failed" ? `(stopped with an error) ${excerpt(lastMessage2, 600)}`.trim() : excerpt(lastMessage2, 1500) || "(finished without a final reply)";
     const pending = outcome === "completed" && run.tasks.some((task) => task.state === "todo" && task.role !== null && servesRole(run, member.role, task.role));
-    next = addPost(next, { author: member.role, agentId: agentId2, kind: pending ? "update" : "done", text: text3, to: [], files: [] }, now2).run;
+    next = addPost(next, { author: member.role, agentId: agentId3, kind: pending ? "update" : "done", text: text3, to: [], files: [] }, now2).run;
   }
   if (run.mode === "delegation") {
     const finished = outcome === "completed";
-    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId2 && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", ...finished ? { completionRevision: (task.completionRevision ?? 0) + 1 } : {}, result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
-    return releaseClaims(next, agentId2);
+    next = { ...next, tasks: next.tasks.map((task) => task.owner === agentId3 && task.state === "doing" ? { ...task, state: finished ? "done" : "dropped", ...finished ? { completionRevision: (task.completionRevision ?? 0) + 1 } : {}, result: finished ? excerpt(lastMessage2, 4e3) : `${outcome}: ${excerpt(lastMessage2, 600)}`, updatedAt: now2 } : task) };
+    return releaseClaims(next, agentId3);
   }
-  const held = heldTasks(next, agentId2);
+  const held = heldTasks(next, agentId3);
   if (held.length) {
-    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId2, returnedHow: "stopped", updatedAt: now2 } : task) };
+    next = { ...next, tasks: next.tasks.map((task) => held.includes(task) ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId3, returnedHow: "stopped", updatedAt: now2 } : task) };
     const ids = held.map((task) => task.id).join(", ");
     next = addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${member.title} ended its turn without finishing ${ids}; back on the board.`, to: [], files: [] }, now2).run;
   }
-  const kept = new Set(next.tasks.filter((task) => task.owner === agentId2 && task.state === "doing").flatMap((task) => task.files));
-  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId2 || kept.has(claim2.path)) };
+  const kept = new Set(next.tasks.filter((task) => task.owner === agentId3 && task.state === "doing").flatMap((task) => task.files));
+  return { ...next, claims: next.claims.filter((claim2) => claim2.agentId !== agentId3 || kept.has(claim2.path)) };
 }
 var sameRole = (a, b) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 function homeRole(run, role2) {
@@ -20937,8 +20948,8 @@ function addTasks(run, tasks, createdBy, now2) {
   if (errors.length) return { run, added: [], errors };
   return { run: { ...run, updatedAt: now2, tasks: [...run.tasks, ...added] }, added, errors };
 }
-function claimTask(run, agentId2, id9, now2) {
-  const member = memberOf(run, agentId2);
+function claimTask(run, agentId3, id9, now2) {
+  const member = memberOf(run, agentId3);
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
   if (run.restarting) return { run, error: "This run is parked because the lead hit a usage limit. Finish only the work you already hold." };
@@ -20955,21 +20966,21 @@ function claimTask(run, agentId2, id9, now2) {
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
   let next = run;
   if (task.files.length) {
-    const result2 = claimPaths(next, agentId2, task.files, now2);
+    const result2 = claimPaths(next, agentId3, task.files, now2);
     if (result2.conflicts.length) return { run, error: `${task.id}'s files are held: ${result2.conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}. Take another task or ask them on the board.` };
     next = result2.run;
   }
-  const taken = { ...task, state: "doing", owner: agentId2, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
+  const taken = { ...task, state: "doing", owner: agentId3, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
-function completeTask(run, agentId2, id9, result2, now2, verdict) {
+function completeTask(run, agentId3, id9, result2, now2, verdict) {
   const task = taskOf(run, id9);
   if (!task) return { run, error: `There is no task ${id9}.` };
-  if (task.owner !== agentId2 || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
+  if (task.owner !== agentId3 || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
   if (!result2.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
   const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result2.trim(), verdict, acceptedAt: void 0, updatedAt: now2 };
-  const next = task.files.length ? releaseClaims(run, agentId2, task.files) : run;
+  const next = task.files.length ? releaseClaims(run, agentId3, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
 }
 function acceptTasks(run, ids, now2) {
@@ -20985,17 +20996,17 @@ function releaseRoles(run, roles, now2) {
   for (const role2 of roles) if (!released.some((name3) => sameRole(name3, role2))) released.push(role2.trim());
   return released.length === (run.startReleased?.length ?? 0) ? run : { ...run, updatedAt: now2, startReleased: released };
 }
-function closeMember(run, agentId2, now2) {
-  const member = memberOf(run, agentId2);
+function closeMember(run, agentId3, now2) {
+  const member = memberOf(run, agentId3);
   if (!member || member.closedAt) return run;
-  return updateMember(run, agentId2, { retired: true, closedAt: now2 }, now2);
+  return updateMember(run, agentId3, { retired: true, closedAt: now2 }, now2);
 }
-function releaseTask(run, agentId2, id9, now2) {
+function releaseTask(run, agentId3, id9, now2) {
   const task = taskOf(run, id9);
-  if (!task || task.owner !== agentId2 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on.` };
-  const next = task.files.length ? releaseClaims(run, agentId2, task.files) : run;
+  if (!task || task.owner !== agentId3 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on.` };
+  const next = task.files.length ? releaseClaims(run, agentId3, task.files) : run;
   const ready2 = waitingOn(run, task).length === 0;
-  const marks = ready2 ? { returnedBy: agentId2, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
+  const marks = ready2 ? { returnedBy: agentId3, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? { ...entry, state: "todo", owner: null, ownerTitle: null, plan: null, ...marks, updatedAt: now2 } : entry) } };
 }
 function updateTasks(run, changes, now2) {
@@ -21077,13 +21088,13 @@ function dispatchPlan(run, gate2 = () => true) {
 function assignTasks(run, assignments, now2) {
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
   let next = reopen ? { ...run, round: run.round + 1, rounds: Math.max(run.rounds, run.round + 1) } : run;
-  for (const { taskId, agentId: agentId2 } of assignments) {
-    const member = memberOf(next, agentId2);
+  for (const { taskId, agentId: agentId3 } of assignments) {
+    const member = memberOf(next, agentId3);
     const task = taskOf(next, taskId);
     if (!member || !task || !taskReady(next, task) || member.state === "working" || memberLimitPending(member)) continue;
-    const taken = claimTask(next, agentId2, task.id, now2);
+    const taken = claimTask(next, agentId3, task.id, now2);
     if (!taken.task) continue;
-    next = updateMember(taken.run, agentId2, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
+    next = updateMember(taken.run, agentId3, { state: "working", collected: false, dispatchedAt: now2, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now2);
   }
   return { ...next, updatedAt: now2 };
 }
@@ -21095,10 +21106,10 @@ function rejectTask(run, id9, feedback, now2) {
   const reopened2 = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, verdict: void 0, acceptedAt: void 0, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened2 : entry) }, task: reopened2 };
 }
-function submitPlan(run, agentId2, id9, text3, now2) {
+function submitPlan(run, agentId3, id9, text3, now2) {
   if (!run.planApproval) return { run, error: "This run doesn't need plan approval; go ahead with the task." };
   const task = taskOf(run, id9);
-  if (!task || task.owner !== agentId2 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on. Claim it first.` };
+  if (!task || task.owner !== agentId3 || task.state !== "doing") return { run, error: `${id9} is not a task you are working on. Claim it first.` };
   if (!text3.trim()) return { run, error: "The plan is empty." };
   const planned2 = { ...task, plan: { text: text3.trim(), status: "pending", feedback: "", notified: false, delivered: false }, updatedAt: now2 };
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? planned2 : entry) }, task: planned2 };
@@ -21120,10 +21131,10 @@ function pendingPlans(run) {
 function addressedTo(post, member, run) {
   return post.to.some((to) => sameRole(to, member.role) || run !== void 0 && servesRole(run, member.role, to) || sameRole(to, member.title) || sameRole(to, TO_ALL));
 }
-function inboxOf(run, agentId2) {
-  const member = memberOf(run, agentId2);
+function inboxOf(run, agentId3) {
+  const member = memberOf(run, agentId3);
   if (!member) return [];
-  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId2 && addressedTo(post, member, run));
+  return run.posts.filter((post) => post.seq > member.inboxSeq && post.agentId !== agentId3 && addressedTo(post, member, run));
 }
 function leadInbox(run) {
   return run.posts.filter((post) => post.seq > run.leadInboxSeq && post.author !== "lead" && post.to.some((to) => sameRole(to, "lead")));
@@ -21132,9 +21143,9 @@ function inboxText(posts) {
   if (!posts.length) return "";
   return [WORDS.en.inbox(posts.length), ...posts.map((post) => postLine(post))].join("\n");
 }
-function markInbox(run, agentId2, seq2, now2) {
-  if (agentId2 === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq2) };
-  return updateMember(run, agentId2, { inboxSeq: Math.max(memberOf(run, agentId2)?.inboxSeq ?? 0, seq2) }, now2);
+function markInbox(run, agentId3, seq2, now2) {
+  if (agentId3 === "lead") return { ...run, updatedAt: now2, leadInboxSeq: Math.max(run.leadInboxSeq, seq2) };
+  return updateMember(run, agentId3, { inboxSeq: Math.max(memberOf(run, agentId3)?.inboxSeq ?? 0, seq2) }, now2);
 }
 function unstaffedRoles(run, gate2 = () => true) {
   if (run.status !== "active" || run.mode !== "team") return [];
@@ -21164,27 +21175,27 @@ function markVerdictsDelivered(run, taskIds, delivered, now2) {
   const ids = new Set(taskIds);
   return { ...run, updatedAt: now2, tasks: run.tasks.map((task) => ids.has(task.id) && task.plan ? { ...task, plan: { ...task.plan, delivered } } : task) };
 }
-function touchMember(run, agentId2, now2) {
-  const member = memberOf(run, agentId2);
+function touchMember(run, agentId3, now2) {
+  const member = memberOf(run, agentId3);
   if (!member || member.retired || member.state !== "done") return run;
-  return updateMember(run, agentId2, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
+  return updateMember(run, agentId3, { state: "working", collected: false, dispatchedAt: new Date(Date.parse(now2) - 5e3).toISOString() }, now2);
 }
-function retireMember(run, agentId2, now2) {
-  if (!memberOf(run, agentId2)) return run;
+function retireMember(run, agentId3, now2) {
+  if (!memberOf(run, agentId3)) return run;
   return {
     ...run,
     updatedAt: now2,
-    members: run.members.map((member) => member.agentId === agentId2 ? { ...member, retired: true } : member),
-    tasks: run.tasks.map((task) => task.owner === agentId2 && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId2, returnedHow: "stopped", updatedAt: now2 } : task),
-    claims: run.claims.filter((claim2) => claim2.agentId !== agentId2)
+    members: run.members.map((member) => member.agentId === agentId3 ? { ...member, retired: true } : member),
+    tasks: run.tasks.map((task) => task.owner === agentId3 && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId3, returnedHow: "stopped", updatedAt: now2 } : task),
+    claims: run.claims.filter((claim2) => claim2.agentId !== agentId3)
   };
 }
 function markMemberLimit(run, hit, decision3, now2) {
   const member = memberOf(run, hit.agentId);
   if (!member || member.retired || member.limit || run.status !== "active") return run;
-  const { agentId: agentId2, modelKey: modelKey3, sessionId: sessionId2, source, from, resetsAt, strategy } = hit;
+  const { agentId: agentId3, modelKey: modelKey3, sessionId: sessionId2, source, from, resetsAt, strategy } = hit;
   const { outcome } = decision3;
-  const id9 = `${run.id}/${agentId2}/${modelKey3}${outcome === "waiting" ? "/wait" : ""}`;
+  const id9 = `${run.id}/${agentId3}/${modelKey3}${outcome === "waiting" ? "/wait" : ""}`;
   const record2 = {
     id: id9,
     at: now2,
@@ -21194,38 +21205,38 @@ function markMemberLimit(run, hit, decision3, now2) {
     source,
     from,
     to: null,
-    fromAgentId: agentId2,
+    fromAgentId: agentId3,
     toAgentId: null,
     resetsAt,
-    taskIds: run.tasks.filter((task) => task.state === "doing" && task.owner === agentId2).map((task) => task.id),
+    taskIds: run.tasks.filter((task) => task.state === "doing" && task.owner === agentId3).map((task) => task.id),
     strategy,
     outcome
   };
   const limit = { at: now2, resetsAt, modelKey: modelKey3, outcome, ...sessionId2 && { sessionId: sessionId2 } };
-  const next = updateMember(run, agentId2, { limit, ...outcome === "stopping" && { retired: true } }, now2);
+  const next = updateMember(run, agentId3, { limit, ...outcome === "stopping" && { retired: true } }, now2);
   next.swaps = [...run.swaps ?? [], record2];
-  if (decision3.outcome === "waiting") next.limitWait = [...run.limitWait ?? [], { agentId: agentId2, modelKey: modelKey3, until: decision3.until }];
+  if (decision3.outcome === "waiting") next.limitWait = [...run.limitWait ?? [], { agentId: agentId3, modelKey: modelKey3, until: decision3.until }];
   return next;
 }
 function returnLimitedWork(run, member, limit, outcome, now2) {
-  const { agentId: agentId2, role: role2 } = member;
+  const { agentId: agentId3, role: role2 } = member;
   const result2 = `Usage limit hit on ${limit.modelKey}.`;
-  let next = updateMember(run, agentId2, { limit: { ...limit, outcome }, state: "failed", result: result2, collected: false, roundOwed: 0 }, now2);
+  let next = updateMember(run, agentId3, { limit: { ...limit, outcome }, state: "failed", result: result2, collected: false, roundOwed: 0 }, now2);
   if (run.mode === "delegation") {
-    next = updateMember(next, agentId2, { retired: true }, now2);
-    next.tasks = next.tasks.map((task) => task.owner === agentId2 && task.state === "doing" ? { ...task, state: "dropped", result: `failed: ${result2}`, updatedAt: now2 } : task);
-    return releaseClaims(next, agentId2);
+    next = updateMember(next, agentId3, { retired: true }, now2);
+    next.tasks = next.tasks.map((task) => task.owner === agentId3 && task.state === "doing" ? { ...task, state: "dropped", result: `failed: ${result2}`, updatedAt: now2 } : task);
+    return releaseClaims(next, agentId3);
   }
-  next = retireMember(next, agentId2, now2);
+  next = retireMember(next, agentId3, now2);
   if (requiresLead(outcome)) {
-    next.tasks = next.tasks.map((task) => task.state === "todo" && servesRole(run, role2, task.role) ? { ...task, returnedBy: agentId2, returnedHow: "stopped", updatedAt: now2 } : task);
+    next.tasks = next.tasks.map((task) => task.state === "todo" && servesRole(run, role2, task.role) ? { ...task, returnedBy: agentId3, returnedHow: "stopped", updatedAt: now2 } : task);
   }
   return next;
 }
-function swapMember(run, agentId2, completion, now2) {
-  const member = memberOf(run, agentId2);
+function swapMember(run, agentId3, completion, now2) {
+  const member = memberOf(run, agentId3);
   const swaps = run.swaps ?? [];
-  const index = swaps.findIndex((entry) => entry.fromAgentId === agentId2 && entry.outcome === "stopping");
+  const index = swaps.findIndex((entry) => entry.fromAgentId === agentId3 && entry.outcome === "stopping");
   if (run.status !== "active" || member?.limit?.outcome !== "stopping" || index < 0) return run;
   const next = returnLimitedWork(run, member, member.limit, completion.outcome, now2);
   const to = completion.outcome === "swapped" ? completion.to : null;
@@ -21233,16 +21244,16 @@ function swapMember(run, agentId2, completion, now2) {
   if (to) next.roleRuntime = { ...run.roleRuntime, [member.role.trim().toLowerCase()]: to };
   return next;
 }
-function linkSwapSuccessor(run, role2, agentId2, now2) {
+function linkSwapSuccessor(run, role2, agentId3, now2) {
   const swaps = run.swaps ?? [];
   const index = swaps.findLastIndex((entry) => entry.outcome === "swapped" && sameRole(entry.role, role2));
   const swap = swaps[index];
-  if (!swap || swap.toAgentId || !memberOf(run, agentId2)) return run;
+  if (!swap || swap.toAgentId || !memberOf(run, agentId3)) return run;
   return {
     ...run,
     updatedAt: now2,
-    swaps: swaps.map((entry, i) => i === index ? { ...entry, toAgentId: agentId2 } : entry),
-    members: run.members.map((member) => member.agentId === agentId2 && swap.fromAgentId ? { ...member, replaces: swap.fromAgentId } : member.agentId === swap.fromAgentId ? { ...member, replacedBy: agentId2 } : member)
+    swaps: swaps.map((entry, i) => i === index ? { ...entry, toAgentId: agentId3 } : entry),
+    members: run.members.map((member) => member.agentId === agentId3 && swap.fromAgentId ? { ...member, replaces: swap.fromAgentId } : member.agentId === swap.fromAgentId ? { ...member, replacedBy: agentId3 } : member)
   };
 }
 function roleMovedAfterLimit(run, role2, now2) {
@@ -21259,15 +21270,15 @@ function roleMovedAfterLimit(run, role2, now2) {
     tasks: run.tasks.map((task) => clears(task) ? { ...task, returnedBy: null, returnedHow: null, updatedAt: now2 } : task)
   };
 }
-function canResumeMember(run, agentId2) {
-  const member = memberOf(run, agentId2);
-  return !!member && !member.retired && run.tasks.some((task) => task.owner === agentId2 && task.state === "doing");
+function canResumeMember(run, agentId3) {
+  const member = memberOf(run, agentId3);
+  return !!member && !member.retired && run.tasks.some((task) => task.owner === agentId3 && task.state === "doing");
 }
-function resumeLimitedMember(run, agentId2, now2) {
-  const wait = run.limitWait?.find((entry) => entry.agentId === agentId2);
+function resumeLimitedMember(run, agentId3, now2) {
+  const wait = run.limitWait?.find((entry) => entry.agentId === agentId3);
   if (!wait || Date.parse(now2) < Date.parse(wait.until)) return run;
   const next = { ...run, updatedAt: now2, limitWait: run.limitWait.filter((entry) => entry !== wait) };
-  return updateMember(next, agentId2, canResumeMember(run, agentId2) ? { limit: void 0, state: "working", collected: false, dispatchedAt: now2, reminders: 0, roundOwed: 0 } : { limit: void 0 }, now2);
+  return updateMember(next, agentId3, canResumeMember(run, agentId3) ? { limit: void 0, state: "working", collected: false, dispatchedAt: now2, reminders: 0, roundOwed: 0 } : { limit: void 0 }, now2);
 }
 var WORDS = {
   en: {
@@ -27235,8 +27246,8 @@ function traceRun(before, after, actor = "plugin") {
     for (const claim2 of claims) grouped.set(claim2.agentId, [...grouped.get(claim2.agentId) ?? [], claim2.path || "."]);
     return grouped;
   };
-  for (const [agentId2, paths] of byAgent(after.claims.filter((claim2) => !had.has(key5(claim2))))) add("claims", "claim", "in", agentId2, [], paths.join(", "));
-  for (const [agentId2, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key5(claim2))))) add("claims", "release", "in", agentId2, [], paths.join(", "));
+  for (const [agentId3, paths] of byAgent(after.claims.filter((claim2) => !had.has(key5(claim2))))) add("claims", "claim", "in", agentId3, [], paths.join(", "));
+  for (const [agentId3, paths] of byAgent(prior.claims.filter((claim2) => !has.has(key5(claim2))))) add("claims", "release", "in", agentId3, [], paths.join(", "));
   if (before && after.round > prior.round && !delegation) {
     add("board", "round", "out", actor, after.members.filter((member) => member.state === "working").map((member) => member.agentId), String(after.round));
   }
@@ -28646,6 +28657,14 @@ var boards = {
     x: 0,
     y: 0,
     is_interactive: true
+  },
+  "FactoryLimitsStates.dc.html": {
+    h: 3300,
+    page: "factory",
+    title: "Factory · Limits and fallback states",
+    w: 1400,
+    x: 0,
+    y: 6200
   },
   "FactoryCapacityStates.dc.html": {
     h: 2500,
@@ -30322,8 +30341,22 @@ function createApprovalQueue(deps) {
             retry: target4 && project4 && (reason2 === "rework-limit" || reason2 === "command-stopped") ? reworkState(flow, target4, project4.settings.gates, targetBlock?.kind === "team" ? targetBlock.reworkMax : void 0, linkLimit) : null,
             lastFinding: flow.lastResult?.failure ?? flow.lastResult?.note ?? null
           };
-          const lead = run && leadById.get(run.leadAgentId);
-          card2.retryModel = (reason2 === "command-stopped" || reason2 === "rework-limit") && lead?.team.lead.model ? lead.team.lead.model : null;
+          if (reason2 === "rework-limit" && awaiting.continuation && project4 && deps.retryModels) {
+            const lead = run && leadById.get(run.leadAgentId);
+            const runtime = lead && leadRuntime(lead);
+            if (runtime?.model) {
+              const key5 = modelKey2(runtime);
+              try {
+                const predecessor = await deps.retryModels.limitedLead(item2);
+                await deps.retryModels.select(key5, item2, project4, predecessor);
+                card2.retryModel = key5;
+              } catch (error62) {
+                if (!(error62 instanceof ApprovalError) || error62.code !== "APPROVAL_SCOPE_MISMATCH") {
+                  problems.push(`${shownItem.label}: Could not check the retry model: ${String(error62)}`);
+                }
+              }
+            }
+          }
         }
         if (kind2 === "decision" && block2?.kind === "decision") card2.decision = { point: awaiting.point ?? block2.point ?? null, question: block2.question };
         if (route) {
@@ -31540,7 +31573,7 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
       if (active && active.itemId !== item2.id) {
         throw new ApprovalActionRefused("stale", "The recorded lead is now serving another item.");
       }
-      const terminalIds = new Set(run?.members.map(({ agentId: agentId2 }) => agentId2));
+      const terminalIds = new Set(run?.members.map(({ agentId: agentId3 }) => agentId3));
       if (leadId) terminalIds.add(leadId);
       const worktreePath = flow.workspacePath ?? item2.workspacePath ?? stage?.workspacePath ?? lead?.path ?? null;
       const workspaceId = run?.workspaceId ?? lead?.workspaceId ?? item2.workspaceId ?? null;
@@ -34200,14 +34233,14 @@ async function turnEnded(terminalId, since) {
   }
   return { ended: null, text: null };
 }
-function amendReport(run, agentId2, result2) {
+function amendReport(run, agentId3, result2) {
   const text3 = excerpt(result2, 4e3);
-  const index = run.events.map((event) => event.component === "reports" && event.action === "report" && event.from === agentId2).lastIndexOf(true);
+  const index = run.events.map((event) => event.component === "reports" && event.action === "report" && event.from === agentId3).lastIndexOf(true);
   return {
     ...run,
     updatedAt: now(),
-    members: run.members.map((member) => member.agentId === agentId2 ? { ...member, result: text3, collected: false } : member),
-    tasks: run.tasks.map((task) => task.owner === agentId2 && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId2 && entry.state === "done") ? { ...task, result: text3 } : task),
+    members: run.members.map((member) => member.agentId === agentId3 ? { ...member, result: text3, collected: false } : member),
+    tasks: run.tasks.map((task) => task.owner === agentId3 && task.state === "done" && task === [...run.tasks].reverse().find((entry) => entry.owner === agentId3 && entry.state === "done") ? { ...task, result: text3 } : task),
     events: index < 0 ? run.events : run.events.map((event, at3) => at3 === index ? { ...event, note: excerpt(result2.replace(/\s+/g, " "), 160) } : event)
   };
 }
@@ -34628,9 +34661,9 @@ async function swapSettings(run, deps) {
   orca().orca.log(`limits: invalid_settings for ${run.id}: ${config2.message}`);
   return defaultFactorySettings();
 }
-function triedFallbacks(run, agentId2) {
+function triedFallbacks(run, agentId3) {
   const tried = [];
-  let previous = agentId2;
+  let previous = agentId3;
   while (previous) {
     const swap = run.swaps?.find((record2) => record2.toAgentId === previous);
     if (!swap) break;
@@ -34644,8 +34677,8 @@ function roleFallbackOf(run, roleName) {
   const spec = role2 && { ...role2, formed: false };
   return spec?.fallback;
 }
-async function pickFallback(run, from, settings, deps, roleFallback, agentId2) {
-  const input3 = { from, settings, isLimited: deps.isLimited, roleFallback, tried: run ? triedFallbacks(run, agentId2) : void 0 };
+async function pickFallback(run, from, settings, deps, roleFallback, agentId3) {
+  const input3 = { from, settings, isLimited: deps.isLimited, roleFallback, tried: run ? triedFallbacks(run, agentId3) : void 0 };
   let pick2 = resolveFallback(input3);
   if (!from.effort || !deps.choices) return pick2;
   const choices = {};
@@ -34655,7 +34688,7 @@ async function pickFallback(run, from, settings, deps, roleFallback, agentId2) {
   }
   return pick2;
 }
-var leadWait = (run) => run?.limitWait?.find(({ agentId: agentId2 }) => agentId2 === run.leadAgentId);
+var leadWait = (run) => run?.limitWait?.find(({ agentId: agentId3 }) => agentId3 === run.leadAgentId);
 var leadUnavailable = (run) => !!run?.restarting || !!leadWait(run);
 async function onLeadLimit(runId, hit, deps) {
   const lead = store.lead(hit.sessionId);
@@ -34837,50 +34870,50 @@ async function stoppedForLimit(run, member, onTick, deps) {
   const result2 = await closeMemberTab(run.id, id9, false, deps.shutdown ? "shutdown" : "limit-idle");
   return result2.closed;
 }
-async function recoverMemberLimit(runId, agentId2, onTick, ended = false) {
+async function recoverMemberLimit(runId, agentId3, onTick, ended = false) {
   const deps = memberLimits;
   const run = store.get(runId);
-  const member = run && memberOf(run, agentId2);
+  const member = run && memberOf(run, agentId3);
   const limit = member?.limit;
   if (!deps || !run || run.status !== "active" || run.stop || !member || !limit) return false;
-  const lock = `${runId}/${agentId2}`;
+  const lock = `${runId}/${agentId3}`;
   if (limitRecovery.has(lock)) return false;
   limitRecovery.add(lock);
   const valid = () => {
     const current = store.get(runId);
-    return current?.status === "active" && !current.stop && memberOf(current, agentId2)?.limit === limit ? current : void 0;
+    return current?.status === "active" && !current.stop && memberOf(current, agentId3)?.limit === limit ? current : void 0;
   };
   try {
     if (limit.outcome === "waiting") {
-      const wait = run.limitWait?.find((entry) => entry.agentId === agentId2);
+      const wait = run.limitWait?.find((entry) => entry.agentId === agentId3);
       const at3 = now();
       if (!onTick || run.restarting || !wait || wait.until > at3) return false;
-      const shouldSend = canResumeMember(run, agentId2);
+      const shouldSend = canResumeMember(run, agentId3);
       const eligible = () => {
         const current = valid();
-        return !!current && !current.restarting && canResumeMember(current, agentId2);
+        return !!current && !current.restarting && canResumeMember(current, agentId3);
       };
       let gone = !!member.closedAt;
       if (shouldSend && !gone) {
         const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
-        const chat = isChatHandle(agentId2);
+        const chat = isChatHandle(agentId3);
         const chatState = chat ? await chatLimitState(run, member, workspaceId, onTick) : null;
         const sent = (!chat || chatState === "idle") && await sendMember(
-          agentId2,
+          agentId3,
           `${PLUGIN_MESSAGE_PREFIX} The usage limit on ${wait.modelKey} has reset. Continue your open work.`,
           eligible,
           chat ? "idle-chat" : "terminal"
         );
         if (!sent && eligible()) {
-          gone = chat ? chatState === "gone" : !await agentAlive(agentId2, workspaceId);
+          gone = chat ? chatState === "gone" : !await agentAlive(agentId3, workspaceId);
           if (!gone) {
             if (!chat || limit.sessionId || limit.stopTold || Date.now() - Date.parse(wait.until) < 10 * 6e4) return false;
             let posted = false;
             await store.mutate(runId, (current) => {
-              if (current.stop || memberOf(current, agentId2)?.limit !== limit || !canResumeMember(current, agentId2)) return current;
+              if (current.stop || memberOf(current, agentId3)?.limit !== limit || !canResumeMember(current, agentId3)) return current;
               posted = true;
               return limitPost(
-                updateMember(current, agentId2, { limit: { ...limit, stopTold: true } }, at3),
+                updateMember(current, agentId3, { limit: { ...limit, stopTold: true } }, at3),
                 `${member.title} could not be resumed after the limit on ${wait.modelKey}. Its session id is missing, so the plugin cannot confirm it stopped. Its tasks remain claimed.`,
                 at3
               );
@@ -34893,14 +34926,14 @@ async function recoverMemberLimit(runId, agentId2, onTick, ended = false) {
       let resumed = false;
       let failed = false;
       const next2 = await store.mutate(runId, (current) => {
-        if (current.stop || memberOf(current, agentId2)?.limit !== limit) return current;
-        const cleared = resumeLimitedMember(current, agentId2, at3);
-        if (!canResumeMember(current, agentId2)) return cleared;
+        if (current.stop || memberOf(current, agentId3)?.limit !== limit) return current;
+        const cleared = resumeLimitedMember(current, agentId3, at3);
+        if (!canResumeMember(current, agentId3)) return cleared;
         if (gone) {
           failed = true;
           const text3 = `${member.title} stopped before it could resume after the limit on ${wait.modelKey}.`;
-          const settled = finishMember(cleared, agentId2, "failed", text3, at3);
-          return limitPost(closeMember(retireMember(settled, agentId2, at3), agentId2, at3), text3, at3);
+          const settled = finishMember(cleared, agentId3, "failed", text3, at3);
+          return limitPost(closeMember(retireMember(settled, agentId3, at3), agentId3, at3), text3, at3);
         }
         resumed = true;
         return cleared;
@@ -34916,32 +34949,32 @@ async function recoverMemberLimit(runId, agentId2, onTick, ended = false) {
     }
     if (limit.outcome === "asked" || limit.outcome === "exhausted") {
       const workspaceId = run.workspaceId ?? store.lead(run.leadAgentId)?.workspaceId ?? null;
-      const settled = ended || member.closedAt || (isChatHandle(agentId2) ? await stoppedForLimit(run, member, onTick, deps) : await isIdleAgent(agentId2, workspaceId) || !await agentAlive(agentId2, workspaceId));
+      const settled = ended || member.closedAt || (isChatHandle(agentId3) ? await stoppedForLimit(run, member, onTick, deps) : await isIdleAgent(agentId3, workspaceId) || !await agentAlive(agentId3, workspaceId));
       if (member.retired || !settled) return false;
       let ready2 = false;
       await store.mutate(runId, (current) => {
-        if (current.stop || memberOf(current, agentId2)?.limit !== limit) return current;
-        const next2 = staffedInitialRole(finishMember(current, agentId2, "failed", null, now()), member.role);
+        if (current.stop || memberOf(current, agentId3)?.limit !== limit) return current;
+        const next2 = staffedInitialRole(finishMember(current, agentId3, "failed", null, now()), member.role);
         ready2 = next2 !== current;
         return next2;
       });
       return ready2;
     }
     if (limit.outcome !== "stopping") return false;
-    const record2 = run.swaps?.find((entry) => entry.fromAgentId === agentId2 && entry.outcome === "stopping");
+    const record2 = run.swaps?.find((entry) => entry.fromAgentId === agentId3 && entry.outcome === "stopping");
     if (!record2) return false;
-    const pick2 = !run.restarting && run.mode === "team" && record2.strategy === "replace" ? await pickFallback(run, record2.from, await swapSettings(run, deps), deps, roleFallbackOf(run, member.role), agentId2) : null;
+    const pick2 = !run.restarting && run.mode === "team" && record2.strategy === "replace" ? await pickFallback(run, record2.from, await swapSettings(run, deps), deps, roleFallbackOf(run, member.role), agentId3) : null;
     if (!valid()) return false;
     if (!await stoppedForLimit(run, member, onTick, deps)) {
       if (limit.stopTold || Date.now() - Date.parse(limit.at) < 10 * 6e4) return false;
       let posted = false;
       await store.mutate(runId, (current) => {
-        if (memberOf(current, agentId2)?.limit !== limit) return current;
+        if (memberOf(current, agentId3)?.limit !== limit) return current;
         const at3 = now();
-        const why = isChatHandle(agentId2) && !limit.sessionId ? "its session id is missing, so the plugin cannot confirm it stopped" : "the plugin could not confirm it stopped";
+        const why = isChatHandle(agentId3) && !limit.sessionId ? "its session id is missing, so the plugin cannot confirm it stopped" : "the plugin could not confirm it stopped";
         posted = true;
         return limitPost(
-          updateMember(current, agentId2, { limit: { ...limit, stopTold: true } }, at3),
+          updateMember(current, agentId3, { limit: { ...limit, stopTold: true } }, at3),
           `${member.title} is still stopping: ${why}. Its tasks remain claimed.`,
           at3
         );
@@ -34951,10 +34984,10 @@ async function recoverMemberLimit(runId, agentId2, onTick, ended = false) {
     chatMisses.delete(lock);
     let completed = false;
     const next = await store.mutate(runId, (current) => {
-      if (current.stop || memberOf(current, agentId2)?.limit !== limit) return current;
+      if (current.stop || memberOf(current, agentId3)?.limit !== limit) return current;
       const at3 = now();
       const completion = !pick2 || current.restarting ? { outcome: "lead-reassign" } : pick2.ok ? { outcome: "swapped", to: pick2.next } : { outcome: "exhausted" };
-      const swapped = swapMember(current, agentId2, completion, at3);
+      const swapped = swapMember(current, agentId3, completion, at3);
       completed = swapped !== current;
       if (!completed || completion.outcome === "swapped") return swapped;
       const reason2 = pick2 && !pick2.ok ? fallbackReasonSentence(pick2.reasons) : "";
@@ -35100,38 +35133,38 @@ async function reconcileMemberLimits() {
   }
 }
 var closingMembers = /* @__PURE__ */ new Set();
-async function closeMemberTab(runId, agentId2, automatic, gate2) {
+async function closeMemberTab(runId, agentId3, automatic, gate2) {
   let stopped = false;
   const unchanged = () => ({ closed: false, stopped });
-  if (closingMembers.has(agentId2)) return unchanged();
+  if (closingMembers.has(agentId3)) return unchanged();
   const canClose = () => {
     const run = store.get(runId);
     if (!run || run.stop) return;
-    const member = memberOf(run, agentId2);
+    const member = memberOf(run, agentId3);
     if (!member || member.closedAt) return;
     if (gate2) return member.limit?.outcome === "stopping" ? run : void 0;
-    return member.state !== "working" && member.state !== "attention" && !memberLimitPending(member) && (!automatic || closableMembers(run).some((entry) => entry.agentId === agentId2)) ? run : void 0;
+    return member.state !== "working" && member.state !== "attention" && !memberLimitPending(member) && (!automatic || closableMembers(run).some((entry) => entry.agentId === agentId3)) ? run : void 0;
   };
-  closingMembers.add(agentId2);
+  closingMembers.add(agentId3);
   try {
     let run = canClose();
     if (!run) return unchanged();
     const workspaceId = store.lead(run.leadAgentId)?.workspaceId ?? null;
-    const session = store.member(agentId2);
+    const session = store.member(agentId3);
     if (automatic && session?.surface === "chat") return unchanged();
-    if (gate2 !== "shutdown" && !await isIdleAgent(agentId2, workspaceId) || !canClose()) return unchanged();
+    if (gate2 !== "shutdown" && !await isIdleAgent(agentId3, workspaceId) || !canClose()) return unchanged();
     if (orchestra?.holds(session)) {
       const result2 = await orchestra.stop(session.dispatchId);
       if (!result2.ok) throw new Error(result2.error ?? result2.state);
       stopped = true;
     }
     run = canClose();
-    if (!run || gate2 !== "shutdown" && !await isIdleAgent(agentId2, workspaceId) || !canClose()) return unchanged();
-    await orca().closeTerminal(agentId2);
+    if (!run || gate2 !== "shutdown" && !await isIdleAgent(agentId3, workspaceId) || !canClose()) return unchanged();
+    await orca().closeTerminal(agentId3);
     await store.mutate(runId, (current) => {
-      const next = closeMember(current, agentId2, now());
+      const next = closeMember(current, agentId3, now());
       if (next === current || !automatic) return next;
-      const member = memberOf(current, agentId2);
+      const member = memberOf(current, agentId3);
       return addPost(next, {
         author: "lead",
         agentId: current.leadAgentId,
@@ -35143,10 +35176,10 @@ async function closeMemberTab(runId, agentId2, automatic, gate2) {
     });
     return { closed: true, stopped };
   } catch (error62) {
-    orca().orca.log(`[conductor] run ${runId}: could not close member ${agentId2}: ${String(error62)}`);
+    orca().orca.log(`[conductor] run ${runId}: could not close member ${agentId3}: ${String(error62)}`);
     return unchanged();
   } finally {
-    closingMembers.delete(agentId2);
+    closingMembers.delete(agentId3);
   }
 }
 async function moveAlong(runId, depth) {
@@ -35179,7 +35212,7 @@ async function moveAlong(runId, depth) {
         }
         const stamp = now();
         for (const owner of owners.keys()) next = updateMember(next, owner, { state: "working", collected: false, dispatchedAt: stamp }, stamp);
-        action2 = { kind: "verdicts", run: next, owners: [...owners].map(([agentId2, taskIds]) => ({ agentId: agentId2, taskIds, dispatchedAt: stamp })) };
+        action2 = { kind: "verdicts", run: next, owners: [...owners].map(([agentId3, taskIds]) => ({ agentId: agentId3, taskIds, dispatchedAt: stamp })) };
         return next;
       }
       if (step2.kind === "plans") {
@@ -35190,11 +35223,11 @@ async function moveAlong(runId, depth) {
         const stamp = now();
         let next = current;
         const owed = [];
-        for (const agentId2 of step2.agentIds) {
-          const member = memberOf(current, agentId2);
+        for (const agentId3 of step2.agentIds) {
+          const member = memberOf(current, agentId3);
           const round = member.roundOwed === current.round;
-          owed.push({ agentId: agentId2, round, taskIds: heldTasks(current, agentId2).map((task) => task.id), dispatchedAt: stamp });
-          next = updateMember(next, agentId2, { state: "working", collected: false, dispatchedAt: stamp, roundOwed: 0, reminders: round ? member.reminders : member.reminders + 1 }, stamp);
+          owed.push({ agentId: agentId3, round, taskIds: heldTasks(current, agentId3).map((task) => task.id), dispatchedAt: stamp });
+          next = updateMember(next, agentId3, { state: "working", collected: false, dispatchedAt: stamp, roundOwed: 0, reminders: round ? member.reminders : member.reminders + 1 }, stamp);
         }
         action2 = { kind: "remind", run: next, owed };
         return next;
@@ -35205,9 +35238,9 @@ async function moveAlong(runId, depth) {
         return started;
       }
       if (step2.kind === "tell-lead") {
-        const attention = step2.attention.map((agentId2) => {
-          const member = memberOf(current, agentId2);
-          return { agentId: agentId2, told: member.dispatchedAt, previous: member.attentionTold };
+        const attention = step2.attention.map((agentId3) => {
+          const member = memberOf(current, agentId3);
+          return { agentId: agentId3, told: member.dispatchedAt, previous: member.attentionTold };
         });
         action2 = { kind: "tell", mail: step2.mail, previousMail: current.leadMailNotified, attention };
         let next = step2.mail ? { ...current, leadMailNotified: Math.max(current.leadMailNotified, step2.mail) } : current;
@@ -35236,26 +35269,26 @@ async function moveAlong(runId, depth) {
   if (!taken) return;
   if (taken.kind === "dispatch") {
     const ctx = await leadContext({ id: taken.run.leadAgentId, workspaceId: taken.run.workspaceId }).catch(() => null);
-    for (const { taskId, agentId: agentId2 } of taken.assignments) {
-      const member = memberOf(taken.run, agentId2);
+    for (const { taskId, agentId: agentId3 } of taken.assignments) {
+      const member = memberOf(taken.run, agentId3);
       const task = taskOf(taken.run, taskId);
-      if (!member || !task || task.owner !== agentId2 || task.state !== "doing") continue;
+      if (!member || !task || task.owner !== agentId3 || task.state !== "doing") continue;
       const spec = ctx ? roleSpec(ctx, member.role, taken.run) : null;
-      const sameAssignment = (current) => taskOf(current, task.id) === task && memberOf(current, agentId2)?.dispatchedAt === member.dispatchedAt;
+      const sameAssignment = (current) => taskOf(current, task.id) === task && memberOf(current, agentId3)?.dispatchedAt === member.dispatchedAt;
       const valid = () => {
         const current = store.get(runId);
-        const currentMember = current && memberOf(current, agentId2);
+        const currentMember = current && memberOf(current, agentId3);
         return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current) && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember) && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
-      const sent2 = await sendWhenIdle(agentId2, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
+      const sent2 = await sendWhenIdle(agentId3, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
       if (sent2) continue;
       const stale6 = !valid();
       await store.mutate(runId, (current) => {
-        if (!sameAssignment(current) || memberLimitPending(memberOf(current, agentId2))) return current;
-        const released = releaseTask(current, agentId2, task.id, now()).run;
-        return stale6 ? updateMember(released, agentId2, { state: "done" }, now()) : released;
+        if (!sameAssignment(current) || memberLimitPending(memberOf(current, agentId3))) return current;
+        const released = releaseTask(current, agentId3, task.id, now()).run;
+        return stale6 ? updateMember(released, agentId3, { state: "done" }, now()) : released;
       });
-      if (!stale6) await notReached(runId, agentId2, member.dispatchedAt, { round: false, reminded: false });
+      if (!stale6) await notReached(runId, agentId3, member.dispatchedAt, { round: false, reminded: false });
     }
     await advance(runId, depth + 1);
     return;
@@ -35332,18 +35365,18 @@ async function moveAlong(runId, depth) {
   if (!sent) await store.mutate(runId, (current) => current.notifiedRound === taken.round ? { ...current, notifiedRound: taken.previous } : current);
   else await store.log(runId, [{ component: run.mode === "team" ? "tasks" : "reports", action: "notify", direction: "out", from: "plugin", to: ["lead"], subject: run.mode === "team" ? String(taken.round) : `batch ${taken.round}`, note: "" }]);
 }
-async function notReached(runId, agentId2, dispatchedAt, missed) {
+async function notReached(runId, agentId3, dispatchedAt, missed) {
   const run = store.get(runId);
-  const alive = await agentAlive(agentId2, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
-  if (!alive) console.error(`[conductor] run ${runId}: ${agentId2} is gone; its work goes back to the board`);
+  const alive = await agentAlive(agentId3, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
+  if (!alive) console.error(`[conductor] run ${runId}: ${agentId3} is gone; its work goes back to the board`);
   await store.mutate(runId, (current) => {
-    const member = memberOf(current, agentId2);
+    const member = memberOf(current, agentId3);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working" || memberLimitPending(member)) return current;
-    if (!alive) return finishMember(current, agentId2, "failed", "(the member's agent stopped or its terminal was closed)", now());
+    if (!alive) return finishMember(current, agentId3, "failed", "(the member's agent stopped or its terminal was closed)", now());
     const patch2 = {};
     if (missed.round) patch2.roundOwed = current.round;
     if (missed.reminded) patch2.reminders = Math.max(0, member.reminders - 1);
-    return Object.keys(patch2).length ? updateMember(current, agentId2, patch2, now()) : current;
+    return Object.keys(patch2).length ? updateMember(current, agentId3, patch2, now()) : current;
   });
 }
 var DISPATCH_MARGIN_MS = 3e3;
@@ -35578,16 +35611,16 @@ ${plans.map((task) => `- ${task.id} "${task.title}" by ${task.ownerTitle}: ${exc
 
 ${extra}` };
 }
-async function withMail(runId, agentId2, result2) {
+async function withMail(runId, agentId3, result2) {
   const run = store.get(runId);
-  if (!run || memberLimitPending(memberOf(run, agentId2)) || memberOf(run, agentId2)?.retired && memberOf(run, agentId2)?.limit) return result2;
-  const mail = inboxOf(run, agentId2);
-  const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId2);
+  if (!run || memberLimitPending(memberOf(run, agentId3)) || memberOf(run, agentId3)?.retired && memberOf(run, agentId3)?.limit) return result2;
+  const mail = inboxOf(run, agentId3);
+  const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId3);
   if (!mail.length && !verdicts.length) return result2;
   await store.mutate(runId, (current) => {
-    const read = mail.length ? markInbox(current, agentId2, mail.at(-1).seq, now()) : current;
+    const read = mail.length ? markInbox(current, agentId3, mail.at(-1).seq, now()) : current;
     const delivered = verdicts.length ? markVerdictsDelivered(read, verdicts.map((task) => task.id), true, now()) : read;
-    return logEvents(delivered, verdicts.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [agentId2], subject: task.id, note: task.plan?.status ?? "" })), now());
+    return logEvents(delivered, verdicts.map((task) => ({ component: "plans", action: "verdict", direction: "out", from: "plugin", to: [agentId3], subject: task.id, note: task.plan?.status ?? "" })), now());
   });
   const heading = "🧾 The lead decided on your plans:";
   const extra = [inboxText(mail), verdicts.length ? `${heading}
@@ -35599,25 +35632,25 @@ ${extra}` };
 async function lockIfAuto(ctx, leadId, mode) {
   if (ctx.effective === "auto" && !ctx.locked) await store.lockSession(leadId, mode);
 }
-function mirrorTask(run, role2, agentId2, title2, task) {
+function mirrorTask(run, role2, agentId3, title2, task) {
   const result2 = addTasks(run, [{ title: excerpt(task.split("\n").find((line) => line.trim()) ?? task, 80), detail: task, role: role2 }], "lead", now());
   const id9 = result2.added[0]?.id;
-  const mirrored = { ...result2.run, tasks: result2.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId2, ownerTitle: title2 } : entry) };
+  const mirrored = { ...result2.run, tasks: result2.run.tasks.map((entry) => entry.id === id9 ? { ...entry, state: "doing", owner: agentId3, ownerTitle: title2 } : entry) };
   return id9 ? attachPacket(mirrored, id9) : mirrored;
 }
-function contextEvent(agentId2, spec, continued, note = "") {
-  return { component: "contexts", action: continued ? "continue" : "start", direction: "out", from: "plugin", to: [agentId2], subject: spec.name, note: note || runtimeLabel(spec) };
+function contextEvent(agentId3, spec, continued, note = "") {
+  return { component: "contexts", action: continued ? "continue" : "start", direction: "out", from: "plugin", to: [agentId3], subject: spec.name, note: note || runtimeLabel(spec) };
 }
 function leadTeamRun(leadId) {
   const run = store.leadRun(leadId, false);
   return run?.mode === "team" ? run : void 0;
 }
-async function memberTeamRun(agentId2) {
-  const found = store.memberRun(agentId2);
-  const seen = found ? memberOf(found, agentId2) : void 0;
+async function memberTeamRun(agentId3) {
+  const found = store.memberRun(agentId3);
+  const seen = found ? memberOf(found, agentId3) : void 0;
   if (!found || !seen || found.mode !== "team") return null;
-  const run = seen.state === "done" && !seen.retired && !memberLimitPending(seen) ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId2)) ? current : touchMember(current, agentId2, now())) : found;
-  return { run, member: memberOf(run, agentId2) };
+  const run = seen.state === "done" && !seen.retired && !memberLimitPending(seen) ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId3)) ? current : touchMember(current, agentId3, now())) : found;
+  return { run, member: memberOf(run, agentId3) };
 }
 function overlappingRoles(specs) {
   const pairs = [];
@@ -35924,7 +35957,7 @@ ${task}` : task, spec.name));
         ...warnings.length ? ["", "Warnings:", ...warnings.map((warning) => `- ${warning}`)] : [],
         "",
         "End your turn now: the plugin messages you when the members have reported, and when one writes to you or needs the user."
-      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId2, title: memberTitle2, state }) => ({ role: role2, agentId: agentId2, title: memberTitle2, state })) });
+      ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId3, title: memberTitle2, state }) => ({ role: role2, agentId: agentId3, title: memberTitle2, state })) });
     }
   });
   const BriefInput = object({
@@ -36248,7 +36281,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           taskBoardText(run, leadReadsOne),
           "",
           "End your turn now. The plugin hands open tasks to idle members, starts members for roles with work, runs the review round by itself, and messages you when a plan waits for you, a member writes to you or needs the user, and when the run has finished."
-        ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId2, title: title2 }) => ({ role: role2, agentId: agentId2, title: title2 })) });
+        ].join("\n"), { runId: run.id, members: run.members.map(({ role: role2, agentId: agentId3, title: title2 }) => ({ role: role2, agentId: agentId3, title: title2 })) });
       } finally {
         if (authorized) starting.delete(agent.id);
       }
@@ -36424,12 +36457,12 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       agentId: string2().optional().describe("The member's agent id, when several members share a role"),
       message: string2().min(1)
     }),
-    async execute({ role: role2, agentId: agentId2, message: message3 }, { agent }) {
+    async execute({ role: role2, agentId: agentId3, message: message3 }, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
       if (!run) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      const member = agentId2 ? memberOf(run, agentId2) : [...run.members].reverse().find((entry) => role2 !== void 0 && servesRole(run, entry.role, role2) && !entry.retired);
-      if (!member) return fail(`No member of run ${run.id} matches ${agentId2 ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
+      const member = agentId3 ? memberOf(run, agentId3) : [...run.members].reverse().find((entry) => role2 !== void 0 && servesRole(run, entry.role, role2) && !entry.retired);
+      if (!member) return fail(`No member of run ${run.id} matches ${agentId3 ?? role2 ?? "(no role or agentId given)"}. Members: ${run.members.map((entry) => memberName(entry)).join(", ")}.`);
       if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       if (member.limit && (member.retired || memberLimitPending(member))) return fail(`${member.title} cannot receive messages while its usage limit is in effect.`);
       const spec = roleSpec(ctx, member.role, run);
@@ -36845,7 +36878,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
   });
   return {
     lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
-    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId2) => agentId2))
+    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId3) => agentId3))
   };
 }
 var TOOLS = buildTools();
@@ -40546,6 +40579,36 @@ function targetOrderFor(event) {
   return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
 }
 
+// src/shared/limit-model-label.ts
+function claudeModelLabel(model) {
+  const named = /^(?:claude-)?(opus|sonnet|haiku|fable)(?:-(\d+)[.-](\d+)(?:-\d{8})?)?$/i.exec(model);
+  if (!named) return model;
+  const family = named[1];
+  return `${family[0].toUpperCase()}${family.slice(1).toLowerCase()}${named[2] ? ` ${named[2]}.${named[3]}` : ""}`;
+}
+var agentNames = {
+  claude: "Claude",
+  codex: "Codex",
+  gemini: "Gemini",
+  opencode: "OpenCode",
+  omp: "OMP",
+  copilot: "Copilot",
+  pi: "Pi",
+  amp: "Amp",
+  grok: "Grok",
+  cursor: "Cursor",
+  droid: "Droid",
+  antigravity: "Antigravity"
+};
+function modelLabel(key5) {
+  const colon = key5.indexOf(":");
+  if (colon < 0) return claudeModelLabel(key5);
+  const agent = key5.slice(0, colon);
+  const model = key5.slice(colon + 1);
+  if (agent === "claude" && model !== "default") return claudeModelLabel(model);
+  return `${Object.hasOwn(agentNames, agent) ? agentNames[agent] : agent} · ${model === "default" ? "default model" : model}`;
+}
+
 // src/worker/board-activity-api.ts
 var querySchema = external_exports.strictObject({
   filter: external_exports.enum(ACTIVITY_FILTERS).default("all"),
@@ -40558,6 +40621,52 @@ var querySchema = external_exports.strictObject({
   workspacePath: external_exports.string().refine(isAbsolute8).optional(),
   allProjects: external_exports.boolean().optional()
 }).refine((query) => !query.allProjects || !query.projectId && !query.workspacePath, "Select one project or all projects.");
+var limitClock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+var limitAgentLabels = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+var swapReasons = {
+  screen: "usage limit",
+  conversation: "usage limit",
+  "start-failure": "failed twice at start",
+  "agent-off": "agent off",
+  retry: "retry"
+};
+function activityModelLabel(key5) {
+  if (!key5.includes(":")) return key5;
+  const { agent, model } = parseModelKey(key5);
+  const label = Object.hasOwn(limitAgentLabels, agent) ? limitAgentLabels[agent] : agent;
+  return `${label} · ${agent === "claude" ? claudeModelLabel(model ?? "default") : model ?? "default"}`;
+}
+function activityReset(at3) {
+  const ms = typeof at3 === "string" ? Date.parse(at3) : NaN;
+  return Number.isFinite(ms) ? `resets ${limitClock.format(ms)}` : "reset time unknown";
+}
+function limitActivity(event, label) {
+  const { data } = event;
+  if (event.kind !== "conductor" || !data) return event;
+  const prefix2 = label ? `${label} · ` : "";
+  if (event.action === "member-swapped") {
+    const { role: role2, from, to, source, chain, resetsAt } = data;
+    if (typeof role2 !== "string" || typeof from !== "string" || to !== null && typeof to !== "string" || typeof source !== "string" || !Object.hasOwn(swapReasons, source)) return event;
+    const fromLabel = activityModelLabel(from);
+    const reason2 = swapReasons[source];
+    const reset = reason2 === "usage limit" ? `, ${activityReset(resetsAt)}` : "";
+    const route = to && chain === "role" ? " · role fallback" : to && chain === "project" ? " · fallback chain" : "";
+    return {
+      text: to === null ? `${role2} stopped on ${fromLabel}; its tasks went back to the lead` : `Moved ${role2} from ${fromLabel} to ${activityModelLabel(to)}`,
+      meta: `${prefix2}${reason2}${reset}${route}`
+    };
+  }
+  if (event.action === "limit-wait" && typeof data.role === "string" && typeof data.modelKey === "string") {
+    return {
+      text: `${data.role} is waiting for ${activityModelLabel(data.modelKey)} to reset`,
+      meta: `${prefix2}waiting, ${activityReset(data.until)}`
+    };
+  }
+  if (event.action === "limit-cleared" && typeof data.key === "string") {
+    return { text: `${activityModelLabel(data.key)} is available again`, meta: event.meta };
+  }
+  return event;
+}
 function boardActivity(deps) {
   return async (query = {}) => {
     const input3 = querySchema.parse(query);
@@ -40643,16 +40752,18 @@ function boardActivity(deps) {
         target4 = null;
       }
       if (event.itemId && failedItems.has(event.itemId) || target4 && input3.tabs && !input3.tabs.includes(target4.tab)) target4 = null;
+      const label = value ? itemLabel(value) : null;
+      const { text: text3, meta: meta3 } = limitActivity(event, label);
       return {
         id: event.id,
         at: event.at,
         kind: event.kind,
         filter: activityFilterOf(event),
-        text: event.text,
-        meta: event.meta,
+        text: text3,
+        meta: meta3,
         actor: event.actor,
         itemId: event.itemId,
-        itemLabel: value ? itemLabel(value) : event.itemId,
+        itemLabel: label ?? event.itemId,
         runId: event.runId,
         target: target4
       };
@@ -41039,7 +41150,7 @@ function classifyEdges(events, { since, owners }) {
 }
 
 // src/worker/board-overview.ts
-var urgency2 = { idle: 0, working: 1, waiting: 2, needs: 3, escalated: 4 };
+var urgency2 = { idle: 0, working: 1, waiting: 2, limited: 3, needs: 4, escalated: 5 };
 var message = (error62) => error62 instanceof Error ? error62.message : String(error62);
 async function dayEvents(deps, projectId2, since) {
   const events = [];
@@ -41084,10 +41195,42 @@ function groupsOf(view, projectId2, runs, history, items) {
     const blocks = workstreams.flatMap((w) => w.blocks.filter((b) => b.team === usage.teamKey));
     const rows = workstreams.flatMap((w) => w.running.filter((row4) => row4.team === usage.teamKey && row4.projectId === projectId2)).sort((a, b) => compareTimestamps(a.since, b.since));
     let state = "idle";
-    for (const value of [...blocks.map((b) => b.live?.state), ...rows.map((r) => r.state)]) if (value && urgency2[value] > urgency2[state]) state = value;
-    const row3 = rows[0];
+    for (const { live } of blocks) if (live && urgency2[live.state] > urgency2[state]) state = live.state;
+    let limited;
+    let creditEscalation;
+    for (const row4 of rows) {
+      let rowState = row4.state;
+      if (rowState === "escalated" && !creditEscalation) {
+        const awaiting = itemMap.get(row4.itemId)?.flow?.awaiting;
+        if (awaiting?.kind === "escalation" && awaiting.code === "out-of-credits") creditEscalation = row4;
+      } else if ((rowState === "working" || rowState === "waiting") && !limited && row4.go?.to === "run") {
+        const waits = runMap.get(row4.go.id)?.limitWait;
+        let resetsAt;
+        for (const { until } of waits ?? []) {
+          if (!resetsAt || compareTimestamps(until, resetsAt) < 0) resetsAt = until;
+        }
+        if (resetsAt) {
+          limited = { row: row4, resetsAt };
+          rowState = "limited";
+        }
+      }
+      if (urgency2[rowState] > urgency2[state]) state = rowState;
+    }
+    const waitingForReset = state === "limited" ? limited : void 0;
+    const outOfCredits = state === "escalated" ? creditEscalation : void 0;
+    const row3 = outOfCredits ?? waitingForReset?.row ?? rows[0];
     const run = row3?.go?.to === "run" ? runMap.get(row3.go.id) : void 0;
-    const item2 = row3 ? { label: row3.label, title: row3.title, stage: row3.stageTitle, since: row3.since, round: row3.round, tasks: run?.tasks ?? null, go: row3.go ? { to: row3.go.to, id: row3.go.id } : null } : null;
+    const item2 = row3 ? {
+      label: row3.label,
+      title: row3.title,
+      stage: row3.stageTitle,
+      since: row3.since,
+      round: row3.round,
+      tasks: run?.tasks ?? null,
+      go: row3.go ? { to: row3.go.to, id: row3.go.id } : null,
+      ...waitingForReset && { resetsAt: waitingForReset.resetsAt },
+      ...outOfCredits && { reason: "out-of-credits" }
+    } : null;
     group.teams.push({ name: usage.teamKey, state, roles: blocks.find((b) => b.roles !== null)?.roles ?? 0, item: item2, extra: Math.max(0, rows.length - 1), last: lastByTeam.get(usage.teamKey) ?? null });
   }
   return [...groups.filter((g) => g.teams.length), ...shared.teams.length ? [shared] : []];
@@ -41557,7 +41700,7 @@ function createBoardRunsApi(deps) {
         worktreePath,
         worktreeExists: worktreePath ? await deps.worktreeExists(worktreePath) : false,
         ask,
-        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId: agentId2, title: title2 }) => ({ agentId: agentId2, title: title2 })) : []
+        others: detail.status === "active" ? detail.members.filter((member) => !member.retired && member.state === "attention" && member.agentId !== ask?.agentId).sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt)).map(({ agentId: agentId3, title: title2 }) => ({ agentId: agentId3, title: title2 })) : []
       };
     }
   };
@@ -41748,7 +41891,7 @@ async function leadView(deps, lead, describe3, size = "full") {
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
     // A compact (older) session that has ended no longer waits on its brief.
     pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
-    run: run ? runView(run, (agentId2) => deps.store.member(agentId2), await describe3(run), size) : null,
+    run: run ? runView(run, (agentId3) => deps.store.member(agentId3), await describe3(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
   };
 }
@@ -42050,7 +42193,8 @@ function createApi(deps) {
       paused: state2.paused,
       pausedSince: state2.since,
       ...!state2.ok && { stateError: state2.error },
-      decisions: resolveDecisionPoints(result2.settings)
+      decisions: resolveDecisionPoints(result2.settings),
+      memberLimitStrategy: SWAP_STRATEGY
     };
   }
   async function writeSettings(selector2, action2, payload, ownerContext, save) {
@@ -42576,7 +42720,7 @@ ${prompt}`, focus: false });
     leadRuns: async ({ terminalId }) => {
       const describe3 = runDescriptions();
       const runs = store2.allRuns().filter((run) => run.leadAgentId === terminalId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      return Promise.all(runs.map(async (run) => runView(run, (agentId2) => store2.member(agentId2), await describe3(run))));
+      return Promise.all(runs.map(async (run) => runView(run, (agentId3) => store2.member(agentId3), await describe3(run))));
     },
     archivedRuns: async ({ projectPath } = {}) => store2.archivedRuns(projectPath),
     factorySettings: async (selector2 = {}) => {
@@ -46972,9 +47116,19 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
 
 // src/shared/board-settings.ts
 var text2 = (value) => Array.isArray(value) ? value.length ? value.join(", ") : "None" : value === null || value === void 0 ? "None" : typeof value === "boolean" ? value ? "On" : "Off" : String(value);
-var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
+var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", gates: "Gates and guardrails", decisions: "Decisions" };
+var STUCK_FALLBACK_CHOICES = ["escalate", "hold"];
+var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
+var agentNames2 = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+var agentId2 = FactorySettingsSchema.shape.agents.unwrap().keyType;
+var agentSegment = (segment) => agentId2.safeParse(segment).success;
+var fallbackModelKey = FactorySettingsSchema.shape.fallbacks.unwrap().keyType;
+var policyValues = {
+  switch: "Switch now",
+  "wait-or-switch": "Wait if reset is soon, else switch",
+  ask: "Ask me"
+};
 var days = (value) => value === null ? "Forever" : `${value} days`;
 var duration3 = (value) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id9, fallback }) => [id9, fallback]));
@@ -46985,6 +47139,32 @@ var PATCHABLE_PATHS = [
     section: "capacity",
     label: (path2) => `${path2[2]} at once`,
     valueText: (value) => String(value ?? 1)
+  },
+  ...[
+    ["on", "On", (value) => text2(value ?? true)],
+    ["models", "models", (value) => Array.isArray(value) && value.length ? text2(value) : "Any model"],
+    ["defaultEffort", "default effort", (value) => text2(value ?? "default")],
+    ["limitPhrases", "limit phrases", text2]
+  ].map(([field, label, valueText]) => ({
+    path: ["agents", agentSegment, field],
+    section: "agents",
+    label: ([, agent]) => `${Object.hasOwn(agentNames2, agent) ? agentNames2[agent] : agent} ${label}`,
+    valueText
+  })),
+  {
+    path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success],
+    section: "agents",
+    label: (path2) => `${modelLabel(path2[1])} fallbacks`,
+    valueText: (value) => Array.isArray(value) && value.length ? value.map(modelLabel).join(", ") : text2(value)
+  },
+  {
+    path: ["onLimit", "policy"],
+    section: "agents",
+    label: () => "When a member runs out",
+    valueText: (value) => {
+      const policy = String(value ?? "wait-or-switch");
+      return Object.hasOwn(policyValues, policy) ? policyValues[policy] : text2(value);
+    }
   },
   ...[
     [["intake", "github", "enabled"], "intake", "GitHub issues", text2],
@@ -47016,6 +47196,7 @@ var samePath = (a, b) => a.length === b.length && a.every((part, i) => part === 
 var REMOVE = Symbol("remove setting");
 var labelPath = ["intake", "github", "label"];
 var repositoryPath = ["intake", "github", "repository"];
+var stuckFallbackPath = ["decisions", "stuck", "fallback"];
 function applyPatch(settings, path2, value, registry2 = PATCHABLE_PATHS) {
   if (!settingsPathEntry(path2, registry2)) throw new Error("Unregistered Settings path");
   const parts = path2;
@@ -47070,6 +47251,9 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
       value = label;
     }
     if (samePath(path2, repositoryPath) && value === "") value = null;
+    if (samePath(path2, stuckFallbackPath) && value !== REMOVE && !STUCK_FALLBACK_CHOICES.some((choice) => choice === value)) {
+      return { ok: false, issues: [{ path: [...path2], code: "not_allowed" }] };
+    }
     draft = applyPatch(draft, path2, value, registry2);
   }
   const parsed = schema.safeParse(draft);
@@ -50343,7 +50527,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const session = store2.member(id9);
       const runId = session?.launchedFor?.runId;
       const run = runId ? store2.get(runId) : store2.memberRun(id9);
-      const member = run?.members.find(({ agentId: agentId2 }) => agentId2 === id9);
+      const member = run?.members.find(({ agentId: agentId3 }) => agentId3 === id9);
       return !run || run.status !== "active" || !!run.stop || !member || !!member.retired || !!member.closedAt;
     },
     async ownerSettings(id9) {
@@ -50418,6 +50602,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     workstreamReviewAvailable: true
   });
   const boardMethods = /* @__PURE__ */ new Set([
+    "agentModels",
     "approvals",
     "archiveDetail",
     "archiveExport",
@@ -50446,6 +50631,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "fallbackChains",
     "flows",
     "focus",
+    "installedAgents",
     "intakeAutomations",
     "intakeIssues",
     "intakePending",
