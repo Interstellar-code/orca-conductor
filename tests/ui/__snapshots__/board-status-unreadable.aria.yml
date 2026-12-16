@@ -1,13 +1,13 @@
 - main:
   - heading "Software factory" [level=1]
-  - text: web 6 in flight
-  - tablist:
-    - tab "This project" [selected]
-    - tab "All projects"
   - status: Updated 2 min ago
   - status: The factory state could not be read.
   - button "Waiting on you · 3"
   - button "Refresh"
+  - text: web 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"

@@ -55,6 +55,30 @@ test("the production board shares scope with the sidebar and handles a scoped re
   expect(errors).toEqual([]);
 });
 
+for (const width of [1400, 800, 360]) {
+  test(`project switch stays under the header actions at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { width, scenario: "running", tab: "overview" });
+    const header = page.locator(".fb-header");
+    const scope = header.getByRole("tablist");
+    for (const [name, count] of [["All projects", 9], ["This project", 6]] as const) {
+      const choice = scope.getByRole("tab", { name });
+      await choice.click();
+      await expect(choice).toHaveAttribute("aria-selected", "true");
+      const badge = header.getByText(`${count} in flight`);
+      await expect(badge).toBeVisible();
+      const box = (await scope.boundingBox())!;
+      const refresh = (await header.getByRole("button", { name: "Refresh" }).boundingBox())!;
+      expect(box.x + box.width).toBeCloseTo(refresh.x + refresh.width, 0);
+      expect(box.y).toBeGreaterThanOrEqual(refresh.y + refresh.height);
+      const chips = (await badge.boundingBox())!;
+      if (width === 360) expect(box.y).toBeGreaterThanOrEqual(chips.y + chips.height);
+      else expect(box.y + box.height / 2).toBeCloseTo(chips.y + chips.height / 2, 0);
+      await expectNoSideScroll(page);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 async function checkSurface(page: Page, errors: string[]) {
   await expectNoSideScroll(page);
   await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory|Pause factory|Resume factory)\b/i);
