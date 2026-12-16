@@ -112,7 +112,7 @@ export const ITEM_STATE_ICONS = {
 } as const;
 
 export const HANDOFF_LIVE_MS = 30_000;
-export type OverviewNodeId = "github" | "manual" | "conductor" | "you" | "automation" | `team:${string}`;
+export type OverviewNodeId = "github" | "manual" | "conductor" | "you" | "automation" | `team:${string}` | `run:${string}`;
 export type OverviewEdgeKind = "issues" | "requests" | "waiting" | "approved" | "start" | "done" | "escalated" | "shipped" | "tick";
 export interface OverviewEdge {
   id: string;
@@ -143,6 +143,7 @@ export interface OverviewDirectRun {
   team: string | null;
   title: string;
   status: "working" | "waiting" | "needs";
+  startedAt: string;
   tasks: { done: number; total: number };
 }
 export interface BoardOverviewView {

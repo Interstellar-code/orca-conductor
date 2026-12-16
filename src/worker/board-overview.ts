@@ -163,7 +163,7 @@ export function createOverviewApi(deps: OverviewDeps) {
       base.intake.manual.today = classified.edges.find((e) => e.id === "intake-manual")!.count;
       base.conductor.handoffsToday = classified.handoffsToday;
       base.conductor.routedToday = new Set(rows.filter((e) => e.kind === "conductor" && e.action === "routed" && e.itemId).map((e) => e.itemId)).size;
-      for (const group of base.groups) for (const team of group.teams) if (!group.shared && !base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
+      for (const group of base.groups) for (const team of group.teams) if (!base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
     }
     return base;
   } };

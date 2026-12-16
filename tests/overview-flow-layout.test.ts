@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DIRECT_RUNS, groupKey, layoutFlow } from "../src/ui/board/overview/flow-layout";
+import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "../src/ui/board/overview/flow-layout";
 import { mixOn } from "../src/ui/board/overview/flow-tokens";
 import { countText } from "../src/ui/board/overview/flow-nodes";
 import type { BoardOverviewView } from "../src/shared/board-views";
@@ -35,12 +35,15 @@ describe("layoutFlow", () => {
     { count: 1, cardY: [466], moreY: null, height: 520 },
     { count: 4, cardY: [466, 528, 590, 652], moreY: null, height: 706 },
     { count: 7, cardY: [466, 528, 590, 652], moreY: 714, height: 736 },
-  ])("lays out $count direct runs without moving factory nodes or paths", ({ count, cardY, moreY, height }) => {
+  ])("lays out $count direct runs with an arrow each, without moving factory nodes", ({ count, cardY, moreY, height }) => {
     const factory = { ...sample, edges: [...sample.edges, { id: "start", from: "conductor", to: "team:f", kind: "start" }] };
     const base = layoutFlow(factory);
     const directRuns = Array.from({ length: count }, (_, index) => ({ id: `run-${index}` }));
     const layout = layoutFlow({ ...factory, directRuns });
-    expect(layout).toEqual({ ...base, height, direct: count ? {
+    const arrows = cardY.map((_, index) => directEdgeId(`run-${index}`));
+    expect(Object.keys(layout.paths).sort()).toEqual([...Object.keys(base.paths), ...arrows].sort());
+    cardY.forEach((y, index) => expect(layout.paths[arrows[index]].d).toMatch(new RegExp(`^M715,.* 900,${y + 27}$`)));
+    expect(layout).toEqual({ ...base, paths: layout.paths, height, direct: count ? {
       y: 444,
       cards: cardY.map((y, index) => ({ id: `run-${index}`, x: 906, y, width: 394, height: 54 })),
       moreY,
@@ -50,7 +53,8 @@ describe("layoutFlow", () => {
 
   it("puts direct runs after the no-teams notice without recentering the factory", () => {
     const factory = { groups: [], edges: sample.edges };
-    expect(layoutFlow({ ...factory, directRuns: [{ id: "solo" }] })).toEqual({ ...layoutFlow(factory), direct: {
+    const layout = layoutFlow({ ...factory, directRuns: [{ id: "solo" }] });
+    expect(layout).toEqual({ ...layoutFlow(factory), paths: { ...layoutFlow(factory).paths, [directEdgeId("solo")]: layout.paths[directEdgeId("solo")] }, direct: {
       y: 66,
       cards: [{ id: "solo", x: 906, y: 88, width: 394, height: 54 }],
       moreY: null,
@@ -91,10 +95,10 @@ describe("layoutFlow", () => {
     expect(layout.nodes).toEqual(layoutFlow(mixed).nodes);
   });
 
-  it("puts Direct runs at the top without factory team paths or a notice gap", () => {
+  it("puts Direct runs at the top with only their own arrows and no notice gap", () => {
     const layout = layoutFlow(mixed, { filter: DIRECT_RUNS });
     expect(layout).toMatchObject({ groups: [], teams: [], direct: { y: 0, cards: [{ id: "solo", y: 22 }] } });
-    expect(layout.paths).toEqual(layoutFlow(sample).paths);
+    expect(Object.keys(layout.paths).sort()).toEqual([...Object.keys(layoutFlow(sample).paths), directEdgeId("solo")].sort());
     expect(layoutFlow({ ...mixed, directRuns: [], errors: { directRuns: "read failed" } }, { filter: DIRECT_RUNS }).direct)
       .toEqual({ y: 0, cards: [], moreY: null, errorY: 22 });
   });

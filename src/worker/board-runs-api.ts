@@ -33,7 +33,7 @@ export function projectDirectRuns(rows: readonly BoardRunRow[]): OverviewDirectR
       && (row.status === "needs" || row.status === "working" || row.status === "waiting"));
   return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs")
     || Date.parse(b.startedAt) - Date.parse(a.startedAt))
-    .map(({ id, team, title, status, tasks }) => ({ id, team, title, status, tasks }));
+    .map(({ id, team, title, status, startedAt, tasks }) => ({ id, team, title, status, startedAt, tasks }));
 }
 
 export interface BoardRunInfo {

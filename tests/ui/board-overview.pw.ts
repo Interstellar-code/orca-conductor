@@ -78,7 +78,7 @@ test("Overview badges isolate one group, its arrows and its accessible entries",
   await expect(flow.locator(".overview-direct-card")).toHaveCount(4);
   await expect(numbers).toContainText("Inspect logs");
   await expect(numbers).not.toContainText(/plan-review|bug-triage/);
-  expect(await edges()).toEqual(fixed);
+  expect(await edges()).toEqual([...fixed, "direct:direct-review", "direct:direct-qa", "direct:direct-long", "direct:lead:direct-start"].sort());
   await direct.click();
   await expect(legend.getByRole("button", { pressed: true })).toHaveCount(0);
   await expect(flow.locator(".overview-group strong")).toHaveText(["Development", "Support", "Shared", "Direct runs"]);

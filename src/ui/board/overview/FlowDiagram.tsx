@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { BoardOverviewView, OverviewEdge } from "../../../shared/board-views";
 import { isLive } from "../../../shared/overview-edges";
 import { t } from "../../i18n";
-import { DIRECT_RUNS, groupKey, layoutFlow } from "./flow-layout";
+import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { FlowEdge } from "./flow-edges";
 import { automationStatus, AutomationNode, ConductorNode, countText, DirectRunCard, directRunDetails, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
@@ -76,6 +76,10 @@ export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view
       <div className="overview-diagram-stage" style={{ width: layout.width, height: layout.height, transform: `scale(${scale})`, ...Object.fromEntries(Object.entries(flowColors).map(([name, color]) => [`--flow-${name}`, color])) } as CSSProperties}>
         <svg className="overview-flow-svg" width={layout.width} height={layout.height} aria-hidden="true">
           {view.edges.map((edge) => layout.paths[edge.id] && !view.errors.events && <g key={edge.id} style={{ color: edgeColor(edge) }}><FlowEdge edge={edge} path={layout.paths[edge.id]} live={isLive(edge, now)} truncated={view.truncated} /></g>)}
+          {layout.direct?.cards.map((card, index) => {
+            const edge: OverviewEdge = { id: directEdgeId(card.id), from: "conductor", to: `run:${card.id}`, kind: "start", count: 1, lastAt: view.directRuns[index].startedAt };
+            return <g key={edge.id} style={{ color: flowColors.shared }}><FlowEdge edge={edge} path={layout.paths[edge.id]} live={isLive(edge, now)} truncated={false} /></g>;
+          })}
         </svg>
         <IntakeNode kind="github" rect={layout.nodes.github} view={view} {...nav} />
         <IntakeNode kind="manual" rect={layout.nodes.manual} view={view} {...nav} />

@@ -184,10 +184,10 @@ describe("board overview projection", () => {
     expect(view.you.waiting).toBe(5);
     expect(view.groups).toEqual([]);
   });
-  it("does not invent a start edge for an inactive shared team", async () => {
+  it("draws the arrow to an inactive shared team without counting a hand-off", async () => {
     const view = await createOverviewApi(deps()).boardOverview({});
     expect(view.edges.map((e) => e.id)).toContain("start:alpha");
-    expect(view.edges.map((e) => e.id)).not.toContain("start:shared");
+    expect(view.edges.find((e) => e.id === "start:shared")).toMatchObject({ from: "conductor", to: "team:shared", count: 0, lastAt: null });
   });
   it("reports unreadable events instead of presenting counts as reliable", async () => {
     const source = deps(); source.events = async () => { throw new Error("unreadable"); };
