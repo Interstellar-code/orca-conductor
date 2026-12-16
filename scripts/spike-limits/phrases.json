@@ -1,6 +1,41 @@
 {
-  "claude": [],
-  "codex": [],
+  "claude": [
+    {
+      "id": "claude-session-limit",
+      "text": "You've hit your session limit",
+      "pattern": "You've hit your session limit",
+      "reset": "clock-time",
+      "cliVersions": ["unversioned documentation"],
+      "verified": false,
+      "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+      "sourceDate": "2026-12-16",
+      "sample": "You've hit your session limit"
+    },
+    {
+      "id": "claude-weekly-limit",
+      "text": "You've hit your weekly limit",
+      "pattern": "You've hit your weekly limit",
+      "reset": "clock-time",
+      "cliVersions": ["unversioned documentation"],
+      "verified": false,
+      "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+      "sourceDate": "2026-12-16",
+      "sample": "You've hit your weekly limit"
+    }
+  ],
+  "codex": [
+    {
+      "id": "codex-usage-limit",
+      "text": "You’ve hit your usage limit",
+      "pattern": "You[’']ve hit your usage limit",
+      "reset": "clock-time",
+      "cliVersions": ["unversioned upstream main"],
+      "verified": false,
+      "ref": "https://github.com/openai/codex/blob/main/codex-rs/protocol/src/error.rs",
+      "sourceDate": "2026-12-16",
+      "sample": "You’ve hit your usage limit"
+    }
+  ],
   "gemini": [],
   "opencode": [],
   "omp": []
