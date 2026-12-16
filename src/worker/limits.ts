@@ -315,7 +315,7 @@ export function createLimits(deps: LimitsDeps): Limits {
   }
 
   async function recordHit(id: string, session: LimitSession, workspaceId: string | null, matcherId: string | null,
-    quote: string | null, resetsAt: string | null, relative: boolean, source: LimitHit["source"]) {
+    quote: string | null, resetsAt: string | null, relative: boolean, source: LimitHit["source"], observedTurn?: Turn) {
     await enqueue(async () => {
       if (stopped) return;
       const at = deps.now().toISOString();
@@ -327,9 +327,6 @@ export function createLimits(deps: LimitsDeps): Limits {
       const { entry, previous } = await update({ relative, entry: { key, agent: session.agent, model, since: at, resetsAt,
         source, matcherId, quote, hits: 1, lastHitAt: at, projectId, runId } });
       if (stopped || !entry) return;
-      const details: LimitSessionView = { sessionId: id, role: session.role, runId, projectId,
-        memberRole: session.memberRole ?? null, workspaceId: session.workspaceId ?? workspaceId };
-      stuck.set(id, { key, session: details });
       const expiry = expiresAt(entry);
       const minute = Math.floor(Date.parse(at) / MINUTE_MS);
       if (hitEventMinutes.get(key) !== minute && (!previous || Math.floor(Date.parse(previous.lastHitAt) / MINUTE_MS) !== minute)) {
@@ -338,7 +335,11 @@ export function createLimits(deps: LimitsDeps): Limits {
           text: `${DISPLAY_AGENT[session.agent]} · ${model ?? "default"} hit its usage limit (${entry.resetsAt ? `resets ${localClock(entry.resetsAt)}` : `reset time unknown, assumed free by ${localClock(expiry)}`})`,
           data: { key, agent: session.agent, model, source, matcherId, resetsAt: entry.resetsAt, sessionId: id, runId, quote } }, at);
       }
-      if (stopped) return;
+      // The hit belongs to the model even if the session resumed during the write or event.
+      if (stopped || (observedTurn && turns.get(id) !== observedTurn)) return;
+      const details: LimitSessionView = { sessionId: id, role: session.role, runId, projectId,
+        memberRole: session.memberRole ?? null, workspaceId: session.workspaceId ?? workspaceId };
+      stuck.set(id, { key, session: details });
       const signal: LimitHit = { ...details, key, agent: session.agent, model, source, matcherId, quote,
         since: entry.since, resetsAt: entry.resetsAt, expiresAt: expiry, firstForKey: !previous || !active(previous, Date.parse(at)) };
       for (const listener of [...listeners]) {
@@ -444,7 +445,7 @@ export function createLimits(deps: LimitsDeps): Limits {
           turn.lastQuote = fingerprint;
           const relative = matchers.find((candidate) => candidate.id === match.matcherId)?.reset === "relative";
           await recordHit(id, session, observation.workspaceId, match.matcherId, match.quote, match.resetsAt, relative,
-            session.surface === "chat" ? "conversation" : "screen");
+            session.surface === "chat" ? "conversation" : "screen", turn);
         }
       }
     }

@@ -191,7 +191,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function fixture(dir?: string, startFailures?: StartFailureSource) {
+async function fixture(dir?: string, startFailures?: StartFailureSource, afterAppend?: () => Promise<void>) {
   dir ??= await mkdtemp(join(tmpdir(), "conductor-limits-"));
   if (!dirs.includes(dir)) dirs.push(dir);
   let time = Date.parse("2026-06-15T12:00:00.000Z");
@@ -213,7 +213,7 @@ async function fixture(dir?: string, startFailures?: StartFailureSource) {
     ownerSettings: () => ({}),
     readScreen: async (id) => { reads.push(`screen:${id}`); if (failed.has(id)) throw new Error("read failed"); return screens.get(id) ?? []; },
     readConversation: async (id) => { reads.push(`chat:${id}`); if (failed.has(id)) throw new Error("read failed"); return conversations.get(id) ?? []; },
-    appendEvent: (event) => { events.push(event); }, log: (message) => { logs.push(message); },
+    appendEvent: (event) => { events.push(event); return afterAppend?.(); }, log: (message) => { logs.push(message); },
   });
   instances.push(limits);
   limits.onLimitHit((hit) => { hits.push(hit); });
@@ -358,6 +358,32 @@ describe("worker limit state", () => {
     await recheck(f.limits);
     expect(f.reads.filter((read) => read === "screen:done")).toHaveLength(4);
     expect(f.logs.filter((log) => log.includes("matched"))).toEqual([]);
+  });
+
+  it.each(["working", "blocked"])("preserves the hit but fences session delivery when %s arrives during the event write", async (state) => {
+    vi.useFakeTimers();
+    let entered!: () => void;
+    let release!: () => void;
+    const appending = new Promise<void>((resolve) => { entered = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    const f = await fixture(undefined, undefined, () => { entered(); return resume; });
+    f.add("hit", "omp"); f.screens.set("hit", [ompLine]);
+    const reading = f.status("hit", "waiting");
+    await appending;
+    try {
+      await f.status("hit", state);
+    } finally {
+      release();
+    }
+    await reading;
+
+    const stillStuck = state === "blocked";
+    expect(await readLimitsFile(join(f.dir, "limits.json"))).toMatchObject({
+      ok: true, limits: [{ key: "omp:model", hits: 1, quote: ompLine }],
+    });
+    expect(f.events).toMatchObject([{ action: "limit-hit", data: { key: "omp:model", sessionId: "hit" } }]);
+    expect((await f.limits.list()).limits[0]?.sessions.map(({ sessionId }) => sessionId)).toEqual(stillStuck ? ["hit"] : []);
+    expect(f.hits.map(({ sessionId }) => sessionId)).toEqual(stillStuck ? ["hit"] : []);
   });
 
   it("quiets a done hit through later waiting and blocked states", async () => {
