@@ -28,7 +28,7 @@ function agentsDraft(settings: FactorySettings, draft: SettingsDraft): SettingsD
   const defaultValue = (path: SettingsPath) => path[0] === "agents" ? defaults[path[2] as keyof typeof defaults] : undefined;
   return {
     ...draft,
-    read: (path) => draft.read(path) ?? defaultValue(path),
+    read: (path) => path[2] === "atOnce" ? draft.read(path) : draft.read(path) ?? defaultValue(path),
     change(path, next) {
       const current = saved(path);
       let value = next;
@@ -64,6 +64,9 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go }: 
   const modelLists = useAgentModels();
   const teams = useSettingsRead(projectId, () => call("boardTeams", { projectId }));
   const chains = useSettingsRead(projectId, () => call("fallbackChains", { projectId }));
+  const capacityRead = useSettingsRead(projectId, () => call("capacity", { projectId }));
+  const capacity = !capacityRead.error && !Array.isArray(capacityRead.value) ? capacityRead.value : null;
+  const items = capacity?.inFlight.max;
   const roles = new Map<string, number>();
   if (!teams.error) for (const file of teams.value?.files ?? []) {
     for (const { agent } of file.team?.roles ?? []) roles.set(agent, (roles.get(agent) ?? 0) + 1);
@@ -96,6 +99,10 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go }: 
       <div><h3>{title}</h3><p>{t("board.settings.agents.description")}</p></div>
     </header>
     <AgentTable agents={agents} settings={settings} draft={agentDraft} disabled={disabled} models={modelLists} limits={limits} roles={roles} now={now} />
+    {capacity && typeof items === "number" && <p className="bs-note-box">
+      {t("board.settings.agents.capacityNote", { items, total: capacity.agents.reduce((total, agent) => total + (agent.on ? agent.max ?? 0 : 0), 0) })}
+      {" "}<button type="button" className="btn sm bs-link" onClick={() => go({ tab: "settings", section: "capacity" })}>{t("board.settings.agents.capacityLink")}</button>
+    </p>}
     {teams.error && <ReadError retry={teams.retry}>{t("board.settings.agents.rolesUnknown")}</ReadError>}
     <ChainList settings={settings} draft={agentDraft} disabled={disabled} enabledModels={enabledModels} effectiveAgents={effectiveAgents}
       modelKeys={modelKeys} limits={limits} now={now} usedBy={usedBy} usageError={usageError} />

@@ -8,7 +8,7 @@ import type { ModelChoices } from "../../../../../worker/model-choices";
 import { t } from "../../../../i18n";
 import { Badge, Chip } from "../../../../kit";
 import { modelLabel, modelNow } from "../../../../limits/model";
-import { FieldError, SelectField, Switch, Unsaved } from "../../controls";
+import { FieldError, SelectField, Stepper, Switch, Unsaved } from "../../controls";
 
 export const AGENT_MARKS: Record<LimitAgent, { letter: string; tone: string }> = {
   claude: { letter: "C", tone: "var(--c-contexts)" },
@@ -43,12 +43,15 @@ interface AgentTableProps {
 
 export function AgentTable({ agents, settings, draft, disabled, models, limits, roles, now }: AgentTableProps) {
   return <table className="bs-table bs-agents-table">
-    <thead><tr>{["agent", "models", "effort", "on"].map((id) => <th key={id} scope="col">{t(`board.settings.agents.${id}`)}</th>)}</tr></thead>
+    <thead><tr>{["agent", "models", "effort", "atOnce", "on"].map((id) => <th key={id} scope="col">{t(`board.settings.agents.${id}`)}</th>)}</tr></thead>
     <tbody>{agents.map(({ id, label }) => {
       const saved = settings.agents[id];
       const onPath = ["agents", id, "on"];
       const modelPath = ["agents", id, "models"];
       const effortPath = ["agents", id, "defaultEffort"];
+      const capPath = ["agents", id, "atOnce"];
+      const noCap = draft.read(capPath) == null;
+      const capDraft = { ...draft, read: () => draft.read(capPath) ?? 6 };
       const on = draft.read(onPath) === true;
       const selected = draft.read(modelPath) as readonly string[];
       const modelList = models.get(id);
@@ -93,6 +96,14 @@ export function AgentTable({ agents, settings, draft, disabled, models, limits, 
         ]} />
           <Unsaved draft={draft} path={effortPath} saved={saved?.defaultEffort ?? null} />
           <FieldError draft={draft} path={effortPath} />
+        </td>
+        <td className={on ? undefined : "muted"}>
+          <div className="row wrap bs-agent-cap">
+            <Stepper draft={capDraft} path={capPath} label={t("board.settings.agents.atOnceFor", { agent: label })} saved={saved?.atOnce} disabled={disabled} min={0} max={6} step={1} unit="" />
+            <Chip on={noCap} pressed={noCap} disabled={disabled} onClick={() => draft.change(capPath, null)}>{t("board.settings.agents.noCap")}</Chip>
+          </div>
+          <Unsaved draft={draft} path={capPath} saved={saved?.atOnce} />
+          <FieldError draft={draft} path={capPath} />
         </td>
         <td><Switch draft={draft} path={onPath} label={t("board.settings.agents.onFor", { agent: label })} saved={saved?.on ?? true} disabled={disabled} />
           <Unsaved draft={draft} path={onPath} saved={saved?.on ?? true} />

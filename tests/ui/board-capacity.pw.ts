@@ -6,7 +6,6 @@ import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 import { setup } from "./settings-review-setup";
 
-const notApplied = "Saved here, but not applied yet. For now one item runs per workstream at a time.";
 const openCapacity = (page: Page) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Capacity", exact: true }).click();
 const capacity = (page: Page) => page.getByRole("region", { name: "Capacity", exact: true });
 const waiting = (page: Page) => page.getByRole("region", { name: "Waiting to start" });
@@ -70,18 +69,13 @@ for (const width of BOARD_WIDTHS) {
           await expect(panel.getByRole("button", { name: "Increase Development at once" })).toBeVisible();
           await expect(panel.getByRole("button", { name: "Increase Support at once" })).toBeVisible();
           await expect(panel.getByRole("button", { name: "Increase Docs at once" })).toBeVisible();
-          if (scenario === "capacity-not-applied") {
-            await expect(panel.getByText(notApplied)).toBeVisible();
-            await expect(panel).not.toContainText(/lowest limit|of \d+ slots|0 means/);
-          } else {
-            await expect(panel.getByText(/The lowest limit wins:/)).toBeVisible();
-            await expect(panel.getByText(scenario === "capacity-low" ? "6 of 2 slots" : "6 of 6 slots", { exact: true })).toBeVisible();
-            if (scenario === "capacity-full") await expect(panel.getByText("3 of 3 slots", { exact: true })).toHaveCount(2);
-            if (scenario === "capacity-low") {
-              await expect(panel.getByText("0 means nothing new starts in Support.")).toBeVisible();
-              await expect(panel.getByRole("button", { name: "Decrease Support at once" })).toBeDisabled();
-              expect(await proposals(page)).toEqual([]);
-            }
+          await expect(panel.getByText(/The lowest limit wins:/)).toBeVisible();
+          await expect(panel.getByText(scenario === "capacity-low" ? "6 of 2 slots" : "6 of 6 slots", { exact: true })).toBeVisible();
+          if (scenario === "capacity-full") await expect(panel.getByText("3 of 3 slots", { exact: true })).toHaveCount(2);
+          if (scenario === "capacity-low") {
+            await expect(panel.getByText("0 means nothing new starts in Support.")).toBeVisible();
+            await expect(panel.getByRole("button", { name: "Decrease Support at once" })).toBeDisabled();
+            expect(await proposals(page)).toEqual([]);
           }
         }
       }
@@ -178,7 +172,6 @@ for (const width of BOARD_WIDTHS) {
     await expect(panel.locator(".bs-stepper span")).toHaveText(["2", "3", "1", "0"]);
     await expect(panel.getByRole("button", { name: "Decrease Support at once" })).toBeDisabled();
     await expect(panel).not.toContainText(/lowest limit|of \d+ slots|0 means/);
-    await expect(panel.getByText(notApplied)).toHaveCount(0);
     await expect(panel.getByRole("alert")).toHaveCount(0);
     await expect(page.locator(".fb-header").getByText("6 in flight", { exact: true })).toBeVisible();
     await panel.getByRole("button", { name: "Increase Support at once" }).click();

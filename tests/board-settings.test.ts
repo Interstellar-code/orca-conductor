@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -168,6 +168,7 @@ describe("Agents settings contract", () => {
       [["agents", agent, "on"], "Claude On", [[undefined, "On"], [true, "On"], [false, "Off"]]],
       [["agents", agent, "models"], "Claude models", [[undefined, "Any model"], [[], "Any model"], [["haiku-5.5", "provider/model.v1"], "haiku-5.5, provider/model.v1"]]],
       [["agents", agent, "defaultEffort"], "Claude default effort", [[undefined, "default"], [null, "default"], ["high", "high"]]],
+      [["agents", agent, "atOnce"], "claude at once", [[undefined, "No cap"], [null, "No cap"], [0, "0"], [6, "6"]]],
       [["agents", agent, "limitPhrases"], "Claude limit phrases", [[undefined, "None"], [[], "None"], [["usage limit", "out of credits"], "usage limit, out of credits"]]],
       [["fallbacks", model], "Haiku 5.5 fallbacks", [[undefined, "None"], [[], "None"], [[slashModel, "claude:sonnet-5.5"], "openrouter · Provider/Model.v1, Sonnet 5.5"]]],
       [["fallbacks", slashModel], "openrouter · Provider/Model.v1 fallbacks", [[[model], "Haiku 5.5"]]],
@@ -215,6 +216,16 @@ describe("Agents settings contract", () => {
     expect(validateSettingsPatch(current, ["agents", agent, "models"], []).ok).toBe(true);
   });
 
+  it.each([0, 6, null])("accepts %s as an agent's At once cap", (atOnce) => {
+    expect(validateSettingsPatch(defaultFactorySettings(), ["agents", agent, "atOnce"], atOnce)).toMatchObject({
+      ok: true, settings: { agents: { [agent]: { atOnce } } },
+    });
+  });
+  it("refuses an agent's At once cap above six", () => {
+    const path = ["agents", agent, "atOnce"];
+    expect(validateSettingsPatch(defaultFactorySettings(), path, 7)).toEqual({ ok: false, issues: [{ path, code: "out_of_range" }] });
+  });
+
   it("reviews and saves every path and a removal through the real registry", async () => {
     const root = await mkdtemp(join(tmpdir(), "board-settings-"));
     const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
@@ -242,11 +253,12 @@ describe("Agents settings contract", () => {
         { path: ["fallbacks", "claude:sonnet-5.5"], remove: true as const },
         { path: ["onLimit", "policy"], value: "ask" },
         { path: ["decisions", "stuck", "fallback"], value: "hold" },
+        { path: ["agents", agent, "atOnce"], value: 6 },
       ];
       let draft: unknown = before.settings;
       for (const patch of patches) draft = applyPatch(draft, patch.path, "remove" in patch ? REMOVE : patch.value);
       expect(draft).toMatchObject({
-        agents: { claude: { on: false, models: ["haiku-5.5", "provider/model.v1"], defaultEffort: "high", limitPhrases: ["usage limit", "out of credits"] } },
+        agents: { claude: { on: false, models: ["haiku-5.5", "provider/model.v1"], defaultEffort: "high", limitPhrases: ["usage limit", "out of credits"], atOnce: 6 } },
         fallbacks: { [model]: [slashModel, "claude:sonnet-5.5"] }, onLimit: { policy: "ask" }, decisions: { stuck: { fallback: "hold" } },
       });
       if (!draft || typeof draft !== "object" || !("fallbacks" in draft) || !draft.fallbacks || typeof draft.fallbacks !== "object") throw new Error("Missing draft fallbacks");
@@ -267,6 +279,11 @@ describe("Agents settings contract", () => {
       );
       stop = review.stop;
       const call = (name: string, input: unknown, context: typeof board) => handlers.get(name)!(input, context as unknown as Context);
+      const file = join(root, ".conductor", "factory.json");
+      const original = await readFile(file, "utf8");
+      await expect(call("api.settingsReview", { ...command, patches: [{ path: ["agents", agent, "atOnce"], value: 7 }] }, board))
+        .rejects.toThrow("The settings changes are invalid.");
+      expect(await readFile(file, "utf8")).toBe(original);
       const proposed = Promise.resolve(call("api.settingsReview", command, board));
       void proposed.catch(() => {});
       await vi.waitFor(() => expect(post).toHaveBeenCalledWith("settings-review-changed", null));
@@ -285,6 +302,7 @@ describe("Agents settings contract", () => {
       expect(card.changes[6]).toEqual({ section: "Agents", label: "Sonnet 5.5 fallbacks", oldValue: "openrouter · Provider/Model.v1", newValue: "None" });
       expect(card.changes[7]).toMatchObject({ section: "Agents", newValue: "Ask me" });
       expect(card.changes[8]).toEqual({ section: "Decisions", label: "Stuck or out of credits", oldValue: "Escalate to you", newValue: "Hold the item for you" });
+      expect(card.changes[9]).toEqual({ section: "Agents", label: "claude at once", oldValue: "No cap", newValue: "6" });
       await call("api.answerSettingsReview", { projectId: "p", token: card.token, approve: true }, sidebar);
       await expect(proposed).resolves.toMatchObject({ ok: true });
       const saved = await readFactorySettings(root);

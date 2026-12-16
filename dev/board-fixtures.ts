@@ -1,4 +1,4 @@
-import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { activityFilterOf } from "../src/shared/board-activity";
 import type { ActivityPage, ActivityQuery, ActivityRow, BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
@@ -7,7 +7,7 @@ import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusRes
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
-import { boardCapacityScenarios } from "./board-capacity-fixtures";
+import { atOnceAgents, boardCapacityScenarios } from "./board-capacity-fixtures";
 import { boardAgentSettings, boardLimitsScenarios, limitsApproval } from "./board-limits-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 import { skillMissingApproval } from "../tests/fixtures/approvals-view";
@@ -25,6 +25,7 @@ export const scenarios = [
   "skills-board", "skills-never-scanned", "skills-scanning", "skills-rescan-failed-after-good", "skills-cli-missing", "skills-agent-unreadable", "skills-mcp-off", "skills-filtered-claude", "skills-empty-given-to", "skills-long-given-to", "skills-on-missing-warn", "skills-rescan-timeout", "skills-worker-unavailable",
   "role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan", "ws-block-skill-missing", "ws-block-skill-partial", "stage-skill-warned", "stage-skill-unchecked", "skill-missing",
   "role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error",
+  "agents-at-once",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
   ...boardLimitsScenarios,
@@ -129,7 +130,6 @@ export function fixtureFor(scenario: BoardScenario) {
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     if (scenario === "skills-on-missing-warn") settings.skills.stageCheck = "warn";
-    if (scenario === "slots-not-applied") settings.capacity = { itemsInFlight: 2, perWorkstream: { development: 3 } };
     if (scenario === "capacity" || scenario.startsWith("capacity-")) settings.capacity = {
       itemsInFlight: scenario === "capacity-low" ? 2 : 6,
       perWorkstream: { development: 3, support: scenario === "capacity-low" ? 0 : 3 },
@@ -148,6 +148,9 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     const state = status(id);
     const resolved = boardAgentSettings(scenario, settings);
+    if (scenario === "agents-at-once") resolved.agents = FactorySettingsSchema.shape.agents.parse(Object.fromEntries(
+      atOnceAgents.map(({ agent, on, max }) => [agent, { ...resolved.agents[agent], on, atOnce: max }]),
+    ));
     if (scenario.startsWith("role-fallback") && id === projectId) resolved.agents.codex = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
     const decisions = resolveDecisionPoints(resolved);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
