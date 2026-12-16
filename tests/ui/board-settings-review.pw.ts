@@ -117,6 +117,7 @@ test("stale review preserves draft and reads the changed file", async ({ page, c
     await env.host.changeLabel("external");
     await card.getByRole("button", { name: "Confirm save" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Factory settings changed" })).toBeVisible();
+    await expect(sidebar.getByRole("alert").filter({ hasText: "Factory settings changed" })).toBeVisible();
     await expect(label).toHaveValue("ready");
     await expect(page.getByText("Not saved. Now: external")).toBeVisible();
   } finally { await env.close(); await sidebar.close(); }

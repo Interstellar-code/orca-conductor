@@ -51,7 +51,8 @@ export function SettingsReviewPanel({ scope }: { scope: PanelScope }) {
     setBusy(true);
     setError(null);
     try {
-      await orca().plugin.request("api.answerSettingsReview", { token: review.token, projectId: review.projectId, approve }, { timeoutMs: 120_000 });
+      const result = await orca().plugin.request<{ ok: true } | { ok: false; error: { message: string } } | null>("api.answerSettingsReview", { token: review.token, projectId: review.projectId, approve }, { timeoutMs: 120_000 });
+      if (result && !result.ok) setError(result.error.message);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {

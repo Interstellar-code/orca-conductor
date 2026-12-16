@@ -14,17 +14,17 @@ const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you",
 const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
   ...([
-    [["intake", "github", "enabled"], "intake", "GitHub intake"],
-    [["intake", "github", "label"], "intake", "GitHub label"],
-    [["intake", "github", "repository"], "intake", "GitHub repository"],
-    [["intake", "manual", "enabled"], "intake", "Manual intake"],
-    [["archive", "keepDays"], "archive", "Keep for"],
-    [["archive", "keepAtLeast"], "archive", "Keep at least"],
-    [["gates", "planApproval"], "gates", "Plan approval"],
-    [["gates", "reworkLimit"], "gates", "Rework limit"],
-    [["gates", "escalateAfterHours"], "gates", "Escalate after"],
+    [["intake", "github", "enabled"], "Intake", "GitHub issues"],
+    [["intake", "github", "label"], "Intake", "Label"],
+    [["intake", "github", "repository"], "Intake", "Repository"],
+    [["intake", "manual", "enabled"], "Intake", "Manual requests"],
+    [["archive", "keepDays"], "Archive", "Keep ended runs"],
+    [["archive", "keepAtLeast"], "Archive", "Always keep at least"],
+    [["gates", "planApproval"], "Gates and guardrails", "Plan approval"],
+    [["gates", "reworkLimit"], "Gates and guardrails", "Default rework limit"],
+    [["gates", "escalateAfterHours"], "Gates and guardrails", "Escalate after"],
   ] as [string[], string, string][]).map(([path, section, label]) => ({ path, section, label: () => label, valueText: text })),
-  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
+  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "Decisions", label: () => label,
     valueText: (value: unknown, path: SettingsPath) => {
       const resolved = value ?? decisionDefaults.get(path[1]!);
       return typeof resolved === "string" ? decisionValues[resolved] ?? resolved : text(resolved);
