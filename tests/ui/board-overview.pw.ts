@@ -45,6 +45,166 @@ for (const result of ["success", "error", "transport"] as const) test(`Overview 
   else await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+const directOverview = { tab: "overview", scenario: "direct-seven", production: true } as const;
+
+test("Overview refreshes direct runs on changes and every 15 seconds", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-08T16:59:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-08T17:00:00Z"));
+  const errors = await openBoardPage(page, { ...directOverview, scenario: "direct-refresh" });
+  const flow = page.getByRole("region", { name: "Factory flow" });
+  const first = flow.getByRole("button", { name: /open Review the release notes/ });
+  const second = flow.getByRole("button", { name: /open Verify the release candidate/ });
+  const third = flow.getByRole("button", { name: /open Investigate a long-running direct task/ });
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await page.evaluate(() => {
+    const fixture = window.__boardFixture;
+    if (!("setDirectRefreshCount" in fixture) || typeof fixture.setDirectRefreshCount !== "function") throw new Error("Missing direct refresh fixture");
+    fixture.setDirectRefreshCount(2, true);
+  });
+  await expect(second).toBeVisible();
+  await page.evaluate(() => {
+    const fixture = window.__boardFixture;
+    if (!("setDirectRefreshCount" in fixture) || typeof fixture.setDirectRefreshCount !== "function") throw new Error("Missing direct refresh fixture");
+    fixture.setDirectRefreshCount(3, false);
+  });
+  await page.clock.runFor(14_999);
+  await expect(third).toHaveCount(0);
+  await page.clock.runFor(1);
+  await expect(third).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("Overview selects a starting direct run after a previous Runs filter", async ({ page }) => {
+  const errors = await openBoardPage(page, directOverview);
+  const overview = page.getByRole("region", { name: "Overview", exact: true });
+  await overview.getByRole("button", { name: /open Review the release notes/ }).click();
+  const filters = page.getByRole("group", { name: "Show runs" });
+  const needs = filters.getByRole("button", { name: /^Needs you / });
+  await needs.click();
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await overview.getByRole("button", { name: /open Starting direct run/ }).click();
+  const row = page.getByRole("list", { name: "Runs", exact: true }).getByRole("button", { name: /Starting direct run/ });
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("region", { name: "Run report" }).getByRole("heading", { name: "Starting direct run" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await expect(overview.getByRole("button", { name: /open Starting direct run/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const title of ["Review the release notes", "Verify the release candidate", "Investigate a long-running direct task", "Starting direct run"]) {
+  test(`Overview opens ${title} in Runs and returns`, async ({ page }) => {
+    const errors = await openBoardPage(page, directOverview);
+    const overview = page.getByRole("region", { name: "Overview", exact: true });
+    const card = overview.getByRole("button", { name: new RegExp(`open ${title}`) });
+    await card.click();
+    const row = page.getByRole("list", { name: "Runs", exact: true }).getByRole("button", { name: new RegExp(title) });
+    await expect(row).toHaveAttribute("aria-current", "true");
+    const report = page.getByRole("region", { name: "Run report" });
+    await expect(report.getByRole("heading", { name: new RegExp(`^${title}`) })).toBeVisible();
+    if (title === "Starting direct run") {
+      await expect(report.getByText("Waiting for the run to start.", { exact: true })).toBeVisible();
+    } else {
+      await expect(report.getByRole("tablist")).toBeVisible();
+    }
+    await page.getByRole("button", { name: "Back to Overview" }).click();
+    await expect(card).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("Overview overflow opens All Runs after a previous filter and returns", async ({ page }) => {
+  const errors = await openBoardPage(page, directOverview);
+  const overview = page.getByRole("region", { name: "Overview", exact: true });
+  const back = page.getByRole("button", { name: "Back to Overview" });
+  const filters = page.getByRole("group", { name: "Show runs" });
+  const more = overview.getByRole("button", { name: "3 more in Runs →" });
+  const hiddenRun = page.getByRole("list", { name: "Runs", exact: true }).getByRole("button", { name: /Inspect logs/ });
+  await overview.getByRole("button", { name: /open Review the release notes/ }).click();
+  const needs = filters.getByRole("button", { name: /^Needs you / });
+  await needs.click();
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await expect(hiddenRun).toHaveCount(0);
+  await back.click();
+  await more.click();
+  await expect(filters.getByRole("button", { name: "All 15", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(hiddenRun).toBeVisible();
+  await back.click();
+  await expect(more).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const [width, theme] of [[1400, "dark"], [1400, "light"], [800, "dark"]] as const) {
+  test(`Overview direct runs at ${width}px in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors = await openBoardPage(page, { ...directOverview, width, theme });
+    const overview = page.getByRole("region", { name: "Overview", exact: true });
+    const flow = overview.getByRole("region", { name: "Factory flow" });
+    const direct = flow.locator(".overview-group").filter({ hasText: "Direct runs" });
+    const shared = flow.locator(".overview-group").filter({ hasText: "Shared" });
+    await expect(direct).toContainText("7 running");
+    await expect(direct.locator(".overview-swatch")).toHaveCSS("background-color", await shared.locator(".overview-swatch").evaluate((swatch) => getComputedStyle(swatch).backgroundColor));
+    await expect(overview.locator(".overview-legend").getByText("Direct runs", { exact: true })).toBeVisible();
+    const cards = flow.getByRole("button", { name: /: open .* \((needs you|working|waiting)\)$/ });
+    await expect(cards).toHaveCount(4);
+    await expect(cards.first()).toHaveAccessibleName(/editorial: open Review the release notes/);
+    await expect(cards.first()).toContainText("3 of 8 tasks");
+    if (theme === "light") await expect(cards.first().locator(".overview-state")).toHaveCSS("color", "rgb(121, 80, 0)");
+    await expect(flow.getByRole("button", { name: /qa-live.*#33/ })).toContainText("idle");
+    const longTitle = flow.getByRole("button", { name: /open Investigate a long-running direct task/ }).getByText(/^Investigate a long-running direct task/);
+    await expect(longTitle).toHaveAttribute("title", /^Investigate a long-running direct task (unbrokenword)+$/);
+    expect(await longTitle.evaluate((title) => title.scrollWidth > title.clientWidth)).toBe(true);
+    const numbers = flow.getByRole("list", { name: "Factory flow in numbers" });
+    const directItems = numbers.getByRole("listitem").filter({ hasText: /Review the release notes|Verify the release candidate|Investigate a long-running direct task|Starting direct run|Check deployment|Update documentation|Inspect logs/ });
+    await expect(directItems).toHaveText([
+      /Review the release notes.*3 of 8 tasks/, /Verify the release candidate.*2 of 5 tasks/,
+      /Investigate a long-running direct task/, /Starting direct run/, /Check deployment/, /Update documentation/, /Inspect logs/,
+    ]);
+    const inFlight = page.getByRole("region", { name: "Factory status" }).getByRole("term").filter({ hasText: "In flight" });
+    await expect(inFlight.locator("..").getByRole("definition")).toHaveText("6 items");
+    if (width === 800) {
+      await flow.evaluate((diagram) => { diagram.scrollLeft = diagram.scrollWidth; });
+      expect(await flow.evaluate((diagram) => diagram.scrollLeft)).toBeGreaterThan(0);
+    }
+    await expectLook(page, overview, `board-overview-direct-${width}-${theme}.png`);
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("Overview has no Direct runs group or legend when there are no live direct runs", async ({ page }) => {
+  await openBoardPage(page, { ...directOverview, scenario: "board-sample", feature: "overview" });
+  await expect(page.getByRole("list", { name: "Factory flow in numbers" })).toBeAttached();
+  await expect(page.getByText("Direct runs", { exact: true })).toHaveCount(0);
+});
+
+test("Overview keeps the factory flow on a failed direct-run read", async ({ page }) => {
+  const errors = await openBoardPage(page, { ...directOverview, scenario: "direct-error" });
+  const flow = page.getByRole("region", { name: "Factory flow" });
+  await expect(flow.getByRole("alert")).toHaveText("Could not load direct runs: Run storage is unavailable.");
+  await expect(flow.getByRole("button", { name: "You: open Approvals" })).toBeVisible();
+  await expect(flow.getByRole("button", { name: /plan-review.*#51/ })).toBeVisible();
+  await expect(flow.getByText(/\d+ running/)).toHaveCount(0);
+  await expectNoSideScroll(page);
+  expect(errors).toEqual([]);
+});
+
+test("Overview shows direct runs below the no-workstream-teams message", async ({ page }) => {
+  const errors = await openBoardPage(page, { ...directOverview, scenario: "direct-no-teams" });
+  const flow = page.getByRole("region", { name: "Factory flow" });
+  const noTeams = flow.getByText("No teams are used by this project's workstreams yet.");
+  const direct = flow.getByText("Direct runs", { exact: true });
+  await expect(noTeams).toBeVisible();
+  await expect(direct).toBeVisible();
+  await expect(flow.getByText("2 running", { exact: true })).toBeVisible();
+  await expect(flow.getByRole("button", { name: /open Verify the release candidate/ })).toBeVisible();
+  const noticeBox = (await noTeams.boundingBox())!;
+  expect((await direct.boundingBox())!.y).toBeGreaterThanOrEqual(noticeBox.y + noticeBox.height);
+  await expectNoSideScroll(page);
+  expect(errors).toEqual([]);
+});
+
 for (const width of BOARD_WIDTHS) {
   test(`Overview groups and scroll at ${width}px`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });

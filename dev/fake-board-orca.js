@@ -1,8 +1,9 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { splitOrder } from "../src/shared/board-runs";
 import { archiveFixture } from "./board-archive-fixtures";
 import { editItems } from "./board-workstream-edit-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
@@ -58,14 +59,19 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   }
   const openedAt = Date.now();
   const requested = params.get("scenario");
-  const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
+  const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
+  const overview = directOverview || (params.get("tab") === "overview" && params.get("feature") === "overview");
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
   const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
+  const directRows = directOverview
+    ? splitOrder([...directRunsFixture.filter(({ id }) => OVERVIEW_FIXTURES[overviewScenario].directRuns.some((run) => run.id === id)), ...boardRunsFixture])
+    : null;
   const fixture = fixtureFor(scenario);
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
-  const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
+  const boardSample = requested === "board" || requested === "direct-demo";
+  const activityScene = boardSample || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   let workstreamData;
@@ -76,6 +82,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const draftFrame = crypto.randomUUID();
   const overviewRequests = [];
   let overviewCalls = 0;
+  let directRefreshCount = 1;
   let summaryCalls = 0;
   let starting = scenario === "runs-starting" || scenario === "runs-chat";
   let detailFailure = false;
@@ -211,6 +218,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     setScope,
     setWaiting: (value) => { waitingOverride = value; },
     changed: () => emit("changed", { runs: [] }),
+    setDirectRefreshCount: (count, notify) => {
+      if (requested !== "direct-refresh") throw new Error("Not the direct refresh fixture.");
+      directRefreshCount = count;
+      if (notify) emit("changed", { runs: [] });
+    },
     completeStarting: () => { starting = false; emit("changed", { runs: ["second"] }); },
     failRunDetail: () => { detailFailure = true; emit("changed", { runs: [] }); },
     restoreRunDetail: () => { detailFailure = false; },
@@ -356,7 +368,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (overviewScenario === "call-error" && (params.get("then") !== "error" || overviewCalls++ > 0)) {
               throw new Error("The factory flow could not be read.");
             }
-            const view = fixtureOverviewProject(OVERVIEW_FIXTURES[overviewScenario], fixture.projects.find(({ projectId }) => projectId === input.projectId));
+            const source = OVERVIEW_FIXTURES[overviewScenario];
+            const fixtureView = requested === "direct-refresh"
+              ? { ...source, directRuns: OVERVIEW_FIXTURES["direct-seven"].directRuns.slice(0, directRefreshCount) }
+              : source;
+            const view = fixtureOverviewProject(fixtureView, fixture.projects.find(({ projectId }) => projectId === input.projectId));
             const groups = params.get("shared-collision") === "yes"
               ? view.groups.map((group) => group.id === "development" ? { ...group, id: "shared" } : group)
               : view.groups;
@@ -395,6 +411,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (scenario === "runs-loading") return new Promise(() => {});
             if (!input.allProjects && input.projectId !== "web") return [];
             if (scenario === "runs-empty") return [];
+            if (directRows) return directRows;
             if (scenario === "runs-filtered-empty") return boardRunsFixture.filter(({ status }) => status === "ended" || status === "shipped");
             if (starting) {
               const leadId = scenario === "runs-chat" ? "structured-agent-session-fixture" : "starting";
@@ -415,8 +432,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (params.get("archive") === "paged" && input.runId === "R38" && (input.allProjects || input.projectId === "web")) {
               return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             }
-            if (!input.allProjects && !boardRunsFixture.some(({ id, projectId }) => id === input.runId && projectId === input.projectId)) return null;
-            const detail = activityScene && (requested !== "board" || document.querySelector(".activity-handoffs")) ? activityRunDetail(input.runId) : boardRunDetail(input.runId);
+            if (!input.allProjects && input.projectId !== "web") return null;
+            const detail = activityScene && (!boardSample || document.querySelector(".activity-handoffs"))
+              ? activityRunDetail(input.runId) : boardRunDetail(input.runId, directRows ?? boardRunsFixture);
             if (detail?.factory && scenario === "runs-stage-link") return {
               ...detail, factory: { ...detail.factory, workstreamId: "support", workstreamName: "Support", blockId: "qa", blockTitle: "QA" },
               boardLocator: { ...detail.boardLocator, where: { workstream: "support", block: "qa" } },
@@ -437,7 +455,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
                 : { ok: false, error: "The worktree is gone: /checkout/qa" };
           case "api.runDetail":
             if (params.get("archive") === "paged" && input.runId === "R38") return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
-            return boardRunDetail(input.runId);
+            return boardRunDetail(input.runId, directRows ?? boardRunsFixture);
           case "api.state": {
             const focusOn = params.get("focus") ?? workstreamProject.projectId;
             const project = focusOn === workstreamProject.projectId ? workstreamProject : fixture.projects.find(({ projectId }) => projectId === focusOn) ?? workstreamProject;
@@ -507,7 +525,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
-            if (activityScene && (requested !== "board" || input.limit !== 0)) {
+            if (activityScene && (!boardSample || input.limit !== 0)) {
               if (scenario === "activity-loading") return new Promise(() => {});
               if (scenario === "activity-empty") return { rows: [], nextBefore: null, count: null, item: null };
               if (failActivity && (scenario === "activity-error" || input.before)) {

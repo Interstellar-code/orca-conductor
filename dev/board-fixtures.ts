@@ -5,7 +5,7 @@ import type { ActivityPage, ActivityQuery, ActivityRow, BoardOverviewView, Board
 import { componentsOf, type RunEvent } from "../src/shared/flow";
 import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusResult, FactorySummary, RunDetail, RunFactory } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
-import type { BoardRunRow } from "../src/worker/board-runs-api";
+import { projectDirectRuns, type BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 
@@ -158,10 +158,27 @@ const boardRunSeed: RunSeed[] = [
   { id: "shipped", title: "Remove Chinese language support", status: "shipped", team: "release", factory: runFactory(34, "Remove Chinese language support", "Development", "Release", "shipped", 1, 1), detail: "v0.5.16", minutes: 468, ended: 28 },
 ];
 
+const directRunSeed: RunSeed[] = [
+  { id: "direct-review", title: "Review the release notes", status: "needs", team: "editorial", detail: null, minutes: 24, tasks: { done: 3, total: 8 } },
+  { id: "direct-qa", title: "Verify the release candidate", status: "working", team: "qa-live", detail: null, minutes: 10, tasks: { done: 2, total: 5 } },
+  { id: "direct-long", title: `Investigate a long-running direct task ${"unbrokenword".repeat(12)}`, status: "working", team: "investigation", detail: null, minutes: 12 },
+  { id: "lead:direct-start", title: "Starting direct run", status: "working", team: "starter", detail: null, minutes: 14 },
+  { id: "direct-five", title: "Check deployment", status: "waiting", team: "deploy", detail: null, minutes: 16 },
+  { id: "direct-six", title: "Update documentation", status: "working", team: "docs-write", detail: null, minutes: 18 },
+  { id: "direct-seven", title: "Inspect logs", status: "working", team: "operations", detail: null, minutes: 20 },
+];
+
 export const boardRunsFixture: BoardRunRow[] = boardRunSeed.map((seed) => ({
   id: seed.id, leadId: seed.id === "second" ? "starting" : `lead-${seed.id}`, title: seed.factory && !seed.title.startsWith(seed.factory.itemLabel) ? `${seed.factory.itemLabel} ${seed.title}` : seed.title, status: seed.status, kind: "run", team: seed.team, archived: false, projectId,
   factory: seed.factory ?? null, meta: { where: seed.factory?.workstreamName && seed.factory?.blockTitle ? `${seed.factory.workstreamName} › ${seed.factory.blockTitle}` : null, detail: seed.detail }, round: seed.factory?.round && seed.factory.limit ? { round: seed.factory.round, limit: seed.factory.limit, extra: 0 } : null,
   tasks: seed.tasks ?? { done: 0, total: 0 }, endReason: null, endedAt: seed.ended ? ago(seed.ended) : null, startedAt: ago(seed.minutes),
+}));
+
+export const directRunsFixture: BoardRunRow[] = directRunSeed.map((seed) => ({
+  id: seed.id, leadId: seed.id === "lead:direct-start" ? "direct-start" : `lead-${seed.id}`, title: seed.title,
+  status: seed.status, kind: seed.id === "lead:direct-start" ? "starting" : "run", team: seed.team, archived: false, projectId,
+  factory: null, meta: { where: null, detail: seed.detail }, round: null, tasks: seed.tasks ?? { done: 0, total: 0 },
+  endReason: null, endedAt: null, startedAt: ago(seed.minutes),
 }));
 
 const fullReport = "first";
@@ -190,9 +207,9 @@ export const boardTeamsFixture: TeamsView = {
   },
 };
 
-export function boardRunDetail(id: string): RunDetail | null {
-  const row = boardRunsFixture.find((run) => run.id === id);
-  if (!row) return null;
+export function boardRunDetail(id: string, rows: readonly BoardRunRow[] = boardRunsFixture): RunDetail | null {
+  const row = rows.find((run) => run.id === id);
+  if (!row || row.kind === "starting") return null;
   return {
     id, title: row.title, mode: "team", archived: false, itemId: row.factory?.itemId ?? null, leadAgentId: row.leadId,
     reason: id === fullReport ? "Several roles touch shared files (API, UI, styles); they need a shared board and review." : "",
@@ -315,7 +332,8 @@ const board: BoardOverviewView = {
     edge("back:release:shipped", "team:release", "conductor", "shipped", 1, ago(80)),
     edge("tick", "automation", "conductor", "tick", 1, ago(1)),
   ],
-  errors: { events: null, teams: null },
+  directRuns: [],
+  errors: { events: null, teams: null, directRuns: null },
 };
 
 export function fixtureOverviewProject(view: BoardOverviewView, project: BoardProjectView | undefined): BoardOverviewView {
@@ -324,6 +342,7 @@ export function fixtureOverviewProject(view: BoardOverviewView, project: BoardPr
   return {
     ...view,
     scope: { ...view.scope, projectId: project.projectId, projectName: project.name },
+    directRuns: [],
     groups: [group(project.projectId, project.name, null, [team(name, 2, "idle", "#8", `Maintain ${project.name}`)])],
     edges: view.edges.filter((edge) => !edge.from.startsWith("team:") && !edge.to.startsWith("team:")),
   };
@@ -341,6 +360,11 @@ const quietTeams = (groups: OverviewGroup[]) => groups.map((g) => ({
 export const OVERVIEW_FIXTURES = {
   board,
   "board-sample": { ...board, groups: sampleGroups },
+  "direct-demo": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 2)) },
+  "direct-refresh": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 1)) },
+  "direct-seven": { ...board, groups: sampleGroups, directRuns: projectDirectRuns(directRunsFixture) },
+  "direct-error": { ...board, errors: { ...board.errors, directRuns: "Run storage is unavailable." } },
+  "direct-no-teams": { ...board, groups: [], edges: board.edges.filter((e) => !e.from.startsWith("team:") && !e.to.startsWith("team:")), directRuns: projectDirectRuns(directRunsFixture.slice(0, 2)) },
   live: { ...board, edges: board.edges.map((e) => ({
     ...e, lastAt: e.id === "intake-github" ? secondsAgo(31)
       : e.id === "from-you" ? secondsAgo(29)
