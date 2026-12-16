@@ -6,6 +6,7 @@ import { LeaveGuardContext, requestMove, type LeaveChoice, type LeaveGuard } fro
 import { reduce, type BoardAction, type BoardState } from "./router";
 import { BoardTabBar } from "./tab-bar";
 import { readyTabs, type BoardGo, type BoardScope, type BoardTabs } from "./tabs";
+import { BoardLimitsContext, useBoardLimits } from "./use-limits";
 
 function LeaveDialog({ message, choose }: { message: string; choose(choice: LeaveChoice): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -31,10 +32,11 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   subscribeScope?: (changeScope: ShellNavigation["changeScope"]) => () => void;
   scope: BoardScope;
   refreshKey?: number;
-  renderHeader(navigation: ShellNavigation): ReactNode;
+  renderHeader(navigation: ShellNavigation & { tab: BoardTab }): ReactNode;
   overview?: ReactNode;
 }) {
   const tabs = readyTabs(registry);
+  const limits = useBoardLimits();
   const [navigation, setNavigation] = useState<BoardState>(() => ({
     route: initialRoute && registry[initialRoute.tab] ? normalizeBoardRoute(initialRoute) : { tab: tabs[0]?.id ?? "overview" },
     back: null,
@@ -102,8 +104,8 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   useEffect(() => subscribeScope?.((change, projectId) => inbound.current.changeScope(change, projectId)), [subscribeScope]);
   const active = tabs.find(({ id }) => id === route.tab);
   const Component = registry[route.tab]?.Component;
-  return <main className="fb-shell">
-    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]), changeScope })}
+  return <BoardLimitsContext.Provider value={limits}><main className="fb-shell">
+    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]), changeScope, tab: route.tab })}
     {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
     {active && route.tab === "overview" && overview}
     {active && Component ? <section key={active.id} aria-label={active.label}>
@@ -113,5 +115,5 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
       </LeaveGuardContext.Provider>
     </section> : <Empty>{t("board.noTabs")}</Empty>}
     {prompt !== null && <LeaveDialog message={prompt} choose={choose} />}
-  </main>;
+  </main></BoardLimitsContext.Provider>;
 }

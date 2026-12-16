@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BOARD_TABS, parseBoardLink, type BoardProjectView, type BoardRoute } from "../src/shared/board-views";
 import { BoardHeader } from "../src/ui/board/header";
+import { LimitChips } from "../src/ui/board/limit-chips";
 import { OverviewTab } from "../src/ui/board/overview/OverviewTab";
 import { boardRegistry } from "../src/ui/board/registry";
 import { useLeaveGuard } from "../src/ui/board/leave-guard";
@@ -137,12 +138,13 @@ function FixtureBoard({ projectId }: { projectId: string }) {
   const now = useNow();
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation}
     scope={scope ?? { projectId }} refreshKey={refreshKey}
-    renderHeader={({ go, hasTab }) => <>
+    renderHeader={({ go, hasTab, tab }) => <>
       <BoardHeader projectName={project?.name} projectMissing={selection === "project" && !project}
         scope={selection} selectScope={setSelection} data={bulk.data} now={now}
         loading={loading || (selection === null && scopeError === null)} refresh={refresh} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={hasTab("approvals") ? () => go({ tab: "approvals" }) : undefined}
-        openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined} />
+        openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined}
+        extraChips={hasTab("settings") && <LimitChips go={go} from={tab} now={now} />} />
       {bulk.notice}
       {scopeError && <p role="alert">{scopeError}</p>}
     </>}

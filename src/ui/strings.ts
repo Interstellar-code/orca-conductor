@@ -1239,7 +1239,10 @@ export const STRINGS = {
     "idle": "idle",
     "needs": "needs you",
     "replaced": "replaced",
-    "teamWaiting": "waiting for a reset"
+    "teamWaiting": "waiting for a reset",
+    "openAgents": "Open Settings › Agents",
+    "agentsLink": "Settings › Agents",
+    "retryOn": "Retry on {{model}}"
    },
    "tabsLabel": "Factory views",
    "tabs": {

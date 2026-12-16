@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES } from "../fixtures/approvals-view";
+import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_WIDTHS } from "./harness";
 
 const panel = (page: Page) => page.getByRole("tabpanel", { name: /^Approvals/ });
@@ -184,14 +184,16 @@ test("a failed refresh retains the last same-scope cards", async ({ page }) => {
 const actionCases = [
   ["sidebar", "confirmBriefCard", "Confirm and start", "confirm-brief"],
   ["releaseShip", "approveCard", "I released it", "approve"],
-  ["sidebar", "retryCard", "Retry", "retry"],
+  ["sidebar", "retryCard", "Retry on Opus", "retry"],
+  ["retry-plain", "retryCard", "Retry", "retry"],
   ["decisionRoute", "answerDecision", "Answer no", "answer-no"],
   ["decisionRoute", "routeCard", "Pick a route", "route"],
 ] as const;
 for (const [fixture, handler, label, action] of actionCases) {
-  test(`${handler} sends the displayed selector and revision only`, async ({ page }) => {
+  test(`${handler} sends the displayed selector and revision (${fixture})`, async ({ page }) => {
     await open(page, `worker:${fixture}`);
-    const card = APPROVALS_FIXTURES[fixture].cards.find(({ actions }) => actions.some(({ name }) => name === action))!;
+    const dataset = fixture === "retry-plain" ? LIMIT_APPROVALS_FIXTURES[fixture] : APPROVALS_FIXTURES[fixture];
+    const card = dataset.cards.find(({ actions }) => actions.some(({ name }) => name === action))!;
     const article = panel(page).getByRole("article", { name: card.title, exact: true });
     const button = article.getByRole("button", { name: label, exact: true });
     let body = {};
@@ -202,6 +204,7 @@ for (const [fixture, handler, label, action] of actionCases) {
       body = { destination: { workstream, block } };
     }
     if (handler === "answerDecision") body = { answer: "no" };
+    if (handler === "retryCard" && card.retryModel !== null) body = { model: card.retryModel };
     await button.click();
     await expect(article).toHaveCount(0);
     expect(await workerCalls(page, handler)).toEqual([{ projectId: "project", cardId: card.id, revision: card.revision, ...body }]);

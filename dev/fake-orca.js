@@ -287,7 +287,9 @@
     approvalReadHold = undefined;
     held?.release();
   };
-  const filterOf = (card) => card.kind === "ui-check" ? "ui" : card.kind === "escalation" ? "escalations" : "plans";
+  window.__limitsRequests = [];
+  const limitsApproval = ["retry-on", "retry-plain", "retry-refused", "out-of-credits", "agent-off", "held-for-you"].includes(fixtureKey);
+  const filterOf = (card) => card.kind === "ui-check" ? "ui" : card.kind === "escalation" || card.kind === "held" ? "escalations" : "plans";
   const actionable = (card) => card.actions.some(({ enabled }) => enabled);
   const scopeOf = ({ projectId, allProjects, workspacePath }) => {
     if (workspacePath !== undefined || (allProjects ? projectId !== undefined : !["project", "other-project"].includes(projectId))) {
@@ -420,6 +422,10 @@
     const { card } = resolved;
     const action = typeof queueAction[name] === "function" ? queueAction[name](input) : queueAction[name];
     if (!card.actions.some(({ name, enabled }) => enabled && name === action)) return queueRefusal("unsupported", "The requested action is not available on this card.");
+    if (limitsApproval && name === "retryCard") {
+      if (input.model !== (card.retryModel ?? undefined)) return queueRefusal("unsupported", "The requested model does not match the card.");
+      if (fixtureKey === "retry-refused") return queueRefusal("host-failed", "Orca refused to start Opus 5.5. The item is still waiting.");
+    }
     if (name === "sendBackCard" && !input.note?.trim()) return queueRefusal("note-required", "Send back requires a note.");
     if (name === "routeCard" && !card.route?.choices.some(({ workstream, block }) =>
       input.destination?.workstream === workstream && input.destination?.block === block)) return queueRefusal("unsupported", "That route is unavailable.");
@@ -1024,6 +1030,9 @@
             if (input.kind === "run" && card.run) return { ok: true, target: { kind: "run", runId: card.run.id } };
             if (input.kind === "item" && card.item) return { ok: true, target: { kind: "item", itemId: card.item.id } };
             return { ok: true };
+          }
+          if (limitsApproval && (method === "retryCard" || method === "takeOverCard")) {
+            window.__limitsRequests.push({ name, input });
           }
           return commitApproval(method, input);
         }

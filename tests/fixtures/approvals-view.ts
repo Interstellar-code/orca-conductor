@@ -1,4 +1,5 @@
 import type { ApprovalAction, ApprovalCard, ApprovalCounts, ApprovalFilter, ApprovalsView, FactorySummary } from "../../src/shared/views";
+import { limitsApproval } from "../../dev/board-limits-fixtures";
 
 export const APPROVALS_FIXTURE_AT = "2026-12-08T17:00:00.000Z";
 const project = { id: "conductor", name: "Conductor", path: "/projects/conductor" };
@@ -180,6 +181,26 @@ const factory = view([flowProblems, escalation, planGate], counts(factoryKinds, 
     ],
   }, { runId: "build-36", title: "Rebrand Ensemble to Conductor", team: "plan-build", item: { id: itemId(36), label: "#36" }, counts: { waiting: 0, sentBack: 0, approved: 0 }, plans: [] }],
 });
+function limitQueue(row: ApprovalCard): ApprovalsView {
+  const item = row.item ? { ...row.item, id: itemId(52) } : null;
+  return view([{ ...row, item, project }], counts({ [row.kind]: 1 }, undefined, row.since));
+}
+
+const credit = limitsApproval("out-of-credits")!;
+const retryOn = {
+  ...credit, retryModel: "claude:claude-opus-5-5", actions: [retry, takeOver],
+  summary: "Claude · Haiku 5.5 hit its usage limit (resets 18:00). Your rule is Ask me.",
+};
+
+export const LIMIT_APPROVALS_FIXTURES = {
+  "retry-on": limitQueue(retryOn),
+  "retry-plain": limitQueue({ ...sidebarEscalation, retryModel: null }),
+  "retry-refused": limitQueue(retryOn),
+  "out-of-credits": limitQueue(credit),
+  "agent-off": limitQueue(limitsApproval("agent-off")!),
+  "held-for-you": limitQueue(limitsApproval("held-for-you")!),
+};
+
 const empty = view([], counts());
 const singlePlan = counts({ "plan-gate": 1 }, undefined, recovery.since);
 const singleRelease = counts({ "release-gate": 1 }, undefined, release.since);
