@@ -471,10 +471,10 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
           <span><strong>{text(kind)}</strong><small>{text(`${kind}Hint`)}</small></span>
         </button>)}
         <small className="wf-note wf-pal-help">{text(full ? "full" : "paletteHint")}</small>
-        <div className="wf-legend">
+        {!rail && <div className="wf-legend">
           <span className="wf-cap">{flow.name}</span>
           <span>{summary}</span>
-        </div>
+        </div>}
       </aside>}
       {rail}
       </div>
