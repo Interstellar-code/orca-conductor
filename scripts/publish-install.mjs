@@ -174,7 +174,9 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
   }
 
   /** Git can be told to add local tags to every push; these pushes carry only what they name. */
-  const push = (...args) => {
+  const push = async (...args) => {
+    // Git calls block Node, so a stop signal that came in meanwhile is only seen after a turn of the event loop.
+    await new Promise((resolve) => setImmediate(resolve));
     signal?.throwIfAborted();
     git(["push", "--quiet", "--no-follow-tags", ...args]);
   };
@@ -208,14 +210,14 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     const refs = fetch();
     const commit = await prepare(name, refs);
     // The one forced push allowed here: an earlier candidate may be replaced.
-    push(lease(NEXT, refs.get(NEXT)), "origin", `${commit}:${NEXT}`);
+    await push(lease(NEXT, refs.get(NEXT)), "origin", `${commit}:${NEXT}`);
     log(`Candidate ${commit} is on install-next. Install and test it, then release exactly this commit.`);
     return commit;
   }
 
-  function dropCandidate(commit) {
+  async function dropCandidate(commit) {
     try {
-      push(lease(NEXT, commit), "origin", `:${NEXT}`);
+      await push(lease(NEXT, commit), "origin", `:${NEXT}`);
     } catch (error) {
       throw new Error(`The release is published, but install-next could not be deleted. Run the same command again. ${error.stderr ?? error}`);
     }
@@ -233,7 +235,7 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     if (named !== source) throw new Error(`The candidate was built from ${named ?? "an unnamed commit"}, not from ${source}.`);
 
     if (published && refs.get(tags.install) === candidateName && refs.get(tags.source) === source) {
-      if (refs.get(NEXT) === candidateName) dropCandidate(candidateName);
+      if (refs.get(NEXT) === candidateName) await dropCandidate(candidateName);
       log(`Conductor ${version} was already published as ${candidateName}.`);
       return candidateName;
     }
@@ -247,9 +249,9 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     // Tag objects only, without local tags, so a refused push leaves nothing behind.
     const tagger = git(["var", "GIT_COMMITTER_IDENT"]);
     const tag = (commit, label) => git(["mktag"], { input: `object ${commit}\ntype commit\ntag ${label}\ntagger ${tagger}\n\nConductor ${version}\n` });
-    push("--atomic", "origin", `${candidateName}:${INSTALL}`,
+    await push("--atomic", "origin", `${candidateName}:${INSTALL}`,
       `${tag(candidateName, `v${version}`)}:${tags.install}`, `${tag(source, `source/v${version}`)}:${tags.source}`);
-    dropCandidate(candidateName);
+    await dropCandidate(candidateName);
     log(`Published Conductor ${version} as ${candidateName}.`);
     return candidateName;
   }

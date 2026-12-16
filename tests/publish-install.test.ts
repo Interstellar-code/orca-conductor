@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -260,6 +260,23 @@ describe("publishing", { timeout: 60_000 }, () => {
     expect(existsSync(started)).toBe(true);
     expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
     expect(refs()).not.toContain("install-next");
+  });
+
+  it("publishes nothing when it is stopped while Git runs", async () => {
+    const source = version("1.0.0");
+    const commit = await publisher().candidate(source);
+    for (const name of ["check-install.mjs", "publish-install.mjs"]) cpSync(join(root, "scripts", name), join(repo, "scripts", name));
+    // A git that sends the script SIGTERM while it waits for ls-remote.
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    mkdirSync(join(temp, "bin"));
+    writeFileSync(join(temp, "bin", "git"), `#!/bin/sh\ncase " $* " in *" ls-remote "*) kill -TERM $PPID;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const before = refs();
+    const result = spawnSync(process.execPath, [join(repo, "scripts", "publish-install.mjs"), source, "--release", commit], {
+      encoding: "utf8", env: { ...process.env, PATH: `${join(temp, "bin")}:${process.env.PATH}` },
+    });
+    expect(result.stderr).toContain("Stopped by SIGTERM");
+    expect(result.status).toBe(1);
+    expect(refs()).toBe(before);
   });
 
   it("leaves the remote unchanged when one ref is refused", async () => {
