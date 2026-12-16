@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "name": "Bug fix team",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "effort": "medium",
+    "surface": "chat"
+  },
+  "goal": "Fix the bug the triage found, with a test that fails before the fix. Use CodeGraph.",
+  "roles": [
+    {
+      "name": "fixer",
+      "agent": "omp",
+      "effort": "medium",
+      "surface": "chat",
+      "folders": [],
+      "instructions": "Write the failing test, then the fix. Use CodeGraph. Never use git checkout or git stash to undo work, never push, never touch main."
+    },
+    {
+      "name": "reviewer",
+      "agent": "claude",
+      "effort": "medium",
+      "surface": "chat",
+      "folders": [],
+      "instructions": "Review the fix and its test.",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "tester",
+      "agent": "omp",
+      "folders": [
+        "tests/"
+      ],
+      "instructions": "Run the suites the fix touches."
+    }
+  ],
+  "candidates": []
+}

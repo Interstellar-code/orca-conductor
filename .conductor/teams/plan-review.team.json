@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "Plan review team",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "surface": "chat",
+    "effort": "high"
+  },
+  "goal": "Use the orchestration skill. For manual Planning, draft with egm-draft. For factory Planning, use the plan template without egm-draft's interactive section gates; record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate. Set Review: egm-required. Resolve findings, freeze final bytes and obtain the reviewer EGM verdict and egm-check readiness verdict for those bytes before completing Planning. Use egm-review for both reviews. Each Blocker or Major finding must have outcome:\"fixed\", or outcome:\"rejected\" or \"deferred\" with a nonblank reason; verdicts or resolution notes alone are not dispositions. Dispatch both literal receipt instructions: type=\"verdict\", reviewer=\"egm\" for reviewer or reviewer=\"readiness\" for egm-check, result=\"pass\" on success, and digest=\"sha256:<64 lowercase hex characters>\" computed over the raw frozen plan bytes. Have each reviewer return its result and digest separately. The Planning lead alone writes the sibling .review.jsonl. Serially upsert both verdicts in one replacement regardless of arrival order, preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate. Any edit after freezing invalidates both verdicts: freeze again and repeat both reviews. Failed reviews or unresolved findings block completion and Plan check. Never write code; stop before any push or PR.",
+  "roles": [
+    {
+      "name": "planner",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "high",
+      "folders": [
+        "docs/plans/"
+      ],
+      "instructions": "For manual Planning use egm-draft; for factory Planning use the plan template without its interactive approval gates, recording proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it."
+    },
+    {
+      "name": "reviewer",
+      "agent": "omp",
+      "effort": "max",
+      "surface": "chat",
+      "folders": [
+        "docs/plans/"
+      ],
+      "instructions": "Use egm-review. Review the draft as a skeptic; return findings and, after resolution, the EGM result and digest of the frozen final bytes to the lead. Return type=\"verdict\", reviewer=\"egm\", result=\"pass\" only if the review passes, and digest=\"sha256:<64 lowercase hex characters>\" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file."
+    },
+    {
+      "name": "egm-check",
+      "agent": "omp",
+      "surface": "chat",
+      "effort": "medium",
+      "folders": [
+        "docs/plans/"
+      ],
+      "instructions": "Use egm-review. Check dispositions and implementation readiness against the same frozen final bytes; return the readiness result and digest to the lead. Return type=\"verdict\", reviewer=\"readiness\", result=\"pass\" only if the review passes, and digest=\"sha256:<64 lowercase hex characters>\" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file."
+    }
+  ],
+  "candidates": []
+}
