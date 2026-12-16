@@ -10,6 +10,19 @@ Goal: edit Intake, Archive, Gates and Decisions on the Factory Board. The board 
 4. Read-only: Automations, routing rules, `intake.sweepMinutes`, `gates.runReleaseStage`, "Always on" rows.
 5. Choices: those in the mockup and Requirements 6, 7, 10 and 11 of `M4F15.2-SettingsGatesDecisionsArchive.md`. A saved value outside a list appears as an extra choice. Picking a decision's default removes its override. Forever stores `keepDays: null`.
 
+## Extension contract (for later sections)
+
+Rohit asked on 2026-12-16 that later milestones can add Settings sections without changing this save flow. PR 2 builds only the contract below, and no M5 setting or screen.
+
+1. Adding a section means: its schema keys, one entry per editable path in the path registry in `src/shared/board-settings.ts`, one file in `sections/`, and one line in `sections/index.ts`. The review, token, card, save and leave guard need no change.
+2. A path is a list of segments, not a dotted string, in the registry, the proposal and the worker. A registry entry may hold a variable segment, for example `["agents", <agent>, "models"]`, `["capacity", "perWorkstream", <workstream id>]` or `["fallbacks", <model>]`. Model names can contain dots and slashes, so nothing splits or joins a path to find a key. `__proto__`, `constructor` and `prototype` are refused as segments.
+3. Each entry gives its section, the label and the value text for the sidebar card. The worker builds both from the registry, also for a variable segment. Values may be a switch, number, text, choice, null, or a list of texts; the card shows a list in order, and an empty list as "None".
+4. Removing a saved key has its own JSON form in the proposal (`{ path, remove: true }`). The `REMOVE` symbol stays inside the worker, because frames drop values that are not JSON.
+5. The whole result is validated by `FactorySettingsSchema`, so rules across keys live in the schema. Issues carry the same segment paths and return to the matching field.
+6. Every section, Automations included, receives the same props for drafts: read a value, change it, remove it, and read its error. Automations stays read-only in PR 2.
+7. Shared controls live in `src/ui/board/settings/controls.tsx`: `Switch`, `Stepper`, `SelectField`, `TextField` and `FieldError`.
+8. Tests: with a test-only registry and schema, a variable segment holding a dot and a slash, a list value and a removal each go through propose, card text, confirm and save.
+
 ## Task 1: contract and worker
 
 1. Extend `PATCHABLE_PATHS` and `validateSettingsPatch` in `src/shared/board-settings.ts` to the paths above, with fixed messages. Add a batch form that applies several patches and validates the whole result.
