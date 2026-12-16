@@ -9,6 +9,117 @@ var __export = (target4, all) => {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
 import { randomUUID as randomUUID19 } from "node:crypto";
 
+// src/shared/agents.ts
+var SURFACES = ["chat", "terminal"];
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
+var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
+function surfaceOf(runtime) {
+  const agent = runtime.agent.trim();
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
+  if (runtime.surface === "chat") return "chat";
+  if (!canChat(agent)) return "terminal";
+  return runtime.surface ?? "chat";
+}
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
+var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
+function chatHandleFromPaneKey(paneKey) {
+  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
+  const at3 = paneKey.indexOf(":");
+  return at3 < 0 ? paneKey : paneKey.slice(0, at3);
+}
+var CLI_MODEL_FLAGS = {
+  pi: { model: "--model", effort: "--thinking" }
+};
+function cliModelArgs(agent, model, effort) {
+  const flags = CLI_MODEL_FLAGS[agent.trim()];
+  if (!flags || !model) return null;
+  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
+}
+var FULL_ACCESS_ARGS = {
+  claude: "--dangerously-skip-permissions",
+  codebuddy: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  gemini: "--yolo",
+  cursor: "--yolo",
+  kimi: "--auto",
+  opencode: "--auto",
+  antigravity: "--dangerously-skip-permissions",
+  zcode: "--mode yolo",
+  "qwen-code": "--approval-mode yolo",
+  droid: "--auto high",
+  grok: "--permission-mode bypassPermissions",
+  kiro: "--trust-all-tools",
+  hermes: "--yolo",
+  copilot: "--yolo"
+};
+var AUTO_ARGS = {
+  claude: "--permission-mode auto",
+  codex: "--approve-for-me"
+};
+var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
+var indexOfRun = (words, run, text2) => words.findIndex((_, at3) => run.every((word, k) => at3 + k < words.length && text2(words[at3 + k]) === word));
+var PLAIN = { text: (word) => word, make: (text2) => text2 };
+function withFullAccess(agent, words, before, kind2 = PLAIN) {
+  const full = FULL_ACCESS_ARGS[agent.trim()];
+  if (!full) return { words: [...words], added: 0 };
+  const yolo = wordsOf(full);
+  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
+  let next = [...words];
+  let at3 = before;
+  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
+  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
+  if (autoAt > 0) {
+    next.splice(autoAt, auto.length);
+    if (autoAt < at3) at3 -= auto.length;
+  }
+  next = [...next.slice(0, at3), ...yolo.map(kind2.make), ...next.slice(at3)];
+  return { words: next, added: next.length - words.length };
+}
+function parsePiModels(output2) {
+  const models = [];
+  for (const line of output2.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 2 || columns[0] === "provider") continue;
+    const [provider, model] = columns;
+    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
+    models.push(`${provider}/${model}`);
+  }
+  return [...new Set(models)];
+}
+function parseOmpModels(output2) {
+  let catalog2;
+  try {
+    catalog2 = JSON.parse(output2);
+  } catch {
+    return null;
+  }
+  const rows = catalog2?.models;
+  if (!Array.isArray(rows)) return null;
+  const selectors = /* @__PURE__ */ new Set();
+  for (const row3 of rows) {
+    const selector2 = row3?.selector;
+    if (typeof selector2 === "string" && selector2.trim()) selectors.add(selector2.trim());
+  }
+  return [...selectors];
+}
+function resolvePiModel(model, known) {
+  const wanted = model.trim();
+  if (!known.length) return { ok: true, model: wanted };
+  const lower = wanted.toLowerCase();
+  const exact = known.find((entry) => entry.toLowerCase() === lower);
+  if (exact) return { ok: true, model: exact };
+  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
+  if (byId.length === 1) return { ok: true, model: byId[0] };
+  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
+  if (wanted.includes("/")) return { ok: true, model: wanted };
+  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
+  return { ok: false, error: "unknown", matches: near };
+}
+
 // src/shared/approvals.ts
 import { createHash } from "node:crypto";
 
@@ -3779,8 +3890,8 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
   });
   defineLazyInternal(inst, "pattern", (zod) => {
     if (zod.def.options.every((o) => o._zod.pattern)) {
-      const patterns = zod.def.options.map((o) => o._zod.pattern);
-      return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
+      const patterns2 = zod.def.options.map((o) => o._zod.pattern);
+      return new RegExp(`^(${patterns2.map((p) => cleanRegex(p.source)).join("|")})$`);
     }
     return void 0;
   });
@@ -16258,7 +16369,7 @@ var exactPattern = (p) => exactPatterns.get(p) ?? p;
 var stringProcessor = (schema, ctx, _json, _params) => {
   const json2 = _json;
   json2.type = "string";
-  const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
+  const { minimum, maximum, format, patterns: patterns2, contentEncoding, laxFormat } = aggregateChecks(schema);
   if (typeof minimum === "number")
     json2.minLength = minimum;
   if (typeof maximum === "number")
@@ -16273,8 +16384,8 @@ var stringProcessor = (schema, ctx, _json, _params) => {
   }
   if (contentEncoding)
     json2.contentEncoding = contentEncoding;
-  if (patterns && patterns.size > 0) {
-    const patternList = [...patterns].map(exactPattern);
+  if (patterns2 && patterns2.size > 0) {
+    const patternList = [...patterns2].map(exactPattern);
     if (patternList.length === 1)
       json2.pattern = patternList[0].source;
     else if (patternList.length > 1) {
@@ -16689,14 +16800,14 @@ var recordProcessor = (schema, ctx, _json, params) => {
   const def = schema._zod.def;
   json2.type = "object";
   const keyType = def.keyType;
-  const patterns = aggregateChecks(keyType).patterns;
-  if (def.mode === "loose" && patterns && patterns.size > 0) {
+  const patterns2 = aggregateChecks(keyType).patterns;
+  if (def.mode === "loose" && patterns2 && patterns2.size > 0) {
     const valueSchema = processSchema(def.valueType, ctx, {
       ...params,
       path: [...params.path, "patternProperties", "*"]
     });
     json2.patternProperties = {};
-    for (const pattern of patterns) {
+    for (const pattern of patterns2) {
       assignProp(json2.patternProperties, exactPattern(pattern).source, valueSchema);
     }
   } else {
@@ -19300,7 +19411,7 @@ function convertBaseSchema(schema, ctx) {
         }
         if (schema.additionalProperties === false) {
           const propertyKeys = Object.keys(shape);
-          const patterns = patternKeys.map((p) => new RegExp(p));
+          const patterns2 = patternKeys.map((p) => new RegExp(p));
           const basePatternSchema = zodSchema;
           zodSchema = zodSchema.check((payload) => {
             if (!isPlainObject(payload.value))
@@ -19309,7 +19420,7 @@ function convertBaseSchema(schema, ctx) {
             for (const key5 of Object.keys(payload.value)) {
               if (propertyKeys.includes(key5))
                 continue;
-              if (patterns.some((regex) => regex.test(key5)))
+              if (patterns2.some((regex) => regex.test(key5)))
                 continue;
               unrecognized.push(key5);
             }
@@ -20001,117 +20112,6 @@ var MEMBER_TOOLS = {
 };
 var PLUGIN_MESSAGE_PREFIX = "[conductor]";
 var LEGACY_MESSAGE_PREFIX = "[agent-team]";
-
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at3 = paneKey.indexOf(":");
-  return at3 < 0 ? paneKey : paneKey.slice(0, at3);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" }
-};
-function cliModelArgs(agent, model, effort) {
-  const flags = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags || !model) return null;
-  return [flags.model, model, ...effort && flags.effort ? [flags.effort, effort] : []];
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text2) => words.findIndex((_, at3) => run.every((word, k) => at3 + k < words.length && text2(words[at3 + k]) === word));
-var PLAIN = { text: (word) => word, make: (text2) => text2 };
-function withFullAccess(agent, words, before, kind2 = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at3 = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at3) at3 -= auto.length;
-  }
-  next = [...next.slice(0, at3), ...yolo.map(kind2.make), ...next.slice(at3)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output2) {
-  const models = [];
-  for (const line of output2.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output2) {
-  let catalog2;
-  try {
-    catalog2 = JSON.parse(output2);
-  } catch {
-    return null;
-  }
-  const rows = catalog2?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row3 of rows) {
-    const selector2 = row3?.selector;
-    if (typeof selector2 === "string" && selector2.trim()) selectors.add(selector2.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
 
 // src/shared/team.ts
 var PROJECT_DIR = ".conductor";
@@ -21531,7 +21531,9 @@ var FACTORY_EVENT_ACTIONS = {
     "approval-used",
     "approval-refused",
     "approval-expired",
-    "paused"
+    "paused",
+    "limit-hit",
+    "limit-cleared"
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
@@ -22131,7 +22133,7 @@ function terminalSendRow(row3) {
 }
 function createInboxActions(api, storage, options) {
   const known = /* @__PURE__ */ new Map();
-  const active = /* @__PURE__ */ new Set();
+  const active2 = /* @__PURE__ */ new Set();
   const addStates = /* @__PURE__ */ new Map();
   const sendStates = /* @__PURE__ */ new Map();
   function load(selector2, kind2) {
@@ -22188,12 +22190,12 @@ function createInboxActions(api, storage, options) {
   }
   async function exclusive(selector2, kind2, run) {
     const key5 = `${kind2}:${selector2.projectId}`;
-    if (active.has(key5)) throw new Error("An Inbox action is already running for this project.");
-    active.add(key5);
+    if (active2.has(key5)) throw new Error("An Inbox action is already running for this project.");
+    active2.add(key5);
     try {
       return await run();
     } finally {
-      active.delete(key5);
+      active2.delete(key5);
     }
   }
   async function preflight(selector2, manual, target4) {
@@ -22417,12 +22419,238 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
-import { dirname as dirname9, isAbsolute as isAbsolute13, join as join32 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute13, join as join33 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
 function toJson(value) {
   return value === void 0 ? value : JSON.parse(JSON.stringify(value));
+}
+
+// src/shared/limits.ts
+import { stripVTControlCharacters } from "node:util";
+var LIMIT_AGENTS = ["claude", "codex", "gemini", "opencode", "omp"];
+var limitMatcherSchema = external_exports.strictObject({
+  id: external_exports.string().min(1),
+  agent: external_exports.enum(LIMIT_AGENTS),
+  source: external_exports.enum(["builtin", "owner"]),
+  match: external_exports.union([external_exports.strictObject({ phrase: external_exports.string().trim().min(1) }), external_exports.strictObject({ pattern: external_exports.string().min(1).max(300) })]),
+  text: external_exports.string().optional(),
+  reset: external_exports.enum(["clock", "relative", "iso", "none"]).optional(),
+  cliVersions: external_exports.string().optional(),
+  verified: external_exports.boolean(),
+  ref: external_exports.string().trim().min(1),
+  sample: external_exports.string().trim().min(1)
+});
+var OUTCOME_FIRST_AGENTS = ["claude", "codex"];
+var UNKNOWN_RESET_MINUTES = 60;
+var MINUTE = 6e4;
+var DAY = 24 * 60 * MINUTE;
+function outcomeVerdict(agent, outcome) {
+  if (OUTCOME_FIRST_AGENTS.some((name2) => name2 === agent)) return outcome === "failure" ? "match" : "log-only";
+  return outcome === "success" ? "ignore" : "match";
+}
+function limitKey(agent, model) {
+  return `${agent}:${model ?? "default"}`;
+}
+function expiresAt(entry) {
+  return entry.resetsAt ?? new Date(Date.parse(entry.lastHitAt) + UNKNOWN_RESET_MINUTES * MINUTE).toISOString();
+}
+function ownerLimitMatchers(settings, agent) {
+  const phrases = settings?.agents?.[agent]?.limitPhrases;
+  if (!Array.isArray(phrases)) return [];
+  return phrases.slice(0, 20).flatMap((value, index) => {
+    if (typeof value !== "string") return [];
+    const phrase = value.trim();
+    if (phrase.length < 6 || phrase.length > 120) return [];
+    return [{
+      id: `owner:${agent}:${index}`,
+      agent,
+      source: "owner",
+      match: { phrase },
+      text: phrase,
+      verified: false,
+      ref: `factory.json:agents.${agent}.limitPhrases`,
+      sample: phrase
+    }];
+  });
+}
+function normalize(text2) {
+  return stripVTControlCharacters(text2).replace(/[\u2500-\u257f]+/g, " ").replace(/’/g, "'").replace(/\s+/g, " ").trim();
+}
+var patterns = /* @__PURE__ */ new Map();
+var reportedPatterns = /* @__PURE__ */ new Set();
+function compilePattern(source) {
+  if (!source || source.length > 300) return null;
+  const grammar = source.replace(/\\(?:[1-9]|k)|\(\?(?!:)/g, "\0").replace(/\[(?:\\.|[^\]\\])*\]|\\s\+|\\./g, "x").replace(/\(\?:/g, "(");
+  if (grammar.includes("\0") || /\)\?|[*+{}]/.test(grammar) || (grammar.match(/[?|]/g)?.length ?? 0) > 1) return null;
+  try {
+    return new RegExp(source.replace(/’/g, "'"), "i");
+  } catch {
+    return null;
+  }
+}
+function detectLimit(input3, matchers, log) {
+  const own2 = matchers.filter((matcher) => matcher.agent === input3.agent);
+  own2.sort((left, right) => Number(left.source === "builtin") - Number(right.source === "builtin"));
+  const compiled = own2.flatMap((matcher) => {
+    if ("phrase" in matcher.match) {
+      const phrase = normalize(matcher.match.phrase).toLowerCase();
+      return phrase ? [{ matcher, index: (line) => line.toLowerCase().indexOf(phrase) }] : [];
+    }
+    const { pattern } = matcher.match;
+    if (!patterns.has(pattern)) patterns.set(pattern, compilePattern(pattern));
+    const regex = patterns.get(pattern);
+    if (regex) return [{ matcher, index: (line) => line.search(regex) }];
+    if (log && !reportedPatterns.has(pattern)) {
+      reportedPatterns.add(pattern);
+      log(`limits: invalid matcher ${matcher.id}`);
+    }
+    return [];
+  });
+  for (let i = input3.lines.length - 1; i >= 0; i--) {
+    const original = input3.lines[i];
+    const line = normalize(original);
+    if (/^(?:>|\$ )/.test(line)) continue;
+    for (const { matcher, index } of compiled) {
+      const at3 = index(line);
+      if (at3 >= 0) return {
+        matcherId: matcher.id,
+        source: matcher.source,
+        quote: original.trim().slice(0, 200),
+        resetsAt: parseReset(line.slice(at3), matcher.reset ?? "none", input3.now)
+      };
+    }
+  }
+  return null;
+}
+var WEEKDAYS = /^(Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)$/i;
+var MONTHS = /^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?) (\d{1,2})(?:st|nd|rd|th)?(?:,? (\d{4}))?$/i;
+var DATED = /^(\d{4})-(\d{2})-(\d{2})$/;
+var CLOCK = /\b(\d{1,2}):([0-5]\d)(?:\s*(am|pm))?\b/i;
+var RESET_CUE = /\b(?:resets?(?: at| on| in)?|try again (?:at|on|in)|available again (?:at|on|in))\s+/i;
+var ZONES = {
+  EST: -5,
+  EDT: -4,
+  CST: -6,
+  CDT: -5,
+  MST: -7,
+  MDT: -6,
+  PST: -8,
+  PDT: -7,
+  CET: 1,
+  CEST: 2,
+  EET: 2,
+  EEST: 3,
+  JST: 9,
+  KST: 9,
+  AEST: 10,
+  AEDT: 11,
+  AWST: 8,
+  NZST: 12,
+  NZDT: 13
+};
+function zoneOffset(zone) {
+  const fixed = /^(?:UTC|GMT)(?:([+−-])(\d{1,2})(?::([0-5]\d))?)?$/i.exec(zone);
+  if (fixed && Number(fixed[2] ?? 0) <= 23) {
+    const minutes = (fixed[1] && fixed[1] !== "+" ? -1 : 1) * (Number(fixed[2] ?? 0) * 60 + Number(fixed[3] ?? 0));
+    return () => minutes * MINUTE;
+  }
+  const hours = ZONES[zone.toUpperCase()];
+  if (typeof hours === "number") return () => hours * 60 * MINUTE;
+  if (zone && !/^(?:\([\w+/-]+\)|\[[\w+/-]+\])$/.test(zone)) return null;
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US", { timeZone: zone ? zone.slice(1, -1) : void 0, timeZoneName: "longOffset" });
+    return (time3) => {
+      const name2 = formatter.formatToParts(time3).find((part) => part.type === "timeZoneName")?.value;
+      if (name2 === "GMT") return 0;
+      const parts = /^GMT([+-])(\d\d):(\d\d)(?::(\d\d))?$/.exec(name2 ?? "");
+      return parts ? (parts[1] === "+" ? 1 : -1) * (Number(parts[2]) * 60 * MINUTE + Number(parts[3]) * MINUTE + Number(parts[4] ?? 0) * 1e3) : NaN;
+    };
+  } catch {
+    return null;
+  }
+}
+function calendarTime(year, month, day) {
+  const value = new Date(Date.UTC(year, month, day));
+  return value.getUTCMonth() === month && value.getUTCDate() === day ? value.getTime() : NaN;
+}
+function clockTime(text2, now2) {
+  const cue = RESET_CUE.exec(text2);
+  const body = cue ? text2.slice(cue.index + cue[0].length) : text2;
+  const time3 = CLOCK.exec(body);
+  if (!time3) return NaN;
+  const [, hours, minutes, ampm] = time3;
+  let hour = Number(hours);
+  if (ampm ? hour < 1 || hour > 12 : hour > 23) return NaN;
+  if (ampm) hour = hour % 12 + (ampm.toLowerCase() === "pm" ? 12 : 0);
+  const suffix2 = body.slice(time3.index + time3[0].length).trimStart();
+  const zone = /^(?:\([^)]+\)|\[[^\]]+\]|[^\s,.;!?)\]}]+)/.exec(suffix2)?.[0] ?? "";
+  if (/^[[(]/.test(suffix2) && !zone) return NaN;
+  const offset = zoneOffset(zone);
+  if (!offset) return NaN;
+  const today = new Date(now2 + offset(now2));
+  const midnight = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const prefix2 = body.slice(0, time3.index).trim().replace(/,?\s*(?: at)?$/i, "");
+  const weekday = WEEKDAYS.exec(prefix2);
+  const dated = DATED.exec(prefix2);
+  const month = MONTHS.exec(prefix2);
+  let date5 = midnight;
+  let next = DAY;
+  if (weekday) {
+    const day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday[1].slice(0, 3).toLowerCase());
+    date5 += (day - today.getUTCDay() + 7) % 7 * DAY;
+    next = 7 * DAY;
+  } else if (dated || month) {
+    const year = dated ? Number(dated[1]) : Number(month[3] ?? today.getUTCFullYear());
+    const monthIndex = dated ? Number(dated[2]) - 1 : "jan feb mar apr may jun jul aug sep oct nov dec".indexOf(month[1].slice(0, 3).toLowerCase()) / 4;
+    const day = Number(dated?.[3] ?? month[2]);
+    date5 = calendarTime(year, monthIndex, day);
+    if (!dated && !month[3] && date5 < midnight) date5 = calendarTime(year + 1, monthIndex, day);
+    next = 0;
+  } else if (prefix2) {
+    return NaN;
+  }
+  for (const day of next ? [date5, date5 + next] : [date5]) {
+    const wall = day + (hour * 60 + Number(minutes)) * MINUTE;
+    const candidates = [wall - offset(wall - DAY), wall - offset(wall + DAY)];
+    const valid = candidates.filter((instant) => instant + offset(instant) === wall);
+    if (valid.length === 0) return NaN;
+    const future = valid.filter((instant) => instant >= now2);
+    if (future.length) return Math.min(...future);
+  }
+  return NaN;
+}
+var DURATION = /(\d+(?:\.\d+)?)\s*(days?|hours?|minutes?|seconds?|[dhms])(?![a-z])/iy;
+var DURATION_SCALE = { d: DAY, h: 60 * MINUTE, m: MINUTE, s: 1e3 };
+function durationMillis(text2) {
+  const cue = RESET_CUE.exec(text2);
+  const body = (cue ? text2.slice(cue.index + cue[0].length) : text2).replace(/^in\s+/i, "");
+  let offset = 0;
+  let total = 0;
+  while (offset < body.length) {
+    DURATION.lastIndex = offset;
+    const part = DURATION.exec(body);
+    if (!part) return offset === 0 || !/^[\s.,;!?)]*$/.test(body.slice(offset)) ? NaN : total;
+    total += Number(part[1]) * DURATION_SCALE[part[2][0].toLowerCase()];
+    offset = DURATION.lastIndex;
+    offset += /^\s+(?:and\s+)?/i.exec(body.slice(offset))?.[0].length ?? 0;
+  }
+  return total || NaN;
+}
+function parseReset(text2, format, now2) {
+  if (format === "none") return null;
+  text2 = text2.trim();
+  const ms = now2.getTime();
+  let instant;
+  if (format === "clock") instant = clockTime(text2, ms);
+  else if (format === "relative") instant = ms + durationMillis(text2);
+  else {
+    const stamp = /\b(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})(?![\w:])/i.exec(text2);
+    const date5 = stamp && DATED.exec(stamp[1]);
+    instant = date5 && Number.isFinite(calendarTime(Number(date5[1]), Number(date5[2]) - 1, Number(date5[3]))) ? Date.parse(stamp[0]) : NaN;
+  }
+  return Number.isFinite(instant) && instant >= ms && instant - ms <= 30 * DAY ? new Date(instant).toISOString() : null;
 }
 
 // src/worker/adopt-state.ts
@@ -22936,6 +23164,26 @@ var OrcaAdapter = class _OrcaAdapter {
       return [];
     }
   }
+  async readScreen(terminalId) {
+    const result2 = await this.runCli(
+      ["terminal", "read", "--screen", "--terminal", terminalId],
+      15e3
+    );
+    const { source, tail, tailRows } = result2?.terminal ?? {};
+    if (source !== "screen") throw new Error(`Terminal screen is unavailable (${source ?? "missing source"}).`);
+    if (!Array.isArray(tail) || tail.some((line) => typeof line !== "string")) throw new Error("Terminal screen is missing its tail.");
+    if (!Array.isArray(tailRows)) return tail;
+    const lines = [];
+    for (let index = 0; index < tail.length; index++) {
+      if (tailRows[index]?.wrapped && lines.length) {
+        const spaces = tailRows[index - 1]?.trailingSpaces ?? 0;
+        lines[lines.length - 1] += " ".repeat(spaces) + tail[index];
+      } else {
+        lines.push(tail[index]);
+      }
+    }
+    return lines;
+  }
   /** Chats that refused mail as gone: their tab was closed. */
   goneChats = /* @__PURE__ */ new Set();
   /**
@@ -23219,7 +23467,7 @@ exec tail -f /dev/null`],
 import { randomUUID as randomUUID10 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
 import { lstat as lstat7, mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname4, isAbsolute as isAbsolute9, join as join22 } from "node:path";
+import { dirname as dirname5, isAbsolute as isAbsolute9, join as join23 } from "node:path";
 
 // src/shared/gates.ts
 function gatePurpose(block2) {
@@ -23863,6 +24111,910 @@ var PRESET_TEAMS = [
 ];
 var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id9 }) => id9);
 
+// src/worker/limits.ts
+import { createHash as createHash3 } from "node:crypto";
+import { readFile as readFile2, rename as rename2 } from "node:fs/promises";
+import { dirname as dirname3, join as join5 } from "node:path";
+
+// src/shared/limits-phrases.ts
+var BUILTIN_LIMIT_MATCHERS = [
+  // S2 P1 — Claude Code
+  {
+    id: "claude-session-limit",
+    agent: "claude",
+    source: "builtin",
+    text: "You've hit your session limit",
+    match: { pattern: "You've hit your session limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your session limit"
+  },
+  {
+    id: "claude-weekly-limit",
+    agent: "claude",
+    source: "builtin",
+    text: "You've hit your weekly limit",
+    match: { pattern: "You've hit your weekly limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your weekly limit"
+  },
+  {
+    id: "claude-opus-limit",
+    agent: "claude",
+    source: "builtin",
+    text: "You've hit your Opus limit",
+    match: { pattern: "You've hit your Opus limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your Opus limit"
+  },
+  {
+    id: "claude-sonnet-limit",
+    agent: "claude",
+    source: "builtin",
+    text: "You've hit your Sonnet limit",
+    match: { pattern: "You've hit your Sonnet limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your Sonnet limit"
+  },
+  // S2 P2 — Codex
+  {
+    id: "codex-usage-limit",
+    agent: "codex",
+    source: "builtin",
+    text: "You’ve hit your usage limit",
+    match: { pattern: "You[’']ve hit your usage limit" },
+    reset: "clock",
+    cliVersions: "source revision 58c431d48970",
+    verified: false,
+    ref: "https://github.com/openai/codex/blob/58c431d48970ad6c3cbfba8098be01933634bbf7/codex-rs/protocol/src/error.rs",
+    sample: "You’ve hit your usage limit"
+  },
+  // S2 P3 — Gemini CLI
+  {
+    id: "gemini-usage-limit",
+    agent: "gemini",
+    source: "builtin",
+    text: "Usage limit reached for",
+    match: { pattern: "Usage limit reached for" },
+    reset: "clock",
+    cliVersions: "source revision 35d7eb307023",
+    verified: false,
+    ref: "https://github.com/google-gemini/gemini-cli/blob/35d7eb307023e641a2b744feb4f4f1d6f6ec91ea/packages/cli/src/ui/hooks/useQuotaAndFallback.ts",
+    sample: "Usage limit reached for"
+  },
+  // S2 P4 — OpenCode
+  {
+    id: "opencode-free-limit",
+    agent: "opencode",
+    source: "builtin",
+    text: "Free usage limit reached.",
+    match: { pattern: "Free usage limit reached\\." },
+    reset: "none",
+    cliVersions: "source revision 55249ec4a438",
+    verified: false,
+    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
+    sample: "Free usage limit reached."
+  },
+  {
+    id: "opencode-workspace-limit",
+    agent: "opencode",
+    source: "builtin",
+    text: "Workspace usage limit reached.",
+    match: { pattern: "Workspace usage limit reached\\." },
+    reset: "none",
+    cliVersions: "source revision 55249ec4a438",
+    verified: false,
+    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
+    sample: "Workspace usage limit reached."
+  },
+  // S2 P5 — OMP; the bare subject also appears on retry rows.
+  {
+    id: "omp-account-limit-reset",
+    agent: "omp",
+    source: "builtin",
+    text: "Account usage limit reached; resets in",
+    match: { pattern: "\\baccount usage limit reached; resets in\\s+\\d" },
+    reset: "relative",
+    cliVersions: "source revision b9a42ecc92b3",
+    verified: false,
+    ref: "https://github.com/can1357/oh-my-pi/blob/b9a42ecc92b3e6c02490e3eba175cb0b4670337e/packages/coding-agent/src/modes/controllers/event-controller.ts#L339-L348",
+    sample: "Anthropic account usage limit reached; resets in 2h30m"
+  }
+];
+
+// src/worker/atomic-write.ts
+import { open as open2, rename, unlink } from "node:fs/promises";
+import { dirname as dirname2 } from "node:path";
+async function syncDirectory(dir) {
+  let handle;
+  try {
+    handle = await open2(dir, "r");
+    await handle.sync();
+  } catch (error62) {
+    if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
+  } finally {
+    await handle?.close();
+  }
+}
+async function writeAtomic(file2, text2, beforeReplace, durable = false) {
+  const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+  const handle = await open2(temp, "wx", 384);
+  try {
+    try {
+      await handle.writeFile(text2);
+      if (durable) await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (beforeReplace) await beforeReplace(temp);
+    await rename(temp, file2);
+    if (durable) await syncDirectory(dirname2(file2));
+  } catch (error62) {
+    await unlink(temp).catch(() => void 0);
+    throw error62;
+  }
+}
+
+// src/worker/work-lock.ts
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, open as open3, readFile, readdir, rmdir, unlink as unlink2 } from "node:fs/promises";
+import { hostname as hostname3 } from "node:os";
+import { join as join4 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+var WORK_LOCK_ATTEMPTS = 5;
+var WORK_LOCK_RETRY_MS = 20;
+var workstreamDeleteJournalDir = "workstream-deletes";
+var workstreamDeleteKey = (value) => digestBrief(value).slice("sha256:".length);
+async function assertWorkstreamWriteAdmitted(dir, stateRoot, target4) {
+  const folder = join4(dir, workstreamDeleteJournalDir);
+  if (!validateFactoryPaths(stateRoot, dir) || !validateFactoryPaths(void 0, folder)) return;
+  for (const entry of await readdir(folder)) {
+    if (!/^[a-f0-9]{64}$/.test(entry)) continue;
+    const operation2 = join4(folder, entry);
+    const pending = join4(operation2, "pending");
+    if (!validateFactoryPaths(void 0, operation2) || !validateFactoryPaths(void 0, pending)) continue;
+    const has = async (key5) => lstat(join4(pending, workstreamDeleteKey(key5))).then(() => true, (error62) => {
+      if (error62.code === "ENOENT") return false;
+      throw new Error(`Cannot inspect workstream deletion ${entry}.`, { cause: error62 });
+    });
+    if (target4.itemId && await has(["item", target4.itemId]) || target4.workstream && (target4.projectId && await has(["project", target4.projectId, target4.workstream]) || target4.projectId == null && target4.projectPath && await has(["path", target4.projectPath, target4.workstream]))) throw new Error(`Retry pending workstream deletion ${entry} before making this change.`);
+  }
+}
+var WorkLockBusyError = class extends Error {
+  path;
+  ownerPid;
+  constructor(path, ownerPid) {
+    super(
+      ownerPid !== null ? `The Conductor state lock ${path} is held by another worker (pid ${ownerPid}).` : `The Conductor state lock ${path} is held by another worker.`
+    );
+    this.name = "WorkLockBusyError";
+    this.path = path;
+    this.ownerPid = ownerPid;
+  }
+};
+function parseOwner(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record2 = parsed;
+  if (typeof record2.pid !== "number" || !Number.isInteger(record2.pid) || record2.pid <= 0) return null;
+  if (typeof record2.token !== "string" || record2.token.trim() === "") return null;
+  if (typeof record2.createdAt !== "string" || !isTimestamp(record2.createdAt)) return null;
+  if (typeof record2.hostname !== "string" || !record2.hostname.trim()) return null;
+  return {
+    pid: record2.pid,
+    token: record2.token,
+    createdAt: record2.createdAt,
+    hostname: record2.hostname
+  };
+}
+async function readOwner(dir, stateRoot) {
+  const exists2 = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+  if (!exists2) return null;
+  try {
+    return parseOwner(await readFile(workLockOwnerFile(dir), "utf8"));
+  } catch {
+    return null;
+  }
+}
+async function identityOf(path) {
+  const { dev, ino } = await lstat(path, { bigint: true });
+  return { dev, ino };
+}
+async function stillOurs(path, ours, check2) {
+  if (!proves(ours)) return false;
+  check2();
+  let now2;
+  try {
+    now2 = await identityOf(path);
+  } catch (error62) {
+    if (errorCode(error62) === "ENOENT") return false;
+    throw error62;
+  }
+  return proves(now2) && now2.dev === ours.dev && now2.ino === ours.ino;
+}
+function proves(identity) {
+  return typeof identity?.dev === "bigint" && typeof identity.ino === "bigint" && identity.ino !== 0n;
+}
+async function exists(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error62) {
+    if (errorCode(error62) === "ENOENT") return false;
+    throw error62;
+  }
+}
+function errorCode(error62) {
+  return typeof error62 === "object" && error62 !== null && "code" in error62 && typeof error62.code === "string" ? error62.code : void 0;
+}
+async function acquireWorkLock(dir, options = {}) {
+  const { stateRoot, log = () => {
+  }, sleep: sleep2 = delay, loggedBusy } = options;
+  const lockPath = workLockDir(dir);
+  const ownerPath = workLockOwnerFile(dir);
+  validateFactoryPaths(stateRoot, dir, "work.lock");
+  if (!validateFactoryPaths(stateRoot, dir)) {
+    await mkdir(dir, { recursive: true, mode: 448 });
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+  }
+  for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+    try {
+      await mkdir(lockPath, { mode: 448 });
+    } catch (error62) {
+      if (errorCode(error62) !== "EEXIST") throw error62;
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      if (attempt < WORK_LOCK_ATTEMPTS - 1) {
+        await sleep2(WORK_LOCK_RETRY_MS);
+        continue;
+      }
+      const existing = await readOwner(dir, stateRoot);
+      const busy4 = new WorkLockBusyError(lockPath, existing?.pid ?? null);
+      const key5 = existing ? `${lockPath}\0${existing.token}` : lockPath;
+      if (!loggedBusy?.has(key5)) {
+        loggedBusy?.add(key5);
+        log(busy4.message);
+      }
+      throw busy4;
+    }
+    const owner = {
+      pid: process.pid,
+      token: randomUUID(),
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      hostname: hostname3()
+    };
+    const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
+    const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+    let lockId;
+    let ownerId;
+    let handle;
+    try {
+      lockId = await identityOf(lockPath);
+      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+      handle = await open3(ownerPath, "wx", 384);
+      const { dev, ino } = await handle.stat({ bigint: true });
+      ownerId = { dev, ino };
+      await handle.writeFile(`${JSON.stringify(owner, null, 2)}
+`, "utf8");
+      await handle.close();
+      handle = void 0;
+    } catch (writeError) {
+      if (handle) {
+        try {
+          await handle.close();
+        } catch {
+        }
+      }
+      try {
+        if (!proves(lockId) || ownerId !== void 0 && !proves(ownerId)) {
+          log(`work-lock: left ${lockPath} in place after owner write failure: the filesystem gives no file identity to prove it is this worker's`);
+        } else {
+          if (ownerId && await stillOurs(ownerPath, ownerId, checkOwner)) await unlink2(ownerPath);
+          if (await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
+        }
+      } catch (cleanupError) {
+        log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+      }
+      throw writeError;
+    }
+    let released = false;
+    const ourLock = lockId;
+    const ourOwner = ownerId;
+    return {
+      path: lockPath,
+      owner,
+      async release() {
+        if (released) return;
+        released = true;
+        try {
+          if (!proves(ourLock) || !proves(ourOwner)) {
+            log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
+            return;
+          }
+          if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
+            await unlink2(ownerPath);
+          } else if (await exists(ownerPath)) {
+            log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
+            return;
+          }
+          if (await stillOurs(lockPath, ourLock, checkLock)) await rmdir(lockPath);
+          else log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
+        } catch (releaseError) {
+          log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
+        }
+      }
+    };
+  }
+  throw new WorkLockBusyError(lockPath, null);
+}
+
+// src/worker/limits.ts
+var RECHECK_MS = 3e3;
+var REFRESH_MS = 3e4;
+var MINUTE_MS = 6e4;
+var START_WINDOW_SECONDS = 90;
+var PAIR_WINDOW_MINUTES = 30;
+var START_WINDOW_MS = START_WINDOW_SECONDS * 1e3;
+var PAIR_WINDOW_MS = PAIR_WINDOW_MINUTES * MINUTE_MS;
+var timestamp3 = external_exports.iso.datetime();
+var entrySchema = external_exports.strictObject({
+  key: external_exports.string(),
+  agent: external_exports.enum(LIMIT_AGENTS),
+  model: external_exports.string().nullable(),
+  since: timestamp3,
+  resetsAt: timestamp3.nullable(),
+  source: external_exports.enum(["screen", "conversation", "start-failure", "manual"]),
+  matcherId: external_exports.string().nullable(),
+  quote: external_exports.string().max(200).nullable(),
+  hits: external_exports.int().positive(),
+  lastHitAt: timestamp3,
+  projectId: external_exports.string().nullable(),
+  runId: external_exports.string().nullable()
+}).refine((entry) => entry.key === limitKey(entry.agent, entry.model ?? void 0) && Date.parse(entry.since) <= Date.parse(entry.lastHitAt));
+var fileSchema = external_exports.strictObject({ version: external_exports.literal(1), limits: external_exports.array(entrySchema) }).refine(({ limits }) => new Set(limits.map((entry) => entry.key)).size === limits.length);
+async function readLimitsFile(path) {
+  let raw;
+  try {
+    if (!validateFactoryPaths(void 0, dirname3(path)) || !validateStateFile(path)) return { ok: true, limits: [] };
+    raw = await readFile2(path, "utf8");
+  } catch (error62) {
+    if (error62.code === "ENOENT") return { ok: true, limits: [] };
+    return { ok: false, kind: "read_failed", path };
+  }
+  let json2;
+  try {
+    json2 = JSON.parse(raw);
+  } catch {
+    return { ok: false, kind: "invalid_json", path };
+  }
+  if (json2 && typeof json2 === "object" && "version" in json2 && json2.version !== 1) {
+    return { ok: false, kind: "unsupported_version", path };
+  }
+  const parsed = fileSchema.safeParse(json2);
+  return parsed.success ? { ok: true, limits: parsed.data.limits } : { ok: false, kind: "invalid_limits", path };
+}
+function builtinLimitViews() {
+  const result2 = { claude: [], codex: [], gemini: [], opencode: [], omp: [] };
+  for (const { agent, id: id9, text: text2, sample, verified, cliVersions } of BUILTIN_LIMIT_MATCHERS) {
+    result2[agent].push({ id: id9, text: text2 ?? sample, verified, cliVersions: cliVersions ?? null });
+  }
+  return result2;
+}
+var active = (entry, now2) => Date.parse(expiresAt(entry)) > now2;
+function mergeHit(previous, { entry, relative: relative6 }) {
+  if (!previous) return entry;
+  const entryAt = Date.parse(entry.lastHitAt);
+  const previousAt = Date.parse(previous.lastHitAt);
+  if (entryAt < previousAt) {
+    if (!active(entry, Date.parse(previous.since))) return previous;
+    return {
+      ...previous,
+      since: Date.parse(entry.since) < Date.parse(previous.since) ? entry.since : previous.since,
+      hits: previous.hits + entry.hits
+    };
+  }
+  if (!active(previous, Date.parse(entry.since))) return entry;
+  return {
+    ...previous,
+    hits: previous.hits + entry.hits,
+    lastHitAt: entry.lastHitAt,
+    quote: entry.quote,
+    resetsAt: relative6 && previous.quote === entry.quote ? previous.resetsAt : entry.resetsAt ?? previous.resetsAt
+  };
+}
+var DISPLAY_AGENT = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+var localClock = (time3) => new Date(time3).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function createLimits(deps) {
+  const root = deps.dir ?? conductorStateRoot();
+  const path = join5(root, "limits.json");
+  const lockPath = join5(root, "limits-lock");
+  const pending = /* @__PURE__ */ new Map();
+  const turns = /* @__PURE__ */ new Map();
+  const starts = /* @__PURE__ */ new Map();
+  const failures = /* @__PURE__ */ new Map();
+  const stuck = /* @__PURE__ */ new Map();
+  const listeners = /* @__PURE__ */ new Set();
+  const itemIds = /* @__PURE__ */ new Map();
+  const hitEventMinutes = /* @__PURE__ */ new Map();
+  let saved = [];
+  let cache = /* @__PURE__ */ new Map();
+  let tail = Promise.resolve();
+  let readProblem = null;
+  let writeProblem = null;
+  let stopped = false;
+  function enqueue(work) {
+    const result2 = tail.then(work);
+    tail = result2.then(() => void 0, () => void 0);
+    return result2;
+  }
+  async function refresh() {
+    const result2 = await readLimitsFile(path);
+    if (stopped) return result2;
+    const problem = result2.ok ? null : `Limit state ${result2.kind}: ${result2.path}`;
+    if (problem && problem !== readProblem) deps.log(`limits: ${problem}`);
+    readProblem = problem;
+    if (result2.ok) saved = result2.limits;
+    refreshCache();
+    return result2;
+  }
+  function refreshCache() {
+    cache = new Map(saved.map((entry) => [entry.key, entry]));
+    for (const [key5, delta] of pending) cache.set(key5, mergeHit(cache.get(key5), delta));
+  }
+  async function append(input3, now2) {
+    try {
+      await deps.appendEvent(input3, now2);
+    } catch (error62) {
+      deps.log(`limits: event ${input3.action}: ${String(error62)}`);
+    }
+  }
+  async function update(hit, remove) {
+    const now2 = deps.now();
+    const nowMs = now2.getTime();
+    const at3 = now2.toISOString();
+    const removed = [];
+    let previous;
+    let entry;
+    let accepted = false;
+    let committed = false;
+    const accept = () => {
+      if (!hit || accepted || stopped) return entry;
+      accepted = true;
+      previous = cache.get(hit.entry.key);
+      const earlier = pending.get(hit.entry.key);
+      pending.set(hit.entry.key, earlier ? { entry: mergeHit(earlier.entry, hit), relative: hit.relative } : hit);
+      entry = mergeHit(previous, hit);
+      cache.set(entry.key, entry);
+      return entry;
+    };
+    try {
+      const lock = await acquireWorkLock(lockPath, { stateRoot: root });
+      try {
+        if (stopped) return { entry, previous, cleared: false };
+        const read = await refresh();
+        if (stopped) return { entry, previous, cleared: false };
+        const fresh = new Map(cache);
+        for (const [key5, value] of fresh) {
+          if (!active(value, nowMs)) {
+            fresh.delete(key5);
+            removed.push({ entry: value, reason: "expired" });
+          }
+        }
+        const hitEntry = accept();
+        if (hitEntry) fresh.set(hitEntry.key, hitEntry);
+        if (remove && !read.ok) throw new Error(readProblem ?? "Limit state is unsafe to replace.");
+        if (remove) {
+          const existing = fresh.get(remove.key);
+          if (existing && (remove.beganAt === void 0 || remove.beganAt > Date.parse(existing.lastHitAt))) {
+            fresh.delete(remove.key);
+            removed.push({ entry: existing, reason: remove.reason });
+          }
+        }
+        if (pending.size || removed.length) {
+          if (!read.ok && (read.kind === "read_failed" || read.kind === "unsupported_version" || !hit)) {
+            throw new Error(readProblem ?? "Limit state is unsafe to replace.");
+          }
+          const next = [...fresh.values()];
+          await writeAtomic(path, `${JSON.stringify({ version: 1, limits: next }, null, 2)}
+`, async () => {
+            if (stopped) throw new Error("Limit detection stopped.");
+            validateFactoryPaths(root, lockPath, "work.lock");
+            validateStateFile(path);
+            if (!read.ok) {
+              const backup = `${path}.bad`;
+              validateStateFile(backup);
+              await rename2(path, backup);
+            }
+          });
+          saved = next;
+          pending.clear();
+          cache = fresh;
+          committed = true;
+        }
+        writeProblem = null;
+      } finally {
+        await lock.release();
+      }
+    } catch (error62) {
+      if (stopped) return { entry, previous, cleared: false };
+      accept();
+      writeProblem = `Limit state was not saved: ${String(error62)}`;
+      deps.log(`limits: ${writeProblem}`);
+      if (!hit && !committed) throw error62;
+    }
+    if (committed) {
+      for (const { entry: prior, reason: reason2 } of removed) {
+        for (const [id9, value] of stuck) if (value.key === prior.key) stuck.delete(id9);
+        await append({
+          kind: "conductor",
+          action: "limit-cleared",
+          actor: "conductor",
+          text: `${DISPLAY_AGENT[prior.agent]} · ${prior.model ?? "default"} is available again`,
+          projectId: prior.projectId,
+          runId: prior.runId,
+          itemId: prior.runId ? itemIds.get(prior.runId) : null,
+          data: { key: prior.key, reason: reason2 }
+        }, at3);
+      }
+    }
+    return { entry, previous, cleared: committed && removed.some(({ reason: reason2 }) => reason2 === remove?.reason) };
+  }
+  async function recordHit(id9, session, workspaceId, matcherId, quote2, resetsAt, relative6, source, observedTurn) {
+    await enqueue(async () => {
+      if (stopped) return;
+      const at3 = deps.now().toISOString();
+      const key5 = limitKey(session.agent, session.model);
+      const model = session.model ?? null;
+      const projectId2 = session.projectId ?? null;
+      const runId = session.runId ?? null;
+      if (session.itemId && runId) itemIds.set(runId, session.itemId);
+      const { entry, previous } = await update({ relative: relative6, entry: {
+        key: key5,
+        agent: session.agent,
+        model,
+        since: at3,
+        resetsAt,
+        source,
+        matcherId,
+        quote: quote2,
+        hits: 1,
+        lastHitAt: at3,
+        projectId: projectId2,
+        runId
+      } });
+      if (stopped || !entry) return;
+      const expiry = expiresAt(entry);
+      const minute = Math.floor(Date.parse(at3) / MINUTE_MS);
+      if (hitEventMinutes.get(key5) !== minute && (!previous || Math.floor(Date.parse(previous.lastHitAt) / MINUTE_MS) !== minute)) {
+        hitEventMinutes.set(key5, minute);
+        await append({
+          kind: "conductor",
+          action: "limit-hit",
+          actor: "conductor",
+          projectId: projectId2,
+          runId,
+          itemId: session.itemId,
+          text: `${DISPLAY_AGENT[session.agent]} · ${model ?? "default"} hit its usage limit (${entry.resetsAt ? `resets ${localClock(entry.resetsAt)}` : `reset time unknown, assumed free by ${localClock(expiry)}`})`,
+          data: { key: key5, agent: session.agent, model, source, matcherId, resetsAt: entry.resetsAt, sessionId: id9, runId, quote: quote2 }
+        }, at3);
+      }
+      if (stopped || observedTurn && turns.get(id9) !== observedTurn) return;
+      const details2 = {
+        sessionId: id9,
+        role: session.role,
+        runId,
+        projectId: projectId2,
+        memberRole: session.memberRole ?? null,
+        workspaceId: session.workspaceId ?? workspaceId
+      };
+      stuck.set(id9, { key: key5, session: details2 });
+      const signal = {
+        ...details2,
+        key: key5,
+        agent: session.agent,
+        model,
+        source,
+        matcherId,
+        quote: quote2,
+        since: entry.since,
+        resetsAt: entry.resetsAt,
+        expiresAt: expiry,
+        firstForKey: !previous || !active(previous, Date.parse(at3))
+      };
+      for (const listener of [...listeners]) {
+        try {
+          void Promise.resolve(listener(signal)).catch((error62) => deps.log(`limits: listener: ${String(error62)}`));
+        } catch (error62) {
+          deps.log(`limits: listener: ${String(error62)}`);
+        }
+      }
+    });
+  }
+  function rememberStart(id9, session, at3, done) {
+    if (session.role !== "member" && !deps.startFailures) return void 0;
+    let start = starts.get(id9);
+    if (!start) {
+      const createdAt = session.createdAt ? Date.parse(session.createdAt) : at3;
+      start = { createdAt, counted: false, matched: false, clean: false };
+      starts.set(id9, start);
+      if (session.role === "member" && at3 >= createdAt && at3 - createdAt <= START_WINDOW_MS) {
+        const deadline = createdAt + START_WINDOW_MS;
+        const tracked = start;
+        start.timer = setTimeout(() => {
+          tracked.timer = void 0;
+          void checkVanished(id9, tracked, deadline).catch((error62) => deps.log(`limits: start liveness: ${String(error62)}`));
+        }, Math.max(0, deadline - deps.now().getTime()));
+        start.timer.unref();
+      }
+    }
+    start.firstDone ??= done;
+    return start;
+  }
+  async function checkVanished(id9, start, at3) {
+    if (stopped || start.counted || start.clean || start.matched || deps.endedByWorker(id9) || await deps.alive(id9)) return;
+    if (stopped || start.counted || start.clean || start.matched || deps.endedByWorker(id9)) return;
+    const session = deps.sessionOf(id9);
+    if (!session) return;
+    const observation = turns.get(id9)?.observation;
+    if (observation?.state === "done" && !observation.finished) start.vanishedAt = at3;
+    else await recordStartFailure(id9, session, start, at3, null);
+  }
+  async function recordStartFailure(id9, session, start, at3, workspaceId) {
+    if (stopped || start.counted || start.matched || start.clean) return;
+    start.counted = true;
+    const key5 = limitKey(session.agent, session.model);
+    let paired;
+    if (deps.startFailures) {
+      paired = deps.startFailures.since(key5, new Date(at3 - PAIR_WINDOW_MS).toISOString()) >= 2;
+    } else {
+      const count2 = failures.get(key5);
+      if (count2?.cleanAt !== void 0 && at3 <= count2.cleanAt) return;
+      const previous = count2?.failureAt;
+      paired = previous !== void 0 && Math.abs(at3 - previous) <= PAIR_WINDOW_MS;
+      failures.set(key5, { cleanAt: count2?.cleanAt, failureAt: Math.max(at3, previous ?? at3) });
+    }
+    if (paired) {
+      const turn = turns.get(id9);
+      if (turn) turn.hit = true;
+      await recordHit(id9, session, workspaceId, null, null, null, false, "start-failure");
+    }
+  }
+  async function inspect2(id9, turn, observation, current) {
+    if (!current()) return;
+    const session = deps.sessionOf(id9);
+    if (!session) return;
+    const start = rememberStart(id9, session, observation.at, observation.state === "done" ? observation : void 0);
+    const verdict = outcomeVerdict(session.agent, observation.outcome);
+    let lines;
+    try {
+      lines = await (session.surface === "chat" ? deps.readConversation(id9) : deps.readScreen(id9));
+    } catch (error62) {
+      if (!current()) return;
+      turn.readFailed = observation.matchedOrUnreadable = true;
+      deps.log(`limits: ${session.surface === "chat" ? "conversation" : "screen"} read: ${String(error62)}`);
+      lines = [];
+    }
+    if (!current()) return;
+    let owner = [];
+    if (session.projectId && lines.length) {
+      try {
+        const settings = await deps.ownerSettings(id9);
+        owner = ownerLimitMatchers(settings, session.agent);
+      } catch (error62) {
+        if (current()) deps.log(`limits: settings read: ${String(error62)}`);
+      }
+    }
+    if (!current()) return;
+    const matchers = owner.length ? [...owner, ...BUILTIN_LIMIT_MATCHERS] : BUILTIN_LIMIT_MATCHERS;
+    const match = detectLimit({ agent: session.agent, lines, now: deps.now() }, matchers, deps.log);
+    if (match) {
+      turn.matched = observation.matchedOrUnreadable = true;
+      if (verdict === "match" && start) start.matched = true;
+      if (verdict === "log-only") turn.logMatcher ??= { agent: session.agent, id: match.matcherId };
+      if (verdict === "match" && !turn.hit && (!turn.lastQuote || turn.revived && (observation.state === "done" || turn.done?.finished))) {
+        const fingerprint = `${match.matcherId}:${createHash3("sha256").update(match.quote).digest("hex")}`;
+        if (fingerprint !== turn.lastQuote || OUTCOME_FIRST_AGENTS.includes(session.agent) && observation.outcome === "failure") {
+          turn.hit = true;
+          turn.lastQuote = fingerprint;
+          const relative6 = matchers.find((candidate) => candidate.id === match.matcherId)?.reset === "relative";
+          await recordHit(
+            id9,
+            session,
+            observation.workspaceId,
+            match.matcherId,
+            match.quote,
+            match.resetsAt,
+            relative6,
+            session.surface === "chat" ? "conversation" : "screen",
+            turn
+          );
+        }
+      }
+    }
+  }
+  async function finishTurn(id9, turn, observation, current) {
+    if (!current()) return;
+    const session = deps.sessionOf(id9);
+    if (!session) {
+      turns.delete(id9);
+      return;
+    }
+    if (observation.state !== "done") return;
+    if (turn.logMatcher && outcomeVerdict(turn.logMatcher.agent, observation.outcome) === "log-only") {
+      deps.log(`limits: ${turn.logMatcher.agent} outcome ${String(observation.outcome)} matched ${turn.logMatcher.id}`);
+    }
+    const outcomeFirst = OUTCOME_FIRST_AGENTS.includes(session.agent);
+    const start = starts.get(id9);
+    const age2 = start ? observation.at - start.createdAt : Infinity;
+    const key5 = limitKey(session.agent, session.model);
+    const canBeClean = observation.outcome === "success" || observation.outcome === void 0;
+    const clean = canBeClean && !turn.matched && !turn.readFailed;
+    if (!outcomeFirst && !observation.matchedOrUnreadable && (canBeClean || observation.outcome === "failure")) {
+      turn.lastQuote = void 0;
+    }
+    if (clean && (outcomeFirst || age2 > START_WINDOW_MS)) {
+      if (start) start.clean = true;
+      if (!deps.startFailures) {
+        const count2 = failures.get(key5);
+        if (!count2?.failureAt || count2.failureAt <= observation.at) failures.set(key5, { cleanAt: observation.at });
+      }
+    } else if (!turn.matched && start && start.firstDone === observation && age2 >= 0 && age2 <= START_WINDOW_MS && outcomeFirst && observation.outcome === "failure") {
+      await recordStartFailure(id9, session, start, observation.at, observation.workspaceId);
+    }
+    if (start?.vanishedAt !== void 0 && !deps.endedByWorker(id9)) {
+      await recordStartFailure(id9, session, start, start.vanishedAt, observation.workspaceId);
+    }
+    const beganAt = turn.beganAt ?? (session.createdAt ? Date.parse(session.createdAt) : NaN);
+    if (clean && outcomeFirst && Number.isFinite(beganAt)) {
+      await enqueue(async () => {
+        if (current()) await update(void 0, { key: key5, reason: "worked", beganAt });
+      });
+    }
+  }
+  let refreshTimer;
+  function scheduleRefresh() {
+    refreshTimer = setTimeout(() => void enqueue(async () => {
+      if (stopped) return;
+      await refresh();
+      for (const [id9, turn] of turns) {
+        if ((!turn.observation || turn.observation.finished) && !deps.sessionOf(id9)) {
+          turns.delete(id9);
+          stuck.delete(id9);
+        }
+      }
+      const at3 = deps.now().getTime();
+      for (const [key5, hitMinute] of hitEventMinutes) if (hitMinute < Math.floor(at3 / MINUTE_MS)) hitEventMinutes.delete(key5);
+      for (const [id9, start] of starts) if (!start.timer && !deps.sessionOf(id9)) starts.delete(id9);
+      for (const [key5, count2] of failures) {
+        if (Math.max(count2.failureAt ?? 0, count2.cleanAt ?? 0) < at3 - PAIR_WINDOW_MS) failures.delete(key5);
+      }
+    }).catch((error62) => deps.log(`limits: refresh: ${String(error62)}`)).finally(() => {
+      if (!stopped) scheduleRefresh();
+    }), REFRESH_MS);
+    refreshTimer.unref();
+  }
+  scheduleRefresh();
+  void enqueue(async () => {
+    if (!stopped) await refresh();
+  }).catch((error62) => deps.log(`limits: refresh: ${String(error62)}`));
+  return {
+    async observeStatus(payload) {
+      const id9 = payload.terminalId;
+      if (!id9 || stopped) return;
+      let turn = turns.get(id9);
+      const at3 = deps.now().getTime();
+      if (payload.state === "working") {
+        const session = deps.sessionOf(id9);
+        if (session) rememberStart(id9, session, at3);
+        if (turn?.observation) clearTimeout(turn.observation.timer);
+        if (turn?.observation || turn?.beganAt === void 0) {
+          turn = {
+            beganAt: at3,
+            matched: false,
+            hit: false,
+            readFailed: false,
+            lastQuote: turn?.lastQuote,
+            revived: true
+          };
+          if (!turn.lastQuote && !session) return;
+          turns.set(id9, turn);
+        }
+        stuck.delete(id9);
+        return;
+      }
+      if (!["done", "blocked", "waiting"].includes(payload.state)) return;
+      if (!turn) {
+        turn = { beganAt: void 0, matched: false, hit: false, readFailed: false, revived: false };
+        turns.set(id9, turn);
+      }
+      const outcome = payload.mainAgent?.outcome ?? void 0;
+      if (turn.done && (!turn.done.finished || payload.state === "done" || turn.hit)) return;
+      if (turn.observation?.state === payload.state && turn.observation.outcome === outcome) return;
+      if (turn.observation) clearTimeout(turn.observation.timer);
+      const activeTurn = turn;
+      const current = () => !stopped && turns.get(id9) === activeTurn && activeTurn.observation === observation;
+      const observation = {
+        state: payload.state,
+        outcome,
+        workspaceId: payload.workspaceId ?? null,
+        at: at3,
+        finished: false,
+        timer: setTimeout(() => {
+          void Promise.all([first, inspect2(id9, activeTurn, observation, current)]).then(() => finishTurn(id9, activeTurn, observation, current)).catch((error62) => deps.log(`limits: recheck: ${String(error62)}`)).finally(() => {
+            observation.finished = true;
+          });
+        }, RECHECK_MS)
+      };
+      observation.timer.unref();
+      activeTurn.observation = observation;
+      if (payload.state === "done") activeTurn.done = observation;
+      const first = inspect2(id9, activeTurn, observation, current);
+      await first;
+    },
+    onLimitHit(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    isLimited(agent, model) {
+      const entry = cache.get(limitKey(agent, model));
+      return entry && active(entry, deps.now().getTime()) ? entry : null;
+    },
+    list() {
+      return enqueue(async () => {
+        if (!stopped) await refresh();
+        const now2 = deps.now();
+        const sessions = /* @__PURE__ */ new Map();
+        for (const [id9, value] of stuck) {
+          const current = deps.sessionOf(id9);
+          if (!current || limitKey(current.agent, current.model) !== value.key) continue;
+          const group = sessions.get(value.key);
+          if (group) group.push(value.session);
+          else sessions.set(value.key, [value.session]);
+        }
+        const limits = [...cache.values()].map(({ lastHitAt, projectId: _, runId: __, ...entry }) => {
+          const expiry = expiresAt({ lastHitAt, resetsAt: entry.resetsAt });
+          const isActive2 = Date.parse(expiry) > now2.getTime();
+          return { ...entry, expiresAt: expiry, active: isActive2, sessions: isActive2 ? sessions.get(entry.key) ?? [] : [] };
+        }).sort((left, right) => left.expiresAt.localeCompare(right.expiresAt));
+        return { ok: true, now: now2.toISOString(), limits, builtin: builtinLimitViews(), problem: readProblem ?? writeProblem };
+      });
+    },
+    clear(key5, reason2) {
+      return enqueue(async () => !stopped && (await update(void 0, { key: key5, reason: reason2 })).cleared);
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(refreshTimer);
+      for (const turn of turns.values()) if (turn.observation) clearTimeout(turn.observation.timer);
+      for (const start of starts.values()) clearTimeout(start.timer);
+      turns.clear();
+      starts.clear();
+      failures.clear();
+      stuck.clear();
+      listeners.clear();
+    }
+  };
+}
+
 // src/shared/run-counts.ts
 function runCounts(run) {
   let done = 0;
@@ -24038,23 +25190,23 @@ function stageNumbers({ blocks, links }) {
     else outgoing.set(from, [to]);
   }
   const depth = /* @__PURE__ */ new Map();
-  const active = /* @__PURE__ */ new Set();
+  const active2 = /* @__PURE__ */ new Set();
   const postorder = [];
   function visit5(id9) {
     if (depth.has(id9)) return;
     depth.set(id9, 0);
-    active.add(id9);
+    active2.add(id9);
     const targets = outgoing.get(id9);
     if (targets) {
       let kept = 0;
       for (const target4 of targets) {
-        if (active.has(target4)) continue;
+        if (active2.has(target4)) continue;
         targets[kept++] = target4;
         visit5(target4);
       }
       targets.length = kept;
     }
-    active.delete(id9);
+    active2.delete(id9);
     postorder.push(id9);
   }
   for (const { kind: kind2, id: id9 } of blocks) if (kind2 === "start") visit5(id9);
@@ -24335,30 +25487,30 @@ function validateFlow(flow, context) {
   const hasEnd = start !== void 0 && reach(start);
   for (const entry of local) if (!reachable.has(entry)) reach(entry);
   const visited = /* @__PURE__ */ new Set();
-  const active = /* @__PURE__ */ new Set();
+  const active2 = /* @__PURE__ */ new Set();
   const cycles = /* @__PURE__ */ new Set();
   for (const seed of reachable.keys()) {
     if (visited.has(seed) || !isAutomatic(seed)) continue;
     const stack = [{ node: seed, index: 0 }];
     visited.add(seed);
-    active.add(seed);
+    active2.add(seed);
     while (stack.length) {
       const top = stack[stack.length - 1];
       const edge = top.node.edges[top.index++];
       if (!edge) {
-        active.delete(top.node);
+        active2.delete(top.node);
         stack.pop();
         continue;
       }
       const { target: target4, link: link3 } = edge;
       if (!target4 || !isAutomatic(target4) || !canTraverse(top.node, link3)) continue;
-      if (active.has(target4)) {
+      if (active2.has(target4)) {
         const cycleStart = stack.findIndex((entry) => entry.node === target4);
         const anchor2 = stack.find(({ node: node2 }, index) => index >= cycleStart && node2.workstream === workstreamId)?.node ?? reachable.get(target4);
         cycles.add(anchor2);
       } else if (!visited.has(target4)) {
         visited.add(target4);
-        active.add(target4);
+        active2.add(target4);
         stack.push({ node: target4, index: 0 });
       }
     }
@@ -24781,16 +25933,16 @@ function step(context, state, input3) {
       admitHandoff(current, current.pendingHandoff);
       return;
     }
-    const active = current.pendingEffect;
-    const matches = (signal, type) => active?.type === type && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
+    const active2 = current.pendingEffect;
+    const matches = (signal, type) => active2?.type === type && active2.id === signal.effectId && active2.visit === signal.visit && current.visit === signal.visit;
     if (current.held) {
       if (input3.type === "resume" && !context.paused && current.held.move) move(current.held.move);
       return;
     }
     switch (input3.type) {
       case "stage-started":
-        if (block2.kind !== "team" || !matches(input3, "start-stage") || active?.type !== "start-stage" || active.started) return;
-        edit().pendingEffect = { ...active, started: true };
+        if (block2.kind !== "team" || !matches(input3, "start-stage") || active2?.type !== "start-stage" || active2.started) return;
+        edit().pendingEffect = { ...active2, started: true };
         if (input3.runId && current.awaiting) edit().awaiting = { ...current.awaiting, runId: input3.runId };
         event({
           kind: "conductor",
@@ -24798,7 +25950,7 @@ function step(context, state, input3) {
           text: `Stage ${block2.title} started with team ${block2.team}`,
           actor: "conductor",
           runId: input3.runId ?? null,
-          data: { team: block2.team, round: active.round }
+          data: { team: block2.team, round: active2.round }
         });
         return;
       case "stage-closed": {
@@ -24818,7 +25970,7 @@ function step(context, state, input3) {
         return;
       }
       case "exit-result":
-        if (block2.kind === "team" && active?.type === "evaluate-exit" && matches(input3, "evaluate-exit")) finishExit(source, active.how, input3.result, input3.detail, input3.fallback);
+        if (block2.kind === "team" && active2?.type === "evaluate-exit" && matches(input3, "evaluate-exit")) finishExit(source, active2.how, input3.result, input3.detail, input3.fallback);
         return;
       case "checks-result":
         if (block2.kind === "team" && current.awaiting?.kind === "checks" && matches(input3, "evaluate-exit") && input3.result !== "pending") {
@@ -24827,7 +25979,7 @@ function step(context, state, input3) {
         return;
       case "decision": {
         if (input3.visit !== current.visit || current.awaiting?.kind !== "decision" || input3.by === "owner" && input3.answer === null) return;
-        if (input3.by === "owner" ? current.awaiting.code !== "decision-sent-to-you" : active?.type !== "decide") return;
+        if (input3.by === "owner" ? current.awaiting.code !== "decision-sent-to-you" : active2?.type !== "decide") return;
         const point = current.awaiting.point ?? null;
         if (input3.by === "plan-check" && (block2.kind !== "decision" || point !== "plancheck")) return;
         let answer = input3.answer ?? "undecided";
@@ -24859,21 +26011,21 @@ function step(context, state, input3) {
         return;
       }
       case "command-started":
-        if (block2.kind !== "command" || !matches(input3, "run-command") || active?.type !== "run-command" || active.started) return;
-        edit().pendingEffect = { ...active, started: true };
+        if (block2.kind !== "command" || !matches(input3, "run-command") || active2?.type !== "run-command" || active2.started) return;
+        edit().pendingEffect = { ...active2, started: true };
         event({
           kind: "command",
           action: "started",
           text: block2.title,
           actor: "conductor",
-          data: { command: active.command, line: active.source === "inline" ? active.line : null }
+          data: { command: active2.command, line: active2.source === "inline" ? active2.line : null }
         });
         return;
       case "command-result": {
-        if (block2.kind !== "command" || !matches(input3, "run-command") || active?.type !== "run-command") return;
-        const outcome = commandOutcome(active.mode, active.onFail, input3);
+        if (block2.kind !== "command" || !matches(input3, "run-command") || active2?.type !== "run-command") return;
+        const outcome = commandOutcome(active2.mode, active2.onFail, input3);
         const detail = outcome.result === "unclear" ? `${block2.title} did not return an exit code` : `${block2.title} exited ${input3.exitCode}`;
-        const data = { command: active.command, exitCode: input3.exitCode, durationMs: input3.durationMs };
+        const data = { command: active2.command, exitCode: input3.exitCode, durationMs: input3.durationMs };
         event({ kind: "command", action: input3.timedOut ? "timed-out" : "finished", text: detail, actor: "conductor", data });
         switch (outcome.next) {
           case "fallback":
@@ -25006,244 +26158,10 @@ function compareAdmissions(a, b) {
 }
 
 // src/worker/factory-settings.ts
-import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
-import { lstat as lstat2, mkdir as mkdir2, readFile as readFile2, realpath, stat, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname3, join as join5 } from "node:path";
+import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
+import { lstat as lstat2, mkdir as mkdir2, readFile as readFile3, realpath, stat, unlink as unlink3 } from "node:fs/promises";
+import { dirname as dirname4, join as join6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-
-// src/worker/atomic-write.ts
-import { open as open2, rename, unlink } from "node:fs/promises";
-import { dirname as dirname2 } from "node:path";
-async function syncDirectory(dir) {
-  let handle;
-  try {
-    handle = await open2(dir, "r");
-    await handle.sync();
-  } catch (error62) {
-    if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
-  } finally {
-    await handle?.close();
-  }
-}
-async function writeAtomic(file2, text2, beforeReplace, durable = false) {
-  const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  const handle = await open2(temp, "wx", 384);
-  try {
-    try {
-      await handle.writeFile(text2);
-      if (durable) await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    if (beforeReplace) await beforeReplace(temp);
-    await rename(temp, file2);
-    if (durable) await syncDirectory(dirname2(file2));
-  } catch (error62) {
-    await unlink(temp).catch(() => void 0);
-    throw error62;
-  }
-}
-
-// src/worker/work-lock.ts
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open as open3, readFile, readdir, rmdir, unlink as unlink2 } from "node:fs/promises";
-import { hostname as hostname3 } from "node:os";
-import { join as join4 } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-var WORK_LOCK_ATTEMPTS = 5;
-var WORK_LOCK_RETRY_MS = 20;
-var workstreamDeleteJournalDir = "workstream-deletes";
-var workstreamDeleteKey = (value) => digestBrief(value).slice("sha256:".length);
-async function assertWorkstreamWriteAdmitted(dir, stateRoot, target4) {
-  const folder = join4(dir, workstreamDeleteJournalDir);
-  if (!validateFactoryPaths(stateRoot, dir) || !validateFactoryPaths(void 0, folder)) return;
-  for (const entry of await readdir(folder)) {
-    if (!/^[a-f0-9]{64}$/.test(entry)) continue;
-    const operation2 = join4(folder, entry);
-    const pending = join4(operation2, "pending");
-    if (!validateFactoryPaths(void 0, operation2) || !validateFactoryPaths(void 0, pending)) continue;
-    const has = async (key5) => lstat(join4(pending, workstreamDeleteKey(key5))).then(() => true, (error62) => {
-      if (error62.code === "ENOENT") return false;
-      throw new Error(`Cannot inspect workstream deletion ${entry}.`, { cause: error62 });
-    });
-    if (target4.itemId && await has(["item", target4.itemId]) || target4.workstream && (target4.projectId && await has(["project", target4.projectId, target4.workstream]) || target4.projectId == null && target4.projectPath && await has(["path", target4.projectPath, target4.workstream]))) throw new Error(`Retry pending workstream deletion ${entry} before making this change.`);
-  }
-}
-var WorkLockBusyError = class extends Error {
-  path;
-  ownerPid;
-  constructor(path, ownerPid) {
-    super(
-      ownerPid !== null ? `The Conductor state lock ${path} is held by another worker (pid ${ownerPid}).` : `The Conductor state lock ${path} is held by another worker.`
-    );
-    this.name = "WorkLockBusyError";
-    this.path = path;
-    this.ownerPid = ownerPid;
-  }
-};
-function parseOwner(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const record2 = parsed;
-  if (typeof record2.pid !== "number" || !Number.isInteger(record2.pid) || record2.pid <= 0) return null;
-  if (typeof record2.token !== "string" || record2.token.trim() === "") return null;
-  if (typeof record2.createdAt !== "string" || !isTimestamp(record2.createdAt)) return null;
-  if (typeof record2.hostname !== "string" || !record2.hostname.trim()) return null;
-  return {
-    pid: record2.pid,
-    token: record2.token,
-    createdAt: record2.createdAt,
-    hostname: record2.hostname
-  };
-}
-async function readOwner(dir, stateRoot) {
-  const exists2 = validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-  if (!exists2) return null;
-  try {
-    return parseOwner(await readFile(workLockOwnerFile(dir), "utf8"));
-  } catch {
-    return null;
-  }
-}
-async function identityOf(path) {
-  const { dev, ino } = await lstat(path, { bigint: true });
-  return { dev, ino };
-}
-async function stillOurs(path, ours, check2) {
-  if (!proves(ours)) return false;
-  check2();
-  let now2;
-  try {
-    now2 = await identityOf(path);
-  } catch (error62) {
-    if (errorCode(error62) === "ENOENT") return false;
-    throw error62;
-  }
-  return proves(now2) && now2.dev === ours.dev && now2.ino === ours.ino;
-}
-function proves(identity) {
-  return typeof identity?.dev === "bigint" && typeof identity.ino === "bigint" && identity.ino !== 0n;
-}
-async function exists(path) {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error62) {
-    if (errorCode(error62) === "ENOENT") return false;
-    throw error62;
-  }
-}
-function errorCode(error62) {
-  return typeof error62 === "object" && error62 !== null && "code" in error62 && typeof error62.code === "string" ? error62.code : void 0;
-}
-async function acquireWorkLock(dir, options = {}) {
-  const { stateRoot, log = () => {
-  }, sleep: sleep2 = delay, loggedBusy } = options;
-  const lockPath = workLockDir(dir);
-  const ownerPath = workLockOwnerFile(dir);
-  validateFactoryPaths(stateRoot, dir, "work.lock");
-  if (!validateFactoryPaths(stateRoot, dir)) {
-    await mkdir(dir, { recursive: true, mode: 448 });
-    validateFactoryPaths(stateRoot, dir, "work.lock");
-  }
-  for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
-    validateFactoryPaths(stateRoot, dir, "work.lock");
-    try {
-      await mkdir(lockPath, { mode: 448 });
-    } catch (error62) {
-      if (errorCode(error62) !== "EEXIST") throw error62;
-      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-      if (attempt < WORK_LOCK_ATTEMPTS - 1) {
-        await sleep2(WORK_LOCK_RETRY_MS);
-        continue;
-      }
-      const existing = await readOwner(dir, stateRoot);
-      const busy4 = new WorkLockBusyError(lockPath, existing?.pid ?? null);
-      const key5 = existing ? `${lockPath}\0${existing.token}` : lockPath;
-      if (!loggedBusy?.has(key5)) {
-        loggedBusy?.add(key5);
-        log(busy4.message);
-      }
-      throw busy4;
-    }
-    const owner = {
-      pid: process.pid,
-      token: randomUUID(),
-      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-      hostname: hostname3()
-    };
-    const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
-    const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-    let lockId;
-    let ownerId;
-    let handle;
-    try {
-      lockId = await identityOf(lockPath);
-      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-      handle = await open3(ownerPath, "wx", 384);
-      const { dev, ino } = await handle.stat({ bigint: true });
-      ownerId = { dev, ino };
-      await handle.writeFile(`${JSON.stringify(owner, null, 2)}
-`, "utf8");
-      await handle.close();
-      handle = void 0;
-    } catch (writeError) {
-      if (handle) {
-        try {
-          await handle.close();
-        } catch {
-        }
-      }
-      try {
-        if (!proves(lockId) || ownerId !== void 0 && !proves(ownerId)) {
-          log(`work-lock: left ${lockPath} in place after owner write failure: the filesystem gives no file identity to prove it is this worker's`);
-        } else {
-          if (ownerId && await stillOurs(ownerPath, ownerId, checkOwner)) await unlink2(ownerPath);
-          if (await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
-          else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
-        }
-      } catch (cleanupError) {
-        log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
-      }
-      throw writeError;
-    }
-    let released = false;
-    const ourLock = lockId;
-    const ourOwner = ownerId;
-    return {
-      path: lockPath,
-      owner,
-      async release() {
-        if (released) return;
-        released = true;
-        try {
-          if (!proves(ourLock) || !proves(ourOwner)) {
-            log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
-            return;
-          }
-          if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
-            await unlink2(ownerPath);
-          } else if (await exists(ownerPath)) {
-            log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
-            return;
-          }
-          if (await stillOurs(lockPath, ourLock, checkLock)) await rmdir(lockPath);
-          else log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
-        } catch (releaseError) {
-          log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
-        }
-      }
-    };
-  }
-  throw new WorkLockBusyError(lockPath, null);
-}
-
-// src/worker/factory-settings.ts
 var messages = {
   invalid_json: "Factory settings are not valid JSON.",
   invalid_settings: "Factory settings do not match the v1 schema.",
@@ -25267,7 +26185,7 @@ var settingsIntentSchema = external_exports.strictObject({
 });
 var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 var pendingSaves = /* @__PURE__ */ new Map();
-var settingsPath = (root) => join5(root, PROJECT_DIR, "factory.json");
+var settingsPath = (root) => join6(root, PROJECT_DIR, "factory.json");
 function failure2(code, path) {
   return { ok: false, error: { code, path, message: messages[code] } };
 }
@@ -25296,19 +26214,19 @@ async function lstatIfPresent(path) {
   }
 }
 function revisionOf(bytes, file2) {
-  return createHash3("sha256").update(`${file2.dev}:${file2.ino}:${file2.birthtimeNs}:`).update(bytes).digest("hex");
+  return createHash4("sha256").update(`${file2.dev}:${file2.ino}:${file2.birthtimeNs}:`).update(bytes).digest("hex");
 }
 async function inspect(path) {
   let bytes;
   let revision;
   try {
-    const projectDir = await lstatIfPresent(dirname3(path));
+    const projectDir = await lstatIfPresent(dirname4(path));
     if (!projectDir) return { ok: true, projectDirMissing: true };
     if (!projectDir.isDirectory()) return failure2("read_failed", path);
     const file2 = await lstatIfPresent(path);
     if (!file2) return { ok: true, projectDirMissing: false };
     if (!file2.isFile()) return failure2("read_failed", path);
-    bytes = await readFile2(path);
+    bytes = await readFile3(path);
     const after = await lstatIfPresent(path);
     if (!after || file2.dev !== after.dev || file2.ino !== after.ino || file2.birthtimeNs !== after.birthtimeNs || file2.mtimeNs !== after.mtimeNs || file2.size !== after.size) return failure2("read_failed", path);
     revision = revisionOf(bytes, file2);
@@ -25358,7 +26276,7 @@ async function saveAt(path, edit, options, beforeReplace) {
   }
   let writtenRevision = "";
   try {
-    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname3(path));
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname4(path));
     const json2 = JSON.stringify(settings, null, 2) + "\n";
     await writeAtomic(path, json2, async (stagedFile) => {
       writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
@@ -25378,10 +26296,10 @@ async function fileIdentity(path) {
   }
 }
 async function readIntent(path) {
-  if (validateStateFile(path)) return settingsIntentSchema.parse(JSON.parse(await readFile2(path, "utf8")));
+  if (validateStateFile(path)) return settingsIntentSchema.parse(JSON.parse(await readFile3(path, "utf8")));
 }
 async function withAuditLock(namespace, work) {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace) });
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname4(namespace) });
   try {
     return await work();
   } finally {
@@ -25389,7 +26307,7 @@ async function withAuditLock(namespace, work) {
   }
 }
 async function saveWithAudit(path, edit, options, audit) {
-  const journal = join5(audit.namespace, `settings-save-${createHash3("sha256").update(path).digest("hex")}.json`);
+  const journal = join6(audit.namespace, `settings-save-${createHash4("sha256").update(path).digest("hex")}.json`);
   for (; ; ) {
     const step2 = await withAuditLock(audit.namespace, async () => {
       let pending;
@@ -25517,10 +26435,10 @@ function factoryStaffingAllowed(items, state, run, now2) {
 
 // src/worker/plan-import.ts
 import { execFile as execFile2 } from "node:child_process";
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import { lstat as lstat3, open as open4, realpath as realpath2 } from "node:fs/promises";
-import { join as join7, relative as relative2, sep as sep2 } from "node:path";
+import { join as join8, relative as relative2, sep as sep2 } from "node:path";
 import { promisify } from "node:util";
 
 // docs/designs/project/canvas.json
@@ -25798,20 +26716,20 @@ function refs(text2, prefix2 = "") {
 }
 function fields(block2, required2, optional2, report) {
   const values = /* @__PURE__ */ new Map();
-  let active;
+  let active2;
   for (const row3 of block2.body) {
     if (!row3.text.trim()) continue;
     const field = /^[-*+]\s+([^:]+):\s*(.*)$/.exec(row3.text);
     if (field) {
       const name2 = field[1];
-      active = void 0;
+      active2 = void 0;
       if (!required2.includes(name2) && !optional2.includes(name2)) report("FIELD_KEY", row3.line, `Unknown field: ${name2}.`);
       else if (values.has(name2)) report("FIELD_DUPLICATE", row3.line, `Duplicate field: ${name2}.`);
       else {
-        active = { line: row3.line, text: field[2] };
-        values.set(name2, active);
+        active2 = { line: row3.line, text: field[2] };
+        values.set(name2, active2);
       }
-    } else if (active && /^\s/.test(row3.text)) active.text += `
+    } else if (active2 && /^\s/.test(row3.text)) active2.text += `
 ${row3.text.trim()}`;
     else report("FIELD_KEY", row3.line, "Expected a field bullet or its indented continuation.");
   }
@@ -26213,13 +27131,13 @@ none
 `;
 
 // src/worker/teams.ts
-import { createHash as createHash4 } from "node:crypto";
-import { mkdir as mkdir3, readdir as readdir2, readFile as readFile3, writeFile } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { createHash as createHash5 } from "node:crypto";
+import { mkdir as mkdir3, readdir as readdir2, readFile as readFile4, writeFile } from "node:fs/promises";
+import { join as join7 } from "node:path";
 var TeamDirectoryReadError = class extends Error {
 };
 async function teamFiles(root) {
-  const dir = join6(root, TEAMS_DIR);
+  const dir = join7(root, TEAMS_DIR);
   const entries = await readdir2(dir, { withFileTypes: true }).catch((error62) => {
     if (error62.code === "ENOENT") return [];
     throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
@@ -26234,8 +27152,8 @@ async function teamFiles(root) {
     let digest6;
     try {
       if (!entry.isFile()) throw new Error("Not a regular file.");
-      const bytes = await readFile3(join6(dir, name2));
-      digest6 = createHash4("sha256").update(bytes).digest("hex");
+      const bytes = await readFile4(join7(dir, name2));
+      digest6 = createHash5("sha256").update(bytes).digest("hex");
       text2 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch (reason2) {
       const error62 = reason2;
@@ -26252,7 +27170,7 @@ function findTeamFile(files, name2) {
   return files.find((candidate) => candidate.file === name2 || candidate.title.toLowerCase() === key5 || candidate.file.toLowerCase().endsWith(`/${key5}${TEAM_SUFFIX}`));
 }
 async function ensureIgnored(root) {
-  const ignore = join6(root, PROJECT_DIR, ".gitignore");
+  const ignore = join7(root, PROJECT_DIR, ".gitignore");
   await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
 }
 async function projectStartProblems(root, team) {
@@ -26267,18 +27185,18 @@ async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot 
   if (!checked2.ok) throw new Error(checked2.errors.join("\n"));
   const problems = await projectStartProblems(projectRoot, checked2.team);
   if (problems.length) throw new Error(problems.join("\n"));
-  await mkdir3(join6(root, TEAMS_DIR), { recursive: true });
+  await mkdir3(join7(root, TEAMS_DIR), { recursive: true });
   await ensureIgnored(root);
   const text2 = serializeTeam(checked2.team);
   if (file2) {
-    await writeFile(join6(root, file2), text2);
+    await writeFile(join7(root, file2), text2);
     return file2;
   }
   const stem = slug2 ?? teamFileName(teamTitle(checked2.team)).slice(0, -TEAM_SUFFIX.length);
   for (let index = 1; ; index += 1) {
     const relative6 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
     try {
-      await writeFile(join6(root, relative6), text2, { flag: "wx" });
+      await writeFile(join7(root, relative6), text2, { flag: "wx" });
       return relative6;
     } catch (error62) {
       if (error62.code !== "EEXIST") throw error62;
@@ -26392,7 +27310,7 @@ function seedPresets(orca2) {
 async function teamOfLead(orca2, lead) {
   const source = lead.source;
   if (source.kind === "file") {
-    const parsed = parseTeam(await readFile3(join6(lead.path, source.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile4(join7(lead.path, source.file), "utf8").catch(() => ""));
     if (parsed.ok) return { team: parsed.team, source: source.file };
     return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
   }
@@ -26458,7 +27376,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
   if (!parts.length || /^(?:\/|[a-z]:)|\0/i.test(raw) || parts.includes("..")) throw new Error("Use a file path relative to the workspace root.");
   let target4 = root;
   for (const [index, part] of parts.entries()) {
-    target4 = join7(target4, part);
+    target4 = join8(target4, part);
     const info = await lstat3(target4);
     if (info.isSymbolicLink()) throw new Error("Symlinks are not allowed in the import path.");
     if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) throw new Error("The import path must name a regular file.");
@@ -26469,7 +27387,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
     const actual = await realpath2(target4);
     const inside = relative2(root, actual);
     const current = await lstat3(target4);
-    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join7(root, inside) !== actual) {
+    if (!info.isFile() || !current.isFile() || current.ino !== info.ino || current.dev !== info.dev || inside === ".." || inside.startsWith(`..${sep2}`) || join8(root, inside) !== actual) {
       throw new Error("The import path no longer names a regular file inside the workspace.");
     }
     if (maxBytes === void 0) return { path: parts.join("/"), bytes: await file2.readFile() };
@@ -26495,7 +27413,7 @@ async function readWorkspaceFile(root, path, maxBytes) {
 async function readPlan(root, path) {
   if (!path.endsWith(".md")) throw new Error("A plan must be a .md file.");
   const file2 = await readWorkspaceFile(root, path, MAX_PLAN_BYTES);
-  return { ...file2, digest: `sha256:${createHash5("sha256").update(file2.bytes).digest("hex")}` };
+  return { ...file2, digest: `sha256:${createHash6("sha256").update(file2.bytes).digest("hex")}` };
 }
 async function readPlanDigest(root, path) {
   return (await readPlan(await realpath2(root), path)).digest;
@@ -27188,8 +28106,8 @@ Could not load ${problem.part}: ${problem.message}`);
 
 // src/worker/store.ts
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync2 } from "node:fs";
-import { readdir as readdir3, readFile as readFile4, rename as rename2, unlink as unlink4 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { readdir as readdir3, readFile as readFile5, rename as rename3, unlink as unlink4 } from "node:fs/promises";
+import { join as join9 } from "node:path";
 
 // src/shared/flow.ts
 var MAX_EVENTS = 400;
@@ -27495,10 +28413,10 @@ var Store = class {
   constructor(dir, report = console.warn) {
     this.dir = dir;
     this.report = report;
-    this.archiveDir = join8(dir, "archive");
+    this.archiveDir = join9(dir, "archive");
     const archive = lstatSync3(this.archiveDir, { throwIfNoEntry: false });
     if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
-    mkdirSync2(join8(dir, "runs"), { recursive: true });
+    mkdirSync2(join9(dir, "runs"), { recursive: true });
     if (!archive) mkdirSync2(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
@@ -27519,13 +28437,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile4(join8(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile5(join9(this.dir, "index.json"), "utf8")) };
       } catch {
       }
-      for (const name2 of await readdir3(join8(this.dir, "runs")).catch(() => [])) {
+      for (const name2 of await readdir3(join9(this.dir, "runs")).catch(() => [])) {
         if (!name2.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile4(join8(this.dir, "runs", name2), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile5(join9(this.dir, "runs", name2), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -27541,9 +28459,9 @@ var Store = class {
   /** Recovery checks the actual reserved file, not just the store's in-memory index. */
   async readReservedRun(id9) {
     if (!ARCHIVED_RUN_ID.test(id9)) throw new Error("Invalid reserved run id.");
-    const path = join8(this.dir, "runs", `${id9}.json`);
+    const path = join9(this.dir, "runs", `${id9}.json`);
     if (!validateStateFile(path)) return await this.readArchived(id9) ?? void 0;
-    const run = normalizeRun(JSON.parse(await readFile4(path, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile5(path, "utf8")));
     if (run.id !== id9) throw new Error("The reserved run file has a different identity.");
     return run;
   }
@@ -27629,7 +28547,7 @@ var Store = class {
   }
   create(created) {
     return this.queueRun(created.id, async () => {
-      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join8(this.dir, "runs", `${created.id}.json`))) {
+      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join9(this.dir, "runs", `${created.id}.json`))) {
         throw new Error(`Run ${created.id} already exists.`);
       }
       const lead = this.lead(created.leadAgentId);
@@ -27720,7 +28638,7 @@ var Store = class {
   }
   async save(run) {
     const saved = run.itemId === null ? { ...run, itemId: void 0 } : run;
-    const path = join8(this.dir, "runs", `${run.id}.json`);
+    const path = join9(this.dir, "runs", `${run.id}.json`);
     try {
       await writeAtomic(path, JSON.stringify(saved, null, 2) + "\n", void 0, !!run.stop || !!run.pendingAgentEffects?.length);
     } catch (error62) {
@@ -27745,10 +28663,10 @@ var Store = class {
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id9} has pending plan vote events.`);
       if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id9} has pending Stop cleanup.`);
       if (!ARCHIVED_RUN_ID.test(id9)) throw new Error(`Invalid run id: ${id9}`);
-      const path = join8(this.archiveDir, `${id9}.json`);
+      const path = join9(this.archiveDir, `${id9}.json`);
       if (validateStateFile(path)) throw new Error(`Run ${id9} is already in the archive.`);
       const row3 = archiveRow(run, this.lead(run.leadAgentId));
-      await rename2(join8(this.dir, "runs", `${id9}.json`), path);
+      await rename3(join9(this.dir, "runs", `${id9}.json`), path);
       this.archiveIndex.set(id9, row3);
       this.rememberArchivedRetry(run);
       this.runs.delete(id9);
@@ -27760,10 +28678,10 @@ var Store = class {
   removeArchived(id9) {
     if (!ARCHIVED_RUN_ID.test(id9)) return Promise.reject(new Error(`Invalid run id: ${id9}`));
     return this.queueRun(id9, async () => {
-      if (this.runs.has(id9) || validateStateFile(join8(this.dir, "runs", `${id9}.json`))) {
+      if (this.runs.has(id9) || validateStateFile(join9(this.dir, "runs", `${id9}.json`))) {
         throw new Error(`Run ${id9} is still in runs.`);
       }
-      const path = join8(this.archiveDir, `${id9}.json`);
+      const path = join9(this.archiveDir, `${id9}.json`);
       if (!validateStateFile(path) || !this.archiveIndex.get(id9)) throw new Error(`Archived run ${id9} was not found.`);
       await unlink4(path);
       this.archiveIndex.delete(id9);
@@ -27782,21 +28700,21 @@ var Store = class {
       throw new Error("Archive contains unreadable or unindexed runs.");
     }
     for (const row3 of archived) {
-      const path = join8(this.archiveDir, `${row3.id}.json`);
+      const path = join9(this.archiveDir, `${row3.id}.json`);
       if (!validateStateFile(path)) throw new Error(`Archived run ${row3.id} is missing.`);
-      const raw = JSON.parse(await readFile4(path, "utf8"));
+      const raw = JSON.parse(await readFile5(path, "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== row3.id || !("status" in raw) || raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid archived run ${row3.id}.`);
       }
     }
-    const names = (await readdir3(join8(this.dir, "runs"))).filter((name2) => name2.endsWith(".json"));
+    const names = (await readdir3(join9(this.dir, "runs"))).filter((name2) => name2.endsWith(".json"));
     if (names.length !== this.runs.size || names.some((name2) => !ARCHIVED_RUN_ID.test(name2.slice(0, -5)) || !this.runs.has(name2.slice(0, -5)))) {
       throw new Error("Runs contain unreadable or unindexed records.");
     }
     for (const name2 of names) {
       const id9 = name2.slice(0, -5);
-      if (!validateStateFile(join8(this.dir, "runs", name2))) throw new Error(`Run ${id9} is missing.`);
-      const raw = JSON.parse(await readFile4(join8(this.dir, "runs", name2), "utf8"));
+      if (!validateStateFile(join9(this.dir, "runs", name2))) throw new Error(`Run ${id9} is missing.`);
+      const raw = JSON.parse(await readFile5(join9(this.dir, "runs", name2), "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== id9 || !("status" in raw) || raw.status !== "active" && raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid run ${id9}.`);
       }
@@ -27823,19 +28741,19 @@ var Store = class {
   }
   async readArchived(id9) {
     if (!ARCHIVED_RUN_ID.test(id9)) return void 0;
-    const path = join8(this.archiveDir, `${id9}.json`);
+    const path = join9(this.archiveDir, `${id9}.json`);
     if (!validateStateFile(path)) return void 0;
-    const run = normalizeRun(JSON.parse(await readFile4(path, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile5(path, "utf8")));
     if (run.id !== id9 || run.status !== "closed") throw new Error(`Invalid archived run ${id9}.`);
     return run;
   }
   async loadArchiveIndex() {
-    const path = join8(this.archiveDir, "index.json");
+    const path = join9(this.archiveDir, "index.json");
     const ids = new Set((await readdir3(this.archiveDir)).filter((name2) => name2.endsWith(".json")).map((name2) => name2.slice(0, -5)).filter((id9) => ARCHIVED_RUN_ID.test(id9)));
     let keepRows = false;
     let keepReceipts = false;
     if (validateStateFile(path)) {
-      const parsed = await readFile4(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
+      const parsed = await readFile5(path, "utf8").then((text2) => archiveIndexSchema.parse(JSON.parse(text2))).catch(() => void 0);
       const { rows } = parsed ?? {};
       if (rows?.length === ids.size && new Set(rows.map((row3) => row3.id)).size === ids.size && rows.every((row3) => ids.has(row3.id))) {
         keepRows = true;
@@ -27862,7 +28780,7 @@ var Store = class {
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join8(this.archiveDir, "index.json"), JSON.stringify({
+    const save = () => writeAtomic(join9(this.archiveDir, "index.json"), JSON.stringify({
       version: 2,
       rows: [...this.archiveIndex.values()].filter(Boolean),
       retryReceipts: this.archivedRetryReceipts
@@ -27892,7 +28810,7 @@ var Store = class {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
       const draft = { leads: { ...this.index.leads }, members: { ...this.index.members }, launches: { ...this.index.launches }, planners: { ...this.index.planners } };
       if (change(draft) === false) return;
-      await writeAtomic(join8(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n", void 0, durable);
+      await writeAtomic(join9(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n", void 0, durable);
       this.index = draft;
       this.onChange(null);
     });
@@ -28556,8 +29474,8 @@ function endRunByOwner(store2, runId, intent) {
 }
 
 // src/worker/work-items.ts
-import { mkdir as mkdir4, readdir as readdir4, readFile as readFile5 } from "node:fs/promises";
-import { join as join9 } from "node:path";
+import { mkdir as mkdir4, readdir as readdir4, readFile as readFile6 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 var id4 = external_exports.string().min(1);
 var ordinal = external_exports.int().nonnegative();
@@ -28740,9 +29658,9 @@ var WorkItems = class {
   }
   async *records() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items")) return;
-    for (const name2 of await readdir4(join9(this.dir, "items"))) {
+    for (const name2 of await readdir4(join10(this.dir, "items"))) {
       if (!name2.endsWith(".json")) continue;
-      const path = join9(this.dir, "items", name2);
+      const path = join10(this.dir, "items", name2);
       const id9 = name2.slice(0, -5);
       const record2 = isWorkItemId(id9) ? await this.read(id9) : void 0;
       if (record2) {
@@ -28938,7 +29856,7 @@ var WorkItems = class {
     const claimed = /* @__PURE__ */ new Set();
     let names;
     try {
-      names = await readdir4(join9(this.dir, "items"));
+      names = await readdir4(join10(this.dir, "items"));
     } catch (error62) {
       if (error62.code === "ENOENT") return claimed;
       throw error62;
@@ -28948,7 +29866,7 @@ var WorkItems = class {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name2)) continue;
       const basename2 = name2.slice(0, -5);
       if (isWorkItemId(basename2)) claimed.add(basename2);
-      const raw = await readFile5(join9(this.dir, "items", name2), "utf8");
+      const raw = await readFile6(join10(this.dir, "items", name2), "utf8");
       try {
         const parsed = JSON.parse(raw);
         const saved = typeof parsed === "object" && parsed !== null && "recordVersion" in parsed && "item" in parsed ? parsed.item : parsed;
@@ -28964,7 +29882,7 @@ var WorkItems = class {
   async read(id9) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id9}.json`)) return void 0;
     const path = workItemFile(this.dir, id9);
-    const raw = await readFile5(path, "utf8");
+    const raw = await readFile6(path, "utf8");
     let record2 = null;
     try {
       const parsed = JSON.parse(raw);
@@ -29004,7 +29922,7 @@ var WorkItems = class {
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
-        await mkdir4(join9(this.dir, "items"), { recursive: true, mode: 448 });
+        await mkdir4(join10(this.dir, "items"), { recursive: true, mode: 448 });
       }
       if (matches) {
         for await (const record2 of this.records()) {
@@ -29139,17 +30057,17 @@ var WorkItems = class {
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
     const lease = {};
     activeFlowLeases.set(lease, lock.path);
-    let active = true;
+    let active2 = true;
     let changed = false;
     try {
       return await task(async (id9, flow, status, now2, commit) => {
-        if (!active) throw new Error("The flow lock is no longer held.");
+        if (!active2) throw new Error("The flow lock is no longer held.");
         const result2 = await this.saveFlowLocked(id9, flow, status, now2, commit);
         changed ||= result2.changed;
         return result2.item;
       }, lease);
     } finally {
-      active = false;
+      active2 = false;
       activeFlowLeases.delete(lease);
       await lock.release();
       if (changed) this.onChange?.();
@@ -29380,8 +30298,8 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
       if (run?.stop) throw new ApprovalActionRefused("stale", "The run is stopping.");
       const leadId = run?.leadAgentId ?? stage?.leadId ?? null;
       const lead = store2.lead(leadId);
-      const active = leadId ? store2.leadRun(leadId, true) : void 0;
-      if (active && active.itemId !== item2.id) {
+      const active2 = leadId ? store2.leadRun(leadId, true) : void 0;
+      if (active2 && active2.itemId !== item2.id) {
         throw new ApprovalActionRefused("stale", "The recorded lead is now serving another item.");
       }
       const terminalIds = new Set(run?.members.map(({ agentId }) => agentId));
@@ -29651,12 +30569,12 @@ async function factoryRoot(adapter, selector2 = {}) {
 
 // src/worker/factory-state.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFile as readFile7 } from "node:fs/promises";
-import { join as join11 } from "node:path";
+import { readFile as readFile8 } from "node:fs/promises";
+import { join as join12 } from "node:path";
 
 // src/worker/event-log.ts
-import { mkdir as mkdir5, open as open5, readdir as readdir5, readFile as readFile6 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { mkdir as mkdir5, open as open5, readdir as readdir5, readFile as readFile7 } from "node:fs/promises";
+import { join as join11 } from "node:path";
 var slotId = (month, slot) => `${month}-${String(slot).padStart(6, "0")}`;
 var eventScopeSchema = external_exports.union([
   external_exports.strictObject({ projectId: external_exports.string().min(1) }),
@@ -29673,7 +30591,7 @@ var EventLog = class {
   onChange;
   async lines(month) {
     const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
-    const text2 = found ? await readFile6(eventMonthFile(this.dir, month), "utf8") : "";
+    const text2 = found ? await readFile7(eventMonthFile(this.dir, month), "utf8") : "";
     if (!text2) return { lines: [], separator: "" };
     const lines = text2.split("\n");
     const terminated = lines.at(-1) === "";
@@ -29713,8 +30631,8 @@ var EventLog = class {
     if (!cache || compareTimestamps(at3, cache.at) < 0) {
       cache = { at: at3, latest: /* @__PURE__ */ new Map(), future: [] };
       this.automationCache = cache;
-      const active = cache;
-      active.loading = (async () => {
+      const active2 = cache;
+      active2.loading = (async () => {
         for (const month of await this.months()) {
           const { lines } = await this.lines(month);
           for (let index = lines.length - 1; index >= 0; index--) {
@@ -29724,12 +30642,12 @@ var EventLog = class {
         }
       })();
       try {
-        await active.loading;
+        await active2.loading;
       } catch (error62) {
-        if (this.automationCache === active) this.automationCache = void 0;
+        if (this.automationCache === active2) this.automationCache = void 0;
         throw error62;
       } finally {
-        active.loading = void 0;
+        active2.loading = void 0;
       }
     } else if (compareTimestamps(at3, cache.at) > 0) {
       cache.at = at3;
@@ -29749,7 +30667,7 @@ var EventLog = class {
   }
   async months() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
-    return (await readdir5(join10(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).map((name2) => name2.slice(0, -6)).sort().reverse();
+    return (await readdir5(join11(this.dir, "events"))).filter((name2) => name2.endsWith(".jsonl") && isEventMonth(name2.slice(0, -6))).map((name2) => name2.slice(0, -6)).sort().reverse();
   }
   // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
   async findOperation(operationId) {
@@ -29780,7 +30698,7 @@ var EventLog = class {
       }
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir5(join10(this.dir, "events"), { recursive: true, mode: 448 });
+        await mkdir5(join11(this.dir, "events"), { recursive: true, mode: 448 });
         if (lease) await syncDirectory(this.dir);
       }
       const { lines, separator } = await this.lines(month);
@@ -29796,7 +30714,7 @@ var EventLog = class {
       } finally {
         await file2.close();
       }
-      if (lease) await syncDirectory(join10(this.dir, "events"));
+      if (lease) await syncDirectory(join11(this.dir, "events"));
     } finally {
       await lock?.release();
     }
@@ -29936,20 +30854,20 @@ var FactoryWriter = class {
 };
 
 // src/worker/factory-state.ts
-var timestamp3 = external_exports.string().refine(isTimestamp);
+var timestamp4 = external_exports.string().refine(isTimestamp);
 var operation = external_exports.string().min(1);
 var auditSchema2 = external_exports.strictObject({
   id: operation,
   action: external_exports.enum(["paused", "resumed"]),
-  at: timestamp3,
+  at: timestamp4,
   heldCount: external_exports.int().nonnegative(),
   source: external_exports.enum(["panel", "cli", "socket"]).optional()
 });
 var projectStateSchema = external_exports.strictObject({
   paused: external_exports.boolean(),
-  since: timestamp3.nullable(),
-  updatedAt: timestamp3,
-  resume: external_exports.strictObject({ operationId: operation, startedAt: timestamp3, source: external_exports.enum(["panel", "cli", "socket"]).optional() }).nullable().default(null),
+  since: timestamp4.nullable(),
+  updatedAt: timestamp4,
+  resume: external_exports.strictObject({ operationId: operation, startedAt: timestamp4, source: external_exports.enum(["panel", "cli", "socket"]).optional() }).nullable().default(null),
   completedResumeIds: external_exports.array(operation).optional(),
   pauseGeneration: operation.optional(),
   outbox: external_exports.array(auditSchema2).optional()
@@ -29974,7 +30892,7 @@ var FactoryState = class {
   constructor(root, namespace, audit) {
     this.root = root;
     this.namespace = namespace;
-    this.path = join11(root, "factory-state.json");
+    this.path = join12(root, "factory-state.json");
     if (audit) this.audit = audit;
     else {
       const items = new WorkItems(namespace, { stateRoot: root });
@@ -29990,7 +30908,7 @@ var FactoryState = class {
     try {
       validateFactoryPaths(this.root, this.namespace);
       if (!validateStateFile(this.path)) return { ok: true, state: { version: 1, projects: {} } };
-      const state = stateSchema.parse(JSON.parse(await readFile7(this.path, "utf8")));
+      const state = stateSchema.parse(JSON.parse(await readFile8(this.path, "utf8")));
       return { ok: true, state };
     } catch {
       return this.failure("state_unreadable");
@@ -30964,8 +31882,8 @@ function evaluateStageExit(run, how, settings, lookup) {
 
 // src/worker/collab.ts
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { readFile as readFile10 } from "node:fs/promises";
-import { isAbsolute as isAbsolute4, join as join14 } from "node:path";
+import { readFile as readFile11 } from "node:fs/promises";
+import { isAbsolute as isAbsolute4, join as join15 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/worker/orchestra.ts
@@ -31174,8 +32092,8 @@ var Orchestra = class {
 // src/worker/stage-runner.ts
 import { execFile as execFile3 } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { readFile as readFile8, writeFile as writeFile2 } from "node:fs/promises";
-import { join as join12 } from "node:path";
+import { readFile as readFile9, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join13 } from "node:path";
 import { promisify as promisify2 } from "node:util";
 
 // src/shared/stage-brief.ts
@@ -31330,7 +32248,7 @@ var StageRefused = class extends Error {
 };
 var PRE_LAUNCH_ATTEMPTS = 3;
 async function secret(dir, create) {
-  const file2 = join12(dir, "factory-stage.key");
+  const file2 = join13(dir, "factory-stage.key");
   if (!validateStateFile(file2)) {
     if (!create) return null;
     await writeFile2(file2, randomBytes(32), { flag: "wx", mode: 384 }).catch((error62) => {
@@ -31338,7 +32256,7 @@ async function secret(dir, create) {
     });
     if (!validateStateFile(file2)) return null;
   }
-  const key5 = await readFile8(file2);
+  const key5 = await readFile9(file2);
   return key5.length === 32 ? key5 : null;
 }
 function sign(key5, lead, binding) {
@@ -31854,13 +32772,13 @@ function createRoleStartCheck({ store: store2, commands, settings, advance: adva
 }
 
 // src/worker/transcripts.ts
-import { readFile as readFile9 } from "node:fs/promises";
+import { readFile as readFile10 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 function claudeProjectDirs(cwd) {
-  const base = process.env.CLAUDE_CONFIG_DIR || join13(homedir3(), ".claude");
+  const base = process.env.CLAUDE_CONFIG_DIR || join14(homedir3(), ".claude");
   const variants = /* @__PURE__ */ new Set([cwd, cwd.replace(/^\/private\//, "/"), cwd.startsWith("/tmp/") ? `/private${cwd}` : cwd]);
-  return [...variants].map((dir) => join13(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
+  return [...variants].map((dir) => join14(base, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
 }
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -31872,7 +32790,7 @@ async function claudeTranscript(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile9(join13(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile10(join14(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -31897,7 +32815,7 @@ async function claudeTurn(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile9(join13(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile10(join14(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -32540,9 +33458,9 @@ function admitsAgentWork(run, lead) {
   return latest?.status === "active" && !latest.stop && latest.createdAt === run.createdAt && store.leadRun(run.leadAgentId, false)?.id === run.id && store.lead(run.leadAgentId)?.createdAt === lead.createdAt;
 }
 async function closeActive(leadId, runs = store) {
-  const active = runs.leadRun(leadId, true);
-  if (!active) return { error: null, closedId: null };
-  const closed = await runs.mutate(active.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
+  const active2 = runs.leadRun(leadId, true);
+  if (!active2) return { error: null, closedId: null };
+  const closed = await runs.mutate(active2.id, (run) => canEndRun(run) ? endRun(run, { endReason: "replaced", now: now() }) : run);
   if (closed.stop) return { error: "The run is stopping or has been stopped.", closedId: null };
   if (closed.status === "active") {
     if (factoryStaffingInFlight(closed)) return { error: "Members are still starting. Wait for staffing to finish.", closedId: null };
@@ -32676,8 +33594,8 @@ async function materializeApprovalKickoff(runs, intent, deps) {
     }
   } else {
     if (factoryGrant) {
-      const active = await activeFactoryVisit(deps, repo, signedScope ? binding : factoryGrant);
-      if (!active || signedScope && (active.item.flow?.visit !== binding.visit || active.item.flow.gateOutcome?.visit !== binding.planVisit)) {
+      const active2 = await activeFactoryVisit(deps, repo, signedScope ? binding : factoryGrant);
+      if (!active2 || signedScope && (active2.item.flow?.visit !== binding.visit || active2.item.flow.gateOutcome?.visit !== binding.planVisit)) {
         return refuse("APPROVAL_SCOPE_MISMATCH", true);
       }
     }
@@ -33212,7 +34130,7 @@ async function finishPlanner(terminalId) {
     if (delay2) await sleep(delay2);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile10(join14(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile11(join15(job.root, job.file), "utf8").catch(() => ""));
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
@@ -33481,13 +34399,13 @@ function buildTools() {
       if (ctx.team.roles.some((role3) => key3(role3.name) === key3(roleName))) return fail(`"${roleName}" is a fixed role of the team; pick another name.`);
       if (ctx.team.candidates.some((entry) => key3(entry.name) === key3(roleName))) return fail(`"${roleName}" is a candidate's name, not a job; name the role after its job, such as api or tester.`);
       const existing = ctx.sessionRoles.find((role3) => key3(role3.name) === key3(roleName));
-      const active = store.leadRun(agent.id, true);
-      const busy4 = active?.members.some((member) => !member.retired && key3(member.role) === key3(roleName) && (member.state === "working" || member.state === "attention"));
+      const active2 = store.leadRun(agent.id, true);
+      const busy4 = active2?.members.some((member) => !member.retired && key3(member.role) === key3(roleName) && (member.state === "working" || member.state === "attention"));
       if (remove) {
         if (!existing) return fail(`There is no role "${roleName}" you formed.`);
         if (busy4) return fail(`A member of ${roleName} is still working: end your turn, and change the role once the plugin tells you it reported.`);
         await store.setSessionRoles(agent.id, ctx.sessionRoles.filter((role3) => role3 !== existing));
-        if (active) await store.mutate(active.id, (current) => retireRole(current, roleName, now()));
+        if (active2) await store.mutate(active2.id, (current) => retireRole(current, roleName, now()));
         return leadMail(agent.id, ok(`Removed ${roleName}.`));
       }
       const pick2 = candidate ? ctx.team.candidates.find((entry) => key3(entry.name) === key3(candidate)) : existing ? ctx.team.candidates.find((entry) => key3(entry.name) === key3(existing.candidate)) : void 0;
@@ -33506,9 +34424,9 @@ function buildTools() {
         createdAt: existing?.createdAt ?? now()
       };
       await store.setSessionRoles(agent.id, [...ctx.sessionRoles.filter((entry) => entry !== existing), role2]);
-      if (moved2 && active) {
-        await store.mutate(active.id, (current) => retireRole(current, role2.name, now()));
-        await advance(active.id);
+      if (moved2 && active2) {
+        await store.mutate(active2.id, (current) => retireRole(current, role2.name, now()));
+        await advance(active2.id);
       }
       const where = `${pick2.name} (${runtimeLabel(pick2)})`;
       return leadMail(agent.id, ok(`${existing ? "Updated" : "Formed"} ${role2.name} on ${where}${role2.folders.length ? `, folders ${role2.folders.join(", ")}` : ""}.${moved2 ? " Its earlier member is retired." : ""}`));
@@ -33705,8 +34623,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       });
       if (!result2.ok) return fail(formatPlanErrors(result2.errors));
       const selected = result2.team.source;
-      const active = ctx.lead.source;
-      const matches = active.kind === "file" ? selected.kind === "file" && selected.file === active.file : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId : isDeepStrictEqual4(result2.team.team, ctx.team);
+      const active2 = ctx.lead.source;
+      const matches = active2.kind === "file" ? selected.kind === "file" && selected.file === active2.file : active2.kind === "preset" ? selected.kind === "preset" && selected.presetId === active2.presetId : isDeepStrictEqual4(result2.team.team, ctx.team);
       if (!matches) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
       const transcript = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
@@ -34207,9 +35125,9 @@ ${page.text}`));
       const closingNote = note?.trim().slice(0, 4e3) ?? "";
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
-      const active = store.leadRun(agent.id, true);
-      if (!active) return ok("No run is in progress.");
-      const run = await store.mutate(active.id, (current) => {
+      const active2 = store.leadRun(agent.id, true);
+      if (!active2) return ok("No run is in progress.");
+      const run = await store.mutate(active2.id, (current) => {
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at3 = now();
         const noted = closingNote && current.mode === "team" ? addPost(current, { author: "lead", agentId: agent.id, kind: "note", text: closingNote, to: [], files: [] }, at3).run : current;
@@ -34553,8 +35471,8 @@ async function handleShim(request2, caller = null) {
   if (request2.command.trim().toLowerCase() === "check-team") {
     const given = String(request2.input?.file ?? request2.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path = isAbsolute4(given) ? given : join14(request2.cwd, given);
-    const parsed2 = parseTeam(await readFile10(path, "utf8").catch(() => ""));
+    const path = isAbsolute4(given) ? given : join15(request2.cwd, given);
+    const parsed2 = parseTeam(await readFile11(path, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
   }
@@ -34919,7 +35837,7 @@ var OrcaModels = class {
 import { execFile as execFile4 } from "node:child_process";
 import { accessSync as accessSync2, constants as constants3 } from "node:fs";
 import { stat as stat2 } from "node:fs/promises";
-import { delimiter as delimiter2, join as join15 } from "node:path";
+import { delimiter as delimiter2, join as join16 } from "node:path";
 import { promisify as promisify3 } from "node:util";
 var GithubError = class extends Error {
   constructor(code, message3, uncertain = false) {
@@ -34948,7 +35866,7 @@ function findBinary(env) {
   if (env.ORCA_CONDUCTOR_GH) return env.ORCA_CONDUCTOR_GH;
   const paths = [...(env.PATH ?? "").split(delimiter2).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
   for (const path of paths) {
-    const candidate = join15(path, process.platform === "win32" ? "gh.exe" : "gh");
+    const candidate = join16(path, process.platform === "win32" ? "gh.exe" : "gh");
     try {
       accessSync2(candidate, constants3.X_OK);
       return candidate;
@@ -35198,11 +36116,11 @@ function createGithubClient(options) {
 }
 
 // src/worker/intake-store.ts
-import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID7 } from "node:crypto";
-import { lstat as lstat4, mkdir as mkdir6, readFile as readFile11, readdir as readdir6, rename as rename3, unlink as unlink5 } from "node:fs/promises";
-import { join as join16 } from "node:path";
+import { createHash as createHash7, randomBytes as randomBytes2, randomUUID as randomUUID7 } from "node:crypto";
+import { lstat as lstat4, mkdir as mkdir6, readFile as readFile12, readdir as readdir6, rename as rename4, unlink as unlink5 } from "node:fs/promises";
+import { join as join17 } from "node:path";
 var nonempty = external_exports.string().min(1);
-var timestamp4 = external_exports.iso.datetime();
+var timestamp5 = external_exports.iso.datetime();
 var repositoryName = external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i);
 var createOwnerSchema = external_exports.strictObject({ pid: external_exports.number().int().positive(), token: external_exports.uuid() });
 var createRegistry = Symbol.for("orca-conductor.active-intake-creates");
@@ -35231,7 +36149,7 @@ var requestEntrySchema = intakeRequestSchema.safeExtend({
 }).refine((entry) => entry.outbox.event.projectId === entry.projectId && entry.outbox.at === entry.createdAt);
 var sendIntentSchema = external_exports.strictObject({
   operationId: nonempty,
-  at: timestamp4,
+  at: timestamp5,
   priorLabel: external_exports.literal(false),
   actor: external_exports.literal("user"),
   acknowledged: external_exports.boolean()
@@ -35269,7 +36187,7 @@ var claimSchema = external_exports.strictObject({
   kind: intakeAddFieldsSchema.shape.kind,
   goesTo: intakeRequestSchema.shape.goesTo,
   labels: external_exports.array(external_exports.string()),
-  at: timestamp4,
+  at: timestamp5,
   itemId: external_exports.string().refine(isWorkItemId).nullable(),
   auditAcknowledged: external_exports.boolean(),
   routeAcknowledged: external_exports.boolean()
@@ -35287,7 +36205,7 @@ var IntakeStoreError = class extends Error {
     this.name = "IntakeStoreError";
   }
 };
-var digest3 = (key5) => createHash6("sha256").update(key5).digest("hex");
+var digest3 = (key5) => createHash7("sha256").update(key5).digest("hex");
 var sendFile = (projectId2, sendId) => `send-${digest3(JSON.stringify([projectId2, sendId]))}.json`;
 var claimFile = (key5) => `claim-${digest3(key5)}.json`;
 var attemptFile = (projectId2, attemptId) => `attempt-${digest3(JSON.stringify([projectId2, attemptId]))}.json`;
@@ -35329,7 +36247,7 @@ function requireNotAbandoned(entry) {
 var IntakeStore = class {
   constructor(dir, options = {}) {
     this.dir = dir;
-    this.folder = join16(dir, "intake");
+    this.folder = join17(dir, "intake");
     this.lockOptions = { ...options, loggedBusy: options.loggedBusy ?? /* @__PURE__ */ new Set() };
   }
   folder;
@@ -35347,12 +36265,12 @@ var IntakeStore = class {
     return names;
   }
   damaged(name2, cause) {
-    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join16(this.dir, folderFor(name2), name2)}.`, { cause });
+    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join17(this.dir, folderFor(name2), name2)}.`, { cause });
   }
   async read(name2, schema) {
     if (!this.exists(name2)) return null;
     try {
-      return schema.parse(JSON.parse(await readFile11(join16(this.dir, folderFor(name2), name2), "utf8")));
+      return schema.parse(JSON.parse(await readFile12(join17(this.dir, folderFor(name2), name2), "utf8")));
     } catch (error62) {
       if (error62.code === "ENOENT") return null;
       throw this.damaged(name2, error62);
@@ -35364,7 +36282,7 @@ var IntakeStore = class {
     let revised = false;
     const reviseInventory = async () => {
       if (revised) return;
-      await writeAtomic(join16(this.folder, inventoryFile), JSON.stringify(randomUUID7()), async () => {
+      await writeAtomic(join17(this.folder, inventoryFile), JSON.stringify(randomUUID7()), async () => {
         this.exists(inventoryFile);
       }, !this.exists(inventoryFile));
       revised = true;
@@ -35373,13 +36291,13 @@ var IntakeStore = class {
       return await callback({
         put: async (name2, data) => {
           const folder = folderFor(name2);
-          const path = join16(this.dir, folder);
+          const path = join17(this.dir, folder);
           if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder)) {
             await mkdir6(path, { mode: 448 });
             await syncDirectory(this.dir);
           }
           if (!this.exists(name2) && isActiveName(name2)) await reviseInventory();
-          await writeAtomic(join16(path, name2), `${JSON.stringify(data)}
+          await writeAtomic(join17(path, name2), `${JSON.stringify(data)}
 `, async () => {
             this.exists(name2);
           }, true);
@@ -35388,15 +36306,15 @@ var IntakeStore = class {
         move: async (from, to) => {
           if (!this.exists(from) || this.exists(to)) throw this.damaged(from);
           if (isActiveName(from) || isActiveName(to)) await reviseInventory();
-          await rename3(join16(this.folder, from), join16(this.folder, to));
+          await rename4(join17(this.folder, from), join17(this.folder, to));
           await syncDirectory(this.folder);
           changed = true;
         },
         remove: async (name2) => {
           if (!this.exists(name2)) return;
           if (isActiveName(name2)) await reviseInventory();
-          const folder = join16(this.dir, folderFor(name2));
-          await unlink5(join16(folder, name2));
+          const folder = join17(this.dir, folderFor(name2));
+          await unlink5(join17(folder, name2));
           await syncDirectory(folder);
           changed = true;
         }
@@ -35439,7 +36357,7 @@ var IntakeStore = class {
     const repo = repository.toLowerCase();
     let names;
     try {
-      names = await readdir6(join16(this.dir, "intake-attempts"));
+      names = await readdir6(join17(this.dir, "intake-attempts"));
     } catch (error62) {
       if (error62.code === "ENOENT") return [];
       throw error62;
@@ -36931,10 +37849,10 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
 }
 
 // src/worker/workstream-flows.ts
-import { createHash as createHash7, randomUUID as randomUUID8 } from "node:crypto";
+import { createHash as createHash8, randomUUID as randomUUID8 } from "node:crypto";
 import { constants as constants4 } from "node:fs";
 import { link, lstat as lstat5, mkdir as mkdir7, open as open6, readdir as readdir7, realpath as realpath3, unlink as unlink6 } from "node:fs/promises";
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 
 // src/shared/flow-presets.ts
@@ -37067,8 +37985,8 @@ async function lstatIfPresent2(path) {
   }
 }
 async function flowDirectory(root, create = false) {
-  const parent = join17(await realpath3(root), PROJECT_DIR);
-  const path = join17(parent, WORKSTREAMS_DIR);
+  const parent = join18(await realpath3(root), PROJECT_DIR);
+  const path = join18(parent, WORKSTREAMS_DIR);
   for (const dir of [parent, path]) {
     let stat4 = await lstatIfPresent2(dir);
     if (!stat4 && create) {
@@ -37119,7 +38037,7 @@ async function readFlow(path, id9, onSource) {
     const result2 = parseFlow(text2);
     if (!result2.ok) return { id: id9, path, code: result2.code, message: result2.message, ...result2.path && { issuePath: result2.path } };
     onSource?.(text2);
-    return { id: id9, path, flow: result2.flow, digest: createHash7("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
+    return { id: id9, path, flow: result2.flow, digest: createHash8("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
   } catch {
     return unreadable(id9, path);
   }
@@ -37128,7 +38046,7 @@ async function readConfirmedFlowSource(root, id9, digest6) {
   const directory2 = await flowDirectory(root);
   if (!directory2.present || !workstreamIdSchema.safeParse(id9).success) return null;
   let source = null;
-  const entry = await readFlow(join17(directory2.path, `${id9}${SUFFIX}`), id9, (text2) => {
+  const entry = await readFlow(join18(directory2.path, `${id9}${SUFFIX}`), id9, (text2) => {
     source = text2;
   });
   return entry && "digest" in entry && entry.digest === digest6 ? source : null;
@@ -37141,7 +38059,7 @@ async function readWorkstreamCatalog(root) {
     for (const name2 of (await readdir7(directory2.path)).sort()) {
       if (!name2.endsWith(SUFFIX)) continue;
       const id9 = name2.slice(0, -SUFFIX.length);
-      const path = join17(directory2.path, name2);
+      const path = join18(directory2.path, name2);
       const item2 = workstreamIdSchema.safeParse(id9).success ? await readFlow(path, id9) : unreadable(id9, path, "invalid_flow", "Invalid workstream file name.");
       if (!item2) continue;
       if ("code" in item2) bad.push(item2);
@@ -37192,8 +38110,8 @@ async function listWorkstreamFlows(project4, resolveTeam) {
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
     return { ...project4, flows: files.map((file2) => flowView(file2, context)), bad, presets };
   } catch (error62) {
-    if (error62 instanceof TeamDirectoryReadError) return failure5("read_failed", join17(root, TEAMS_DIR), error62.message);
-    return failure5("read_failed", join17(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
+    if (error62 instanceof TeamDirectoryReadError) return failure5("read_failed", join18(root, TEAMS_DIR), error62.message);
+    return failure5("read_failed", join18(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }
 async function hasRoutingTarget(root, { workstream, block: block2 }) {
@@ -37201,7 +38119,7 @@ async function hasRoutingTarget(root, { workstream, block: block2 }) {
   try {
     const { path, present } = await flowDirectory(root);
     if (!present) return false;
-    const loaded = await readFlow(join17(path, `${workstream}${SUFFIX}`), workstream);
+    const loaded = await readFlow(join18(path, `${workstream}${SUFFIX}`), workstream);
     return !!loaded && "flow" in loaded && (block2 === null || loaded.flow.blocks.some(({ id: id9 }) => id9 === block2));
   } catch {
     return false;
@@ -37212,12 +38130,12 @@ function saveWorkstreamFlow(project4, id9, input3, resolveTeam, confirmed) {
 }
 async function installFlowPreset(project4, name2, id9, resolveTeam) {
   const preset2 = typeof name2 === "string" && FLOW_PRESETS.find((entry) => entry.id === name2.trim().toLowerCase());
-  if (!preset2) return failure5("unknown_preset", join17(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
+  if (!preset2) return failure5("unknown_preset", join18(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
   return writeFlow(project4, id9 ?? preset2.id, preset2.flow, resolveTeam, true);
 }
 async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirmed) {
   const { root } = project4;
-  const folder = join17(root, PROJECT_DIR, WORKSTREAMS_DIR);
+  const folder = join18(root, PROJECT_DIR, WORKSTREAMS_DIR);
   if (!workstreamIdSchema.safeParse(id9).success) return failure5("invalid_id", folder, "Invalid workstream id.");
   let parsed;
   try {
@@ -37225,14 +38143,14 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
   } catch {
     return failure5("invalid_flow", folder, "Flow must be JSON serializable.");
   }
-  if (!parsed.ok) return failure5(parsed.code, join17(folder, `${id9}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  if (!parsed.ok) return failure5(parsed.code, join18(folder, `${id9}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
   const flow = parsed.flow;
   const body = `${JSON.stringify(flow, null, 2)}
 `;
   if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure5("invalid_flow", folder, "Flow exceeds 256 KB.");
   let path;
   try {
-    path = join17((await flowDirectory(root)).path, `${id9}${SUFFIX}`);
+    path = join18((await flowDirectory(root)).path, `${id9}${SUFFIX}`);
   } catch {
     return failure5("read_failed", folder, "Could not read the workstream directory.");
   }
@@ -37307,7 +38225,7 @@ async function writeFlow(project4, id9, input3, resolveTeam, createOnly, confirm
         }
       }
       const modifiedAt = (await lstat5(path)).mtime.toISOString();
-      const digest6 = createHash7("sha256").update(body).digest("hex");
+      const digest6 = createHash8("sha256").update(body).digest("hex");
       return { ...project4, ...flowView({ id: id9, path, flow, modifiedAt, digest: digest6 }, context) };
     } catch {
       return failure5("write_failed", path, "Could not write this workstream file.");
@@ -37513,7 +38431,7 @@ async function readWorkstreams(project4, deps) {
 
 // src/worker/board-api.ts
 import { mkdir as mkdir8, writeFile as writeFile3 } from "node:fs/promises";
-import { isAbsolute as isAbsolute5, join as join18 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join19 } from "node:path";
 
 // src/shared/board-views.ts
 var BOARD_TABS = [
@@ -37562,14 +38480,14 @@ var inputSchema = external_exports.strictObject({
 });
 var relative5 = `${PROJECT_DIR}/runs/factory.factory-board.json`;
 async function boardFile(root, projectId2) {
-  await mkdir8(join18(root, PROJECT_DIR, "runs"), { recursive: true });
+  await mkdir8(join19(root, PROJECT_DIR, "runs"), { recursive: true });
   const writeOnce = async (path, contents) => {
     await writeFile3(path, contents, { flag: "wx" }).catch((error62) => {
       if (error62.code !== "EEXIST") throw error62;
     });
   };
-  await writeOnce(join18(root, PROJECT_DIR, ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n");
-  await writeOnce(join18(root, relative5), JSON.stringify({ conductorBoard: "factory", projectId: projectId2, note: "Opens the Conductor factory board." }, null, 2) + "\n");
+  await writeOnce(join19(root, PROJECT_DIR, ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n");
+  await writeOnce(join19(root, relative5), JSON.stringify({ conductorBoard: "factory", projectId: projectId2, note: "Opens the Conductor factory board." }, null, 2) + "\n");
 }
 async function boardProjectRoots(orca2) {
   const { projects } = await orca2.host.call("project.list", {});
@@ -37616,17 +38534,17 @@ function createBoardApi({ adapter, changed }) {
 }
 
 // src/worker/team-board-files.ts
-import { createHash as createHash8, randomUUID as randomUUID9 } from "node:crypto";
+import { createHash as createHash9, randomUUID as randomUUID9 } from "node:crypto";
 import { constants as constants5 } from "node:fs";
 import { chmod, link as link2, lstat as lstat6, mkdir as mkdir9, open as open7, realpath as realpath4, unlink as unlink7, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 var NEW_TEAM_FILE_MODE = 420;
 function validFile(file2) {
   return typeof file2 === "string" && !file2.includes("\\") && file2 === `${TEAMS_DIR}/${baseName(file2)}` && baseName(file2).length > TEAM_SUFFIX.length && file2.endsWith(TEAM_SUFFIX);
 }
 async function directory(root, create) {
-  const parent = join19(await realpath4(root), PROJECT_DIR);
-  const dir = join19(parent, "teams");
+  const parent = join20(await realpath4(root), PROJECT_DIR);
+  const dir = join20(parent, "teams");
   const paths = [parent, dir];
   const identities = [];
   for (const path of paths) {
@@ -37660,7 +38578,7 @@ async function readFileAt(path) {
   try {
     if (!(await handle.stat()).isFile()) throw new Error("Unsafe team file.");
     const bytes = await handle.readFile();
-    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash8("sha256").update(bytes).digest("hex") };
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash9("sha256").update(bytes).digest("hex") };
   } finally {
     await handle.close();
   }
@@ -37668,7 +38586,7 @@ async function readFileAt(path) {
 async function readBoardTeamFile(project4, file2) {
   if (!validFile(file2)) return { ok: false, error: "outside-teams-dir" };
   const dir = await directory(project4.root, false);
-  return dir ? readFileAt(join19(dir.dir, baseName(file2))) : { ok: false, error: "missing" };
+  return dir ? readFileAt(join20(dir.dir, baseName(file2))) : { ok: false, error: "missing" };
 }
 async function saveBoardTeamFile(context, input3) {
   const { project: project4 } = context;
@@ -37685,13 +38603,13 @@ async function saveBoardTeamFile(context, input3) {
   try {
     const dir = await directory(project4.root, !!input3.create);
     if (!dir) return { ok: false, error: "missing" };
-    const path = join19(dir.dir, name2);
+    const path = join20(dir.dir, name2);
     if (input3.create) {
       await dir.check();
-      await writeFile4(join19(dir.dir, "..", ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch((error62) => {
+      await writeFile4(join20(dir.dir, "..", ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch((error62) => {
         if (error62.code !== "EEXIST") throw error62;
       });
-      const temp = join19(dir.dir, `.${randomUUID9()}.tmp`);
+      const temp = join20(dir.dir, `.${randomUUID9()}.tmp`);
       await dir.check();
       const handle = await open7(temp, "wx", 384);
       try {
@@ -37730,7 +38648,7 @@ async function saveBoardTeamFile(context, input3) {
       });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    const digest6 = createHash8("sha256").update(input3.text).digest("hex");
+    const digest6 = createHash9("sha256").update(input3.text).digest("hex");
     return {
       ok: true,
       file: input3.file,
@@ -37748,7 +38666,7 @@ async function deleteBoardTeamFile(context, input3, usageOf) {
   try {
     const dir = await directory(context.project.root, false);
     if (!dir) return { ok: false, error: "missing" };
-    const path = join19(dir.dir, baseName(file2));
+    const path = join20(dir.dir, baseName(file2));
     const current = await readFileAt(path);
     if (!current.ok) return current;
     if (!input3.baseDigest || current.digest !== input3.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
@@ -37772,21 +38690,21 @@ async function deleteBoardTeamFile(context, input3, usageOf) {
 }
 
 // src/worker/project-protection-lock.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 import { realpath as realpath5 } from "node:fs/promises";
-import { isAbsolute as isAbsolute6, join as join20 } from "node:path";
+import { isAbsolute as isAbsolute6, join as join21 } from "node:path";
 async function projectKey(root) {
   if (!isAbsolute6(root)) throw new Error("Project root must be an absolute path.");
   const canonical = await realpath5(root);
-  return createHash9("sha256").update(canonical).digest("hex");
+  return createHash10("sha256").update(canonical).digest("hex");
 }
 async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
   const key5 = await projectKey(root);
-  return acquireWorkLock(join20(stateRoot, `project-protection-${key5}`), { ...options, stateRoot });
+  return acquireWorkLock(join21(stateRoot, `project-protection-${key5}`), { ...options, stateRoot });
 }
 
 // src/worker/workstream-edit.ts
-import { isAbsolute as isAbsolute7, join as join21 } from "node:path";
+import { isAbsolute as isAbsolute7, join as join22 } from "node:path";
 
 // src/shared/workstream-impact.ts
 function inScope2(item2, project4) {
@@ -37922,7 +38840,7 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
     const { projectId: projectId2, root } = project4;
     const scope2 = { projectId: projectId2, projectPath: root };
     const { id: id9 } = op;
-    const path = join21(root, PROJECT_DIR, "workstreams", `${id9}.flow.json`);
+    const path = join22(root, PROJECT_DIR, "workstreams", `${id9}.flow.json`);
     try {
       const { files, bad } = await readWorkstreamCatalog(root);
       const damaged = bad.find((entry) => entry.id === id9);
@@ -38120,7 +39038,7 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
           links: { intake: true, decisions: true }
         };
       } catch {
-        return { ok: false, error: { code: "read_failed", path: join21(root, PROJECT_DIR, "workstreams"), message: "Could not read the project's workstreams or teams." } };
+        return { ok: false, error: { code: "read_failed", path: join22(root, PROJECT_DIR, "workstreams"), message: "Could not read the project's workstreams or teams." } };
       }
     }
   };
@@ -38271,7 +39189,7 @@ function boardActivity(deps) {
 }
 
 // src/worker/board-archive-api.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 var reopenMessages = {
   "run-gone": "The ended run is no longer available.",
   "item-gone": "The work item is no longer available.",
@@ -38336,7 +39254,7 @@ function createBoardArchiveApi(deps) {
     }
     const q = input3.q?.trim().toLocaleLowerCase() || void 0;
     const direction = input3.sort === "oldest" ? 1 : -1;
-    const queryKey = createHash10("sha256").update(JSON.stringify([
+    const queryKey = createHash11("sha256").update(JSON.stringify([
       projectId2,
       q,
       input3.workstream,
@@ -38996,6 +39914,7 @@ function createBoardRunsApi(deps) {
 }
 
 // src/worker/api.ts
+var LIMITS_UNAVAILABLE = "Limit detection is not running.";
 var factorySelectorSchema = external_exports.strictObject({ projectId: external_exports.string().optional(), workspacePath: external_exports.string().optional() });
 var routingFacts = external_exports.object({
   kind: external_exports.enum(WORK_ITEM_KINDS).default("chore"),
@@ -39147,11 +40066,11 @@ async function leadView(deps, lead, describe3, size = "full") {
 }
 async function runReportFile(root, runId) {
   const relative6 = `${PROJECT_DIR}/runs/${runId}.team-run.json`;
-  await mkdir10(join22(root, PROJECT_DIR, "runs"), { recursive: true });
-  const ignore = join22(root, PROJECT_DIR, ".gitignore");
+  await mkdir10(join23(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join23(root, PROJECT_DIR, ".gitignore");
   await writeFile5(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile5(join22(root, relative6), contents, { flag: "wx" }).catch((error62) => {
+  await writeFile5(join23(root, relative6), contents, { flag: "wx" }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
   });
   return relative6;
@@ -39352,7 +40271,7 @@ function createApi(deps) {
   const orca2 = adapter.orca;
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString());
-  const factoryState = deps.factoryState ?? new FactoryState(dirname4(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
+  const factoryState = deps.factoryState ?? new FactoryState(dirname5(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
   async function teamSettingsRoot(root, team) {
     if (team.mode === "none" || !team.roles.some((role2) => role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command)) return root;
     const project4 = await factoryRoot(adapter, { workspacePath: root });
@@ -39448,7 +40367,7 @@ function createApi(deps) {
   async function writeSettings(selector2, action2, payload, ownerContext, save) {
     const project4 = await factoryRoot(adapter, selector2);
     if (!project4.ok) return project4;
-    const path = join22(project4.root, PROJECT_DIR, "factory.json");
+    const path = join23(project4.root, PROJECT_DIR, "factory.json");
     if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project4, action: action2, payload }, ownerContext)) {
       return { ok: false, error: { code: "owner_unverified", path, message: "Only the verified owner can save factory settings." } };
     }
@@ -39861,7 +40780,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name2, agent, model }) => {
       notInWsl(root);
       let file2 = `${TEAMS_DIR}/${teamFileName(name2 || "team")}`;
-      for (let index = 2; existsSync3(join22(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join23(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name2 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file2, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file: file2, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -39918,7 +40837,7 @@ ${prompt}`, focus: false });
           ...where ? { where } : {},
           team: lead ? {
             title: teamTitle(lead.team, file2 ?? void 0),
-            file: project4?.ok && path && existsSync3(join22(project4.root, path)) ? path : null
+            file: project4?.ok && path && existsSync3(join23(project4.root, path)) ? path : null
           } : null
         };
       }
@@ -39940,7 +40859,7 @@ ${prompt}`, focus: false });
       if (!project4.ok) return { ok: false, error: project4.error.message };
       const file2 = `${PROJECT_DIR}/factory.json`;
       try {
-        if ((await lstat7(join22(project4.root, PROJECT_DIR))).isDirectory() && (await lstat7(join22(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
+        if ((await lstat7(join23(project4.root, PROJECT_DIR))).isDirectory() && (await lstat7(join23(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
       } catch {
       }
       return { ok: false, error: "There is no accessible factory.json file in this project." };
@@ -39949,7 +40868,7 @@ ${prompt}`, focus: false });
     pause: (selector2 = {}, source = "socket", reviewed) => factoryControl(selector2, true, source, reviewed),
     saveFactorySettings: (input3, ownerContext) => {
       const { settings, expectedRevision } = input3;
-      return writeSettings(input3, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join22(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
+      return writeSettings(input3, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join23(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
     },
     routing: async ({ allProjects, ...selector2 } = {}) => {
       if (allProjects !== void 0 && typeof allProjects !== "boolean") return routingFailure("invalid_selector", "Select one project or all projects.");
@@ -40288,6 +41207,24 @@ ${prompt}`, focus: false });
   return {
     ...api,
     ...board,
+    async limits() {
+      return deps.limits ? deps.limits.list() : {
+        ok: false,
+        now: (/* @__PURE__ */ new Date()).toISOString(),
+        limits: [],
+        builtin: builtinLimitViews(),
+        problem: LIMITS_UNAVAILABLE
+      };
+    },
+    async clearLimit(input3) {
+      if (!deps.limits) return { ok: false, error: LIMITS_UNAVAILABLE };
+      if (typeof input3?.key !== "string" || !input3.key) return { ok: false, error: "Provide a limit key." };
+      try {
+        return await deps.limits.clear(input3.key, "manual") ? { ok: true } : { ok: false, error: "No such limit." };
+      } catch (error62) {
+        return { ok: false, error: `Could not clear the limit: ${String(error62)}` };
+      }
+    },
     async workstreamEditContext(selector2) {
       const result2 = await workstreamEditContext(selector2);
       return result2.ok ? { ...result2, reviewAvailable: deps.workstreamReviewAvailable === true } : result2;
@@ -40378,7 +41315,7 @@ ${prompt}`, focus: false });
         const { file: file2 } = lead.source;
         if (file2 !== `${TEAMS_DIR}/${baseName(file2)}` || !file2.endsWith(TEAM_SUFFIX)) return;
         const selected = await factoryRoot(adapter, { projectId: projectId2 });
-        if (selected.ok && existsSync3(join22(selected.root, file2))) return file2;
+        if (selected.ok && existsSync3(join23(selected.root, file2))) return file2;
       },
       workspaceExists: existsSync3,
       item: (id9) => workItems.getForArchive(id9),
@@ -40491,7 +41428,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId2 });
-      const lockDir = join22(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const lockDir = join23(stateRoot, `team-files-${await projectKey(project4.root)}`);
       const result2 = await workItems.withFlowLock(() => deleteBoardTeamFile(
         { project: project4, lockDir, lockOptions: { stateRoot } },
         remove,
@@ -40530,7 +41467,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId2 });
-      const result2 = await saveBoardTeamFile({ project: project4, lockDir: join22(stateRoot, `team-files-${await projectKey(project4.root)}`), lockOptions: { stateRoot } }, save);
+      const result2 = await saveBoardTeamFile({ project: project4, lockDir: join23(stateRoot, `team-files-${await projectKey(project4.root)}`), lockOptions: { stateRoot } }, save);
       if (result2.ok) {
         try {
           orca2.panels.post("changed", { runs: [] });
@@ -40597,8 +41534,8 @@ function createReturnToFactory({ items, writer, clock, project: project4, log })
 
 // src/worker/approvals-log.ts
 import { randomUUID as randomUUID11 } from "node:crypto";
-import { readFile as readFile12 } from "node:fs/promises";
-import { join as join23, resolve } from "node:path";
+import { readFile as readFile13 } from "node:fs/promises";
+import { join as join24, resolve } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual6 } from "node:util";
 var REPLAY_WINDOW = 200;
 var issuedOperation = /^owner:(\d+):[0-9a-f-]{36}$/;
@@ -40619,13 +41556,13 @@ var recordSchema2 = external_exports.strictObject({
   last,
   gate: external_exports.strictObject({ itemId: id8, workstream: id8, block: id8, visit: id8, visitAt: at2 }).optional()
 });
-var entrySchema = external_exports.strictObject({ sequence: external_exports.int().positive(), operationId: id8, record: recordSchema2.nullable() });
+var entrySchema2 = external_exports.strictObject({ sequence: external_exports.int().positive(), operationId: id8, record: recordSchema2.nullable() });
 var payloadSchema = external_exports.json();
 var pendingSchema = external_exports.strictObject({ operationId: id8, payload: payloadSchema });
 var stateSchema2 = external_exports.strictObject({
   version: external_exports.literal(1),
   pending: pendingSchema.nullable(),
-  committed: external_exports.array(external_exports.strictObject({ entry: entrySchema, payload: payloadSchema }))
+  committed: external_exports.array(external_exports.strictObject({ entry: entrySchema2, payload: payloadSchema }))
 });
 var queues = /* @__PURE__ */ new Map();
 var ApprovalJournal = class {
@@ -40633,7 +41570,7 @@ var ApprovalJournal = class {
     this.dir = dir;
     this.stateRoot = stateRoot;
     this.authority = resolve(dir, "approval-journal.json");
-    this.materialized = join23(dir, "last.json");
+    this.materialized = join24(dir, "last.json");
   }
   authority;
   materialized;
@@ -40648,7 +41585,7 @@ var ApprovalJournal = class {
   }
   async read(file2) {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !validateStateFile(file2)) return null;
-    return readFile12(file2, "utf8");
+    return readFile13(file2, "utf8");
   }
   async save(file2, value) {
     if (!validateFactoryPaths(this.stateRoot, this.dir)) throw new Error("Approval journal namespace is missing.");
@@ -40715,7 +41652,7 @@ var ApprovalJournal = class {
             return replay.entry;
           }
           if (state.pending?.operationId !== operationId) throw new Error("Approval operation was not prepared.");
-          const entry = entrySchema.parse({ sequence: (state.committed.at(-1)?.entry.sequence ?? 0) + 1, operationId, record: record2 });
+          const entry = entrySchema2.parse({ sequence: (state.committed.at(-1)?.entry.sequence ?? 0) + 1, operationId, record: record2 });
           await save({ version: 1, pending: null, committed: [...state.committed.slice(1 - REPLAY_WINDOW), { entry, payload: state.pending.payload }] });
           return entry;
         }
@@ -40744,7 +41681,7 @@ var ApprovalJournal = class {
         value = JSON.parse(text2);
       } catch {
       }
-      const previous = entrySchema.safeParse(value);
+      const previous = entrySchema2.safeParse(value);
       if (previous.success && (previous.data.sequence > current.sequence || isDeepStrictEqual6(previous.data, current))) return false;
     }
     await this.save(this.materialized, current);
@@ -40754,14 +41691,14 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID12 } from "node:crypto";
-import { lstat as lstat9, mkdir as mkdir12, readdir as readdir9, readFile as readFile13 } from "node:fs/promises";
-import { join as join25 } from "node:path";
+import { lstat as lstat9, mkdir as mkdir12, readdir as readdir9, readFile as readFile14 } from "node:fs/promises";
+import { join as join26 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants6 } from "node:fs";
-import { lstat as lstat8, mkdir as mkdir11, open as open8, readdir as readdir8, rename as rename4 } from "node:fs/promises";
-import { join as join24 } from "node:path";
+import { lstat as lstat8, mkdir as mkdir11, open as open8, readdir as readdir8, rename as rename5 } from "node:fs/promises";
+import { join as join25 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
 async function checked(operation2) {
@@ -40794,8 +41731,8 @@ var ApprovalStore = class {
   constructor(dir, lockOptions = {}) {
     this.dir = dir;
     this.lockOptions = lockOptions;
-    this.folder = join24(dir, "approvals");
-    this.keyPath = join24(dir, "approvals.key");
+    this.folder = join25(dir, "approvals");
+    this.keyPath = join25(dir, "approvals.key");
   }
   folder;
   keyPath;
@@ -40867,7 +41804,7 @@ var ApprovalStore = class {
   }
   async read(name2, key5) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
-    const record2 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join24(this.folder, name2))));
+    const record2 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join25(this.folder, name2))));
     const { mac: mac3, ...fields2 } = record2;
     if (`${record2.id}.json` !== name2 || !timingSafeEqual3(Buffer.from(mac3, "hex"), macFor(key5, fields2))) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
@@ -40901,17 +41838,17 @@ var ApprovalStore = class {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) {
       await mkdir11(this.folder, { mode: 448 });
     }
-    const staged = join24(this.dir, "approval-record.pending");
+    const staged = join25(this.dir, "approval-record.pending");
     validateStateFile(staged);
     await writeAtomic(staged, canonicalJson(record2));
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name2);
-    await rename4(staged, join24(this.folder, name2));
+    await rename5(staged, join25(this.folder, name2));
     return record2;
   }
 };
 
 // src/worker/approvals.ts
-var timestamp5 = external_exports.iso.datetime({ offset: true });
+var timestamp6 = external_exports.iso.datetime({ offset: true });
 var opId = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 var approvalName = /^APR-[0-9a-f]{8}\.json$/;
 var auditName = /^audit-[0-9a-f-]{36}\.json$/;
@@ -40934,7 +41871,7 @@ var scopeProjection = external_exports.strictObject({
   phase: external_exports.number().nullable().optional(),
   itemId: external_exports.string().optional(),
   blockId: external_exports.string().optional(),
-  visitAt: timestamp5.optional(),
+  visitAt: timestamp6.optional(),
   runId: external_exports.string().optional(),
   code: external_exports.string().optional()
 });
@@ -40942,7 +41879,7 @@ var auditRow = external_exports.strictObject({
   action,
   ordinal: external_exports.number().int().nonnegative(),
   operationId: opId,
-  at: timestamp5,
+  at: timestamp6,
   scope: scopeProjection,
   delivered: external_exports.boolean()
 });
@@ -41008,7 +41945,7 @@ var ApprovalService = class {
   constructor(dir, deps) {
     this.dir = dir;
     this.deps = deps;
-    this.folder = join25(dir, "approval-transitions");
+    this.folder = join26(dir, "approval-transitions");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
@@ -41458,10 +42395,10 @@ var ApprovalService = class {
     return names.filter((name2) => approvalName.test(name2) || auditName.test(name2));
   }
   async readJournal(name2) {
-    const path = join25(this.folder, name2);
+    const path = join26(this.folder, name2);
     try {
       if (!await this.folderExists() || !validateStateFile(path)) return void 0;
-      const entry = journalSchema.parse(JSON.parse(await readFile13(path, "utf8")));
+      const entry = journalSchema.parse(JSON.parse(await readFile14(path, "utf8")));
       if (entry.type === "approval" ? name2 !== `${entry.grant.id}.json` : !auditName.test(name2)) throw new ApprovalError("APPROVAL_UNREADABLE");
       return entry;
     } catch {
@@ -41471,7 +42408,7 @@ var ApprovalService = class {
   async writeJournal(name2, entry) {
     try {
       if (!await this.folderExists()) await mkdir12(this.folder, { mode: 448 });
-      const path = join25(this.folder, name2);
+      const path = join26(this.folder, name2);
       validateStateFile(path);
       await writeAtomic(path, canonicalJson(journalSchema.parse(entry)));
     } catch {
@@ -41627,6 +42564,9 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
+  ${CLIENT_BIN} limits [--json]                  List this machine's active model limits, earliest expiry first
+  ${CLIENT_BIN} limits clear <model|key>         Clear one limit by its exact launch model or agent:model key
+                                                 Model aliases are not merged
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
   ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
   ${CLIENT_BIN} factory summary [--project <id|path> | --all-projects]  Read the factory header counts
@@ -42830,6 +43770,31 @@ async function handleClient(request2, deps) {
       }
       return ok2(items.length ? items.map((item2) => `${item2.label}  ${item2.status}  ${item2.title} · ${item2.currentStage ?? "-"} · ${item2.projectName ?? "-"} · ${item2.runCount} runs`) : ["No items match."], { items });
     }
+    case "limits": {
+      if (words.length && (words[0] !== "clear" || words.length !== 2)) {
+        return fail2(`Usage: ${CLIENT_BIN} limits [clear <model|key>]`);
+      }
+      const view = await api.limits();
+      if (!view.ok) return { ...fail2(view.problem ?? "Limit detection is not running."), data: view };
+      if (words[0] === "clear") {
+        const name2 = words[1];
+        let key5 = view.limits.find((limit) => limit.key === name2)?.key;
+        if (!key5) {
+          const keys = view.limits.filter((limit) => (limit.model ?? "default") === name2).map((limit) => limit.key);
+          if (keys.length > 1) return fail2(`Model "${name2}" matches multiple limits: ${keys.join(", ")}. Use a key.`);
+          key5 = keys[0];
+        }
+        if (!key5) return fail2("No such limit.");
+        const result2 = await api.clearLimit({ key: key5 });
+        return result2.ok ? ok2([`Cleared the limit for ${key5}.`], result2) : fail2(result2.error);
+      }
+      const clock = (at3) => new Date(at3).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      const lines = view.limits.filter((limit) => limit.active).map(
+        ({ model, since, resetsAt, expiresAt: expiresAt2 }) => `${model ?? "default"} limited since ${since}; ${resetsAt ? `resets at ${clock(resetsAt)}` : `reset time unknown, assumed free by ${clock(expiresAt2)}`}`
+      );
+      if (!lines.length) lines.push("No model is limited.");
+      return ok2([...lines, view.problem], view);
+    }
     case "events": {
       for (const flag2 of ["limit", "item", "run", "kind", "before"]) if (isBlankFlag(flags[flag2])) return fail2(`--${flag2} needs a value.`);
       const query = {};
@@ -42892,9 +43857,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync, fchmodSync, mkdirSync as mkdirSync3, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname5, join as join26, resolve as resolve3 } from "node:path";
+import { dirname as dirname6, join as join27, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
-  return join26(dirname5(currentFile(home2)), "client-paths");
+  return join27(dirname6(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text2, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -43042,17 +44007,17 @@ function clientScript(file2) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join26(home2, ".local", "bin");
+  const dir = join27(home2, ".local", "bin");
   mkdirSync3(dir, { recursive: true });
-  const path = join26(dir, CLIENT_BIN);
+  const path = join27(dir, CLIENT_BIN);
   replaceFile(path, clientScript(resolve3(clientPathsFile(home2))), process.pid, 493);
   return path;
 }
 
 // src/worker/decisions.ts
 import { execFile as execFile5 } from "node:child_process";
-import { access, mkdir as mkdir13, readFile as readFile14 } from "node:fs/promises";
-import { dirname as dirname6, join as join27 } from "node:path";
+import { access, mkdir as mkdir13, readFile as readFile15 } from "node:fs/promises";
+import { dirname as dirname7, join as join28 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -43119,13 +44084,13 @@ var Decider = class {
   git;
   memory = /* @__PURE__ */ new Map();
   stateFile() {
-    return this.deps.dir ? join27(this.deps.dir, "plan-decisions.json") : null;
+    return this.deps.dir ? join28(this.deps.dir, "plan-decisions.json") : null;
   }
   async loadSelections() {
     const file2 = this.stateFile();
     if (!file2) return Object.fromEntries(this.memory);
     try {
-      const raw = await readFile14(file2, "utf8");
+      const raw = await readFile15(file2, "utf8");
       return selectionsSchema.parse(JSON.parse(raw)).selections;
     } catch (error62) {
       if (error62.code === "ENOENT") return {};
@@ -43138,10 +44103,10 @@ var Decider = class {
       this.memory.set(key5, record2);
       return;
     }
-    const dir = dirname6(file2);
+    const dir = dirname7(file2);
     try {
       await mkdir13(dir, { recursive: true, mode: 448 });
-      const lock = await acquireWorkLock(dir, { stateRoot: dirname6(dir) });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname7(dir) });
       try {
         const all = await this.loadSelections();
         all[key5] = record2;
@@ -43217,7 +44182,7 @@ var Decider = class {
     if (candidates.length === 1) {
       selectedPath = candidates[0];
       await this.saveSelection(key5, { workspacePath, baseline, selectedPath });
-    } else if (existing?.selectedPath && await fileExists(join27(workspacePath, existing.selectedPath))) {
+    } else if (existing?.selectedPath && await fileExists(join28(workspacePath, existing.selectedPath))) {
       selectedPath = existing.selectedPath;
     } else {
       await this.saveSelection(key5, { workspacePath, baseline, selectedPath: null });
@@ -43855,7 +44820,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     }
   }
   async function observation(snapshot, selected) {
-    let active = snapshot;
+    let active2 = snapshot;
     const flow = snapshot.item.flow;
     if (!observe || !flow?.pendingEffect || snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time") return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
@@ -43878,12 +44843,12 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         return { snapshot: { ...fresh, item: item2 }, project: current };
       });
       if (!admitted) return null;
-      active = admitted.snapshot;
+      active2 = admitted.snapshot;
       selected = admitted.project;
     }
     const stage = flow.pendingEffect.type === "start-stage" && flow.pendingEffect.started;
     if (!stage && !currentBlock(selected, flow)) return null;
-    return observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    return observe(active2.item, stage ? interpretVisit(selected, flow) : selected, active2.launch);
   }
   async function recover() {
     await (gateRecovery ? gateRecovery.recover() : mirror());
@@ -44294,9 +45259,9 @@ async function gatePass({ items, writer, project: project4, state, clock, log })
 }
 
 // src/worker/board-inbox-actions.ts
-import { createHash as createHash11, randomUUID as randomUUID14 } from "node:crypto";
+import { createHash as createHash12, randomUUID as randomUUID14 } from "node:crypto";
 import { closeSync as closeSync2, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync2, readFileSync as readFileSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join28, resolve as resolve4 } from "node:path";
+import { join as join29, resolve as resolve4 } from "node:path";
 var queues2 = /* @__PURE__ */ new Map();
 var adding = /* @__PURE__ */ new Set();
 function syncDirectory2(dir) {
@@ -44313,9 +45278,9 @@ function syncDirectory2(dir) {
 function createBoardInboxActions(dir, api, stateRoot, store2) {
   const root = resolve4(dir, "board-inbox-journal");
   const file2 = (key5) => {
-    const name2 = createHash11("sha256").update(key5).digest("hex") + ".json";
+    const name2 = createHash12("sha256").update(key5).digest("hex") + ".json";
     validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name2);
-    return join28(root, name2);
+    return join29(root, name2);
   };
   const storage = {
     getItem(key5) {
@@ -44763,7 +45728,7 @@ function dashboard(context) {
 }
 function registerInboxReview(panels, inspect2, execute) {
   let pending;
-  let active = false;
+  let active2 = false;
   let stopped = false;
   const notify = () => {
     try {
@@ -44808,8 +45773,8 @@ function registerInboxReview(panels, inspect2, execute) {
   });
   return {
     async propose(command, signal) {
-      if (active) throw new Error("Review the pending Inbox action in the Conductor sidebar first.");
-      active = true;
+      if (active2) throw new Error("Review the pending Inbox action in the Conductor sidebar first.");
+      active2 = true;
       try {
         const snapshot = toJson(await inspect2(command));
         if (stopped || signal?.aborted) throw new Error(stale2);
@@ -44836,7 +45801,7 @@ function registerInboxReview(panels, inspect2, execute) {
           notify();
         });
       } finally {
-        active = false;
+        active2 = false;
       }
     },
     stop() {
@@ -44872,7 +45837,7 @@ async function sameProject(catalog2, bound) {
 function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
   const { panels } = orca2;
   let pending;
-  let active = false;
+  let active2 = false;
   let stopped = false;
   let scopeGeneration = 0;
   const notify = () => {
@@ -44922,17 +45887,17 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
     panels.handle("api.bulkFactoryBusy", (input3, context) => {
       requireBoard(context?.panel);
       empty.parse(input3);
-      return active;
+      return active2;
     }),
     panels.handle("api.proposeBulkFactory", async (input3, context) => {
       requireBoard(context?.panel);
       const { action: action2 } = proposal.parse(input3);
-      if (active) throw new Error("A factory review is already in progress in the Conductor sidebar.");
+      if (active2) throw new Error("A factory review is already in progress in the Conductor sidebar.");
       const signal = context.signal;
       const generation2 = scopeGeneration;
       const current = () => !stopped && !signal?.aborted && generation2 === scopeGeneration;
       if (!current()) throw new Error(stale3);
-      active = true;
+      active2 = true;
       notify();
       try {
         const projects = await inspect2();
@@ -44940,17 +45905,17 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
         if (projects.every(({ paused }) => paused) !== (action2 === "resume")) throw new Error(stale3);
         return await new Promise((resolve5, reject) => {
           const abort = () => cancel(entry);
-          const expiresAt = Date.now() + lifetime2;
+          const expiresAt2 = Date.now() + lifetime2;
           const timer = setTimeout(abort, lifetime2);
           timer.unref?.();
           const entry = {
             action: action2,
             projects,
-            expiresAt,
+            expiresAt: expiresAt2,
             tokens: /* @__PURE__ */ new Map(),
             resolve: resolve5,
             reject,
-            current: () => current() && Date.now() < expiresAt,
+            current: () => current() && Date.now() < expiresAt2,
             clear() {
               pending = void 0;
               clearTimeout(timer);
@@ -44963,7 +45928,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
           notify();
         });
       } finally {
-        active = false;
+        active2 = false;
         notify();
       }
     }),
@@ -45054,10 +46019,10 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
 
 // src/worker/owner-lockout.ts
 import { existsSync as existsSync4, readFileSync as readFileSync4, renameSync as renameSync4, unlinkSync as unlinkSync3, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join29 } from "node:path";
+import { join as join30 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
-  const file2 = join29(dir, "owner-lockout.json");
+  const file2 = join30(dir, "owner-lockout.json");
   return {
     load() {
       try {
@@ -45392,10 +46357,10 @@ var IntakeSweep = class {
 import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync5, statSync, unlinkSync as unlinkSync4 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname7, sep as sep5 } from "node:path";
+import { dirname as dirname8, sep as sep5 } from "node:path";
 function privateSocketFolder(path, uid = process.getuid?.(), home2 = homedir4()) {
   if (path.startsWith("\\\\")) return null;
-  const dir = dirname7(path);
+  const dir = dirname8(path);
   try {
     mkdirSync5(dir, { recursive: true, mode: 448 });
     const stat4 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
@@ -45620,18 +46585,18 @@ async function pollPrChecks(port, item2, now2 = Date.now()) {
 }
 
 // src/worker/retention.ts
-import { readdir as readdir10, readFile as readFile15, stat as stat3 } from "node:fs/promises";
-import { join as join30 } from "node:path";
+import { readdir as readdir10, readFile as readFile16, stat as stat3 } from "node:fs/promises";
+import { join as join31 } from "node:path";
 var isItemsError = (error62) => typeof error62 === "object" && error62 !== null && "code" in error62 && error62.code === "items_unreadable";
 function createRetention(deps) {
-  const statePath = join30(deps.stateDir, "retention-state.json");
+  const statePath = join31(deps.stateDir, "retention-state.json");
   let timer;
   let flight;
   let stopped = false;
   async function state() {
     try {
       if (!validateStateFile(statePath)) return null;
-      const value = JSON.parse(await readFile15(statePath, "utf8"));
+      const value = JSON.parse(await readFile16(statePath, "utf8"));
       if (!value || typeof value !== "object") return null;
       const s = value;
       return typeof s.lastRunAt === "string" && (s.lastOkAt === null || typeof s.lastOkAt === "string") && typeof s.removed === "number" && typeof s.bytes === "number" && (s.error === null || typeof s.error === "string") ? s : null;
@@ -45642,11 +46607,11 @@ function createRetention(deps) {
   async function protectedRuns() {
     const result2 = /* @__PURE__ */ new Set();
     if (!validateFactoryPaths(deps.stateRoot, deps.stateDir, "items")) return result2;
-    for (const name2 of await readdir10(join30(deps.stateDir, "items"))) {
+    for (const name2 of await readdir10(join31(deps.stateDir, "items"))) {
       if (!name2.endsWith(".json")) continue;
       const id9 = name2.slice(0, -5);
       if (!isWorkItemId(id9) || !validateFactoryPaths(deps.stateRoot, deps.stateDir, "items", name2)) throw new Error(`Unreadable work item ${name2}.`);
-      const raw = JSON.parse(await readFile15(join30(deps.stateDir, "items", name2), "utf8"));
+      const raw = JSON.parse(await readFile16(join31(deps.stateDir, "items", name2), "utf8"));
       const obj = raw && typeof raw === "object" && "recordVersion" in raw && "item" in raw ? raw.item : raw;
       if (!obj || typeof obj !== "object" || !("visits" in obj) || !Array.isArray(obj.visits) || obj.visits.some((visit5) => !visit5 || typeof visit5 !== "object" || !("runId" in visit5))) {
         throw new Error(`Incomplete work item ${name2}.`);
@@ -45713,7 +46678,7 @@ function createRetention(deps) {
     }
     let bytes = 0;
     for (const row3 of result2.remove) {
-      const path = join30(deps.stateDir, "archive", `${row3.id}.json`);
+      const path = join31(deps.stateDir, "archive", `${row3.id}.json`);
       if (!validateStateFile(path)) throw new Error(`Archived run ${row3.id} is missing.`);
       bytes += (await stat3(path)).size;
     }
@@ -45775,7 +46740,7 @@ function createRetention(deps) {
             try {
               const fresh = await plan(project4, Date.parse(now2));
               if (stopped || !fresh.remove.some((candidate) => candidate.id === row3.id)) continue;
-              const size = (await stat3(join30(deps.stateDir, "archive", `${row3.id}.json`))).size;
+              const size = (await stat3(join31(deps.stateDir, "archive", `${row3.id}.json`))).size;
               await deps.store.removeArchived(row3.id);
               current.removed++;
               current.bytes += size;
@@ -45847,8 +46812,8 @@ function createRetention(deps) {
 }
 
 // src/worker/workstream-delete.ts
-import { mkdir as mkdir14, mkdtemp, readFile as readFile16, readdir as readdir11, rename as rename5, rm, unlink as unlink8 } from "node:fs/promises";
-import { dirname as dirname8, isAbsolute as isAbsolute12, join as join31 } from "node:path";
+import { mkdir as mkdir14, mkdtemp, readFile as readFile17, readdir as readdir11, rename as rename6, rm, unlink as unlink8 } from "node:fs/promises";
+import { dirname as dirname9, isAbsolute as isAbsolute12, join as join32 } from "node:path";
 var digest4 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
 var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute12), id: workstreamIdSchema });
 var item = external_exports.strictObject({
@@ -45880,10 +46845,10 @@ var moves = (row3) => row3.effect === "returns-to-inbox" || row3.effect === "goe
 function managedPath(root, dir, folders, file2) {
   if (!validateFactoryPaths(root, dir)) return false;
   for (const folder of folders) {
-    dir = join31(dir, folder);
+    dir = join32(dir, folder);
     if (!validateFactoryPaths(void 0, dir)) return false;
   }
-  return file2 === void 0 || validateStateFile(join31(dir, file2));
+  return file2 === void 0 || validateStateFile(join32(dir, file2));
 }
 var key4 = ({ projectId: projectId2, operationId }) => workstreamDeleteKey([projectId2, operationId]);
 var WorkstreamDeletes = class {
@@ -45900,7 +46865,7 @@ var WorkstreamDeletes = class {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2])) return null;
     try {
       managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-      const journal = journalSchema2.parse(JSON.parse(await readFile16(join31(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
+      const journal = journalSchema2.parse(JSON.parse(await readFile17(join32(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
       if (key4(journal) !== operation2 || !parseFlow(journal.original).ok || journal.step > this.total(journal) || journal.complete !== (journal.step === this.total(journal))) {
         throw new Error("Inconsistent workstream deletion journal.");
       }
@@ -45913,24 +46878,24 @@ var WorkstreamDeletes = class {
     return 3 + journal.impact.items.filter(moves).length + journal.impact.items.filter((row3) => row3.effect === "returns-to-inbox").length;
   }
   async publish(journal, admit) {
-    const parent = join31(this.namespace, workstreamDeleteJournalDir);
+    const parent = join32(this.namespace, workstreamDeleteJournalDir);
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir])) {
-      await mkdir14(join31(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
+      await mkdir14(join32(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
       await syncDirectory(this.namespace);
     }
-    const stage = await mkdtemp(join31(parent, ".new-"));
+    const stage = await mkdtemp(join32(parent, ".new-"));
     try {
-      const pending = join31(stage, "pending");
+      const pending = join32(stage, "pending");
       await mkdir14(pending, { mode: 448 });
       const markers = [
         ["project", journal.projectId, journal.id],
         ["path", journal.projectPath, journal.id],
         ...journal.impact.items.map((row3) => ["item", row3.itemId])
       ];
-      for (const marker of markers) await writeAtomic(join31(pending, workstreamDeleteKey(marker)), "", void 0, true);
-      await writeAtomic(join31(stage, "journal.json"), JSON.stringify(journal), void 0, true);
+      for (const marker of markers) await writeAtomic(join32(pending, workstreamDeleteKey(marker)), "", void 0, true);
+      await writeAtomic(join32(stage, "journal.json"), JSON.stringify(journal), void 0, true);
       admit?.();
-      await rename5(stage, join31(parent, key4(journal)));
+      await rename6(stage, join32(parent, key4(journal)));
       await syncDirectory(parent);
     } finally {
       await rm(stage, { recursive: true, force: true });
@@ -45939,7 +46904,7 @@ var WorkstreamDeletes = class {
   async checkpoint(journal) {
     const operation2 = key4(journal);
     managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-    await writeAtomic(join31(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
+    await writeAtomic(join32(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
   }
   async retry(lease, input3, admit) {
     this.check(lease);
@@ -45969,7 +46934,7 @@ var WorkstreamDeletes = class {
   async replay(lease, resolve5) {
     this.check(lease);
     if (!this.hasJournals()) return;
-    for (const file2 of (await readdir11(join31(this.namespace, workstreamDeleteJournalDir))).sort()) {
+    for (const file2 of (await readdir11(join32(this.namespace, workstreamDeleteJournalDir))).sort()) {
       if (!/^[a-f0-9]{64}$/.test(file2)) continue;
       const journal = await this.read(file2);
       if (!journal) continue;
@@ -45983,17 +46948,17 @@ var WorkstreamDeletes = class {
   }
   async clearAdmission(operation2) {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2, "pending"])) return;
-    const dir = join31(this.namespace, workstreamDeleteJournalDir, operation2);
-    await rm(join31(dir, "pending"), { recursive: true, force: true });
+    const dir = join32(this.namespace, workstreamDeleteJournalDir, operation2);
+    await rm(join32(dir, "pending"), { recursive: true, force: true });
     await syncDirectory(dir);
   }
   async apply(lease, journal) {
     const operation2 = key4(journal);
     const project4 = workstreamDeleteKey(journal.projectId);
     const backup = `${journal.id}.${journal.at.replaceAll(":", "-")}.${operation2}.flow.json`;
-    const keptAt = join31(this.namespace, "deleted-flows", project4, backup);
-    const targetDir = join31(journal.projectPath, PROJECT_DIR, "workstreams");
-    const target4 = join31(targetDir, `${journal.id}.flow.json`);
+    const keptAt = join32(this.namespace, "deleted-flows", project4, backup);
+    const targetDir = join32(journal.projectPath, PROJECT_DIR, "workstreams");
+    const target4 = join32(targetDir, `${journal.id}.flow.json`);
     const affected = journal.impact.items.filter(moves);
     const returned = affected.filter((row3) => row3.effect === "returns-to-inbox");
     const total = 3 + affected.length + returned.length;
@@ -46011,11 +46976,11 @@ var WorkstreamDeletes = class {
     };
     await step2(0, async () => {
       managedPath(this.stateRoot, this.namespace, ["deleted-flows", project4], backup);
-      await mkdir14(dirname8(keptAt), { recursive: true, mode: 448 });
+      await mkdir14(dirname9(keptAt), { recursive: true, mode: 448 });
       await syncDirectory(this.namespace);
-      await syncDirectory(dirname8(dirname8(keptAt)));
+      await syncDirectory(dirname9(dirname9(keptAt)));
       if (managedPath(this.stateRoot, this.namespace, ["deleted-flows", project4], backup)) {
-        if (await readFile16(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
+        if (await readFile17(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
       } else await writeAtomic(keptAt, journal.original, void 0, true);
     });
     let position = 1;
@@ -46060,7 +47025,7 @@ var WorkstreamDeletes = class {
     }
     await step2(position, async () => {
       if (managedPath(void 0, journal.projectPath, [PROJECT_DIR, "workstreams"], `${journal.id}.flow.json`)) {
-        if (await readFile16(target4, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
+        if (await readFile17(target4, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
         await unlink8(target4);
         await syncDirectory(targetDir);
       }
@@ -46193,7 +47158,7 @@ function dashboard3(context) {
 }
 function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute) {
   let pending;
-  let active = false;
+  let active2 = false;
   let stopped = false;
   const notify = () => {
     try {
@@ -46209,8 +47174,8 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
   const read = panels.handle("api.workstreamReview", async (input3, context) => {
     if (fromBoard(context?.panel)) {
       const command = workstreamProposal.parse(input3);
-      if (active) throw new Error(busy3);
-      active = true;
+      if (active2) throw new Error(busy3);
+      active2 = true;
       try {
         const snapshot = toJson(await inspect2(command, context.panel));
         const signal = context.signal;
@@ -46238,7 +47203,7 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
           notify();
         });
       } finally {
-        active = false;
+        active2 = false;
       }
     }
     const id9 = dashboard3(context);
@@ -46290,11 +47255,11 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
 
 // src/worker/main.ts
 var pluginRoot = (() => {
-  const here = dirname9(fileURLToPath(import.meta.url));
+  const here = dirname10(fileURLToPath(import.meta.url));
   try {
-    return realpathSync2(join32(here, ".."));
+    return realpathSync2(join33(here, ".."));
   } catch {
-    return join32(here, "..");
+    return join33(here, "..");
   }
 })();
 var debugStatus = false;
@@ -46813,7 +47778,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const { project: project4, settings: settings2 } = create ? await intake.actionContext(input3) : await intake.context(input3);
       const { repository, label } = settings2.intake.github;
       return ensureAutomations({
-        executable: join32(pluginRoot, "bin", "orca-conductor"),
+        executable: join33(pluginRoot, "bin", "orca-conductor"),
         project: project4.projectId,
         repository,
         label,
@@ -46839,7 +47804,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     orca2.log(`intake recovery: ${String(error62)}`);
   });
   checkActive();
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join32(pluginRoot, "bin", "agent-team"), kickoff, commands);
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join33(pluginRoot, "bin", "agent-team"), kickoff, commands);
   const problems = [];
   if (!adapter.cliPath) problems.push("The orca CLI was not found (it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH), so members can't be started or messaged in the background.");
   const settings = async () => {
@@ -46857,6 +47822,64 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     stateDir: store2.dir,
     stateRoot
   });
+  const limitSessionOf = (id9) => {
+    const member = store2.member(id9);
+    const lead = store2.lead(member ? member.leadTerminalId : id9);
+    const runtime = member ?? lead?.team.lead;
+    const agent = LIMIT_AGENTS.find((name2) => name2 === runtime?.agent);
+    if (!runtime || !agent) return void 0;
+    const recordedRunId = member?.dispatchedFor ?? member?.launchedFor?.runId;
+    const run = member ? recordedRunId ? store2.get(recordedRunId) : store2.memberRun(id9) : store2.leadRun(id9, true);
+    return {
+      agent,
+      model: runtime.model,
+      role: member ? "member" : "lead",
+      memberRole: member?.role,
+      surface: member?.surface ?? (isChatHandle(id9) ? "chat" : "terminal"),
+      createdAt: member?.createdAt ?? lead?.createdAt,
+      projectId: run?.projectId ?? lead?.projectId,
+      runId: run?.id,
+      workspaceId: run?.workspaceId ?? lead?.workspaceId,
+      itemId: run?.itemId
+    };
+  };
+  const limitSettingsErrors = /* @__PURE__ */ new Map();
+  const limits = createLimits({
+    dir: stateRoot,
+    now: () => /* @__PURE__ */ new Date(),
+    sessionOf: limitSessionOf,
+    readScreen: (id9) => adapter.readScreen(id9),
+    async readConversation(id9) {
+      const messages4 = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id9));
+      if (!messages4) throw new Error("Orca could not read the conversation.");
+      return messages4.findLast(({ role: role2 }) => role2 === "assistant")?.text.split(/\r?\n/) ?? [];
+    },
+    alive: (id9) => adapter.terminalAlive(id9),
+    endedByWorker(id9) {
+      const session = store2.member(id9);
+      const runId = session?.launchedFor?.runId;
+      const run = runId ? store2.get(runId) : store2.memberRun(id9);
+      const member = run?.members.find(({ agentId }) => agentId === id9);
+      return !run || run.status !== "active" || !!run.stop || !member || !!member.retired || !!member.closedAt;
+    },
+    async ownerSettings(id9) {
+      const projectId2 = limitSessionOf(id9)?.projectId;
+      if (!projectId2) return void 0;
+      const selected = await factoryRoot(adapter, { projectId: projectId2 });
+      if (!selected.ok && selected.error.code !== "host_failed") return void 0;
+      const config2 = selected.ok ? await readFactorySettings(selected.root) : selected;
+      if (config2.ok) return config2.settings;
+      const root = selected.ok ? selected.root : projectId2;
+      const now2 = Date.now();
+      if (now2 - (limitSettingsErrors.get(root) ?? -Infinity) >= 6e4) {
+        limitSettingsErrors.set(root, now2);
+        orca2.log(`limits: settings read ${root}: ${config2.error.message}`);
+      }
+      return void 0;
+    },
+    appendEvent: (input3, at3) => eventLog.append(input3, at3),
+    log: (message3) => orca2.log(message3)
+  });
   const api = createApi({
     adapter,
     store: store2,
@@ -46870,6 +47893,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     routing,
     intake: intakeApi,
     settings,
+    limits,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId2) => intakeSweep.isRunning(projectId2),
@@ -46908,6 +47932,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "intakeIssues",
     "intakePending",
     "intakeStatus",
+    "limits",
     "openApprovalLink",
     "openBoardTeam",
     "openReport",
@@ -47193,11 +48218,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   intakeStore.onChange = runChanges.schedule;
   intake.onChange = runChanges.schedule;
   async function updateStatusBar() {
-    const active = store2.activeRuns();
-    const working = active.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
-    const attention = active.some((run) => run.members.some((member) => member.state === "attention"));
+    const active2 = store2.activeRuns();
+    const working = active2.reduce((sum, run) => sum + run.members.filter((member) => member.state === "working").length, 0);
+    const attention = active2.some((run) => run.members.some((member) => member.state === "attention"));
     const briefs = store2.leads().filter((lead) => lead.brief && !lead.endedAt).length;
-    const text2 = active.length ? `Teams ${active.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}` : briefs ? `Teams · ${briefs} to confirm` : "Teams";
+    const text2 = active2.length ? `Teams ${active2.length} · ${working} working${briefs ? ` · ${briefs} to confirm` : ""}` : briefs ? `Teams · ${briefs} to confirm` : "Teams";
     await orca2.host.call("statusBar.update", { id: "teams", text: text2, icon: "bot", tone: attention ? "warning" : briefs ? "accent" : working ? "success" : "neutral", tooltip: "Conductor: open the latest run report", visible: true }).catch(() => void 0);
   }
   void updateStatusBar();
@@ -47209,6 +48234,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     }
     adapter.noteStatus({ ...payload, terminalId });
     void onAgentStatus({ ...payload, terminalId }).catch((error62) => orca2.log(`status: ${String(error62)}`));
+    void limits.observeStatus({ ...payload, terminalId }).catch((error62) => orca2.log(`limits: ${String(error62)}`));
   });
   orca2.events.on("workspace.removed", (payload) => {
     void (async () => {
@@ -47304,6 +48330,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   return {
     serve,
     stop: () => {
+      limits.stop();
       reviews.stop();
       stopHandler.dispose();
       confirmStopCleanup.dispose();
