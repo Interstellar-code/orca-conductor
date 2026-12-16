@@ -221,6 +221,11 @@ function defaultConductorSockets(pluginRoot2, home = (0, import_node_os.homedir)
   return [pluginRoot2 ? socketPath(pluginRoot2, process.platform, home) : null, runningSocket(home)];
 }
 
+// src/shared/text.ts
+function stringifyStrict(value, space) {
+  return JSON.stringify(value, (_key, entry) => typeof entry === "string" ? entry.replace(new RegExp("\\p{Surrogate}", "gu"), "�") : entry, space);
+}
+
 // src/cli/orca-conductor.ts
 function pluginRoot() {
   try {
@@ -478,7 +483,7 @@ async function main() {
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     const data = approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
-    process.stderr.write(json ? `${JSON.stringify(data)}
+    process.stderr.write(json ? `${stringifyStrict(data)}
 ` : `${message}
 `);
     return 2;
@@ -501,13 +506,13 @@ The outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it u
     } else {
       message += " Check with `orca-conductor sessions` before trying again.";
     }
-    process.stderr.write(json ? `${JSON.stringify(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}
+    process.stderr.write(json ? `${stringifyStrict(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}
 ` : `${message}
 `);
     return 3;
   }
   const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary");
-  if (json) process.stdout.write(`${JSON.stringify(exactView ? answer.data : { ok: !answer.isError, ...answer.data ?? { text: answer.text } }, null, 2)}
+  if (json) process.stdout.write(`${stringifyStrict(exactView ? answer.data : { ok: !answer.isError, ...answer.data ?? { text: answer.text } }, 2)}
 `);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}
 `);

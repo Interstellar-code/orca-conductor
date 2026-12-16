@@ -1,4 +1,5 @@
 import { blockIdSchema, workstreamIdSchema } from "../../../shared/factory-settings";
+import { cutText } from "../../../shared/text";
 import type { Flow, FlowBlock, FlowLink } from "../../../shared/workstream-flow";
 
 export type PaletteKind = Exclude<FlowBlock["kind"], "start">;
@@ -17,7 +18,7 @@ export function newDraft(usedIds: ReadonlySet<string>): Draft {
 }
 
 export function cloneDraft(draft: Draft, usedIds: ReadonlySet<string>): Draft {
-  const name = `${draft.flow.name.slice(0, 75).trimEnd()} copy`;
+  const name = `${cutText(draft.flow.name, 75).trimEnd()} copy`;
   const flow = { ...structuredClone(draft.flow), name };
   return { id: freeId(`${draft.id.slice(0, 35).replace(/-+$/g, "")}-copy`, usedIds), flow, baseDigest: null, dirty: false, isNew: true };
 }

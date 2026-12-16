@@ -7,6 +7,7 @@
 // lead alone consumes Orca's mail (`check`), so the plugin only ever reads with `worker-show` and never steals it.
 import type { OrcaAdapter } from "./adapter";
 import { chatSessionId, isChatHandle } from "../shared/agents";
+import { cutText } from "../shared/text";
 import { callerIs } from "./caller";
 
 /** A supervised worker: the dispatch Orca made for one member of one run. */
@@ -119,7 +120,7 @@ export class Orchestra {
     const from = this.lead(leadId);
     if (!from) return null;
     try {
-      const made = await this.as<{ runId: string }>(from, ["orchestration", "run-create", "--objective", objective.slice(0, 2000), "--from", from], 60_000);
+      const made = await this.as<{ runId: string }>(from, ["orchestration", "run-create", "--objective", cutText(objective, 2000), "--from", from], 60_000);
       if (!made?.runId) return null;
       this.runs.set(teamRunId, made.runId);
       return made.runId;
@@ -146,7 +147,7 @@ export class Orchestra {
     if (!from) return null;
     let attempted = false;
     try {
-      const task = await this.as<{ taskId?: string; task?: { id?: string } }>(from, ["orchestration", "task-create", "--spec", input.spec, "--task-title", input.title.slice(0, 200), "--run", input.runId, "--from", from], 60_000);
+      const task = await this.as<{ taskId?: string; task?: { id?: string } }>(from, ["orchestration", "task-create", "--spec", input.spec, "--task-title", cutText(input.title, 200), "--run", input.runId, "--from", from], 60_000);
       const taskId = task?.taskId ?? task?.task?.id;
       if (!taskId || input.beforeDispatch?.() === false) return null;
       // A chat is named by its Orca session id; its tab handle is refused as stale.
@@ -172,7 +173,7 @@ export class Orchestra {
     const caller = callerIs(member);
     if (!caller) return false;
     try {
-      await caller.exec(["orchestration", "send", "--type", "worker_done", "--task-id", taskId, "--dispatch-id", dispatchId, "--outcome", outcome, "--subject", subject.slice(0, 200), "--body", body], 60_000);
+      await caller.exec(["orchestration", "send", "--type", "worker_done", "--task-id", taskId, "--dispatch-id", dispatchId, "--outcome", outcome, "--subject", cutText(subject, 200), "--body", body], 60_000);
       return true;
     } catch {
       return false;
@@ -206,7 +207,7 @@ export class Orchestra {
     try {
       const result = await this.as<Partial<SendResult>>(
         from,
-        ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", subject.slice(0, 200), "--body", body],
+        ["orchestration", "send", "--from", from, "--to", `dispatch:${dispatchId}`, "--subject", cutText(subject, 200), "--body", body],
         60_000,
       );
       if (result?.delivery === "follow_up" && !result.dispatchId) onUncertain?.();

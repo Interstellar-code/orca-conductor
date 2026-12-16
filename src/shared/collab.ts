@@ -5,6 +5,7 @@ import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMo
 import type { PlanSignals } from "./plan-signals";
 import { openRole, roleGate, stuckRoles } from "./role-start";
 import { startSummary, type Start } from "./team";
+import { cutText } from "./text";
 
 export const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
 export type PostKind = (typeof POST_KINDS)[number];
@@ -342,7 +343,7 @@ export const DEFAULT_TEAM_ROUNDS = 2;
 
 export function excerpt(text: string | null | undefined, max: number): string {
   const value = (text ?? "").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+  return value.length <= max ? value : `${cutText(value, max - 1).trimEnd()}…`;
 }
 
 /** A run id such as `R3F2A90C1`; `random` returns 0..1. */

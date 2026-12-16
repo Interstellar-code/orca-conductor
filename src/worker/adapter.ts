@@ -11,6 +11,7 @@ import { homedir, platform } from "node:os";
 import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { chatHandleFromPaneKey, chatSessionId, isChatHandle, parseOmpModels, parsePiModels, type Surface } from "../shared/agents";
 import { commandLineTooLong, orcaCliName } from "../shared/paths";
+import { cutText } from "../shared/text";
 import { callerIs } from "./caller";
 
 /** The `orca` object Orca passes to the worker's activate(). Only what this plugin uses. */
@@ -570,7 +571,7 @@ export class OrcaAdapter {
     };
     const home = this.chatHome(handle);
     if (!home) return false;
-    const subject = (text.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim().slice(0, 80) || "Conductor";
+    const subject = cutText((text.replace(/^\[[^\]]*\]\s*/, "").split("\n").find((line) => line.trim()) ?? "Conductor").trim(), 80) || "Conductor";
     // The lead is calling: the message goes out from the lead's own shell, as the lead (no sender terminal needed).
     const lead = this.chatLead(handle);
     if (callerIs(lead)) {
@@ -671,7 +672,7 @@ export class OrcaAdapter {
   }
 
   async notify(title: string, body?: string): Promise<void> {
-    await this.orca.host.call("notifications.show", { title, ...(body ? { body: body.slice(0, 1000) } : {}) }).catch(() => undefined);
+    await this.orca.host.call("notifications.show", { title, ...(body ? { body: cutText(body, 1000) } : {}) }).catch(() => undefined);
   }
 
   async openFile(workspaceId: string, path: string): Promise<void> {

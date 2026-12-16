@@ -4,6 +4,7 @@
 import * as z from "zod";
 import { SURFACES } from "./agents";
 import { TEAM_MODES } from "./modes";
+import { cutText } from "./text";
 
 /** Where a project keeps its teams, and the suffix that opens a file in the team editor. */
 export const PROJECT_DIR = ".conductor";
@@ -204,7 +205,7 @@ export function startSummary(start: Start): string {
     return `after ${start.roles.length ? start.roles.join(" + ") : "(pick a role)"}${start.result === "passed" ? " passes" : " is done"}`;
   }
   if (start.kind === "condition") {
-    return `if: ${start.text.length > 48 ? `${start.text.slice(0, 48)}…` : start.text || "(no condition yet)"}`;
+    return `if: ${start.text.length > 48 ? `${cutText(start.text, 48)}…` : start.text || "(no condition yet)"}`;
   }
   return "";
 }
