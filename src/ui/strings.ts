@@ -1304,6 +1304,20 @@ export const STRINGS = {
     "failed": "Could not open the factory: {{error}}"
    },
    "settings": {
+    "err": {
+     "required": "Choose a value.",
+     "too_short": "This value is too short.",
+     "too_long": "This value is too long.",
+     "bad_format": "Choose a valid value.",
+     "out_of_range": "Choose a value in the allowed range.",
+     "not_allowed": "This value isn’t allowed.",
+     "unknown_path": "This setting can’t be changed here.",
+     "phrase_length": "Use 6 to 120 characters.",
+     "phrase_count": "Use at most 20 phrases per agent.",
+     "phrase_duplicate": "That phrase is already listed for this agent.",
+     "chain_count": "Use at most 2 fallbacks.",
+     "chain_duplicate": "Choose a different model that isn’t already in this chain."
+    },
     "capacity": {
      "title": "Capacity",
      "description": "How much runs at once.",

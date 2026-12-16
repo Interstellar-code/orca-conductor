@@ -1,11 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema } from "../src/shared/factory-settings";
 import {
-  applyPatch, HIDDEN_SECTIONS, REMOVE, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
+  applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, SETTINGS_TITLES, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
 import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
+import type { SettingsReview } from "../src/shared/settings-review";
+import type { OrcaWorker } from "../src/worker/adapter";
+import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
+import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
 
 const reviewValues: [string[], [unknown, string][], string?][] = [
   [["intake", "github", "enabled"], [[true, "On"], [false, "Off"]]],
@@ -147,6 +154,143 @@ describe("Settings patches", () => {
     });
     expect(applyPatch(current, ["intake", "manual", "enabled"], REMOVE)).toEqual({ version: 1 });
     expect(current).toEqual({ version: 1 });
+  });
+});
+
+describe("Agents settings contract", () => {
+  const agent = "claude";
+  const model = "claude:haiku-5.5";
+  const slashModel = "openrouter:provider/model.v1";
+
+  it("labels paths, defaults and values without changing model keys", () => {
+    expect(SETTINGS_TITLES.agents).toBe("Agents");
+    const cases: [string[], string, [unknown, string][]][] = [
+      [["agents", agent, "on"], "Claude On", [[undefined, "On"], [true, "On"], [false, "Off"]]],
+      [["agents", agent, "models"], "Claude models", [[undefined, "Any model"], [[], "Any model"], [["haiku-5.5", "provider/model.v1"], "haiku-5.5, provider/model.v1"]]],
+      [["agents", agent, "defaultEffort"], "Claude default effort", [[undefined, "default"], [null, "default"], ["high", "high"]]],
+      [["agents", agent, "limitPhrases"], "Claude limit phrases", [[undefined, "None"], [[], "None"], [["usage limit", "out of credits"], "usage limit, out of credits"]]],
+      [["fallbacks", model], `${model} fallbacks`, [[undefined, "None"], [[], "None"], [[slashModel, "claude:sonnet-5.5"], `${slashModel}, claude:sonnet-5.5`]]],
+      [["fallbacks", slashModel], `${slashModel} fallbacks`, [[[model], model]]],
+      [["decisions", "stuck", "fallback"], "Stuck or out of credits", [[undefined, "Escalate to you"], ["escalate", "Escalate to you"], ["hold", "Hold the item for you"], ["send-to-owner", "Sent to you"]]],
+    ];
+    for (const [path, label, values] of cases) {
+      const entry = settingsPathEntry(path);
+      expect(entry?.section).toBe(path[0] === "decisions" ? "decisions" : "agents");
+      expect(entry?.label(path)).toBe(label);
+      for (const [value, expected] of values) expect(entry?.valueText(value, path)).toBe(expected);
+    }
+    const path = ["onLimit", "policy"];
+    const policy = settingsPathEntry(path);
+    expect(policy?.section).toBe("agents");
+    for (const [value, label] of [["switch", "Switch now"], ["wait-or-switch", "Wait if reset is soon, else switch"], ["ask", "Ask me"]]) {
+      expect(policy?.valueText(value, path)).toBe(label);
+    }
+    expect(settingsPathEntry(["onLimit", "waitMaxMinutes"])).toBeUndefined();
+  });
+
+  it.each([
+    [["agents", agent, "limitPhrases"], ["short"], ["agents", agent, "limitPhrases", "0"], "too_short"],
+    [["agents", agent, "limitPhrases"], ["x".repeat(121)], ["agents", agent, "limitPhrases", "0"], "too_long"],
+    [["agents", agent, "limitPhrases"], Array.from({ length: 21 }, (_, i) => `phrase ${i}`), ["agents", agent, "limitPhrases"], "too_long"],
+    [["agents", agent, "limitPhrases"], ["Usage limit", "usage limit"], ["agents", agent, "limitPhrases", "1"], "not_allowed"],
+    [["fallbacks", model], ["claude:one", "claude:two", "claude:three"], ["fallbacks", model], "too_long"],
+    [["fallbacks", model], [model], ["fallbacks", model, "0"], "not_allowed"],
+    [["fallbacks", model], ["claude:one", "claude:one"], ["fallbacks", model, "1"], "not_allowed"],
+    [["onLimit", "policy"], "unknown", ["onLimit", "policy"], "not_allowed"],
+    [["decisions", "stuck", "fallback"], "unknown", ["decisions", "stuck", "fallback"], "not_allowed"],
+    [["decisions", "stuck", "fallback"], "send-to-owner", ["decisions", "stuck", "fallback"], "not_allowed"],
+  ])("returns stable issues for %j", (path, value, issuePath, code) => {
+    expect(validateSettingsPatch(defaultFactorySettings(), path as string[], value)).toEqual({
+      ok: false, issues: [{ path: issuePath, code }],
+    });
+  });
+
+  it("accepts both stuck choices and leaves a legacy saved choice renderable", () => {
+    const current = defaultFactorySettings();
+    current.decisions.stuck = { fallback: "send-to-owner" };
+    for (const value of ["escalate", "hold"]) {
+      expect(validateSettingsPatch(current, ["decisions", "stuck", "fallback"], value).ok).toBe(true);
+    }
+    expect(validateSettingsPatch(current, ["agents", agent, "models"], []).ok).toBe(true);
+  });
+
+  it("reviews and saves every path and a removal through the real registry", async () => {
+    const root = await mkdtemp(join(tmpdir(), "board-settings-"));
+    const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
+    const post = vi.fn<OrcaWorker["panels"]["post"]>();
+    const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } };
+    const sidebar = { panel: { id: "sidebar", surface: "panel", contributionId: "dashboard" } };
+    type Context = Parameters<Parameters<OrcaWorker["panels"]["handle"]>[1]>[1];
+    let stop: (() => void) | undefined;
+    try {
+      const initial = await readFactorySettings(root);
+      if (!initial.ok) throw new Error(initial.error.message);
+      const seeded = await updateFactorySettings(root, current => ({
+        ...current, fallbacks: { [slashModel]: [model] },
+      }), { expectedRevision: initial.revision });
+      if (!seeded.ok) throw new Error(seeded.error.message);
+      const before = await readFactorySettings(root);
+      if (!before.ok) throw new Error(before.error.message);
+      const patches = [
+        { path: ["agents", agent, "on"], value: false },
+        { path: ["agents", agent, "models"], value: ["haiku-5.5", "provider/model.v1"] },
+        { path: ["agents", agent, "defaultEffort"], value: "high" },
+        { path: ["agents", agent, "limitPhrases"], value: ["usage limit", "out of credits"] },
+        { path: ["fallbacks", model], value: [slashModel, "claude:sonnet-5.5"] },
+        { path: ["fallbacks", slashModel], remove: true as const },
+        { path: ["onLimit", "policy"], value: "ask" },
+        { path: ["decisions", "stuck", "fallback"], value: "hold" },
+      ];
+      let draft: unknown = before.settings;
+      for (const patch of patches) draft = applyPatch(draft, patch.path, "remove" in patch ? REMOVE : patch.value);
+      expect(draft).toMatchObject({
+        agents: { claude: { on: false, models: ["haiku-5.5", "provider/model.v1"], defaultEffort: "high", limitPhrases: ["usage limit", "out of credits"] } },
+        fallbacks: { [model]: [slashModel, "claude:sonnet-5.5"] }, onLimit: { policy: "ask" }, decisions: { stuck: { fallback: "hold" } },
+      });
+      if (!draft || typeof draft !== "object" || !("fallbacks" in draft) || !draft.fallbacks || typeof draft.fallbacks !== "object") throw new Error("Missing draft fallbacks");
+      expect(Object.hasOwn(draft.fallbacks, slashModel)).toBe(false);
+      const command = { projectId: "p", revision: before.revision, patches };
+      const review = registerSettingsReview(
+        { handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; }, post },
+        panel => panel === board.panel,
+        async proposal => ({ command: proposal, projectId: "p", projectName: "project", root, file: "factory.json",
+          changes: settingsReviewChanges(before.settings, proposal, PATCHABLE_PATHS, FactorySettingsSchema) }),
+        async () => true,
+        async (snapshot, recheck) => updateFactorySettings(root, current => {
+          const result = validateSettingsPatches(current, snapshot.command.patches);
+          if (!result.ok) throw new Error("invalid settings");
+          return result.settings;
+        }, { expectedRevision: snapshot.command.revision, recheck }),
+      );
+      stop = review.stop;
+      const call = (name: string, input: unknown, context: typeof board) => handlers.get(name)!(input, context as unknown as Context);
+      const proposed = Promise.resolve(call("api.settingsReview", command, board));
+      void proposed.catch(() => {});
+      await vi.waitFor(() => expect(post).toHaveBeenCalledWith("settings-review-changed", null));
+      expect(await readFactorySettings(root)).toMatchObject({ ok: true, settings: before.settings, revision: before.revision });
+      expect(await call("api.settingsReview", {}, sidebar)).toBe(true);
+      const card = post.mock.calls.findLast(([name]) => name === "settings-review")![1] as SettingsReview;
+      expect(card.changes).toHaveLength(patches.length);
+      expect(card.changes.slice(0, 6)).toEqual([
+        { section: "Agents", label: "Claude On", oldValue: "On", newValue: "Off" },
+        { section: "Agents", label: "Claude models", oldValue: "Any model", newValue: "haiku-5.5, provider/model.v1" },
+        { section: "Agents", label: "Claude default effort", oldValue: "default", newValue: "high" },
+        { section: "Agents", label: "Claude limit phrases", oldValue: "None", newValue: "usage limit, out of credits" },
+        { section: "Agents", label: `${model} fallbacks`, oldValue: "None", newValue: `${slashModel}, claude:sonnet-5.5` },
+        { section: "Agents", label: `${slashModel} fallbacks`, oldValue: model, newValue: "None" },
+      ]);
+      expect(card.changes[6]).toMatchObject({ section: "Agents", newValue: "Ask me" });
+      expect(card.changes[7]).toEqual({ section: "Decisions", label: "Stuck or out of credits", oldValue: "Escalate to you", newValue: "Hold the item for you" });
+      await call("api.answerSettingsReview", { projectId: "p", token: card.token, approve: true }, sidebar);
+      await expect(proposed).resolves.toMatchObject({ ok: true });
+      const saved = await readFactorySettings(root);
+      expect(saved).toMatchObject({ ok: true, settings: draft });
+      if (!saved.ok) throw new Error(saved.error.message);
+      expect(Object.hasOwn(saved.settings.fallbacks, slashModel)).toBe(false);
+    } finally {
+      stop?.();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
