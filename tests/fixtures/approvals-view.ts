@@ -55,7 +55,7 @@ const escalation = card({
   summary: "QA failed 2 rounds, the retry limit",
   escalation: { reason: "rework-limit", round: 2, retry: { limit: 2, extra: 0, used: 2, nextRound: 3, pastLimit: true }, lastFinding: "The OMP launch drops the effort flag." },
   run: { id: "qa-46", leadAgentId: "qa-lead", team: "qa-live", round: 2, rounds: 2, progress: { done: 3, total: 4 } },
-  worktreePath: "/worktrees/qa-46", retryModel: "opus", links: [openRun, openReport, openItem], actions: [retry, takeOver],
+  worktreePath: "/worktrees/qa-46", links: [openRun, openReport, openItem], actions: [retry, takeOver],
 });
 const sidebarEscalation = card({
   ...escalation, id: `escalation:${itemId(131)}:${ago(10800)}`, item: item(131, "Export to CSV"), title: "#131 Export to CSV", where: where("Development", "QA"),

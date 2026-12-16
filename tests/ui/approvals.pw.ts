@@ -184,7 +184,7 @@ test("a failed refresh retains the last same-scope cards", async ({ page }) => {
 const actionCases = [
   ["sidebar", "confirmBriefCard", "Confirm and start", "confirm-brief"],
   ["releaseShip", "approveCard", "I released it", "approve"],
-  ["sidebar", "retryCard", "Retry on Opus", "retry"],
+  ["sidebar", "retryCard", "Retry", "retry"],
   ["retry-plain", "retryCard", "Retry", "retry"],
   ["decisionRoute", "answerDecision", "Answer no", "answer-no"],
   ["decisionRoute", "routeCard", "Pick a route", "route"],
