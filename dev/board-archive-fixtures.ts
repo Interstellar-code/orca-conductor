@@ -60,7 +60,14 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
       if (!row) return null;
       return {
         row, lead: { agent: "claude-code", model: "opus" }, teamFile: `.conductor/teams/${row.team}.team.json`,
-        closing: { text: row === current ? "All four tasks merged; the intake sweep now runs from an Orca automation every 5 minutes." : `Closing note for ${row.title}.`, source: "lead" },
+        closing: { text: row === current ? [
+          "# Intake through Orca automations",
+          "",
+          "**All four tasks merged.** An Orca automation now checks the intake queue every five minutes.",
+          "",
+          "- Route queued requests to their workstream.",
+          "- Skip the sweep while the factory is paused.",
+        ].join("\n") : `Closing note for ${row.title}.`, source: "lead" },
         hasBrief: true, criteria: [
           { index: 0, text: "Sweep runs on a schedule", verdict: { met: true, evidence: "automation log" } },
           { index: 1, text: "Paused factory skips the sweep", verdict: { met: null, evidence: "" } },

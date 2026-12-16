@@ -194,6 +194,36 @@ test("Archive retries list, detail and pagination errors without losing loaded r
   await expect(page.getByRole("alert")).toHaveText("Report unavailable.");
 });
 
+test("Archive keeps readable detail when item, journey and events are unavailable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "orca", {
+      configurable: true,
+      set(frame: Window["orca"]) {
+        const request = frame.plugin.request.bind(frame.plugin);
+        frame.plugin.request = async <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+          const result = await request<T>(name, input, options);
+          if (name !== "api.archiveDetail" || !result) return result;
+          return {
+            ...result, hasBrief: false, journey: [], now: null, decisions: [], timeline: [],
+            problems: ["item", "journey", "events"].map(part => ({ part, message: "Record unavailable" })),
+          };
+        };
+        Object.defineProperty(window, "orca", { value: frame });
+      },
+    });
+  });
+  await openBoardPage(page, { tab: "archive", production: true });
+  await expect(page.getByText("Could not load item: Record unavailable")).toBeVisible();
+  await expect(page.getByText("Could not load journey: Record unavailable")).toBeVisible();
+  await expect(page.getByText("This run had no brief.")).toBeVisible();
+  for (const tab of ["Decisions and checks", "Timeline"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    const panel = page.getByRole("tabpanel", { name: tab });
+    await expect(panel.getByText("Could not load events: Record unavailable")).toBeVisible();
+    await expect(panel.getByText(/^No .* recorded$/)).toHaveCount(0);
+  }
+});
+
 test("Archive formats the note and expands or collapses a long preview", async ({ page }) => {
   const note = "# Intake through Orca automations\n\n**Checks passed**\n\n"
     + Array.from({ length: 15 }, (_, i) => `- Check ${i + 1}`).join("\n");
@@ -208,10 +238,15 @@ test("Archive formats the note and expands or collapses a long preview", async (
           if (name !== "api.archiveDetail" || !result) return result;
           const detail = result as unknown as ArchiveDetail;
           return {
-            ...detail, closing: { ...detail.closing, text },
+            ...detail, row: { ...detail.row, createdAt: "2026-12-07T18:00:00Z" }, closing: { ...detail.closing, text },
             criteria: [{ index: 0, text: "Use `automation`", verdict: { met: true, evidence: "**Verified**" } }],
             members: detail.members.map(member => ({ ...member, result: "_Merged_" })),
             tasks: detail.tasks.map(task => ({ ...task, title: "Route **intake**", result: "`done`" })),
+            changes: [".conductor/factory.json"],
+            timeline: [
+              { at: "2026-12-07T18:00:00Z", text: "Created the run" },
+              { at: "2026-12-08T10:12:00Z", text: "Closed the run" },
+            ],
           } as T;
         };
         Object.defineProperty(window, "orca", { value: frame });
@@ -239,6 +274,14 @@ test("Archive formats the note and expands or collapses a long preview", async (
   await page.getByRole("tab", { name: "Tasks" }).click();
   await expect(page.getByRole("tabpanel", { name: "Tasks" }).locator("b strong")).toHaveText("intake");
   await expect(page.getByRole("tabpanel", { name: "Tasks" }).locator("small code")).toHaveText("done");
+  await page.getByRole("tab", { name: "Decisions and checks" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Decisions and checks" })).toContainText("Approve plan");
+  await page.getByRole("tab", { name: "Changes" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Changes" }).getByRole("listitem")).toHaveText(".conductor/factory.json");
+  await page.getByRole("tab", { name: "Timeline" }).click();
+  const timeline = page.getByRole("tabpanel", { name: "Timeline" });
+  await expect(timeline.getByRole("listitem")).toHaveText([/Created the run/, /Closed the run/]);
+  await expect(timeline.locator("time")).toHaveText([/Dec 7/, /Dec 8/]);
   await page.getByRole("button", { name: "Export ▾" }).click();
   await page.getByRole("menuitem", { name: "Markdown summary" }).click();
   await expect(page.getByRole("textbox", { name: "Exported text" })).toHaveValue(note);
