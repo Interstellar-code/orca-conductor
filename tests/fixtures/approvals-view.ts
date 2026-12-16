@@ -68,7 +68,6 @@ export function skillMissingApproval(): ApprovalCard {
     id: `escalation:${itemId(48)}:${ago(1800)}`, kind: "escalation",
     item: item(48, "Improve the settings page"), where: where("Development", "Build"), waitingSeconds: 1800,
     summary: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry.",
-    continuation: { kind: "team", workstream: "development", block: "build", label: "Build" },
     escalation: { reason: "skill-missing", round: 1, retry: null, lastFinding: null },
     actions: [retry, takeOver],
   });

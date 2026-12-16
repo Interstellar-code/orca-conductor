@@ -69,7 +69,10 @@ export function boardSkillsView(scenario: string): SkillsView {
     entries: never ? [] : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
     sharedSkillNames: [],
   };
-  return { scan, entries: never ? [] : scenario === "skills-empty-given-to" ? scan.entries : [...scan.entries, { name: "accessibility-review", kind: "skill", source: "", agents: [] }], givenTo, problems: never || scenario === "skills-cli-missing" || scenario === "skills-agent-unreadable" ? [] : problems };
+  const confirmed = never || scenario === "skills-cli-missing" || scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? [] : problems;
+  const entriesWithMissing = confirmed.some((problem) => problem.name === "accessibility-review")
+    ? [...scan.entries, { name: "accessibility-review", kind: "skill" as const, source: "", agents: [] }] : scan.entries;
+  return { scan, entries: entriesWithMissing, givenTo, problems: confirmed };
 }
 
 export function fixtureFor(scenario: BoardScenario) {
