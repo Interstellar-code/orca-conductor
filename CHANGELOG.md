@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.9] - 2026-12-16
+### Fixed
+- The Factory flow on the Overview draws arrows from Conductor to idle Shared teams and to direct runs, like those to workstream teams ([#261](https://github.com/Interstellar-code/orca-conductor/pull/261)).
+
+See the [0.12.9 release notes](docs/releases/0.12.9.md).
+
 ## [0.12.8] - 2026-12-16
 ### Changed
 - Orca downloads only the files the plugin needs: 45 files and about 10.6 MB instead of the full repository at about 49 MB. Releases are published to a small `install` branch; `main` stays the full source. From this release the tag `vX.Y.Z` names the commit on `install` and `source/vX.Y.Z` the commit on `main` ([#259](https://github.com/Interstellar-code/orca-conductor/pull/259)).
