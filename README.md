@@ -126,7 +126,11 @@ orca-conductor limits clear <model|key>   # clear one recorded limit
 
 Use the exact model name from launch, or the key `<agent>:<model>` (`<agent>:default` when no model was specified). If a model name matches more than one key, use the key. A damaged or unreadable state file is reported alongside any limits still known in memory. Clearing a record does not reset the provider's quota.
 
-The member limit policy can wait, switch, or ask the lead. The current safe switch strategy waits until the member is proven idle, then leaves its tasks open and asks the lead to reassign them; it does not automatically start a replacement. Automatic replacement is available only after the owner verifies the required Orca shutdown and replacement checks and enables it. A lead that hits a limit is not restarted by this feature.
+The member limit policy can wait, switch, or ask the lead. The current safe switch strategy waits until the member is proven idle, then leaves its tasks open and asks the lead to reassign them; it does not automatically start a replacement. Automatic replacement is available only after the owner verifies the required Orca shutdown and replacement checks and enables it.
+
+For a factory lead, the policy can wait for a near reset or restart the stage on the next free model without spending a rework try. A restart waits for the old lead and its working members to stop before starting another team in the worktree. If the policy is `ask` or no model in the chain is free, Decisions › stuck (`decisions.stuck.fallback` in `factory.json`) decides whether to raise `out-of-credits` or hold the item for you. **Held for you** is quiet and does not resume automatically when the limit resets; use Retry or Take over in Approvals. An ad hoc lead is not restarted automatically: restart it by hand.
+
+Before starting a stage, Conductor checks the lead and role agents in its team. If any are off in the project settings, the stage does not start and the item escalates as `agent-off`. An unreadable settings file also prevents a start.
 
 ### Approvals queue
 
@@ -137,7 +141,8 @@ orca-conductor approvals [--filter all|plans|ui|escalations] [--project <id|path
 orca-conductor approvals show <card-id> [--project <id|path> | --all-projects] [--json]
 orca-conductor approvals approve <card-id> [--revision <r>]
 orca-conductor approvals send-back <card-id> --note <text|->
-orca-conductor approvals retry|take-over <card-id>
+orca-conductor approvals retry <card-id> [--model <key>]
+orca-conductor approvals take-over <card-id>
 orca-conductor approvals answer <card-id> yes|no
 orca-conductor approvals route <card-id> <workstream>[/<block>]
 orca-conductor approvals undo
@@ -148,7 +153,7 @@ orca-conductor factory summary [--project <id|path> | --all-projects] [--json]
 
 For these CLI reads and actions, `--project` selects a project ID or workspace path, and `--all-projects` selects all projects. With neither, the CLI uses the project containing the current directory, or all projects if it cannot resolve one. The panel instead defaults to its focused project and remembers its All projects switch.
 
-Actions require an interactive owner terminal outside an Orca agent session: request the action, inspect the details and one-time code in the Conductor panel, then enter the code at the terminal prompt. Actions accept the same project selectors; card actions also accept `--revision <r>` to require the revision from `show`. A send-back needs a note and is available only when the gate has a changes edge; `--note -` prompts for the note. A stale or unavailable card is refused. Legacy non-factory `confirm <lead>` remains separate.
+Actions require an interactive owner terminal outside an Orca agent session: request the action, inspect the details and one-time code in the Conductor panel, then enter the code at the terminal prompt. Actions accept the same project selectors; card actions also accept `--revision <r>` to require the revision from `show`. Retry can take `--model <key>` for an eligible model; disallowed, switched-off or currently limited models are refused. A send-back needs a note and is available only when the gate has a changes edge; `--note -` prompts for the note. A stale or unavailable card is refused. Legacy non-factory `confirm <lead>` remains separate.
 
 `approvals undo` applies only to the last eligible gate approval or send-back, until the next block starts; shipping is final. A release approval follows its configured graph: a team-stage target ships immediately when `gates.runReleaseStage` is false and starts that team stage when true; command and End targets follow their graph. Take over stops factory work on the item, returns its worktree path and does not change or delete its files. `factory summary` reports Intake, automation status and last runs, In flight, Shipped this week, Escalations and Waiting on you for the same CLI project scope.
 
@@ -210,7 +215,7 @@ The following sections have defaults even when absent. Sections at their default
 
 - `agents` (default `{}`): per-agent settings; an entry defaults to `on: true`, `models: []`, `defaultEffort: null`, `atOnce: null`, and `limitPhrases: []`.
 - `fallbacks` (default `{}`): model keys mapped to up to two distinct fallback model keys; a chain cannot contain its own key.
-- `onLimit` (default `{ "policy": "wait-or-switch", "waitMaxMinutes": 30 }`): `switch` switches immediately; `wait-or-switch` waits for a known reset within the limit, otherwise switches; `ask` leaves the decision to the lead. A model is waited on at most once per run. Switching currently uses the safe reassignment strategy described under [Model usage limits](#model-usage-limits).
+- `onLimit` (default `{ "policy": "wait-or-switch", "waitMaxMinutes": 30 }`): `switch` switches immediately; `wait-or-switch` waits for a known reset within the limit, otherwise switches; `ask` leaves a member's decision to the lead and a factory lead's to Decisions › stuck. A model is waited on at most once per run. See [Model usage limits](#model-usage-limits) for member reassignment and lead restarts.
 - `capacity` (default `{ "itemsInFlight": 6, "perWorkstream": {} }`).
 - `quietHours` (default `{ "enabled": false, "from": "22:00", "to": "07:00" }`).
 - `stallWatch` (default `{ "enabled": true, "silentMinutes": 15, "maxNudges": 2 }`).
@@ -245,7 +250,7 @@ A gate that waits past its `timeoutHours` escalates: it never approves on its ow
 
 Approving a **release**-purpose gate ships the item only when its approved target is a team stage and `gates.runReleaseStage` is `false`. Any other approved target follows its own edge: Support's Release gate goes on to `End`, and a custom Release edge to a command runs that command. With `gates.runReleaseStage` set to `true`, the Release team stage runs first. Only the engine emits `shipped`, and only after the work actually shipped.
 
-**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. **Retry** is the owner's way to run one more round: it adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). A Retry needs the owner's verified authority and applies to a `rework-limit` or `command-stopped` escalation only; a stale or direct Retry is refused without changing anything.
+**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, and **Held for you**; a limit or agent-off retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
 
 **Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. The stall watch and its "after 2 nudges" limit belong to a later milestone (F17) and are not part of this build.
 
