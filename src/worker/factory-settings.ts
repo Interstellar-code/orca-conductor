@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { validateStateFile } from "../shared/paths";
 import { PROJECT_DIR } from "../shared/team";
 import { isTimestamp } from "../shared/work-items";
@@ -184,7 +184,11 @@ async function saveAt(
   let writtenRevision = "";
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));
-    const json = JSON.stringify(settings, null, 2) + "\n";
+    const document: Partial<FactorySettings> = { ...settings };
+    for (const key of M5_SETTINGS_KEYS) {
+      if (isDeepStrictEqual(settings[key], FactorySettingsSchema.shape[key].parse(undefined))) delete document[key];
+    }
+    const json = JSON.stringify(document, null, 2) + "\n";
     await writeAtomic(path, json, async (stagedFile) => {
       writtenRevision = revisionOf(json, await lstat(stagedFile, { bigint: true }));
       await beforeReplace?.(stagedFile);

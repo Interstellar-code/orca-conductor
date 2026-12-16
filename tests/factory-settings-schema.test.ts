@@ -1,7 +1,11 @@
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultFactorySettings, FactorySettingsSchema, resolveCommand, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, resolveCommand, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
 
-const expected = {
+const expectedM2 = {
   version: 1,
   intake: { github: { enabled: true, label: "factory", repository: null }, sweepMinutes: 5, manual: { enabled: true } },
   routing: { rules: [
@@ -16,6 +20,21 @@ const expected = {
   decisions: {},
   commands: [],
 };
+const preM5 = FactorySettingsSchema.pick({
+  version: true, intake: true, routing: true, gates: true, archive: true, decisions: true, commands: true,
+});
+const expectedM5 = {
+  agents: {},
+  fallbacks: {},
+  onLimit: { policy: "wait-or-switch", waitMaxMinutes: 30 },
+  capacity: { itemsInFlight: 6, perWorkstream: {} },
+  quietHours: { enabled: false, from: "22:00", to: "07:00" },
+  stallWatch: { enabled: true, silentMinutes: 15, maxNudges: 2 },
+  digest: { enabled: true, at: "18:00" },
+  notifications: { gateWaits: true, escalations: true, limits: true, escalationIssueComment: false, duringQuietHours: "hold" },
+  skills: { stageCheck: "escalate" },
+};
+const expected = { ...expectedM2, ...expectedM5 };
 const command = { id: "unit", name: "Unit tests", line: "npm test" };
 const rule = { id: "a-rule", when: { labels: ["bug"] }, goesTo: { workstream: "support", block: null } };
 
@@ -69,6 +88,92 @@ describe("FactorySettingsSchema", () => {
     ["excess command timeout", { version: 1, commands: [{ ...command, timeoutMinutes: 121 }] }],
   ])("rejects %s", (_label, input) => {
     expect(FactorySettingsSchema.safeParse(input).success).toBe(false);
+  });
+
+  it("keeps all and only the nine M5 keys, each rejected by the pre-M5 strict schema", () => {
+    expect(M5_SETTINGS_KEYS).toEqual(["agents", "fallbacks", "onLimit", "capacity", "quietHours", "stallWatch", "digest", "notifications", "skills"]);
+    expect(preM5.parse({ version: 1 })).toEqual(expectedM2);
+    expect(Object.keys(FactorySettingsSchema.shape)).toEqual([...Object.keys(preM5.shape), ...M5_SETTINGS_KEYS]);
+    for (const key of M5_SETTINGS_KEYS) {
+      const result = preM5.safeParse({ version: 1, [key]: expectedM5[key] });
+      expect(result.error?.issues).toEqual([expect.objectContaining({ code: "unrecognized_keys", keys: [key] })]);
+    }
+  });
+
+  it("fills partial agent and section defaults and accepts a model id containing a colon", () => {
+    const settings = FactorySettingsSchema.parse({
+      version: 1, agents: { codex: { on: false, atOnce: 0 }, omp: { models: ["provider/model:beta"], defaultEffort: "high" } },
+      quietHours: { enabled: true }, fallbacks: { "codex:default": ["omp:provider/model:beta"] },
+    });
+    expect(settings.agents).toEqual({
+      codex: { on: false, models: [], defaultEffort: null, atOnce: 0, limitPhrases: [] },
+      omp: { on: true, models: ["provider/model:beta"], defaultEffort: "high", atOnce: null, limitPhrases: [] },
+    });
+    expect(settings.quietHours).toEqual({ enabled: true, from: "22:00", to: "07:00" });
+    expect(settings.fallbacks["codex:default"]).toEqual(["omp:provider/model:beta"]);
+  });
+
+  it.each([
+    [{ agents: { Codex: {} } }, ["agents", "Codex"]],
+    [{ agents: { codex: { models: [""] } } }, ["agents", "codex", "models", 0]],
+    [{ agents: { codex: { models: Array(51).fill("a") } } }, ["agents", "codex", "models"]],
+    [{ agents: { codex: { defaultEffort: "slow" } } }, ["agents", "codex", "defaultEffort"]],
+    [{ agents: { codex: { atOnce: 7 } } }, ["agents", "codex", "atOnce"]],
+    [{ agents: { codex: { limitPhrases: ["short", "x".repeat(121)] } } }, ["agents", "codex", "limitPhrases", 0]],
+    [{ agents: { codex: { limitPhrases: Array.from({ length: 21 }, (_, i) => `phrase ${i}`) } } }, ["agents", "codex", "limitPhrases"]],
+    [{ agents: { codex: { limitPhrases: ["Limit reached", "LIMIT REACHED"] } } }, ["agents", "codex", "limitPhrases", 1]],
+    [{ fallbacks: { "codex:": [] } }, ["fallbacks", "codex:"]],
+    [{ fallbacks: { "codex:a": ["omp:bad model"] } }, ["fallbacks", "codex:a", 0]],
+    [{ fallbacks: { "codex:a": ["omp:a", "omp:b", "omp:c"] } }, ["fallbacks", "codex:a"]],
+    [{ fallbacks: { "codex:a": ["codex:a"] } }, ["fallbacks", "codex:a", 0]],
+    [{ fallbacks: { "codex:a": ["omp:a", "omp:a"] } }, ["fallbacks", "codex:a", 1]],
+    [{ fallbacks: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`omp:model${i}`, []])) }, ["fallbacks"]],
+    [{ onLimit: { policy: "retry", waitMaxMinutes: 241 } }, ["onLimit", "policy"]],
+    [{ onLimit: { waitMaxMinutes: 0 } }, ["onLimit", "waitMaxMinutes"]],
+    [{ capacity: { itemsInFlight: 13 } }, ["capacity", "itemsInFlight"]],
+    [{ capacity: { perWorkstream: { "/docs": 1 } } }, ["capacity", "perWorkstream", "/docs"]],
+    [{ capacity: { perWorkstream: { docs: -1 } } }, ["capacity", "perWorkstream", "docs"]],
+    [{ quietHours: { from: "24:00" } }, ["quietHours", "from"]],
+    [{ quietHours: { from: "07:00" } }, ["quietHours", "to"]],
+    [{ stallWatch: { silentMinutes: 4 } }, ["stallWatch", "silentMinutes"]],
+    [{ stallWatch: { maxNudges: 6 } }, ["stallWatch", "maxNudges"]],
+    [{ digest: { at: "18:60" } }, ["digest", "at"]],
+    [{ notifications: { duringQuietHours: "drop" } }, ["notifications", "duringQuietHours"]],
+    [{ skills: { stageCheck: "off" } }, ["skills", "stageCheck"]],
+    [{ skills: { extra: true } }, ["skills"]],
+  ])("rejects invalid M5 settings %j on the field path", (input, path) => {
+    expect(FactorySettingsSchema.safeParse({ version: 1, ...input }).error?.issues)
+      .toContainEqual(expect.objectContaining({ path }));
+  });
+
+  it("loads a minimal file and drops default M5 sections from disk when saving", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "conductor-m5-settings-")));
+    const directory = join(root, ".conductor");
+    const path = join(directory, "factory.json");
+    try {
+      await mkdir(directory);
+      await writeFile(path, '{"version":1}');
+      const initial = await readFactorySettings(root);
+      expect(initial).toMatchObject({ ok: true, source: "file", settings: expected });
+      if (!initial.ok) throw new Error(initial.error.message);
+
+      const agents = { codex: { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] } };
+      const saved = await saveFactorySettings(root, { version: 1, agents: { codex: { on: false } } }, { expectedRevision: initial.revision });
+      expect(saved).toMatchObject({ ok: true, settings: { ...expected, agents } });
+      if (!saved.ok) throw new Error(saved.error.message);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ ...expectedM2, agents });
+
+      const reset = await saveFactorySettings(root, { version: 1 }, { expectedRevision: saved.revision });
+      expect(reset).toMatchObject({ ok: true, settings: expected });
+      expect(preM5.safeParse(JSON.parse(await readFile(path, "utf8")))).toMatchObject({ success: true, data: expectedM2 });
+
+      await writeFile(path, '{"version":1,"quietHours":{"to":"22:00"}}');
+      const invalid = await readFactorySettings(root);
+      expect(invalid).toMatchObject({ ok: false, error: { code: "invalid_settings", path } });
+      expect(await readFile(path, "utf8")).toBe('{"version":1,"quietHours":{"to":"22:00"}}');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("merges nested defaults without retaining edits to an earlier result", () => {

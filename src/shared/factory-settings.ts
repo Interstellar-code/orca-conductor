@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_REWORK_LIMIT, reworkLimitSchema } from "./item-flow";
 import { KEEP_AT_LEAST_DEFAULT, KEEP_AT_LEAST_MAX, KEEP_AT_LEAST_MIN, KEEP_DAYS_MAX, KEEP_DAYS_MIN } from "./retention";
+import { EFFORTS } from "./team";
 import { WORK_ITEM_KINDS } from "./work-items";
 
 export const workstreamIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
@@ -94,6 +95,43 @@ function uniqueIds(rows: readonly { id: string }[]): boolean {
   return true;
 }
 
+export const M5_SETTINGS_KEYS = [
+  "agents", "fallbacks", "onLimit", "capacity", "quietHours", "stallWatch", "digest", "notifications", "skills",
+] as const;
+
+const agentId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+const modelId = z.string().regex(/^\S{1,120}$/);
+const modelKey = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}:\S{1,120}$/);
+const localTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const smallCapacity = z.int().min(0).max(6);
+
+const agentSettings = z.strictObject({
+  on: z.boolean().default(true),
+  models: z.array(modelId).max(50).default(() => []),
+  defaultEffort: z.enum(EFFORTS).nullable().default(null),
+  atOnce: smallCapacity.nullable().default(null),
+  limitPhrases: z.array(z.string().min(6).max(120)).max(20).superRefine((phrases, ctx) => {
+    const seen = new Set<string>();
+    for (const [index, phrase] of phrases.entries()) {
+      const key = phrase.toLowerCase();
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: [index], message: "Limit phrases must be unique." });
+      seen.add(key);
+    }
+  }).default(() => []),
+});
+
+const fallbacks = z.record(modelKey, z.array(modelKey).max(2)).superRefine((chains, ctx) => {
+  const keys = Object.keys(chains);
+  if (keys.length > 50) ctx.addIssue({ code: "custom", message: "At most 50 fallback chains are allowed." });
+  for (const key of keys) {
+    const seen = new Set([key]);
+    for (const [index, candidate] of chains[key].entries()) {
+      if (seen.has(candidate)) ctx.addIssue({ code: "custom", path: [key, index], message: "A fallback chain cannot repeat a model or include its own model." });
+      seen.add(candidate);
+    }
+  }
+});
+
 export const FactorySettingsSchema = z.strictObject({
   version: z.literal(1),
   intake: z.strictObject({
@@ -120,6 +158,40 @@ export const FactorySettingsSchema = z.strictObject({
   }).prefault({}),
   decisions: decisionsSchema.default(() => ({})),
   commands: z.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => []),
+  agents: z.record(agentId, agentSettings).default(() => ({})),
+  fallbacks: fallbacks.default(() => ({})),
+  onLimit: z.strictObject({
+    policy: z.enum(["switch", "wait-or-switch", "ask"]).default("wait-or-switch"),
+    waitMaxMinutes: z.int().min(1).max(240).default(30),
+  }).prefault({}),
+  capacity: z.strictObject({
+    itemsInFlight: z.int().min(1).max(12).default(6),
+    perWorkstream: z.record(workstreamIdSchema, smallCapacity).default(() => ({})),
+  }).prefault({}),
+  quietHours: z.strictObject({
+    enabled: z.boolean().default(false),
+    from: localTime.default("22:00"),
+    to: localTime.default("07:00"),
+  }).refine(({ from, to }) => from !== to, { path: ["to"], message: "Quiet hours must end at a different time from their start." }).prefault({}),
+  stallWatch: z.strictObject({
+    enabled: z.boolean().default(true),
+    silentMinutes: z.int().min(5).max(240).default(15),
+    maxNudges: z.int().min(1).max(5).default(2),
+  }).prefault({}),
+  digest: z.strictObject({
+    enabled: z.boolean().default(true),
+    at: localTime.default("18:00"),
+  }).prefault({}),
+  notifications: z.strictObject({
+    gateWaits: z.boolean().default(true),
+    escalations: z.boolean().default(true),
+    limits: z.boolean().default(true),
+    escalationIssueComment: z.boolean().default(false),
+    duringQuietHours: z.enum(["hold", "send"]).default("hold"),
+  }).prefault({}),
+  skills: z.strictObject({
+    stageCheck: z.enum(["warn", "escalate"]).default("escalate"),
+  }).prefault({}),
 });
 export type FactorySettings = z.infer<typeof FactorySettingsSchema>;
 
