@@ -340,6 +340,8 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   swaps?: SwapRecord[];
   roleRuntime?: Record<string, ModelRef>;
   limitWait?: LimitWait[];
+  restart?: { cause: "limit" | "agent-off" | "retry"; fromRunId: string | null; from: ModelRef; to: ModelRef };
+  restarting?: boolean;
   claims: Claim[];
   /** The shared task board. A team run's members claim and finish tasks; a delegation run's tasks mirror what was delegated. */
   tasks: BoardTask[];

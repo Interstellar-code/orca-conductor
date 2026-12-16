@@ -7,7 +7,7 @@ import { readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Surface } from "../shared/agents";
 import * as z from "zod";
-import { END_REASONS, memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type PendingBrief, type Run, type StopBinding, type StopEndpoint } from "../shared/collab";
+import { END_REASONS, memberOf, newRunId, normalizeRun, RUN_OUTCOMES, type FactoryRunLink, type ModelRef, type PendingBrief, type Run, type StopBinding, type StopEndpoint } from "../shared/collab";
 import { logEvents, traceRun, type FlowParty, type NewEvent } from "../shared/flow";
 import type { CollabMode, TeamMode } from "../shared/modes";
 import { diffSignals } from "../shared/plan-signals";
@@ -40,7 +40,8 @@ export interface FactoryLaunch {
   briefDigest: string;
   visitAt?: string;
   authority?: { kind: "approved"; approvalId: string } | { kind: "skip" }
-    | { kind: "retry"; authorizationId: string; priorRunId: string };
+    | { kind: "retry"; authorizationId: string; priorRunId: string }
+    | { kind: "replacement"; authorizationId: string; priorRunId: string; successorRunId: string };
 }
 
 /** A lead's session: the terminal it runs in, its team and its mode. */
@@ -70,6 +71,8 @@ export interface LeadSession {
   launchId?: string;
   incarnationId?: string;
   stoppedRunId?: string;
+  runtime?: ModelRef;
+  closePending?: true;
   createdAt: string;
   endedAt: string | null;
 }
@@ -788,7 +791,7 @@ export class Store {
   reserveFactoryKickoff(terminalId: string, mark: FactoryLaunch, effectId: string, run: Run): Promise<void> {
     return this.updateIndex((index) => {
       const lead = index.leads[terminalId];
-      if (!lead || lead.factory !== mark || lead.factoryKickoff) throw new Error("Factory kickoff authority changed before reservation.");
+      if (!lead || lead.endedAt || lead.factory !== mark || lead.factoryKickoff) throw new Error("Factory kickoff authority changed before reservation.");
       index.leads[terminalId] = { ...lead, factoryKickoff: { effectId, run } };
     });
   }

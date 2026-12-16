@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
-import { itemFlowSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
+import { itemFlowSchema, modelRefSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
@@ -92,8 +92,16 @@ export function holdsFlowLease(lease: FlowLease, path: string): boolean {
   return activeFlowLeases.get(lease) === path;
 }
 
+const leadLimitedSchema = z.strictObject({
+  type: z.literal("lead-limited"), leadId: id, runId: id.nullable(), visit: id,
+  effectId: id.optional(), successorRunId: id.optional(), from: modelRefSchema, to: modelRefSchema.nullable(),
+  hold: z.boolean(), reason: id, at: z.string().refine(isTimestamp),
+});
+export type LeadLimited = z.infer<typeof leadLimitedSchema>;
+
 const flowLaunchSchema = z.strictObject({
-  effectId: id, visit: id, at: z.string().refine(isTimestamp),
+  effectId: id, visit: id, at: z.string().refine(isTimestamp), successorRunId: id.optional(),
+  earlyLeadLimit: leadLimitedSchema.optional(),
   receipt: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional() }),
     z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
@@ -110,7 +118,7 @@ export interface FlowCommit {
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
-  attachRunId?: string;
+  attachRunId?: string | null;
   gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
 
@@ -691,10 +699,11 @@ export class WorkItems {
         delete record.gateIntent;
       }
       const visit = currentVisit(item);
-      const attach = commit?.attachRunId !== undefined && commit.attachRunId !== visit?.runId;
+      const runId = commit?.attachRunId;
+      const attach = runId !== undefined && runId !== visit?.runId;
       if (attach) {
-        if (!visit || !commit.attachRunId!.trim()) throw new Error("An open visit and nonblank run id are required.");
-        visit.runId = commit.attachRunId!;
+        if (!visit || (runId !== null && !runId.trim())) throw new Error("An open visit and nonblank run id are required.");
+        visit.runId = runId;
       }
       const pending = normalized?.pendingEffect;
       const launch = commit?.launch ?? record.flowLaunch;

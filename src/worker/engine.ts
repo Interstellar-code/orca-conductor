@@ -1,22 +1,25 @@
 import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, type StepResult } from "../shared/engine";
-import type { Run } from "../shared/collab";
+import { endRun, type ModelRef, type Run } from "../shared/collab";
 import { evaluateStageExit } from "../shared/exit-checks";
 import { gateRequiresApproval } from "../shared/gates";
-import type { PendingEngineEffect } from "../shared/item-flow";
+import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { CommandRefused, type CommandRunner } from "./commands";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
 import { StartHoldError, startAllowed } from "./gates-settings";
+import { readFactorySettings } from "./factory-settings";
+import { modelKey } from "./fallback";
 import { skipOpenPlanGate } from "./gates";
 import { StageRefused } from "./stage-runner";
 import type { Store } from "./store";
-import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowSave, WorkItems } from "./work-items";
+import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowSave, LeadLimited, WorkItems } from "./work-items";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
 type LaunchEffect = Extract<Effect, { type: "start-stage" | "run-command" }> | (Extract<Effect, { type: "evaluate-exit" }> & { how: "command" });
 type EffectIdentity = { effectId: string; visit: string; at?: string };
+export type { LeadLimited } from "./work-items";
 export interface OwnerDecisionCommand {
   projectId: string;
   operationId: string;
@@ -28,7 +31,7 @@ type EngineObservation = EngineInput
   | (Extract<EngineInput, { type: "decision" }> & { owner: OwnerDecisionCommand })
   | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
-  | ({ type: "orphaned-stage"; detail: string } & EffectIdentity)
+  | ({ type: "orphaned-stage"; detail: string; leadId?: string } & EffectIdentity)
   | ({ type: "plan-approval-refused"; detail: string } & EffectIdentity)
   | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
   | { type: "rejected-plan"; effectId: string; detail: string; at?: string }
@@ -44,6 +47,9 @@ export interface LaunchRequest {
   effect: LaunchEffect;
   project: EngineProject;
   admittedAt: string;
+  model?: ModelRef;
+  cause?: RestartCause;
+  successorRunId?: string;
 }
 
 export type LaunchLookup = { status: "accepted"; receipt: LaunchReceipt } | { status: "not-accepted" | "indeterminate" };
@@ -57,6 +63,11 @@ export interface EngineDeps {
   routing?: { drain(): Promise<void> };
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
+  replacement?: {
+    runs: Pick<Store, "get" | "newId" | "mutate" | "lead" | "leadRun" | "patchLead">;
+    busy(intent: ReplacementIntent): Promise<string | null>;
+    closeLead(id: string): Promise<void>;
+  };
   observe?: (item: WorkItem, project: EngineProject, launch: FlowLaunch | undefined) => Promise<EngineObservation | null>;
   gateRecovery?: {
     recover(): Promise<void>;
@@ -78,7 +89,7 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
   return async (item, project, launch) => {
     const flow = item.flow;
     const effect = flow?.pendingEffect;
-    if (!effect || !flow || flow.takenOver || flow.visit !== effect.visit) return null;
+    if (!effect || !flow || flow.takenOver || flow.replacement?.state === "pending" || flow.visit !== effect.visit) return null;
     const key = { effectId: effect.id, visit: effect.visit };
     const receipt = launch?.effectId === effect.id && launch.visit === effect.visit ? launch.receipt : undefined;
     if (effect.type === "start-stage" && effect.started && receipt?.kind === "stage") {
@@ -90,7 +101,7 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
       const first = known ? runs.get(known) : runs.allRuns().find((entry) => entry.leadAgentId === receipt.leadId && linked(entry));
       if (!first) {
         if (known || (!runs.lead(receipt.leadId)?.endedAt && await terminalAlive(receipt.leadId))) return null;
-        return { ...key, type: "orphaned-stage", detail: "The factory lead ended before starting its stage run." };
+        return { ...key, type: "orphaned-stage", leadId: receipt.leadId, detail: "The factory lead ended before starting its stage run." };
       }
       if (!linked(first)) return null;
       let run: Run = first;
@@ -164,7 +175,7 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
 }
 
 /** Namespace writes serialize item/visit transitions; host effects and audit mirrors never run under that lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, routing, start, lookup, observe, gateRecovery, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, routing, start, lookup, replacement, observe, gateRecovery, clock }: EngineDeps) {
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -206,6 +217,11 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const { item, revision } = snapshot;
       const projectId = item.projectId!;
       if (item.status === "ended" || item.status === "shipped") return item;
+      if (item.flow?.replacement?.state === "pending" && ["stage-closed", "stage-attached", "orphaned-stage", "plan-approval-refused"].includes(input.type)) return item;
+      if (snapshot.launch?.successorRunId && (input.type === "stage-closed" || input.type === "stage-attached")
+        && input.runId !== snapshot.launch.successorRunId) return item;
+      if (input.type === "orphaned-stage" && input.leadId && snapshot.launch?.receipt?.kind === "stage"
+        && input.leadId !== snapshot.launch.receipt.leadId) return item;
       const pause = await pauseOf(projectId);
       const admission = input.type === "enter" || input.type === "handoff-admitted" || input.type === "returned"
         || input.type === "resume" || input.type === "skip-plan-gate";
@@ -356,7 +372,57 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     });
   }
 
-  async function handle(id: string, input: EngineObservation) {
+  async function fencePredecessor(intent: ReplacementIntent) {
+    const runId = intent.predecessorRunId;
+    if (!replacement || !runId || replacement.runs.get(runId)?.status !== "active") return;
+    await replacement.runs.mutate(runId, (run) => run.status !== "active" || run.stop || run.restarting ? run : {
+      ...run, restarting: true, limitWait: [],
+      members: run.members.map((member) => member.limit?.outcome === "waiting"
+        ? { ...member, limit: undefined } : member),
+    });
+  }
+
+  async function leadLimited(id: string, hit: LeadLimited) {
+    if (!replacement) return;
+    await items.withFlowLock(async (save) => {
+      const snapshot = await items.routeSnapshot(id);
+      const item = snapshot?.item;
+      const flow = item?.flow;
+      const effect = flow?.pendingEffect;
+      const launch = snapshot?.launch;
+      const runId = hit.runId ?? replacement.runs.leadRun(hit.leadId, true)?.id ?? null;
+      if (!snapshot || !item || !flow || !item.projectId || !flow.block || !flow.workstream || flow.visit !== hit.visit
+        || flow.takenOver || flow.held || isHeldForOwner(flow.awaiting) || ["ended", "shipped", "escalated"].includes(item.status)
+        || effect?.type !== "start-stage" || !launch || (runId && replacement.runs.get(runId)?.stop)) return;
+      if (!launch.receipt) {
+        // The listener has verified the signed lead. Buffer only for its exact admission, never an old lead.
+        if (hit.effectId !== launch.effectId || hit.successorRunId !== launch.successorRunId || launch.earlyLeadLimit) return;
+        return save(id, flow, item.status, hit.at, { expectedRevision: snapshot.revision, launch: { ...launch, earlyLeadLimit: hit } });
+      }
+      if (!effect.started || flow.replacement || launch.receipt.kind !== "stage" || launch.receipt.leadId !== hit.leadId) return;
+      const settledLaunch = launch.earlyLeadLimit ? { ...launch, earlyLeadLimit: undefined } : undefined;
+      if (hit.to) {
+        const intent: ReplacementIntent = { id: replacement.runs.newId(), visit: hit.visit, predecessorLeadId: hit.leadId,
+          predecessorRunId: runId, successorRunId: replacement.runs.newId(), cause: "limit", origin: "auto",
+          to: hit.to, state: "pending", at: hit.at };
+        await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch });
+        await fencePredecessor(intent);
+        return;
+      }
+      const code = hit.hold ? "decision-held" : "out-of-credits";
+      const awaiting: ItemAwaiting = { kind: hit.hold ? "decision" : "escalation", code, reason: hit.reason, at: hit.at,
+        ...(hit.hold && { point: "stuck" }), runId: flow.awaiting?.runId,
+        continuation: { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } };
+      await save(id, { ...flow, pendingEffect: null, awaiting, seq: flow.seq + 1 }, hit.hold ? "waiting" : "escalated", hit.at,
+        { expectedRevision: snapshot.revision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
+          event: { kind: "conductor", action: hit.hold ? "held" : "escalated", actor: "conductor", text: hit.reason, runId,
+            data: { code, reason: hit.reason, blockId: flow.block } } }] });
+    });
+    await mirror();
+  }
+
+  async function handle(id: string, input: EngineObservation | LeadLimited) {
+    if (input.type === "lead-limited") return leadLimited(id, input).then(() => items.get(id));
     if (input.type === "stage-started" || input.type === "command-started") throw new Error("Launch acknowledgments must come from an engine reservation.");
     await mirror();
     const item = await items.get(id);
@@ -380,37 +446,101 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     return updated;
   }
 
+  async function refuseLaunch(save: FlowSave, item: WorkItem, revision: number, at: string,
+    code: ItemAwaiting["code"], reason: string, intent?: ReplacementIntent) {
+    const flow = item.flow!;
+    const seq = flow.seq + 1;
+    const continuation = (code === "agent-off" || code === "out-of-credits") && flow.workstream && flow.block
+      ? { kind: "same-stage" as const, target: { workstream: flow.workstream, block: flow.block } } : undefined;
+    await save(item.id, { ...flow, seq, pendingEffect: null, ...(intent && { replacement: { ...intent, state: "failed" } }),
+      awaiting: { kind: "escalation", code, reason, at, runId: flow.awaiting?.runId, continuation } }, "escalated", at,
+    { expectedRevision: revision, events: [{ operationId: `engine:${item.id}:${seq}:0`, at,
+      event: { kind: "conductor", action: "escalated", actor: "conductor", text: reason, data: { code, reason, blockId: flow.block } } }] });
+  }
+
+  async function replacementReady(save: FlowSave, item: WorkItem, revision: number, intent: ReplacementIntent, at: string) {
+    if (!replacement || !await startAllowed(state, item.projectId!, at)) return false;
+    await fencePredecessor(intent);
+    const busy = await replacement.busy(intent);
+    if (!busy) return true;
+    if (!intent.waitingSince) {
+      await save(item.id, { ...item.flow!, replacement: { ...intent, waitingSince: at } }, item.status, at, { expectedRevision: revision });
+    } else if (Date.parse(at) - Date.parse(intent.waitingSince) >= 10 * 60_000) {
+      await refuseLaunch(save, item, revision, at, "out-of-credits", `${busy} did not stop within 10 minutes; the replacement did not start.`, intent);
+    }
+    return false;
+  }
+
+  async function acceptReplacement(save: FlowSave, item: WorkItem, revision: number, at: string,
+    launch: FlowLaunch, receipt: Extract<LaunchReceipt, { kind: "stage" }>, intent: ReplacementIntent) {
+    if (!replacement) throw new Error("Replacement settlement is not configured.");
+    const { runs } = replacement;
+    const old = runs.lead(intent.predecessorLeadId);
+    const prior = intent.predecessorRunId ? runs.get(intent.predecessorRunId) : undefined;
+    if (prior?.status === "active") await runs.mutate(prior.id, (run) => run.status !== "active" ? run : {
+      ...endRun(run, { endReason: "replaced", now: at }), supersededBy: intent.successorRunId, restarting: undefined,
+    });
+    if (old && !old.endedAt) await runs.patchLead(old.terminalId, { endedAt: at, closePending: true });
+    const flow = item.flow!;
+    const { replacement: _, ...rest } = flow;
+    await save(item.id, { ...rest, pendingEffect: { ...flow.pendingEffect!, started: true }, workspacePath: receipt.workspacePath,
+      awaiting: flow.awaiting && { ...flow.awaiting, runId: undefined } }, item.status, at, {
+      expectedRevision: revision, attachRunId: receipt.runId ?? null, launch: { ...launch, receipt },
+      events: [{ operationId: `stage-restarted:${intent.id}`, at, event: {
+        kind: "conductor", action: "stage-restarted", actor: "conductor", text: `Restarted ${flow.block} on ${modelKey(intent.to)}`,
+        runId: intent.successorRunId, data: { blockId: flow.block, from: old ? modelKey(old.runtime ?? old.team.lead) : "unknown",
+          to: modelKey(intent.to), cause: intent.cause },
+      } }],
+    });
+  }
+
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
     if (!start || inFlight.has(id)) return;
     inFlight.add(id);
     try {
+      let deferred: LeadLimited | undefined;
       const reservation = await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(id);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const { item, revision, launch } = snapshot;
         const flow = item.flow!;
         const effect = flow.pendingEffect;
+        const intent = flow.replacement;
+        if (!intent && effect?.started && launch?.receipt?.kind === "stage" && launch.earlyLeadLimit?.leadId === launch.receipt.leadId) {
+          deferred = launch.earlyLeadLimit;
+          return;
+        }
         if (item.status === "shipped" || item.status === "ended" || item.status === "escalated" || flow.takenOver || flow.held || flow.pendingHandoff
-          || !launchEffect(effect) || effect.started || flow.visit !== effect.visit) return;
-        const recovering = launch?.effectId === effect.id && launch.visit === effect.visit;
-        if (!recovering && (recoverOnly || !await startAllowed(state, item.projectId!, clock()))) return;
+          || isHeldForOwner(flow.awaiting) || !launchEffect(effect) || flow.visit !== effect.visit || (effect.started && !intent)
+          || (intent && (effect.type !== "start-stage" || intent.visit !== flow.visit || intent.state !== "pending" || !replacement
+            || (intent.predecessorRunId && replacement.runs.get(intent.predecessorRunId)?.stop)))) return;
+        const successorRunId = intent?.successorRunId;
+        const recovering = launch?.effectId === effect.id && launch.visit === effect.visit && launch.successorRunId === successorRunId;
+        const at = clock();
+        if (!recovering && (recoverOnly || !await startAllowed(state, item.projectId!, at))) return;
         const current = selected.reload ? await selected.reload() : selected;
+        const invalidSettings = !current && !(await readFactorySettings(selected.root)).ok;
         const block = current && currentBlock(current, flow);
         const canStart = Boolean(block && (effect.type === "run-command" ? block.kind === "command"
           : block.kind === "team" && (effect.type === "start-stage" || block.exit.by === "command")));
+        const options = effect.type === "start-stage" ? { model: intent?.to ?? effect.model, cause: intent?.cause ?? effect.cause, successorRunId } : {};
         if (recovering) {
           const interpreted = interpretVisit(current ?? selected, flow);
           const entry = flow.workstream && interpreted.flows[flow.workstream];
-          if (!entry || "error" in entry) return;
-          return { item, effect, project: interpreted, admittedAt: launch.at, recovering, canStart };
+          if ((!entry || "error" in entry) && !intent) return;
+          return { item, effect, project: interpreted, admittedAt: launch.at, recovering, canStart, invalidSettings, intent, ...options };
         }
-        if (!current || !canStart) return;
-        const at = clock();
-        await save(id, flow, item.status, at, { expectedRevision: revision, launch: { effectId: effect.id, visit: effect.visit, at } });
-        return { item, effect, project: current, admittedAt: at, recovering, canStart };
+        if (invalidSettings) return refuseLaunch(save, item, revision, at, "flow-problems", "invalid_settings: The factory settings could not be read.", intent);
+        if (!current || !canStart || (intent && !await replacementReady(save, item, revision, intent, at))) return;
+        await save(id, flow, item.status, at, { expectedRevision: revision, launch: { effectId: effect.id, visit: effect.visit, at, successorRunId } });
+        return { item, effect, project: current, admittedAt: at, recovering, canStart, invalidSettings, intent, ...options };
       });
-      if (!reservation) return;
-      const { effect } = reservation;
+      if (!reservation) {
+        if (deferred) await leadLimited(id, deferred);
+        else await mirror();
+        return;
+      }
+      const { effect, intent } = reservation;
       const known = reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
       let receipt: LaunchReceipt | undefined;
       let refusal: string | undefined;
@@ -419,23 +549,50 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       else if (known.status === "indeterminate") {
         refusal = `Orca launch acceptance is indeterminate for ${effect.type === "start-stage" ? "this stage" : "this command"}; no second launch was attempted.`;
       } else {
-        if (!reservation.canStart) return; // A proven-unaccepted reservation cannot retry against a broken graph.
-        try {
-          receipt = await start(reservation);
-        } catch (error) {
-          if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
-          refusal = error.message;
-          if (error instanceof StageRefused) stageRefusal = error.code;
+        if (reservation.invalidSettings) {
+          refusal = "invalid_settings: The factory settings could not be read.";
+          stageRefusal = "invalid_settings";
+        } else {
+          if (!reservation.canStart) return; // A proven-unaccepted reservation cannot retry against a broken graph.
+          if (intent && reservation.recovering) {
+            if (recoverOnly) return; // Check quiescence once, in the normal sweep.
+            const ready = await items.withFlowLock(async (save) => {
+              const snapshot = await items.routeSnapshot(id);
+              const flow = snapshot?.item.flow;
+              if (!snapshot || !flow || flow.takenOver || flow.held || flow.replacement?.id !== intent.id
+                || flow.replacement.state !== "pending" || flow.visit !== intent.visit || isHeldForOwner(flow.awaiting)
+                || ["escalated", "shipped", "ended"].includes(snapshot.item.status)
+                || (intent.predecessorRunId && replacement?.runs.get(intent.predecessorRunId)?.stop)) return false;
+              return replacementReady(save, snapshot.item, snapshot.revision, flow.replacement, clock());
+            });
+            if (!ready) {
+              await mirror();
+              return;
+            }
+          }
+          try {
+            receipt = await start(reservation);
+          } catch (error) {
+            if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
+            refusal = error.message;
+            if (error instanceof StageRefused) stageRefusal = error.code;
+          }
         }
       }
+      let closeLeadId: string | undefined;
       await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(id);
         const current = snapshot?.item.flow;
         if (!snapshot || !current || current.takenOver || current.visit !== effect.visit || current.pendingEffect?.id !== effect.id
-          || current.pendingEffect?.started || snapshot.launch?.effectId !== effect.id || snapshot.launch.visit !== effect.visit) return;
+          || (!intent && current.pendingEffect.started) || snapshot.launch?.effectId !== effect.id || snapshot.launch.visit !== effect.visit
+          || (intent && (current.replacement?.id !== intent.id || snapshot.launch.successorRunId !== intent.successorRunId))) return;
         const { item, revision, launch } = snapshot;
         const at = clock();
-        if (receipt && (receipt.kind === "stage") === (effect.type === "start-stage")) {
+        if (receipt?.kind === "stage" && launch.earlyLeadLimit?.leadId === receipt.leadId) deferred = launch.earlyLeadLimit;
+        if (intent && receipt?.kind === "stage" && (!receipt.runId || receipt.runId === intent.successorRunId)) {
+          await acceptReplacement(save, item, revision, at, launch, receipt, intent);
+          closeLeadId = intent.predecessorLeadId;
+        } else if (!intent && receipt && (receipt.kind === "stage") === (effect.type === "start-stage")) {
           const input = receipt.kind === "stage" ? { type: "stage-started" as const, runId: receipt.runId } : { type: "command-started" as const };
           const result: StepResult = effect.type === "evaluate-exit" && receipt.kind === "command"
             ? { state: { ...current, pendingEffect: { ...effect, started: true } }, status: item.status, effects: [], visit: null,
@@ -451,14 +608,14 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             ...(receipt.kind === "stage" && receipt.runId ? { attachRunId: receipt.runId } : {}) });
         } else {
           const reason = refusal ?? "Orca returned a launch receipt for a different effect type.";
-          const code = effect.type === "start-stage" ? stageRefusal : "flow-problems";
-          const seq = current.seq + 1;
-          await save(id, { ...current, seq, pendingEffect: null, awaiting: { kind: "escalation", code, reason, at } }, "escalated", at,
-            { expectedRevision: revision, events: [{ operationId: `engine:${id}:${seq}:0`, at,
-              event: { kind: "conductor", action: "escalated", actor: "conductor", text: reason, data: { code, reason, blockId: current.block } } }] });
+          const code = effect.type !== "start-stage" || stageRefusal === "invalid_settings" ? "flow-problems"
+            : intent && known.status !== "indeterminate" && stageRefusal !== "agent-off" ? "out-of-credits" : stageRefusal;
+          await refuseLaunch(save, item, revision, at, code, reason, intent);
         }
       });
-      await mirror();
+      if (closeLeadId) await replacement?.closeLead(closeLeadId);
+      if (deferred) await leadLimited(id, deferred);
+      else await mirror();
     } finally {
       inFlight.delete(id);
     }
@@ -481,7 +638,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   async function observation(snapshot: NonNullable<Awaited<ReturnType<WorkItems["routeSnapshot"]>>>, selected: EngineProject) {
     let active = snapshot;
     const flow = snapshot.item.flow;
-    if (!observe || !flow?.pendingEffect || (snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time")) return null;
+    if (!observe || !flow?.pendingEffect || flow.replacement?.state === "pending"
+      || (snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time")) return null;
     if (flow.pendingEffect.type === "decide" && !flow.pendingEffect.started) {
       const admitted = await items.withFlowLock(async (save) => {
         const fresh = await items.routeSnapshot(snapshot.item.id);
@@ -586,7 +744,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {
       const selected = projectId ? projects.get(projectId) : null;
-      if (!selected || !launchEffect(flow?.pendingEffect) || flow.pendingEffect.started) continue;
+      if (!selected || !launchEffect(flow?.pendingEffect) || (flow.pendingEffect.started && !flow.replacement)) continue;
       if (!await attempt(() => applyLaunch(id, selected, true))) interrupted.add(id);
     }
     // Recover durable admissions before selecting new ones, then observe their current results.

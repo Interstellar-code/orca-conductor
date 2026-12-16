@@ -1,6 +1,6 @@
 import type { ModelRef, SwapRecord } from "../shared/collab";
 import type { FactorySettings } from "../shared/factory-settings";
-import { limitKey } from "../shared/limits";
+import { limitKey, type LimitAgent } from "../shared/limits";
 import type { ModelChoice } from "./model-choices";
 
 export const SWAP_STRATEGY: SwapRecord["strategy"] = "lead-reassign";
@@ -12,6 +12,19 @@ export type FallbackReason = { key: string; why: "off" | "not-allowed" | "limite
 
 export function modelKey(runtime: Runtime): string {
   return limitKey(runtime.agent, runtime.model ?? undefined);
+}
+
+export function leadRuntime(lead: { runtime?: ModelRef; team: { lead: Runtime & { effort?: string } } }): ModelRef {
+  const { agent, model, effort } = lead.runtime ?? lead.team.lead;
+  return { agent, model: model ?? null, effort: effort ?? null };
+}
+
+const CLIENT_NAME: Record<LimitAgent, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
+
+export function limitReason(hit: { agent: LimitAgent; model: string | null; resetsAt: string | null }, label: string | undefined, ask: boolean): string {
+  const reset = hit.resetsAt ? `resets ${new Date(hit.resetsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`
+    : "reset time unknown";
+  return `${CLIENT_NAME[hit.agent]} · ${label ?? hit.model ?? "default"} hit its usage limit (${reset}). ${ask ? "Your rule is Ask me." : "No other model in its chain is free."}`;
 }
 
 export function parseModelKey(key: string): ModelRef {

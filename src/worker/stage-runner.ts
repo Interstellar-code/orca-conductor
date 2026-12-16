@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { isChatHandle, surfaceOf } from "../shared/agents";
 import { digestBrief } from "../shared/approvals";
-import { briefText, createRun, DEFAULT_TEAM_ROUNDS, type FactoryRunLink, type PendingBrief } from "../shared/collab";
+import { briefText, createRun, DEFAULT_TEAM_ROUNDS, type FactoryRunLink, type PendingBrief, type Run } from "../shared/collab";
 import { checksPass } from "../shared/exit-checks";
 import { baseName, validateStateFile } from "../shared/paths";
 import * as P from "../shared/prompt";
@@ -14,13 +14,15 @@ import { teamTitle, type Team } from "../shared/team";
 import { currentVisit } from "../shared/work-items";
 import type { Flow, FlowBlock } from "../shared/workstream-flow";
 import { LaunchRefused, type LaunchNote, type OrcaAdapter } from "./adapter";
+import { readFactorySettings } from "./factory-settings";
+import { checkAgents, leadRuntime } from "./fallback";
 import type { LaunchLookup, LaunchReceipt, LaunchRequest } from "./engine";
 import { newLaunchId, type FactoryLaunch, type LeadSession, type Store, type TeamSource } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
 import { resolveNamedTeam, teamFiles } from "./teams";
 
 export class StageRefused extends Error {
-  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" = "lead-never-started") {
+  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" | "agent-off" | "invalid_settings" = "lead-never-started") {
     super(message);
   }
 }
@@ -36,6 +38,8 @@ export interface StageBinding extends FactoryLaunch {
   planVisit?: string;
   planGate?: { blockId: string; visitAt: string };
   releaseRunId?: string;
+  successorRunId?: string;
+  restart?: Run["restart"];
   acceptedLead?: string;
   signature: string;
 }
@@ -78,11 +82,11 @@ export async function noteLaunchAdjustment(adapter: OrcaAdapter, agent: string, 
 }
 
 export async function launchLead(adapter: OrcaAdapter, input: { path: string; team: Team; model?: string; prompt: string; chatPrompt?: string;
-  terminalFallbackPrompt?: string; focus: boolean }) {
+  terminalFallbackPrompt?: string; focus: boolean; strictModel?: boolean }) {
   const lead = input.team.lead;
   const surface = surfaceOf(lead);
   const args = { path: input.path, agent: lead.agent, model: input.model, effort: lead.effort, prompt: input.prompt,
-    chatPrompt: input.chatPrompt, focus: input.focus, surface };
+    chatPrompt: input.chatPrompt, focus: input.focus, surface, ...(input.strictModel && { strictModel: true }) };
   const started = await adapter.launch(args).catch((error: unknown) => {
     if (!(error instanceof LaunchRefused) || surface !== "chat") throw error;
     return adapter.launch({ ...args, prompt: input.terminalFallbackPrompt ?? input.prompt, chatPrompt: undefined, surface: "terminal" });
@@ -96,7 +100,8 @@ const git = promisify(execFile);
 
 export class StageRunner {
   constructor(private readonly deps: { adapter: OrcaAdapter; store: Store; clock: () => string;
-    readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string> }) {}
+    readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string>;
+    readSettings?: typeof readFactorySettings }) {}
 
   private async team(root: string, ref: string): Promise<{ source: Exclude<TeamSource, { kind: "inline" }>; team: Team }> {
     const { adapter } = this.deps;
@@ -123,7 +128,8 @@ export class StageRunner {
     const { store, adapter } = this.deps;
     for (const lead of store.leads()) {
       const mark = await verifyStageBinding(store.dir, lead);
-      if (!mark || mark.effectId !== request.effect.id || mark.visit !== request.effect.visit || mark.itemId !== request.item.id) continue;
+      if (!mark || mark.effectId !== request.effect.id || mark.visit !== request.effect.visit || mark.itemId !== request.item.id
+        || mark.successorRunId !== request.successorRunId) continue;
       if (mark.acceptedLead !== lead.terminalId) {
         // A terminal launch hook runs before acceptance. Only observed host connectivity can promote that record.
         if (isChatHandle(lead.terminalId)) continue;
@@ -134,7 +140,7 @@ export class StageRunner {
       return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId } };
     }
     // Nothing reached the host when the earlier attempt failed before launching; try again a few times before escalating.
-    const failed = this.preLaunchFailures.get(request.effect.id) ?? 0;
+    const failed = this.preLaunchFailures.get(request.successorRunId ?? request.effect.id) ?? 0;
     return { status: failed > 0 && failed < PRE_LAUNCH_ATTEMPTS ? "not-accepted" : "indeterminate" };
   }
 
@@ -143,7 +149,8 @@ export class StageRunner {
     const run = createRun({ id: binding.releaseRunId, leadAgentId: lead.terminalId, workspaceId: lead.workspaceId!,
       mode: "delegation", title: lead.brief.brief.title, brief: { ...lead.brief.brief, userConfirmation: "Worker-held factory brief" },
       factoryLink: lead.runLink, now: this.deps.clock() });
-    return this.deps.store.create({ ...run, leadCreatedAt: lead.createdAt, factoryVisit: { blockId: binding.blockId, visitAt: binding.visitAt! } });
+    return this.deps.store.create({ ...run, leadCreatedAt: lead.createdAt, factoryVisit: { blockId: binding.blockId, visitAt: binding.visitAt! },
+      ...(binding.restart && { restart: binding.restart }) });
   }
 
   /** Failures before anything reached the host, per effect, so one transient Orca error does not read as an ambiguous launch (#147). */
@@ -151,19 +158,22 @@ export class StageRunner {
 
   async start(request: LaunchRequest): Promise<LaunchReceipt> {
     const progress = { launching: false };
+    const id = request.successorRunId ?? request.effect.id;
     try {
       const receipt = await this.begin(request, progress);
-      this.preLaunchFailures.delete(request.effect.id);
+      this.preLaunchFailures.delete(id);
       return receipt;
     } catch (error) {
+      if (error instanceof LaunchRefused) throw new StageRefused(error.message);
       if (!progress.launching && !(error instanceof StageRefused)) {
-        this.preLaunchFailures.set(request.effect.id, (this.preLaunchFailures.get(request.effect.id) ?? 0) + 1);
+        this.preLaunchFailures.set(id, (this.preLaunchFailures.get(id) ?? 0) + 1);
       }
       throw error;
     }
   }
 
-  private async begin({ item, effect, project, admittedAt }: LaunchRequest, progress: { launching: boolean }): Promise<LaunchReceipt> {
+  private async begin({ item, effect, project, admittedAt, model: override, cause, successorRunId }: LaunchRequest,
+    progress: { launching: boolean }): Promise<LaunchReceipt> {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
     const { adapter, store, clock, readHead, resolveModel } = this.deps;
     const loaded = project.flows[effect.workstream];
@@ -172,6 +182,21 @@ export class StageRunner {
     const visit = currentVisit(item);
     if (!flow || block?.kind !== "team" || !item.projectId || !item.flow || item.flow.visit !== effect.visit
       || visit?.stage !== block.id || visit.workstream !== effect.workstream) throw new StageRefused("The stage no longer matches the current qualified visit.");
+    const intent = item.flow.replacement;
+    if (successorRunId && (!intent || intent.successorRunId !== successorRunId || intent.visit !== effect.visit || intent.state !== "pending")) {
+      throw new StageRefused("The replacement no longer matches the current qualified visit.");
+    }
+    const before = intent && store.lead(intent.predecessorLeadId);
+    if (successorRunId && !before) throw new StageRefused("The predecessor's lead session is missing.");
+    const resolved = await this.team(project.root, block.team);
+    const namedTeam = override ? { ...resolved.team, lead: { ...resolved.team.lead, agent: override.agent,
+      model: override.model ?? undefined, effort: override.effort ?? undefined } } : resolved.team;
+    const config = await (this.deps.readSettings ?? readFactorySettings)(project.root);
+    if (!config.ok) throw new StageRefused(`invalid_settings: ${config.error.message}`, "invalid_settings");
+    const off = checkAgents(config.source === "defaults" ? project.settings : config.settings, namedTeam);
+    if (off.length) throw new StageRefused(`Agent${off.length === 1 ? "" : "s"} ${off.join(", ")} turned off for team ${teamTitle(resolved.team)}.`, "agent-off");
+    const restart: Run["restart"] = cause ? { cause, fromRunId: intent?.predecessorRunId ?? null,
+      from: before ? leadRuntime(before) : leadRuntime({ team: resolved.team }), to: leadRuntime({ team: namedTeam }) } : undefined;
     const incoming = flow.links.filter(({ to, on }) => to === block.id && on === "approved");
     const planGate = flow.blocks.find((candidate) => candidate.kind === "gate" && candidate.purpose === "plan" && incoming.some(({ from }) => from === candidate.id));
     const release = flow.blocks.some((candidate) => candidate.kind === "gate" && candidate.purpose === "release" && incoming.some(({ from }) => from === candidate.id));
@@ -188,22 +213,25 @@ export class StageRunner {
       if (gate.decision === "skipped") authority = { kind: "skip" };
       else if (gate.approvalId) {
         authority = { kind: "approved", approvalId: gate.approvalId };
-        for (const prior of store.allRuns()) {
-          if (prior.itemId !== item.id || prior.projectId !== item.projectId || prior.workstream !== effect.workstream || prior.block !== block.id
-            || prior.plan?.path !== plan.canonicalPath || prior.plan?.digest !== plan.digest || prior.plan?.phase !== plan.phase
-            || checksPass(prior).result !== "pass") continue;
+        const candidates = store.allRuns().filter((prior) => prior.itemId === item.id && prior.projectId === item.projectId
+          && prior.workstream === effect.workstream && prior.block === block.id && prior.plan?.path === plan.canonicalPath
+          && prior.plan?.digest === plan.digest && prior.plan?.phase === plan.phase
+          && (successorRunId || checksPass(prior).result === "pass")).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        for (const prior of candidates) {
           const priorLead = store.lead(prior.leadAgentId);
           if (!priorLead || (await verifyStageBinding(store.dir, priorLead))?.planVisit !== gate.visit) continue;
-          authority = { kind: "retry", authorizationId: effect.id, priorRunId: prior.id };
+          authority = successorRunId && intent
+            ? { kind: "replacement", authorizationId: intent.id, priorRunId: prior.id, successorRunId }
+            : { kind: "retry", authorizationId: effect.id, priorRunId: prior.id };
           break;
         }
       }
       else throw new StageRefused("Build requires the exact approval from the Plan visit.", "approval-missing");
     }
-    const resolved = await this.team(project.root, block.team);
     const planning = await this.planning(flow, block, project.root);
     const { brief: full } = buildStageBrief(item, flow, block, item.flow.lastResult, effect.round, { planning, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
+    if (successorRunId) brief.requirements.unshift("An earlier lead stopped at a usage limit. Check git status, git log, and finished work first; continue what remains without repeating completed work.");
     if (release) brief.requirements.unshift("Verify and report only. Do not tag, publish, merge, or push. The factory runs the configured release exit command after this run closes.");
     const runLink: FactoryRunLink = { itemId: item.id, workstream: effect.workstream, block: block.id, reworkRound: effect.round,
       projectId: item.projectId, workstreamName: flow.name, blockTitle: block.title };
@@ -235,14 +263,16 @@ export class StageRunner {
     const key = await secret(store.dir, true);
     if (!key) throw new StageRefused("The factory stage signing key is not available.");
     const delegation = release && resolved.team.mode === "delegation";
-    const team = release ? { ...resolved.team, goal: brief.requirements[0]!, roles: [], candidates: [] } : resolved.team;
+    const team = release ? { ...namedTeam, goal: brief.requirements[0]!, roles: [], candidates: [] } : namedTeam;
     const source: TeamSource = release ? { kind: "inline" } : resolved.source;
     const lead = { workspaceId, path, projectId: item.projectId, projectName: baseName(project.root), source, team, mode: null,
-      locked: delegation ? "delegation" as const : null, roles: [], brief: pending, runLink };
+      locked: delegation ? "delegation" as const : null, roles: [], brief: pending, runLink,
+      ...(override && { runtime: override }) };
     const fields: Omit<StageBinding, "signature"> = { itemId: item.id, blockId: block.id, briefDigest: digestBrief(brief), visitAt: visit.at,
       effectId: effect.id, visit: effect.visit, workstream: effect.workstream, baseline, ...(authority && { authority }),
       ...(gate && { planVisit: gate.visit }), ...(approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } }),
-      ...(delegation && { releaseRunId: store.newId() }) };
+      ...(successorRunId && { successorRunId }), ...(restart && { restart }),
+      ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
     const factory: StageBinding = { ...fields, signature: sign(key, lead, fields).toString("hex") };
     const launchId = newLaunchId();
     const sourceLabel = resolved.source.kind === "file" ? resolved.source.file : teamTitle(resolved.team);
@@ -255,14 +285,15 @@ export class StageRunner {
     const model = team.lead.agent === "pi" && team.lead.model && resolveModel ? await resolveModel(team.lead.model) : team.lead.model;
     progress.launching = true; // From here the host may have accepted the launch.
     const started = await launchLead(adapter, { path, team, model, focus: false, prompt: surfaceOf(team.lead) === "chat" ? chatPrompt : terminalPrompt,
-      chatPrompt, terminalFallbackPrompt: terminalPrompt });
+      chatPrompt, terminalFallbackPrompt: terminalPrompt, strictModel: !!override });
     const accepted = { ...fields, acceptedLead: started.terminalId };
     const session: LeadSession = { ...lead, factory: { ...accepted, signature: sign(key, lead, accepted).toString("hex") } as StageBinding,
+      ...(override && started.note === "effort" && { runtime: { ...override, effort: null } }),
       terminalId: started.terminalId, agentSessionId: null, createdAt: clock(), endedAt: null, launchId };
     const bound = store.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, launchId, incarnationId: undefined } : session;
+      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, runtime: session.runtime, launchId, incarnationId: undefined } : session;
     });
     recordStopIncarnation(adapter, store, started.terminalId, path, launchId, bound);
     await bound;
