@@ -31,14 +31,14 @@ const projectId = "repo";
 const baseTime = Date.parse("2026-12-01T12:00:00.000Z");
 
 const digestOf = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const verdictRow = (reviewer: "egm" | "readiness", text: string, result: "pass" | "fail" = "pass") =>
-  JSON.stringify({ type: "verdict", reviewer, result, digest: digestOf(text) });
+const verdictRow = (text: string, result: "pass" | "fail" = "pass") =>
+  JSON.stringify({ type: "verdict", reviewer: "review", result, digest: digestOf(text) });
 
 function makePlan(note = "Initial version"): string {
   return `# Feature Plan
 Template: conductor-plan v1
 Status: draft
-Review: egm-required
+Review: required
 Mode: team
 Rounds: 2
 Plan approval: no
@@ -418,7 +418,7 @@ describe("Development preset walk-through", () => {
     // Write plan with stale/missing review verdicts.
     const planText = makePlan("v1");
     await writeFile(join(worktreePath, "docs/plans/widget.md"), planText);
-    await writeFile(join(worktreePath, "docs/plans/widget.review.jsonl"), `${verdictRow("egm", "stale bytes")}\n${verdictRow("readiness", "stale bytes")}\n`);
+    await writeFile(join(worktreePath, "docs/plans/widget.review.jsonl"), `${verdictRow("stale bytes")}\n`);
 
     const plan1 = await h.kickoffCurrent(item.id);
     expect(plan1.res.isError).toBe(false);
@@ -435,7 +435,7 @@ describe("Development preset walk-through", () => {
     });
 
     // Planning round 2 adds exact-byte passing verdicts.
-    await writeFile(join(worktreePath, "docs/plans/widget.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/widget.review.jsonl"), `${verdictRow(planText)}\n`);
     const plan2 = await h.kickoffCurrent(item.id);
     expect(plan2.res.isError).toBe(false);
     await h.closeRun(plan2.run!.id, { note: "Added passing review verdicts" });
@@ -505,7 +505,7 @@ describe("Development preset walk-through", () => {
     await h.engine.tick();
     const planText = makePlan("v2");
     await writeFile(join(worktreePath, "docs/plans/widget2.md"), planText);
-    await writeFile(join(worktreePath, "docs/plans/widget2.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/widget2.review.jsonl"), `${verdictRow(planText)}\n`);
 
     const planRun = await h.kickoffCurrent(item.id);
     await h.closeRun(planRun.run!.id, { note: "Plan complete" });
@@ -592,7 +592,7 @@ describe("Development preset walk-through", () => {
     await h1.engine.tick();
     const planText = makePlan("skip");
     await writeFile(join(worktreePath, "docs/plans/skip.md"), planText);
-    await writeFile(join(worktreePath, "docs/plans/skip.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/skip.review.jsonl"), `${verdictRow(planText)}\n`);
 
     const planRun = await h1.kickoffCurrent(item.id);
     await h1.closeRun(planRun.run!.id, { note: "Plan done" });
@@ -666,7 +666,7 @@ describe("Development preset walk-through", () => {
     await h.engine.tick();
     const plan = makePlan("missing-grant");
     await writeFile(join(worktreePath, "docs/plans/absent.md"), plan);
-    await writeFile(join(worktreePath, "docs/plans/absent.review.jsonl"), `${verdictRow("egm", plan)}\n${verdictRow("readiness", plan)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/absent.review.jsonl"), `${verdictRow(plan)}\n`);
     const planning = await h.kickoffCurrent(item.id);
     await h.closeRun(planning.run!.id, { note: "Plan done" });
     advance(10);
@@ -696,7 +696,7 @@ describe("Development preset walk-through", () => {
     await h.engine.tick();
     const planV1 = makePlan("v1");
     await writeFile(join(worktreePath, "docs/plans/tampered.md"), planV1);
-    await writeFile(join(worktreePath, "docs/plans/tampered.review.jsonl"), `${verdictRow("egm", planV1)}\n${verdictRow("readiness", planV1)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/tampered.review.jsonl"), `${verdictRow(planV1)}\n`);
 
     const planRun = await h.kickoffCurrent(item.id);
     await h.closeRun(planRun.run!.id, { note: "Plan v1 done" });
@@ -721,7 +721,7 @@ describe("Development preset walk-through", () => {
     // Mutate plan bytes on disk WITH valid new passing reviews -> kickoff refuses (APPROVAL_DIGEST_MISMATCH) and rejects continuation!
     const planV2 = makePlan("v2 reviewed");
     await writeFile(join(worktreePath, "docs/plans/tampered.md"), planV2);
-    await writeFile(join(worktreePath, "docs/plans/tampered.review.jsonl"), `${verdictRow("egm", planV2)}\n${verdictRow("readiness", planV2)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/tampered.review.jsonl"), `${verdictRow(planV2)}\n`);
 
     const failedKickoff = await h.kickoffCurrent(item.id);
     expect(failedKickoff.res.isError).toBe(true);
@@ -750,7 +750,7 @@ describe("Development preset walk-through", () => {
     await h.engine.tick();
     const planText = makePlan("release-enabled");
     await writeFile(join(worktreePath, "docs/plans/rel.md"), planText);
-    await writeFile(join(worktreePath, "docs/plans/rel.review.jsonl"), `${verdictRow("egm", planText)}\n${verdictRow("readiness", planText)}\n`);
+    await writeFile(join(worktreePath, "docs/plans/rel.review.jsonl"), `${verdictRow(planText)}\n`);
 
     const planRun = await h.kickoffCurrent(item.id);
     await h.closeRun(planRun.run!.id, { note: "Plan done" });

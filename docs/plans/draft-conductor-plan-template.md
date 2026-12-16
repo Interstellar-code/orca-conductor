@@ -113,7 +113,7 @@ Gaps:
 Proposal:
 
 1. During intake the lead writes `docs/plans/<name>.md` from this template (in its worktree), with `Status: draft`.
-2. Optional review: a reviewer role, or the EGM review loop, checks the draft against the template rules in §4.
+2. Optional review: a reviewer role, or a separate plan review, checks the draft against the template rules in §4.
 3. The owner approves the file (`Status: approved`); that approval is the confirmation.
 4. The lead records the brief from the file exactly as in Path A, so both paths end in the same place.
 
@@ -148,5 +148,5 @@ Caveat: `teamRules()` is compiled into the plugin, so prompt changes need a buil
 
 1. Should the Decisions and Design sections become brief fields, instead of being copied into task details?
 2. Where does a Path B plan file live when the run is in a worktree: committed on the run's branch, or copied to the main checkout?
-3. Is the EGM review loop worth its cost for every lead-made plan, or only above a size?
+3. Is a separate plan review worth its cost for every lead-made plan, or only above a size?
 4. Should the Dart plan template and this one merge into one file, with the Dart import reading the same sections?

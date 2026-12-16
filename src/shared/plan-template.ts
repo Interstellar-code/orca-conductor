@@ -34,7 +34,7 @@ type Task = { n: number; line: number; title: string; role: string | null; roleL
 type Phase = { n: number; team: string; entry: number[]; tasks: Task[] };
 type Tagged = { text: string; targets: number[] };
 type Risk = { kind: "task" | "phase"; target: number; text: string; level: number };
-type Review = "egm-required" | "optional";
+type Review = "required" | "optional";
 type PlanSelection = {
   brief: PendingBrief["brief"];
   tasks: NewTask[];
@@ -263,7 +263,8 @@ export function validatePlan(plan: ParsedPlan, options: { phase?: number; roles?
   };
   header("Template", (value) => value === TEMPLATE);
   const status = header("Status", (value) => /^(?:draft|approved(?: \([^()]+\))?)$/.test(value));
-  const review = header("Review", (value) => value === "egm-required" || value === "optional");
+  // Plans written before the single plan review say "egm-required"; read it as "required", never write it.
+  const review = header("Review", (value) => value === "required" || value === "egm-required" || value === "optional");
   header("Mode", (value) => value === "team");
   const rounds = Number(header("Rounds", (value) => positive(value) && Number(value) <= MAX_ROUNDS));
   const planApproval = header("Plan approval", (value) => value === "yes" || value === "no") === "yes";
@@ -401,7 +402,7 @@ export function validatePlan(plan: ParsedPlan, options: { phase?: number; roles?
   const canvasBoards = options.canvasBoards ?? CANVAS_BOARDS;
   const tasks: NewTask[] = [];
   const first = selected?.tasks[0]?.n ?? 1;
-  let reviewRequired = review === "egm-required" || Boolean(phasesSection && phases.length > 1);
+  let reviewRequired = review === "required" || review === "egm-required" || Boolean(phasesSection && phases.length > 1);
   for (const phase of phases) {
     const ancestors = new Map<number, Set<number>>();
     for (const [i, task] of phase.tasks.entries()) {
@@ -454,7 +455,7 @@ export function validatePlan(plan: ParsedPlan, options: { phase?: number; roles?
         outOfScope,
       },
       tasks, selected, phases: phasesSection ? phases.length : null, rounds, planApproval, status,
-      review: reviewRequired ? "egm-required" : "optional",
+      review: reviewRequired ? "required" : "optional",
     },
   };
 }

@@ -30,17 +30,16 @@ const DISPLAY: Record<string, string> = {
   "docs-write": "Docs team",
 };
 
-/** The skills the design lists, from Factory.dc.html's SK table. */
+/** The skills the design lists, from Factory.dc.html's SK table, without the retired plan-review skills. */
 const DESIGN_SKILLS = [
-  "codegraph", "egm-draft", "egm-review", "test-driven-development", "impeccable", "jev", "archify", "orca-cli", "orchestration", "orca-conductor",
+  "codegraph", "test-driven-development", "impeccable", "jev", "archify", "orca-cli", "orchestration", "orca-conductor",
 ] as const;
 
 /** The design's role table: slug, role, agent, model, effort, folders, expected skills. */
 const ROLES: Record<string, { role: string; agent: string; model: string; effort?: string; folders: string[]; skills: string[] }[]> = {
   "plan-review": [
-    { role: "planner", agent: "claude", model: "claude-opus-5-5", effort: "high", folders: ["docs/plans/"], skills: ["egm-draft", "codegraph"] },
-    { role: "reviewer", agent: "claude", model: "claude-fable-5-2", effort: "max", folders: ["docs/plans/"], skills: ["egm-review"] },
-    { role: "egm-check", agent: "claude", model: "claude-sonnet-5-5", effort: "medium", folders: ["docs/plans/"], skills: ["egm-review"] },
+    { role: "planner", agent: "claude", model: "claude-opus-5-5", effort: "high", folders: ["docs/plans/"], skills: ["codegraph"] },
+    { role: "reviewer", agent: "claude", model: "claude-fable-5-2", effort: "max", folders: ["docs/plans/"], skills: [] },
   ],
   "plan-build": [
     { role: "builder", agent: "codex", model: "gpt-5.5-codex", effort: "medium", folders: ["src/worker/", "src/shared/"], skills: ["codegraph"] },
@@ -190,8 +189,8 @@ describe("the built-in preset teams", () => {
 
   it("names only skills the design lists, in the instructions", () => {
     const named = new Set<string>();
-    // Hyphenated words in the text that are not skills: a role name, a plan header, two ordinary words.
-    const nonSkillHyphenated = ["egm-check", "egm-required", "re-review", "worker-held"];
+    // Hyphenated words in the text that are not skills: two ordinary words.
+    const nonSkillHyphenated = ["re-review", "worker-held"];
     for (const { id, team } of PRESET_TEAMS) {
       for (const text of [team.goal, ...team.roles.map((role) => role.instructions)]) {
         for (const skill of mentionedSkills(text)) named.add(skill);
@@ -202,22 +201,30 @@ describe("the built-in preset teams", () => {
         }
       }
     }
-    expect([...named].sort()).toEqual(["codegraph", "egm-draft", "egm-review", "impeccable", "orca-cli", "orchestration", "test-driven-development"]);
+    expect([...named].sort()).toEqual(["codegraph", "impeccable", "orca-cli", "orchestration", "test-driven-development"]);
   });
 
-  it("asks for egm-draft only in the manual Planning path", () => {
-    const planner = bySlug.get("plan-review")!.roles.find((role) => role.name === "planner")!;
-    expect(planner.instructions).toMatch(/For manual Planning use egm-draft/);
-    expect(planner.instructions).toMatch(/for factory Planning use the plan template without its interactive approval gates/i);
-    for (const { id, team } of PRESET_TEAMS) {
-      for (const role of team.roles) {
-        if (role.name === "planner") continue;
-        expect(role.instructions, `${id}/${role.name}`).not.toMatch(/egm-draft/);
-      }
-    }
-    const goal = bySlug.get("plan-review")!.goal;
-    expect(goal).toMatch(/For manual Planning, draft with egm-draft\./);
-    expect(goal).toMatch(/without egm-draft's interactive section gates/);
+  it("keeps drafting and reviewing in separate roles, with no retired review skill or role", () => {
+    const team = bySlug.get("plan-review")!;
+    expect(team.roles.map((role) => role.name)).toEqual(["planner", "reviewer"]);
+    const [planner, reviewer] = team.roles;
+    expect(planner!.instructions).toContain("Never review your own plan.");
+    expect(planner!.instructions).toMatch(/For factory Planning, record proposed decisions as pending owner review/);
+    expect(reviewer!.instructions).toContain("You did not write this plan; never edit it.");
+    expect(reviewer!.instructions).toMatch(/as a skeptic/);
+    expect(reviewer!.instructions).toMatch(/implementation readiness/);
+    expect(team.goal).toMatch(/Whoever drafts or edits the plan must never review it/);
+    expect(JSON.stringify(PRESET_TEAMS)).not.toMatch(/egm/i);
+    expect(JSON.stringify(FLOW_PRESETS)).not.toMatch(/egm/i);
+  });
+
+  it("keeps the project's plan-review team and Development stage in step with the presets", async () => {
+    const read = async (path: string) => JSON.parse(await readFile(fileURLToPath(new URL(`../.conductor/${path}`, import.meta.url)), "utf8"));
+    const text = (team: Team) => ({ goal: team.goal, roles: team.roles.map(({ name, instructions }) => ({ name, instructions })) });
+    expect(text(await read("teams/plan-review.team.json"))).toEqual(text(bySlug.get("plan-review")!));
+    const plan = (blocks: readonly { id: string }[]) => blocks.find(({ id }) => id === "plan");
+    const preset = FLOW_PRESETS.find(({ id }) => id === "development")!.flow;
+    expect(plan((await read("workstreams/development.flow.json")).blocks)).toMatchObject(plan(preset.blocks)!);
   });
 
   it("states the safety sentences the plan lists, deliberately", () => {
@@ -258,21 +265,17 @@ describe("the built-in preset teams", () => {
   it("carries the plan-review team's literal final-byte receipt instructions", () => {
     const team = bySlug.get("plan-review")!;
     const reviewer = team.roles.find((role) => role.name === "reviewer")!;
-    const egmCheck = team.roles.find((role) => role.name === "egm-check")!;
-    for (const [role, reviewerName] of [[reviewer, "egm"], [egmCheck, "readiness"]] as const) {
-      expect(role.instructions).toContain(`reviewer="${reviewerName}"`);
-      expect(role.instructions).toContain('type="verdict"');
-      expect(role.instructions).toContain('result="pass"');
-      expect(role.instructions).toContain("sha256:<64 lowercase hex characters>");
-      expect(role.instructions).toContain("Do not write the review file.");
-    }
-    expect(team.goal).toContain('reviewer="egm"');
-    expect(team.goal).toContain('reviewer="readiness"');
+    expect(reviewer.instructions).toContain('reviewer="review"');
+    expect(reviewer.instructions).toContain('type="verdict"');
+    expect(reviewer.instructions).toContain('result="pass"');
+    expect(reviewer.instructions).toContain("sha256:<64 lowercase hex characters>");
+    expect(reviewer.instructions).toContain("Do not write the review file.");
+    expect(team.goal).toContain('reviewer="review"');
     expect(team.goal).toContain('outcome:"fixed"');
     expect(team.goal).toMatch(/outcome:"rejected" or "deferred" with a nonblank reason/);
-    expect(team.goal).toMatch(/Serially upsert both verdicts in one replacement regardless of arrival order/);
+    expect(team.goal).toMatch(/lead alone writes the sibling \.review\.jsonl, recording the verdict exactly as the reviewer returned it/);
     expect(team.goal).toMatch(/Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate/);
-    expect(team.goal).toMatch(/Any edit after freezing invalidates both verdicts/);
+    expect(team.goal).toMatch(/Any edit after freezing invalidates the verdict/);
   });
 });
 
@@ -281,7 +284,7 @@ describe("the built-in preset teams", () => {
 const plan = `# Reviewed plan
 Template: conductor-plan v1
 Status: draft
-Review: egm-required
+Review: required
 Mode: team
 Rounds: 2
 Plan approval: no
@@ -319,7 +322,7 @@ none
 type VerdictRow = { type: "verdict"; reviewer: string; result: string; digest: string };
 
 const digest = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const verdict = (reviewer: string, text: string, result = "pass"): VerdictRow => ({ type: "verdict", reviewer, result, digest: digest(text) });
+const verdict = (text: string, result = "pass", reviewer = "review"): VerdictRow => ({ type: "verdict", reviewer, result, digest: digest(text) });
 
 let root: string;
 
@@ -357,32 +360,27 @@ const importPackPlan = (presets: readonly Preset[] = packPresets) =>
   importPlan({ root, path: "docs/plans/build.md", resolveTeam: (name) => resolvePlanTeam(root, name, presets), source: "lead-draft" });
 
 describe("the plan-review handoff, against the real importer", () => {
-  it("imports a plan whose Major finding is disposed and whose bytes carry both verdicts, in either arrival order", async () => {
+  it("imports a plan whose Major finding is disposed and whose bytes carry the one review verdict", async () => {
     await writePlan(plan);
-    for (const order of [["egm", "readiness"], ["readiness", "egm"]] as const) {
-      await writeReviews(
-        { type: "finding", severity: "Major", outcome: "fixed" },
-        { type: "finding", severity: "Major", outcome: "rejected", reason: "Covered by design." },
-        { type: "finding", severity: "Blocker", outcome: "deferred", reason: "Owned by F8." },
-      );
-      await leadUpsertVerdict(verdict(order[0], plan));
-      expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
-      await leadUpsertVerdict(verdict(order[1], plan));
-      const result = await importPackPlan();
-      expect(result).toMatchObject({
-        ok: true,
-        team: { source: { kind: "preset", presetId: "plan-review" } },
-        pending: { plan: { review: "required-passed", digest: digest(plan) } },
-      });
-    }
+    await writeReviews(
+      { type: "finding", severity: "Major", outcome: "fixed" },
+      { type: "finding", severity: "Major", outcome: "rejected", reason: "Covered by design." },
+      { type: "finding", severity: "Blocker", outcome: "deferred", reason: "Owned by F8." },
+    );
+    expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
+    await leadUpsertVerdict(verdict(plan));
+    expect(await importPackPlan()).toMatchObject({
+      ok: true,
+      team: { source: { kind: "preset", presetId: "plan-review" } },
+      pending: { plan: { review: "required-passed", digest: digest(plan) } },
+    });
   });
 
   it("rejects a Major finding that only a verdict or a note disposes of", async () => {
     await writePlan(plan);
     await writeReviews(
       { type: "finding", severity: "Major", note: "will fix later" },
-      verdict("egm", plan),
-      verdict("readiness", plan),
+      verdict(plan),
     );
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FINDING" })] });
   });
@@ -391,55 +389,51 @@ describe("the plan-review handoff, against the real importer", () => {
     await writePlan(plan);
     await writeReviews(
       { type: "finding", severity: "Blocker", outcome: "deferred", reason: "  " },
-      verdict("egm", plan),
-      verdict("readiness", plan),
+      verdict(plan),
     );
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FINDING" })] });
   });
 
   it("rejects a receipt from an unknown reviewer, even with a valid digest", async () => {
     await writePlan(plan);
-    await writeReviews(verdict("assistant", plan), verdict("readiness", plan));
+    await writeReviews(verdict(plan, "pass", "assistant"), verdict(plan));
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FORMAT" })] });
   });
 
   it("rejects a receipt with a digest that is not a lowercase sha256", async () => {
     await writePlan(plan);
-    await writeReviews({ ...verdict("egm", plan), digest: "sha256:NOTHEX" }, verdict("readiness", plan));
+    await writeReviews({ ...verdict(plan), digest: "sha256:NOTHEX" });
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FORMAT" })] });
   });
 
   it("rejects a second verdict for the same reviewer, so a re-review replaces it instead of appending", async () => {
     await writePlan(plan);
-    await writeReviews(verdict("egm", plan), verdict("egm", plan), verdict("readiness", plan));
+    await writeReviews(verdict(plan), verdict(plan));
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_DUPLICATE" })] });
   });
 
   it("replaces a failed verdict with a passing one for the same bytes while preserving finding history", async () => {
     await writePlan(plan);
     await writeReviews({ type: "finding", severity: "Major", outcome: "fixed" });
-    await leadUpsertVerdict(verdict("egm", plan, "fail"));
-    await leadUpsertVerdict(verdict("readiness", plan, "pass"));
+    await leadUpsertVerdict(verdict(plan, "fail"));
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FAILED" })] });
 
-    // Re-review of unchanged bytes: lead replaces the failed egm verdict in place.
-    await leadUpsertVerdict(verdict("egm", plan, "pass"));
+    // Re-review of unchanged bytes: lead replaces the failed verdict in place.
+    await leadUpsertVerdict(verdict(plan));
     const rows = (await readFile(reviewFile(), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(rows.filter((row) => row.type === "finding")).toHaveLength(1);
-    expect(rows.filter((row) => row.type === "verdict")).toHaveLength(2);
+    expect(rows.filter((row) => row.type === "verdict")).toHaveLength(1);
     expect(await importPackPlan()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed", digest: digest(plan) } } });
   });
 
-  it("asks for both reviews again when the bytes changed", async () => {
+  it("asks for the review again when the bytes changed", async () => {
     await writePlan(plan);
-    await writeReviews(verdict("egm", plan), verdict("readiness", plan));
+    await writeReviews(verdict(plan));
     expect(await importPackPlan()).toMatchObject({ ok: true });
     const edited = `${plan}\n`;
     await writePlan(edited);
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
-    await leadUpsertVerdict(verdict("egm", edited));
-    expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
-    await leadUpsertVerdict(verdict("readiness", edited));
+    await leadUpsertVerdict(verdict(edited));
     expect(await importPackPlan()).toMatchObject({ ok: true, pending: { plan: { digest: digest(edited) } } });
   });
 
@@ -461,13 +455,13 @@ describe("the plan-review handoff, against the real importer", () => {
     // Generic preset has "builder-2", but the project override does not.
     const genericRolePlan = plan.replace("Team: plan-review", "Team: plan-build").replace("- Role: planner", "- Role: builder-2");
     await writePlan(genericRolePlan);
-    await writeReviews(verdict("egm", genericRolePlan), verdict("readiness", genericRolePlan));
+    await writeReviews(verdict(genericRolePlan));
     expect(await importPackPlan()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "ROLE_UNKNOWN" })] });
 
     // Using the winning project override's actual role succeeds and resolves to the project file.
     const projectRolePlan = plan.replace("Team: plan-review", "Team: plan-build").replace("- Role: planner", "- Role: builder-core");
     await writePlan(projectRolePlan);
-    await writeReviews(verdict("egm", projectRolePlan), verdict("readiness", projectRolePlan));
+    await writeReviews(verdict(projectRolePlan));
     expect(await importPackPlan()).toMatchObject({
       ok: true,
       team: { source: { kind: "file", file: ".conductor/teams/plan-build.team.json" } },

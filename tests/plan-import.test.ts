@@ -46,11 +46,11 @@ Q1 — Keep a copy? — blocks: none — pick: yes
 const phased = plan.replace("Team: Plan Build\n", "")
   .replace("## Tasks\n### 1.", "## Phases\n### Phase 1: Build\n- Team: Plan Build\n- Entry: none\n- Exit: Tests pass.\n#### 1.")
   .replace("## Acceptance", "### Phase 2: Review\n- Team: Review Team\n- Entry: 1\n- Exit: No blocker.\n#### 2. Review draft\n- Role: reviewer\n- After: none\n- Files: none\n- Done when: The reviewer finds no blocker.\n## Acceptance");
-const required = plan.replace("Review: optional", "Review: egm-required");
+const required = plan.replace("Review: optional", "Review: required");
 const planPath = "docs/plans/build.md";
 const reviewPath = "docs/plans/build.review.jsonl";
 const digest = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-const summary = (reviewer: string, text: string, verdict = "pass") => ({ type: "verdict", reviewer, result: verdict, digest: digest(text) });
+const summary = (text: string, verdict = "pass", reviewer = "review") => ({ type: "verdict", reviewer, result: verdict, digest: digest(text) });
 
 let root: string;
 const resolveTeam = vi.fn(async (name: string) => {
@@ -93,14 +93,14 @@ describe("importPlan", () => {
     expect(resolveTeam).toHaveBeenCalledWith("Plan Build");
   });
 
-  it("accepts independent verdict summaries and resolved findings only for the exact bytes", async () => {
+  it("accepts one passing plan review and resolved findings only for the exact bytes", async () => {
     await writeFile(join(root, planPath), required);
     await reviews(
       { type: "finding", severity: "Blocker", outcome: "fixed" },
       { type: "finding", severity: "major", outcome: "rejected", reason: "Not applicable." },
       { type: "finding", severity: "Major", outcome: "deferred", reason: "Separate phase." },
       { type: "finding", severity: "minor" },
-      summary("egm", required), summary("readiness", required),
+      summary(required),
     );
     expect(await run()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed", digest: digest(required) } } });
     await writeFile(join(root, planPath), `${required}\n`);
@@ -108,14 +108,23 @@ describe("importPlan", () => {
   });
 
   it.each([
-    ["duplicate verdict", [summary("egm", required), summary("egm", required), summary("readiness", required)], "REVIEW_DUPLICATE", 2],
-    ["a fail", [summary("egm", required, "fail"), summary("readiness", required)], "REVIEW_FAILED", 1],
-    ["additional verdict keys", [{ ...summary("egm", required), extra: true }, summary("readiness", required)], "REVIEW_FORMAT", 1],
-    ["an unknown reviewer", [summary("assistant", required), summary("readiness", required)], "REVIEW_FORMAT", 1],
-    ["a bad digest", [{ ...summary("egm", required), digest: "sha256:nope" }, summary("readiness", required)], "REVIEW_FORMAT", 1],
-    ["open Major", [summary("egm", required), summary("readiness", required), { severity: "mAjOr" }], "REVIEW_FINDING", 3],
-    ["deferred Blocker without reason", [summary("egm", required), summary("readiness", required), { severity: "Blocker", outcome: "deferred", reason: " " }], "REVIEW_FINDING", 3],
-    ["metadata that mimics a verdict", [{ ...summary("egm", required), type: "note" }, summary("readiness", required)], "REVIEW_REQUIRED", null],
+    ["no verdict", [{ type: "finding", severity: "minor" }], "REVIEW_REQUIRED", null],
+    ["a duplicate verdict", [summary(required), summary(required)], "REVIEW_DUPLICATE", 2],
+    ["a fail", [summary(required, "fail")], "REVIEW_FAILED", 1],
+    ["a fail followed by a pass", [summary(required, "fail"), summary(required)], "REVIEW_FAILED", 1],
+    ["a stale digest", [summary(plan)], "REVIEW_REQUIRED", null],
+    ["only the retired verdicts", [summary(required, "pass", "egm"), summary(required, "pass", "readiness")], "REVIEW_REQUIRED", null],
+    ["a fail beside the retired passes", [summary(required, "pass", "egm"), summary(required, "pass", "readiness"), summary(required, "fail")], "REVIEW_FAILED", 3],
+    ["a retired fail for these bytes beside a pass", [summary(required), summary(required, "fail", "egm")], "REVIEW_FAILED", 2],
+    ["a retired readiness fail for these bytes beside a pass", [summary(required, "fail", "readiness"), summary(required)], "REVIEW_FAILED", 1],
+    ["a retired verdict with additional keys beside a pass", [summary(required), { ...summary(required, "pass", "egm"), extra: true }], "REVIEW_FORMAT", 2],
+    ["a retired verdict with a missing key beside a pass", [summary(required), { type: "verdict", reviewer: "readiness", result: "fail" }], "REVIEW_FORMAT", 2],
+    ["additional verdict keys", [{ ...summary(required), extra: true }], "REVIEW_FORMAT", 1],
+    ["an unknown reviewer", [summary(required, "pass", "assistant"), summary(required)], "REVIEW_FORMAT", 1],
+    ["a bad digest", [{ ...summary(required), digest: "sha256:nope" }], "REVIEW_FORMAT", 1],
+    ["open Major", [summary(required), { severity: "mAjOr" }], "REVIEW_FINDING", 2],
+    ["deferred Blocker without reason", [summary(required), { severity: "Blocker", outcome: "deferred", reason: " " }], "REVIEW_FINDING", 2],
+    ["metadata that mimics a verdict", [{ ...summary(required), type: "note" }], "REVIEW_REQUIRED", null],
   ] as const)("refuses review evidence with %s on its source line", async (_label, rows, code, line) => {
     await writeFile(join(root, planPath), required);
     await reviews(...rows);
@@ -123,9 +132,23 @@ describe("importPlan", () => {
     expect(result).toMatchObject({ ok: false, errors: expect.arrayContaining([expect.objectContaining({ path: reviewPath, code, line })]) });
   });
 
+  it("ignores retired passes and stale retired fails beside a passing plan review", async () => {
+    await writeFile(join(root, planPath), required);
+    await reviews(summary(required, "pass", "egm"), summary(required, "pass", "readiness"), summary(plan, "fail", "egm"), summary(plan, "fail", "readiness"), summary(plan), summary(required));
+    expect(await run()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed", digest: digest(required) } } });
+  });
+
+  it("still forces review for the old egm-required header", async () => {
+    const legacy = plan.replace("Review: optional", "Review: egm-required");
+    await writeFile(join(root, planPath), legacy);
+    expect(await run()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED", message: expect.not.stringMatching(/egm/i) })] });
+    await reviews(summary(legacy));
+    expect(await run()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed" } } });
+  });
+
   it("rejects malformed JSON and does not use a .review-state.json sibling", async () => {
     await writeFile(join(root, planPath), required);
-    await writeFile(join(root, "docs/plans/build.review-state.json"), JSON.stringify(summary("egm", required)));
+    await writeFile(join(root, "docs/plans/build.review-state.json"), JSON.stringify(summary(required)));
     expect(await run()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED", path: reviewPath })] });
     await writeFile(join(root, reviewPath), "\nnot json");
     expect(await run()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_FORMAT", path: reviewPath, line: 2 })] });
@@ -136,7 +159,7 @@ describe("importPlan", () => {
     const text = plan.replace("src/draft.ts", file);
     await writeFile(join(root, planPath), text);
     expect(await run()).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
-    await reviews(summary("egm", text), summary("readiness", text));
+    await reviews(summary(text));
     expect(await run()).toMatchObject({ ok: true, pending: { plan: { review: "required-passed" } } });
   });
 
@@ -144,14 +167,14 @@ describe("importPlan", () => {
     const text = phased.replace("blocks: none", "blocks: 2");
     await writeFile(join(root, planPath), text);
     expect(await run({ phase: 1 })).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "REVIEW_REQUIRED" })] });
-    await reviews(summary("egm", text), summary("readiness", text));
+    await reviews(summary(text));
     expect(await run({ phase: 1 })).toMatchObject({ ok: true, pending: { roles: ["builder"] } });
     expect(await run({ phase: 2 })).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "PHASE_BLOCKED", message: expect.stringMatching(/Q1 blocks tasks 2/) })] });
   });
 
   it("requires a commit already in the selected workspace's HEAD history for a later phase", async () => {
     await writeFile(join(root, planPath), phased);
-    await reviews(summary("egm", phased), summary("readiness", phased));
+    await reviews(summary(phased));
     git("init", "-b", "test");
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "entry");
     const entry = git("rev-parse", "HEAD");

@@ -23675,13 +23675,13 @@ var fable = { agent: "claude", model: "claude-fable-5-2", effort: "max", surface
 var codex = { agent: "codex", model: "gpt-5.5-codex", effort: "medium", surface: "chat" };
 var gemini = { agent: "gemini", model: "gemini-2.5-pro", effort: void 0, surface: "terminal" };
 var safeGit = "Never use git checkout or git stash to undo work, never push, never touch main.";
-var receipt = (reviewer) => `Return type="verdict", reviewer="${reviewer}", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.`;
+var receipt = 'Return type="verdict", reviewer="review", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.';
 function role(name2, runtime, instructions, folders = []) {
   return { name: name2, ...runtime, folders, instructions };
 }
 var PRESET_TEAMS = [
   {
-    // Three roles pass one plan between them: the planner writes, the reviewer finds problems, the checker confirms each is settled.
+    // Two roles pass one plan between them: the planner writes, a separate reviewer challenges it and gives the one verdict.
     id: "plan-review",
     team: {
       version: 1,
@@ -23689,30 +23689,24 @@ var PRESET_TEAMS = [
       mode: "team",
       lead: { ...opus, effort: "high" },
       goal: [
-        "Use the orchestration skill. For manual Planning, draft with egm-draft. For factory Planning, use the plan template without egm-draft's interactive section gates; record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
-        "Set Review: egm-required. Resolve findings, freeze final bytes and obtain the reviewer EGM verdict and egm-check readiness verdict for those bytes before completing Planning. Use egm-review for both reviews.",
-        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; verdicts or resolution notes alone are not dispositions.',
-        'Dispatch both literal receipt instructions: type="verdict", reviewer="egm" for reviewer or reviewer="readiness" for egm-check, result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Have each reviewer return its result and digest separately.',
-        "The Planning lead alone writes the sibling .review.jsonl. Serially upsert both verdicts in one replacement regardless of arrival order, preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
-        "Any edit after freezing invalidates both verdicts: freeze again and repeat both reviews. Failed reviews or unresolved findings block completion and Plan check. Never write code; stop before any push or PR."
+        "Use the orchestration skill. The planner drafts from the plan template. For factory Planning, record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
+        "Set Review: required. Resolve findings, freeze final bytes and obtain one passing plan review verdict from the reviewer for those bytes before completing Planning. Whoever drafts or edits the plan must never review it: the planner and the lead do not stand in for the reviewer.",
+        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; a verdict or resolution note alone is not a disposition.',
+        'Dispatch the literal receipt instruction to the reviewer: type="verdict", reviewer="review", result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes.',
+        "The Planning lead alone writes the sibling .review.jsonl, recording the verdict exactly as the reviewer returned it and preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
+        "Any edit after freezing invalidates the verdict: freeze again and repeat the review. A failed review or unresolved findings block completion and Plan check. Never write code; stop before any push or PR."
       ].join(" "),
       roles: [
         role(
           "planner",
           { ...opus, effort: "high" },
-          "For manual Planning use egm-draft; for factory Planning use the plan template without its interactive approval gates, recording proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it.",
+          "Draft the plan from the plan template. For factory Planning, record proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it. Never review your own plan.",
           ["docs/plans/"]
         ),
         role(
           "reviewer",
           fable,
-          `Use egm-review. Review the draft as a skeptic; return findings and, after resolution, the EGM result and digest of the frozen final bytes to the lead. ${receipt("egm")}`,
-          ["docs/plans/"]
-        ),
-        role(
-          "egm-check",
-          { ...sonnet, effort: "medium" },
-          `Use egm-review. Check dispositions and implementation readiness against the same frozen final bytes; return the readiness result and digest to the lead. ${receipt("readiness")}`,
+          `You did not write this plan; never edit it. Review the draft as a skeptic: check its claims, cited files and symbols against the code. Check implementation readiness: each task can be built from its text alone, with complete Files, correct After links and a checkable Done when. Return findings with severity to the lead. After resolution, check every disposition against the frozen final bytes and return one result and digest to the lead. ${receipt}`,
           ["docs/plans/"]
         )
       ],
@@ -25917,7 +25911,7 @@ function validatePlan(plan, options = {}) {
   };
   header("Template", (value) => value === TEMPLATE);
   const status = header("Status", (value) => /^(?:draft|approved(?: \([^()]+\))?)$/.test(value));
-  const review = header("Review", (value) => value === "egm-required" || value === "optional");
+  const review = header("Review", (value) => value === "required" || value === "egm-required" || value === "optional");
   header("Mode", (value) => value === "team");
   const rounds = Number(header("Rounds", (value) => positive(value) && Number(value) <= MAX_ROUNDS));
   const planApproval = header("Plan approval", (value) => value === "yes" || value === "no") === "yes";
@@ -26048,7 +26042,7 @@ function validatePlan(plan, options = {}) {
   const canvasBoards = options.canvasBoards ?? CANVAS_BOARDS;
   const tasks = [];
   const first = selected?.tasks[0]?.n ?? 1;
-  let reviewRequired = review === "egm-required" || Boolean(phasesSection && phases.length > 1);
+  let reviewRequired = review === "required" || review === "egm-required" || Boolean(phasesSection && phases.length > 1);
   for (const phase of phases) {
     const ancestors = /* @__PURE__ */ new Map();
     for (const [i, task] of phase.tasks.entries()) {
@@ -26105,7 +26099,7 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
       rounds,
       planApproval,
       status,
-      review: reviewRequired ? "egm-required" : "optional"
+      review: reviewRequired ? "required" : "optional"
     }
   };
 }
@@ -26500,15 +26494,17 @@ async function readPlan(root, path) {
 async function readPlanDigest(root, path) {
   return (await readPlan(await realpath2(root), path)).digest;
 }
+var REVIEW_MISSING = 'Add a passing plan review verdict (reviewer "review") for these exact plan bytes.';
+var RETIRED_REVIEWERS = ["egm", "readiness"];
 async function reviewIssues(root, path, digest6) {
   const issue3 = (code, message3, line = null) => ({ path, code, message: message3, line });
   let bytes;
   try {
     ({ bytes } = await readWorkspaceFile(root, path));
   } catch (error62) {
-    return [error62.code === "ENOENT" ? issue3("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes.") : issue3("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62))];
+    return [error62.code === "ENOENT" ? issue3("REVIEW_REQUIRED", REVIEW_MISSING) : issue3("REVIEW_FORMAT", error62 instanceof Error ? error62.message : String(error62))];
   }
-  const verdicts = /* @__PURE__ */ new Set();
+  let reviewed = false;
   const errors = [];
   for (const [index, text2] of bytes.toString("utf8").split(/\r?\n/).entries()) {
     if (!text2.trim()) continue;
@@ -26524,22 +26520,27 @@ async function reviewIssues(root, path, digest6) {
     }
     if (record2.type === "verdict") {
       const { reviewer, result: result2, digest: evidenceDigest } = record2;
-      if (Object.keys(record2).length !== 4 || reviewer !== "egm" && reviewer !== "readiness" || result2 !== "pass" && result2 !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
-        errors.push(issue3("REVIEW_FORMAT", "Expected a verdict with exactly type, reviewer, result and a lowercase SHA-256 digest.", line));
+      const retired = RETIRED_REVIEWERS.includes(reviewer);
+      if (Object.keys(record2).length !== 4 || reviewer !== "review" && !retired || result2 !== "pass" && result2 !== "fail" || typeof evidenceDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(evidenceDigest)) {
+        errors.push(issue3("REVIEW_FORMAT", 'Expected a verdict with exactly type, reviewer "review", result and a lowercase SHA-256 digest.', line));
         continue;
       }
       if (evidenceDigest !== digest6) continue;
-      if (verdicts.has(reviewer)) errors.push(issue3("REVIEW_DUPLICATE", `Duplicate ${reviewer} verdict for this plan digest.`, line));
+      if (retired) {
+        if (result2 === "fail") errors.push(issue3("REVIEW_FAILED", "An earlier plan review failed for this plan digest.", line));
+        continue;
+      }
+      if (reviewed) errors.push(issue3("REVIEW_DUPLICATE", "Duplicate plan review verdict for this plan digest.", line));
       else {
-        verdicts.add(reviewer);
-        if (result2 === "fail") errors.push(issue3("REVIEW_FAILED", `The ${reviewer} verdict failed.`, line));
+        reviewed = true;
+        if (result2 === "fail") errors.push(issue3("REVIEW_FAILED", "The plan review failed.", line));
       }
     } else if (typeof record2.severity === "string" && /^(blocker|major)$/i.test(record2.severity)) {
       const closed = record2.outcome === "fixed" || (record2.outcome === "rejected" || record2.outcome === "deferred") && typeof record2.reason === "string" && record2.reason.trim();
       if (!closed) errors.push(issue3("REVIEW_FINDING", `Resolve this ${record2.severity} finding before import.`, line));
     }
   }
-  if (!errors.length && verdicts.size !== 2) errors.push(issue3("REVIEW_REQUIRED", "Add passing EGM and readiness verdicts for these exact plan bytes."));
+  if (!errors.length && !reviewed) errors.push(issue3("REVIEW_REQUIRED", REVIEW_MISSING));
   return errors;
 }
 async function importPlan(input3) {
@@ -26579,7 +26580,7 @@ async function importPlan(input3) {
       return fail3("ENTRY_REF", `Entry ${JSON.stringify(entry)} must resolve to a commit in this workspace's HEAD history.`);
     }
   }
-  const required2 = projection.review === "egm-required";
+  const required2 = projection.review === "required";
   if (required2) {
     const errors = await reviewIssues(root, file2.path.replace(/\.md$/, ".review.jsonl"), file2.digest);
     if (errors.length) return { ok: false, errors };
@@ -31219,7 +31220,7 @@ ${untrustedText("Previous stage failure", previous.failure)}` : "Address the req
     constraints.push(
       `Use the resolved Build team (${identity}); set the plan header to Team: ${team}`,
       "Write a conductor-plan v1 plan under docs/plans/ with a Tasks section, not Phases. Do not supply phase or entry.",
-      "Set Review: egm-required and get passing review verdicts for the exact saved plan bytes."
+      "Set Review: required and get one passing plan review verdict, from a reviewer who did not write the plan, for the exact saved plan bytes."
     );
     if (roles.length) constraints.push(`Use only these Build roles in Tasks: ${roles.join(", ")}.`);
   }
@@ -36975,7 +36976,7 @@ function preset(id9, name2, color, blocks, edges) {
 var FLOW_PRESETS = [
   preset("development", "Development", "#60a5fa", [
     { id: "in", kind: "start", title: "Intake", x: 0, y: 92, sub: "features and ideas" },
-    { id: "plan", kind: "team", title: "Planning", x: 170, y: 40, team: "plan-review", skills: ["egm-draft", "egm-review"], exit: { by: "checks-then-jev" } },
+    { id: "plan", kind: "team", title: "Planning", x: 170, y: 40, team: "plan-review", skills: [], exit: { by: "checks-then-jev" } },
     { id: "pcheck", kind: "decision", title: "Plan check", x: 495, y: 16, by: "rules-then-jev", question: "Is the plan complete?", point: "plancheck" },
     { id: "pgate", kind: "gate", title: "Plan approval", x: 765, y: 30, who: "owner", purpose: "plan", timeoutHours: 24 },
     { id: "build", kind: "team", title: "Build", x: 1030, y: 40, team: "plan-build", skills: ["codegraph"], exit: { by: "checks-then-jev" } },
@@ -43257,7 +43258,7 @@ var Decider = class {
         visit: visit5,
         answer: "no",
         by: "plan-check",
-        detail: `${plan.path} [REVIEW_REQUIRED]: Plan must set Review: egm-required and pass both EGM and readiness reviews for its exact bytes.`
+        detail: `${plan.path} [REVIEW_REQUIRED]: Plan must set Review: required and pass the plan review for its exact bytes.`
       };
     }
     const buildStage = findBuildStage(project4, workstream, flow, block2);

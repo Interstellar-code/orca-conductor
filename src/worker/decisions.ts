@@ -240,7 +240,7 @@ export class Decider {
     if (plan.review !== "required-passed") {
       return {
         type: "decision", visit, answer: "no", by: "plan-check",
-        detail: `${plan.path} [REVIEW_REQUIRED]: Plan must set Review: egm-required and pass both EGM and readiness reviews for its exact bytes.`,
+        detail: `${plan.path} [REVIEW_REQUIRED]: Plan must set Review: required and pass the plan review for its exact bytes.`,
       };
     }
 

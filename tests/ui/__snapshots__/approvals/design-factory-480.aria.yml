@@ -18,7 +18,7 @@
     - strong: Plan approval
     - text: · Development › Plan approval waiting 2 h
     - strong: /#\d+ Start team runs from an approved plan, without chat confirmation/
-    - text: EGM review accepted the plan after 3 rounds. Approving it sends it to Build.
+    - text: Plan review accepted the plan after 3 rounds. Approving it sends it to Build.
     - code: docs/plans/approved-start.md
     - text: Sends the item to Build
     - button "Approve"

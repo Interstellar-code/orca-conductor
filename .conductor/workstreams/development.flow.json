@@ -18,10 +18,7 @@
       "y": 40,
       "kind": "team",
       "team": "plan-review",
-      "skills": [
-        "egm-draft",
-        "egm-review"
-      ],
+      "skills": [],
       "exit": {
         "by": "checks-then-jev"
       },
