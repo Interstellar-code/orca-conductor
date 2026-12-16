@@ -728,6 +728,10 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
       return (scans === 1 ? await startup : nextListing) as T;
     }
     if (args[0] === "mcp") return { servers: [{ name: "private-server", agentsOff: null, command, url, env: { TOKEN: token } }] } as T;
+    if (args.join(" ") === "agent models --agent claude") return {
+      models: [{ id: "model-one", label: "Model One", isDefault: true, efforts: [{ value: "high" }], defaultEffort: "high" }],
+      listingInProgress: false,
+    } as T;
     return (args.join(" ") === "agent installed" ? { agents: [{ id: "claude" }, { id: "codex" }] } : {}) as T;
   });
   const host: OrcaWorker = { ...worker, host: {
@@ -741,11 +745,16 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     get: async (key) => storage.get(key) ?? null,
     set: async (key, value) => { storage.set(key, value); },
   }, log: (message) => logs.push(message) };
-  const call = (name: string, input: { projectId?: string } = {}) => handlers.get(`api.${name}`)!(input, board);
+  const call = (name: string, input: { projectId?: string; agent?: string; wait?: boolean } = {}) => handlers.get(`api.${name}`)!(input, board);
   const selector = { projectId };
   try {
     await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
     expect(scans).toBe(1);
+    expect(await call("installedAgents")).toEqual(["claude", "codex"]);
+    expect(await call("agentModels", { agent: "claude", wait: true })).toEqual({
+      source: "orca", listing: false,
+      models: [{ id: "model-one", label: "Model One", isDefault: true, efforts: ["high"], defaultEffort: "high" }],
+    });
     expect(await call("skills")).toMatchObject({ scan: { scanning: true, scannedAt: null }, givenTo: {}, problems: [] });
     const waiting = call("skillsRescan", selector);
     post.mockClear();
