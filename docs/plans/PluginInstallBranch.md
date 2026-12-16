@@ -26,8 +26,8 @@ Files are copied unchanged, with the same Git blobs and file modes as on `main`.
 
 `scripts/publish-install.mjs <main commit>`, plain Node, no new dependency. Without a flag it checks and builds the commit locally and pushes nothing.
 
-1. Fetch, then stop unless the commit is on `origin/main`, `orca-plugin.json` and `package.json` have the same version, and neither `vX.Y.Z` nor `source/vX.Y.Z` exists on the remote.
-2. In a temporary worktree at that commit (`git worktree add --detach`, in the system temp folder), run `npm ci` and `npm run build`. Stop if any tracked `dist` file differs. Remove only this worktree afterwards; never run a general prune.
+1. Fetch, then stop unless the commit is one `origin/main` itself was at (the merge commit, not the head of a merged branch), it and its version are newer than the last release on `install`, `orca-plugin.json` and `package.json` have the same version, and neither `vX.Y.Z` nor `source/vX.Y.Z` exists on the remote.
+2. In a temporary worktree at that commit (`git worktree add --detach`, in the system temp folder), run `npm ci`, empty `dist`, and run `npm run build`. Stop if any tracked `dist` file differs or is no longer built. Remove only this worktree afterwards; never run a general prune.
 3. Build the tree from the file list with a temporary Git index, never by switching branches. Stop if a listed path is missing.
 4. Stop above 25,000,000 bytes or 300 files plus folders, so there is warning long before Orca's limits.
 5. Export the tree to a temporary folder. Run `orca plugin inspect` on it (size, and every file the manifest names) and the start check from Task 2.

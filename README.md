@@ -517,7 +517,7 @@ Layout: `src/worker/` (the plugin worker: hooks, the `agent-team` server, runs, 
 
 Versions: each release has the same version in `orca-plugin.json` and `package.json`. `main` holds the full source; Orca installs from the small `install` branch, which holds only the files the plugin needs, so it stays below Orca's limits (52,428,800 bytes, 2,000 files plus folders). For releases after 0.12.7, the tag `vX.Y.Z` names the commit on `install` and `source/vX.Y.Z` the commit on `main` it was built from.
 
-To release, bump both versions, run `npm run build`, and merge to `main`. Then:
+Before the first release on the `install` branch (no `source/v*` tag exists yet), turn off any automation that deploys from `main`, before merging. To release, bump both versions, run `npm run build`, and merge to `main`. Then, with the merge commit:
 
 ```sh
 node scripts/publish-install.mjs <main commit>                               # check only, pushes nothing

@@ -33,6 +33,8 @@ export async function checkInstall(folder, env = process.env) {
     assertThrowaway(home);
     const options = { cwd: home, env: childEnv(env, home), timeout: 60_000 };
     const { stdout } = await run(process.execPath, [self, CHILD, root, home], options);
+    // A worker that never settles, or exits early, also ends with exit code 0.
+    if (!/^Conductor \S+ starts: /m.test(stdout)) throw new Error("The worker did not finish starting.");
     for (const name of ["agent-team", "orca-conductor"]) {
       const help = await run("sh", [join(root, "bin", name), "help"], options);
       if (!help.stdout.includes(name)) throw new Error(`bin/${name} help printed no usage.`);

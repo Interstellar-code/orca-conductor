@@ -1,15 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const root = join(__dirname, "..");
 const load = (name: string) => import(pathToFileURL(join(root, "scripts", name)).href);
 const { createPublisher, INSTALL_PATHS, MAX_BYTES, MAX_ENTRIES } = await load("publish-install.mjs");
-const { checkInstall, childEnv } = await load("check-install.mjs");
+const { checkInstall } = await load("check-install.mjs");
 
 let temp: string;
 beforeEach(() => { temp = realpathSync(mkdtempSync(join(tmpdir(), "publish-install-"))); });
@@ -24,23 +23,10 @@ describe("the install files of this checkout", () => {
     expect(files.length + folders.size).toBeLessThan(MAX_ENTRIES);
   });
 
-  it("start on their own, without reaching a running Conductor", async () => {
+  it("start on their own", async () => {
     const folder = join(temp, "plugin");
     for (const path of INSTALL_PATHS) cpSync(join(root, path), join(folder, path), { recursive: true });
-    const connected = vi.fn();
-    const path = join(temp, "live.sock");
-    const server = createServer((socket) => { connected(); socket.destroy(); });
-    await new Promise<void>((resolve) => server.listen(path, resolve));
-    try {
-      const live = { ...process.env, AGENT_TEAM_SOCKET: path, ORCA_CONDUCTOR_SOCKET: path, ORCA_CLI_COMMAND: "orca" };
-      expect(await checkInstall(folder, live)).toMatch(/^Conductor \d+\.\d+\.\d+ starts: \d+ panel handlers/);
-      expect(Object.keys(childEnv(live, temp)).filter((name) => /^(AGENT_TEAM|ORCA)/.test(name))).toEqual([]);
-      expect(childEnv(live, temp)).toMatchObject({ HOME: temp, USERPROFILE: temp });
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(connected).not.toHaveBeenCalled();
-    } finally {
-      server.close();
-    }
+    expect(await checkInstall(folder)).toMatch(/^Conductor \d+\.\d+\.\d+ starts: \d+ panel handlers/);
   }, 60_000);
 
   it("fail the start check when a file is missing", async () => {
@@ -49,6 +35,42 @@ describe("the install files of this checkout", () => {
     rmSync(join(folder, "dist", "agent-team.cjs"));
     await expect(checkInstall(folder)).rejects.toThrow(/agent-team/);
   }, 60_000);
+});
+
+describe("the start check", { timeout: 60_000 }, () => {
+  /** A tiny plugin whose worker and launchers write down the environment they were given. */
+  function plugin(start: string): string {
+    const folder = join(temp, "plugin");
+    for (const name of ["bin", "dist"]) mkdirSync(join(folder, name), { recursive: true });
+    writeFileSync(join(folder, "orca-plugin.json"), JSON.stringify({ version: "1.0.0", main: "dist/worker.mjs", contributes: { commands: [], hooks: [] } }));
+    for (const name of ["agent-team", "orca-conductor"]) writeFileSync(join(folder, "bin", name), `#!/bin/sh\nenv > "${join(temp, name)}.env"\necho "Usage: ${name}"\n`);
+    writeFileSync(join(folder, "dist", "worker.mjs"), `import { mkdirSync, writeFileSync } from "node:fs";
+export default async function activate(orca) {
+  writeFileSync(${JSON.stringify(join(temp, "worker.env"))}, Object.entries(process.env).map((pair) => pair.join("=")).join("\\n"));
+  mkdirSync(process.env.HOME + "/.orca-conductor");
+  writeFileSync(process.env.HOME + "/.orca-conductor/current.json", "{}");
+  orca.panels.handle("x", () => {});
+  ${start}
+}`);
+    return folder;
+  }
+
+  it("gives the worker and both launchers no way to the running Conductor", async () => {
+    const live = { ...process.env, AGENT_TEAM_SOCKET: "/live.sock", ORCA_CONDUCTOR_SOCKET: "/live.sock", ORCA_CLI_COMMAND: "orca" };
+    await checkInstall(plugin(""), live);
+    for (const name of ["worker", "agent-team", "orca-conductor"]) {
+      const env = readFileSync(join(temp, `${name}.env`), "utf8");
+      expect(env).not.toMatch(/^(AGENT_TEAM|ORCA)/m);
+      const home = /^HOME=(.+)$/m.exec(env)?.[1];
+      expect(home).toMatch(/oci-/);
+      expect(env).toContain(`USERPROFILE=${home}`);
+      expect(existsSync(home!)).toBe(false);
+    }
+  });
+
+  it.each([["never settles", "await new Promise(() => {});"], ["exits early", "process.exit(0);"]])("fails when the worker %s", async (_, start) => {
+    await expect(checkInstall(plugin(start))).rejects.toThrow(/did not finish starting/);
+  });
 });
 
 describe("publishing", { timeout: 60_000 }, () => {
@@ -140,7 +162,7 @@ describe("publishing", { timeout: 60_000 }, () => {
     await expect(publisher().candidate("HEAD")).rejects.toThrow(/package\.json is 2\.0\.0/);
     put("orca-plugin.json", JSON.stringify({ version: "2.0.0" }));
     git(repo, "commit", "-qam", "local only");
-    await expect(publisher().candidate("HEAD")).rejects.toThrow(/not on origin\/main/);
+    await expect(publisher().candidate("HEAD")).rejects.toThrow(/not on origin\/main itself/);
     expect(refs()).not.toContain("install");
   });
 
@@ -158,23 +180,86 @@ describe("publishing", { timeout: 60_000 }, () => {
     put("package.json", JSON.stringify({ name: "x", version: "1.0.1", scripts: { build: "node build.mjs" } }));
     put("package-lock.json", JSON.stringify({ name: "x", version: "1.0.1", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.1" } } }));
     put("orca-plugin.json", JSON.stringify({ version: "1.0.1" }));
-    put("build.mjs", 'import { writeFileSync } from "node:fs"; writeFileSync("dist/worker.mjs", "// fresh");');
+    put("build.mjs", 'import { mkdirSync, writeFileSync } from "node:fs"; mkdirSync("dist", { recursive: true }); writeFileSync("dist/worker.mjs", "// fresh");');
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "stale");
     git(repo, "push", "-q", "origin", "HEAD:main");
     await expect(createPublisher({ repo, log: () => {}, check: () => {} }).dryRun("HEAD")).rejects.toThrow(/dist\/ is not the build/);
+    put("dist/worker.mjs", "// fresh");
+    put("dist/orphan.html", "left over");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "orphan");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    await expect(createPublisher({ repo, log: () => {}, check: () => {} }).dryRun("HEAD")).rejects.toThrow(/orphan\.html/);
+    writeFileSync(join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await expect(createPublisher({ repo, log: () => {}, check: () => {} }).dryRun("HEAD")).rejects.toThrow();
     expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
   }, 60_000);
 
   it("refuses a candidate with other files, or one the install branch has moved past", async () => {
+    const older = version("0.9.0");
     const source = version("1.0.0");
     const good = await publisher().candidate(source);
     const forged = git(repo, "commit-tree", `${source}^{tree}`, "-m", "Conductor 1.0.0", "-m", `Source: ${source}`);
     git(repo, "push", "-qf", "origin", `${forged}:refs/heads/install-next`);
     await expect(publisher().release(source, forged)).rejects.toThrow(/not the install files/);
-    git(repo, "push", "-qf", "origin", `${good}:refs/heads/install-next`, `${forged}:refs/heads/install`);
+    const moved = git(repo, "commit-tree", `${older}^{tree}`, "-m", "Conductor 0.9.0", "-m", `Source: ${older}`);
+    git(repo, "push", "-qf", "origin", `${good}:refs/heads/install-next`, `${moved}:refs/heads/install`);
     await expect(publisher().release(source, good)).rejects.toThrow(/install branch moved/);
     expect(refs()).not.toContain("refs/tags/");
+  });
+
+  it("refuses the head of a merged branch", async () => {
+    version("0.9.0");
+    git(repo, "switch", "-qc", "side");
+    put("orca-plugin.json", JSON.stringify({ version: "1.0.0" }));
+    put("package.json", JSON.stringify({ version: "1.0.0" }));
+    git(repo, "commit", "-qam", "release branch");
+    const head = git(repo, "rev-parse", "HEAD");
+    git(repo, "switch", "-q", "main");
+    put("LICENSE", "fixed on main");
+    git(repo, "commit", "-qam", "fix");
+    git(repo, "merge", "-q", "--no-edit", "side");
+    git(repo, "push", "-q", "origin", "main");
+    await expect(publisher().candidate(head)).rejects.toThrow(/Use the merge commit/);
+    await publisher().candidate("main");
+  });
+
+  it("never publishes an older commit or version over a newer release", async () => {
+    const old = version("1.0.0");
+    const current = version("1.10.0");
+    await publisher().release(current, await publisher().candidate(current));
+    await expect(publisher().candidate(old)).rejects.toThrow(/is not newer than/);
+    await expect(publisher().candidate(version("1.9.0"))).rejects.toThrow(/not higher than the released 1\.10\.0/);
+    expect(refs()).not.toContain("install-next");
+  });
+
+  it("pushes no local tags, whatever Git is set to", async () => {
+    const source = version("1.0.0");
+    git(repo, "config", "push.followTags", "true");
+    git(repo, "tag", "-a", "private-note", "-m", "private", source);
+    await publisher().release(source, await publisher().candidate(source));
+    expect(refs()).not.toContain("private-note");
+  });
+
+  it("stops npm and removes the worktree when it is told to stop", async () => {
+    version("1.0.0");
+    put("package.json", JSON.stringify({ name: "x", version: "1.0.1", scripts: { build: "node build.mjs" } }));
+    put("package-lock.json", JSON.stringify({ name: "x", version: "1.0.1", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.1" } } }));
+    put("orca-plugin.json", JSON.stringify({ version: "1.0.1" }));
+    const started = join(temp, "started");
+    put("build.mjs", `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(started)}, ""); setTimeout(() => {}, 30_000);`);
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "slow build");
+    git(repo, "push", "-q", "origin", "HEAD:main");
+    const stop = new AbortController();
+    const running = createPublisher({ repo, log: () => {}, check: () => {}, signal: stop.signal }).candidate("HEAD");
+    const timer = setInterval(() => { if (existsSync(started)) stop.abort(); }, 50);
+    await expect(running).rejects.toThrow();
+    clearInterval(timer);
+    expect(existsSync(started)).toBe(true);
+    expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(refs()).not.toContain("install-next");
   });
 
   it("leaves the remote unchanged when one ref is refused", async () => {

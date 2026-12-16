@@ -18,7 +18,7 @@ const legacyHashes: Record<string, string> = {
   "plan-build-omp.team.json": "a01f3f3547fb33e2b378d6bfb95f518674c1f41b642c71987949fcb91d8b0141",
   "plan-build.team.json": "d2feadac359edc5e725fc3a9ce023b378cacdcfb858c04f551c659d852754eea",
   "plan-draft.team.json": "7beeb251808291c767fb5e6bb26ebcaae15a5b2b1586a9b23707891275e9c040",
-  "ship.team.json": "a5d102cb442f727b5494072682feee431820f70eda0bb5cc399e4deb7363d132",
+  "ship.team.json": "7e20624fd638ee44596d9a19c7d18f67c3ad70a048d69a3cf482bdf166ebc7ff",
   "ui-build.team.json": "9d9c0dd35489bbe6505d1a331fd35f119e838c45dddf28cafcaff62af09873bc",
 };
 

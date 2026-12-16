@@ -4,7 +4,7 @@
 //   node scripts/publish-install.mjs <main commit> --candidate                  push the result to install-next
 //   node scripts/publish-install.mjs <main commit> --release <candidate commit> promote the tested candidate
 // Plan: docs/plans/PluginInstallBranch.md
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,25 +29,52 @@ function gitIn(repo) {
   };
 }
 
+function isHigher(version, other) {
+  const [a, b] = [version, other].map((text) => text.split(".").map(Number));
+  const at = a.findIndex((part, index) => part !== b[index]);
+  return at >= 0 && a[at] > b[at];
+}
+
 function withTemp(use) {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "conductor-publish-")));
   const done = () => rmSync(folder, { recursive: true, force: true });
   return Promise.resolve().then(() => use(folder)).finally(done);
 }
 
+/** Waits for the process to end also when `signal` stops it, so its folder can be removed safely afterwards. */
+function runNpm(args, cwd, signal) {
+  return new Promise((resolve, reject) => {
+    let failure;
+    const child = spawn("npm", args, { cwd, stdio: "inherit", shell: process.platform === "win32", signal });
+    child.on("error", (error) => {
+      failure = error;
+      if (child.pid === undefined) reject(error);
+    });
+    child.on("close", (code) => {
+      if (failure || code !== 0) reject(failure ?? new Error(`npm ${args.join(" ")} failed with exit code ${code}.`));
+      else resolve();
+    });
+  });
+}
+
 /** Runs npm ci and the build at `commit` in its own worktree; throws when the tracked dist/ is not what comes out. */
-async function checkBuild(git, commit) {
+async function checkBuild(git, commit, signal) {
   await withTemp(async (temp) => {
     const source = join(temp, "source");
-    git(["worktree", "add", "--quiet", "--detach", source, commit]);
     try {
-      const npm = (...args) => execFileSync("npm", args, { cwd: source, stdio: "inherit", shell: process.platform === "win32" });
-      npm("ci");
-      npm("run", "build");
+      git(["worktree", "add", "--quiet", "--detach", source, commit]);
+      await runNpm(["ci"], source, signal);
+      // The build does not empty dist/, so without this a leftover file it no longer writes would pass.
+      rmSync(join(source, "dist"), { recursive: true, force: true });
+      await runNpm(["run", "build"], source, signal);
       const changed = gitIn(source)(["status", "--porcelain", "--", "dist"]);
       if (changed) throw new Error(`dist/ is not the build of ${commit}:\n${changed}`);
     } finally {
-      git(["worktree", "remove", "--force", source]);
+      try {
+        git(["worktree", "remove", "--force", source]);
+      } catch (error) {
+        console.error(`Could not remove the temporary worktree ${source}: ${error.stderr || error.message}`);
+      }
     }
   });
 }
@@ -58,9 +85,9 @@ async function checkFolder(folder) {
   console.log(await checkInstall(folder));
 }
 
-export function createPublisher({ repo, build, check = checkFolder, log = console.log }) {
+export function createPublisher({ repo, build, check = checkFolder, log = console.log, signal }) {
   const git = gitIn(repo);
-  const verifyBuild = build ?? ((commit) => checkBuild(git, commit));
+  const verifyBuild = build ?? ((commit) => checkBuild(git, commit, signal));
 
   /** The remote's refs as they are now; an annotated tag maps to the commit it names. */
   function remoteRefs() {
@@ -83,9 +110,13 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
   const commitId = (name) => git(["rev-parse", "--verify", "--end-of-options", `${name}^{commit}`]);
   const jsonAt = (commit, path) => JSON.parse(git(["show", `${commit}:${path}`]));
 
-  function isOnMain(commit) {
+  /** A commit `main` itself was at, not one from a branch merged into it: a PR's head can lack other merged work. */
+  const isOnMain = (commit) => git(["rev-list", "--first-parent", "refs/remotes/origin/main"]).split("\n").includes(commit);
+  const sourceOf = (commit) => /^Source: ([0-9a-f]{40})$/m.exec(git(["log", "-1", "--format=%B", commit]))?.[1];
+
+  function isAncestor(older, newer) {
     try {
-      git(["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"]);
+      git(["merge-base", "--is-ancestor", older, newer]);
       return true;
     } catch (error) {
       if (error.status === 1) return false;
@@ -102,10 +133,17 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
   }
 
   function checkSource(source, version, refs) {
-    if (!isOnMain(source)) throw new Error(`${source} is not on origin/main.`);
+    if (!isOnMain(source)) throw new Error(`${source} is not on origin/main itself. Use the merge commit, not the head of the merged branch.`);
     for (const tag of [`v${version}`, `source/v${version}`]) {
       if (refs.has(`refs/tags/${tag}`)) throw new Error(`The tag ${tag} already exists. Raise the version instead.`);
     }
+    const installed = refs.get(INSTALL);
+    if (!installed) return;
+    const last = sourceOf(installed);
+    if (!last) throw new Error("The install branch does not name its source commit.");
+    if (last === source || !isAncestor(last, source)) throw new Error(`${source} is not newer than ${last}, the source of the last release.`);
+    const before = jsonAt(installed, "orca-plugin.json").version;
+    if (!isHigher(version, before)) throw new Error(`Version ${version} is not higher than the released ${before}.`);
   }
 
   /** The tree with only the install files of `source`: same blobs, same modes. */
@@ -135,6 +173,11 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     if (entries > MAX_ENTRIES) throw new Error(`The install files are ${entries} files and folders; the limit here is ${MAX_ENTRIES}.`);
   }
 
+  /** Git can be told to add local tags to every push; these pushes carry only what they name. */
+  const push = (...args) => {
+    signal?.throwIfAborted();
+    git(["push", "--quiet", "--no-follow-tags", ...args]);
+  };
   const lease = (ref, id) => `--force-with-lease=${ref}:${id ?? ""}`;
 
   async function prepare(name, refs) {
@@ -165,14 +208,14 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     const refs = fetch();
     const commit = await prepare(name, refs);
     // The one forced push allowed here: an earlier candidate may be replaced.
-    git(["push", "--quiet", lease(NEXT, refs.get(NEXT)), "origin", `${commit}:${NEXT}`]);
+    push(lease(NEXT, refs.get(NEXT)), "origin", `${commit}:${NEXT}`);
     log(`Candidate ${commit} is on install-next. Install and test it, then release exactly this commit.`);
     return commit;
   }
 
   function dropCandidate(commit) {
     try {
-      git(["push", "--quiet", lease(NEXT, commit), "origin", `:${NEXT}`]);
+      push(lease(NEXT, commit), "origin", `:${NEXT}`);
     } catch (error) {
       throw new Error(`The release is published, but install-next could not be deleted. Run the same command again. ${error.stderr ?? error}`);
     }
@@ -186,7 +229,7 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     const tags = { install: `refs/tags/v${version}`, source: `refs/tags/source/v${version}` };
     const published = refs.get(INSTALL) === candidateName;
     if (!published && refs.get(NEXT) !== candidateName) throw new Error(`install-next is at ${refs.get(NEXT) ?? "no commit"}, not at the tested ${candidateName}.`);
-    const named = /^Source: ([0-9a-f]{40})$/m.exec(git(["log", "-1", "--format=%B", candidateName]))?.[1];
+    const named = sourceOf(candidateName);
     if (named !== source) throw new Error(`The candidate was built from ${named ?? "an unnamed commit"}, not from ${source}.`);
 
     if (published && refs.get(tags.install) === candidateName && refs.get(tags.source) === source) {
@@ -204,8 +247,8 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
     // Tag objects only, without local tags, so a refused push leaves nothing behind.
     const tagger = git(["var", "GIT_COMMITTER_IDENT"]);
     const tag = (commit, label) => git(["mktag"], { input: `object ${commit}\ntype commit\ntag ${label}\ntagger ${tagger}\n\nConductor ${version}\n` });
-    git(["push", "--quiet", "--atomic", "origin", `${candidateName}:${INSTALL}`,
-      `${tag(candidateName, `v${version}`)}:${tags.install}`, `${tag(source, `source/v${version}`)}:${tags.source}`]);
+    push("--atomic", "origin", `${candidateName}:${INSTALL}`,
+      `${tag(candidateName, `v${version}`)}:${tags.install}`, `${tag(source, `source/v${version}`)}:${tags.source}`);
     dropCandidate(candidateName);
     log(`Published Conductor ${version} as ${candidateName}.`);
     return candidateName;
@@ -217,7 +260,10 @@ export function createPublisher({ repo, build, check = checkFolder, log = consol
 async function main([commit, mode, tested, ...rest]) {
   const usage = "Usage: node scripts/publish-install.mjs <main commit> [--candidate | --release <candidate commit>]";
   if (!commit || commit.startsWith("-") || rest.length) throw new Error(usage);
-  const publisher = createPublisher({ repo: dirname(dirname(fileURLToPath(import.meta.url))) });
+  // Stopping the script stops npm and still removes the temporary worktree.
+  const stop = new AbortController();
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => stop.abort(new Error(`Stopped by ${name}.`)));
+  const publisher = createPublisher({ repo: dirname(dirname(fileURLToPath(import.meta.url))), signal: stop.signal });
   if (mode === undefined) return publisher.dryRun(commit);
   if (mode === "--candidate" && tested === undefined) return publisher.candidate(commit);
   if (mode === "--release" && tested) return publisher.release(commit, tested);
