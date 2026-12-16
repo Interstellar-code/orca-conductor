@@ -3,7 +3,7 @@ import { commandOutcome } from "./command-block";
 import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
 import { canFollow, escalationWhy, reworkState } from "./gates";
-import { planImportSchema, qualifiedBlockKey, type FlowRecovery, type ItemAwaiting, type ItemFlow,
+import { isCreditRetry, planImportSchema, qualifiedBlockKey, type FlowRecovery, type ItemAwaiting, type ItemFlow,
   type PendingEngineEffect, type PlanImportProof, type QualifiedBlock, type ReworkContinuation } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
@@ -25,7 +25,7 @@ export type EngineInput = (
   // Only the driver may construct this input after authenticating F9's current-visit resolution.
   | { type: "gate-resolved"; authority: "worker"; visit: string; operationId: string; decision: "approved" | "changes" | "skipped";
       note: string; approvalId?: string; endHere?: boolean }
-  | { type: "retry"; authorizationId: string }
+  | ({ type: "retry"; authorizationId: string } & Pick<NonNullable<ItemFlow["retry"]>, "model" | "cause" | "replacement">)
   | { type: "block-removed"; block: string }
   | { type: "handoff-admitted"; visit: string; linkId: string }
   | { type: "resume" }
@@ -219,7 +219,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     park({ kind: "decision", code: "decision-sent-to-you", point, reason });
   }
 
-  function openBlock(target: QualifiedBlock, block: FlowBlock, note: string, via: string | null, recordVisit: boolean, spendTry = true): void {
+  function openBlock(target: QualifiedBlock, block: FlowBlock, note: string, via: string | null, recordVisit: boolean, spendTry = true,
+    retry?: Pick<NonNullable<ItemFlow["retry"]>, "model" | "cause" | "replacement">): void {
     const current = edit();
     current.workstream = target.workstream;
     current.block = target.block;
@@ -237,7 +238,10 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       case "start": follow(target, "next", note); return;
       case "team": {
         wait({ kind: "stage-run", code: "stage-run", reason: block.title });
-        issue({ type: "start-stage", ...target, round, note });
+        if (retry?.replacement) current.replacement = { ...retry.replacement, visit: current.visit };
+        else delete current.replacement;
+        issue({ type: "start-stage", ...target, round, note, ...(retry?.model && { model: retry.model }),
+          ...(retry?.cause && { cause: retry.cause }) });
         return;
       }
       case "decision":
@@ -320,13 +324,14 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       wait({ kind: "held", code: "handoff-capacity", reason: `Waiting for capacity in ${target.workstream}` });
       return;
     }
-    if (bypass && current.retry) current.retry = { ...current.retry, startBypass: false };
-    else if (current.retry?.startBypass === false) current.retry = null;
+    const retry = current.retry;
+    if (bypass && retry) current.retry = { authorizationId: retry.authorizationId, continuation: retry.continuation, authorized: retry.authorized, startBypass: false };
+    else if (retry?.startBypass === false) current.retry = null;
     if (linkId !== null) event({ kind: "conductor", action: "stage-moved", text: note || block.title, actor: "conductor",
       data: { from, to, link: linkId } });
     if (crossFlow) event({ kind: "conductor", action: "handed-off", text: `Handed off to ${target.workstream}`, actor: "conductor",
       data: { from: source.workstream, to: target.workstream } });
-    openBlock(target, block, note, linkId, true, change.spendTry !== false);
+    openBlock(target, block, note, linkId, true, change.spendTry !== false, retry ?? undefined);
   }
 
   function occupant(workstream: string, exceptItemId?: string): WorkItem | undefined {
@@ -380,26 +385,28 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     move({ ...handoff, note: handoff.note ?? "" }, true);
   }
 
-  function applyRetry(current: ItemFlow, source: QualifiedBlock, authorizationId: string): void {
+  function applyRetry(current: ItemFlow, source: QualifiedBlock, { authorizationId, model, cause, replacement }: Extract<EngineInput, { type: "retry" }>): void {
     const waiting = current.awaiting;
     const continuation = waiting?.continuation;
+    const credit = isCreditRetry(waiting);
     if (!authorizationId || current.appliedRetryAuthorizationIds.includes(authorizationId)
-      || waiting?.kind !== "escalation" || !continuation) return;
+      || !waiting || (waiting.kind !== "escalation" && !credit) || !continuation) return;
     const { target } = continuation;
     if (continuation.kind === "edge" ? qualifiedBlockKey(continuation.source) !== qualifiedBlockKey(source)
       : qualifiedBlockKey(target) !== qualifiedBlockKey(source)) return;
     const command = continuation.kind === "command-retry";
-    if ((command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit")
-      || (command && findBlock(target)?.kind !== "command")) return;
+    if ((!credit && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit"))
+      || (command && findBlock(target)?.kind !== "command") || (credit && (!model || !cause || findBlock(target)?.kind !== "team"))) return;
     const updated = edit();
-    updated.retry = { authorizationId, continuation, authorized: true, startBypass: true };
+    updated.retry = { authorizationId, continuation, authorized: true, startBypass: !credit,
+      ...(model && { model }), ...(cause && { cause }), ...(replacement && { replacement }) };
     updated.appliedRetryAuthorizationIds = [...current.appliedRetryAuthorizationIds, authorizationId];
-    if (!command) {
+    if (!command && !credit) {
       const key = qualifiedBlockKey(target);
       updated.extraRounds = { ...current.extraRounds, [key]: (current.extraRounds[key] ?? 0) + 1 };
     }
     move({ source, target, linkId: continuation.kind === "edge" ? continuation.linkId : null, note: waiting.reason,
-      ...(command ? { spendTry: false as const } : { rework: "machine" as const }) });
+      ...(command || credit ? { spendTry: false as const } : { rework: "machine" as const }) });
   }
 
   function follow(source: QualifiedBlock, on: FlowLink["on"], note: string): void {
@@ -554,7 +561,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         follow(source, decision === "changes" ? "changes" : "approved", note);
         return;
       }
-      case "retry": applyRetry(current, source, input.authorizationId); return;
+      case "retry": applyRetry(current, source, input); return;
       case "flow-resolved": {
         if (current.awaiting?.kind !== "escalation" || current.awaiting.code !== "flow-problems") return;
         const recovery = input.recovery;

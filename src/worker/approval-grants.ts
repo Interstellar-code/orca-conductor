@@ -59,7 +59,7 @@ const queueSchemas = {
   approveCard: z.strictObject(queueRef),
   confirmBriefCard: z.strictObject(queueRef),
   sendBackCard: z.strictObject({ ...queueRef, note: z.string() }),
-  retryCard: z.strictObject(queueRef),
+  retryCard: z.strictObject({ ...queueRef, model: id.optional() }),
   takeOverCard: z.strictObject(queueRef),
   answerDecision: z.strictObject({ ...queueRef, answer: z.enum(["yes", "no"]) }),
   routeCard: z.strictObject({ ...queueRef, destination: z.strictObject({ workstream: id, block: id.nullable() }) }),
@@ -83,7 +83,7 @@ const schemas = {
   approveCard: queueSchemas.approveCard,
   sendBackCard: z.strictObject({ ...card, note: z.string().trim().min(1) }),
   undoLast: z.strictObject({ ...project, actionId: id }),
-  retryCard: z.strictObject(card),
+  retryCard: queueSchemas.retryCard,
   takeOverCard: z.strictObject(card),
   confirmBriefCard: z.strictObject({ ...project, terminalId: id, expectedRevision: digest }),
   answerDecision: z.strictObject({ ...card, answer: z.string().trim().min(1) }),
@@ -654,7 +654,7 @@ export class OwnerRegistry {
       switch (action) {
         case "approveCard": payload = prepareGateAction(source, ref, "approve"); break;
         case "sendBackCard": payload = prepareGateAction(source, ref, "send-back", (input as z.output<typeof queueSchemas.sendBackCard>).note); break;
-        case "retryCard": payload = prepareOwnerAction(source, ref, { name: "retry" }); break;
+        case "retryCard": payload = prepareOwnerAction(source, ref, { name: "retry", model: "model" in input && typeof input.model === "string" ? input.model : undefined }); break;
         case "takeOverCard": payload = prepareOwnerAction(source, ref, { name: "take-over" }); break;
         case "answerDecision":
           payload = prepareOwnerAction(source, ref, { name: "answer", answer: (input as z.output<typeof queueSchemas.answerDecision>).answer });

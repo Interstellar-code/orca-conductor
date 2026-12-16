@@ -2,7 +2,8 @@ import { ApprovalError, type ApprovalPrincipal } from "../shared/approvals";
 import { isDeepStrictEqual } from "node:util";
 import { step, type FlowSet, type StepResult } from "../shared/engine";
 import { approvalKindFor, gateRequiresApproval, roundLabel } from "../shared/gates";
-import { qualifiedBlockKey, type ItemFlow, type PlanImportProof } from "../shared/item-flow";
+import { isCreditRetry, isHeldForOwner, qualifiedBlockKey, type ItemFlow, type PlanImportProof, type ReplacementIntent } from "../shared/item-flow";
+import type { ModelRef } from "../shared/collab";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { qualifyFlowTarget, type Flow, type FlowBlock } from "../shared/workstream-flow";
 import type { ApprovalGateExpectation, ApprovalGateVisit, ReviewedGatePlan, WaitingApprovalGate } from "./approval-queue";
@@ -10,7 +11,11 @@ import type { ApprovalService } from "./approvals";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter, FactoryWriteEvent } from "./factory-writer";
+import { eligibleModels, leadRuntime, modelKey, parseModelKey, resolveFallback, type LimitLookup } from "./fallback";
 import { startHold } from "./gates-settings";
+import type { ModelChoice } from "./model-choices";
+import { verifyStageBinding } from "./stage-runner";
+import type { LeadSession, Store } from "./store";
 import { readPlanDigest } from "./plan-import";
 import type { FlowLease, FlowSave, GateActionIntent, GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
 
@@ -24,6 +29,8 @@ interface GateServiceDeps {
   approvals: Pick<ApprovalService, "checkFactoryGate" | "hasFactoryGateBinding" | "grantAndPassFactoryGate" | "checkFactoryPlanRevocation" | "revokeUnusedFactoryPlan" | "recover">;
   project(projectId: string): Promise<GateProject | null>;
   clock(): string;
+  retryModels?: ReturnType<typeof createRetryModels>;
+  runs?: Pick<Store, "get" | "leadRun" | "newId" | "mutate">;
 }
 
 type GateVisit = ApprovalGateVisit & { expected?: ApprovalGateExpectation };
@@ -46,7 +53,7 @@ interface RejectedBuild {
 }
 
 type ReviewPlan = (item: WorkItem, project: GateProject) => Promise<{ proof: PlanImportProof | null; detail: string }>;
-interface Retry extends GateVisit { escalatedAt: string }
+interface Retry extends GateVisit { escalatedAt: string; model?: string }
 interface Reopen extends GateVisit { actionId: string }
 
 type Mutation = { save: FlowSave; lease: FlowLease; snapshot: RouteSnapshot; project: GateProject; at: string; paused: boolean };
@@ -277,7 +284,72 @@ function revocationInput(action: GateActionReceipt, itemId: string) {
     approvalId: action.approvalId, grantOperationId: action.actionId, operationId: action.operationId, at: action.at };
 }
 
-export function createGateService({ items, state, writer, approvals, project, clock }: GateServiceDeps) {
+export function createRetryModels({ runs, stageLead, isLimited, choices }: {
+  runs: Pick<Store, "dir" | "lead" | "leads">;
+  stageLead(item: WorkItem, project: EngineProject): Promise<ModelRef | undefined>;
+  isLimited: LimitLookup;
+  choices?(agent: string): Promise<readonly ModelChoice[]>;
+}) {
+  async function limitedLead(item: WorkItem): Promise<LeadSession | undefined> {
+    const flow = item.flow;
+    if (!flow?.visit) return;
+    if (flow.replacement?.state === "failed" && flow.replacement.visit === flow.visit) {
+      return runs.lead(flow.replacement.predecessorLeadId);
+    }
+    const candidates = runs.leads().filter((lead) => !lead.endedAt && lead.factory?.itemId === item.id && lead.projectId === item.projectId
+      && "visit" in lead.factory && lead.factory.visit === flow.visit).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    for (const lead of candidates) {
+      if ((await verifyStageBinding(runs.dir, lead))?.visit === flow.visit) return lead;
+    }
+  }
+
+  function blocked(model: ModelRef, project: EngineProject): string | undefined {
+    const policy = project.settings.agents[model.agent];
+    if (policy?.on === false) return `${modelKey(model)} cannot start: its agent is turned off.`;
+    if (policy?.models?.length && !policy.models.includes(model.model ?? "default")) return `${modelKey(model)} is not allowed in this project.`;
+    if (isLimited(model.agent, model.model ?? undefined)) return `${modelKey(model)} is limited now.`;
+  }
+
+  async function from(item: WorkItem, project: EngineProject, lead: LeadSession | undefined) {
+    return lead ? leadRuntime(lead) : stageLead(item, project);
+  }
+
+  async function recommend(item: WorkItem, project: EngineProject, lead: LeadSession | undefined) {
+    const runtime = await from(item, project, lead);
+    const own = runtime && !blocked(runtime, project) ? runtime : null;
+    const none = { next: null, why: "No model in the chain is free." };
+    if (!runtime) return none;
+    const picked = resolveFallback({ from: runtime, settings: project.settings, isLimited });
+    const next = (item.flow?.awaiting?.code === "agent-off" ? own : null) ?? (picked.ok ? picked.next : own);
+    if (next) return { next, why: null };
+    const reset = [modelKey(runtime), ...(project.settings.fallbacks[modelKey(runtime)] ?? [])].map((key) => {
+      const { agent, model } = parseModelKey(key);
+      return isLimited(agent, model ?? undefined)?.resetsAt;
+    }).filter((at): at is string => !!at).sort()[0];
+    return { next: null, why: reset ? `No model in the chain is free. Earliest reset ${new Date(reset).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : none.why };
+  }
+
+  async function select(key: string, item: WorkItem, project: EngineProject, lead: LeadSession | undefined): Promise<ModelRef> {
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}:\S{1,120}$/.test(key)) {
+      throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Choose a model key in agent:model format.");
+    }
+    const model = parseModelKey(key);
+    const reason = blocked(model, project);
+    if (reason) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", reason);
+    const runtime = await from(item, project, lead);
+    if (runtime && modelKey(runtime) === key) return runtime;
+    const configured = eligibleModels(project.settings, isLimited).some((entry) => modelKey(entry) === key);
+    const catalog = await choices?.(model.agent);
+    const entry = catalog?.find((choice) => model.model === null ? choice.isDefault : choice.id === model.model);
+    if (!configured && !entry) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", `${key} is not an allowed model in this project.`);
+    return { ...model, effort: runtime?.effort && entry?.efforts?.includes(runtime.effort)
+      ? runtime.effort : project.settings.agents[model.agent]?.defaultEffort ?? null };
+  }
+
+  return { limitedLead, recommend, select };
+}
+
+export function createGateService({ items, state, writer, approvals, project, clock, retryModels, runs }: GateServiceDeps) {
   async function finishIntent(save: FlowSave, lease: FlowLease, { item, revision }: RouteSnapshot, intent: GateActionIntent) {
     const { action, outcome, grant, principal, workspaceRoot } = intent;
     if (grant === "revoke") {
@@ -437,20 +509,56 @@ export function createGateService({ items, state, writer, approvals, project, cl
       const flow = assertVisit(item, request);
       if (flow.appliedRetryAuthorizationIds.includes(operationId)) return item;
       const awaiting = flow.awaiting;
-      if (item.status !== "escalated" || awaiting?.kind !== "escalation" || awaiting.at !== escalatedAt
-        || !awaiting.continuation || (awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped")) {
+      const credit = isCreditRetry(awaiting);
+      const held = item.status === "waiting" && isHeldForOwner(awaiting);
+      if (!awaiting?.continuation || awaiting.at !== escalatedAt || (!held && (item.status !== "escalated" || awaiting.kind !== "escalation"))
+        || (!credit && awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped")) {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This escalation cannot be retried.");
       }
-      const result = step({ ...current, itemId, projectId, at, paused }, flow, { type: "retry", authorizationId: operationId });
+      if (request.model !== undefined && awaiting.code === "command-stopped") {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This command does not start a team and cannot use a model.");
+      }
+      let model: ModelRef | undefined;
+      let cause: ReplacementIntent["cause"] | undefined;
+      let replacement: ReplacementIntent | undefined;
+      if (request.model !== undefined || credit) {
+        if (!retryModels) throw new ApprovalError("APPROVAL_UNREADABLE", "Retry models are unavailable.");
+        const lead = await retryModels.limitedLead(item);
+        if (request.model !== undefined) model = await retryModels.select(request.model, item, current, lead);
+        else {
+          const { next, why } = await retryModels.recommend(item, current, lead);
+          if (!next) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", why ?? "No model in the chain is free.");
+          model = next;
+        }
+        cause = credit ? awaiting.code === "agent-off" ? "agent-off" : "limit" : "retry";
+        const failed = flow.replacement?.state === "failed" && flow.replacement.visit === flow.visit ? flow.replacement : undefined;
+        const needsReplacement = credit && (awaiting.code !== "agent-off" || !!failed);
+        if (needsReplacement && lead && runs) {
+          const prior = (failed?.predecessorRunId ? runs.get(failed.predecessorRunId) : undefined) ?? runs.leadRun(lead.terminalId, false);
+          if (prior?.stop) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The old run is stopping.");
+          replacement = { id: operationId, visit: flow.visit!, predecessorLeadId: lead.terminalId, predecessorRunId: prior?.id ?? null,
+            successorRunId: runs.newId(), cause, origin: "owner-retry", to: model, state: "pending", at };
+        } else if (needsReplacement) {
+          throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The limited lead could not be verified; take over before starting again.");
+        }
+      }
+      const result = step({ ...current, itemId, projectId, at, paused }, flow, { type: "retry", authorizationId: operationId, model, cause, replacement });
       if (!result.state?.appliedRetryAuthorizationIds.includes(operationId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       const { round, limit } = awaiting;
-      const label = round !== undefined && limit !== undefined
+      const label = !credit && round !== undefined && limit !== undefined
         ? `runs ${roundLabel(round + 1, limit).toLowerCase()}${round >= limit ? ` of ${limit}` : ""}`
         : `continues ${awaiting.continuation.target.block}`;
-      return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId, at }, {
+      const updated = await saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId, at }, {
         kind: "you", action: "retried", actor: "user", text: `Retry: ${itemLabel(item)} ${label}`, meta: awaiting.reason,
         data: { blockId: block, linkId: awaiting.continuation.kind === "edge" ? awaiting.continuation.linkId : null },
       }));
+      if (replacement?.predecessorRunId && runs?.get(replacement.predecessorRunId)?.status === "active") {
+        await runs.mutate(replacement.predecessorRunId, (run) => run.status !== "active" || run.stop || run.restarting ? run : {
+          ...run, restarting: true, limitWait: [],
+          members: run.members.map((member) => member.limit?.outcome === "waiting" ? { ...member, limit: undefined } : member),
+        });
+      }
+      return updated;
     });
   }
 

@@ -102,6 +102,10 @@ export const planImportSchema = z.strictObject({
 export type PlanImportProof = z.infer<typeof planImportSchema>;
 
 export const modelRefSchema = z.strictObject({ agent: id, model: id.nullable(), effort: id.nullable() });
+export function isCreditRetry(awaiting: ItemAwaiting | null | undefined): boolean {
+  return isHeldForOwner(awaiting) || (awaiting?.kind === "escalation" && awaiting.continuation?.kind === "same-stage"
+    && (awaiting.code === "out-of-credits" || awaiting.code === "agent-off"));
+}
 const restartCauseSchema = z.enum(["limit", "agent-off", "retry"]);
 const replacementSchema = z.strictObject({
   id, visit: id, predecessorLeadId: id, predecessorRunId: id.nullable(), successorRunId: id,

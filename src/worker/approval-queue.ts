@@ -2,7 +2,7 @@ import { approvalControls, digestBrief, selectApprovalCards, summarize } from ".
 import type { Run } from "../shared/collab";
 import { comingUp } from "../shared/coming-up";
 import { escalationWhy, reworkState } from "../shared/gates";
-import { isHeldForOwner } from "../shared/item-flow";
+import { isCreditRetry, isHeldForOwner } from "../shared/item-flow";
 import type { PlanImportProof } from "../shared/item-flow";
 import { runCounts } from "../shared/run-counts";
 import { teamTitle } from "../shared/team";
@@ -14,7 +14,8 @@ import type { Flow } from "../shared/workstream-flow";
 import type { ApprovalJournalRecord } from "./approvals-log";
 import type { EngineProject } from "./engine";
 import type { EventLog } from "./event-log";
-import { inspectApprovalGate } from "./gates";
+import { modelKey } from "./fallback";
+import { inspectApprovalGate, type createRetryModels } from "./gates";
 import { countApprovalsToday, type LeadSession, type Store } from "./store";
 import type { RouteSnapshot, WorkItems } from "./work-items";
 
@@ -56,6 +57,7 @@ export interface ApprovalQueueDeps {
   targets(projectId: string): Promise<{ workstream: string; block: string | null; title: string }[]>;
   clock(): string;
   last?(): Promise<ApprovalJournalRecord | null>;
+  retryModels?: Pick<ReturnType<typeof createRetryModels>, "limitedLead" | "recommend">;
 }
 
 export type ApprovalSource =
@@ -119,6 +121,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
     const rows: ApprovalSource[] = [];
     const problems: string[] = [];
     const runsById = new Map<string, Run>();
+    const runsByLead = new Map<string, Run>();
     const recentRuns = new Map<string, Run>();
     const graphs = new Map<string, Readonly<Record<string, Flow>>>();
     if (!context.scope.allProjects && !context.scope.projectId) return { rows, problems, items: [], runs: [], graphs };
@@ -127,6 +130,8 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
     for (const run of runs) {
       runsById.set(run.id, run);
       if (!run.itemId) continue;
+      const prior = runsByLead.get(run.leadAgentId);
+      if (!prior || compareTimestamps(run.createdAt, prior.createdAt) > 0) runsByLead.set(run.leadAgentId, run);
       const previous = recentRuns.get(run.itemId);
       if (!previous || compareTimestamps(run.createdAt, previous.createdAt) > 0) recentRuns.set(run.itemId, run);
     }
@@ -203,8 +208,12 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const target = awaiting.continuation?.target ?? (flow.workstream && flow.block ? { workstream: flow.workstream, block: flow.block } : null);
         const targetFlow = target && project?.flows[target.workstream];
         const targetBlock = targetFlow && "flow" in targetFlow ? targetFlow.flow.blocks.find(({ id }) => id === target?.block) : undefined;
+        const credit = isCreditRetry(awaiting);
+        const limitLead = credit || (awaiting.code === "lead-never-started" && flow.replacement?.state === "failed")
+          ? await deps.retryModels?.limitedLead(item) : undefined;
         const runId = awaiting.runId ?? visit?.runId;
-        const run = (runId ? runsById.get(runId) : undefined) ?? recentRuns.get(item.id);
+        const run = limitLead ? runsByLead.get(limitLead.terminalId)
+          : (runId ? runsById.get(runId) : undefined) ?? (credit ? undefined : recentRuns.get(item.id));
         // A timed-out gate is still the gate the owner has been waiting on: its age counts from the gate visit,
         // not from the timeout. The escalation time stays the card identity and is shown as its own field (#141).
         const waitingFrom = gate && reason ? gate.visitAt : since;
@@ -239,6 +248,12 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         if (card.plan) links.push("plan");
         if (card.run) links.push("run", "run-report");
         Object.assign(card, approvalControls(kind, reason, { links, changes: gate?.changes }));
+        if (credit && deps.retryModels) {
+          const recommendation = project ? await deps.retryModels.recommend(item, project, limitLead) : null;
+          card.retryModel = recommendation?.next ? modelKey(recommendation.next) : null;
+          if (!card.retryModel) card.actions = card.actions.map((action) => action.name === "retry"
+            ? { ...action, enabled: false, why: recommendation?.why ?? "The project's retry models are unavailable." } : action);
+        }
         if ((gate?.purpose === "plan" && !gate.reviewed) || !item.projectId || (kind === "decision" && !card.decision)
           || (kind === "route" && !card.route?.choices.length)) {
           card.actions = card.actions.map((action) => action.name === "send-back" && item.projectId ? action : {
