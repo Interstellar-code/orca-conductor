@@ -9,7 +9,8 @@ import { candidateHandle, type Start } from "../../shared/team";
 import { t } from "../i18n";
 import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../kit";
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
-import { cleanRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
+import { cleanRuntime, withRoleFallback, withRoleRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
+import { RoleFallback } from "./role/fallback";
 import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
@@ -21,6 +22,7 @@ export interface PanelProps {
   panel: PanelState;
   facts: CapabilityFacts;
   scan: SkillsScan | null;
+  projectId?: string;
   /** The team's other roles, for "Starts when". */
   others: readonly RoleDraft[];
   /** The draft differs from the member as it is in the team. */
@@ -126,14 +128,21 @@ function OpensAs({ agent, value, onChange }: { agent: string; value: Surface; on
 }
 
 export function RolePanel(props: PanelProps) {
-  const { panel, facts, scan, others, dirty, onChange, onClose, onApply, onDuplicate, onRemove } = props;
+  const { panel, facts, scan, projectId, others, dirty, onChange, onClose, onApply, onDuplicate, onRemove } = props;
   const draft = panel.draft;
   const warnings = panel.kind === "role" ? roleWarningLines(scan, panel.draft) : null;
   const name = panel.kind === "lead" ? "lead" : panel.draft.name.trim() || (panel.kind === "cand" ? candidateHandle(draft) : "(no name)");
   const [note, setNote] = useState<string | null>(null);
   const setRuntime = (runtime: RuntimeDraft) => {
-    if (panel.kind === "role" && runtime.agent !== panel.draft.agent) setNote(agentChangeNote(panel.draft, runtime.agent, facts));
-    onChange({ ...draft, ...cleanRuntime(runtime) } as PanelState["draft"]);
+    if (panel.kind !== "role") return onChange({ ...draft, ...cleanRuntime(runtime) });
+    const next = withRoleRuntime(panel.draft, runtime);
+    const collision = !!panel.draft.fallback && !next.fallback;
+    if (runtime.agent !== panel.draft.agent || collision) {
+      const unavailable = runtime.agent !== panel.draft.agent ? agentChangeNote(panel.draft, runtime.agent, facts) : null;
+      const cleared = collision ? t("editor.role.fallback.cleared") : null;
+      setNote(unavailable && cleared ? `${unavailable} ${cleared}` : unavailable ?? cleared);
+    }
+    onChange(next);
   };
   const field = panel.kind === "role" ? `roles.${panel.index}` : panel.kind === "cand" ? `candidates.${panel.index}` : "lead";
   const surface = surfaceOf(draft);
@@ -157,6 +166,7 @@ export function RolePanel(props: PanelProps) {
       {CHAT_OFFERED.has(draft.agent.trim()) ? <OpensAs agent={draft.agent} value={surface} onChange={(next) => onChange({ ...draft, surface: next } as PanelState["draft"])} /> : null}
       {panel.kind === "lead" ? <p className="tz-hint">{t("skills.leadOwn", { agent: skillAgentName(draft.agent) })}</p> : null}
       {panel.kind === "role" ? <>
+        <RoleFallback role={panel.draft} projectId={projectId} onChange={(fallback) => onChange(withRoleFallback(panel.draft, fallback))} />
         <CapabilityRow kind="skills" role={panel.draft} facts={facts} warnings={warnings?.skills} onChange={onChange} />
         <CapabilityRow kind="mcp" role={panel.draft} facts={facts} warnings={warnings?.mcp} onChange={onChange} />
         <div className="tz-field">

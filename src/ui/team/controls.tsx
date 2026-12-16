@@ -213,7 +213,7 @@ function askForModels(agent: string) {
   );
 }
 
-function useModelChoices(agent: string): ModelEntry & { ask(): void } {
+export function useModelChoices(agent: string): ModelEntry & { ask(): void } {
   const name = agent.trim();
   useSyncExternalStore(
     (listener) => {
@@ -241,7 +241,7 @@ function modelNote(agent: string, entry: ModelEntry): string {
 }
 
 /** The agent suggestions: the CLIs this host has (asked once per editor), merged over the built-in list. */
-function useAgentSuggestions(): readonly string[] {
+export function useAgentSuggestions(): readonly string[] {
   const [list, setList] = useState<readonly string[]>(KNOWN_AGENTS);
   useEffect(() => {
     let live = true;
@@ -310,12 +310,16 @@ export function RuntimeEditor({ runtime, field, onChange, hideSurface }: { runti
   );
 }
 
-/** A native select with the editor's chevron. */
-export function Select({ value, onChange, options, label }: { value: string; onChange(value: string): void; options: { value: string; label: string }[]; label: string }) {
+/** A native select with the editor's chevron. Callers with optgroups supply their option nodes. */
+export function Select({ value, onChange, options, label, children, describedBy, invalid }: {
+  value: string; onChange(value: string): void; options?: { value: string; label: string }[]; label: string;
+  children?: ReactNode; describedBy?: string; invalid?: boolean;
+}) {
   return (
     <div className="te-select-wrap">
-      <select className="te-select" value={value} aria-label={label} onChange={(event) => onChange(event.target.value)}>
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      <select className="te-select" value={value} aria-label={label} aria-describedby={describedBy} aria-invalid={invalid || undefined} onChange={(event) => onChange(event.target.value)}>
+        {options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {children}
       </select>
       <Icon name="down" size={12} />
     </div>

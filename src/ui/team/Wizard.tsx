@@ -40,6 +40,7 @@ export interface WizardProps {
   initialStep?: WizardStep;
   facts: CapabilityFacts;
   scan: SkillsScan | null;
+  projectId?: string;
   outside?: boolean;
   /** False in the `.team.json` editor tab, which has no list to go back to. */
   back?: boolean;
@@ -61,7 +62,7 @@ function StartDescription({ card }: { card: StartCard }) {
 }
 
 export function Wizard({
-  initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, scan, outside,
+  initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, scan, projectId, outside,
   back = true, onReload, onOverwrite, onDirtyChange, onCancel, onSave,
 }: WizardProps) {
   const [team, setTeam] = useState(initial);
@@ -361,7 +362,7 @@ export function Wizard({
       }}
       onCancel={(event) => { event.preventDefault(); escapePanel(); }}
       onClose={(event) => { if (!event.currentTarget.open) dismissPanel(); }}>
-      <RolePanel panel={panel} facts={facts} scan={scan} others={team.roles.filter((_, at) => !(panel.kind === "role" && at === panel.index))} dirty={panelDirty}
+      <RolePanel panel={panel} facts={facts} scan={scan} projectId={projectId} others={team.roles.filter((_, at) => !(panel.kind === "role" && at === panel.index))} dirty={panelDirty}
         onChange={(draft) => setPanel({ ...panel, draft } as PanelState)} onClose={closePanel} onApply={applyPanel} onDuplicate={duplicatePanel} onRemove={removePanel} />
       {confirmPanel ? <div className="tz-leave tz-leave-panel" role="alert"><span>Discard panel changes?</span><span className="tz-bar-spacer" /><button className="btn" type="button" ref={keepPanel} onClick={() => setConfirmPanel(false)}>Keep editing</button><Button onClick={dismissPanel}>Discard draft</Button></div> : null}
     </dialog> : null}

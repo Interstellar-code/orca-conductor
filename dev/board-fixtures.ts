@@ -24,6 +24,7 @@ export const scenarios = [
   "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
   "skills-board", "skills-never-scanned", "skills-scanning", "skills-rescan-failed-after-good", "skills-cli-missing", "skills-agent-unreadable", "skills-mcp-off", "skills-filtered-claude", "skills-empty-given-to", "skills-long-given-to", "skills-on-missing-warn", "skills-rescan-timeout", "skills-worker-unavailable",
   "role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan", "ws-block-skill-missing", "ws-block-skill-partial", "stage-skill-warned", "stage-skill-unchecked", "skill-missing",
+  "role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
   ...boardLimitsScenarios,
@@ -147,8 +148,10 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     const state = status(id);
     const resolved = boardAgentSettings(scenario, settings);
+    if (scenario.startsWith("role-fallback") && id === projectId) resolved.agents.codex = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
     const decisions = resolveDecisionPoints(resolved);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
+      memberLimitStrategy: scenario.startsWith("role-fallback") && scenario !== "role-fallback-lead-reassign" ? "replace" : "lead-reassign",
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings: resolved, paused: state.ok && state.paused,
       pausedSince: state.ok ? state.pausedSince : null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
   }

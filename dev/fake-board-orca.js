@@ -205,7 +205,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
-  const roleAssignment = scenario === "role-mcp-missing"
+  const roleAssignment = scenario.startsWith("role-fallback") ? {
+    agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
+    ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
+  } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
   const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
@@ -282,6 +285,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
         switch (name) {
           case "api.limits": return limits.read();
           case "api.agentModels": return limits.models(input.agent);
+          case "api.installedAgents": return [];
           case "api.fallbackChains": return limits.chains(settingsFor(input.projectId));
           case "api.settingsReview": return limits.refusal();
           case "api.skills":
@@ -544,7 +548,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.boardTeamRead": {
             if (input.projectId !== "web") return { ok: false, error: "missing" };
             if (input.file === brokenTeamFile) return { ok: true, text: brokenTeamSource, digest: "fixture" };
-            const file = skillsTeams.files.find(({ file }) => file === input.file);
+            const file = savedTeams.get(input.file) ?? skillsTeams.files.find(({ file }) => file === input.file);
             if (!file?.team) return { ok: false, error: "missing" };
             const { version, ...other } = file.team;
             return { ok: true, text: JSON.stringify({ unknownField: "kept", ...other }), digest: revisions.get(input.file) ?? "fixture" };
@@ -636,8 +640,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               last: null, storePath: "/archive" };
           }
           case "api.factorySettings": {
-            if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
-            const view = settingsFor(input.projectId);
+            if (scenario === "settings-rejected" || scenario === "role-fallback-settings-error") throw new Error("Settings transport failed.");
+            const view = settingsFor(input.projectId ?? (scenario.startsWith("role-fallback") ? params.get("focus") ?? workstreamProject.projectId : undefined));
             if (view.ok && params.get("feature") === "inbox") view.settings.intake.github.repository = inboxRepository;
             return view;
           }

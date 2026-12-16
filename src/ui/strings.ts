@@ -171,6 +171,18 @@ export const STRINGS = {
     "removeFolder": "Remove {{folder}}",
     "instructions": "Instructions",
     "instructionsPlaceholder": "What this role does, how it should work, and what it must not touch.",
+    "fallback": {
+     "label": "Fallback model",
+     "chain": "Use the chain in Settings",
+     "replace": "Tried first when {{agent}}/{{model}} runs out; then the chain in Settings › Agents. Its open tasks go with it.",
+     "reassign": "The lead will reassign its open tasks after the member stops.",
+     "unknown": "The factory's member limit policy could not be read.",
+     "loading": "Reading the factory's member limit policy…",
+     "own": "Choose a fallback different from the role's own model.",
+     "cleared": "Fallback cleared: the role now uses that model.",
+     "off": "{{model}} (off)",
+     "summary": "fallback {{model}}"
+    },
     "add": "Add role",
     "duplicate": "Duplicate role",
     "remove": "Remove role",
