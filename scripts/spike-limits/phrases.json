@@ -1,42 +1,19 @@
 {
   "claude": [
-    {
-      "id": "claude-session-limit",
-      "text": "You've hit your session limit",
-      "pattern": "You've hit your session limit",
-      "reset": "clock-time",
-      "cliVersions": ["unversioned documentation"],
-      "verified": false,
-      "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-      "sourceDate": "2026-12-16",
-      "sample": "You've hit your session limit"
-    },
-    {
-      "id": "claude-weekly-limit",
-      "text": "You've hit your weekly limit",
-      "pattern": "You've hit your weekly limit",
-      "reset": "clock-time",
-      "cliVersions": ["unversioned documentation"],
-      "verified": false,
-      "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-      "sourceDate": "2026-12-16",
-      "sample": "You've hit your weekly limit"
-    }
+    { "id": "claude-session-limit", "text": "You've hit your session limit", "pattern": "You've hit your session limit", "reset": "clock-time", "cliVersions": ["unversioned documentation"], "verified": false, "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit", "sourceDate": "2026-12-16", "sample": "You've hit your session limit" },
+    { "id": "claude-weekly-limit", "text": "You've hit your weekly limit", "pattern": "You've hit your weekly limit", "reset": "clock-time", "cliVersions": ["unversioned documentation"], "verified": false, "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit", "sourceDate": "2026-12-16", "sample": "You've hit your weekly limit" },
+    { "id": "claude-opus-limit", "text": "You've hit your Opus limit", "pattern": "You've hit your Opus limit", "reset": "clock-time", "cliVersions": ["unversioned documentation"], "verified": false, "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit", "sourceDate": "2026-12-16", "sample": "You've hit your Opus limit" },
+    { "id": "claude-sonnet-limit", "text": "You've hit your Sonnet limit", "pattern": "You've hit your Sonnet limit", "reset": "clock-time", "cliVersions": ["unversioned documentation"], "verified": false, "ref": "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit", "sourceDate": "2026-12-16", "sample": "You've hit your Sonnet limit" }
   ],
   "codex": [
-    {
-      "id": "codex-usage-limit",
-      "text": "You’ve hit your usage limit",
-      "pattern": "You[’']ve hit your usage limit",
-      "reset": "clock-time",
-      "cliVersions": ["unversioned upstream main"],
-      "verified": false,
-      "ref": "https://github.com/openai/codex/blob/main/codex-rs/protocol/src/error.rs",
-      "sourceDate": "2026-12-16",
-      "sample": "You’ve hit your usage limit"
-    }
+    { "id": "codex-usage-limit", "text": "You’ve hit your usage limit", "pattern": "You[’']ve hit your usage limit", "reset": "clock-time", "cliVersions": ["source revision 58c431d48970"], "verified": false, "ref": "https://github.com/openai/codex/blob/58c431d48970ad6c3cbfba8098be01933634bbf7/codex-rs/protocol/src/error.rs", "sourceDate": "2026-12-16", "sample": "You’ve hit your usage limit" }
   ],
-  "gemini": [],
-  "opencode": [],
+  "gemini": [
+    { "id": "gemini-usage-limit", "text": "Usage limit reached for", "pattern": "Usage limit reached for", "reset": "clock-time", "cliVersions": ["source revision 35d7eb307023"], "verified": false, "ref": "https://github.com/google-gemini/gemini-cli/blob/35d7eb307023e641a2b744feb4f4f1d6f6ec91ea/packages/cli/src/ui/hooks/useQuotaAndFallback.ts", "sourceDate": "2026-12-16", "sample": "Usage limit reached for" }
+  ],
+  "opencode": [
+    { "id": "opencode-free-limit", "text": "Free usage limit reached.", "pattern": "Free usage limit reached\\.", "reset": "none", "cliVersions": ["source revision 55249ec4a438"], "verified": false, "ref": "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts", "sourceDate": "2026-12-16", "sample": "Free usage limit reached." },
+    { "id": "opencode-workspace-limit", "text": "Workspace usage limit reached.", "pattern": "Workspace usage limit reached\\.", "reset": "none", "cliVersions": ["source revision 55249ec4a438"], "verified": false, "ref": "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts", "sourceDate": "2026-12-16", "sample": "Workspace usage limit reached." }
+  ],
   "omp": []
 }
