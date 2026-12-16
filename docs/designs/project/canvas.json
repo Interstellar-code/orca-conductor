@@ -30,7 +30,7 @@
       "y": 6200
     },
     "FactoryCapacityStates.dc.html": {
-"h": 2800,
+"h": 3000,
       "page": "factory",
       "title": "Factory · Capacity states",
       "w": 1400,
@@ -227,7 +227,7 @@
       "text": "Capacity: workstream rows come from the project; the Workstreams rail shows queued waits and hand-off reasons. Items in flight, each workstream cap and each agent's At once limit apply. The Agents states show the At once column and its sidebar confirmation.",
       "w": 340,
       "x": 1480,
-      "y": 9100
+      "y": 9300
     },
     "boardHidden": {
       "fill": "blue",
