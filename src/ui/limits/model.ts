@@ -1,4 +1,5 @@
 import type { FactorySettings } from "../../shared/factory-settings";
+import { claudeModelLabel } from "../../shared/limit-model-label";
 import type { LimitView } from "../../shared/views";
 import { t } from "../i18n";
 import { memberLimitRecord, modelParts, type ChainUsage, type LimitMember, type LimitRun } from "./data";
@@ -16,11 +17,7 @@ export function resetText(resetsAt: string | null | undefined, now: number): str
 
 export function modelLabel(key: string): string {
   const { agent, model } = modelParts(key);
-  if (agent === "claude" || agent === null) {
-    const named = /^(?:claude-)?(opus|sonnet|haiku|fable)(?:-(\d+)[.-](\d+)(?:-\d{8})?)?$/i.exec(model);
-    if (named) return `${named[1][0].toUpperCase()}${named[1].slice(1).toLowerCase()}${named[2] ? ` ${named[2]}.${named[3]}` : ""}`;
-  }
-  if (agent === null || agent === "claude") return model;
+  if (agent === "claude" || agent === null) return claudeModelLabel(model);
   const known = t(`skills.agents.${agent}`);
   return `${known === `skills.agents.${agent}` ? agent : known} · ${model}`;
 }

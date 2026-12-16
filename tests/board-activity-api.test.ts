@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventLog } from "../src/worker/event-log";
 import { boardActivity } from "../src/worker/board-activity-api";
-import type { FactoryEvent, WorkItem } from "../src/shared/work-items";
+import type { FactoryEvent, LimitEventData, WorkItem } from "../src/shared/work-items";
 
 const itemId = "W12345678";
 const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
@@ -83,6 +83,67 @@ describe("board activity", () => {
     const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }), event(3, { kind: "decision", actor: "jev" })]);
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
+  });
+  it("projects member swap events with their actual causes and destinations", async () => {
+    const resetsAt = new Date(2026, 0, 1, 15, 0).toISOString();
+    const swap: LimitEventData["member-swapped"] = {
+      role: "ui", from: "claude:haiku-5.5", to: "claude:sonnet-5.5",
+      cause: "limit", source: "screen", resetsAt, taskIds: "task-1,task-2",
+      fromAgentId: "old", toAgentId: "new", strategy: "replace", chain: "project",
+    };
+    const cases: { data: LimitEventData["member-swapped"]; text: string; meta: string }[] = [
+      { data: swap, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · usage limit, resets 15:00 · fallback chain" },
+      { data: { ...swap, source: "conversation" }, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · usage limit, resets 15:00 · fallback chain" },
+      { data: { ...swap, source: "start-failure" }, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · failed twice at start · fallback chain" },
+      { data: { ...swap, source: "agent-off", cause: "agent-off" }, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · agent off · fallback chain" },
+      { data: { ...swap, source: "retry", cause: "retry", chain: "role" }, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · retry · role fallback" },
+      { data: { ...swap, resetsAt: null }, text: "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", meta: "#52 · usage limit, reset time unknown · fallback chain" },
+      { data: { ...swap, to: null, toAgentId: null, strategy: "lead-reassign", chain: null }, text: "ui stopped on Claude · Haiku 5.5; its tasks went back to the lead", meta: "#52 · usage limit, resets 15:00" },
+    ];
+    const events = cases.map(({ data }, i) => event(i + 1, {
+      kind: "conductor", action: "member-swapped", actor: "conductor", itemId, runId: "live",
+      text: "ui switched from claude:haiku-5.5 to claude:sonnet-5.5", meta: "", data,
+    }));
+    const read = fixture(events, { [itemId]: item("working") }, { live: "active" });
+    const rows = (await read({ filter: "conductor" })).rows;
+    expect(rows).toHaveLength(cases.length);
+    for (const [index, expected] of [...cases].reverse().entries()) {
+      expect(rows[index]).toMatchObject({
+        kind: "conductor", text: expected.text, meta: expected.meta, target: { tab: "runs", run: "live" },
+      });
+    }
+    expect((await read({ filter: "command" })).rows).toEqual([]);
+  });
+  it("projects limit waits and preserves incomplete legacy events", async () => {
+    const until = new Date(2026, 0, 1, 15, 0).toISOString();
+    const wait: LimitEventData["limit-wait"] = { role: "ui", modelKey: "claude:haiku-5.5", until };
+    const read = fixture([
+      event(1, { kind: "conductor", action: "limit-wait", actor: "conductor", itemId, runId: "live",
+        text: "ui waits for claude:haiku-5.5 to reset", meta: "", data: wait }),
+      event(2, { kind: "conductor", action: "member-swapped", actor: "conductor", itemId, runId: "live",
+        text: "legacy swap", meta: "legacy detail", data: { role: "ui" } }),
+    ], { [itemId]: item("working") }, { live: "active" });
+    const rows = (await read({ filter: "conductor" })).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ kind: "conductor", text: "legacy swap", meta: "legacy detail", target: { tab: "runs", run: "live" } });
+    expect(rows[1]).toMatchObject({
+      kind: "conductor", text: "ui is waiting for Claude · Haiku 5.5 to reset",
+      meta: "#52 · waiting, resets 15:00", target: { tab: "runs", run: "live" },
+    });
+  });
+  it("renders each limit-cleared event once without coalescing distinct clears", async () => {
+    const clear = (n: number) => event(n, {
+      kind: "conductor", action: "limit-cleared", actor: "conductor", itemId, runId: "live",
+      text: "Claude · Haiku 5.5 is available again", meta: "",
+      data: { key: "claude:haiku-5.5", reason: "expired" },
+    });
+    const read = fixture([clear(1), clear(2)], { [itemId]: item("working") }, { live: "active" });
+    const rows = (await read({ filter: "conductor" })).rows;
+    expect(rows.map((row) => row.id)).toEqual([clear(2).id, clear(1).id]);
+    for (const row of rows) expect(row).toMatchObject({
+      kind: "conductor", text: "Claude · Haiku 5.5 is available again", target: { tab: "runs", run: "live" },
+    });
+    expect((await read({ filter: "command" })).rows).toEqual([]);
   });
   it("counts all visible item events regardless of page and filter", async () => {
     const rows = [event(1, { itemId }), event(2, { itemId, action: "held" }), event(3, { itemId, kind: "team" })];
