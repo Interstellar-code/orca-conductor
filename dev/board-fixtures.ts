@@ -7,6 +7,7 @@ import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusRes
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
+import { boardCapacityScenarios } from "./board-capacity-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 
 export const scenarios = [
@@ -18,6 +19,7 @@ export const scenarios = [
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
   ...workstreamEditScenarios,
+  ...boardCapacityScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -26,7 +28,7 @@ const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const projectId = "web";
 
 export function fixtureFor(scenario: BoardScenario) {
-  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error";
+  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects";
   const quiet = scenario === "quiet";
   const long = scenario === "long-text";
   const projects: BoardProjectView[] = [
@@ -64,6 +66,7 @@ export function fixtureFor(scenario: BoardScenario) {
     if (scenario === "settings-error") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
+    if (scenario === "slots-not-applied") settings.capacity = { itemsInFlight: 2, perWorkstream: { development: 3 } };
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
     if (scenario === "settings-hold-route") settings.decisions.route = { fallback: "hold" };

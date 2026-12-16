@@ -1,9 +1,11 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
+import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+import { fakeBoardCapacity } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -12,6 +14,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const teams = new Map(fixtureTeamFiles.map(({ file: teamKey }) => [teamKey, { projectId, teamKey, stages: [] }]));
   const flows = [];
   const workstreams = [];
+  const handoffItem = capacityHandoffItem(scenario);
   for (const id of Object.keys(flowFixtures).sort()) {
     const { flow, stages, live } = flowFixtures[id];
     const { inFlight, ...counts } = live.summary;
@@ -31,6 +34,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     const running = live.running.map((row) => ({
       ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
+      ...(row.itemId === handoffItem && { state: "waiting" }),
       go: row.go ? { ...row.go, projectId } : null,
     }));
     if (id === "development" && scenario === "edit-remove-block") {
@@ -60,8 +64,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
-  const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
+  const scenario = (!overview || boardCapacityScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  const capacity = fakeBoardCapacity(scenario, fixture, params);
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
@@ -365,6 +370,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.openReport":
             if (params.get("report") === "transport") throw new Error("Report transport failed.");
             return params.get("report") === "error" ? { ok: false, error: "Report unavailable." } : { ok: true };
+          case "api.capacity": return capacity(input);
           case "api.factorySummary": {
             if (scenario === "refresh-held" && ++summaryCalls > 1) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
