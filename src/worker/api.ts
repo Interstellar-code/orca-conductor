@@ -21,11 +21,12 @@ import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView,
 import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
-import type { RunFactory } from "../shared/views";
+import type { ClearLimitResult, LimitsView, RunFactory } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
+import { builtinLimitViews, type Limits } from "./limits";
 import { isChatHandle, surfaceOf } from "../shared/agents";
 import { LaunchRefused } from "./adapter";
 import { createApprovalQueue, type ApprovalQueueDeps, type ApprovalQueueScope, type ApprovalSource } from "./approval-queue";
@@ -78,6 +79,7 @@ export interface ApiDeps {
   store: Store;
   workItems: WorkItems;
   eventLog: EventLog;
+  limits?: Pick<Limits, "list" | "clear">;
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
   retention?: Pick<ReturnType<typeof createRetention>, "preview">;
   approvals?: ApprovalService;
@@ -101,6 +103,8 @@ export interface ApiDeps {
   /** The platform the worker and its agents run on; the worker's own unless a test sets it. */
   platform?: NodeJS.Platform;
 }
+
+const LIMITS_UNAVAILABLE = "Limit detection is not running.";
 
 const factorySelectorSchema = z.strictObject({ projectId: z.string().optional(), workspacePath: z.string().optional() });
 const routingFacts = z.object({
@@ -1421,6 +1425,20 @@ export function createApi(deps: ApiDeps) {
   } });
   return {
     ...api, ...board,
+    async limits(): Promise<LimitsView> {
+      return deps.limits ? deps.limits.list() : {
+        ok: false, now: new Date().toISOString(), limits: [], builtin: builtinLimitViews(), problem: LIMITS_UNAVAILABLE,
+      };
+    },
+    async clearLimit(input: { key: string }): Promise<ClearLimitResult> {
+      if (!deps.limits) return { ok: false, error: LIMITS_UNAVAILABLE };
+      if (typeof input?.key !== "string" || !input.key) return { ok: false, error: "Provide a limit key." };
+      try {
+        return await deps.limits.clear(input.key, "manual") ? { ok: true } : { ok: false, error: "No such limit." };
+      } catch (error) {
+        return { ok: false, error: `Could not clear the limit: ${String(error)}` };
+      }
+    },
     async workstreamEditContext(selector?: Parameters<typeof workstreamEditContext>[0]) {
       const result = await workstreamEditContext(selector);
       return result.ok ? { ...result, reviewAvailable: deps.workstreamReviewAvailable === true } : result;

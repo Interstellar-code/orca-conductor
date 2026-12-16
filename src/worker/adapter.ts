@@ -362,6 +362,25 @@ export class OrcaAdapter {
     }
   }
 
+  async readScreen(terminalId: string): Promise<string[]> {
+    const result = await this.runCli<{ terminal?: { source?: string; tail?: string[]; tailRows?: { wrapped?: boolean; trailingSpaces?: number }[] } }>(
+      ["terminal", "read", "--screen", "--terminal", terminalId], 15_000);
+    const { source, tail, tailRows } = result?.terminal ?? {};
+    if (source !== "screen") throw new Error(`Terminal screen is unavailable (${source ?? "missing source"}).`);
+    if (!Array.isArray(tail) || tail.some((line) => typeof line !== "string")) throw new Error("Terminal screen is missing its tail.");
+    if (!Array.isArray(tailRows)) return tail;
+    const lines: string[] = [];
+    for (let index = 0; index < tail.length; index++) {
+      if (tailRows[index]?.wrapped && lines.length) {
+        const spaces = tailRows[index - 1]?.trailingSpaces ?? 0;
+        lines[lines.length - 1] += " ".repeat(spaces) + tail[index];
+      } else {
+        lines.push(tail[index]);
+      }
+    }
+    return lines;
+  }
+
   /** Chats that refused mail as gone: their tab was closed. */
   private readonly goneChats = new Set<string>();
 

@@ -1,6 +1,7 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { chatSessionId, isChatHandle } from "../shared/agents";
 import { ApprovalError } from "../shared/approvals";
 import { boardInboxCommand } from "../shared/board-inbox";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
@@ -9,6 +10,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
+import { LIMIT_AGENTS } from "../shared/limits";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
 import { currentVisit } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
@@ -53,6 +55,8 @@ import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
 import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
+import { createLimits, type LimitSession } from "./limits";
+import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
@@ -601,8 +605,57 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     projects: { factoryRoot: (selector) => factoryRoot(adapter, selector), readFactorySettings },
     clock: () => new Date().toISOString(), log: (message) => orca.log(message), stateDir: store.dir, stateRoot,
   });
+  const limitSessionOf = (id: string): LimitSession | undefined => {
+    const member = store.member(id);
+    const lead = store.lead(member ? member.leadTerminalId : id);
+    const runtime = member ?? lead?.team.lead;
+    const agent = LIMIT_AGENTS.find((name) => name === runtime?.agent);
+    if (!runtime || !agent) return undefined;
+    const recordedRunId = member?.dispatchedFor ?? member?.launchedFor?.runId;
+    const run = member ? (recordedRunId ? store.get(recordedRunId) : store.memberRun(id)) : store.leadRun(id, true);
+    return {
+      agent, model: runtime.model, role: member ? "member" : "lead", memberRole: member?.role,
+      surface: member?.surface ?? (isChatHandle(id) ? "chat" : "terminal"), createdAt: member?.createdAt ?? lead?.createdAt,
+      projectId: run?.projectId ?? lead?.projectId, runId: run?.id, workspaceId: run?.workspaceId ?? lead?.workspaceId, itemId: run?.itemId,
+    };
+  };
+  const limitSettingsErrors = new Map<string, number>();
+  const limits = createLimits({
+    dir: stateRoot, now: () => new Date(), sessionOf: limitSessionOf,
+    readScreen: (id) => adapter.readScreen(id),
+    async readConversation(id) {
+      const messages = await orcaConversation((args, timeoutMs) => adapter.runCli(args, timeoutMs), chatSessionId(id));
+      if (!messages) throw new Error("Orca could not read the conversation.");
+      return messages.findLast(({ role }) => role === "assistant")?.text.split(/\r?\n/) ?? [];
+    },
+    alive: (id) => adapter.terminalAlive(id),
+    endedByWorker(id) {
+      const session = store.member(id);
+      const runId = session?.launchedFor?.runId;
+      const run = runId ? store.get(runId) : store.memberRun(id);
+      const member = run?.members.find(({ agentId }) => agentId === id);
+      return !run || run.status !== "active" || !!run.stop || !member || !!member.retired || !!member.closedAt;
+    },
+    async ownerSettings(id) {
+      const projectId = limitSessionOf(id)?.projectId;
+      if (!projectId) return undefined;
+      const selected = await factoryRoot(adapter, { projectId });
+      if (!selected.ok && selected.error.code !== "host_failed") return undefined;
+      const config = selected.ok ? await readFactorySettings(selected.root) : selected;
+      if (config.ok) return config.settings;
+      const root = selected.ok ? selected.root : projectId;
+      const now = Date.now();
+      if (now - (limitSettingsErrors.get(root) ?? -Infinity) >= 60_000) {
+        limitSettingsErrors.set(root, now);
+        orca.log(`limits: settings read ${root}: ${config.error.message}`);
+      }
+      return undefined;
+    },
+    appendEvent: (input, at) => eventLog.append(input, at),
+    log: (message) => orca.log(message),
+  });
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
@@ -615,7 +668,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
     "factorySettings", "factoryStatus", "factorySummary", "flows", "focus", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
+    "intakePending", "intakeStatus", "limits", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
@@ -868,6 +921,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     }
     adapter.noteStatus({ ...payload, terminalId });
     void onAgentStatus({ ...payload, terminalId }).catch((error) => orca.log(`status: ${String(error)}`));
+    void limits.observeStatus({ ...payload, terminalId }).catch((error) => orca.log(`limits: ${String(error)}`));
   });
   orca.events.on("workspace.removed", (payload: { workspaceId: string; path: string }) => {
     void (async () => {
@@ -974,6 +1028,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   return {
     serve,
     stop: () => {
+      limits.stop();
       reviews.stop();
       stopHandler.dispose();
       confirmStopCleanup.dispose();
