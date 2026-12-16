@@ -158,7 +158,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 ## T1. Notification click
 
 - **Question:** Does a toast click open the app, workspace or panel, and is a click target option accepted?
-- **Command or action:** Owner uses `api.notify` and `api.hostMethods`, tries the workspace field and clicks the toast.
+- **Command or action:** Owner uses `api.notify` and `api.hostMethods`, tries the workspace field and clicks the toast. Static host contract read in Orca source `docs/reference/plugin-host-api.md` at revision e65e2eb2a0ef6d27caf1920312e54a8baf9ab30d on 2026-12-16: `notifications.show` schema is documented with `title` and `body` only. This does not establish click behavior.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
 - **Verdict:** not tested — owner live probe required.
