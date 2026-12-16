@@ -5,7 +5,7 @@ import { FACTORY_EVENT_ACTIONS, type FactoryEventKind } from "../src/shared/work
 const actions = {
   conductor: {
     item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
-    run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped", "paused"],
+    run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped", "paused", "limit-hit", "limit-cleared"],
     hidden: ["held", "approval-used", "approval-refused", "approval-expired"],
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },

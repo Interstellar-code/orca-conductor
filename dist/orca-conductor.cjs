@@ -94,6 +94,9 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
+  ${CLIENT_BIN} limits [--json]                  List this machine's active model limits, earliest expiry first
+  ${CLIENT_BIN} limits clear <model|key>         Clear one limit by its exact launch model or agent:model key
+                                                 Model aliases are not merged
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
   ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
   ${CLIENT_BIN} factory summary [--project <id|path> | --all-projects]  Read the factory header counts

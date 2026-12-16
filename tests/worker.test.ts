@@ -11,10 +11,12 @@ import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAME
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import * as factorySettingsModule from "../src/worker/factory-settings";
 import { createBoardOwner } from "../src/worker/board-owner";
 import { endOrphanedRuns, handleShim, initCollaboration, onAgentStatus } from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
+import * as limitsModule from "../src/worker/limits";
 import { detectOrchestration, resetOrchestrationSupport } from "../src/worker/orchestra";
 import { countApprovalsToday, Store, type LeadSession } from "../src/worker/store";
 import { EventLog } from "../src/worker/event-log";
@@ -31,6 +33,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam, type Team } from "../src/shared/team";
 import type { Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
+import type { LimitsView } from "../src/shared/views";
 
 const worker: OrcaWorker = {
   api: { major: 1, minor: 9 },
@@ -986,6 +989,14 @@ describe("delegation through agent-team", () => {
     await store.setLead({ ...lead("auto") });
     expect((await shim("lead1", "delegate", { tasks: [{ role: "writer", task: "x" }] })).isError).toBe(false);
     expect(store.lead("lead1")!.locked).toBe("delegation");
+  });
+
+  it("does not expose limits clearing through agent-team", async () => {
+    await store.setLead(lead("delegation"));
+    await store.setMember({ terminalId: "term_writer", leadTerminalId: "lead1", role: "writer", agent: "claude", title: "writer", createdAt: new Date().toISOString() });
+    expect(await shim("term_writer", "limits", { args: ["clear", "claude:haiku"] })).toMatchObject({
+      isError: true, text: expect.stringContaining('Unknown command "limits".'),
+    });
   });
 
   it("explains a bad input with the command's fields", async () => {
@@ -2332,6 +2343,235 @@ it("builds the API without an intake dependency and rejects intake calls", async
   const dir = join(root, ".data");
   const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
   await expect(api.intakePending()).rejects.toThrow("Intake is not available");
+});
+
+it("reports unavailable limit detection safely without the dependency", async () => {
+  const dir = join(root, ".data");
+  const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+  expect(await api.limits()).toMatchObject({ ok: false, limits: [], problem: "Limit detection is not running." });
+  expect(await api.clearLimit({ key: "claude:haiku" })).toEqual({ ok: false, error: "Limit detection is not running." });
+});
+
+describe("limit detection through the worker status hook", () => {
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  const handlers = new Map<string, Handler>();
+  const events = new Map<string, (payload: never) => void>();
+  const hits: limitsModule.LimitHit[] = [];
+  const logs: string[] = [];
+  let namespace: string;
+  let detector: limitsModule.Limits;
+  let detectorDeps: Parameters<typeof limitsModule.createLimits>[0];
+  let screen: string[];
+  let rejectScreen: boolean;
+  let conversation: string;
+  let throwListener: boolean;
+
+  beforeEach(async () => {
+    const home = realpathSync(root);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const stateRoot = join(home, ".orca-conductor");
+    mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+    chmodSync(stateRoot, 0o700);
+    mkdirSync(join(home, "checkout"), { recursive: true });
+    namespace = dataDir(realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src")), process.platform, home);
+    const seed = new Store(namespace);
+    await seed.load();
+    await seed.setLead({ ...lead("team"), path: join(home, "stage-worktree"), projectId: "project-limits" });
+    await seed.setLead({ ...lead("team"), terminalId: "lead-no-project", path: join(home, "stage-worktree"), projectId: null });
+    const at = new Date(Date.now() - 60_000).toISOString();
+    for (const [id, agent, model, surface] of [
+      ["term_claude", "claude", "haiku", "terminal"],
+      ["term_omp", "omp", "fast", "terminal"],
+      ["structured-agent-session-chat", "claude", "sonnet", "chat"],
+    ] as const) {
+      await seed.setMember({ terminalId: id, leadTerminalId: "lead1", role: "writer", agent, model, surface, title: "writer", createdAt: at });
+    }
+    let run = createRun({ id: "R00000801", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Limits", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "term_omp", title: "writer", task: "Write" }, at);
+    await seed.create(run);
+    for (const [index, state] of ["active", "retired", "closed-member", "stopped", "closed-run"].entries()) {
+      const id = `term_${state}`;
+      const runId = `R0000081${index}`;
+      await seed.setMember({ terminalId: id, leadTerminalId: "lead1", role: "writer", agent: "omp", surface: "terminal", title: "writer", createdAt: at,
+        launchedFor: { runId, runCreatedAt: at, leadCreatedAt: at, launchId: id } });
+      let fixture = createRun({ id: runId, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: state, now: at });
+      fixture = upsertMember(fixture, { role: "writer", agentId: id, title: "writer", task: "Write" }, at);
+      if (state === "retired") fixture = { ...fixture, members: fixture.members.map((member) => ({ ...member, retired: true })) };
+      if (state === "closed-member") fixture = { ...fixture, members: fixture.members.map((member) => ({ ...member, closedAt: at })) };
+      if (state === "stopped") fixture = { ...fixture, stop: { operationId: id, approvedAt: at, phase: "claimed", targets: [], binding: { runId, runCreatedAt: at, leadId: "lead1", leadCreatedAt: at, leadSessionId: null, projectId: "project-limits", workspaceId: "w", worktreePath: home } } };
+      if (state === "closed-run") fixture = endRun(fixture, { endReason: "stopped", now: at });
+      await seed.create(fixture);
+    }
+    hits.length = 0;
+    logs.length = 0;
+    screen = [];
+    conversation = "";
+    rejectScreen = false;
+    throwListener = false;
+    const create = limitsModule.createLimits;
+    vi.spyOn(limitsModule, "createLimits").mockImplementation((deps) => {
+      detectorDeps = deps;
+      detector = create(deps);
+      detector.onLimitHit((hit) => {
+        hits.push(hit);
+        if (throwListener) throw new Error("listener failure");
+      });
+      return detector;
+    });
+    vi.spyOn(OrcaAdapter.prototype, "readScreen").mockImplementation(async () => {
+      if (rejectScreen) throw new Error("screen failure");
+      return screen;
+    });
+    vi.spyOn(OrcaAdapter.prototype, "readTerminal").mockResolvedValue([]);
+    vi.spyOn(OrcaAdapter.prototype, "terminalAlive").mockResolvedValue(true);
+    vi.spyOn(OrcaAdapter.prototype, "rawCli").mockRejectedValue(new Error("no cli"));
+    vi.spyOn(OrcaAdapter.prototype, "runCli").mockImplementation(async <T,>(args: string[]) => (args[0] === "agent" && args[1] === "read"
+      ? { entries: [{ kind: "message", role: "user", text: "question" }, { kind: "message", role: "assistant", text: conversation }] }
+      : {}) as T);
+    const host: OrcaWorker = {
+      ...worker,
+      host: { ...worker.host, call: async <T,>(method: string) => (method === "project.list"
+        ? { projects: [{ id: "project-limits", hostId: "local", path: join(home, "checkout") }] } : {}) as T },
+      log: (message) => { logs.push(message); },
+      events: { on(name, fn) { events.set(name, fn as (payload: never) => void); return { dispose() { events.delete(name); } }; } },
+      panels: { ...worker.panels, handle(name, fn) { handlers.set(name, fn); return { dispose() { handlers.delete(name); } }; } },
+    };
+    await activateWorker(host, { scheduledIntake: false });
+  });
+
+  afterEach(() => {
+    deactivateWorker();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    handlers.clear();
+    events.clear();
+  });
+
+  const status = (id: string, state: string, outcome?: string) => {
+    const handle = id.startsWith("structured-agent-session-") ? { paneKey: `${id}:pane` } : { terminalId: id };
+    events.get("agent.status.changed")!({ ...handle, workspaceId: "w", state, ...(outcome ? { mainAgent: { outcome } } : {}) } as never);
+  };
+  const list = async () => await handlers.get("api.limits")!({}, {} as never) as LimitsView;
+  const eventLog = () => new EventLog(namespace).list();
+
+  it.each([
+    ["term_claude", "failure", "You've hit your session limit", "claude:haiku", "claude-session-limit", "screen"],
+    ["term_omp", undefined, "Anthropic account usage limit reached; resets in 2h30m", "omp:fast", "omp-account-limit-reset", "screen"],
+    ["structured-agent-session-chat", "failure", "You've hit your session limit", "claude:sonnet", "claude-session-limit", "conversation"],
+  ] as const)("records %s through its status event, view, event and callback", async (id, outcome, text, key, matcherId, source) => {
+    screen = [text];
+    conversation = text;
+    status(id, "done", outcome);
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key, sessionId: id, role: "member", memberRole: "writer", source, matcherId, quote: text, firstForKey: true });
+    expect(await list()).toMatchObject({ ok: true, problem: null, limits: [expect.objectContaining({ key, matcherId, source, quote: text, active: true })] });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "conductor", action: "limit-hit", data: expect.objectContaining({ key, sessionId: id, quote: text }) })]));
+    expect(await handlers.get("api.clearLimit")!({ key }, {} as never)).toEqual({ ok: true });
+    expect((await list()).limits).toEqual([]);
+  });
+
+  it("writes the hit and manual clear event copy and data", async () => {
+    const quote = "Anthropic account usage limit reached; resets in 2h30m";
+    screen = [quote];
+    status("term_omp", "done");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    const hit = hits[0];
+    const reset = new Date(hit.resetsAt!).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-hit", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: `OMP · fast hit its usage limit (resets ${reset})`,
+      data: { key: "omp:fast", agent: "omp", model: "fast", source: "screen", matcherId: "omp-account-limit-reset", resetsAt: hit.resetsAt, sessionId: "term_omp", runId: hit.runId, quote },
+    })]));
+    expect(await handlers.get("api.clearLimit")!({ key: "omp:fast" }, {} as never)).toEqual({ ok: true });
+    expect((await eventLog()).events).toEqual(expect.arrayContaining([expect.objectContaining({
+      kind: "conductor", action: "limit-cleared", actor: "conductor", projectId: hit.projectId, runId: hit.runId,
+      text: "OMP · fast is available again", data: { key: "omp:fast", reason: "manual" },
+    })]));
+  });
+
+  it("persists and signals a hit when the event log rejects it", async () => {
+    vi.spyOn(EventLog.prototype, "append").mockRejectedValue(new Error("event append failure"));
+    screen = ["You've hit your session limit"];
+    status("term_claude", "done", "failure");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "term_claude", source: "screen", matcherId: "claude-session-limit", firstForKey: true });
+    expect(JSON.parse(readFileSync(join(realpathSync(root), ".orca-conductor", "limits.json"), "utf8"))).toMatchObject({
+      version: 1, limits: [expect.objectContaining({ key: "claude:haiku", quote: "You've hit your session limit" })],
+    });
+    expect(logs).toEqual(expect.arrayContaining([expect.stringContaining("limits: event limit-hit: Error: event append failure")]));
+  });
+
+  it("ignores a successful chat reply, a nonmatching screen and working status", async () => {
+    conversation = "You've hit your session limit";
+    screen = ["ordinary output"];
+    status("structured-agent-session-chat", "done", "success");
+    status("term_claude", "done", "failure");
+    await vi.waitFor(() => expect(vi.mocked(OrcaAdapter.prototype.readScreen)).toHaveBeenCalledWith("term_claude"));
+    await vi.waitFor(() => expect(vi.mocked(OrcaAdapter.prototype.runCli)).toHaveBeenCalledWith(expect.arrayContaining(["agent", "read"]), expect.any(Number)));
+    screen = ["You've hit your session limit"];
+    status("lead1", "working", "failure");
+    expect((await list()).limits).toEqual([]);
+    expect(hits).toEqual([]);
+    expect((await eventLog()).events.filter((event) => event.action === "limit-hit")).toEqual([]);
+  });
+
+  it("allows the limits view from the Board but not clearing there", async () => {
+    const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as never;
+    expect(await handlers.get("api.limits")!({}, board)).toMatchObject({ ok: true, limits: [] });
+    await expect(handlers.get("api.clearLimit")!({ key: "claude:haiku" }, board)).rejects.toThrow("not available in the Factory Board");
+  });
+
+  it("reads owner settings from the project root, never the stage worktree or a lead without a project", async () => {
+    const read = vi.spyOn(factorySettingsModule, "readFactorySettings");
+    expect(await detectorDeps.ownerSettings("term_claude")).toEqual(defaultFactorySettings());
+    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledWith(join(realpathSync(root), "checkout"));
+    read.mockClear();
+    expect(await detectorDeps.ownerSettings("lead-no-project")).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("recognizes members and runs ended by the worker", () => {
+    expect(detectorDeps.endedByWorker("term_active")).toBe(false);
+    for (const state of ["retired", "closed-member", "stopped", "closed-run"]) {
+      expect(detectorDeps.endedByWorker(`term_${state}`), state).toBe(true);
+    }
+  });
+
+  it("checks the lead and stops the detector on deactivation", async () => {
+    screen = ["You've hit your session limit"];
+    status("lead1", "done", "failure");
+    await vi.waitFor(() => expect(hits).toHaveLength(1));
+    expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "lead1", role: "lead", source: "screen" });
+    const stop = vi.spyOn(detector, "stop");
+    deactivateWorker();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["read", "listener"] as const)("leaves ordinary member settlement intact when %s fails", async (failure) => {
+    status("term_omp", "blocked");
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("attention");
+    });
+    status("term_omp", "working");
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("working");
+    });
+    rejectScreen = failure === "read";
+    throwListener = failure === "listener";
+    screen = ["Anthropic account usage limit reached; resets in 2h30m"];
+    status("term_omp", "done", "failure");
+    await vi.waitFor(() => expect(logs.some((line) => line.includes(failure === "read" ? "screen failure" : "listener failure"))).toBe(true));
+    await vi.waitFor(() => {
+      const run = JSON.parse(readFileSync(join(namespace, "runs", "R00000801.json"), "utf8")) as Run;
+      expect(run.members.find((member) => member.agentId === "term_omp")?.state).toBe("failed");
+    });
+    if (failure === "listener") expect((await list()).limits).toEqual([expect.objectContaining({ key: "omp:fast" })]);
+    else expect((await list()).limits).toEqual([]);
+  });
 });
 
 describe("live workstream approval", () => {

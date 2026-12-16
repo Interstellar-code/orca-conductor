@@ -8,6 +8,7 @@ import type {
   IntakeAbandonedOutcome, IntakeAddFields, IntakeAddOutcome, IntakeAddResult, IntakeAutomationsResult, IntakeIssueFilters, IntakeIssueLink,
   IntakeIssuesResult, IntakeSendOutcome, IntakeSendResult, IntakeSource, IntakeSweepOutcome, IntakeSweepResult, IntakeSweepSkip,
 } from "./intake";
+import type { LimitAgent } from "./limits";
 import type { CollabMode, TeamMode } from "./modes";
 import type { RouteOutcome, RouteRequest, RouteTargetOption } from "./routing";
 import type { Preset, Team } from "./team";
@@ -15,6 +16,41 @@ import type { FactoryEvent, FactoryEventKind, WorkItem, WorkItemKind, WorkItemSt
 import type { ItemAwaiting, QualifiedBlock } from "./item-flow";
 import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
+
+export interface LimitSessionView {
+  sessionId: string;
+  role: "lead" | "member";
+  runId: string | null;
+  memberRole: string | null;
+  projectId: string | null;
+  workspaceId: string | null;
+}
+
+export interface LimitView {
+  /** Uses the model name as launched; aliases are not merged. */
+  key: string;
+  agent: LimitAgent;
+  model: string | null;
+  since: string;
+  resetsAt: string | null;
+  expiresAt: string;
+  source: "screen" | "conversation" | "start-failure" | "manual";
+  matcherId: string | null;
+  quote: string | null;
+  hits: number;
+  active: boolean;
+  sessions: LimitSessionView[];
+}
+
+export interface LimitsView {
+  ok: boolean;
+  now: string;
+  limits: LimitView[];
+  builtin: Record<LimitAgent, { id: string; text: string; verified: boolean; cliVersions: string | null }[]>;
+  problem: string | null;
+}
+
+export type ClearLimitResult = { ok: true } | { ok: false; error: string };
 
 /** Project-scoped factory reads never silently widen to all projects. */
 export interface ProjectSelector {
