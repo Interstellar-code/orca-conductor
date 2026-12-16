@@ -14,7 +14,7 @@ function ReviewCard({ review, scope, answer, busy }: {
   if (!seconds) return null;
   return <section ref={card} className="card stack inbox-review" aria-label="Review settings change">
     <header className="row wrap between"><strong>Review settings change</strong><span className="tiny muted">Expires in {seconds} s</span></header>
-    <div className="small muted">{review.root} · {review.file}</div>
+    <div className="small muted" title={review.root}>{review.projectName} · {review.file}</div>
     {review.changes.map((change, index) => <div key={index} className="stack">
       <span>{change.section} › {change.label}</span>
       <span><s className="muted">{change.oldValue}</s> → <strong>{change.newValue}</strong></span>

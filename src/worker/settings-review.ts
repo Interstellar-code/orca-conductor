@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { settingsPathEntry, validateSettingsPatches, type SettingsPathEntry } from "../shared/board-settings";
+import { SETTINGS_TITLES, settingsPathEntry, validateSettingsPatches, type SettingsPathEntry } from "../shared/board-settings";
 import { settingsProposal, type SettingsProposal, type SettingsReview } from "../shared/settings-review";
 import { toJson } from "../shared/json";
 import type { OrcaWorker } from "./adapter";
@@ -13,7 +13,7 @@ export function settingsReviewChanges<T>(current: unknown, command: SettingsProp
     object && typeof object === "object" ? (object as Record<string, unknown>)[key] : undefined, value);
   return command.patches.map(({ path }) => {
     const entry = settingsPathEntry(path, registry)!;
-    return { section: entry.section, label: entry.label(path),
+    return { section: SETTINGS_TITLES[entry.section] ?? entry.section, label: entry.label(path),
       oldValue: entry.valueText(valueAt(current, path), path),
       newValue: entry.valueText(valueAt(validated.settings, path), path) };
   });

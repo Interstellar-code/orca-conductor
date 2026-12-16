@@ -658,7 +658,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
     const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
-    return { command, projectId: project.projectId, root: project.root, file: ".conductor/factory.json", changes };
+    const row = (await projectRows()).find(({ id }) => id === project.projectId);
+    return { command, projectId: project.projectId, projectName: row?.name || baseName(project.root), root: project.root, file: ".conductor/factory.json", changes };
   }, async ({ command, root }) => {
     const project = await api.factorySettings({});
     return project.ok && !project.stateError && project.projectId === command.projectId && project.root === root && !await api.panelScope({});

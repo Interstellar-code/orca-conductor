@@ -19,7 +19,7 @@ export function TextField({ draft, path, label, disabled }: FieldProps) {
 }
 export function SelectField({ draft, path, label, disabled, choices }: FieldProps & { choices: readonly { value: string | number | null; label: string }[] }) {
   const value = draft.read(path) as string | number | null;
-  const options = choices.some(option => Object.is(option.value, value)) ? choices : [{ value, label: String(value) }, ...choices];
+  const options = choices.some(option => Object.is(option.value, value)) ? choices : [{ value, label: settingsPathEntry(path)?.valueText(value, path) ?? String(value) }, ...choices];
   return <select className="bs-input" aria-label={label} value={JSON.stringify(value)} disabled={disabled} onChange={event => draft.change(path, JSON.parse(event.target.value))}>{options.map(option => <option key={JSON.stringify(option.value)} value={JSON.stringify(option.value)}>{option.label}</option>)}</select>;
 }
 export function Stepper({ draft, path, label, disabled, min, max, step, unit }: FieldProps & { min: number; max: number; step: number; unit: string }) {

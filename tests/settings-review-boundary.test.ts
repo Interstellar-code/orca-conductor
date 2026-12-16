@@ -16,7 +16,7 @@ function setup() {
   const scope = vi.fn(async () => true);
   const execute = vi.fn(async (_snapshot, recheck: () => Promise<void>) => { await recheck(); return { ok: true }; });
   const review = registerSettingsReview({ handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; }, post },
-    (panel) => panel === board.panel, async (command) => ({ command, projectId: command.projectId, root: "/project", file: "factory.json", changes: [] }), scope, execute);
+    (panel) => panel === board.panel, async (command) => ({ command, projectId: command.projectId, projectName: "project", root: "/project", file: "factory.json", changes: [] }), scope, execute);
   stop = review.stop;
   const call = (name: string, input: unknown, context: unknown) => Promise.resolve(handlers.get(name)!(input, context as Context));
   return { call, post, scope, execute, async propose() {

@@ -1,4 +1,5 @@
 import type { DecisionFallback, DecisionPointId } from "../../../../shared/factory-settings";
+import { settingsPathEntry } from "../../../../shared/board-settings";
 import { SelectField, Unsaved } from "../controls";
 import type { SettingsSectionProps } from "./index";
 
@@ -11,16 +12,6 @@ const points: readonly { id: DecisionPointId; asked: string }[] = [
   { id: "docscheck", asked: "Whether the docs match the code before the Review gate" },
   { id: "rolestart", asked: "Whether a role's start condition holds before the lead starts it" },
 ];
-
-function fallbackLabel(fallback: DecisionFallback | null): string {
-  switch (fallback) {
-    case "send-to-owner": return "Sent to you";
-    case "team-lead": return "Team lead decides";
-    case "hold": return "Hold the item for you";
-    case "escalate": return "Escalate to you";
-    case null: return "Not available";
-  }
-}
 
 export function Decisions({ decisions, settings, draft, disabled }: SettingsSectionProps) {
   return <section aria-label="Decisions">
@@ -37,7 +28,7 @@ export function Decisions({ decisions, settings, draft, disabled }: SettingsSect
         const decisionDraft = { ...draft, read: () => selected, change: (_path: readonly string[], value: unknown) => value === defaultValue ? draft.remove(path) : draft.change(path, value) };
         const options: DecisionFallback[] = id === "rolestart" ? ["team-lead", "hold"] : id === "exit" ? ["team-lead", "send-to-owner", "hold"] : ["send-to-owner", "hold"];
         const saved = settings.decisions[id]?.fallback ?? defaultValue;
-        return <tr key={id}><th scope="row">{point.name}<Unsaved draft={decisionDraft} path={path} saved={saved} /></th><td className="bs-asked">{asked}</td><td><SelectField draft={decisionDraft} path={path} label={point.name} saved={saved} disabled={disabled} choices={options.map(value => ({ value, label: fallbackLabel(value) }))} /></td></tr>;
+        return <tr key={id}><th scope="row">{point.name}<Unsaved draft={decisionDraft} path={path} saved={saved} /></th><td className="bs-asked">{asked}</td><td><SelectField draft={decisionDraft} path={path} label={point.name} saved={saved} disabled={disabled} choices={options.map(value => ({ value, label: settingsPathEntry(path)!.valueText(value, path) }))} /></td></tr>;
       })}</tbody>
     </table>
   </section>;

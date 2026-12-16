@@ -97,7 +97,7 @@ const server = createServer(async (request, response) => {
         const result = method === "api.factorySettings" ? await version.settings.settings()
           : method === "api.openConductorPanel" ? null : await version.settings.request(method, input, surface);
         return send(200, "application/json", JSON.stringify({ result }));
-      } catch (error) { return send(200, "application/json", JSON.stringify({ error: String(error.message ?? error) })); }
+      } catch (error) { return send(200, "application/json", JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
     }
     if (version && file === "open-board" && request.method === "POST") {
       let body = "";
@@ -106,7 +106,14 @@ const server = createServer(async (request, response) => {
     }
     if (!version || !Object.hasOwn(version.files, file)) return send(404, "text/plain", "Not found");
     const text = version.files[file];
-    const bridge = `<script>window.__settingsWorker=(name,input)=>parent.settingsRequest(name,input,${JSON.stringify(file === "board" ? "board" : "sidebar")})<\/script>`;
+    // Translate the sidebar's fixture ID only at the bridge. Create errors in the requesting frame.
+    const bridge = `<script>window.__settingsWorker=async(name,input)=>{
+      const surface=${JSON.stringify(file === "board" ? "board" : "sidebar")};
+      if(surface==="sidebar" && input.projectId==="project") input={...input,projectId:"web"};
+      const {result,error}=await parent.settingsRequest(name,input,surface);
+      if(error) throw new Error(error);
+      return result;
+    }<\/script>`;
     return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}${bridge}`));
   } catch (error) {
     send(500, "text/plain", String(error));

@@ -28,7 +28,7 @@ it("reviews and saves extension paths, ordered lists and removal through the pro
   const post = vi.fn<OrcaWorker["panels"]["post"]>();
   const review = registerSettingsReview({ handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; }, post },
     (panel) => panel === board.panel,
-    async (proposal) => ({ command: proposal, projectId: "p", root: "/project", file: "factory.json", changes: settingsReviewChanges(saved, proposal, registry, schema) }),
+    async (proposal) => ({ command: proposal, projectId: "p", projectName: "project", root: "/project", file: "factory.json", changes: settingsReviewChanges(saved, proposal, registry, schema) }),
     async () => true, async (snapshot, recheck) => {
       await recheck();
       const result = validateSettingsPatches(saved, snapshot.command.patches, registry, schema);

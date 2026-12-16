@@ -5,6 +5,7 @@
   const params = new URLSearchParams(location.search);
   const workstreamReview = params.get("review") === "workstream";
   const settingsReview = params.get("review") === "settings";
+  const boardProject = workstreamReview || (settingsReview && !params.has("demo"));
   const theme = params.get("theme") || "dark";
   const THEMES = {
     dark: { background: "#0a0a0a", foreground: "#fafafa", card: "#171717", "card-foreground": "#fafafa", popover: "#171717", primary: "#e5e5e5", "primary-foreground": "#171717", secondary: "#262626", "secondary-foreground": "#fafafa", muted: "#262626", "muted-foreground": "#a1a1a1", accent: "#404040", border: "#ffffff12", input: "#ffffff26", ring: "#737373", destructive: "#ff6467", radius: "10px" },
@@ -532,7 +533,7 @@
       for (const launch of launched) leads.push(lead(launch.terminalId, launch.workspaceId, launch.path, "web", stateOf(launch.run).leads[0].run, launch.projectId));
     }
     const projects = [
-      { id: workstreamReview || settingsReview ? "web" : "project", name: "web", path: "/project/settings", kind: "git", hostId: "fake", teams: [] },
+      { id: boardProject ? "web" : "project", name: "web", path: "/project/settings", kind: "git", hostId: "fake", teams: [] },
       { id: "other-project", name: "support", path: "/project/other", kind: "git", hostId: "fake", teams: [] },
     ];
     const state = {
@@ -545,9 +546,9 @@
       focused: focused && {
         ...focused,
         ...(params.get("review") === "inbox" && { projectId: "web" }),
-        ...((workstreamReview || settingsReview) && focus !== "other" && { projectId: "web" }),
+        ...(boardProject && focus !== "other" && { projectId: "web" }),
         name: params.get("workspace") === "long" ? "feature-sidebars-with-an-intentionally-long-worktree-name-that-cannot-fit" : focused.name,
-        projectName: projects.find((project) => project.id === ((workstreamReview || settingsReview) && focus !== "other" ? "web" : focused.projectId))?.name,
+        projectName: projects.find((project) => project.id === (boardProject && focus !== "other" ? "web" : focused.projectId))?.name,
         agents: main && params.get("agents") !== "none" && !launched.some((launch) => launch.terminalId === "loose-agent")
           ? [{ terminalId: "loose-agent", title: "Explore keyboard shortcuts", agent: "claude", state: "working", role: null }] : [],
       },
@@ -947,7 +948,7 @@
           return !!review;
         }
         if (name === "api.answerWorkstream" && workstreamReview) return window.__answerWorkstreamReview(input);
-        if ((workstreamReview || settingsReview) && input?.projectId === "web") input = { ...input, projectId: "project" };
+        if (boardProject && input?.projectId === "web") input = { ...input, projectId: "project" };
         if (name === "api.bulkFactoryReview") {
           if (params.get("review") !== "factory") return false;
           const review = await window.__readBulkFactory();

@@ -11,20 +11,23 @@ export interface SettingsPathEntry {
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+const days = (value: unknown) => value === null ? "Forever" : `${value} days`;
+const duration = (value: unknown) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
   ...([
-    [["intake", "github", "enabled"], "Intake", "GitHub issues"],
-    [["intake", "github", "label"], "Intake", "Label"],
-    [["intake", "github", "repository"], "Intake", "Repository"],
-    [["intake", "manual", "enabled"], "Intake", "Manual requests"],
-    [["archive", "keepDays"], "Archive", "Keep ended runs"],
-    [["archive", "keepAtLeast"], "Archive", "Always keep at least"],
-    [["gates", "planApproval"], "Gates and guardrails", "Plan approval"],
-    [["gates", "reworkLimit"], "Gates and guardrails", "Default rework limit"],
-    [["gates", "escalateAfterHours"], "Gates and guardrails", "Escalate after"],
-  ] as [string[], string, string][]).map(([path, section, label]) => ({ path, section, label: () => label, valueText: text })),
-  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "Decisions", label: () => label,
+    [["intake", "github", "enabled"], "intake", "GitHub issues", text],
+    [["intake", "github", "label"], "intake", "Label", text],
+    [["intake", "github", "repository"], "intake", "Repository", (value: unknown) => value ? String(value) : "(empty)"],
+    [["intake", "manual", "enabled"], "intake", "Manual requests", text],
+    [["archive", "keepDays"], "archive", "Keep ended runs", days],
+    [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
+    [["gates", "planApproval"], "gates", "Plan approval", text],
+    [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
+    [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
+  ] as [string[], string, string, (value: unknown) => string][]).map(([path, section, label, valueText]) => ({ path, section, label: () => label, valueText })),
+  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
     valueText: (value: unknown, path: SettingsPath) => {
       const resolved = value ?? decisionDefaults.get(path[1]!);
       return typeof resolved === "string" ? decisionValues[resolved] ?? resolved : text(resolved);

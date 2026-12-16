@@ -49,6 +49,7 @@ for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Setti
     await expect(label).toBeDisabled();
     const card = sidebar.getByRole("region", { name: "Review settings change" });
     await expect(card).toContainText("ready");
+    await expect(card.getByText("web · .conductor/factory.json", { exact: true })).toHaveAttribute("title", env.root);
     if (action === "Confirm save") {
       await expectLook(page, page.getByRole("region", { name: "Settings", exact: true }), "settings-waiting.png");
       if (process.platform === "darwin") await expect(card).toHaveScreenshot("settings-sidebar-review.png", { mask: [card.locator("header span"), card.locator(".small.muted")] });
@@ -62,7 +63,9 @@ for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Setti
       await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
       expect(JSON.parse(await readFile(join(env.root, ".conductor/factory.json"), "utf8")).intake.github.label).toBe("ready");
     } else {
-      await expect(page.getByRole("status").filter({ hasText: action === "Decline" ? "declined" : "cancelled" })).toBeVisible();
+      await expect(page.locator(".bs-bar").getByRole("status")).toHaveText(action === "Decline"
+        ? "1 change not saved. You declined in the sidebar. Nothing was saved."
+        : "1 change not saved. Review cancelled. Nothing was saved.");
       await expect(label).toHaveValue("ready");
       const saved = await env.host.settings();
       expect(saved.ok && saved.source).toBe("defaults");

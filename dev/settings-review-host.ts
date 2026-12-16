@@ -18,7 +18,7 @@ export function settingsReviewHost(root: string, changed: (event: string, value:
     const current = await readFactorySettings(root);
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
-    return { command, projectId: command.projectId, root, file: ".conductor/factory.json", changes: settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema) };
+    return { command, projectId: command.projectId, projectName: "web", root, file: ".conductor/factory.json", changes: settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema) };
   }, async () => inScope, async ({ command }, recheck) => updateFactorySettings(root, current => {
     const result = validateSettingsPatches(current, command.patches);
     return result.ok ? result.settings : "invalid_settings";

@@ -20,6 +20,7 @@ export interface SettingsDraft {
 }
 export interface SettingsReview {
   projectId: string;
+  projectName: string;
   root: string;
   file: string;
   changes: { section: string; label: string; oldValue: string; newValue: string }[];
