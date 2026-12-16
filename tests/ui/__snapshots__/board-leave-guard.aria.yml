@@ -21,7 +21,8 @@
     - term: Intake
     - definition: GitHub label · Manual
     - term: Automations
-    - definition: 2 automations · last check 1 min ago
+    - definition:
+      - button "2 automations · last check 1 min ago"
     - term: In flight
     - definition: 6 items
     - term: Shipped this week

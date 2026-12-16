@@ -1215,6 +1215,8 @@ export const STRINGS = {
     "automations": "Automations",
     "automationsCount_one": "{{count}} automation",
     "automationsCount_other": "{{count}} automations",
+    "automationsOn": "{{count}} of {{total}} automations on",
+    "automationsOff": "Automations off",
     "lastCheck": "last check {{age}} ago",
     "neverRun": "never run",
     "paused": "Paused",

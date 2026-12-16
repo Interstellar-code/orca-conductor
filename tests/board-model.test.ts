@@ -20,9 +20,19 @@ describe("fixture-backed board projections", () => {
     expect(stripOf(data, false, now)).toMatchObject({ intake: "GitHub label · Manual", automations: "2 automations · last check 1 min ago", inFlight: "0 items", shipped: "1 item", escalations: "0 open" });
   });
 
-  it("omits Intake for All projects and distinguishes a paused factory from never-run automations", () => {
+  it("ignores a disabled automation's more recent check", () => {
+    const automations = [summary.automations[0], { ...summary.automations[1], enabled: false }];
+    const mixed = { ...data, summary: { ...summary, automations } };
+    expect(stripOf(mixed, false, now).automations).toBe("1 of 2 automations on · last check 3 min ago");
+    automations[0] = { ...automations[0], lastRunAt: null };
+    expect(stripOf(mixed, false, now).automations).toBe("1 of 2 automations on · never run");
+    automations[0] = { ...automations[0], enabled: false };
+    expect(stripOf(mixed, false, now).automations).toBe("Automations off");
+  });
+
+  it("omits Intake for All projects and distinguishes a paused factory from automations off", () => {
     const quiet = { ...data, summary: { ...summary, automations: [] } };
-    expect(stripOf(quiet, true, now)).toMatchObject({ intake: null, automations: "never run" });
+    expect(stripOf(quiet, true, now)).toMatchObject({ intake: null, automations: "Automations off" });
     expect(stripOf({ ...quiet, statuses: [true, true] }, true, now).automations).toBe("Paused");
     expect(stripOf({ ...quiet, intake: { github: false, manual: false } }, false, now).intake).toBe("Intake off");
   });

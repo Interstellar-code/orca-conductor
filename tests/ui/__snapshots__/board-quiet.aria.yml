@@ -21,7 +21,8 @@
     - term: Intake
     - definition: Intake off
     - term: Automations
-    - definition: never run
+    - definition:
+      - button "Automations off"
     - term: In flight
     - definition: 0 items
     - term: Shipped this week

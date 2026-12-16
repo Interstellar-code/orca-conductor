@@ -22,7 +22,8 @@
     - term: Intake
     - definition: GitHub label · Manual
     - term: Automations
-    - definition: Paused
+    - definition:
+      - button "Paused"
     - term: In flight
     - definition: 6 items
     - term: Shipped this week

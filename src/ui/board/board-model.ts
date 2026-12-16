@@ -40,14 +40,18 @@ export function stripOf(data: BoardData, allProjects: boolean, now: number) {
   ].filter(Boolean).join(" · ") || t("board.strip.intakeOff") : null;
   let automations = paused ? t("board.strip.paused") : null;
   if (!paused && summary) {
+    let count = 0;
     let last: string | null = null;
-    for (const { lastRunAt } of summary.automations) {
+    for (const { enabled, lastRunAt } of summary.automations) {
+      if (!enabled) continue;
+      count++;
       if (lastRunAt && (last === null || lastRunAt > last)) last = lastRunAt;
     }
-    automations = [
-      summary.automations.length ? t("board.strip.automationsCount", { count: summary.automations.length }) : null,
+    const total = summary.automations.length;
+    automations = count === 0 ? t("board.strip.automationsOff") : [
+      count === total ? t("board.strip.automationsCount", { count }) : t("board.strip.automationsOn", { count, total }),
       last ? t("board.strip.lastCheck", { age: age(last, now) }) : t("board.strip.neverRun"),
-    ].filter(Boolean).join(" · ");
+    ].join(" · ");
   }
   return {
     intake, automations,
