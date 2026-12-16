@@ -318,6 +318,61 @@ describe("worker limit state", () => {
     expect(f.limits.isLimited("claude", "second")).not.toBeNull();
   });
 
+  it.each([
+    ["omp", "waiting", undefined, ompLine],
+    ["omp", "blocked", undefined, ompLine],
+    ["claude", "waiting", "failure", claudeLine],
+    ["claude", "blocked", "failure", claudeLine],
+  ] as const)("detects a %s limit on %s after both done reads", async (agent, state, outcome, line) => {
+    vi.useFakeTimers();
+    const f = await fixture(); f.add("late", agent);
+    await f.status("late", "working");
+    await f.status("late", "done");
+    await recheck(f.limits);
+    expect(f.reads).toEqual(["screen:late", "screen:late"]);
+    expect(f.hits).toEqual([]);
+    if (state === "waiting") f.screens.set("late", [line]);
+    await f.status("late", state, outcome);
+    f.screens.set("late", [line]);
+    await recheck(f.limits);
+    expect(f.hits).toMatchObject([{ key: `${agent}:model`, quote: line, source: "screen" }]);
+  });
+
+  it("settles a pending done once despite attention status and ignores duplicate done after it", async () => {
+    vi.useFakeTimers();
+    const f = await fixture(); f.add("hit"); f.screens.set("hit", [claudeLine]);
+    await f.status("hit", "done", "failure");
+    f.advance(1000);
+    f.add("done"); await f.status("done", "working");
+    await f.status("done", "done", "success");
+    await f.status("done", "waiting", "failure");
+    expect(f.limits.isLimited("claude", "model")).not.toBeNull();
+    await recheck(f.limits);
+    expect(f.events.filter((event) => event.action === "limit-cleared")).toMatchObject([{ data: { reason: "worked" } }]);
+    expect(f.reads.filter((read) => read === "screen:done")).toHaveLength(2);
+
+    await f.status("done", "blocked");
+    await recheck(f.limits);
+    f.screens.set("done", [claudeLine]);
+    await f.status("done", "done", "success");
+    await recheck(f.limits);
+    expect(f.reads.filter((read) => read === "screen:done")).toHaveLength(4);
+    expect(f.logs.filter((log) => log.includes("matched"))).toEqual([]);
+  });
+
+  it("quiets a done hit through later waiting and blocked states", async () => {
+    vi.useFakeTimers();
+    const f = await fixture(); f.add("hit", "omp"); f.screens.set("hit", [ompLine]);
+    await f.status("hit", "done");
+    await recheck(f.limits);
+    f.screens.set("hit", [ompLine + " changed"]);
+    await f.status("hit", "waiting");
+    await f.status("hit", "blocked");
+    await recheck(f.limits);
+    expect(f.hits).toMatchObject([{ quote: ompLine }]);
+    expect(f.limits.isLimited("omp", "model")?.hits).toBe(1);
+  });
+
   it.each(["working", "failure", "cancellation", "unreadable", "old turn"])("does not clear on %s", async (condition) => {
     vi.useFakeTimers();
     const f = await fixture(); f.add("candidate");
@@ -331,6 +386,31 @@ describe("worker limit state", () => {
     await recheck(f.limits);
     expect(f.limits.isLimited("claude", "model")).not.toBeNull();
     expect(f.events.some((e) => e.action === "limit-cleared")).toBe(false);
+  });
+
+  it.each(["blank", "blank after waiting", "unreadable", "interrupted"])("handles the same OMP quote after a %s turn", async (between) => {
+    vi.useFakeTimers();
+    const f = await fixture(); f.add("omp", "omp"); f.screens.set("omp", [ompLine]);
+    await f.status("omp", "done");
+    await recheck(f.limits);
+    await f.status("omp", "working");
+    if (between === "blank after waiting") await f.status("omp", "waiting");
+    f.screens.set("omp", []);
+    if (between === "unreadable") f.failed.add("omp");
+    await f.status("omp", "done");
+    f.failed.delete("omp"); // The recheck can succeed, but it does not prove both reads were blank.
+    if (between === "interrupted") await f.status("omp", "working");
+    await recheck(f.limits);
+
+    f.advance(3 * 60 * 60_000);
+    expect(f.limits.isLimited("omp", "model")).toBeNull();
+    await f.status("omp", "working");
+    f.screens.set("omp", [ompLine]);
+    await f.status("omp", "done");
+    await recheck(f.limits);
+    const returns = between.startsWith("blank");
+    expect(f.hits.map((hit) => hit.quote)).toEqual(returns ? [ompLine, ompLine] : [ompLine]);
+    expect(f.limits.isLimited("omp", "model") !== null).toBe(returns);
   });
 
   it("deduplicates text-only old screens, accepts changed messages and preserves relative resets across restart", async () => {
@@ -509,6 +589,42 @@ describe("member start failures", () => {
     expect(f.hits).toEqual([]);
     await failedStart(f, "second");
     expect(f.hits.map((hit) => hit.source)).toEqual(["start-failure"]);
+  });
+
+  it("counts failed first turns even if the run closes before the second reads", async () => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    for (const id of ["one", "two"]) {
+      f.add(id);
+      await f.status(id, "working");
+      await f.status(id, "done", "failure");
+      f.ended.add(id);
+      await recheck(f.limits);
+    }
+    expect(f.hits).toMatchObject([{ sessionId: "two", source: "start-failure" }]);
+    f.screens.set("two", [claudeLine]);
+    await f.status("two", "waiting", "failure");
+    await recheck(f.limits);
+    expect(f.hits).toHaveLength(1);
+  });
+
+  it("does not count a deferred vanished start if the worker has since ended it", async () => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    for (const id of ["one", "two"]) {
+      f.add(id, "omp");
+      await f.status(id, "working");
+      f.gone.add(id);
+    }
+    f.advance(startWindow - 2000);
+    await vi.advanceTimersByTimeAsync(startWindow - 2000);
+    await f.status("two", "done");
+    f.advance(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.probes).toEqual(["one", "two"]);
+    f.ended.add("two");
+    await recheck(f.limits);
+    expect(f.hits).toEqual([]);
   });
 
   it.each(["gone", "closed", "retired", "run stopped", "run ended"])("treats an early %s OMP member and its no-outcome turn correctly", async (end) => {

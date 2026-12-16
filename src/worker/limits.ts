@@ -132,10 +132,12 @@ interface Observation {
   at: number;
   timer: ReturnType<typeof setTimeout>;
   finished: boolean;
+  matchedOrUnreadable?: boolean;
 }
 interface Turn {
   beganAt: number | undefined;
   observation?: Observation;
+  done?: Observation;
   matched: boolean;
   hit: boolean;
   readFailed: boolean;
@@ -382,7 +384,7 @@ export function createLimits(deps: LimitsDeps): Limits {
   }
 
   async function recordStartFailure(id: string, session: LimitSession, start: MemberStart, at: number, workspaceId: string | null) {
-    if (stopped || start.counted || start.matched || start.clean || session.role === "member" && deps.endedByWorker(id)) return;
+    if (stopped || start.counted || start.matched || start.clean) return;
     start.counted = true;
     const key = limitKey(session.agent, session.model);
     let paired: boolean;
@@ -395,7 +397,11 @@ export function createLimits(deps: LimitsDeps): Limits {
       paired = previous !== undefined && Math.abs(at - previous) <= PAIR_WINDOW_MS;
       failures.set(key, { cleanAt: count?.cleanAt, failureAt: Math.max(at, previous ?? at) });
     }
-    if (paired) await recordHit(id, session, workspaceId, null, null, null, false, "start-failure");
+    if (paired) {
+      const turn = turns.get(id);
+      if (turn) turn.hit = true;
+      await recordHit(id, session, workspaceId, null, null, null, false, "start-failure");
+    }
   }
 
   async function inspect(id: string, turn: Turn, observation: Observation, current: () => boolean) {
@@ -409,7 +415,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       lines = await (session.surface === "chat" ? deps.readConversation(id) : deps.readScreen(id));
     } catch (error) {
       if (!current()) return;
-      turn.readFailed = true;
+      turn.readFailed = observation.matchedOrUnreadable = true;
       deps.log(`limits: ${session.surface === "chat" ? "conversation" : "screen"} read: ${String(error)}`);
       lines = [];
     }
@@ -428,10 +434,10 @@ export function createLimits(deps: LimitsDeps): Limits {
     const matchers = owner.length ? [...owner, ...BUILTIN_LIMIT_MATCHERS] : BUILTIN_LIMIT_MATCHERS;
     const match = detectLimit({ agent: session.agent, lines, now: deps.now() }, matchers, deps.log);
     if (match) {
-      turn.matched = true;
+      turn.matched = observation.matchedOrUnreadable = true;
       if (verdict === "match" && start) start.matched = true;
       if (verdict === "log-only") turn.logMatcher ??= { agent: session.agent, id: match.matcherId };
-      if (verdict === "match" && !turn.hit && (!turn.lastQuote || turn.revived && observation.state === "done")) {
+      if (verdict === "match" && !turn.hit && (!turn.lastQuote || turn.revived && (observation.state === "done" || turn.done?.finished))) {
         const fingerprint = `${match.matcherId}:${createHash("sha256").update(match.quote).digest("hex")}`;
         if (fingerprint !== turn.lastQuote || OUTCOME_FIRST_AGENTS.includes(session.agent) && observation.outcome === "failure") {
           turn.hit = true;
@@ -446,7 +452,6 @@ export function createLimits(deps: LimitsDeps): Limits {
 
   async function finishTurn(id: string, turn: Turn, observation: Observation, current: () => boolean) {
     if (!current()) return;
-    observation.finished = true;
     const session = deps.sessionOf(id);
     if (!session) {
       turns.delete(id);
@@ -460,7 +465,9 @@ export function createLimits(deps: LimitsDeps): Limits {
     const start = starts.get(id);
     const age = start ? observation.at - start.createdAt : Infinity;
     const key = limitKey(session.agent, session.model);
-    const clean = !turn.matched && !turn.readFailed && (observation.outcome === "success" || observation.outcome === undefined);
+    const completed = observation.outcome === "success" || observation.outcome === undefined;
+    const clean = completed && !turn.matched && !turn.readFailed;
+    if (completed && !outcomeFirst && !observation.matchedOrUnreadable) turn.lastQuote = undefined;
     if (clean && (outcomeFirst || age > START_WINDOW_MS)) {
       if (start) start.clean = true;
       if (!deps.startFailures) {
@@ -472,7 +479,9 @@ export function createLimits(deps: LimitsDeps): Limits {
       // The outcome still proves a failed start when one of the screens was unreadable.
       await recordStartFailure(id, session, start, observation.at, observation.workspaceId);
     }
-    if (start?.vanishedAt !== undefined) await recordStartFailure(id, session, start, start.vanishedAt, observation.workspaceId);
+    if (start?.vanishedAt !== undefined && !deps.endedByWorker(id)) {
+      await recordStartFailure(id, session, start, start.vanishedAt, observation.workspaceId);
+    }
     const beganAt = turn.beganAt ?? (session.createdAt ? Date.parse(session.createdAt) : NaN);
     if (clean && outcomeFirst && Number.isFinite(beganAt)) {
       await enqueue(async () => { if (current()) await update(undefined, { key, reason: "worked", beganAt }); });
@@ -529,7 +538,9 @@ export function createLimits(deps: LimitsDeps): Limits {
         turns.set(id, turn);
       }
       const outcome = payload.mainAgent?.outcome ?? undefined;
-      if (turn.observation && (turn.observation.state === "done" || turn.observation.state === payload.state && turn.observation.outcome === outcome)) return;
+      // Only done settles the turn; later attention states may still contain new text.
+      if (turn.done && (!turn.done.finished || payload.state === "done" || turn.hit)) return;
+      if (turn.observation?.state === payload.state && turn.observation.outcome === outcome) return;
       if (turn.observation) clearTimeout(turn.observation.timer);
       const activeTurn = turn;
       const current = () => !stopped && turns.get(id) === activeTurn && activeTurn.observation === observation;
@@ -538,11 +549,13 @@ export function createLimits(deps: LimitsDeps): Limits {
         timer: setTimeout(() => {
           void Promise.all([first, inspect(id, activeTurn, observation, current)])
             .then(() => finishTurn(id, activeTurn, observation, current))
-            .catch((error) => deps.log(`limits: recheck: ${String(error)}`));
+            .catch((error) => deps.log(`limits: recheck: ${String(error)}`))
+            .finally(() => { observation.finished = true; });
         }, RECHECK_MS),
       };
       observation.timer.unref();
       activeTurn.observation = observation;
+      if (payload.state === "done") activeTurn.done = observation;
       const first = inspect(id, activeTurn, observation, current);
       await first;
     },
