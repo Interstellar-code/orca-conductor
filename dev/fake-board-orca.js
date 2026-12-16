@@ -200,6 +200,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let archive;
   let releaseArchiveSearch;
   let skillsView = boardSkillsView(scenario);
+  const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
   let releaseSkillsRescan;
   const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, agent: "claude", skills: { mode: "only", names: ["impeccable"] }, mcp: { mode: "only", names: ["codegraph"] } }) } }) } : boardTeamsFixture;
   let failTeamOperation;
@@ -275,13 +276,19 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
           case "api.skillsRescan": {
-            if (scenario === "skills-rescan-timeout") throw new Error("Orca skills scan timed out.");
             if (scenario === "skills-rescan-failed-after-good") return skillsView;
             skillsView = { ...skillsView, scan: { ...skillsView.scan, scanning: true } };
             emit("changed", { runs: [] });
             await new Promise((resolve) => { releaseSkillsRescan = resolve; });
-            skillsView = boardSkillsView("skills-board");
-            skillsView.scan.scannedAt = new Date(openedAt).toISOString();
+            if (scenario === "skills-rescan-timeout") {
+              const text = "The Orca CLI call timed out.";
+              const agents = Object.fromEntries(Object.entries(skillsGood.scan.agents).map(([agent, report]) => [agent,
+                report.skills === "ok" ? { ...report, skills: "unreadable", skillsError: { kind: "timeout", text } } : report]));
+              skillsView = { ...skillsGood, scan: { ...skillsGood.scan, scannedAt: skillsGood.scan.scannedAt, scanning: false, agents }, problems: [] };
+            } else {
+              skillsView = boardSkillsView("skills-board");
+              skillsView.scan.scannedAt = new Date(openedAt).toISOString();
+            }
             emit("changed", { runs: [] });
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
           }
