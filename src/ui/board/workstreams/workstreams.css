@@ -15,7 +15,10 @@
 .wf-rail > aside + aside { margin-top: 20px; }
 .wf-cap { margin: 0 0 8px; color: var(--muted-fg); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
 .wf-note { color: var(--muted-fg); }
-.wf-run-copy { display: grid; min-width: 0; gap: 4px; }
+.wf-run-copy { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.wf-waiting { margin-top: 20px; min-width: 0; overflow-wrap: anywhere; }
+.wf-waiting-list { margin: 0; padding: 0; list-style: none; }
+.wf-wait-reason { overflow-wrap: anywhere; }
 .wf-run-copy small { color: var(--muted-fg); }
 .wf-stchip { display: inline-block; padding: 2px 5px; border-radius: 4px; background: color-mix(in srgb, var(--primary) 18%, transparent); font-size: 10px; }
 .wf-live-dot { flex: 0 0 7px; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--wf-live-tone, var(--muted-fg)); }
