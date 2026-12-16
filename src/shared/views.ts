@@ -158,11 +158,15 @@ export interface FactoryPendingView {
   githubError: string | null;
 }
 
+export type FactoryStartHoldView = { reason: "paused"; until: null; heldCount: number }
+  | { reason: "quiet-hours"; until: string; heldCount: number };
+
 export interface FactoryStatusView {
   projectId: string;
   paused: boolean;
   pausedSince: string | null;
   heldCount: number;
+  hold: FactoryStartHoldView | null;
   sweep: {
     state: "waiting" | "running" | "off";
     pausedReason: "paused" | "intake-off" | "busy" | "quiet-hours" | null;
@@ -246,6 +250,7 @@ export type FactorySettingsView = {
   memberLimitStrategy: SwapRecord["strategy"];
   paused: boolean;
   pausedSince: string | null;
+  hold: FactoryStartHoldView | null;
   stateError?: FactoryServiceError<"state_unreadable">;
   decisions: ResolvedDecisionPoint[];
 } | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };

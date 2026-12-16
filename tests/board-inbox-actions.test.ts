@@ -26,7 +26,7 @@ function setup() {
   Object.assign(settings.intake.github, target, { enabled: true });
   const api = {
     factorySettings: vi.fn(async () => ({ ok: true as const, projectId: project.projectId, root: dir, path: dir,
-      source: "file" as const, revision: "1", settings, memberLimitStrategy: "lead-reassign" as const, paused: false, pausedSince: null, decisions: [] })),
+      source: "file" as const, revision: "1", settings, memberLimitStrategy: "lead-reassign" as const, paused: false, pausedSince: null, hold: null, decisions: [] })),
     intakeStatus: vi.fn(async () => ({ manual: { enabled: true }, github: { enabled: true, readiness: "ready" as const, error: null }, paused: false,
       pausedReason: null, sweepMinutes: 5, lastSweepAt: null, nextSweepAt: null, sweepResult: null, sweepReason: null })),
     intakeAdd: vi.fn<InboxWriteApi["intakeAdd"]>().mockResolvedValue({ ok: true, request }),

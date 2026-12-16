@@ -122,7 +122,7 @@ export function fixtureFor(scenario: BoardScenario) {
     if (!projects.some((project) => project.projectId === id)) return missing;
     if (scenario === "status-unreadable") return { ok: false, error: { code: "state_unreadable", path: "", message: "The factory state could not be read." } };
     const paused = scenario === "all-paused" || (id === projectId && (scenario === "paused" || scenario === "all-projects"));
-    return { ok: true, projectId: id, paused, pausedSince: paused ? ago(120) : null, heldCount: 0,
+    return { ok: true, projectId: id, paused, pausedSince: paused ? ago(120) : null, heldCount: 0, hold: null,
       sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
   }
   function settings(id: string): FactorySettingsView {
@@ -156,7 +156,7 @@ export function fixtureFor(scenario: BoardScenario) {
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
       memberLimitStrategy: scenario.startsWith("role-fallback") && scenario !== "role-fallback-lead-reassign" ? "replace" : "lead-reassign",
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings: resolved, paused: state.ok && state.paused,
-      pausedSince: state.ok ? state.pausedSince : null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
+      pausedSince: state.ok ? state.pausedSince : null, hold: null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
   }
   function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
     let cards: ApprovalCard[] = [];
