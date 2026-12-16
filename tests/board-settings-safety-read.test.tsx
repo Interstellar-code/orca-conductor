@@ -1,13 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
-import { GatesSettings } from "../src/ui/board/settings/gates-settings";
-import { DecisionsSettings } from "../src/ui/board/settings/decisions-settings";
+import { defaultFactorySettings, resolveDecisionPoints, type FactorySettings } from "../src/shared/factory-settings";
+import { Gates } from "../src/ui/board/settings/sections/gates";
+import { Decisions } from "../src/ui/board/settings/sections/decisions";
+import type { SettingsSectionProps } from "../src/ui/board/settings/sections";
+
+const props = (settings: FactorySettings): SettingsSectionProps =>
+  ({ projectId: "project", settings, decisions: resolveDecisionPoints(settings), go: () => undefined, hasWorkstreams: false });
 
 describe("read-only safety settings", () => {
   it("shows saved gate values, including custom durations and the off explanation", () => {
-    const gates = { ...defaultFactorySettings().gates, planApproval: false, reworkLimit: 5, escalateAfterHours: 24 };
-    const html = renderToStaticMarkup(<GatesSettings gates={gates} />);
+    const settings = { ...defaultFactorySettings(), gates: { ...defaultFactorySettings().gates, planApproval: false, reworkLimit: 5, escalateAfterHours: 24 } };
+    const html = renderToStaticMarkup(<Gates {...props(settings)} />);
     expect(html).toContain("Plan gates are skipped.");
     expect(html).toContain("Default rework limit");
     expect(html).toContain("5 rounds");
@@ -19,7 +23,7 @@ describe("read-only safety settings", () => {
     const settings = defaultFactorySettings();
     settings.decisions.route = { fallback: "hold" };
     settings.decisions.rolestart = { fallback: "hold" };
-    const html = renderToStaticMarkup(<DecisionsSettings decisions={resolveDecisionPoints(settings)} />);
+    const html = renderToStaticMarkup(<Decisions {...props(settings)} />);
     expect(html).toContain("Inbox routing");
     expect(html).toContain("Role start");
     expect(html.match(/Hold the item for you/g)).toHaveLength(2);
@@ -27,5 +31,8 @@ describe("read-only safety settings", () => {
     expect(html).not.toContain("Duplicate check");
     expect(html).not.toContain("Stuck or out of credits");
     expect(html).not.toContain("<button");
+    expect(html).toContain("Decisions are off. Until a decision model is connected");
+    expect(html).toContain("bs-dashed");
+    expect(html).toContain('class="bs-asked"');
   });
 });

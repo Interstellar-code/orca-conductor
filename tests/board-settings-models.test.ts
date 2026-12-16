@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultFactorySettings, type RoutingRule } from "../src/shared/factory-settings";
 import type { IntakeAutomationRow } from "../src/shared/intake";
 import type { FactorySummary, RouteTargetsView, RoutingView } from "../src/shared/views";
-import { buildAutomationRows } from "../src/ui/board/settings/automations-model";
+import { buildAutomationRows, lastRunText } from "../src/ui/board/settings/automations-model";
 import { buildRoutingRule, buildRoutingRows, type RuleDraft } from "../src/ui/board/settings/rules-model";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
@@ -71,6 +71,25 @@ describe("automation rows", () => {
     const disabledHandoff = { ...summaryRows[0], enabled: false };
     expect(buildAutomationRows(intake, undefined, { automations: [summaryRows[2], disabledHandoff] }, now).rows).toEqual([]);
     expect(buildAutomationRows(intake, undefined, { automations: [summaryRows[0]] }, now).rows.map(({ name }) => name)).toEqual(["Stage hand-off"]);
+  });
+});
+
+describe("last run text", () => {
+  it("reads a successful run as age, reason and detail without the word ran", () => {
+    expect(lastRunText({ state: "ran", age: "1 min ago", reason: null, detail: "3 routed" })).toBe("1 min ago · 3 routed");
+    expect(lastRunText({ state: "ran", age: "1 min ago", reason: "github not configured", detail: null })).toBe("1 min ago · github not configured");
+    expect(lastRunText({ state: "ran", age: "1 min ago", reason: null, detail: null })).toBe("1 min ago");
+  });
+
+  it("keeps the word for skipped and error runs", () => {
+    expect(lastRunText({ state: "skipped", age: "2 min ago", reason: null, detail: null })).toBe("skipped · 2 min ago");
+    expect(lastRunText({ state: "error", age: "3 min ago", reason: "offline", detail: "No connection" })).toBe("error · 3 min ago · offline · No connection");
+  });
+
+  it("names states that have no recorded run", () => {
+    expect(lastRunText({ state: "never" })).toBe("Never");
+    expect(lastRunText({ state: "unavailable" })).toBe("History unavailable");
+    expect(lastRunText({ state: "loading" })).toBe("Loading history…");
   });
 });
 
