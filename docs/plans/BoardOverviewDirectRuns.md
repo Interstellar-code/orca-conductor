@@ -6,7 +6,7 @@ Decision (Rohit, 2026-12-16): add a "Direct runs" group on the right, under Shar
 
 ## Behaviour
 
-1. A direct run is a live run in the shown project without a factory item, including a team that is still starting. Use the same source and status rules as the Runs tab (`boardRuns` in `src/worker/board-runs.ts`, rows with `factory: null` that have not ended), so both tabs always agree. Do not copy those rules.
+1. A direct run is a live run in the shown project without a factory item, including a team that is still starting. Use the same source and status rules as the Runs tab (`boardRuns` in `src/worker/board-runs-api.ts`). Among live rows, exclude those with a factory item and those the factory started before a run record exists. Do not copy the Runs status rules.
 2. Return them in their own field of `BoardOverviewView` (for example `directRuns`), not as another entry in `groups`: two direct runs can use the same team, and a direct run can use a team that also has a workstream card. Key cards by run id. The workstream card, its state and its arrows do not change.
 3. Group heading: "Direct runs" with "2 running" or "1 running" in the count pill, in the neutral Shared colour. Add "Direct runs" to the legend only while the group shows.
 4. Card: same size and style as a team card. Team name and state chip on the first line (working, waiting, needs you); run title and task progress ("3 of 8 tasks", when there are tasks) on the second. Long text shortens with an ellipsis and a tooltip.

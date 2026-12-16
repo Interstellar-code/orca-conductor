@@ -138,6 +138,13 @@ export interface OverviewGroup {
   shared: boolean;
   teams: OverviewTeam[];
 }
+export interface OverviewDirectRun {
+  id: string;
+  team: string | null;
+  title: string;
+  status: "working" | "waiting" | "needs";
+  tasks: { done: number; total: number };
+}
 export interface BoardOverviewView {
   at: string;
   since: string;
@@ -148,8 +155,9 @@ export interface BoardOverviewView {
   you: { waiting: number; approvedToday: number };
   automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean };
   groups: OverviewGroup[];
+  directRuns: OverviewDirectRun[];
   edges: OverviewEdge[];
-  errors: { events: string | null; teams: string | null };
+  errors: { events: string | null; teams: string | null; directRuns: string | null };
 }
 
 export interface TakenOverRow {
