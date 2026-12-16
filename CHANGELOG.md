@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.8] - 2026-12-16
+### Changed
+- Orca downloads only the files the plugin needs: 45 files and about 10.6 MB instead of the full repository at about 49 MB. Releases are published to a small `install` branch; `main` stays the full source. From this release the tag `vX.Y.Z` names the commit on `install` and `source/vX.Y.Z` the commit on `main` ([#259](https://github.com/Interstellar-code/orca-conductor/pull/259)).
+
+No change to how Conductor works. See the [0.12.8 release notes](docs/releases/0.12.8.md).
+
 ## [0.12.7] - 2026-12-16
 ### Changed
 - The Factory Board Archive follows its approved design: one filter line, a full-height list and detail, clearer actions, and empty states that say what to do ([#257](https://github.com/Interstellar-code/orca-conductor/pull/257)).
