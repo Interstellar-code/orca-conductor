@@ -60,14 +60,14 @@ async function openBoard({ createBoardApi, project }, input, shown) {
   const tabs = [];
   const adapter = {
     orca: { host: { call: async (method, params) => {
-      if (method === "project.list") return { projects: [{ id: "project", name: "web", path: project, hostId: "local" }] };
+      if (method === "project.list") return { projects: [{ id: "web", name: "web", path: project, hostId: "local" }] };
       if (method === "workspace.open") { shown = params.workspaceId; return { opened: true }; }
       throw new Error(`The demo has no answer for ${method}.`);
     } } },
     focusedWorkspace: async () => ({ workspaceId: shown }),
     listWorkspaces: async () => [
-      { id: "main", projectId: "project", path: project, hostId: "local" },
-      { id: "feature", projectId: "project", path: join(project, "feature"), hostId: "local" },
+      { id: "main", projectId: "web", path: project, hostId: "local" },
+      { id: "feature", projectId: "web", path: join(project, "feature"), hostId: "local" },
     ],
     openFile: async (workspaceId, path) => { tabs.push({ workspaceId, path }); },
   };

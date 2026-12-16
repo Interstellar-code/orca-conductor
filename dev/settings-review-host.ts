@@ -22,7 +22,10 @@ export function settingsReviewHost(root: string, changed: (event: string, value:
   }, async () => inScope, async ({ command }, recheck) => updateFactorySettings(root, current => {
     const result = validateSettingsPatches(current, command.patches);
     return result.ok ? result.settings : "invalid_settings";
-  }, { expectedRevision: command.revision, recheck }));
+  }, { expectedRevision: command.revision, recheck }).then(result => {
+    if (result.ok) changed("changed", { runs: [] });
+    return result;
+  }));
   return {
     async settings() {
       const result = await readFactorySettings(root);

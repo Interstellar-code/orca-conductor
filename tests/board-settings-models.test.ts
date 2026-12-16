@@ -152,6 +152,6 @@ describe("Add rule form", () => {
     { draft: { field: "kind", values: ["feature", "bug", "chore", "bug"], target }, path: "when.kinds", code: "too_long" },
     { draft: { field: "kind", values: ["feature"], target: null }, path: "goesTo", code: "required" },
   ])("rejects invalid $path with $code", ({ draft, path, code }) => {
-    expect(buildRoutingRule(draft, [])).toEqual({ ok: false, issues: [{ path, code }] });
+    expect(buildRoutingRule(draft, [])).toEqual({ ok: false, issues: [{ path: path.split("."), code }] });
   });
 });

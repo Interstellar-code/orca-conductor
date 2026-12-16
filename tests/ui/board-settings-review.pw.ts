@@ -15,20 +15,24 @@ async function setup(board: Page, sidebar: Page, width = 1400) {
   // Playwright's loader cannot import the worker's JSON dependency; load an isolated Node bundle instead.
   const { settingsReviewHost } = await import(pathToFileURL(bundle).href) as { settingsReviewHost: typeof SettingsReviewHost };
   const host = settingsReviewHost(root, (event, value) => {
+    if (event === "changed") void board.evaluate(() => {
+      (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
+    }).catch(() => {});
     void sidebar.evaluate(({ event, value }) => {
       const frame = window as unknown as { __settingsEvent?: (event: string, value: unknown) => void };
       frame.__settingsEvent?.(event, value);
     }, { event, value }).catch(() => {});
   });
+  let sidebarOpened = 0;
   const bind = (page: Page, surface: "board" | "sidebar") => page.exposeFunction("__settingsWorker", (name: string, input: unknown) => {
     if (name === "api.factorySettings") return host.settings();
-    if (name === "api.openConductorPanel") return null;
+    if (name === "api.openConductorPanel") { sidebarOpened++; return null; }
     return host.request(name, input, surface);
   });
   await bind(board, "board"); await bind(sidebar, "sidebar");
   await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
   await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "settings", width });
-  return { root, host, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
+  return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
 }
 const section = (page: Page, name: string) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: new RegExp(`^${name}(?: Unsaved changes)?$`) });
 
@@ -50,6 +54,7 @@ for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Setti
       if (process.platform === "darwin") await expect(card).toHaveScreenshot("settings-sidebar-review.png", { mask: [card.locator("header span"), card.locator(".small.muted")] });
     }
     await page.getByRole("button", { name: "Open Conductor sidebar" }).click();
+    expect(env.sidebarOpened).toBe(1);
     if (action === "Cancel") await page.getByRole("button", { name: "Cancel", exact: true }).click();
     else await card.getByRole("button", { name: action }).click();
     await expect(card).toHaveCount(0);
@@ -65,8 +70,24 @@ for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Setti
   } finally { await env.close(); await sidebar.close(); }
 });
 
+test("confirmed intake changes refresh the board strip", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setup(page, sidebar);
+  try {
+    await section(page, "Intake").click();
+    await page.getByRole("switch", { name: "Manual requests" }).click();
+    await page.getByRole("button", { name: "Review changes" }).click();
+    await sidebar.getByRole("region", { name: "Review settings change" }).getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.locator(".fb-strip")).not.toContainText("Manual");
+    await expect(page.locator(".fb-header").getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+  } finally { await env.close(); await sidebar.close(); }
+});
+
 test("unanswered review expires without saving", async ({ page, context }) => {
-  test.setTimeout(75_000);
+  const { mock } = await import("node:test");
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-12-08T17:00:00Z") });
   const sidebar = await context.newPage();
   const env = await setup(page, sidebar);
   try {
@@ -75,11 +96,12 @@ test("unanswered review expires without saving", async ({ page, context }) => {
     await label.fill("ready");
     await page.getByRole("button", { name: "Review changes" }).click();
     await expect(sidebar.getByRole("region", { name: "Review settings change" })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "expired" })).toBeVisible({ timeout: 65_000 });
+    mock.timers.tick(60_000);
+    await expect(page.getByRole("status").filter({ hasText: "expired" })).toBeVisible();
     await expect(label).toHaveValue("ready");
     const saved = await env.host.settings();
     expect(saved.ok && saved.source).toBe("defaults");
-  } finally { await env.close(); await sidebar.close(); }
+  } finally { mock.timers.reset(); await env.close(); await sidebar.close(); }
 });
 
 test("stale review preserves draft and reads the changed file", async ({ page, context }) => {
