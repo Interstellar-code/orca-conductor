@@ -81,6 +81,13 @@ export function roleSkillWarnings(scan: SkillsScan | null, role: Pick<Role, "age
 
 const displayAgents = new Map(Object.entries({ claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" }));
 
+/**
+ * The one switch for the stage skill check on screen: the Settings › Skills row "When a stage's skill is
+ * missing" and the wording that promises a stop. Set it to true once F19 tasks 5 and 6 make stages stop.
+ * The saved `skills.stageCheck` value and its schema do not depend on it.
+ */
+export const STAGE_SKILL_CHECK_LIVE: boolean = false;
+
 export function stageSkillProblems(
   scan: SkillsScan | null,
   block: Pick<TeamBlock, "title" | "skills">,

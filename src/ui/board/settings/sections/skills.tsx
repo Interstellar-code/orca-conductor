@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties } from "react";
 import { SURFACES } from "../../../../shared/agents";
 import { SETTINGS_TITLES, settingsPathEntry } from "../../../../shared/board-settings";
 import { capabilityPlan, ENFORCEMENT } from "../../../../shared/capabilities";
-import { skillNameKey, type SkillReadErrorKind, type SkillsView } from "../../../../shared/skills";
+import { skillNameKey, STAGE_SKILL_CHECK_LIVE, type SkillReadErrorKind, type SkillsView } from "../../../../shared/skills";
 import { t } from "../../../i18n";
 import { Badge, Banner, Button, Icon } from "../../../kit";
 import { call } from "../../../orca";
@@ -62,7 +62,7 @@ function Warnings({ entries, problems }: SkillsView) {
     group.set(key, row?.name ?? name);
   }
   return <>
-    {!!missing.size && <Banner tone="warn">{t("skills.missing", { count: missing.size, names: list.format([...missing.values()]) })}</Banner>}
+    {!!missing.size && <Banner tone="warn">{t(STAGE_SKILL_CHECK_LIVE ? "skills.missingStops" : "skills.missing", { count: missing.size, names: list.format([...missing.values()]) })}</Banner>}
     {!!unavailable.size && <Banner tone="warn">{t("skills.unavailable", { names: list.format([...unavailable.values()]) })}</Banner>}
   </>;
 }
@@ -124,12 +124,12 @@ export function Skills({ projectId, settings, go, draft, disabled }: SettingsSec
     {mcpOff && <p className="bs-note">{t("skills.mcpOff")}</p>}
     {value && (hasCachedRows || (age && !failures.length)) && <SkillsTable view={value} go={go} />}
     {value && <Warnings {...value} />}
-    <dl className="bs-rows bs-note-box"><div>
+    {STAGE_SKILL_CHECK_LIVE && <dl className="bs-rows bs-note-box"><div>
       <dt>{label}<small>{t(draft.read(path) === "warn" ? "skills.stageCheck.warnHint" : "skills.stageCheck.hint")}</small>
         <Unsaved draft={draft} path={path} saved={saved} /><FieldError draft={draft} path={path} />
       </dt>
       <dd><SelectField draft={draft} path={path} label={label} saved={saved} disabled={disabled} choices={choices} /></dd>
-    </div></dl>
+    </div></dl>}
     <p className="bs-note"><strong>{t("skills.helpTitle")}</strong> {help}</p>
   </section>;
 }
