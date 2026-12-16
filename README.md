@@ -116,7 +116,7 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 
 Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
 
-Limits are shared across projects on this Mac and survive restarts in `~/.orca-conductor/limits.json`. A limit expires at the reported reset time; if none is known, Conductor assumes the model is free 60 minutes after the last hit. The owner phrase list, `agents.<agent>.limitPhrases` in the project's root `.conductor/factory.json`, requires the later settings schema. Do not add it to the current settings file.
+Limits are shared across projects on this Mac and survive restarts in `~/.orca-conductor/limits.json`. A model limit affects that model; an account limit affects all models of that account. A limit expires at the reported reset time; if none is known, Conductor assumes it is free 60 minutes after the last hit. Add owner phrases in `agents.<agent>.limitPhrases` in the project's root `.conductor/factory.json`.
 
 ```sh
 orca-conductor limits                    # active limits, earliest expiry first
@@ -124,7 +124,9 @@ orca-conductor limits --json             # details, including built-in phrases a
 orca-conductor limits clear <model|key>   # clear one recorded limit
 ```
 
-Use the exact model name from launch, or the key `<agent>:<model>` (`<agent>:default` when no model was specified). If a model name matches more than one key, use the key. A damaged or unreadable state file is reported alongside any limits still known in memory. Clearing a record does not reset the provider's quota. Detection does not switch models, stop agents or restart them; that requires the later fallback feature.
+Use the exact model name from launch, or the key `<agent>:<model>` (`<agent>:default` when no model was specified). If a model name matches more than one key, use the key. A damaged or unreadable state file is reported alongside any limits still known in memory. Clearing a record does not reset the provider's quota.
+
+The member limit policy can wait, switch, or ask the lead. The current safe switch strategy waits until the member is proven idle, then leaves its tasks open and asks the lead to reassign them; it does not automatically start a replacement. Automatic replacement is available only after the owner verifies the required Orca shutdown and replacement checks and enables it. A lead that hits a limit is not restarted by this feature.
 
 ### Approvals queue
 
@@ -203,6 +205,20 @@ orca-conductor factory pending [--project <id|path>]
 - `intake.github.repository` (default `null`): `owner/repository` for GitHub intake.
 - `intake.sweepMinutes` (default `5`, range `1`–`60`): how often the worker sweeps each project on its own, in minutes. The same interval is what the `intake automations` specification asks for.
 - `gates.planApproval`, `gates.reworkLimit`, `gates.escalateAfterHours`, `gates.runReleaseStage`: the gate and guardrail settings, listed under [Gates, limits, and pause](#gates-limits-and-pause).
+
+The following sections have defaults even when absent. Sections at their defaults are omitted when settings are saved. Older workers reject a file containing any of these keys; a file without them remains readable by older workers.
+
+- `agents` (default `{}`): per-agent settings; an entry defaults to `on: true`, `models: []`, `defaultEffort: null`, `atOnce: null`, and `limitPhrases: []`.
+- `fallbacks` (default `{}`): model keys mapped to up to two distinct fallback model keys; a chain cannot contain its own key.
+- `onLimit` (default `{ "policy": "wait-or-switch", "waitMaxMinutes": 30 }`): `switch` switches immediately; `wait-or-switch` waits for a known reset within the limit, otherwise switches; `ask` leaves the decision to the lead. A model is waited on at most once per run. Switching currently uses the safe reassignment strategy described under [Model usage limits](#model-usage-limits).
+- `capacity` (default `{ "itemsInFlight": 6, "perWorkstream": {} }`).
+- `quietHours` (default `{ "enabled": false, "from": "22:00", "to": "07:00" }`).
+- `stallWatch` (default `{ "enabled": true, "silentMinutes": 15, "maxNudges": 2 }`).
+- `digest` (default `{ "enabled": true, "at": "18:00" }`).
+- `notifications` (default `{ "gateWaits": true, "escalations": true, "limits": true, "escalationIssueComment": false, "duringQuietHours": "hold" }`).
+- `skills` (default `{ "stageCheck": "escalate" }`).
+
+Capacity, quiet hours, stall watch, digest, notifications and skills settings are reserved for later features; their presence does not enable those features in this build.
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. A valid pause stops claims and background audit replay. `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."). Explicit Add and Send still work and can record their own confirmed effects. Corrupt or unreadable pause or settings state fails closed with exit `1`; a precheck may record an operational error without replaying intake audits.
 
