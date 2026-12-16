@@ -1,24 +1,36 @@
 import type { z } from "zod";
 import { FactorySettingsSchema, type FactorySettings } from "./factory-settings";
 
-export const PATCHABLE_PATHS = {
-  "intake.github.enabled": "intake",
-  "intake.github.label": "intake",
-  "intake.github.repository": "intake",
-  "intake.manual.enabled": "intake",
-  "archive.keepDays": "archive",
-  "archive.keepAtLeast": "archive",
-  "gates.planApproval": "gates",
-  "gates.reworkLimit": "gates",
-  "gates.escalateAfterHours": "gates",
-  "decisions.route.fallback": "decisions",
-  "decisions.plancheck.fallback": "decisions",
-  "decisions.exit.fallback": "decisions",
-  "decisions.cmdcheck.fallback": "decisions",
-  "decisions.uicheck.fallback": "decisions",
-  "decisions.docscheck.fallback": "decisions",
-  "decisions.rolestart.fallback": "decisions",
-} as const;
+export type SettingsPath = readonly string[];
+export interface SettingsPathEntry {
+  path: readonly (string | ((segment: string) => boolean))[];
+  section: string;
+  label(path: SettingsPath): string;
+  valueText(value: unknown, path: SettingsPath): string;
+}
+const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
+const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
+const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
+export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
+  ...([
+    [["intake", "github", "enabled"], "intake", "GitHub intake"],
+    [["intake", "github", "label"], "intake", "GitHub label"],
+    [["intake", "github", "repository"], "intake", "GitHub repository"],
+    [["intake", "manual", "enabled"], "intake", "Manual intake"],
+    [["archive", "keepDays"], "archive", "Keep for"],
+    [["archive", "keepAtLeast"], "archive", "Keep at least"],
+    [["gates", "planApproval"], "gates", "Plan approval"],
+    [["gates", "reworkLimit"], "gates", "Rework limit"],
+    [["gates", "escalateAfterHours"], "gates", "Escalate after"],
+  ] as [string[], string, string][]).map(([path, section, label]) => ({ path, section, label: () => label, valueText: text })),
+  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
+    valueText: (value: unknown) => typeof value === "string" ? decisionValues[value] ?? value : text(value) })),
+];
+export function settingsPathEntry(path: SettingsPath, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): SettingsPathEntry | undefined {
+  if (!path.length || path.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return undefined;
+  return registry.find((entry) => entry.path.length === path.length && entry.path.every((part, i) => typeof part === "string" ? part === path[i] : part(path[i]!)));
+}
+const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
   capacity: "F17",
@@ -30,26 +42,21 @@ export const HIDDEN_SECTIONS = {
 } as const;
 
 export interface SettingsIssue {
-  path: string;
+  path: string[];
   code: "required" | "too_short" | "too_long" | "bad_format" | "out_of_range" | "not_allowed" | "unknown_path";
 }
 
 export const REMOVE = Symbol("remove setting");
 type SettingsDocument = z.input<typeof FactorySettingsSchema>;
-type PatchablePath = keyof typeof PATCHABLE_PATHS;
-type PatchValidation = { ok: true; settings: FactorySettings } | { ok: false; issues: SettingsIssue[] };
+type PatchValidation<T = FactorySettings> = { ok: true; settings: T } | { ok: false; issues: SettingsIssue[] };
 
-const labelPath = "intake.github.label";
-const repositoryPath = "intake.github.repository";
-
-function isPatchable(path: string): path is PatchablePath {
-  return Object.hasOwn(PATCHABLE_PATHS, path);
-}
+const labelPath = ["intake", "github", "label"];
+const repositoryPath = ["intake", "github", "repository"];
 
 // The result is a draft, not a parsed document: REMOVE must leave the key absent.
-export function applyPatch(settings: SettingsDocument, path: string, value: unknown): unknown {
-  if (!isPatchable(path)) throw new Error("Unregistered Settings path");
-  const parts = path.split(".");
+export function applyPatch(settings: unknown, path: SettingsPath, value: unknown, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): unknown {
+  if (!settingsPathEntry(path, registry)) throw new Error("Unregistered Settings path");
+  const parts = path;
   const update = (object: Record<string, unknown>, index: number): Record<string, unknown> => {
     const key = parts[index]!;
     if (index === parts.length - 1) {
@@ -82,33 +89,34 @@ function settingsIssueCode(issue: z.core.$ZodIssue): SettingsIssue["code"] {
   }
 }
 
-export type SettingsPatch = { path: string; value: unknown };
+export type SettingsPatch = { path: SettingsPath; value: unknown } | { path: SettingsPath; remove: true };
 
-export function validateSettingsPatch(current: SettingsDocument, path: string, value: unknown): PatchValidation {
-  return validateSettingsPatches(current, [{ path, value }]);
+export function validateSettingsPatch(current: SettingsDocument, path: SettingsPath, value: unknown, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS, schema: typeof FactorySettingsSchema = FactorySettingsSchema): PatchValidation {
+  return validateSettingsPatches(current, [{ path, value }], registry, schema);
 }
 
-export function validateSettingsPatches(current: SettingsDocument, patches: readonly SettingsPatch[]): PatchValidation {
-  let draft: SettingsDocument = current;
+export function validateSettingsPatches<T = FactorySettings>(current: unknown, patches: readonly SettingsPatch[], registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS, schema: z.ZodType<T> = FactorySettingsSchema as unknown as z.ZodType<T>): PatchValidation<T> {
+  let draft: unknown = current;
   const seen = new Set<string>();
   for (const patch of patches) {
     const { path } = patch;
-    let { value } = patch;
-    if (!isPatchable(path) || seen.has(path)) return { ok: false, issues: [{ path, code: "unknown_path" }] };
-    seen.add(path);
-    if (value === undefined) return { ok: false, issues: [{ path, code: "required" }] };
-    if (path === labelPath && typeof value === "string") {
+    let value = "remove" in patch ? REMOVE : patch.value;
+    const key = JSON.stringify(path);
+    if (!settingsPathEntry(path, registry) || seen.has(key)) return { ok: false, issues: [{ path: [...path], code: "unknown_path" }] };
+    seen.add(key);
+    if (value === undefined) return { ok: false, issues: [{ path: [...path], code: "required" }] };
+    if (samePath(path, labelPath) && typeof value === "string") {
       const label = value.trim();
-      if (label.includes(",")) return { ok: false, issues: [{ path, code: "not_allowed" }] };
+      if (label.includes(",")) return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
       value = label;
     }
-    if (path === repositoryPath && value === "") value = null;
-    draft = applyPatch(draft, path, value) as SettingsDocument;
+    if (samePath(path, repositoryPath) && value === "") value = null;
+    draft = applyPatch(draft, path, value, registry);
   }
-  const parsed = FactorySettingsSchema.safeParse(draft);
+  const parsed = schema.safeParse(draft);
   if (!parsed.success) {
     return { ok: false, issues: parsed.error.issues.map((issue) => ({
-      path: issue.path.join("."), code: settingsIssueCode(issue),
+      path: issue.path.map(String), code: settingsIssueCode(issue),
     })) };
   }
   return { ok: true, settings: parsed.data };
@@ -119,7 +127,7 @@ export function settingsMessage({ path, code }: SettingsIssue): {
   params?: Record<string, string | number>;
 } {
   const key = `board.settings.err.${code}` as const;
-  if (path === labelPath && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
-  if (path === repositoryPath && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
+  if (samePath(path, labelPath) && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
+  if (samePath(path, repositoryPath) && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
   return { key };
 }
