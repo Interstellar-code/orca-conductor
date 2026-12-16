@@ -177,11 +177,14 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
   const last = view?.last;
   const result = outcome?.lease === lease ? outcome.result : undefined;
   const alreadyShown = result?.ok && !!result.worktreePath && result.last?.actionId === last?.actionId;
+  // The banner already says it, with its age and Undo. Errors, take-over and brief confirmations keep their own notice.
+  const repeated = !!last && !!result?.ok && !result.worktreePath && !result.briefConfirmation
+    && result.last?.actionId === last.actionId && result.message === last.message;
   return <section className="stack">
     {last && (last.worktreePath
       ? !alreadyShown && <TakeOverNotice key={last.actionId} message={last.message} path={last.worktreePath} workspaceId={last.workspaceId} />
       : <UndoBanner last={last} onUndo={() => void undo(last)} busy={undoing} now={now} />)}
-    {result && <ApprovalResultNotice result={result} />}
+    {result && !repeated && <ApprovalResultNotice result={result} />}
     <h2 className="h2" title={t("approvals.countDefinition")}>{header}</h2>
     <div role="group" aria-label={t("approvals.filters.label")}>
       <FilterPills value={filter} options={filters.map((value) => ({ value, label: t(`approvals.filters.${value}`) }))} onChange={select} />

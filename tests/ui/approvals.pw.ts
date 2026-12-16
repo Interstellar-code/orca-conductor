@@ -83,6 +83,7 @@ test.describe("F16.3 limits approvals", () => {
         }
         await expect(article).toHaveCount(0);
         expect(host.results).toMatchObject([{ ok: true }]);
+        if (action === "retry") await expect(panel(page).getByText(/Retry accepted/)).toHaveCount(1);
         const calls = await page.evaluate(() => {
           const harness = window as unknown as ApprovalHarness;
           return harness.__limitsRequests;
@@ -439,6 +440,12 @@ test("an All-projects action and its Undo use only the global selector", async (
     allProjects: true, cardId: release.id, revision: release.revision,
   }]);
   await expect(panel(page).getByText("You can undo this until the next block starts.")).toBeVisible();
+  const { message } = await page.evaluate(async () => {
+    const host = window as unknown as ApprovalHarness;
+    const { last } = await host.orca.plugin.request("api.approvals", { allProjects: true }) as { last: { message: string } };
+    return last;
+  });
+  await expect(panel(page).getByText(message)).toHaveCount(1);
   await panel(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(card).toHaveCount(1);
   expect(await workerCalls(page, "undoLast")).toEqual([{ allProjects: true, actionId: "action-2" }]);
