@@ -14,6 +14,7 @@ import type { BoardGo } from "../tabs";
 import { BlockFields, scopedCommands, type EditContext } from "./inspector-shell";
 import { cloneDraft, duplicateBlock, freeId, newBlock, outgoingBranches, removeBlock, setLink, slugFor, type Draft, type PaletteKind } from "./edit-model";
 import { buildFlowModel, type FlowModelInput } from "./model";
+import { fitViewport, flowExtent } from "./fit-view";
 import { edgeTypes, liveText, nodeTypes, type WorkstreamEdge, type WorkstreamNode } from "./flow-elements";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
@@ -306,9 +307,7 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
   function fit() {
     const viewport = canvas.current?.getBoundingClientRect();
     if (!viewport) return;
-    const { x, y, width, height } = model.bounds;
-    const zoom = Math.max(.8, Math.min(1, (viewport.width - 24) / Math.max(1, width), (viewport.height - 24) / Math.max(1, height)));
-    void instance.current?.setViewport({ x: 12 - x * zoom, y: Math.max(12, (viewport.height - height * zoom) / 2) - y * zoom, zoom });
+    void instance.current?.setViewport(fitViewport(flowExtent(model.nodes, model.edges), { width: viewport.width, height: viewport.height, minZoom, maxZoom: 1 }));
   }
   function center(id: string) {
     const node = instance.current?.getNode(id);
