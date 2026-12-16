@@ -66,17 +66,18 @@ export function boardSkillsView(scenario: string): SkillsView {
   const problems: SkillsView["problems"] = scenario.startsWith("ws-block-skill-")
     ? [{ name: missing, kind: "skill", agents: isPartial ? ["claude"] : ["claude", "codex"], allMissing: !isPartial, label: "stage Build", route }]
     : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: designRoute }];
-  const unreadable = { kind: "failed" as const, text: "Orca could not read skills." };
+  const skillFailure = scenario === "skills-agent-unreadable" ? { kind: "unreadable" as const, text: "The Orca CLI returned unreadable output." }
+    : scenario === "skills-rescan-failed-after-good" ? { kind: "failed" as const, text: "The Orca CLI call failed." } : null;
   const never = scenario === "skills-never-scanned" || scenario === "role-unknown-scan";
-  const failed = scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good";
+  const failed = skillFailure !== null;
   const scan: SkillsScan = {
     scannedAt: never ? null : ago(2), scanning: scenario === "skills-scanning", cli: scenario === "skills-cli-missing" ? "missing" : "ok",
     agents: {
-      claude: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(failed ? { skillsError: unreadable } : {}) },
-      codex: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(failed ? { skillsError: unreadable } : {}) },
+      claude: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(skillFailure ? { skillsError: skillFailure } : {}) },
+      codex: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(skillFailure ? { skillsError: skillFailure } : {}) },
       gemini: { skills: "unsupported", mcp: "unsupported" }, opencode: { skills: "unsupported", mcp: "unsupported" }, omp: { skills: "unsupported", mcp: "unsupported" },
     },
-    entries: never || scenario === "skills-agent-unreadable" ? [] : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
+    entries: never ? [] : scenario === "skills-agent-unreadable" ? entries.filter((entry) => entry.kind === "mcp") : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
     sharedSkillNames: [],
   };
   const confirmed = never || scenario === "skills-cli-missing" || failed ? [] : problems;
