@@ -1497,7 +1497,7 @@ export async function replacementBusy(intent: ReplacementIntent): Promise<string
     // Closure ends Conductor's bookkeeping, not the agents' turns.
     const closed = run.status === "closed";
     for (const member of run.members) {
-      if (member.limit?.outcome === "stopping") return member.title;
+      if (member.limit?.outcome === "stopping" && (!closed || limitRecovery.has(`${run.id}/${member.agentId}`))) return member.title;
       if (member.closedAt) continue;
       const id = member.agentId;
       const assigned = member.state === "working" || member.state === "attention";
@@ -1508,12 +1508,12 @@ export async function replacementBusy(intent: ReplacementIntent): Promise<string
           /^[^\s:]+$/.test(handleSession) ? handleSession : undefined);
         if (live !== "gone" && (closed ? live !== "done" : live === null || assigned || live === "working" || live === "blocked")) return member.title;
       } else {
-        const live = adapter.stateOf(id);
-        if (closed) {
-          if (live === "done" || !await adapter.terminalAlive(id)) continue;
-          if (live || !run.workspaceId || !(await adapter.listAgents(run.workspaceId))
-            .some((row) => row.terminalId === id && row.state === "done")) return member.title;
-        } else if ((assigned || live === "working" || live === "blocked") && await adapter.terminalAlive(id)) return member.title;
+        if (!await adapter.terminalAlive(id)) continue;
+        if (!closed && assigned) return member.title;
+        const live = adapter.stateOf(id)
+          ?? (run.workspaceId ? (await adapter.listAgents(run.workspaceId)).find((row) => row.terminalId === id)?.state : null)
+          ?? await adapter.probeState(id);
+        if (live !== "done" && live !== "waiting") return member.title;
       }
     }
     if (isStaffing(run.id)) return "A teammate still starting";

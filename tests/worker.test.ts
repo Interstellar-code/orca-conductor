@@ -1047,6 +1047,69 @@ describe("factory lead limit handling", () => {
     expect(fake.launched).toHaveLength(2);
   });
 
+  it.each(["working", "missing output", "stale"] as const)("checks uncached terminal members after worker reload (%s)", async (response) => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = "builder";
+    const at = clock();
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    fake.idle(original);
+    const fakeAlive = fake.terminalAlive.bind(fake);
+    vi.spyOn(fake, "terminalAlive").mockImplementation((terminalId) => terminalId === id
+      ? OrcaAdapter.prototype.terminalAlive.call(fake, id) : fakeAlive(terminalId));
+    let quiet = false;
+    const runCli = fake.runCli.bind(fake);
+    vi.spyOn(fake, "runCli").mockImplementation(async (args) => {
+      if (args?.[0] !== "terminal" || args[1] !== "show" || args[3] !== id) return runCli(args);
+      if (!quiet && response === "stale") throw Object.assign(new Error("terminal_handle_stale"), { code: "terminal_handle_stale" });
+      return { terminal: { connected: true, writable: true,
+        lastOutputAt: quiet ? Date.now() - 60_000 : response === "working" ? Date.now() : undefined } };
+    });
+    const restarted = connect();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(1);
+      quiet = true;
+      vi.setSystemTime(Date.now() + 11_000);
+      await restarted.tick();
+      await restarted.tick();
+      expect(fake.launched).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["working", "blocked"] as const)("waits for a closed run's chat member when scoped host says %s", async (busy) => {
+    let memberState: "working" | "blocked" | "done" = busy;
+    const call = vi.fn(async () => ({ agents: [{ sessionId: "member", state: memberState }] }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const at = clock();
+    const id = "structured-agent-session-member";
+    // A closed run's stale assigned state no longer updates; exact host state must settle it.
+    await store.mutate(run!.id, (current) => upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at));
+    await emit(hit());
+    await store.mutate(run!.id, (current) => endRun(current, { endReason: "lead-gone", now: clock() }));
+    store = new Store(dir());
+    await store.load();
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    memberState = "done";
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(2);
+  });
+
   it("requires two consecutive scoped answers before treating a busy chat member as gone", async () => {
     let agents: { sessionId: string; state: string }[] | undefined;
     const call = vi.fn(async (_method: string, _args?: unknown) => {

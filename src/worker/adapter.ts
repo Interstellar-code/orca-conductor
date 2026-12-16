@@ -333,8 +333,10 @@ export class OrcaAdapter {
     let state: AgentState | null = null;
     try {
       const result = await this.runCli<{ terminal: { connected?: boolean; lastOutputAt?: number; agentIdentity?: string | null } }>(["terminal", "show", "--terminal", terminalId], 15_000);
-      const quiet = Date.now() - (result.terminal.lastOutputAt ?? 0);
-      state = result.terminal.connected === false ? null : quiet > 15_000 ? "done" : "working";
+      const { connected, lastOutputAt } = result.terminal;
+      if (connected === true && typeof lastOutputAt === "number" && Number.isFinite(lastOutputAt) && lastOutputAt > 0) {
+        state = Date.now() - lastOutputAt > 15_000 ? "done" : "working";
+      }
     } catch {
       state = null;
     }
