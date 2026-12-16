@@ -705,7 +705,7 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 <span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:28px">#51 Intake through Orca automations · EGM round 2</span>
 </button>
 <button type="button" onClick="{{ ovRun36 }}" aria-label="plan-build: open the run for #36" style="position:absolute;left:906px;top:84px;width:394px;height:54px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left;padding:7px 11px;border-radius:8px;border:1px solid color-mix(in srgb, #60a5fa 35%, #2a2f37);background:color-mix(in srgb, #60a5fa 7%, #161a20);cursor:pointer;">
-<span style="display:flex;align-items:center;gap:8px"><span style="width:20px;height:20px;border-radius:5px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #60a5fa 18%, transparent);color:#60a5fa"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span><span class="mono" style="font-weight:650;font-size:12.5px">plan-build</span><span style="flex:1"></span><span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:#f5a524"><span style="width:7px;height:7px;border-radius:50%;background:#f5a524;box-shadow:0 0 0 3px color-mix(in srgb, #6d8cff 25%, transparent)"></span>{{ ovLimitLabel }}</span><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
+<span style="display:flex;align-items:center;gap:8px"><span style="width:20px;height:20px;border-radius:5px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #60a5fa 18%, transparent);color:#60a5fa"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span><span class="mono" style="font-weight:650;font-size:12.5px">plan-build</span><span style="flex:1"></span><span style="{{ ovBuildStatusStyle }}"><span style="width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb, currentColor 25%, transparent)"></span>{{ ovLimitLabel }}</span><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></span>
 <span style="font-size:11.5px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:28px">#36 Rebrand Ensemble to Conductor · 4 of 11 tasks</span>
 </button>
 <span style="position:absolute;left:906px;top:148px;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span style="width:8px;height:8px;border-radius:2px;background:#f472b6"></span>Support<span title="Roles across this workstream's teams" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:0 7px;height:17px;border-radius:999px;background:#232831;color:#c3cad3;text-transform:none;letter-spacing:0"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>2 teams · 5 roles</span></span><button type="button" onClick="{{ ovRun43 }}" aria-label="bug-triage: open the run for #43" style="position:absolute;left:906px;top:170px;width:394px;height:54px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left;padding:7px 11px;border-radius:8px;border:1px solid color-mix(in srgb, #f472b6 35%, #2a2f37);background:color-mix(in srgb, #f472b6 7%, #161a20);cursor:pointer;">
@@ -1065,12 +1065,12 @@ Acceptance:
 <button type="button" aria-current="{{ ss_capacityCur }}" onClick="{{ ss_capacityGo }}" style="{{ ss_capacityStyle }}">Capacity</button>
 <button type="button" aria-current="{{ ss_notificationsCur }}" onClick="{{ ss_notificationsGo }}" style="{{ ss_notificationsStyle }}">Notifications</button>
 <button type="button" aria-current="{{ ss_archiveCur }}" onClick="{{ ss_archiveGo }}" style="{{ ss_archiveStyle }}">Archive</button>
-<span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span>
-<button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button>
-<button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button>
 <span style="padding:12px 10px 4px;color:#9aa3ad">Agents and tools</span>
 <button type="button" aria-current="{{ ss_agentsCur }}" onClick="{{ ss_agentsGo }}" style="{{ ss_agentsStyle }}">Agents</button>
 <button type="button" aria-current="{{ ss_skillsCur }}" onClick="{{ ss_skillsGo }}" style="{{ ss_skillsStyle }}">Skills</button>
+<span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span>
+<button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button>
+<button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button>
 </nav>
 <sc-if value="{{ ss_automationsOn }}" hint-placeholder-val="{{ true }}">
 <section aria-label="Automations" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
@@ -1158,7 +1158,7 @@ Acceptance:
 </sc-if>
 <sc-if value="{{ ss_skillsOn }}" hint-placeholder-val="{{ false }}">
 <section aria-label="Skills" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:auto">
-<header style="display:flex;align-items:center;gap:10px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #2dd4bf 16%, transparent);color:#2dd4bf"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg></span><span style="flex:1"><h3 style="margin:0;font-size:15px">Skills</h3><span style="font-size:12px;color:#9aa3ad">What each agent can use, as Orca finds it on this Mac with <span class="mono">orca skills installed</span>. Give one to a role with its Skills switch in <button type="button" class="btn sm ghost" onClick="{{ goTeams }}">Teams › role</button>, or to a stage on the <button type="button" class="btn sm ghost" onClick="{{ goWsSetup }}">Workstreams canvas</button>.</span></span><span class="fs-badge">{{ skScanLabel }}</span><button type="button" class="btn sm" onClick="{{ skRescan }}">Rescan</button></header>
+<header style="display:flex;align-items:center;gap:10px"><span style="width:30px;height:30px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #2dd4bf 16%, transparent);color:#2dd4bf"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg></span><span style="flex:1"><h3 style="margin:0;font-size:15px">Skills</h3><span style="font-size:12px;color:#9aa3ad">What each agent can use, as Orca finds it on this Mac with <span class="mono">orca skills installed</span>. Give one to a role with its Skills switch in <button type="button" class="fs-link" onClick="{{ goTeams }}">Teams › role</button>, or to a stage on the <button type="button" class="fs-link" onClick="{{ goWsSetup }}">Workstreams canvas</button>.</span></span><span class="fs-badge">{{ skScanLabel }}</span><button type="button" class="btn sm" onClick="{{ skRescan }}">Rescan</button></header>
 <div style="display:flex;align-items:center;gap:6px"><span style="font-size:11px;font-weight:650;color:#9aa3ad">Agent</span><sc-for list="{{ skAgentFilters }}" as="f" hint-placeholder-count="6"><button type="button" aria-pressed="{{ f.pressed }}" onClick="{{ f.pick }}" style="{{ f.style }}">{{ f.label }}</button></sc-for><span style="flex:1"></span><small style="color:#9aa3ad">{{ skCount }}</small></div>
 <div class="fs-skills-grid" style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad"><span>Skill or tool</span><span>Kind</span><span>Agents that can use it</span><span>Given to</span></div>
 <div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{ skRows }}" as="k" hint-placeholder-count="9">
@@ -1254,7 +1254,7 @@ return {
 ...this.approvals(st, cards, waiting),
 ...this.header(st, waiting),
 ...this.nav(st),
-...this.overview(st),
+...this.overview(st, toggles),
 isOverview: tab === "overview",
 isWorkstreams: tab === "workstreams",
 isTeams: tab === "teams",
@@ -1641,7 +1641,8 @@ fbRows: chains.map((chain, i) => {
   const [model, ...fallbacks] = chain;
   const free = all.filter((m) => !chain.includes(m));
   const open = st.fbAdd === i && fallbacks.length < 2 && free.length > 0;
-  const limited = model === "Claude · Haiku 5.5";
+  const enabled = all.includes(model);
+  const limited = enabled && model === "Claude · Haiku 5.5";
   const set = (next) => this.setState({ fbChains: chains.map((c, j) => i === j ? next : c), fbAdd: null });
   return { model, used: used[i], open, canAdd: fallbacks.length < 2 && free.length > 0, full: fallbacks.length >= 2,
     addLabel: open ? "Close the model list" : "Add a fallback to the " + model + " chain",
@@ -1649,7 +1650,8 @@ fbRows: chains.map((chain, i) => {
     fallbacks: fallbacks.map((m) => ({ model: m, label: "Remove " + m + " from " + model, remove: () => set(chain.filter((x) => x !== m)) })),
     options: open ? free.map((m) => ({ model: m, pick: () => set([...chain, m]) })) : [],
     rowStyle: limited ? "border-color:color-mix(in srgb, #a78bfa 45%, #2a2f37);background:color-mix(in srgb, #a78bfa 6%, #0f1115)" : "",
-    now: limited ? "limited until 15:00" : "available", nowStyle: limited ? this.settingsPill("#a78bfa") : "font-size:11px;color:#30a46c"
+    now: !enabled ? "agent off" : limited ? "limited until 15:00" : "available",
+    nowStyle: !enabled ? "font-size:11px;color:#9aa3ad" : limited ? this.settingsPill("#a78bfa") : "font-size:11px;color:#30a46c"
   };
 })
 };
@@ -1735,7 +1737,7 @@ const ap = st.apDone || {};
 const stop = st.stopped || {};
 const L = [
 ["R8D3B5E2", 52, "one-off team", "Dark mode for the settings page", "", "", "", ap.ui52 ? "working" : "needs", ap.ui52 === "passed" ? "UI check passed by you · T4 goes on" : ap.ui52 ? "UI check sent back to the team" : "UI check waiting on you", "20 min", "Dec 8, 13:54", "Round 2 of 2"],
-["R8D2F0A7", 36, "plan-build", "Rebrand Ensemble to Conductor", "Development", "Build", "build", "working", "4 of 11 tasks", "1 h 10 min", "Dec 8, 13:04", "Round 1 of 2"],
+["R8D2F0A7", 36, "plan-build", "Rebrand Ensemble to Conductor", "Development", "Build", "build", st.waitingForLimitReset ? "limit-wait" : "limited", "4 of 11 tasks", "1 h 10 min", "Dec 8, 13:04", "Round 1 of 2"],
 ["R8D3A1C4", 51, "plan-review", "Intake through Orca automations", "Development", "Planning", "plan", "working", "EGM round 2", "40 min", "Dec 8, 13:34", "Round 1 of 2"],
 ["R8D3C7E1", 43, "bug-triage", "Dev load fails on .codegraph/daemon.sock", "Support", "Triage", "tri", "working", "reproducing", "12 min", "Dec 8, 14:02", "Round 1 of 2"],
 ["R8D1B2F9", 40, "bug-fix", "Fork inventory fields still talk about rebasing", "Support", "Fix", "fix", "waiting", "PR #61 checks running", "2 h", "Dec 8, 12:14", "Round 2 of 2"],
@@ -1845,15 +1847,16 @@ const ap = st.apDone || {};
 return ["ui52", "plan53", "esc46"].filter((k) => !ap[k]).length;
 }
 runsUi(st) {
-const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "var(--info)", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad" };
-const labels = { needs: "needs you", working: "working", waiting: "waiting on checks", escalated: "escalated", shipped: "shipped", ended: "ended" };
-const icons = { needs: "!", working: "▶", waiting: "◷", escalated: "▲", shipped: "✓", ended: "■" };
+const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "var(--info)", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad", limited: "#f5a524", "limit-wait": "#f5a524" };
+const labels = { needs: "needs you", working: "working", waiting: "waiting on checks", escalated: "escalated", shipped: "shipped", ended: "ended", limited: "out of credits", "limit-wait": "waiting for a reset" };
+const icons = { needs: "!", working: "▶", waiting: "◷", escalated: "▲", shipped: "✓", ended: "■", limited: "", "limit-wait": "◷" };
 const all = this.runList(st);
+const buildStatus = all.find((r) => r.id === "R8D2F0A7").status;
 const arSel = st.arRun && st.runId === st.arRun.id && !all.find((r) => r.id === st.runId) ? st.arRun : null;
 const sel = arSel || all.find((r) => r.id === st.runId) || all.find((r) => r.id === "R8D3B5E2") || all[0];
 const f = st.rf || "all";
 const isNeeds = (r) => r.status === "needs" || r.status === "escalated";
-const isWork = (r) => r.status === "working" || r.status === "waiting";
+const isWork = (r) => r.status === "working" || r.status === "waiting" || r.status === "limited" || r.status === "limit-wait";
 const ok = (r) => f === "all" || (f === "needs" ? isNeeds(r) : isWork(r));
 const chip = (on) => "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (on ? "border:1px solid #6d8cff;background:color-mix(in srgb, #6d8cff 14%, transparent);color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;");
 const badge = (tone) => "display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:" + tone + ";background:color-mix(in srgb, " + tone + " 16%, transparent)";
@@ -1879,6 +1882,8 @@ const tone = tones[sel.status];
 const rf = (k, label) => ({ ["rf_" + k]: () => this.setState({ rf: k }), ["rf_" + k + "Style"]: chip(f === k), ["rf_" + k + "Pressed"]: f === k ? "true" : "false", ["rf_" + k + "Label"]: label + " " + all.filter((r) => k === "all" || (k === "needs" ? isNeeds(r) : isWork(r))).length });
 return Object.assign({
 runs: runs, runsEmpty: !runs.length,
+ovLimitLabel: labels[buildStatus],
+ovBuildStatusStyle: "display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:" + tones[buildStatus],
 rrTitle: ttl(sel), rrMode: sel.team === "release" ? "Delegation mode" : "Team mode", rrStatus: labels[sel.status], rrIcon: icons[sel.status],
 rrStatusStyle: "display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:650;white-space:nowrap;color:" + tone + ";background:color-mix(in srgb, " + tone + " 15%, transparent)",
 rrRound: sel.round, rrId: sel.id, rrCreated: sel.created || "In Archive", rrAge: ended ? (sel.ended ? "Ended " + sel.ended : "Ended") : sel.age,
@@ -2006,17 +2011,16 @@ youNode: n + " waiting on you", youEdge: n + " waiting", approvedEdge: byYou + "
 escStrip: escN + " open", escStripStyle: "color:" + (escN ? "#e5484d" : "#9aa3ad")
 };
 }
-overview(st) {
+overview(st, t) {
 const ap = st.apDone || {};
 const q = ap.esc46 === "retry" ? ["▶ working", "#8da4ff", "#46 Reviewer effort not passed to the OMP agent · round 3"] : ap.esc46 ? ["idle", "#9aa3ad", "#46 taken over by you"] : ["▲ escalated", "#e5484d", "#46 Reviewer effort not passed to the OMP agent"];
 const paused = !!st.paused;
 return {
 ovTipOn: !st.ovTipOff, ovTipClose: () => this.setState({ ovTipOff: true }),
-ovLimitLabel: st.waitingForLimitReset ? "waiting for a reset" : "out of credits",
 ovQaLabel: q[0], ovQaDot: "width:7px;height:7px;border-radius:50%;background:" + q[1], ovQaStyle: "display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:" + q[1], ovQaText: q[2],
 ovQaBorder: "position:absolute;left:906px;top:318px;width:394px;height:54px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left;padding:7px 11px;border-radius:8px;border:1px solid " + (ap.esc46 ? "color-mix(in srgb, #34d399 35%, #2a2f37)" : "#e5484d") + ";background:color-mix(in srgb, #34d399 7%, #161a20);cursor:pointer;",
 autoNote: paused ? "Paused · nothing new starts" : "Ran 1 min ago · next in 4 min",
-autoStrip: paused ? "Paused" : this.automationRows(st).filter((a) => a.on).length + " on · last check 1 min ago",
+autoStrip: paused ? "Paused" : Number(t.tgA3On) + Number(t.tgA5On) + " on · last check 1 min ago",
 ovGh: () => this.go({ to: "inbox", from: "Overview" }),
 ovManual: () => this.go({ to: "inbox", from: "Overview" }),
 ovYou: () => this.go({ to: "approvals", from: "Overview" }),
