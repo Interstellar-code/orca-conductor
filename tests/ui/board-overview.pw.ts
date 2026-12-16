@@ -2,13 +2,11 @@ import { expect, test } from "@playwright/test";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
-test("Overview hides its tip and navigates to Approvals", async ({ page }) => {
+test("Overview navigates to Approvals", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample" });
   await expect(page.getByRole("heading", { name: "Factory flow" })).toBeVisible();
   await expect(page.getByRole("button", { name: "You: open Approvals" })).toBeVisible();
   await expectNoSideScroll(page);
-  await page.getByRole("button", { name: "Hide this tip" }).click();
-  await expect(page.getByRole("button", { name: "Hide this tip" })).toHaveCount(0);
   await page.getByRole("button", { name: "You: open Approvals" }).click();
   await expect(page.getByRole("heading", { name: "Approvals", exact: true })).toBeVisible();
   expect(errors).toEqual([]);

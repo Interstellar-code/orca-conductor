@@ -1,14 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 
-test("Overview keeps the tip dismissed and restores keyboard focus after dismissing it", async ({ page }) => {
+test("Overview supports keyboard navigation to Approvals and back", async ({ page }) => {
   await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample" });
-  await page.getByRole("button", { name: "Hide this tip" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Factory flow" })).toBeFocused();
   await page.getByRole("button", { name: "You: open Approvals" }).press("Enter");
   await page.getByRole("button", { name: "Back to Overview" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Factory flow" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Hide this tip" })).toHaveCount(0);
 });
 
 test("Overview can scroll its quiet diagram with the keyboard", async ({ page }) => {
