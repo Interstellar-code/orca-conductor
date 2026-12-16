@@ -17,10 +17,12 @@ async function setup() {
   ];
   const workspaces = [{ id: "workspace", projectId: "local", path: root, hostId: "local" }] as unknown as WorkspaceRow[];
   const opened: Array<{ workspaceId: string; path: string }> = [];
+  const shown: string[] = [];
   let rejectOpen = false;
   let notifications = 0;
   const adapter = {
-    orca: { host: { call: async (method: string) => {
+    orca: { host: { call: async (method: string, input: { workspaceId: string }) => {
+      if (method === "workspace.open") { shown.push(input.workspaceId); return { opened: true }; }
       if (method !== "project.list") throw new Error(`Unexpected host call: ${method}`);
       return { projects };
     } } },
@@ -32,7 +34,7 @@ async function setup() {
     },
   } as unknown as OrcaAdapter;
   const api = createBoardApi({ adapter, changed: () => { notifications++; } });
-  return { root, api, opened, failOpen: () => { rejectOpen = true; }, notifications: () => notifications };
+  return { root, api, opened, shown, failOpen: () => { rejectOpen = true; }, notifications: () => notifications };
 }
 
 describe("factory board opener", () => {
@@ -60,10 +62,11 @@ describe("factory board opener", () => {
   });
 
   it("opens the root editor and delivers the stage route once to its project", async () => {
-    const { api, opened, notifications } = await setup();
+    const { api, opened, shown, notifications } = await setup();
     const route = { tab: "workstreams", workstream: "support", block: "qa" } as const;
     expect(await api.openBoard({ projectId: "local", route })).toEqual({ ok: true });
     expect(opened).toEqual([{ workspaceId: "workspace", path: ".conductor/runs/factory.factory-board.json" }]);
+    expect(shown).toEqual(["workspace"]);
     expect(notifications()).toBe(1);
     expect(await api.boardRoute({ projectId: "missing" })).toBeNull();
     expect(await api.boardRoute({ projectId: "local" })).toEqual(route);

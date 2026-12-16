@@ -57,6 +57,8 @@ export function createBoardApi({ adapter, changed }: { adapter: OrcaAdapter; cha
         const workspace = workspaces.find((row) => row.projectId === project.projectId && row.path === project.root && (row.hostId === "local" || row.hostId === null));
         if (!workspace) return { ok: false, error: { code: "no_project", path: project.root, message: "The project's root workspace is not available in Orca." } };
         await boardFile(project.root, project.projectId);
+        // The board lives in the root workspace: show it first, or a click from a worktree opens the tab out of sight.
+        await adapter.orca.host.call("workspace.open", { workspaceId: workspace.id });
         await adapter.openFile(workspace.id, relative);
         if (route) {
           routes.set(project.projectId, route);
