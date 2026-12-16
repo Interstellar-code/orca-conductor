@@ -1,9 +1,11 @@
+import type { CapacityView } from "../../shared/board-views";
 import type { FactorySummary } from "../../shared/views";
 import { t } from "../i18n";
 import { age } from "../panel/runs-model";
 
 export interface BoardData {
   summary: FactorySummary | null;
+  capacity: CapacityView | CapacityView[] | null;
   statuses: readonly (boolean | null)[];
   intake: { github: boolean; manual: boolean } | null;
   summaryError: string | null;
@@ -19,6 +21,19 @@ export function pauseSummary(statuses: BoardData["statuses"]): string | null {
   return t("board.pause.mixed", { paused, total: statuses.length });
 }
 
+export function slotsText(view: BoardData["capacity"], surface: "header" | "strip"): string | null {
+  const views = Array.isArray(view) ? view : view ? [view] : [];
+  if (!views.length) return null;
+  let used = 0;
+  let max = 0;
+  for (const { inFlight } of views) {
+    if (inFlight.max === null) return null;
+    used += inFlight.used;
+    max += inFlight.max;
+  }
+  return t(surface === "header" ? "board.header.slots" : "board.strip.slots", { used, max });
+}
+
 export function headerOf(data: BoardData, now: number) {
   const summary = data.summaryError === null ? data.summary : null;
   const paused = data.statuses.length > 0 && data.statuses.every((value) => value === true);
@@ -26,7 +41,7 @@ export function headerOf(data: BoardData, now: number) {
     status: pauseSummary(data.statuses),
     paused,
     note: paused ? t("board.header.paused") : summary ? t("board.header.updated", { age: age(summary.at, now) }) : null,
-    inFlight: summary?.inFlight ?? null,
+    inFlight: slotsText(data.capacity, "header") ?? (summary ? t("board.header.inFlight", { count: summary.inFlight }) : null),
     waiting: summary?.waitingOnYou ?? null,
     failedAutomation: summary?.automations.find(({ state }) => state === "error")?.name ?? null,
   };
@@ -51,7 +66,7 @@ export function stripOf(data: BoardData, allProjects: boolean, now: number) {
   }
   return {
     intake, automations,
-    inFlight: summary ? t("board.strip.items", { count: summary.inFlight }) : null,
+    inFlight: slotsText(data.capacity, "strip") ?? (summary ? t("board.strip.items", { count: summary.inFlight }) : null),
     shipped: summary ? t("board.strip.items", { count: summary.shippedThisWeek }) : null,
     escalations: summary ? t("board.strip.escalationsOpen", { count: summary.escalations }) : null,
     hasEscalations: (summary?.escalations ?? 0) > 0,

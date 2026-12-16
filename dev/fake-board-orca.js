@@ -1,9 +1,11 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
+import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -12,6 +14,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const teams = new Map(fixtureTeamFiles.map(({ file: teamKey }) => [teamKey, { projectId, teamKey, stages: [] }]));
   const flows = [];
   const workstreams = [];
+  const handoffItem = capacityHandoffItem(scenario);
   for (const id of Object.keys(flowFixtures).sort()) {
     const { flow, stages, live } = flowFixtures[id];
     const { inFlight, ...counts } = live.summary;
@@ -19,6 +22,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     flows.push({ id, flow, counts, digest, path: `${root}/.conductor/workstreams/${id}.flow.json`,
       stageNumbers: stages, problems: live.problems, modifiedAt: new Date(fixtureNow).toISOString() });
     const liveByBlock = new Map(live.blocks.map((block) => [block.id, block.live]));
+    const handoffBlock = handoffItem === undefined ? undefined : live.running.find((row) => row.itemId === handoffItem)?.blockId;
+    if (handoffBlock) liveByBlock.set(handoffBlock, { items: 1, state: "waiting" });
     const blocks = flow.blocks.map((block) => {
       const file = block.kind === "team" ? filesByName.get(block.team) : undefined;
       const team = file?.file ?? null;
@@ -31,6 +36,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     const running = live.running.map((row) => ({
       ...row, projectId, team: row.team ? filesByName.get(row.team)?.file ?? null : null,
+      ...(row.itemId === handoffItem && { state: "waiting", awaiting: "held" }),
       go: row.go ? { ...row.go, projectId } : null,
     }));
     if (id === "development" && scenario === "edit-remove-block") {
@@ -60,14 +66,18 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
-  const scenario = overview ? "running" : scenarios.includes(requested) ? requested : "running";
+  const scenario = (!overview || boardCapacityScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
+  const capacity = fakeBoardCapacity(scenario, fixture, params);
   if (params.get("manyProjects") === "yes") {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
   const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
+  const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
+  const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
+  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
@@ -365,6 +375,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.openReport":
             if (params.get("report") === "transport") throw new Error("Report transport failed.");
             return params.get("report") === "error" ? { ok: false, error: "Report unavailable." } : { ok: true };
+          case "api.capacity": return capacity(input);
           case "api.factorySummary": {
             if (scenario === "refresh-held" && ++summaryCalls > 1) {
               await new Promise((resolve) => { releaseRefresh = resolve; });
@@ -378,7 +389,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
           }
           case "api.flows": {
-            const config = fixture.settings(input.projectId);
+            const config = settingsFor(input.projectId);
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
             if (installed && edit?.unavailable) return edit.unavailable();
@@ -386,8 +397,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":
+            if (badWorkstreamSettings && input.projectId === workstreamProject.projectId) throw new Error(badWorkstreamSettings.error.message);
             return input.allProjects || input.projectId === workstreamProject.projectId
-              ? workstreams().live : { workstreams: [], teams: [] };
+              ? capacityWorkstreams(workstreams().live) : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns": {
@@ -574,7 +586,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           }
           case "api.factorySettings": {
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
-            const view = fixture.settings(input.projectId);
+            const view = settingsFor(input.projectId);
             if (view.ok && params.get("feature") === "inbox") view.settings.intake.github.repository = inboxRepository;
             return view;
           }

@@ -2,34 +2,37 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import {
-  applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, settingsMessage, validateSettingsPatch, validateSettingsPatches,
+  applyPatch, HIDDEN_SECTIONS, REMOVE, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
 import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 
-const reviewValues: Record<string, [unknown, string][]> = {
-  "intake.github.enabled": [[true, "On"], [false, "Off"]],
-  "intake.github.label": [["factory", "factory"]],
-  "intake.github.repository": [[null, "(empty)"], ["owner/repo", "owner/repo"]],
-  "intake.manual.enabled": [[true, "On"], [false, "Off"]],
-  "archive.keepDays": [[null, "Forever"], [30, "30 days"], [45, "45 days"]],
-  "archive.keepAtLeast": [[200, "200 runs"]],
-  "gates.planApproval": [[true, "On"], [false, "Off"]],
-  "gates.reworkLimit": [[2, "2 rounds"]],
-  "gates.escalateAfterHours": [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]],
-  "decisions.route.fallback": [[undefined, "Sent to you"], ["hold", "Hold the item for you"]],
-  "decisions.plancheck.fallback": [[undefined, "Sent to you"]],
-  "decisions.exit.fallback": [[undefined, "Team lead decides"]],
-  "decisions.cmdcheck.fallback": [[undefined, "Sent to you"]],
-  "decisions.uicheck.fallback": [[undefined, "Sent to you"]],
-  "decisions.docscheck.fallback": [[undefined, "Sent to you"]],
-  "decisions.rolestart.fallback": [[undefined, "Team lead decides"]],
-};
+const reviewValues: [string[], [unknown, string][], string?][] = [
+  [["intake", "github", "enabled"], [[true, "On"], [false, "Off"]]],
+  [["intake", "github", "label"], [["factory", "factory"]]],
+  [["intake", "github", "repository"], [[null, "(empty)"], ["owner/repo", "owner/repo"]]],
+  [["intake", "manual", "enabled"], [[true, "On"], [false, "Off"]]],
+  [["archive", "keepDays"], [[null, "Forever"], [30, "30 days"], [45, "45 days"]]],
+  [["archive", "keepAtLeast"], [[200, "200 runs"]]],
+  [["capacity", "itemsInFlight"], [[6, "6"], [12, "12"]], "Items in flight"],
+  [["capacity", "perWorkstream", "support"], [[undefined, "1"], [0, "0"], [6, "6"]], "support at once"],
+  [["gates", "planApproval"], [[true, "On"], [false, "Off"]]],
+  [["gates", "reworkLimit"], [[2, "2 rounds"]]],
+  [["gates", "escalateAfterHours"], [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]]],
+  [["decisions", "route", "fallback"], [[undefined, "Sent to you"], ["hold", "Hold the item for you"]]],
+  [["decisions", "plancheck", "fallback"], [[undefined, "Sent to you"]]],
+  [["decisions", "exit", "fallback"], [[undefined, "Team lead decides"]]],
+  [["decisions", "cmdcheck", "fallback"], [[undefined, "Sent to you"]]],
+  [["decisions", "uicheck", "fallback"], [[undefined, "Sent to you"]]],
+  [["decisions", "docscheck", "fallback"], [[undefined, "Sent to you"]]],
+  [["decisions", "rolestart", "fallback"], [[undefined, "Team lead decides"]]],
+];
 
-it.each(PATCHABLE_PATHS.map(entry => [entry.path.join("."), entry] as const))("formats review values for %s", (key, entry) => {
-  const path = key.split(".");
-  expect(entry.section).toBe(path[0]);
-  for (const [value, label] of reviewValues[key]!) expect(entry.valueText(value, path)).toBe(label);
+it.each(reviewValues)("formats review values for %j", (path, values, label) => {
+  const entry = settingsPathEntry(path);
+  expect(entry?.section).toBe(path[0]);
+  if (label) expect(entry?.label(path)).toBe(label);
+  for (const [value, expected] of values) expect(entry?.valueText(value, path)).toBe(expected);
 });
 
 describe("Settings patches", () => {
@@ -53,6 +56,11 @@ describe("Settings patches", () => {
     [["intake", "sweepMinutes"], 10, "unknown_path"],
     [["routing", "rules"], [], "unknown_path"],
     [["gates", "reworkLimit"], 0, "out_of_range"],
+    [["capacity", "itemsInFlight"], 0, "out_of_range"],
+    [["capacity", "itemsInFlight"], 13, "out_of_range"],
+    [["capacity", "perWorkstream", "support"], -1, "out_of_range"],
+    [["capacity", "perWorkstream", "support"], 7, "out_of_range"],
+    [["capacity", "perWorkstream", "not.a.workstream"], 1, "unknown_path"],
     [["__proto__"], {}, "unknown_path"],
     [["constructor"], false, "unknown_path"],
   ])("rejects %s = %j with a stable issue", (path, value, code) => {
@@ -90,6 +98,17 @@ describe("Settings patches", () => {
   ])("validates editable path %s", (path, good, bad) => {
     expect(validateSettingsPatch(defaultFactorySettings(), path, good).ok).toBe(true);
     expect(validateSettingsPatch(defaultFactorySettings(), path, bad).ok).toBe(false);
+  });
+
+  it("changes the items limit and adds a workstream cap without losing the saved caps", () => {
+    const current = { ...defaultFactorySettings(), capacity: { itemsInFlight: 6, perWorkstream: { development: 3 } } };
+    expect(validateSettingsPatch(current, ["capacity", "itemsInFlight"], 12)).toMatchObject({
+      ok: true, settings: { capacity: { itemsInFlight: 12, perWorkstream: { development: 3 } } },
+    });
+    expect(validateSettingsPatch(current, ["capacity", "perWorkstream", "support"], 0)).toMatchObject({
+      ok: true, settings: { capacity: { itemsInFlight: 6, perWorkstream: { development: 3, support: 0 } } },
+    });
+    expect(current.capacity).toEqual({ itemsInFlight: 6, perWorkstream: { development: 3 } });
   });
 
   it("validates a batch together and removes empty decision overrides", () => {

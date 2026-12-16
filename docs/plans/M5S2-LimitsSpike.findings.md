@@ -172,7 +172,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 - **Command or action:** Owner uses `api.notify` and `api.hostMethods`, tries the workspace field and clicks the toast. Static host contract read in Orca source `docs/reference/plugin-host-api.md` at revision e65e2eb2a0ef6d27caf1920312e54a8baf9ab30d on 2026-12-16: `notifications.show` schema is documented with `title` and `body` only. This does not establish click behavior.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
+- **Verdict:** not tested. The owner chose the safe values instead (2026-12-16); F18 does not wait for this probe.
 - **Decision:** A click that opens nothing means F18's toast says where to look ("Approvals") and promises no deep link; otherwise F18 plans the target as a Q. Toasts lost while Orca is closed or in Focus go in F18's Not in scope with no delivery promise (digest and Approvals stay the record); if Orca keeps them, F18 says "kept until you open Orca".
 
 ## T2. Notification delivery
@@ -181,7 +181,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 - **Command or action:** For backgrounded and minimised delivery, the owner selects **T2 · Send in 5 seconds**, then switches apps or minimises Orca before it fires. Test Focus separately. For closed, send immediately then quit, check Notification Centre and reopen Orca. Record each result and whether missed notifications are kept.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
+- **Verdict:** not tested. The owner chose the safe values instead (2026-12-16); F18 does not wait for this probe.
 - **Decision:** A click that opens nothing means F18's toast says where to look ("Approvals") and promises no deep link; otherwise F18 plans the target as a Q. Toasts lost while Orca is closed or in Focus go in F18's Not in scope with no delivery promise (digest and Approvals stay the record); if Orca keeps them, F18 says "kept until you open Orca".
 
 ## T3. Notification limits
@@ -190,7 +190,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 - **Command or action:** Owner uses `api.notify` and `api.notifyBurst`, recording raw return/error, displayed length and duplicate handling.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
+- **Verdict:** not tested. The owner chose the safe values instead (2026-12-16); F18 does not wait for this probe.
 - **Decision:** The measured length, rate, duplicates and sound become F18's batching rule: one toast per event cut to the measured length, a batch line above the measured rate.
 
 ## T4. Focus and sound
@@ -199,7 +199,7 @@ Owner cleanup, not yet performed: unload with `orca plugin dev unload scripts/sp
 - **Command or action:** Owner uses `api.notify` with Orca focused and records visual and sound behavior.
 - **Observed:** No live output recorded.
 - **Date:** not tested.
-- **Verdict:** not tested — owner live probe required.
+- **Verdict:** not tested. The owner chose the safe values instead (2026-12-16); F18 does not wait for this probe.
 - **Decision:** The measured length, rate, duplicates and sound become F18's batching rule: one toast per event cut to the measured length, a batch line above the measured rate.
 
 ## C1. Skills list

@@ -7,6 +7,7 @@ import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusRes
 import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
+import { boardCapacityScenarios } from "./board-capacity-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 
 export const scenarios = [
@@ -18,6 +19,7 @@ export const scenarios = [
   "settings-history-error", "settings-flow-warning", "settings-hold-route", "settings-preview-error", "settings-refresh-held",
   "teams-loading", "teams-usage-unavailable", "teams-open-error", "teams-start", "teams-changed-outside",
   ...workstreamEditScenarios,
+  ...boardCapacityScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -26,7 +28,7 @@ const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const projectId = "web";
 
 export function fixtureFor(scenario: BoardScenario) {
-  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error";
+  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects";
   const quiet = scenario === "quiet";
   const long = scenario === "long-text";
   const projects: BoardProjectView[] = [
@@ -45,7 +47,7 @@ export function fixtureFor(scenario: BoardScenario) {
         detail: long ? "The automation could not read the upstream source after refreshing its local configuration." : scenario.startsWith("settings") ? "3 new · 3 routed" : null },
       { name: "Stage hand-off", enabled: true, lastRunAt: ago(4), nextAt: null, state: "ran", reason: null, detail: null },
     ],
-    inFlight: quiet ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
+    inFlight: quiet || scenario === "capacity-no-workstreams" ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
   if (scenario === "settings-flow-warning") {
@@ -61,9 +63,14 @@ export function fixtureFor(scenario: BoardScenario) {
       sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
+    if (scenario === "settings-error" || scenario === "capacity-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
+    if (scenario === "slots-not-applied") settings.capacity = { itemsInFlight: 2, perWorkstream: { development: 3 } };
+    if (scenario === "capacity" || scenario.startsWith("capacity-")) settings.capacity = {
+      itemsInFlight: scenario === "capacity-low" ? 2 : 6,
+      perWorkstream: { development: 3, support: scenario === "capacity-low" ? 0 : 3 },
+    };
     settings.intake.github.enabled = !quiet;
     settings.intake.manual.enabled = !quiet;
     if (scenario === "settings-hold-route") settings.decisions.route = { fallback: "hold" };

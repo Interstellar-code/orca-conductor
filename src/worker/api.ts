@@ -68,6 +68,7 @@ import { createBoardArchiveApi } from "./board-archive-api";
 import { reopenArchivedItem } from "./archive-reopen";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
 import { createOverviewApi } from "./board-overview";
+import { createCapacityApi } from "./capacity";
 import { createOverviewHistory, overviewSweep } from "./board-overview-history";
 import { createBoardRunsApi } from "./board-runs-api";
 
@@ -1615,6 +1616,7 @@ export function createApi(deps: ApiDeps) {
       },
       ownerNeededCodes: new Set(["gate-timeout", "rework-limit"]),
     }),
+    ...createCapacityApi({ adapter, store, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message) => orca.log(message) }),
     boardTeams,
     async boardTeamDelete(input: { projectId: string; file: string; baseDigest?: string }) {
       const { projectId, ...remove } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1),

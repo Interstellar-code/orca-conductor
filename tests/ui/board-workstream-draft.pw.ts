@@ -5,7 +5,7 @@ import type { OrcaAdapter, OrcaWorker } from "../../src/worker/adapter";
 import { registerWorkstreamDrafts } from "../../src/worker/workstream-draft";
 import { openBoardPage } from "./board-harness";
 
-type DraftHarnessWindow = Window & {
+type DraftHarnessWindow = {
   orca: { plugin: { request(name: string, input: unknown): Promise<unknown> } };
   __editRequests: { name: string; input: unknown }[];
 };
@@ -64,6 +64,51 @@ test("Board draft fixture retains one exact draft per project across reload", as
     await expect(request(page, name, { projectId })).rejects.toThrow("requires sidebar review");
   }
   expect(await committedFlows(page)).toEqual(committed);
+  expect(errors).toEqual([]);
+});
+
+for (const failing of ["api.flows", "api.workstreams"] as const) test(`Workstreams retains the canvas when ${failing} fails on refresh`, async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", production: true });
+  const canvas = page.getByRole("group", { name: "Workstream flow" });
+  const edit = page.getByRole("button", { name: "Edit flow", exact: true });
+  const name = page.getByRole("textbox", { name: "Workstream name" });
+  const rail = page.getByRole("complementary", { name: "Running now" });
+  await expect(canvas).toBeVisible();
+  await expect(rail.getByRole("button", { name: /Planning/ })).toBeVisible();
+  if (failing === "api.workstreams") {
+    await edit.click();
+    await name.fill("Development draft");
+  }
+
+  await page.evaluate(failing => {
+    const plugin = (window as unknown as DraftHarnessWindow).orca.plugin;
+    const original = plugin.request.bind(plugin);
+    let fail = true;
+    plugin.request = async (method, input) => {
+      if (method === failing && fail) {
+        fail = false;
+        throw new Error("Workstream refresh failed.");
+      }
+      const result = await original(method, input);
+      if (method !== "api.capacity") return result;
+      return { ...(result as object), waiting: [{
+        itemId: "W000150", label: "#150", title: "Keep the latest queue", workstreamId: "development",
+        since: "2026-12-08T16:30:00Z", limit: "workstream", text: "Waiting for a free slot (1 of 1 slots)", kind: "start",
+      }] };
+    };
+  }, failing);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  const error = page.getByRole("alert").filter({ hasText: "Workstream refresh failed." });
+  await expect(error).toBeVisible();
+  await expect(canvas).toBeVisible();
+  await expect(rail.getByRole("button", { name: /Planning/ })).toBeVisible();
+  if (failing === "api.workstreams") await expect(name).toHaveValue("Development draft");
+  else await expect(edit).toBeEnabled();
+  await expect(page.getByRole("region", { name: "Waiting to start" })).toContainText("#150 Keep the latest queue");
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(error).toHaveCount(0);
+  await expect(canvas).toBeVisible();
+  if (failing === "api.workstreams") await expect(name).toHaveValue("Development draft");
   expect(errors).toEqual([]);
 });
 

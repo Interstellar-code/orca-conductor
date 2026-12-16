@@ -152,6 +152,23 @@ export interface BoardOverviewView {
   errors: { events: string | null; teams: string | null };
 }
 
+export interface CapacityView {
+  projectId: string;
+  inFlight: { used: number; max: number | null };
+  workstreams: { id: string; name: string; used: number; cap: number | null }[];
+  agents: { agent: string; used: number; max: number | null; on: boolean }[];
+  waiting: {
+    itemId: string;
+    label: string;
+    title: string;
+    workstreamId: string;
+    since: string;
+    limit: "items" | "workstream" | "agent" | "settings";
+    text: string;
+    kind: "start" | "handoff";
+  }[];
+}
+
 export interface TakenOverRow {
   projectId: string;
   itemId: string;
