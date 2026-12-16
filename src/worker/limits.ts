@@ -12,6 +12,10 @@ import { acquireWorkLock } from "./work-lock";
 const RECHECK_MS = 3_000;
 const REFRESH_MS = 30_000;
 const MINUTE_MS = 60_000;
+export const START_WINDOW_SECONDS = 90;
+export const PAIR_WINDOW_MINUTES = 30;
+const START_WINDOW_MS = START_WINDOW_SECONDS * 1000;
+const PAIR_WINDOW_MS = PAIR_WINDOW_MINUTES * MINUTE_MS;
 const timestamp = z.iso.datetime();
 const entrySchema = z.strictObject({
   key: z.string(), agent: z.enum(LIMIT_AGENTS), model: z.string().nullable(),
@@ -113,11 +117,18 @@ export interface Limits {
   stop(): void;
 }
 
+export interface StartFailureSource {
+  since(key: string, sinceIso: string): number;
+}
+
 interface LimitsDeps {
   dir?: string;
   now(): Date;
   readScreen(id: string): Promise<readonly string[]>;
   readConversation(id: string): Promise<readonly string[]>;
+  alive(id: string): Promise<boolean>;
+  endedByWorker(id: string): boolean;
+  startFailures?: StartFailureSource;
   sessionOf(id: string): LimitSession | undefined;
   ownerSettings(id: string): Promise<unknown> | unknown;
   appendEvent(input: AppendFactoryEventInput, at: string): Promise<unknown> | unknown;
@@ -128,6 +139,7 @@ interface Observation {
   state: string;
   outcome: unknown;
   workspaceId: string | null;
+  at: number;
   timer: ReturnType<typeof setTimeout>;
   finished: boolean;
 }
@@ -141,6 +153,17 @@ interface Turn {
   lastQuote?: string;
   revived: boolean;
 }
+
+interface MemberStart {
+  createdAt: number;
+  firstDone?: Observation;
+  timer?: ReturnType<typeof setTimeout>;
+  counted: boolean;
+  matched: boolean;
+  clean: boolean;
+  vanishedAt?: number;
+}
+type FailureCount = { failureAt?: number; cleanAt?: number };
 
 type PendingHit = { entry: LimitEntry; relative: boolean };
 const active = (entry: LimitEntry, now: number) => Date.parse(expiresAt(entry)) > now;
@@ -168,6 +191,8 @@ export function createLimits(deps: LimitsDeps): Limits {
   const lockPath = join(root, "limits-lock");
   const pending = new Map<string, PendingHit>();
   const turns = new Map<string, Turn>();
+  const starts = new Map<string, MemberStart>();
+  const failures = new Map<string, FailureCount>();
   const stuck = new Map<string, { key: string; session: StuckSession }>();
   const listeners = new Set<Listener>();
   const itemIds = new Map<string, string>();
@@ -334,10 +359,60 @@ export function createLimits(deps: LimitsDeps): Limits {
     });
   }
 
+  function rememberStart(id: string, session: LimitSession, at: number, done?: Observation): MemberStart | undefined {
+    if (session.role !== "member" && !deps.startFailures) return undefined;
+    let start = starts.get(id);
+    if (!start) {
+      const createdAt = session.createdAt ? Date.parse(session.createdAt) : at;
+      start = { createdAt, counted: false, matched: false, clean: false };
+      starts.set(id, start);
+      if (session.role === "member" && at >= createdAt && at - createdAt <= START_WINDOW_MS) {
+        const deadline = createdAt + START_WINDOW_MS;
+        const tracked = start;
+        start.timer = setTimeout(() => {
+          tracked.timer = undefined;
+          void checkVanished(id, tracked, deadline).catch((error) => deps.log(`limits: start liveness: ${String(error)}`));
+        }, Math.max(0, deadline - deps.now().getTime()));
+        start.timer.unref();
+      }
+    }
+    start.firstDone ??= done;
+    return start;
+  }
+
+  async function checkVanished(id: string, start: MemberStart, at: number) {
+    if (stopped || start.counted || start.clean || start.matched || deps.endedByWorker(id) || await deps.alive(id)) return;
+    if (stopped || start.counted || start.clean || start.matched || deps.endedByWorker(id)) return;
+    const session = deps.sessionOf(id);
+    if (!session) return;
+    // A done near the deadline still gets both reads before a vanished start counts.
+    const observation = turns.get(id)?.observation;
+    if (observation?.state === "done" && !observation.finished) start.vanishedAt = at;
+    else await recordStartFailure(id, session, start, at, null);
+  }
+
+  async function recordStartFailure(id: string, session: LimitSession, start: MemberStart, at: number, workspaceId: string | null) {
+    if (stopped || start.counted || start.matched || start.clean || session.role === "member" && deps.endedByWorker(id)) return;
+    start.counted = true;
+    const key = limitKey(session.agent, session.model);
+    let paired: boolean;
+    if (deps.startFailures) {
+      paired = deps.startFailures.since(key, new Date(at - PAIR_WINDOW_MS).toISOString()) >= 2;
+    } else {
+      const count = failures.get(key);
+      if (count?.cleanAt !== undefined && at <= count.cleanAt) return;
+      const previous = count?.failureAt;
+      paired = previous !== undefined && Math.abs(at - previous) <= PAIR_WINDOW_MS;
+      failures.set(key, { cleanAt: count?.cleanAt, failureAt: Math.max(at, previous ?? at) });
+    }
+    if (paired) await recordHit(id, session, workspaceId, null, null, null, false, "start-failure");
+  }
+
   async function inspect(id: string, turn: Turn, observation: Observation, current: () => boolean) {
     if (!current()) return;
     const session = deps.sessionOf(id);
     if (!session) return;
+    const start = rememberStart(id, session, observation.at, observation.state === "done" ? observation : undefined);
     const verdict = outcomeVerdict(session.agent, observation.outcome);
     let lines: readonly string[];
     try {
@@ -362,6 +437,7 @@ export function createLimits(deps: LimitsDeps): Limits {
     const match = detectLimit({ agent: session.agent, lines, now: deps.now() }, matchers, deps.log);
     if (match) {
       turn.matched = true;
+      if (verdict === "match" && start) start.matched = true;
       if (verdict === "log-only") turn.logMatcher ??= { agent: session.agent, id: match.matcherId };
       if (verdict === "match" && !turn.hit && (!turn.lastQuote || turn.revived && observation.state === "done")) {
         const fingerprint = `${match.matcherId}:${createHash("sha256").update(match.quote).digest("hex")}`;
@@ -388,16 +464,32 @@ export function createLimits(deps: LimitsDeps): Limits {
     if (turn.logMatcher && outcomeVerdict(turn.logMatcher.agent, observation.outcome) === "log-only") {
       deps.log(`limits: ${turn.logMatcher.agent} outcome ${String(observation.outcome)} matched ${turn.logMatcher.id}`);
     }
-    if (turn.matched || turn.readFailed || !(observation.outcome === "success" || observation.outcome === undefined)) return;
+    const outcomeFirst = OUTCOME_FIRST_AGENTS.includes(session.agent);
+    const start = starts.get(id);
+    const age = start ? observation.at - start.createdAt : Infinity;
+    const key = limitKey(session.agent, session.model);
+    const clean = !turn.matched && !turn.readFailed && (observation.outcome === "success" || observation.outcome === undefined);
+    if (clean && (outcomeFirst || age > START_WINDOW_MS)) {
+      if (start) start.clean = true;
+      if (!deps.startFailures) {
+        const count = failures.get(key);
+        if (!count?.failureAt || count.failureAt <= observation.at) failures.set(key, { cleanAt: observation.at });
+      }
+    } else if (!turn.matched && start && start.firstDone === observation && age >= 0 && age <= START_WINDOW_MS
+      && outcomeFirst && observation.outcome === "failure") {
+      // The outcome still proves a failed start when one of the screens was unreadable.
+      await recordStartFailure(id, session, start, observation.at, observation.workspaceId);
+    }
+    if (start?.vanishedAt !== undefined) await recordStartFailure(id, session, start, start.vanishedAt, observation.workspaceId);
     const beganAt = turn.beganAt ?? (session.createdAt ? Date.parse(session.createdAt) : NaN);
-    if (OUTCOME_FIRST_AGENTS.includes(session.agent) && Number.isFinite(beganAt)) {
-      const key = limitKey(session.agent, session.model);
+    if (clean && outcomeFirst && Number.isFinite(beganAt)) {
       await enqueue(async () => { if (current()) await update(undefined, { key, reason: "worked", beganAt }); });
     }
   }
 
-  const periodic = setInterval(() => {
-    void enqueue(async () => {
+  let refreshTimer: ReturnType<typeof setTimeout>;
+  function scheduleRefresh() {
+    refreshTimer = setTimeout(() => void enqueue(async () => {
       if (stopped) return;
       await refresh();
       for (const [id, turn] of turns) {
@@ -406,11 +498,18 @@ export function createLimits(deps: LimitsDeps): Limits {
           stuck.delete(id);
         }
       }
-      const minute = Math.floor(deps.now().getTime() / MINUTE_MS);
-      for (const [key, hitMinute] of hitEventMinutes) if (hitMinute < minute) hitEventMinutes.delete(key);
-    }).catch((error) => deps.log(`limits: refresh: ${String(error)}`));
-  }, REFRESH_MS);
-  periodic.unref();
+      const at = deps.now().getTime();
+      for (const [key, hitMinute] of hitEventMinutes) if (hitMinute < Math.floor(at / MINUTE_MS)) hitEventMinutes.delete(key);
+      for (const [id, start] of starts) if (!start.timer && !deps.sessionOf(id)) starts.delete(id);
+      for (const [key, count] of failures) {
+        if (Math.max(count.failureAt ?? 0, count.cleanAt ?? 0) < at - PAIR_WINDOW_MS) failures.delete(key);
+      }
+    }).catch((error) => deps.log(`limits: refresh: ${String(error)}`)).finally(() => {
+      if (!stopped) scheduleRefresh();
+    }), REFRESH_MS);
+    refreshTimer.unref();
+  }
+  scheduleRefresh();
   void enqueue(async () => { if (!stopped) await refresh(); }).catch((error) => deps.log(`limits: refresh: ${String(error)}`));
 
   return {
@@ -418,12 +517,15 @@ export function createLimits(deps: LimitsDeps): Limits {
       const id = payload.terminalId;
       if (!id || stopped) return;
       let turn = turns.get(id);
+      const at = deps.now().getTime();
       if (payload.state === "working") {
+        const session = deps.sessionOf(id);
+        if (session) rememberStart(id, session, at);
         if (turn?.observation) clearTimeout(turn.observation.timer);
         if (turn?.observation || turn?.beganAt === undefined) {
-          turn = { beganAt: deps.now().getTime(), matched: false, hit: false, readFailed: false,
+          turn = { beganAt: at, matched: false, hit: false, readFailed: false,
             lastQuote: turn?.lastQuote, revived: true };
-          if (!turn.lastQuote && !deps.sessionOf(id)) return;
+          if (!turn.lastQuote && !session) return;
           turns.set(id, turn);
         }
         stuck.delete(id);
@@ -440,7 +542,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       const activeTurn = turn;
       const current = () => !stopped && turns.get(id) === activeTurn && activeTurn.observation === observation;
       const observation: Observation = {
-        state: payload.state, outcome, workspaceId: payload.workspaceId ?? null, finished: false,
+        state: payload.state, outcome, workspaceId: payload.workspaceId ?? null, at, finished: false,
         timer: setTimeout(() => {
           void Promise.all([first, inspect(id, activeTurn, observation, current)])
             .then(() => finishTurn(id, activeTurn, observation, current))
@@ -485,9 +587,12 @@ export function createLimits(deps: LimitsDeps): Limits {
     },
     stop() {
       stopped = true;
-      clearInterval(periodic);
+      clearTimeout(refreshTimer);
       for (const turn of turns.values()) if (turn.observation) clearTimeout(turn.observation.timer);
+      for (const start of starts.values()) clearTimeout(start.timer);
       turns.clear();
+      starts.clear();
+      failures.clear();
       stuck.clear();
       listeners.clear();
     },

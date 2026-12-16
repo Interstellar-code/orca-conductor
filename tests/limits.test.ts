@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLimits, readLimitsFile, type LimitHit, type LimitSession, type Limits } from "../src/worker/limits.js";
+import { createLimits, PAIR_WINDOW_MINUTES, readLimitsFile, START_WINDOW_SECONDS, type LimitHit, type LimitSession, type Limits, type StartFailureSource } from "../src/worker/limits.js";
 import { acquireWorkLock } from "../src/worker/work-lock.js";
 import type { AppendFactoryEventInput } from "../src/shared/work-items.js";
 import {
@@ -173,7 +173,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function fixture(dir?: string) {
+async function fixture(dir?: string, startFailures?: StartFailureSource) {
   dir ??= await mkdtemp(join(tmpdir(), "conductor-limits-"));
   if (!dirs.includes(dir)) dirs.push(dir);
   let time = Date.parse("2026-06-15T12:00:00.000Z");
@@ -184,9 +184,13 @@ async function fixture(dir?: string) {
   const hits: LimitHit[] = [];
   const logs: string[] = [];
   const failed = new Set<string>();
+  const gone = new Set<string>();
+  const ended = new Set<string>();
+  const probes: string[] = [];
   const reads: string[] = [];
   const limits = createLimits({
-    dir, now: () => new Date(time),
+    dir, now: () => new Date(time), startFailures,
+    alive: async (id) => { probes.push(id); return !gone.has(id); }, endedByWorker: (id) => ended.has(id),
     sessionOf: (id) => sessions.get(id),
     ownerSettings: () => ({}),
     readScreen: async (id) => { reads.push(`screen:${id}`); if (failed.has(id)) throw new Error("read failed"); return screens.get(id) ?? []; },
@@ -195,11 +199,11 @@ async function fixture(dir?: string) {
   });
   instances.push(limits);
   limits.onLimitHit((hit) => { hits.push(hit); });
-  const add = (id: string, agent: LimitSession["agent"] = "claude", model = "model", surface: LimitSession["surface"] = "terminal") => {
-    sessions.set(id, { agent, model, surface, role: "member", projectId: "project", runId: "run", memberRole: "builder", createdAt: new Date(time - 1000).toISOString() });
+  const add = (id: string, agent: LimitSession["agent"] = "claude", model = "model", surface: LimitSession["surface"] = "terminal", role: LimitSession["role"] = "member") => {
+    sessions.set(id, { agent, model, surface, role, projectId: "project", runId: "run", memberRole: role === "member" ? "builder" : null, createdAt: new Date(time - 1000).toISOString() });
   };
   const status = (id: string, state = "done", outcome?: string) => limits.observeStatus({ terminalId: id, state, mainAgent: { outcome } });
-  return { dir, limits, sessions, screens, conversations, events, hits, logs, reads, failed, add, status,
+  return { dir, limits, sessions, screens, conversations, events, hits, logs, reads, failed, gone, ended, probes, add, status,
     advance: (ms: number) => { time += ms; } };
 }
 
@@ -365,7 +369,7 @@ describe("worker limit state", () => {
     const pending = new Promise<string[]>((done) => { resolve = done; });
     const events: AppendFactoryEventInput[] = [];
     const limits = createLimits({ dir, now: () => now, sessionOf: () => ({ agent: "claude", model: "model", role: "member", surface: "terminal" }),
-      ownerSettings: () => ({}), readScreen: () => pending, readConversation: () => pending,
+      ownerSettings: () => ({}), readScreen: () => pending, readConversation: () => pending, alive: async () => true, endedByWorker: () => false,
       appendEvent: (event) => { events.push(event); }, log: () => {} });
     instances.push(limits);
     const observing = limits.observeStatus({ terminalId: "a", state: "done", mainAgent: { outcome: "failure" } });
@@ -417,5 +421,109 @@ describe("worker limit state", () => {
     a.add("d", "claude", "four"); a.screens.set("d", [claudeLine]); await a.status("d", "done", "failure");
     const retried = await readLimitsFile(join(a.dir, "limits.json"));
     expect(retried.ok && retried.limits.map((entry) => entry.key).sort()).toEqual(["claude:four", "claude:one", "claude:three", "codex:two"]);
+  });
+});
+
+describe("member start failures", () => {
+  const minute = 60_000;
+  const startWindow = START_WINDOW_SECONDS * 1000;
+
+  async function failedStart(f: Awaited<ReturnType<typeof fixture>>, id: string, model = "model") {
+    f.add(id, "claude", model);
+    await f.status(id, "working");
+    f.advance(1000);
+    await f.status(id, "done", "failure");
+    await recheck(f.limits);
+  }
+
+  it.each([
+    { apart: PAIR_WINDOW_MINUTES - 10, other: "model", limit: true },
+    { apart: PAIR_WINDOW_MINUTES + 10, other: "model", limit: false },
+    { apart: PAIR_WINDOW_MINUTES - 10, other: "other", limit: false },
+  ])("counts a pair $apart minutes apart on separate members ($other)", async ({ apart, other, limit }) => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    await failedStart(f, "first");
+    expect(f.hits).toEqual([]);
+    f.advance(apart * minute - 1000);
+    await failedStart(f, "second", other);
+    expect(f.hits).toEqual(limit ? [expect.objectContaining({ sessionId: "second", key: "claude:model", source: "start-failure", resetsAt: null })] : []);
+    expect(f.limits.isLimited("claude", "model")?.source ?? null).toBe(limit ? "start-failure" : null);
+  });
+
+  it.each(["clean", "working"])("treats a %s report correctly between two failures", async (report) => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    await failedStart(f, "first");
+    f.advance(minute);
+    f.add("between");
+    await f.status("between", "working");
+    if (report === "clean") {
+      await f.status("between", "done", "success");
+      await recheck(f.limits);
+    }
+    await failedStart(f, "second");
+    expect(f.hits.map((hit) => hit.source)).toEqual(report === "clean" ? [] : ["start-failure"]);
+  });
+
+  it.each(["immediate", "delayed"])("a phrase on the %s read does not double-count the start", async (timing) => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    f.add("matched");
+    await f.status("matched", "working");
+    if (timing === "immediate") f.screens.set("matched", [claudeLine]);
+    await f.status("matched", "done", "failure");
+    f.screens.set("matched", [claudeLine]);
+    await recheck(f.limits);
+    await failedStart(f, "unmatched");
+    expect(f.hits.map((hit) => hit.source)).toEqual(["screen"]);
+  });
+
+  it("counts failed outcomes when a screen cannot be read, but not late or superseded first turns", async () => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    f.add("late"); await f.status("late", "working"); f.advance(5 * minute);
+    await f.status("late", "done", "failure"); await recheck(f.limits);
+    f.add("superseded"); await f.status("superseded", "done", "failure"); await f.status("superseded", "working");
+    await recheck(f.limits);
+    f.failed.add("unreadable");
+    await failedStart(f, "unreadable");
+    expect(f.hits).toEqual([]);
+    await failedStart(f, "second");
+    expect(f.hits.map((hit) => hit.source)).toEqual(["start-failure"]);
+  });
+
+  it.each(["gone", "closed", "retired", "run stopped", "run ended"])("treats an early %s OMP member and its no-outcome turn correctly", async (end) => {
+    vi.useFakeTimers();
+    const f = await fixture();
+    f.add("one", "omp"); f.add("two", "omp");
+    for (const id of ["one", "two"]) {
+      await f.status(id, "working");
+      await f.status(id, "done");
+      f.gone.add(id);
+    }
+    if (end !== "gone") f.ended.add("two");
+    await recheck(f.limits);
+    expect(f.hits).toEqual([]);
+    f.advance(startWindow);
+    await vi.advanceTimersByTimeAsync(startWindow);
+    await f.limits.list();
+    expect(f.probes).toEqual(end === "gone" ? ["one", "two"] : ["one"]);
+    expect(f.hits.map((hit) => hit.source)).toEqual(end === "gone" ? ["start-failure"] : []);
+  });
+
+  it("uses only the supplied count when F8 has records", async () => {
+    vi.useFakeTimers();
+    const since = vi.fn().mockReturnValue(1);
+    const f = await fixture(undefined, { since });
+    await failedStart(f, "one");
+    await failedStart(f, "two");
+    expect(f.hits).toEqual([]);
+    expect(since).toHaveBeenNthCalledWith(1, "claude:model", "2026-06-15T11:30:01.000Z");
+    since.mockReturnValue(2);
+    await failedStart(f, "three", "another");
+    f.add("lead", "claude", "lead-model", "terminal", "lead");
+    await f.status("lead", "done", "failure"); await recheck(f.limits);
+    expect(f.hits).toMatchObject([{ key: "claude:another", source: "start-failure" }, { key: "claude:lead-model", role: "lead", source: "start-failure" }]);
   });
 });
