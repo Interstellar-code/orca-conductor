@@ -30,9 +30,13 @@ async function prepare(root, name) {
   run("dev/build-board-harness.mjs", join(out, "board.html"), "production");
   await build({ entryPoints: [join(root, "src/worker/board-api.ts")], outfile: join(out, "board-api.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
   const { createBoardApi } = await import(pathToFileURL(join(out, "board-api.mjs")).href);
+  await build({ entryPoints: [join(repo, "dev/settings-review-host.ts")], outfile: join(out, "settings-review-host.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
+  const { settingsReviewHost } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
+  const events = [];
+  const settings = settingsReviewHost(join(out, "project"), (event, value, panel) => events.push({ event, value, panel }));
   const page = (path) => readFileSync(path, "utf8");
   return {
-    createBoardApi,
+    createBoardApi, settings, events,
     project: join(out, "project"),
     files: {
       panel: page(join(root, "dev/panel-harness.html")),
@@ -56,14 +60,14 @@ async function openBoard({ createBoardApi, project }, input, shown) {
   const tabs = [];
   const adapter = {
     orca: { host: { call: async (method, params) => {
-      if (method === "project.list") return { projects: [{ id: "project", name: "web", path: project, hostId: "local" }] };
+      if (method === "project.list") return { projects: [{ id: "web", name: "web", path: project, hostId: "local" }] };
       if (method === "workspace.open") { shown = params.workspaceId; return { opened: true }; }
       throw new Error(`The demo has no answer for ${method}.`);
     } } },
     focusedWorkspace: async () => ({ workspaceId: shown }),
     listWorkspaces: async () => [
-      { id: "main", projectId: "project", path: project, hostId: "local" },
-      { id: "feature", projectId: "project", path: join(project, "feature"), hostId: "local" },
+      { id: "main", projectId: "web", path: project, hostId: "local" },
+      { id: "feature", projectId: "web", path: join(project, "feature"), hostId: "local" },
     ],
     openFile: async (workspaceId, path) => { tabs.push({ workspaceId, path }); },
   };
@@ -81,9 +85,23 @@ const server = createServer(async (request, response) => {
   const send = (status, type, body) => response.writeHead(status, { "content-type": `${type}; charset=utf-8`, "cache-control": "no-store" }).end(body);
   try {
     const url = new URL(request.url, "http://demo");
-    if (url.pathname === "/") return send(200, "text/html", host);
+    if (url.pathname === "/") return send(200, "text/html", host.replace("/* EVENT_CURSORS */", JSON.stringify(Object.fromEntries(Object.entries(versions).map(([name, version]) => [name, version.events.length])))));
     const [, name, file] = url.pathname.split("/");
     const version = Object.hasOwn(versions, name) ? versions[name] : undefined;
+    if (version && file === "settings-events") {
+      const index = Number(url.searchParams.get("after"));
+      return send(200, "application/json", JSON.stringify({ events: version.events.slice(index), index: version.events.length }));
+    }
+    if (version && file === "settings-request" && request.method === "POST") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const { method, input, surface } = JSON.parse(body);
+      try {
+        const result = method === "api.factorySettings" ? await version.settings.settings()
+          : method === "api.openConductorPanel" ? null : await version.settings.request(method, input, surface);
+        return send(200, "application/json", JSON.stringify({ result }));
+      } catch (error) { return send(200, "application/json", JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
+    }
     if (version && file === "open-board" && request.method === "POST") {
       let body = "";
       for await (const chunk of request) body += chunk;
@@ -91,7 +109,15 @@ const server = createServer(async (request, response) => {
     }
     if (!version || !Object.hasOwn(version.files, file)) return send(404, "text/plain", "Not found");
     const text = version.files[file];
-    return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}`));
+    // Translate the sidebar's fixture ID only at the bridge. Create errors in the requesting frame.
+    const bridge = `<script>window.__settingsWorker=async(name,input)=>{
+      const surface=${JSON.stringify(file === "board" ? "board" : "sidebar")};
+      if(surface==="sidebar" && input.projectId==="project") input={...input,projectId:"web"};
+      const {result,error}=await parent.settingsRequest(name,input,surface);
+      if(error) throw new Error(error);
+      return result;
+    }<\/script>`;
+    return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}${bridge}`));
   } catch (error) {
     send(500, "text/plain", String(error));
   }

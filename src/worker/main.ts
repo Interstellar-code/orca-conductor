@@ -37,7 +37,10 @@ import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, t
 import { EventLog } from "./event-log";
 import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
-import { readFactorySettings } from "./factory-settings";
+import { readFactorySettings, updateFactorySettings } from "./factory-settings";
+import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
+import { FactorySettingsSchema } from "../shared/factory-settings";
+import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
 import { FactoryWriter } from "./factory-writer";
@@ -660,7 +663,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
-    authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && fromPanel(context),
+    authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
     workstreamReviewAvailable: true,
   });
   const boardMethods = new Set<string>([
@@ -700,6 +703,31 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       : await workstreamEdits.deleteWorkstream({ ...input, baseDigest: command.baseDigest }, review);
     if (result.ok) postChanged();
     return toJson(result);
+  });
+  const settingsReviews = registerSettingsReview(orca.panels, fromBoard, async (command) => {
+    const project = await factoryRoot(adapter, { projectId: command.projectId });
+    if (!project.ok) throw new Error(project.error.message);
+    const current = await readFactorySettings(project.root);
+    if (!current.ok) throw new Error(current.error.message);
+    if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
+    const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
+    const row = (await projectRows()).find(({ id }) => id === project.projectId);
+    return { command, projectId: project.projectId, projectName: row?.name || baseName(project.root), root: project.root, file: ".conductor/factory.json", changes };
+  }, async ({ command, root }) => {
+    const project = await api.factorySettings({});
+    return project.ok && !project.stateError && project.projectId === command.projectId && project.root === root && !await api.panelScope({});
+  }, async ({ command, root }, recheck) => {
+    const saved = await updateFactorySettings(root, (current) => {
+      const result = validateSettingsPatches(current, command.patches);
+      return result.ok ? result.settings : "invalid_settings";
+    }, { expectedRevision: command.revision, recheck, audit: {
+      namespace: store.dir, projectId: command.projectId,
+      append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
+        kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
+      }, at),
+    } });
+    if (saved.ok) postChanged();
+    return toJson(saved);
   });
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
@@ -1038,6 +1066,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       proposeStop.dispose();
       readStopReview.dispose();
       workstreamReviews.stop();
+      settingsReviews.stop();
       workstreamDrafts.dispose();
       bulkFactoryReview.stop();
       owner.dispose();

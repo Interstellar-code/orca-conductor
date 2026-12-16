@@ -31,6 +31,7 @@ const query = new URLSearchParams(location.search);
 const compare = document.documentElement.dataset.compare;
 const names = { main: "sample-main", feature: "sample-worktree" };
 let version = "new", shown = "feature", tab = null;
+const eventCursors = /* EVENT_CURSORS */;
 
 function draw(status) {
   for (const id of ["main", "feature"]) $(id).setAttribute("aria-current", String(shown === id));
@@ -44,11 +45,38 @@ function draw(status) {
 function reset(next = version) {
   version = next; shown = "feature"; tab = null;
   $("board").src = "about:blank";
-  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", theme: query.get("theme") ?? "dark" })}`;
+  $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", ...(version === "new" && { review: "settings", demo: "1" }), theme: query.get("theme") ?? "dark" })}`;
   draw(`You are in ${names[shown]}.`);
 }
+async function settingsRequest(method, input, surface) {
+  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface }) });
+  const { result, error } = await response.json();
+  return { result, error };
+}
+async function pollEvents() {
+  const current = version;
+  try {
+    const response = await fetch(`/${current}/settings-events?after=${eventCursors[current]}`);
+    const { events, index } = await response.json();
+    if (version !== current) return;
+    eventCursors[current] = index;
+    const frame = $("sidebar").contentWindow;
+    for (const { event, value } of events) {
+      if (event === "changed") $("board").contentWindow?.__boardFixture?.changed();
+      if (event === "settings-review" && frame) {
+        value.projectId = "project";
+        value.expiresAt += frame.Date.now() - Date.now();
+      }
+      frame?.__settingsEvent?.(event, value);
+    }
+  } finally {
+    setTimeout(pollEvents, 250);
+  }
+}
+pollEvents();
 async function openBoard(input) {
-  const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(input) })).json();
+  const target = input.projectId === "project" ? { ...input, projectId: "web" } : input;
+  const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(target) })).json();
   shown = next;
   if (!result.ok) { draw(result.error.message); return result; }
   tab = tabs.at(-1);
@@ -60,7 +88,6 @@ $("sidebar").onload = () => {
   const frame = $("sidebar").contentWindow;
   if (!frame.orca) return;
   const { orca } = frame;
-  // Only openBoard leaves the canned fake; every other request keeps its sample answer.
   frame.orca = { ...orca, plugin: { ...orca.plugin, request: (name, input, ...rest) =>
     name === "api.openBoard" ? openBoard(input) : orca.plugin.request(name, input, ...rest) } };
   frame.__setFocus("feature");

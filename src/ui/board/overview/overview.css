@@ -51,10 +51,6 @@ button.overview-node { cursor: pointer; }
 .overview-empty-teams { position: absolute; width: 394px; color: var(--muted-fg, var(--flow-shared)); }
 .overview-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-.ov-tip { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--info) 45%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--info) 10%, transparent); font-size: 12.5px; }
-.ov-tip > svg { margin-top: 2px; color: var(--info); }
-.ov-tip-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.ov-tip > .btn { flex: none; height: 22px; margin: -2px -4px -2px 0; color: var(--muted-fg); font-size: 12px; }
 .ov-flow { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 2px); background: var(--bg); }
 .ov-flow-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ov-flow-head > h2 { margin: 0; font-size: 15px; font-weight: 700; }

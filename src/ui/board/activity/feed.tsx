@@ -25,6 +25,7 @@ export function Feed({ data, filter, item, onFilter, onItem, go, scrollTop, onSc
     }
   }, [filter, item, data.page]);
   const groups = groupByDay(data.page?.rows ?? [], now);
+  const itemLabel = data.page?.item?.label ?? item;
   return <section className="activity-feed">
     <h3>{t("board.activity.events")}</h3>
     <div className="activity-filters">{ACTIVITY_FILTERS.map((kind) => <button type="button" className="activity-pill" aria-pressed={kind === filter} key={kind} onClick={() => onFilter(kind)}>{t(`board.activity.filters.${kind}`)}</button>)}
@@ -43,9 +44,17 @@ export function Feed({ data, filter, item, onFilter, onItem, go, scrollTop, onSc
               {!item && row.itemId && <button type="button" className="activity-item-link" aria-label={t("board.activity.showItem", { item: row.itemLabel ?? row.itemId })} onClick={() => onItem(row.itemId!)}>{row.itemLabel ?? row.itemId}</button>}</div>
           </div>)}
         </div>)}
-        {!data.page.rows.length && !data.page.nextBefore && <div className="activity-empty">{t(item || filter !== "all" ? "board.activity.emptyFilter" : "board.activity.empty")}</div>}
+        {!data.page.rows.length && <div className="activity-empty">
+          <strong>{data.page.nextBefore ? t("board.activity.emptyNewest")
+            : filter !== "all" ? t(`board.activity.emptyType.${filter}${item ? "Item" : ""}`, { item: itemLabel ?? "" })
+            : item ? t("board.activity.emptyItem", { item: itemLabel ?? item }) : t("board.activity.empty")}</strong>
+          {!data.page.nextBefore && filter === "all" && !item && <div>{t("board.activity.emptyHint")}</div>}
+          {!data.page.nextBefore && filter !== "all" && <Button variant="ghost" size="sm" onClick={() => onFilter("all")}>{t("board.activity.showAllEvents")}</Button>}
+          {!data.page.nextBefore && item && <Button variant="ghost" size="sm" onClick={() => onItem()}>{t("board.activity.showAllItems")}</Button>}
+          {data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
+        </div>}
         {data.olderError && <div role="alert">{t("board.activity.olderError", { error: data.olderError })} <Button size="sm" onClick={data.loadOlder}>{t("board.activity.retry")}</Button></div>}
-        {data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
+        {data.page.rows.length > 0 && data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
       </>}
     </div>
   </section>;

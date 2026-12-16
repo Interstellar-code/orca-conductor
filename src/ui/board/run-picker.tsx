@@ -2,6 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RunListEntry } from "../../shared/views";
 import { t } from "../i18n";
 
+function runTitle(run: Pick<RunListEntry, "title" | "factory">) {
+  const label = run.factory?.itemLabel;
+  if (!label || run.title === label || (run.title.startsWith(label) && /^\s/.test(run.title.slice(label.length)))) return run.title;
+  return `${label} · ${run.title}`;
+}
+
 export function RunPicker({ runs, picked, onPick, onMore, hasMore, onOpenPicked, canOpen = true }: {
   runs: RunListEntry[]; picked: Pick<RunListEntry, "id" | "title" | "team" | "factory" | "status"> | null;
   onPick(run: RunListEntry): void; onMore(): void; hasMore: boolean; onOpenPicked(): void; canOpen?: boolean;
@@ -18,7 +24,7 @@ export function RunPicker({ runs, picked, onPick, onMore, hasMore, onOpenPicked,
     target?.[edge.current === "last" ? items - 1 : 0]?.focus();
   }, [open]);
   const close = () => { setOpen(false); trigger.current?.focus(); };
-  const title = picked ? [picked.factory?.itemLabel, picked.team, picked.title].filter(Boolean).join(" · ") : null;
+  const title = picked ? runTitle(picked) : null;
   useEffect(() => {
     if (!open) return;
     const outside = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
@@ -26,7 +32,7 @@ export function RunPicker({ runs, picked, onPick, onMore, hasMore, onOpenPicked,
     return () => document.removeEventListener("mousedown", outside);
   }, [open]);
   return <div className="activity-picker" ref={root}>
-    {title && (canOpen ? <button type="button" className="activity-run-link" title={title} onClick={onOpenPicked}>{title} →</button> : <span className="activity-run-link" title={title}>{title}</span>)}
+    {title && <div className="activity-picked-run">{picked?.team && <><span className="mono">{picked.team}</span><span aria-hidden="true">·</span></>}{canOpen ? <button type="button" className="activity-run-link" title={title} onClick={onOpenPicked}>{title} →</button> : <span className="activity-run-link" title={title}>{title}</span>}</div>}
     <button ref={trigger} type="button" className="btn sm" aria-haspopup="menu" aria-expanded={open} disabled={!items && !open}
       onClick={() => { edge.current = "first"; setOpen(!open); }}
       onKeyDown={(event) => {
@@ -48,7 +54,7 @@ export function RunPicker({ runs, picked, onPick, onMore, hasMore, onOpenPicked,
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
       items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length]?.focus();
     }}>
-      {runs.map((run) => <button type="button" role="menuitem" tabIndex={-1} className={run.id === picked?.id ? "selected" : ""} key={run.id} onClick={() => { onPick(run); close(); }}><span className="mono">{run.team}</span><span>{run.factory?.itemLabel ? `${run.factory.itemLabel} · ` : ""}{run.title}</span>{run.status === "closed" && <span className="badge">{t("board.activity.ended")}</span>}</button>)}
+      {runs.map((run) => <button type="button" role="menuitem" tabIndex={-1} className={run.id === picked?.id ? "selected" : ""} key={run.id} onClick={() => { onPick(run); close(); }}><span className="mono">{run.team}</span><span>{runTitle(run)}</span>{run.status === "closed" && <span className="badge">{t("board.activity.ended")}</span>}</button>)}
       {hasMore && <button type="button" role="menuitem" tabIndex={-1} onClick={(event) => {
         // The paging button can disappear; keep focus on a run next to the newly loaded page.
         (event.currentTarget.previousElementSibling as HTMLButtonElement | null)?.focus();
