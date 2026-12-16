@@ -32,7 +32,7 @@ export function WorkstreamsTab(props: Props) {
 function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "route"> & {
   projectId: string; state: ViewState; route: Extract<BoardTabProps["route"], { tab: "workstreams" }> | null;
 }) {
-  const { value, error, loading, retry } = useWorkstreams(projectId, props.refreshKey);
+  const { value, error, capacity, capacityError, loading, retry } = useWorkstreams(projectId, props.refreshKey);
   const [teamName, setTeamName] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [draft, setDraft] = useState<OpenDraft | null>(null);
@@ -92,8 +92,8 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     settings, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
   } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, state.showRuns, allFlows]);
   const model = useMemo(() => view && buildFlowModel(view), [view]);
-  const waiting = waitingRows(value?.capacity ?? null);
-  const handoffs = new Map((value?.capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
+  const waiting = waitingRows(capacity);
+  const handoffs = new Map((capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
   const block = entry?.flow.blocks.find((item) => item.id === selected);
   const routeDraft = useRef("");
   useEffect(() => {
@@ -119,6 +119,18 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   if (!draft && ((loading && !value) || !recovery || recovery.draft)) return <p role="status">{text("loading")}</p>;
   const projectPicker = "allProjects" in props.scope && props.projects.length > 1 &&
     <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>;
+  const waitingRail = (capacityError || waiting.length > 0) && <section className="wf-waiting" aria-label={t("board.waiting.title")}>
+    <h4 className="wf-cap">{t("board.waiting.title")}</h4>
+    {capacityError ? <small className="wf-note">{t("board.waiting.unavailable")}</small> : <>
+      <ol className="wf-waiting-list" role="list">
+        {waiting.slice(0, 5).map((item) => <li className="wf-running" key={item.itemId}>
+          <span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span>
+          <span className="wf-run-copy"><strong>{item.label} {item.title}</strong><small>{item.workstream}</small><small>{item.text}</small></span>
+        </li>)}
+      </ol>
+      {waiting.length > 5 && <small className="wf-note">{t("board.waiting.more", { count: waiting.length - 5 })}</small>}
+    </>}
+  </section>;
   return <section className="wf-host">
     {applied?.projectId === projectId && <><p role="status">{applied.message}</p>{applied.warning && <p role="alert">{applied.warning}</p>}</>}
     {recoveryError && <p role="alert">{recoveryError} <button className="btn sm" type="button" onClick={() => {
@@ -127,6 +139,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
     {!value && projectPicker}
+    {!model && waitingRail}
     {value && <>
       <header className="wf-header">
         {projectPicker && <div inert={!!draft} className="wf-picker">{projectPicker}</div>}
@@ -183,18 +196,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
                   {model.items.filter((item) => item.blockId === row.id && item.state === "waiting" && handoffs.has(item.itemId)).map((item) => <small className="wf-wait-reason" key={item.itemId}><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {item.title} · {handoffs.get(item.itemId)}</small>)}
                 </span>
               </button>)}
-            {(value?.capacityError || waiting.length > 0) && <section className="wf-waiting" aria-label={t("board.waiting.title")}>
-              <h4 className="wf-cap">{t("board.waiting.title")}</h4>
-              {value?.capacityError ? <small className="wf-note">{t("board.waiting.unavailable")}</small> : <>
-                <ol className="wf-waiting-list" role="list">
-                  {waiting.slice(0, 5).map((item) => <li className="wf-running" key={item.itemId}>
-                    <span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span>
-                    <span className="wf-run-copy"><strong>{item.label} {item.title}</strong><small>{item.workstream}</small><small>{item.text}</small></span>
-                  </li>)}
-                </ol>
-                {waiting.length > 5 && <small className="wf-note">{t("board.waiting.more", { count: waiting.length - 5 })}</small>}
-              </>}
-            </section>}
+            {waitingRail}
             <div className="wf-glow">
               <h4 className="wf-cap">{text("glow")}</h4>
               {glowStates.map((status) => <span className="wf-key" key={status}>

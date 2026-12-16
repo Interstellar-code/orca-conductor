@@ -75,6 +75,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const activityScene = requested === "board" || (params.get("tab") === "activity" && scenario.startsWith("activity-"));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
+  const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
+  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const edit = requested?.startsWith("edit-") ? fakeWorkstreamEdit(requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
@@ -386,7 +388,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               scope: { allProjects, projectId: allProjects ? null : input.projectId, reason: null } };
           }
           case "api.flows": {
-            const config = fixture.settings(input.projectId);
+            const config = settingsFor(input.projectId);
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
             if (installed && edit?.unavailable) return edit.unavailable();
@@ -394,6 +396,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":
+            if (badWorkstreamSettings && input.projectId === workstreamProject.projectId) throw new Error(badWorkstreamSettings.error.message);
             return input.allProjects || input.projectId === workstreamProject.projectId
               ? workstreams().live : { workstreams: [], teams: [] };
           case "api.teamFiles":
@@ -582,7 +585,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           }
           case "api.factorySettings": {
             if (scenario === "settings-rejected") throw new Error("Settings transport failed.");
-            const view = fixture.settings(input.projectId);
+            const view = settingsFor(input.projectId);
             if (view.ok && params.get("feature") === "inbox") view.settings.intake.github.repository = inboxRepository;
             return view;
           }
