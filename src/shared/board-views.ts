@@ -122,12 +122,13 @@ export interface OverviewEdge {
   count: number;
   lastAt: string | null;
 }
-export type OverviewTeamState = "working" | "waiting" | "needs" | "escalated" | "idle";
+export type OverviewTeamState = "working" | "waiting" | "limited" | "needs" | "escalated" | "idle";
 export interface OverviewTeam {
   name: string;
   state: OverviewTeamState;
   roles: number;
-  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null; go: { to: "run" | "approvals"; id: string } | null } | null;
+  item: { label: string; title: string; stage: string; since: string; round: number | null; tasks: { done: number; total: number } | null;
+    go: { to: "run" | "approvals"; id: string } | null; reason?: "out-of-credits"; resetsAt?: string } | null;
   extra: number;
   last: { label: string; title: string; at: string; runId: string | null } | null;
 }

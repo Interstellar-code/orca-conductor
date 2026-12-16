@@ -75,7 +75,7 @@ export function TeamCard({ team, group, rect, now, ...nav }: { team: OverviewTea
   const target: FlowTarget | undefined = go ? go.to === "run" ? { to: "run", id: go.id } : { to: "approvals", id: go.id } : !team.item && team.last?.runId ? { to: "run", id: team.last.runId } : undefined;
   const teamLabel = overviewTeamLabel(team.name);
   const label = target ? t(target.to === "approvals" ? "board.overview.goTeamApproval" : "board.overview.goRun", { team: teamLabel, item: team.item?.label ?? team.last?.label ?? "" }) : undefined;
-  const symbols = { working: "▶", waiting: "◷", needs: "▲", escalated: "▲", idle: "" };
+  const symbols = { working: "▶", waiting: "◷", limited: "◷", needs: "▲", escalated: "▲", idle: "" };
   const description = teamDescription(team, now);
   return <Node rect={rect} className={`overview-team overview-team-${team.state}`} target={target} label={label} {...nav} style={{ "--group-color": color, "--team-fill": mixOn(color, 8, flowColors.canvas), "--team-border": mixOn(color, 35, flowColors.border) } as CSSProperties}><div className="overview-team-heading"><strong title={teamLabel}>{teamLabel}</strong><span className="overview-state">{symbols[team.state]} {t(`board.overview.${team.state}`)}</span></div><div className="overview-team-item" title={description}>{description}</div></Node>;
 }

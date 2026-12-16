@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createOverviewApi, type OverviewDeps } from "../src/worker/board-overview";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
-import type { FactoryEvent } from "../src/shared/work-items";
+import type { FactoryEvent, WorkItem } from "../src/shared/work-items";
 import type { WorkstreamsView } from "../src/shared/views";
 
 const at = "2026-12-08T17:00:00.000Z";
@@ -19,6 +19,17 @@ const streams: WorkstreamsView = {
     running: id === "a" ? [{ projectId: "p", itemId: "i", label: "#1", title: "Item", blockId: "1", stageTitle: "Build", team: "alpha", state: "needs" as const, awaiting: "gate" as const, since: at, round: 2, rounds: 3, go: { to: "run" as const, id: "run", projectId: "p" } }] : [],
   })),
 };
+const escalatedItem = (code: "out-of-credits" | "agent-off"): WorkItem => ({
+  version: 1, id: "i", title: "Item", details: "", kind: "feature", source: "manual", sourceRef: null,
+  status: "escalated", projectId: "p", projectPath: null, projectName: null, workspaceId: null, labels: [], goesTo: null,
+  flow: {
+    workstream: "a", block: "1", seq: 1, tries: {}, extraRounds: {}, retry: null, appliedRetryAuthorizationIds: [],
+    sendBackBypass: null, awaiting: { kind: "escalation", code, reason: "Cannot continue", at, runId: "run" },
+    held: null, pendingHandoff: null, takenOver: null, clockFrom: null, lastResult: null, workspacePath: null,
+  },
+  visits: [], createdAt: at, updatedAt: at,
+});
+
 function deps(events: FactoryEvent[] = []): OverviewDeps {
   return {
     now: () => new Date(at),
@@ -75,6 +86,72 @@ describe("board overview projection", () => {
     };
     const view = await createOverviewApi(source).boardOverview({});
     expect(view.groups[0].teams[0]).toMatchObject({ state: "escalated", extra: 1, item: { title: "Item" } });
+  });
+  it.each(["working", "waiting"] as const)("shows a %s run waiting for its earliest reset and clears it when resumed", async (rowState) => {
+    const source = deps();
+    source.workstreams = async () => {
+      const copy = structuredClone(streams);
+      copy.workstreams[0].blocks[0].live!.state = rowState;
+      copy.workstreams[0].running[0].state = rowState;
+      return copy;
+    };
+    let waiting = true;
+    source.runs = async () => [
+      { id: "other", projectId: "p", tasks: { done: 0, total: 1 }, limitWait: [{ agentId: "other", modelKey: "other", until: "2026-12-08T17:05:00.000Z" }] },
+      { id: "run", projectId: "p", tasks: { done: 4, total: 11 }, limitWait: waiting ? [
+        { agentId: "a", modelKey: "claude:one", until: "2026-12-08T18:00:00.000Z" },
+        { agentId: "b", modelKey: "claude:two", until: "2026-12-08T17:30:00.000Z" },
+      ] : [] },
+    ];
+    const api = createOverviewApi(source);
+    expect((await api.boardOverview({})).groups[0].teams[0]).toMatchObject({
+      state: "limited", item: { title: "Item", resetsAt: "2026-12-08T17:30:00.000Z" },
+    });
+    waiting = false;
+    const resumed = (await api.boardOverview({})).groups[0].teams[0];
+    expect(resumed).toMatchObject({ state: rowState, item: { title: "Item" } });
+    expect(resumed.item?.resetsAt).toBeUndefined();
+  });
+
+  it.each([
+    ["out-of-credits", "out-of-credits"],
+    ["agent-off", undefined],
+  ] as const)("preserves escalation with awaiting code %s", async (code, reason) => {
+    const source = deps();
+    source.workstreams = async () => {
+      const copy = structuredClone(streams);
+      copy.workstreams[0].blocks[0].live!.state = "escalated";
+      copy.workstreams[0].running[0].state = "escalated";
+      return copy;
+    };
+    source.items = async () => [escalatedItem(code)];
+    source.runs = async () => [{ id: "run", projectId: "p", tasks: { done: 4, total: 11 }, limitWait: [
+      { agentId: "a", modelKey: "claude:one", until: "2026-12-08T18:00:00.000Z" },
+    ] }];
+    const team = (await createOverviewApi(source).boardOverview({})).groups[0].teams[0];
+    expect(team.state).toBe("escalated");
+    expect(team.item?.reason).toBe(reason);
+  });
+
+  it("prioritizes needs over a limited row and limited over waiting while retaining the oldest non-limit item", async () => {
+    const source = deps();
+    let needs = true;
+    source.workstreams = async () => {
+      const copy = structuredClone(streams);
+      const first = copy.workstreams[0].running[0];
+      first.state = needs ? "needs" : "waiting";
+      copy.workstreams[0].blocks[0].live!.state = first.state;
+      copy.workstreams[0].running.push({ ...first, itemId: "new", title: "New", state: "working", since: "2026-12-08T17:01:00.000Z", go: { to: "run", id: "limited-run", projectId: "p" } });
+      return copy;
+    };
+    source.runs = async () => [
+      { id: "run", projectId: "p", tasks: { done: 4, total: 11 } },
+      { id: "limited-run", projectId: "p", tasks: { done: 0, total: 1 }, limitWait: [{ agentId: "a", modelKey: "claude:one", until: "2026-12-08T18:00:00.000Z" }] },
+    ];
+    const api = createOverviewApi(source);
+    expect((await api.boardOverview({})).groups[0].teams[0]).toMatchObject({ state: "needs", extra: 1, item: { title: "Item" } });
+    needs = false;
+    expect((await api.boardOverview({})).groups[0].teams[0]).toMatchObject({ state: "limited", extra: 1 });
   });
   it("shows a previously shipped item using its last finished run", async () => {
     const source = deps();
