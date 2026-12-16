@@ -15,6 +15,7 @@ import { BlockFields, scopedCommands, type EditContext } from "./inspector-shell
 import { cloneDraft, duplicateBlock, freeId, newBlock, outgoingBranches, removeBlock, setLink, slugFor, type Draft, type PaletteKind } from "./edit-model";
 import { buildFlowModel, type FlowModelInput } from "./model";
 import { fitViewport, flowExtent } from "./fit-view";
+import { countFlowBlocks } from "../../../shared/flow-presets";
 import { edgeTypes, liveText, nodeTypes, type WorkstreamEdge, type WorkstreamNode } from "./flow-elements";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
@@ -304,6 +305,11 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
       selected: editable && selection !== null && "edge" in selection && selection.edge === edge.id };
   });
 
+  const counts = countFlowBlocks(flow.blocks);
+  const counted = (key: string, count: number) => t(`board.workstreams.${key}`, { count });
+  const summary = [counted("dotStage", counts.stages), counted("dotDecision", counts.decisions),
+    ...(counts.commands ? [counted("dotCommand", counts.commands)] : []), counted("dotGate", counts.gates)].join(" · ");
+
   function fit() {
     const viewport = canvas.current?.getBoundingClientRect();
     if (!viewport) return;
@@ -461,9 +467,14 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
         <h3 className="wf-cap">{text("blocks")}</h3>
         {kinds.map(kind => <button className="wf-running wf-edit-palette" type="button" key={kind} disabled={full} draggable={!full}
           onDragStart={event => { event.dataTransfer.setData(paletteType, kind); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => add(kind)}>
-          <strong>{text(kind)}</strong><small>{text(`${kind}Hint`)}</small>
+          <i className={`wf-pal-mark wf-pal-${kind}`} aria-hidden="true" />
+          <span><strong>{text(kind)}</strong><small>{text(`${kind}Hint`)}</small></span>
         </button>)}
-        <small className="wf-note">{text(full ? "full" : "paletteHint")}</small>
+        <small className="wf-note wf-pal-help">{text(full ? "full" : "paletteHint")}</small>
+        <div className="wf-legend">
+          <span className="wf-cap">{flow.name}</span>
+          <span>{summary}</span>
+        </div>
       </aside>}
       {rail}
       </div>

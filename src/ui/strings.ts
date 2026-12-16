@@ -1353,7 +1353,7 @@ export const STRINGS = {
      "done": "Done",
      "blocks": "Blocks",
      "full": "A workstream holds at most 60 blocks.",
-     "paletteHint": "Drag a block onto the canvas or click to add it.",
+     "paletteHint": "Drag a block onto the canvas, or click to add it. Link blocks by dragging from a dot, or with “Leads to” in the block's panel. A diamond's green dot is yes and its amber dot is no; a no branch can point back to an earlier stage. Select a link and press Delete to remove it.",
      "team": "Team stage",
      "teamHint": "A Conductor team does the work",
      "decision": "Decision",

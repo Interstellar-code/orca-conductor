@@ -78,6 +78,27 @@ for (const width of [800, 1400]) test(`opening the editor and Fit show the whole
   expect(errors).toEqual([]);
 });
 
+for (const theme of ["dark", "light"] as const) test(`the block palette shows each block's marker and the flow summary in ${theme}`, async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "workstreams", scenario: "edit-clean", width: 1400, theme });
+  await page.getByRole("button", { name: "Edit flow", exact: true }).click();
+  const palette = page.getByRole("complementary", { name: "Blocks" });
+  await expect(palette).toMatchAriaSnapshot(`
+    - heading "Blocks" [level=3]
+    - button /Team stage/
+    - button /Decision/
+    - button /Approval gate/
+    - button /Command/
+    - button /End/
+  `);
+  await expect(palette.getByText(/Select a link and press Delete to remove it/)).toBeVisible();
+  await expect(palette.getByText("Development", { exact: true })).toBeVisible();
+  await expect(palette.getByText(/\d+ stages? · \d+ decisions? · .*\d+ gates?/)).toBeVisible();
+  await expect(palette.locator(".wf-pal-mark")).toHaveCount(5);
+  for (const mark of await palette.locator(".wf-pal-mark").all()) await expect(mark).toHaveAttribute("aria-hidden", "true");
+  await expectLook(page, palette, `board-workstreams-palette-${theme}.png`);
+  expect(errors).toEqual([]);
+});
+
 test("an open inspector does not shift the viewport during a drag, and Delete does not remove a block", async ({ page }) => {
   const { canvas, errors } = await openDraft(page, "edit-clean", 800);
   const intake = canvas.getByLabel("Intake", { exact: true });
