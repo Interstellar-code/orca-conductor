@@ -8,6 +8,8 @@ import { setup } from "./settings-review-setup";
 
 const openCapacity = (page: Page) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Capacity", exact: true }).click();
 const capacity = (page: Page) => page.getByRole("region", { name: "Capacity", exact: true });
+const agents = (page: Page) => page.getByRole("region", { name: "Agents", exact: true });
+const openAgents = (page: Page) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Agents", exact: true }).click();
 const waiting = (page: Page) => page.getByRole("region", { name: "Waiting to start" });
 const proposals = (page: Page) => page.evaluate(() => {
   const fixture = window as unknown as { __boardRequests: { name: string; input: unknown }[] };
@@ -45,6 +47,86 @@ const waitRows: Record<string, string[]> = {
 };
 
 for (const width of BOARD_WIDTHS) {
+  test(`agents at once at ${width}px`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "agents-at-once", width });
+    await openAgents(page);
+    const panel = agents(page);
+    await expect(panel.getByRole("columnheader", { name: "At once" })).toBeVisible();
+    const row = (name: string) => panel.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${name}`) }) });
+    for (const name of ["Claude", "Codex", "Gemini", "OpenCode", "OMP"]) {
+      await expect(row(name).getByRole("button", { name: `Decrease ${name} at once` })).toBeVisible();
+      await expect(row(name).getByRole("button", { name: "No cap" })).toBeVisible();
+    }
+    await expect(row("Claude").locator(".bs-stepper span")).toHaveText("6");
+    await expect(row("Claude").getByRole("button", { name: "No cap" })).toHaveAttribute("aria-pressed", "true");
+    await expect(row("Claude")).not.toContainText("Not saved");
+    await expect(row("OMP").locator("td.muted").getByRole("button", { name: "Decrease OMP at once" })).toBeVisible();
+    await expect(panel).toContainText("At once adds up to 9");
+    await expect(panel).toContainText("counted across this Mac");
+    await expect(panel).toContainText("checked when a stage starts");
+    expect(await proposals(page)).toEqual([]);
+    await reference(page, `agents-at-once-${width}`);
+    await panel.getByRole("button", { name: "Capacity →" }).click();
+    await expect(capacity(page)).toBeVisible();
+    await capacity(page).getByRole("button", { name: "Agents →" }).click();
+    await expect(agents(page)).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test(`agents at once review and decline at ${width}px`, async ({ page, context }) => {
+    test.setTimeout(60_000);
+    const sidebar = await context.newPage();
+    const env = await setup(page, sidebar, width);
+    const path = join(env.root, ".conductor/factory.json");
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    try {
+      await openAgents(page);
+      const panel = agents(page);
+      const row = panel.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Claude/ }) });
+      const decrease = row.getByRole("button", { name: "Decrease Claude at once" });
+      const noCap = row.getByRole("button", { name: "No cap" });
+      await decrease.click();
+      await expect(row.getByText("Not saved. Now: No cap")).toBeVisible();
+      expect(await proposals(page)).toEqual([]);
+      await expect(card).toHaveCount(0);
+      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+      await page.getByRole("button", { name: "Review changes" }).click();
+      await expect(card).toBeVisible();
+      expect(await proposals(page)).toEqual([{ projectId: "web", revision: expect.any(String), patches: [
+        { path: ["agents", "claude", "atOnce"], value: 5 },
+      ] }]);
+      await expect(card.getByText("Agents › claude at once", { exact: true }).locator("..")).toContainText("No cap → 5");
+      await expect(decrease).toBeDisabled();
+      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+      await reference(page, `agents-at-once-saving-${width}`);
+      await card.getByRole("button", { name: "Confirm save" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+      expect(JSON.parse(await readFile(path, "utf8")).agents.claude.atOnce).toBe(5);
+
+      await noCap.click();
+      await expect(row.getByText("Not saved. Now: 5")).toBeVisible();
+      await page.getByRole("button", { name: "Review changes" }).click();
+      await expect(card).toBeVisible();
+      expect((await proposals(page)).at(-1)).toEqual({ projectId: "web", revision: expect.any(String), patches: [
+        { path: ["agents", "claude", "atOnce"], value: null },
+      ] });
+      await expect(card.getByText("Agents › claude at once", { exact: true }).locator("..")).toContainText("5 → No cap");
+      await card.getByRole("button", { name: "Confirm save" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+      expect(JSON.parse(await readFile(path, "utf8")).agents.claude.atOnce).toBeNull();
+
+      const before = await readFile(path, "utf8");
+      await decrease.click();
+      await page.getByRole("button", { name: "Review changes" }).click();
+      await expect(card).toBeVisible();
+      await card.getByRole("button", { name: "Decline" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "You declined in the sidebar" })).toBeVisible();
+      await expect(row.getByText("Not saved. Now: No cap")).toBeVisible();
+      expect(await readFile(path, "utf8")).toBe(before);
+      await reference(page, `agents-at-once-declined-${width}`);
+    } finally { await env.close(); await sidebar.close(); }
+  });
+
   for (const scenario of boardCapacityScenarios) test(`${scenario} at ${width}px`, async ({ page }) => {
     const tab = scenario.startsWith("capacity") ? "settings" : scenario.startsWith("waiting") ? "workstreams" : "overview";
     const errors = await openBoardPage(page, { tab, feature: tab, scenario, width });
