@@ -408,7 +408,13 @@ export class OrcaAdapter {
       if (status === "exited") return false;
       return !(connected === false && writable === false);
     } catch (error) {
-      return !/not.found|unknown|no terminal|exited/i.test(String((error as Error).message));
+      const failure = error as { code?: string; message?: string } | null;
+      if (failure?.code === "terminal_not_found") return false;
+      // A transport failure (including a missing Orca CLI) does not prove that the terminal exited.
+      const message = (failure?.message ?? "").replace(/^error:\s*/i, "");
+      if (/^(?:terminal(?: handle)? (?:not found|(?:has )?exited)|no such terminal|unknown terminal)(?:[.!:]|$)/i.test(message)) return false;
+      const named = /^terminal(?: handle)? (\S+) (?:not found|(?:has )?exited)(?:[.!:]|$)/i.exec(message);
+      return named?.[1] !== terminalId;
     }
   }
 

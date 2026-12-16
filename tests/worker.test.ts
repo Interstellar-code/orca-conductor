@@ -1026,6 +1026,69 @@ describe("factory lead limit handling", () => {
       Array.from({ length: 5 }, () => ({ workspaceId: "w" })));
   });
 
+  it.each(["scoped", "unscoped", "malformed"] as const)("recovers a finished chat member with only its saved handle (%s)", async (kind) => {
+    const call = vi.fn(async (_method: string, _args?: unknown) => ({
+      agents: [{ sessionId: "builder", state: "done" }],
+    }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: kind === "unscoped" ? 9 : 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = `structured-agent-session-${kind === "malformed" ? "" : "builder"}`;
+    const at = clock();
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    expect(fake.agents.has(id)).toBe(false);
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(kind === "scoped" ? 2 : 1);
+    expect(call.mock.calls.filter(([method]) => method === "agents.list").map(([, args]) => args))
+      .toEqual(kind === "scoped" ? [{ workspaceId: "w" }] : []);
+  });
+
+  it.each([false, true])("never infers disappearance from a mismatched handle suffix (observed ID saved: %s)", async (observed) => {
+    let memberState = "working";
+    const call = vi.fn(async (_method: string, _args?: unknown) => ({
+      agents: [{ sessionId: "member-session", state: memberState }],
+    }));
+    fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
+      host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { connect, emit, hit, original, run } = await factory(settings);
+    const id = "structured-agent-session-builder";
+    const at = clock();
+    await store.setMember({ terminalId: id, leadTerminalId: original, role: "writer", agent: "claude",
+      title: "Builder", surface: "chat", createdAt: at });
+    await store.mutate(run!.id, (current) => finishMember(
+      upsertMember(current, { agentId: id, role: "writer", title: "Builder", task: "Write" }, at),
+      id, "completed", null, at));
+    if (observed) await onAgentStatus({ terminalId: id, state: "working", sessionId: "member-session" });
+    await emit(hit());
+    store = new Store(dir());
+    await store.load();
+    expect(store.member(id)?.agentSessionId).toBe(observed ? "member-session" : undefined);
+    expect(fake.agents.has(id)).toBe(false);
+    fake.idle(original);
+    const restarted = connect();
+    await restarted.tick();
+    memberState = "blocked";
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(1);
+    memberState = "done";
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(observed ? 2 : 1);
+  });
+
   it("cancels a member wait without sending its reset notice while a replacement starts", async () => {
     const settings = defaultFactorySettings();
     settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };

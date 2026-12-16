@@ -1447,7 +1447,8 @@ async function recoverMemberLimit(runId: string, agentId: string, onTick: boolea
   }
 }
 
-async function scopedChatState(id: string, key: string, workspaceId: string | null, savedSessionId?: string | null): Promise<AgentState | "gone" | null> {
+async function scopedChatState(id: string, key: string, workspaceId: string | null, savedSessionId?: string | null,
+  inferredSessionId?: string): Promise<AgentState | "gone" | null> {
   const adapter = orca();
   const known = adapter.agents.get(id);
   if (known && Date.now() - known.at < 15_000) {
@@ -1456,14 +1457,17 @@ async function scopedChatState(id: string, key: string, workspaceId: string | nu
   }
   const { api, host } = adapter.orca;
   const sessionId = savedSessionId ?? known?.sessionId;
-  if (!workspaceId || !sessionId || !(api.major > 1 || api.minor >= 10)) return null;
+  const lookup = sessionId ?? inferredSessionId;
+  if (!workspaceId || !lookup || !(api.major > 1 || api.minor >= 10)) return null;
   try {
     const { agents } = await host.call<{ agents: AgentRow[] }>("agents.list", { workspaceId });
-    const row = agents.find((agent) => agent.sessionId === sessionId);
+    const row = agents.find((agent) => agent.sessionId === lookup);
     if (row) {
       scopedChatMisses.delete(key);
       return row.state;
     }
+    // A handle suffix can match a present row, but its absence is not evidence that the actual session is gone.
+    if (!sessionId) return null;
     const misses = (scopedChatMisses.get(key) ?? 0) + 1;
     scopedChatMisses.set(key, misses);
     return misses >= 2 ? "gone" : null;
@@ -1495,7 +1499,10 @@ export async function replacementBusy(intent: ReplacementIntent): Promise<string
       const id = member.agentId;
       const assigned = member.state === "working" || member.state === "attention";
       if (isChatHandle(id)) {
-        const live = await scopedChatState(id, `${run.id}/${id}`, run.workspaceId, member.limit?.sessionId);
+        const handleSession = chatSessionId(id);
+        const sessionId = adapter.agents.get(id)?.sessionId ?? store.member(id)?.agentSessionId ?? member.limit?.sessionId;
+        const live = await scopedChatState(id, `${run.id}/${id}`, run.workspaceId, sessionId,
+          /^[^\s:]+$/.test(handleSession) ? handleSession : undefined);
         if (live !== "gone" && (live === null || assigned || live === "working" || live === "blocked")) return member.title;
       } else {
         const live = adapter.stateOf(id);
@@ -1949,6 +1956,16 @@ export async function onAgentStatus(payload: { terminalId?: string; state: strin
   if (payload.state === "working") seenWorking.set(terminalId, Date.now());
   const lead = store.lead(terminalId);
   if (lead && payload.sessionId && lead.agentSessionId !== payload.sessionId) await store.patchLead(terminalId, { agentSessionId: payload.sessionId });
+  const sessionId = payload.sessionId;
+  const chatMember = sessionId && isChatHandle(terminalId) ? store.member(terminalId) : undefined;
+  if (sessionId && chatMember && chatMember.agentSessionId !== sessionId) {
+    await store.updateIndex((index) => {
+      const current = index.members[terminalId];
+      if (!current || current.createdAt !== chatMember.createdAt || current.launchedFor?.launchId !== chatMember.launchedFor?.launchId
+        || current.agentSessionId === sessionId) return false;
+      index.members[terminalId] = { ...current, agentSessionId: sessionId };
+    });
+  }
   const run = store.memberRun(terminalId);
   const member = run ? memberOf(run, terminalId) : undefined;
   if (run && member) {

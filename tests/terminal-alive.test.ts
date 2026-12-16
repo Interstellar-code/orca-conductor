@@ -41,12 +41,22 @@ describe("terminalAlive", () => {
   it("is false for status exited", async () => {
     expect(await alive({ status: "exited" })).toBe(false);
   });
-  it("keeps the error path: not found means gone, other errors mean alive", async () => {
+  it.each([
+    ["terminal not found", undefined, false],
+    ["Terminal has exited.", undefined, false],
+    ["Terminal term_1 has exited.", undefined, false],
+    ["No such terminal.", undefined, false],
+    ["not found", "terminal_not_found", false],
+    ["The orca CLI was not found: it is neither beside Orca nor named by PATH.", undefined, true],
+    ["unknown command 'terminal'", undefined, true],
+    ["Unknown terminal command.", undefined, true],
+    ["Terminal CLI not found.", undefined, true],
+    ["Terminal other not found.", undefined, true],
+    ["spawn orca ENOENT", "ENOENT", true],
+    ["timeout", undefined, true],
+  ] as const)("classifies %s (%s) with alive=%s", async (message, code, present) => {
     const adapter = new OrcaAdapter(worker);
-    const run = vi.spyOn(adapter, "runCli");
-    run.mockRejectedValueOnce(new Error("terminal not found"));
-    expect(await adapter.terminalAlive("term_1")).toBe(false);
-    run.mockRejectedValueOnce(new Error("timeout"));
-    expect(await adapter.terminalAlive("term_1")).toBe(true);
+    vi.spyOn(adapter, "runCli").mockRejectedValue(Object.assign(new Error(message), { code }));
+    expect(await adapter.terminalAlive("term_1")).toBe(present);
   });
 });
