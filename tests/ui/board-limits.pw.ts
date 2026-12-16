@@ -130,7 +130,7 @@ test.describe("F16.3 board", () => {
           await expect(region.getByRole("tab", { name: "Wait if reset ≤ 45 min, else switch" })).toBeVisible();
           await expect(region.getByText(/This rule applies: Decisions › Stuck or out of credits/)).toBeVisible();
           await expect(region.getByRole("button", { name: "Settings › Decisions →" })).toBeVisible();
-          await expect(region).not.toContainText(/Jev|At once|Ubuntu|\bskills\b|\bCommands\b|UI evidence/i);
+          await expect(region).not.toContainText(/Jev|Ubuntu|\bskills\b|\bCommands\b|UI evidence/i);
           break;
         case "agents-no-chains": {
           await expect(region.getByText(/No fallback chains yet/)).toBeVisible();

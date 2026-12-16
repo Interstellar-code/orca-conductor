@@ -59,7 +59,6 @@
         - button "Decrease Support at once" [disabled]: −
         - text: "1"
         - button "Increase Support at once" [disabled]: +
-      - paragraph: Saved here, but not applied yet. For now one item runs per workstream at a time.
     - status: Waiting for your confirmation in the Conductor sidebar.
     - button "Open Conductor sidebar"
     - button "Cancel"

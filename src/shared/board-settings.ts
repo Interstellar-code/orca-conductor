@@ -37,6 +37,8 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     path: ["agents", agentSegment, field], section: "agents",
     label: ([, agent]: SettingsPath) => `${Object.hasOwn(agentNames, agent!) ? agentNames[agent!] : agent} ${label}`, valueText,
   })),
+  { path: ["agents", agentSegment, "atOnce"], section: "agents",
+    label: ([, agent]) => `${agent} at once`, valueText: (value) => value == null ? "No cap" : String(value) },
   { path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success], section: "agents",
     label: (path) => `${modelLabel(path[1]!)} fallbacks`,
     valueText: (value) => Array.isArray(value) && value.length ? value.map(modelLabel).join(", ") : text(value) },

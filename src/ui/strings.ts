@@ -1360,6 +1360,11 @@ export const STRINGS = {
      "agent": "Agent",
      "models": "Models it may use",
      "effort": "Default effort",
+     "atOnce": "At once",
+     "atOnceFor": "{{agent}} at once",
+     "noCap": "No cap",
+     "capacityNote": "At once adds up to {{total}} for the agents that are on. Items in flight ({{items}}) and each workstream's cap also limit what runs; the lowest limit wins. Sessions are counted across this Mac, and At once is checked when a stage starts.",
+     "capacityLink": "Capacity →",
      "on": "On",
      "modelsUnlisted": "Orca could not list models for {{agent}}",
      "modelsLoading": "Loading models for {{agent}}…",
@@ -1447,7 +1452,6 @@ export const STRINGS = {
      "workstream": "{{name}} at once",
      "lowestLimit": "The lowest limit wins: items in flight ({{items}}), the workstream's own cap, and each agent's At once ({{agents}} in total).",
      "agents": "Agents →",
-     "notApplied": "Saved here, but not applied yet. For now one item runs per workstream at a time.",
      "noWorkstreams": "This project has no workstreams yet.",
      "zero": "0 means nothing new starts in {{name}}."
     }

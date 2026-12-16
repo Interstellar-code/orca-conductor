@@ -5,6 +5,7 @@ import type { BoardComingUpView, GithubUrlResult, TakenOverView } from "../share
 import type { ApprovalSelector, FactorySettingsView } from "../shared/views";
 import type { ApprovalReads } from "./api";
 import { approvalItemProject } from "./approval-queue";
+import { readCapacity } from "./capacity";
 import type { EngineProject } from "./engine";
 import type { WorkItems } from "./work-items";
 
@@ -33,7 +34,7 @@ export function createBoardInboxApprovalsReads(deps: {
       const context = await deps.approvals.context(selector);
       const items = await deps.items.all();
       const projects = new Map<string, Promise<EngineProject | null>>();
-      const projectItems = new Map<string, typeof items>();
+      const caps = new Map<string, ReadonlyMap<string, number>>();
       const rows: TakenOverView["rows"] = [];
       for (const item of items) {
         const flow = item.flow;
@@ -49,9 +50,9 @@ export function createBoardInboxApprovalsReads(deps: {
         const invalid = definition?.problems?.some(({ blockId, code }) =>
           blockId === flow.block || (blockId === null && code === "NO_PATH_TO_END"));
         const lands = block && !invalid ? "block" : "inbox";
-        let related = projectItems.get(projectId);
-        if (!related) projectItems.set(projectId, related = items.filter((candidate) => candidate.projectId === projectId));
-        const busy = lands === "block" && workstreamBusy(flow.workstream!, related, item.id);
+        let limits = caps.get(projectId);
+        if (project && !limits) caps.set(projectId, limits = readCapacity(project.settings, Object.keys(project.flows), []).caps);
+        const busy = lands === "block" && workstreamBusy(flow.workstream!, items, item.id, limits?.get(flow.workstream!), projectId);
         const available = !!project && !!item.projectId && !!flow.workstream && !!flow.block;
         const cleaning = marker.cleanup && !marker.cleanup.finished;
         rows.push({
@@ -62,7 +63,7 @@ export function createBoardInboxApprovalsReads(deps: {
           seq: flow.seq, canReturn: available && !busy && !cleaning,
           why: cleaning ? marker.reason === "stopped" ? "Stop has not finished cleaning up the old run." : "Take over has not finished closing the old run."
             : !available ? "The workstream is unavailable."
-            : busy ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
+            : busy ? `No slot is free in ${definition?.flow.name ?? flow.workstream}. Return this one when a slot is available.` : null,
           lands,
         });
       }

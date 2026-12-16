@@ -1,7 +1,9 @@
 .bs-section-head[data-icon="agents"] { --bs-icon: var(--c-contexts); }
-.bs-agents-table th:nth-child(1) { width: 28%; }
-.bs-agents-table th:nth-child(2) { width: 44%; }
-.bs-agents-table th:nth-child(3) { width: 17%; }
+.bs-agents-table th:nth-child(1) { width: 24%; }
+.bs-agents-table th:nth-child(3) { width: 16%; }
+.bs-agents-table th:nth-child(4) { width: 24%; }
+.bs-agents-table th:nth-child(5) { width: 8%; }
+.bs-agent-cap { gap: calc(var(--gap) / 2); }
 .bs-agent-identity { gap: 6px; min-width: 0; }
 .bs-agent-identity small { margin-top: 1px; }
 .bs-agent-tile {

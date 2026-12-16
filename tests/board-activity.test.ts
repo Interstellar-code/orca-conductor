@@ -6,7 +6,7 @@ const actions = {
   conductor: {
     item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
     run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped", "paused", "limit-hit", "limit-cleared",
-      "member-swapped", "stage-restarted", "limit-wait", "limit-resumed"],
+      "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait"],
     hidden: ["held", "approval-used", "approval-refused", "approval-expired"],
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },

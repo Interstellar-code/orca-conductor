@@ -68,6 +68,12 @@ export async function gatePass({ items, writer, project, state, clock, log }: Ga
       const current = selected.reload ? await selected.reload() : selected;
       const block = current && overdueBlock(current, fresh, now);
       if (!current || !block) return;
+      const effect = flow.pendingEffect;
+      const loaded = current.flows[visit.workstream];
+      const invalid = loaded && "flow" in loaded && loaded.problems?.some(({ blockId, code }) =>
+        blockId === visit.stage || (blockId === null && code === "NO_PATH_TO_END"));
+      if (block.kind === "team" && !invalid && effect?.type === "start-stage" && !effect.started
+        && effect.visit === flow.visit && (snapshot.launch?.effectId !== effect.id || snapshot.launch.visit !== effect.visit)) return;
       const gate = block.kind === "gate";
       const code = gate ? "gate-timeout" : "stage-time";
       const reason = gate ? `${block.title} has waited ${block.timeoutHours} hours for approval.`

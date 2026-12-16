@@ -21736,7 +21736,8 @@ var FACTORY_EVENT_ACTIONS = {
     "member-swapped",
     "stage-restarted",
     "limit-wait",
-    "limit-resumed"
+    "limit-resumed",
+    "slot-wait"
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
@@ -26343,47 +26344,54 @@ function step(context, state, input3) {
     });
     openBlock(target4, block2, note, linkId, true, change.spendTry !== false, retry2 ?? void 0);
   }
-  function occupant(workstream, exceptItemId) {
-    return context.items?.find((item2) => item2.projectId === context.projectId && item2.id !== exceptItemId && holdsCapacity(item2, workstream));
+  function full(workstream) {
+    return workstreamBusy(workstream, context.items ?? [], context.itemId, context.caps?.get(workstream), context.projectId);
   }
   function earlierWaiter(workstream, since) {
     const self = { itemId: context.itemId, at: since };
-    return (context.queued?.some((queued) => queued.itemId !== self.itemId && queued.workstream === workstream && compareAdmissions(queued, self) < 0) ?? false) || (context.items?.some((item2) => {
+    return (context.queued?.some((queued) => queued.itemId !== self.itemId && queued.workstream === workstream && (!context.waiters || context.waiters.has(queued.itemId)) && !context.denials?.has(queued.itemId) && compareAdmissions(queued, self) < 0) ?? false) || (context.items?.some((item2) => {
       const flow = item2.flow;
       const pending = flow?.pendingHandoff;
-      return item2.projectId === context.projectId && item2.id !== self.itemId && flow && !flow.takenOver && !flow.terminal && flow.awaiting?.kind !== "escalation" && pending?.target.workstream === workstream && compareAdmissions({ itemId: item2.id, at: pending.at }, self) < 0;
+      return item2.projectId === context.projectId && item2.id !== self.itemId && flow && !flow.takenOver && !flow.terminal && !flow.held && item2.status !== "ended" && item2.status !== "shipped" && item2.status !== "escalated" && flow.awaiting?.kind !== "escalation" && pending?.target.workstream === workstream && (!context.waiters || context.waiters.has(item2.id)) && !context.denials?.has(item2.id) && compareAdmissions({ itemId: item2.id, at: pending.at }, self) < 0;
     }) ?? false);
   }
   function capacityCycleVictim(handoff2) {
-    const waiters = [{ itemId: context.itemId, at: handoff2.at }];
-    let wait2 = handoff2;
-    for (; ; ) {
-      const blocker = occupant(wait2.target.workstream);
-      const nextId = wait2.target.workstream === handoff2.source.workstream ? context.itemId : blocker?.id;
-      if (!nextId) return null;
-      const start = waiters.findIndex(({ itemId }) => itemId === nextId);
-      if (start !== -1) {
-        let oldest = waiters[start];
-        for (let i = start + 1; i < waiters.length; i++) {
-          if (compareAdmissions(waiters[i], oldest) < 0) oldest = waiters[i];
-        }
-        return oldest.itemId;
+    const waits = /* @__PURE__ */ new Map([[context.itemId, handoff2]]);
+    const sources = /* @__PURE__ */ new Map();
+    for (const [id9, wait2] of waits) {
+      const destination2 = wait2.target.workstream;
+      let used = 0;
+      for (const item2 of context.items ?? []) {
+        if (item2.id === id9 || item2.projectId !== context.projectId || !holdsCapacity(item2, destination2)) continue;
+        used++;
+        const dependency = item2.id === context.itemId ? handoff2 : item2.flow?.pendingHandoff;
+        if (!dependency || item2.flow?.held || item2.status === "escalated" || item2.flow?.awaiting?.kind === "escalation") return null;
+        if (!waits.has(item2.id)) waits.set(item2.id, dependency);
+        let incoming = sources.get(item2.id);
+        if (!incoming) sources.set(item2.id, incoming = /* @__PURE__ */ new Set());
+        incoming.add(id9);
       }
-      const dependency = blocker?.flow?.pendingHandoff;
-      if (!dependency) return null;
-      waiters.push({ itemId: nextId, at: dependency.at });
-      wait2 = dependency;
+      if (!used || used < (context.caps?.get(destination2) ?? 1)) return null;
     }
+    const loop = new Set(sources.get(context.itemId));
+    let oldest = { itemId: context.itemId, at: handoff2.at };
+    for (const id9 of loop) {
+      for (const predecessor of sources.get(id9) ?? []) loop.add(predecessor);
+      const contender = { itemId: id9, at: waits.get(id9).at };
+      if (compareAdmissions(contender, oldest) < 0) oldest = contender;
+    }
+    return loop.has(context.itemId) ? oldest.itemId : null;
   }
   function admitHandoff(current, handoff2) {
     if (input3.type !== "handoff-admitted" || !context.items || context.paused || current.awaiting?.kind === "escalation" || input3.visit !== current.visit || input3.linkId !== handoff2.linkId) return;
-    if (occupant(handoff2.target.workstream, context.itemId)) {
+    const denial = context.denials?.get(context.itemId);
+    if (denial?.limit === "workstream" || !denial && full(handoff2.target.workstream)) {
       if (capacityCycleVictim(handoff2) === context.itemId) {
         escalate("handoff-capacity-cycle", "Workstreams are waiting on each other. Take over this item to release its capacity.");
       }
       return;
     }
-    if (earlierWaiter(handoff2.target.workstream, handoff2.at)) return;
+    if (denial || earlierWaiter(handoff2.target.workstream, handoff2.at)) return;
     move({ ...handoff2, note: handoff2.note ?? "" }, true);
   }
   function applyRetry(current, source, { authorizationId, model, cause, replacement }) {
@@ -26447,7 +26455,7 @@ function step(context, state, input3) {
   function enter() {
     if (input3.type !== "enter" || context.paused || !input3.receiptId || state?.workstream != null || state?.entryReceiptId === input3.receiptId) return;
     const target4 = { workstream: input3.workstream, block: input3.block };
-    if (occupant(target4.workstream, context.itemId) || earlierWaiter(target4.workstream, input3.at)) return;
+    if (context.denials?.has(context.itemId) || full(target4.workstream) || earlierWaiter(target4.workstream, input3.at)) return;
     const current = edit();
     current.entryReceiptId = input3.receiptId;
     current.workstream = target4.workstream;
@@ -26602,7 +26610,7 @@ function step(context, state, input3) {
         const recovery = input3.recovery;
         const commandReady = (target4, candidate) => candidate.kind !== "command" || !!resolveBlockCommand(candidate, target4.workstream, (id9, ws) => resolveCommand(settings.commands, id9, ws));
         if (recovery.kind === "entry") {
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused || occupant(recovery.target.workstream, context.itemId)) return;
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
           const targetBlock2 = findBlock(recovery.target);
           if (!targetBlock2 || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock2)) return;
           const next2 = edit();
@@ -26675,7 +26683,7 @@ function step(context, state, input3) {
     if (removeBlock(state, source)) return result2;
     const block2 = findBlock(source);
     if (input3.type === "returned") {
-      if (state.takenOver && block2 && !visitProblem(source) && context.items && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input3.at)) {
+      if (state.takenOver && block2 && !visitProblem(source) && context.items && !full(source.workstream) && !earlierWaiter(source.workstream, input3.at)) {
         const current = edit();
         current.workspacePath ??= state.takenOver.worktreePath;
         current.takenOver = null;
@@ -26693,8 +26701,13 @@ function step(context, state, input3) {
 function holdsCapacity(item2, workstream) {
   return item2.flow?.workstream === workstream && !item2.flow.takenOver && !item2.flow.terminal && item2.status !== "shipped" && item2.status !== "ended";
 }
-function workstreamBusy(workstream, items, exceptItemId) {
-  return items.some((item2) => item2.id !== exceptItemId && holdsCapacity(item2, workstream));
+function workstreamBusy(workstream, items, exceptItemId, cap = 1, projectId2) {
+  if (cap === 0) return true;
+  let used = 0;
+  for (const item2 of items) {
+    if (item2.id !== exceptItemId && (projectId2 === void 0 || item2.projectId === projectId2) && holdsCapacity(item2, workstream) && ++used >= cap) return true;
+  }
+  return false;
 }
 function compareAdmissions(a, b) {
   return compareTimestamps(a.at, b.at) || (a.itemId < b.itemId ? -1 : a.itemId === b.itemId ? 0 : 1);
@@ -28385,7 +28398,7 @@ var StageRunner = class {
     const { adapter } = this.deps;
     const file2 = ref.startsWith(".conductor/teams/") ? (await teamFiles(root)).find(({ file: file3 }) => file3 === ref) : void 0;
     const resolved = file2 ? file2.team && { source: { kind: "file", file: file2.file }, team: file2.team } : await resolveNamedTeam(adapter.orca, root, ref.replace(/^preset:/, ""), "");
-    if (!resolved || resolved.source.kind === "inline") throw new StageRefused(`The stage team ${JSON.stringify(ref)} could not be resolved.`);
+    if (!resolved || resolved.source.kind === "inline") throw new StageRefused(`The stage team ${JSON.stringify(ref)} could not be resolved.`, "flow-problems");
     return { source: resolved.source, team: resolved.team };
   }
   async planning(flow, block2, root) {
@@ -28450,7 +28463,7 @@ var StageRunner = class {
       throw error62;
     }
   }
-  async begin({ item: item2, effect, project: project4, admittedAt, model: override, cause, successorRunId }, progress) {
+  async begin({ item: item2, effect, project: project4, admittedAt, model: override, cause, successorRunId, resolvedTeam }, progress) {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
     const { adapter, store: store2, clock, readHead, resolveModel: resolveModel2 } = this.deps;
     const loaded = project4.flows[effect.workstream];
@@ -28464,7 +28477,7 @@ var StageRunner = class {
     }
     const before = intent && store2.lead(intent.predecessorLeadId);
     if (successorRunId && !before) throw new StageRefused("The predecessor's lead session is missing.");
-    const resolved = await this.team(project4.root, block2.team);
+    const resolved = resolvedTeam ?? await this.team(project4.root, block2.team);
     const namedTeam = override ? { ...resolved.team, lead: {
       ...resolved.team.lead,
       agent: override.agent,
@@ -28696,7 +28709,7 @@ var boards = {
     y: 6200
   },
   "FactoryCapacityStates.dc.html": {
-    h: 2500,
+    h: 3e3,
     page: "factory",
     title: "Factory · Capacity states",
     w: 1400,
@@ -30854,6 +30867,7 @@ var flowLaunchSchema = external_exports.strictObject({
   at: external_exports.string().refine(isTimestamp),
   successorRunId: id4.optional(),
   earlyLeadLimit: leadLimitedSchema.optional(),
+  kickoffAgents: external_exports.array(id4).optional(),
   receipt: external_exports.discriminatedUnion("kind", [
     external_exports.strictObject({ kind: external_exports.literal("stage"), leadId: id4, workspacePath: id4, runId: id4.optional() }),
     external_exports.strictObject({ kind: external_exports.literal("command"), handle: external_exports.strictObject({
@@ -41030,6 +41044,332 @@ async function reopenArchivedItem(deps, input3) {
   return result2;
 }
 
+// src/worker/capacity.ts
+import { isAbsolute as isAbsolute9 } from "node:path";
+var defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
+var defaultWorkstreamCap = 1;
+var unreadable2 = { ok: false, limit: "settings", used: 0, max: 0 };
+function readCapacity(settings, workstreams, agents) {
+  const caps = /* @__PURE__ */ new Map();
+  const savedCaps = settings.capacity?.perWorkstream;
+  for (const id9 of workstreams) caps.set(id9, savedCaps && Object.hasOwn(savedCaps, id9) ? savedCaps[id9] : defaultWorkstreamCap);
+  const atOnce = /* @__PURE__ */ new Map();
+  for (const agent of agents) {
+    const config2 = settings.agents?.[agent];
+    if (config2?.on !== false && config2?.atOnce != null) atOnce.set(agent, config2.atOnce);
+  }
+  return { inFlight: settings.capacity?.itemsInFlight ?? defaultInFlight, caps, atOnce };
+}
+function slotUsage(items, projectId2) {
+  let used = 0;
+  const perWorkstream = /* @__PURE__ */ new Map();
+  for (const item2 of items) {
+    const flow = item2.flow;
+    if (item2.projectId !== projectId2 || !flow?.workstream || flow.takenOver || flow.terminal || item2.status === "ended" || item2.status === "shipped") continue;
+    used++;
+    increment(perWorkstream, flow.workstream);
+  }
+  return { items: used, perWorkstream };
+}
+function increment(counts, key5) {
+  counts.set(key5, (counts.get(key5) ?? 0) + 1);
+}
+function agentUsage(runs, records, log, reservations = /* @__PURE__ */ new Map(), exceptItemId) {
+  const usage = /* @__PURE__ */ new Map();
+  const counted = /* @__PURE__ */ new Set();
+  for (const run of runs) {
+    if (run.status !== "active" || run.endedAt) continue;
+    const lead = records.lead(run.leadAgentId);
+    if (lead && !lead.endedAt && !counted.has(run.leadAgentId)) {
+      increment(usage, lead.team.lead.agent);
+      counted.add(run.leadAgentId);
+    }
+    for (const role2 of lead?.team.roles ?? []) {
+      if (run.initialStaffing?.includes(role2.name)) increment(usage, role2.agent);
+    }
+    for (const member of run.members) {
+      if (member.closedAt || member.retired && member.limit?.outcome !== "stopping" || counted.has(member.agentId)) continue;
+      const record2 = records.member(member.agentId);
+      if (!record2) {
+        log(`Capacity: no session record for ${member.title} (${member.agentId}) in ${run.id}.`);
+        continue;
+      }
+      increment(usage, record2.agent);
+      counted.add(member.agentId);
+    }
+  }
+  for (const [itemId, agents] of reservations) {
+    if (itemId !== exceptItemId) for (const agent of agents) increment(usage, agent);
+  }
+  return usage;
+}
+function kickoffAgents(team, leadAgent = team.lead.agent) {
+  const agents = [leadAgent];
+  for (const role2 of team.roles) if (!role2.start) agents.push(role2.agent);
+  return agents;
+}
+function checkLimits(limits, usage, workstream, opts = {}) {
+  let denial;
+  if (!opts.stage && !opts.handoff && limits.inFlight !== null && usage.items >= limits.inFlight) {
+    denial = { ok: false, limit: "items", used: usage.items, max: limits.inFlight };
+  }
+  const cap = limits.caps.get(workstream);
+  const usedSlots = (usage.perWorkstream.get(workstream) ?? 0) - Number(usage.selfWorkstream === workstream);
+  if (!opts.stage && cap !== void 0 && usedSlots >= cap) denial ??= { ok: false, limit: "workstream", used: usedSlots, max: cap };
+  if (opts.agents?.length && limits.atOnce.size) {
+    const demand = /* @__PURE__ */ new Map();
+    for (const agent of opts.agents) if (limits.atOnce.has(agent)) increment(demand, agent);
+    for (const [agent, extra] of demand) {
+      const max = limits.atOnce.get(agent);
+      const used = usage.agents?.get(agent) ?? 0;
+      if (max === 0 || used > 0 && used + extra > max) denial ??= { ok: false, limit: "agent", used, max, agent };
+    }
+  }
+  return denial ?? { ok: true };
+}
+async function reservationsFor(items, all, runs, store2) {
+  const reservations = /* @__PURE__ */ new Map();
+  if (!items.routeSnapshot) return reservations;
+  const launched = new Set(runs.map(({ leadAgentId }) => leadAgentId));
+  for (const item2 of all) {
+    const flow = item2.flow;
+    const effect = flow?.pendingEffect;
+    if (!flow || flow.takenOver || flow.terminal || item2.status === "shipped" || item2.status === "ended" || effect?.type !== "start-stage") continue;
+    const launch = (await items.routeSnapshot(item2.id))?.launch;
+    if (launch?.effectId !== effect.id || launch.visit !== effect.visit) continue;
+    const receipt3 = launch.receipt;
+    if (receipt3?.kind === "stage" && launched.has(receipt3.leadId)) continue;
+    const lead = receipt3?.kind === "stage" ? store2.lead(receipt3.leadId) : void 0;
+    if (lead?.endedAt) continue;
+    const demand = launch.kickoffAgents ?? (lead && kickoffAgents(lead.team));
+    if (demand?.length) reservations.set(item2.id, demand);
+  }
+  return reservations;
+}
+function createCapacityAdmission(deps) {
+  return async function canAdmit(projectId2, workstream, opts = {}) {
+    const project4 = opts.project ?? await deps.project(projectId2);
+    const result2 = await deps.readSettings(project4.root);
+    if (!result2.ok) return unreadable2;
+    const limits = readCapacity(result2.settings, /* @__PURE__ */ new Set([...project4.workstreams, workstream]), opts.agents ?? []);
+    const items = opts.items ?? await deps.items.all();
+    const slots = slotUsage(items, projectId2);
+    if (opts.handoff && opts.itemId) {
+      const flow = items.find(({ id: id9 }) => id9 === opts.itemId)?.flow;
+      if (flow && !flow.takenOver && !flow.terminal) slots.selfWorkstream = flow.workstream ?? void 0;
+    }
+    const slotsOnly = checkLimits(limits, slots, workstream, { ...opts, agents: void 0 });
+    if (!slotsOnly.ok || !limits.atOnce.size) return slotsOnly;
+    await deps.store.load();
+    const runs = deps.store.allRuns();
+    const reserved = await reservationsFor(deps.items, items, runs, deps.store);
+    return checkLimits(limits, { ...slots, agents: agentUsage(runs, deps.store, deps.log, reserved, opts.itemId) }, workstream, opts);
+  };
+}
+function stageTeamRef(project4, target4, followStart = false) {
+  const loaded = project4.flows[target4.workstream];
+  if (!loaded || "error" in loaded || loaded.problems?.some(({ blockId: blockId2, code }) => blockId2 === target4.block || blockId2 === null && code === "NO_PATH_TO_END")) return;
+  const block2 = loaded.flow.blocks.find(({ id: id9 }) => id9 === target4.block);
+  if (block2?.kind === "team") return block2.team;
+  if (block2?.kind !== "start" || !followStart) return;
+  const next = loaded.flow.links.find(({ from, on }) => from === block2.id && on === "next");
+  if (next) return stageTeamRef(project4, qualifyFlowTarget(target4.workstream, next.to), false);
+}
+async function resolveDemand(root, ref, resolveTeam, leadAgent) {
+  if (!ref || !resolveTeam) return;
+  try {
+    const resolvedTeam = await resolveTeam(root, ref);
+    return { resolvedTeam, agents: kickoffAgents(resolvedTeam.team, leadAgent) };
+  } catch (error62) {
+    if (!(error62 instanceof StageRefused)) throw error62;
+    return { error: error62 };
+  }
+}
+function slotReason({ limit, used, max, agent }) {
+  if (limit === "settings") return "Waiting: factory.json cannot be read";
+  if (limit === "agent" && agent) {
+    const name3 = agent[0].toUpperCase() + agent.slice(1);
+    return `Waiting for a free ${name3} session (${used} of ${max} at once)`;
+  }
+  return `Waiting for a free slot (${used} of ${max} slots)`;
+}
+function waitingCandidates(items, projectId2, entries, flows, settingsReadable = true) {
+  const candidates = [];
+  for (const { item: item2, identity, target: target4 } of entries) {
+    const visit5 = item2.visits[identity.ordinal];
+    if (!visit5 || visit5.leftAt || visit5.workstream !== target4.workstream) continue;
+    const flow = flows[target4.workstream];
+    const block2 = target4.block ?? (flow && "flow" in flow ? flow.flow.blocks.find(({ kind: kind2 }) => kind2 === "start")?.id : visit5.stage);
+    if (visit5.stage === block2 && block2) {
+      candidates.push({ item: item2, itemId: item2.id, workstreamId: target4.workstream, at: visit5.at, kind: "start", block: block2 });
+    }
+  }
+  for (const item2 of items) {
+    const flow = item2.flow;
+    const handoff2 = flow?.pendingHandoff;
+    if (item2.projectId !== projectId2 || !handoff2 || !flow.visit || !flow.workstream || flow.held || flow.takenOver || flow.terminal || flow.awaiting?.kind === "escalation" || item2.status === "escalated" || item2.status === "shipped" || item2.status === "ended") continue;
+    const source = flows[flow.workstream];
+    if (settingsReadable && (!source || "error" in source || !source.flow.blocks.some(({ id: id9 }) => id9 === flow.block))) continue;
+    candidates.push({ item: item2, itemId: item2.id, workstreamId: handoff2.target.workstream, at: handoff2.at, kind: "handoff", block: handoff2.target.block });
+  }
+  return candidates.sort(compareAdmissions);
+}
+function candidateTeamRef(project4, candidate) {
+  return stageTeamRef(project4, { workstream: candidate.workstreamId, block: candidate.block }, true);
+}
+function candidateLead(candidate) {
+  return candidate.kind === "handoff" ? candidate.item.flow?.retry?.model?.agent : void 0;
+}
+async function prepareWaiters(project4, candidates, resolveTeam) {
+  const teams = /* @__PURE__ */ new Map();
+  const resolve5 = resolveTeam && ((root, ref) => {
+    let team = teams.get(ref);
+    if (!team) teams.set(ref, team = resolveTeam(root, ref));
+    return team;
+  });
+  return new Map(await Promise.all(candidates.map(async (candidate) => {
+    const ref = candidateTeamRef(project4, candidate);
+    const agent = candidateLead(candidate);
+    return [candidate.itemId, {
+      root: project4.root,
+      ref,
+      agent,
+      demand: await resolveDemand(project4.root, ref, resolve5, agent)
+    }];
+  })));
+}
+async function checkWaiter(canAdmit, projectId2, project4, all, candidate, prepared) {
+  const team = prepared.get(candidate.itemId);
+  if (!team || team.root !== project4.root || team.ref !== candidateTeamRef(project4, candidate) || team.agent !== candidateLead(candidate)) return;
+  return canAdmit(projectId2, candidate.workstreamId, {
+    handoff: candidate.kind === "handoff",
+    itemId: candidate.itemId,
+    agents: team.demand?.agents,
+    project: { root: project4.root, workstreams: Object.keys(project4.flows) },
+    items: all
+  });
+}
+var capacitySelector = external_exports.union([
+  external_exports.strictObject({ projectId: external_exports.string().min(1) }),
+  external_exports.strictObject({ allProjects: external_exports.literal(true) })
+]);
+function createCapacityApi({ adapter, store: store2, items, state, readSettings, resolveTeam, log }) {
+  async function capacity(selector2) {
+    const selection = capacitySelector.parse(selector2);
+    const allProjects = "allProjects" in selection;
+    let projects;
+    if (allProjects) {
+      const result2 = await adapter.orca.host.call("project.list", {});
+      projects = result2.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ projectId: id9, root: path2 }] : []);
+    } else {
+      const project4 = await factoryRoot(adapter, selection);
+      if (!project4.ok) throw new Error(project4.error.message);
+      projects = [project4];
+    }
+    if (!projects.length) return [];
+    const [allItems] = await Promise.all([items.all(), store2.load()]);
+    const runs = store2.allRuns();
+    const reserved = await reservationsFor(items, allItems, runs, store2);
+    const usedAgents = agentUsage(runs, store2, log, reserved);
+    const views = await Promise.all(projects.map(async ({ projectId: projectId2, root }) => {
+      const [config2, control] = await Promise.all([readSettings(root), state.isPaused(projectId2)]);
+      const catalog2 = await readWorkstreamCatalog(root).catch((error62) => {
+        if (config2.ok) throw error62;
+        return { files: [], bad: [] };
+      });
+      const teams = /* @__PURE__ */ new Map();
+      const resolve5 = resolveTeam && ((path2, ref) => {
+        let team = teams.get(ref);
+        if (!team) teams.set(ref, team = resolveTeam(path2, ref));
+        return team;
+      });
+      const context = config2.ok && resolve5 ? await flowContext(
+        Object.fromEntries(catalog2.files.map(({ id: id9, flow }) => [id9, flow])),
+        config2.settings,
+        async (ref) => !!(await resolveDemand(root, ref, resolve5))?.resolvedTeam
+      ) : void 0;
+      const flows = Object.fromEntries(catalog2.files.map(({ id: id9, flow }) => [
+        id9,
+        { flow, problems: context && validateFlow(flow, { ...context, workstreamId: id9 }) }
+      ]));
+      const project4 = { root, flows };
+      const slots = slotUsage(allItems, projectId2);
+      const configured = config2.ok ? config2.settings.agents : {};
+      const agents = [.../* @__PURE__ */ new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
+      const limits = config2.ok ? readCapacity(config2.settings, /* @__PURE__ */ new Set([...Object.keys(flows), ...slots.perWorkstream.keys()]), agents) : null;
+      const waiting = [];
+      if (control.ok && !control.paused && !control.resume) {
+        const entries = await items.engineRouteEntries(projectId2);
+        const candidates = waitingCandidates(allItems, projectId2, entries, flows, config2.ok);
+        for (const item2 of allItems) {
+          const flow = item2.flow;
+          const effect = flow?.pendingEffect;
+          if (item2.projectId !== projectId2 || !flow || flow.takenOver || flow.held || flow.pendingHandoff || flow.terminal || flow.replacement || isHeldForOwner(flow.awaiting) || ["ended", "shipped", "escalated"].includes(item2.status) || effect?.type !== "start-stage" || effect.started || flow.visit !== effect.visit) continue;
+          const launch = (await items.routeSnapshot?.(item2.id))?.launch;
+          if (launch?.effectId === effect.id && launch.visit === effect.visit) continue;
+          if (config2.ok && !stageTeamRef(project4, effect)) continue;
+          candidates.push({
+            item: item2,
+            itemId: item2.id,
+            at: flow.awaiting?.at ?? item2.createdAt,
+            workstreamId: effect.workstream,
+            block: effect.block,
+            kind: "handoff"
+          });
+        }
+        for (const { item: item2, workstreamId, at: at3, kind: kind2, block: block2 } of candidates.sort(compareAdmissions)) {
+          const effect = item2.flow?.pendingEffect;
+          const stage = kind2 === "handoff" && !item2.flow?.pendingHandoff && effect?.type === "start-stage";
+          const handoff2 = kind2 === "handoff";
+          const ref = limits && stageTeamRef(project4, { workstream: workstreamId, block: block2 }, !stage);
+          const demand = await resolveDemand(
+            root,
+            ref ?? void 0,
+            resolve5,
+            stage ? effect.model?.agent : handoff2 ? item2.flow?.retry?.model?.agent : void 0
+          );
+          const selfWorkstream = handoff2 ? item2.flow?.workstream ?? void 0 : void 0;
+          const usage = {
+            ...slots,
+            selfWorkstream,
+            agents: reserved.has(item2.id) ? agentUsage(runs, store2, log, reserved, item2.id) : usedAgents
+          };
+          const denial = limits ? checkLimits(limits, usage, workstreamId, { handoff: handoff2, stage, agents: demand?.agents }) : unreadable2;
+          if (!denial.ok) waiting.push({
+            itemId: item2.id,
+            label: itemLabel(item2),
+            title: item2.title,
+            workstreamId,
+            since: at3,
+            kind: kind2,
+            limit: denial.limit,
+            text: slotReason(denial)
+          });
+        }
+      }
+      return {
+        projectId: projectId2,
+        inFlight: { used: slots.items, max: limits?.inFlight ?? null },
+        workstreams: catalog2.files.map(({ id: id9, flow }) => ({
+          id: id9,
+          name: flow.name,
+          used: slots.perWorkstream.get(id9) ?? 0,
+          cap: limits?.caps.get(id9) ?? null
+        })),
+        agents: agents.map((agent) => ({
+          agent,
+          used: usedAgents.get(agent) ?? 0,
+          max: limits?.atOnce.get(agent) ?? configured[agent]?.atOnce ?? null,
+          on: configured[agent]?.on ?? true
+        })),
+        waiting
+      };
+    }));
+    return allProjects ? views : views[0];
+  }
+  return { capacity };
+}
+
 // src/worker/board-inbox-approvals-api.ts
 var githubInput = external_exports.strictObject({ projectId: external_exports.string().min(1), issue: external_exports.number().int().positive().optional() });
 function githubIssuesUrl(repository, enabled, issue3) {
@@ -41046,7 +41386,7 @@ function createBoardInboxApprovalsReads(deps) {
       const context = await deps.approvals.context(selector2);
       const items = await deps.items.all();
       const projects = /* @__PURE__ */ new Map();
-      const projectItems = /* @__PURE__ */ new Map();
+      const caps = /* @__PURE__ */ new Map();
       const rows = [];
       for (const item2 of items) {
         const flow = item2.flow;
@@ -41061,9 +41401,9 @@ function createBoardInboxApprovalsReads(deps) {
         const block2 = definition?.flow.blocks.find((entry) => entry.id === flow.block);
         const invalid = definition?.problems?.some(({ blockId: blockId2, code }) => blockId2 === flow.block || blockId2 === null && code === "NO_PATH_TO_END");
         const lands = block2 && !invalid ? "block" : "inbox";
-        let related = projectItems.get(projectId2);
-        if (!related) projectItems.set(projectId2, related = items.filter((candidate) => candidate.projectId === projectId2));
-        const busy4 = lands === "block" && workstreamBusy(flow.workstream, related, item2.id);
+        let limits = caps.get(projectId2);
+        if (project4 && !limits) caps.set(projectId2, limits = readCapacity(project4.settings, Object.keys(project4.flows), []).caps);
+        const busy4 = lands === "block" && workstreamBusy(flow.workstream, items, item2.id, limits?.get(flow.workstream), projectId2);
         const available = !!project4 && !!item2.projectId && !!flow.workstream && !!flow.block;
         const cleaning = marker.cleanup && !marker.cleanup.finished;
         rows.push({
@@ -41079,7 +41419,7 @@ function createBoardInboxApprovalsReads(deps) {
           workspaceId: marker.cleanup?.workspaceId ?? item2.workspaceId,
           seq: flow.seq,
           canReturn: available && !busy4 && !cleaning,
-          why: cleaning ? marker.reason === "stopped" ? "Stop has not finished cleaning up the old run." : "Take over has not finished closing the old run." : !available ? "The workstream is unavailable." : busy4 ? `Another item is running in ${definition?.flow.name ?? flow.workstream}. Return this one when that one ships or ends.` : null,
+          why: cleaning ? marker.reason === "stopped" ? "Stop has not finished cleaning up the old run." : "Take over has not finished closing the old run." : !available ? "The workstream is unavailable." : busy4 ? `No slot is free in ${definition?.flow.name ?? flow.workstream}. Return this one when a slot is available.` : null,
           lands
         });
       }
@@ -41518,183 +41858,6 @@ function createOverviewApi(deps) {
     }
     return base;
   } };
-}
-
-// src/worker/capacity.ts
-import { isAbsolute as isAbsolute9 } from "node:path";
-var defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
-var defaultWorkstreamCap = 1;
-var unreadable2 = { ok: false, limit: "settings", used: 0, max: 0 };
-function readCapacity(settings, workstreams, agents) {
-  const caps = /* @__PURE__ */ new Map();
-  const savedCaps = settings.capacity?.perWorkstream;
-  for (const id9 of workstreams) caps.set(id9, savedCaps && Object.hasOwn(savedCaps, id9) ? savedCaps[id9] : defaultWorkstreamCap);
-  const atOnce = /* @__PURE__ */ new Map();
-  for (const agent of agents) {
-    const config2 = settings.agents?.[agent];
-    if (config2?.on !== false && config2?.atOnce != null) atOnce.set(agent, config2.atOnce);
-  }
-  return { inFlight: settings.capacity?.itemsInFlight ?? defaultInFlight, caps, atOnce };
-}
-function slotUsage(items, projectId2) {
-  let used = 0;
-  const perWorkstream = /* @__PURE__ */ new Map();
-  for (const item2 of items) {
-    const flow = item2.flow;
-    if (item2.projectId !== projectId2 || !flow?.workstream || flow.takenOver || flow.terminal || item2.status === "ended" || item2.status === "shipped") continue;
-    used++;
-    increment(perWorkstream, flow.workstream);
-  }
-  return { items: used, perWorkstream };
-}
-function increment(counts, key5) {
-  counts.set(key5, (counts.get(key5) ?? 0) + 1);
-}
-function agentUsage(runs, records, log) {
-  const usage = /* @__PURE__ */ new Map();
-  const counted = /* @__PURE__ */ new Set();
-  for (const run of runs) {
-    if (run.status !== "active" || run.endedAt) continue;
-    const lead = records.lead(run.leadAgentId);
-    if (lead && !lead.endedAt && !counted.has(run.leadAgentId)) {
-      increment(usage, lead.team.lead.agent);
-      counted.add(run.leadAgentId);
-    }
-    for (const member of run.members) {
-      if (member.retired || counted.has(member.agentId)) continue;
-      const record2 = records.member(member.agentId);
-      if (!record2) {
-        log(`Capacity: no session record for ${member.title} (${member.agentId}) in ${run.id}.`);
-        continue;
-      }
-      increment(usage, record2.agent);
-      counted.add(member.agentId);
-    }
-  }
-  return usage;
-}
-function checkLimits(limits, usage, workstream, opts = {}) {
-  let denial;
-  if (!opts.handoff && limits.inFlight !== null && usage.items >= limits.inFlight) {
-    denial = { ok: false, limit: "items", used: usage.items, max: limits.inFlight };
-  }
-  const cap = limits.caps.get(workstream);
-  const usedSlots = (usage.perWorkstream.get(workstream) ?? 0) - Number(usage.selfWorkstream === workstream);
-  if (cap !== void 0 && usedSlots >= cap) denial ??= { ok: false, limit: "workstream", used: usedSlots, max: cap };
-  if (opts.agents?.length && limits.atOnce.size) {
-    const demand = /* @__PURE__ */ new Map();
-    for (const agent of opts.agents) if (limits.atOnce.has(agent)) increment(demand, agent);
-    for (const [agent, extra] of demand) {
-      const max = limits.atOnce.get(agent);
-      const used = usage.agents?.get(agent) ?? 0;
-      if (used + extra > max) denial ??= { ok: false, limit: "agent", used, max, agent };
-    }
-  }
-  return denial ?? { ok: true };
-}
-function slotReason({ limit, used, max, agent }) {
-  if (limit === "settings") return "Waiting: factory.json cannot be read";
-  if (limit === "agent" && agent) {
-    const name3 = agent[0].toUpperCase() + agent.slice(1);
-    return `Waiting for a free ${name3} session (${used} of ${max} at once)`;
-  }
-  return `Waiting for a free slot (${used} of ${max} slots)`;
-}
-function appliedLimits(workstreams) {
-  return { ...readCapacity({}, workstreams, []), inFlight: null };
-}
-function waitingCandidates(items, projectId2, entries, workstreams, settingsReadable) {
-  const candidates = [];
-  for (const { item: item2, identity, target: target4 } of entries) {
-    const visit5 = item2.visits[identity.ordinal];
-    if (!visit5 || visit5.leftAt || visit5.workstream !== target4.workstream) continue;
-    const flow = workstreams.get(target4.workstream);
-    const block2 = target4.block ?? (flow ? flow.blocks.find(({ kind: kind2 }) => kind2 === "start")?.id : visit5.stage);
-    if (visit5.stage === block2 && block2) {
-      candidates.push({ item: item2, itemId: item2.id, workstreamId: target4.workstream, at: visit5.at, kind: "start" });
-    }
-  }
-  for (const item2 of items) {
-    const flow = item2.flow;
-    const handoff2 = flow?.pendingHandoff;
-    if (item2.projectId !== projectId2 || !handoff2 || !flow.visit || !flow.workstream || flow.held || flow.takenOver || flow.terminal || flow.awaiting?.kind === "escalation" || item2.status === "escalated" || item2.status === "shipped" || item2.status === "ended") continue;
-    if (settingsReadable && !workstreams.get(flow.workstream)?.blocks.some(({ id: id9 }) => id9 === flow.block)) continue;
-    candidates.push({ item: item2, itemId: item2.id, workstreamId: handoff2.target.workstream, at: handoff2.at, kind: "handoff" });
-  }
-  return candidates.sort(compareAdmissions);
-}
-var capacitySelector = external_exports.union([
-  external_exports.strictObject({ projectId: external_exports.string().min(1) }),
-  external_exports.strictObject({ allProjects: external_exports.literal(true) })
-]);
-function createCapacityApi({ adapter, store: store2, items, state, readSettings, log }) {
-  async function capacity(selector2) {
-    const selection = capacitySelector.parse(selector2);
-    const allProjects = "allProjects" in selection;
-    let projects;
-    if (allProjects) {
-      const result2 = await adapter.orca.host.call("project.list", {});
-      projects = result2.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ projectId: id9, root: path2 }] : []);
-    } else {
-      const project4 = await factoryRoot(adapter, selection);
-      if (!project4.ok) throw new Error(project4.error.message);
-      projects = [project4];
-    }
-    if (!projects.length) return [];
-    const [allItems] = await Promise.all([items.all(), store2.load()]);
-    const usedAgents = agentUsage(store2.allRuns(), store2, log);
-    const views = await Promise.all(projects.map(async ({ projectId: projectId2, root }) => {
-      const [config2, control] = await Promise.all([readSettings(root), state.isPaused(projectId2)]);
-      const catalog2 = await readWorkstreamCatalog(root).catch((error62) => {
-        if (config2.ok) throw error62;
-        return { files: [], bad: [] };
-      });
-      const workstreams = new Map(catalog2.files.map(({ id: id9, flow }) => [id9, flow]));
-      const slots = slotUsage(allItems, projectId2);
-      const limits = config2.ok ? appliedLimits(/* @__PURE__ */ new Set([...workstreams.keys(), ...slots.perWorkstream.keys()])) : null;
-      const usage = { ...slots, agents: usedAgents };
-      const waiting = [];
-      if (!control.paused) {
-        const entries = await items.engineRouteEntries(projectId2);
-        for (const { item: item2, workstreamId, at: at3, kind: kind2 } of waitingCandidates(allItems, projectId2, entries, workstreams, config2.ok)) {
-          const handoff2 = kind2 === "handoff";
-          const otherUsage = handoff2 && item2.flow?.workstream === workstreamId ? { ...usage, selfWorkstream: workstreamId } : usage;
-          const denial = limits ? checkLimits(limits, otherUsage, workstreamId, { handoff: handoff2 }) : unreadable2;
-          if (!denial.ok) waiting.push({
-            itemId: item2.id,
-            label: itemLabel(item2),
-            title: item2.title,
-            workstreamId,
-            since: at3,
-            kind: kind2,
-            limit: denial.limit,
-            text: slotReason(denial)
-          });
-        }
-      }
-      const configured = config2.ok ? config2.settings.agents : {};
-      const agents = [.../* @__PURE__ */ new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
-      return {
-        projectId: projectId2,
-        inFlight: { used: slots.items, max: limits?.inFlight ?? null },
-        workstreams: catalog2.files.map(({ id: id9, flow }) => ({
-          id: id9,
-          name: flow.name,
-          used: slots.perWorkstream.get(id9) ?? 0,
-          cap: limits?.caps.get(id9) ?? null
-        })),
-        agents: agents.map((agent) => ({
-          agent,
-          used: usedAgents.get(agent) ?? 0,
-          max: limits?.atOnce.get(agent) ?? null,
-          on: configured[agent]?.on ?? true
-        })),
-        waiting
-      };
-    }));
-    return allProjects ? views : views[0];
-  }
-  return { capacity };
 }
 
 // src/worker/board-overview-history.ts
@@ -43355,7 +43518,15 @@ ${prompt}`, focus: false });
       },
       ownerNeededCodes: /* @__PURE__ */ new Set(["gate-timeout", "rework-limit"])
     }),
-    ...createCapacityApi({ adapter, store: store2, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message3) => orca2.log(message3) }),
+    ...createCapacityApi({
+      adapter,
+      store: store2,
+      items: workItems,
+      state: factoryState,
+      readSettings: readFactorySettings,
+      resolveTeam: deps.resolveStageTeam,
+      log: (message3) => orca2.log(message3)
+    }),
     boardTeams,
     async boardTeamDelete(input3) {
       const { projectId: projectId2, ...remove } = external_exports.strictObject({
@@ -43424,8 +43595,16 @@ ${prompt}`, focus: false });
 }
 
 // src/worker/return-to-factory.ts
-function createReturnToFactory({ items, writer, clock, project: project4, log }) {
+function createReturnToFactory({ items, writer, clock, project: project4, capacity, resolveTeam, log }) {
   return async ({ itemId, seq: seq2, projectId: projectId2 }) => {
+    const before = capacity ? await items.routeSnapshot(itemId) : void 0;
+    const selectedBefore = before?.item.projectId === projectId2 && before.item.flow?.takenOver ? await project4(projectId2) : void 0;
+    const destination2 = before?.item.flow?.workstream;
+    const prepared = selectedBefore && destination2 ? await prepareWaiters(
+      selectedBefore,
+      waitingCandidates(await items.all(), projectId2, await items.engineRouteEntries(projectId2), selectedBefore.flows).filter((entry) => entry.workstreamId === destination2),
+      resolveTeam
+    ) : void 0;
     const result2 = await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(itemId);
       if (!snapshot || snapshot.item.projectId !== projectId2) return { ok: false, reason: "gone" };
@@ -43435,7 +43614,7 @@ function createReturnToFactory({ items, writer, clock, project: project4, log })
       if (flow.seq !== seq2) return { ok: false, reason: "stale" };
       if (flow.takenOver.cleanup && !flow.takenOver.cleanup.finished) return { ok: false, reason: "cleanup-pending" };
       if (!flow.workstream || !flow.block) return { ok: false, reason: "flow-unavailable" };
-      const selected = await project4(projectId2);
+      const selected = capacity ? selectedBefore?.reload ? await selectedBefore.reload() : selectedBefore : await project4(projectId2);
       if (!selected) return { ok: false, reason: "flow-unavailable" };
       const at3 = clock();
       const loaded = selected.flows[flow.workstream];
@@ -43452,11 +43631,23 @@ function createReturnToFactory({ items, writer, clock, project: project4, log })
         await save(itemId, null, "open", at3, { expectedRevision: revision, closeNote: "The selected flow or block is no longer available.", events: [event] });
         return { ok: true, lands: "inbox" };
       }
-      const related = (await items.all()).filter((candidate) => candidate.projectId === projectId2);
-      if (workstreamBusy(flow.workstream, related, itemId)) return { ok: false, reason: "workstream-busy" };
+      const related = await items.all();
+      const caps = readCapacity(selected.settings, Object.keys(selected.flows), []).caps;
+      if (workstreamBusy(flow.workstream, related, itemId, caps.get(flow.workstream), projectId2)) return { ok: false, reason: "workstream-busy" };
       const entries = await items.engineRouteEntries(projectId2);
-      const queued = entries.map((entry) => ({ itemId: entry.item.id, workstream: entry.target.workstream, at: entry.item.visits[entry.identity.ordinal].at }));
-      const outcome = step({ ...selected, itemId, projectId: projectId2, at: at3, items: related, queued }, flow, { type: "returned", at: at3 });
+      const candidates = waitingCandidates(related, projectId2, entries, selected.flows);
+      const queued = candidates.filter(({ kind: kind2 }) => kind2 === "start").map(({ itemId: itemId2, workstreamId, at: at4 }) => ({ itemId: itemId2, workstream: workstreamId, at: at4 }));
+      const denials = /* @__PURE__ */ new Map();
+      if (capacity && prepared) for (const candidate of candidates) {
+        if (compareAdmissions(candidate, { itemId, at: at3 }) >= 0) break;
+        if (candidate.workstreamId !== flow.workstream) continue;
+        const earlier = await checkWaiter(capacity, projectId2, selected, related, candidate, prepared);
+        if (!earlier || earlier.ok) return { ok: false, reason: "workstream-busy" };
+        if (earlier.limit === "settings") return { ok: false, reason: "flow-unavailable" };
+        denials.set(candidate.itemId, earlier);
+      }
+      const waiters = new Set(candidates.map(({ itemId: itemId2 }) => itemId2));
+      const outcome = step({ ...selected, itemId, projectId: projectId2, at: at3, items: related, queued, caps, denials, waiters }, flow, { type: "returned", at: at3 });
       if (outcome.state === flow) return { ok: false, reason: "workstream-busy" };
       await save(itemId, outcome.state, outcome.status, at3, {
         expectedRevision: revision,
@@ -46403,7 +46594,7 @@ function interpretVisit(project4, flow) {
   const retained = project4.retainedFlows?.[workstream];
   return retained && "flow" in retained ? { ...project4, flows: { ...project4.flows, [workstream]: retained } } : project4;
 }
-function createEngine({ items, state, writer, project: project4, prepareReconcile, routing, start, lookup, replacement, observe, gateRecovery, clock }) {
+function createEngine({ items, state, writer, project: project4, prepareReconcile, routing, capacity, resolveTeam, start, lookup, replacement, observe, gateRecovery, clock }) {
   const listeners = /* @__PURE__ */ new Map();
   let mirroring;
   let ticking;
@@ -46439,8 +46630,29 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     }));
     return save(item2.id, result2.state, result2.status, at3, { expectedRevision: revision, ...result2.visit, events, ...extra });
   }
-  async function transition(id9, selected, input3) {
-    return items.withFlowLock(async (save) => {
+  function slotWait(item2, workstream, denial, at3) {
+    const cause = denial.limit === "workstream" ? workstream : denial.agent ?? "";
+    return [`slot-wait:${item2.id}:${denial.limit}:${cause}`, {
+      itemId: item2.id,
+      projectId: item2.projectId,
+      kind: "conductor",
+      action: "slot-wait",
+      actor: "conductor",
+      text: slotReason(denial),
+      data: { workstream, limit: denial.limit, used: denial.used, max: denial.max, agent: denial.agent ?? null }
+    }, at3];
+  }
+  async function transition(id9, selected, input3, onItemsFull) {
+    const before = capacity && (input3.type === "enter" || input3.type === "handoff-admitted") ? await items.routeSnapshot(id9) : void 0;
+    const ownerProject = before?.item.projectId;
+    const destination2 = input3.type === "enter" ? input3.workstream : input3.type === "handoff-admitted" ? before?.item.flow?.pendingHandoff?.target.workstream : void 0;
+    const prepared = ownerProject && destination2 ? await prepareWaiters(
+      selected,
+      waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected.flows).filter((entry) => entry.workstreamId === destination2),
+      resolveTeam
+    ) : void 0;
+    let waitEvent;
+    const updated = await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(id9);
       if (!snapshot?.item.projectId) return;
       const { item: item2, revision } = snapshot;
@@ -46453,6 +46665,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const admission = input3.type === "enter" || input3.type === "handoff-admitted" || input3.type === "returned" || input3.type === "resume" || input3.type === "skip-plan-gate";
       if (pause.paused && (admission || input3.type === "gate-resolved" && input3.decision === "skipped")) return item2;
       const at3 = input3.at ?? clock();
+      if ((input3.type === "enter" || input3.type === "handoff-admitted") && !await startAllowed(state, projectId2, clock())) return item2;
       if (input3.type === "skip-plan-gate") {
         const fresh = selected.reload ? await selected.reload() : selected;
         const skipped2 = fresh && skipOpenPlanGate({ ...fresh, itemId: id9, projectId: projectId2, at: at3 }, item2);
@@ -46545,6 +46758,8 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       }
       const related = admission ? await items.all() : void 0;
       const queued = [];
+      const denials = /* @__PURE__ */ new Map();
+      let waiters;
       if (admission) {
         const entries = await items.engineRouteEntries(projectId2);
         if (input3.type === "enter") {
@@ -46553,6 +46768,28 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         }
         for (const entry of entries) if (entryBlock(selected, entry)) {
           queued.push({ workstream: entry.target.workstream, itemId: entry.item.id, at: entry.item.visits[entry.identity.ordinal].at });
+        }
+        if (capacity && (input3.type === "enter" || input3.type === "handoff-admitted")) {
+          if (!prepared || !related || ownerProject !== projectId2 || input3.type === "handoff-admitted" && (before?.revision !== revision || flow?.visit !== input3.visit || flow.pendingHandoff?.linkId !== input3.linkId)) return item2;
+          const candidates = waitingCandidates(related, projectId2, entries, selected.flows);
+          waiters = new Set(candidates.map(({ itemId }) => itemId));
+          const current = candidates.find(({ itemId }) => itemId === id9);
+          if (!current) return item2;
+          const result3 = await checkWaiter(capacity, projectId2, selected, related, current, prepared);
+          if (!result3) return item2;
+          if (!result3.ok) {
+            denials.set(id9, result3);
+            waitEvent = slotWait(item2, current.workstreamId, result3, clock());
+            if (input3.type === "enter" && (result3.limit === "items" || result3.limit === "settings")) onItemsFull?.();
+          } else {
+            for (const candidate2 of candidates) {
+              if (compareAdmissions(candidate2, current) >= 0) break;
+              if (candidate2.workstreamId !== current.workstreamId) continue;
+              const earlier = await checkWaiter(capacity, projectId2, selected, related, candidate2, prepared);
+              if (!earlier) return item2;
+              if (!earlier.ok) denials.set(candidate2.itemId, earlier);
+            }
+          }
         }
       }
       if ((input3.type === "stage-closed" || input3.type === "command-result") && !item2.flow?.pendingEffect?.started) return item2;
@@ -46571,7 +46808,10 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         previousSeq: revision,
         workspacePath: item2.workspacePath,
         items: related,
-        queued
+        queued,
+        denials,
+        waiters,
+        caps: related && readCapacity(selected.settings, Object.keys(selected.flows), []).caps
       };
       const previous = input3.type === "stage-closed" && "previous" in input3 ? input3.previous : void 0;
       const observed = input3.type === "stage-closed" && previous && flow?.awaiting?.runId === previous ? { ...flow, awaiting: { ...flow.awaiting, runId: input3.runId } } : flow;
@@ -46642,10 +46882,12 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           meta: `${name3} › ${candidate.title}`
         });
       }
-      const updated = await commitStep(save, item2, revision, at3, result2, input3.type === "stage-closed" ? { attachRunId: input3.runId } : void 0);
-      const skipped = skip && skipOpenPlanGate(context, updated);
-      return skipped ? commitStep(save, updated, revision + 1, at3, skipped) : updated;
+      const updated2 = await commitStep(save, item2, revision, at3, result2, input3.type === "stage-closed" ? { attachRunId: input3.runId } : void 0);
+      const skipped = skip && skipOpenPlanGate(context, updated2);
+      return skipped ? commitStep(save, updated2, revision + 1, at3, skipped) : updated2;
     });
+    if (waitEvent) await writer.recordOnce(...waitEvent);
+    return updated;
   }
   async function fencePredecessor(runId) {
     if (!replacement || !runId || replacement.runs.get(runId)?.status !== "active") return;
@@ -46824,6 +47066,14 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     inFlight.add(id9);
     try {
       let deferred;
+      let waitEvent;
+      const before = capacity && !recoverOnly ? await items.routeSnapshot(id9) : void 0;
+      const pending = before?.item.flow?.pendingEffect;
+      const intended = before?.item.flow?.replacement;
+      const prepare = before && pending?.type === "start-stage" && (!pending.started || intended?.state === "pending") && (before.launch?.effectId !== pending.id || before.launch.visit !== pending.visit || before.launch.successorRunId !== intended?.successorRunId);
+      const ref = prepare ? stageTeamRef(selected, pending) : void 0;
+      const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : void 0))?.agent;
+      const demand = prepare ? await resolveDemand(selected.root, ref, resolveTeam, agent) : void 0;
       const reservation = await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(id9);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
@@ -46852,11 +47102,44 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           return { item: item2, effect: effect2, project: interpreted, admittedAt: launch.at, recovering, canStart, invalidSettings, intent: intent2, ...options };
         }
         if (invalidSettings) return refuseLaunch(save, item2, revision, at3, "flow-problems", "invalid_settings: The factory settings could not be read.", intent2);
-        if (!current || !canStart || intent2 && !await replacementReady(save, item2, revision, intent2, at3)) return;
-        await save(id9, flow, item2.status, at3, { expectedRevision: revision, launch: { effectId: effect2.id, visit: effect2.visit, at: at3, successorRunId } });
-        return { item: item2, effect: effect2, project: current, admittedAt: at3, recovering, canStart, invalidSettings, intent: intent2, ...options };
+        if (!current || !canStart) return;
+        if (capacity && effect2.type === "start-stage") {
+          if (!prepare || pending.id !== effect2.id || pending.visit !== effect2.visit || current.root !== selected.root || ref !== stageTeamRef(current, effect2) || agent !== (intent2?.to ?? effect2.model)?.agent || intended?.id !== intent2?.id) return;
+          if (!intent2) {
+            const result2 = await capacity(item2.projectId, effect2.workstream, {
+              stage: true,
+              itemId: item2.id,
+              agents: demand?.agents,
+              project: { root: current.root, workstreams: Object.keys(current.flows) }
+            });
+            if (!result2.ok) {
+              waitEvent = slotWait(item2, effect2.workstream, result2, at3);
+              return;
+            }
+            if (demand?.error) return refuseLaunch(save, item2, revision, at3, "flow-problems", demand.error.message);
+          }
+        }
+        if (intent2 && !await replacementReady(save, item2, revision, intent2, at3)) return;
+        const launched = effect2.type === "start-stage" && !intent2 ? { ...flow, clockFrom: at3 } : flow;
+        await save(id9, launched, item2.status, at3, {
+          expectedRevision: revision,
+          launch: { effectId: effect2.id, visit: effect2.visit, at: at3, successorRunId, kickoffAgents: demand?.agents }
+        });
+        return {
+          item: { ...item2, flow: launched },
+          effect: effect2,
+          project: current,
+          admittedAt: at3,
+          recovering,
+          canStart,
+          invalidSettings,
+          intent: intent2,
+          resolvedTeam: demand?.resolvedTeam,
+          ...options
+        };
       });
       if (!reservation) {
+        if (waitEvent) await writer.recordOnce(...waitEvent);
         if (deferred) await leadLimited(id9, deferred);
         else await mirror();
         return;
@@ -47132,12 +47415,18 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         contenders.push({ id: entry.item.id, at: at3, input: { type: "enter", receiptId: entry.operationId, workstream: entry.target.workstream, block: block2, at: at3 } });
       }
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
-      for (const { id: id9, input: input3 } of contenders) await attempt(async () => {
-        await mirror();
-        await transition(id9, selected, input3);
-        await mirror();
-        await applyLaunch(id9, selected);
-      });
+      let itemsFull = false;
+      for (const { id: id9, input: input3 } of contenders) {
+        if (itemsFull && input3.type === "enter") continue;
+        await attempt(async () => {
+          await mirror();
+          await transition(id9, selected, input3, () => {
+            itemsFull = true;
+          });
+          await mirror();
+          await applyLaunch(id9, selected);
+        });
+      }
     }
     await mirror();
   }
@@ -47197,6 +47486,12 @@ var PATCHABLE_PATHS = [
     label: ([, agent]) => `${Object.hasOwn(agentNames2, agent) ? agentNames2[agent] : agent} ${label}`,
     valueText
   })),
+  {
+    path: ["agents", agentSegment, "atOnce"],
+    section: "agents",
+    label: ([, agent]) => `${agent} at once`,
+    valueText: (value) => value == null ? "No cap" : String(value)
+  },
   {
     path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success],
     section: "agents",
@@ -47675,6 +47970,10 @@ async function gatePass({ items, writer, project: project4, state, clock, log })
       const current = selected.reload ? await selected.reload() : selected;
       const block2 = current && overdueBlock(current, fresh, now2);
       if (!current || !block2) return;
+      const effect = flow.pendingEffect;
+      const loaded = current.flows[visit5.workstream];
+      const invalid = loaded && "flow" in loaded && loaded.problems?.some(({ blockId: blockId2, code: code2 }) => blockId2 === visit5.stage || blockId2 === null && code2 === "NO_PATH_TO_END");
+      if (block2.kind === "team" && !invalid && effect?.type === "start-stage" && !effect.started && effect.visit === flow.visit && (snapshot.launch?.effectId !== effect.id || snapshot.launch.visit !== effect.visit)) return;
       const gate2 = block2.kind === "gate";
       const code = gate2 ? "gate-timeout" : "stage-time";
       const reason2 = gate2 ? `${block2.title} has waited ${block2.timeoutHours} hours for approval.` : `${block2.title} has been open for more than ${current.settings.gates.escalateAfterHours} hours.`;
@@ -50059,6 +50358,18 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       }
     });
     const stages = new StageRunner({ adapter, store: store2, clock, modelBlockReason: retryModels.modelBlockReason });
+    const resolveStageTeam = stages.team.bind(stages);
+    const capacity = createCapacityAdmission({
+      items: workItems,
+      store: store2,
+      readSettings: readFactorySettings,
+      log,
+      async project(projectId2) {
+        const selected = await factoryRoot(adapter, { projectId: projectId2 });
+        if (!selected.ok) throw new Error(selected.error.message);
+        return { root: selected.root, workstreams: [] };
+      }
+    });
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock, retryModels, runs: store2 });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
@@ -50070,6 +50381,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       state: factoryState,
       routing,
       clock,
+      capacity,
+      resolveTeam: resolveStageTeam,
       ...projects,
       gateRecovery: {
         recover: async () => {
@@ -50197,7 +50510,15 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     const approvalReads = createApprovalReads({ adapter, store: store2, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last, retryModels });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store2.leads(), clock };
     if (cancelled) throw cancelledError;
-    const returnToFactory = createReturnToFactory({ items: workItems, writer: factoryWriter, clock, project: projects.project, log });
+    const returnToFactory = createReturnToFactory({
+      items: workItems,
+      writer: factoryWriter,
+      clock,
+      project: projects.project,
+      capacity,
+      resolveTeam: resolveStageTeam,
+      log
+    });
     const factoryActions = {
       returnToFactory: { panelOnly: true, execute: async ({ itemId, seq: seq2 }, { projectId: projectId2 }) => {
         const result2 = await returnToFactory({ itemId, seq: seq2, projectId: projectId2 });
@@ -50250,7 +50571,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       if (cancelled) throw cancelledError;
     }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => {
       currentLimit = lookup;
-    } }, skillsScan, intakePorts);
+    } }, skillsScan, resolveStageTeam, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error62) => log(`Factory recovery: ${String(error62)}`));
@@ -50387,7 +50708,7 @@ async function archiveFactoryRuns(store2, items, now2) {
   for (const { id: id9, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id9);
   await store2.archiveEnded(now2, (run) => !!run.itemId && openItems.has(run.itemId));
 }
-async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, stop, workstreamEdits, modelPorts, skillsScan, intakePorts) {
+async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, stop, workstreamEdits, modelPorts, skillsScan, resolveStageTeam, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
   const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path: path2, name: name3, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute14(path2) ? [{ projectId: id9, projectPath: path2, projectName: name3 || baseName(path2) }] : []);
@@ -50626,6 +50947,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     models: modelPorts.models,
     skillsScan,
     approvalReads: approvalQueue.reads,
+    resolveStageTeam,
     retention,
     intakeSweepRunning: (projectId2) => intakeSweep.isRunning(projectId2),
     problems: () => problems,
