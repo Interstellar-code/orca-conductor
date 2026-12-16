@@ -700,7 +700,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
-    "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "intakeAutomations", "intakeIssues",
+    "capacity", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "limits", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);

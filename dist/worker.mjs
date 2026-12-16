@@ -22646,7 +22646,7 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync6, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
-import { dirname as dirname10, isAbsolute as isAbsolute13, join as join33 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute14, join as join33 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -23707,7 +23707,7 @@ exec tail -f /dev/null`],
 import { randomUUID as randomUUID10 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
 import { lstat as lstat7, mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute9, join as join23 } from "node:path";
+import { dirname as dirname5, isAbsolute as isAbsolute10, join as join23 } from "node:path";
 
 // src/shared/gates.ts
 function gatePurpose(block2) {
@@ -26828,6 +26828,14 @@ var boards = {
     x: 0,
     y: 0,
     is_interactive: true
+  },
+  "FactoryCapacityStates.dc.html": {
+    h: 2500,
+    page: "factory",
+    title: "Factory · Capacity states",
+    w: 1400,
+    x: 1480,
+    y: 6200
   },
   "FactoryWorkstreamsStates.dc.html": {
     h: 1500,
@@ -40543,6 +40551,183 @@ function createOverviewApi(deps) {
   } };
 }
 
+// src/worker/capacity.ts
+import { isAbsolute as isAbsolute9 } from "node:path";
+var defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
+var defaultWorkstreamCap = 1;
+var unreadable2 = { ok: false, limit: "settings", used: 0, max: 0 };
+function readCapacity(settings, workstreams, agents) {
+  const caps = /* @__PURE__ */ new Map();
+  const savedCaps = settings.capacity?.perWorkstream;
+  for (const id9 of workstreams) caps.set(id9, savedCaps && Object.hasOwn(savedCaps, id9) ? savedCaps[id9] : defaultWorkstreamCap);
+  const atOnce = /* @__PURE__ */ new Map();
+  for (const agent of agents) {
+    const config2 = settings.agents?.[agent];
+    if (config2?.on !== false && config2?.atOnce != null) atOnce.set(agent, config2.atOnce);
+  }
+  return { inFlight: settings.capacity?.itemsInFlight ?? defaultInFlight, caps, atOnce };
+}
+function slotUsage(items, projectId2) {
+  let used = 0;
+  const perWorkstream = /* @__PURE__ */ new Map();
+  for (const item2 of items) {
+    const flow = item2.flow;
+    if (item2.projectId !== projectId2 || !flow?.workstream || flow.takenOver || flow.terminal || item2.status === "ended" || item2.status === "shipped") continue;
+    used++;
+    increment(perWorkstream, flow.workstream);
+  }
+  return { items: used, perWorkstream };
+}
+function increment(counts, key5) {
+  counts.set(key5, (counts.get(key5) ?? 0) + 1);
+}
+function agentUsage(runs, records, log) {
+  const usage = /* @__PURE__ */ new Map();
+  const counted = /* @__PURE__ */ new Set();
+  for (const run of runs) {
+    if (run.status !== "active" || run.endedAt) continue;
+    const lead = records.lead(run.leadAgentId);
+    if (lead && !lead.endedAt && !counted.has(run.leadAgentId)) {
+      increment(usage, lead.team.lead.agent);
+      counted.add(run.leadAgentId);
+    }
+    for (const member of run.members) {
+      if (member.retired || counted.has(member.agentId)) continue;
+      const record2 = records.member(member.agentId);
+      if (!record2) {
+        log(`Capacity: no session record for ${member.title} (${member.agentId}) in ${run.id}.`);
+        continue;
+      }
+      increment(usage, record2.agent);
+      counted.add(member.agentId);
+    }
+  }
+  return usage;
+}
+function checkLimits(limits, usage, workstream, opts = {}) {
+  let denial;
+  if (!opts.handoff && limits.inFlight !== null && usage.items >= limits.inFlight) {
+    denial = { ok: false, limit: "items", used: usage.items, max: limits.inFlight };
+  }
+  const cap = limits.caps.get(workstream);
+  const usedSlots = (usage.perWorkstream.get(workstream) ?? 0) - Number(usage.selfWorkstream === workstream);
+  if (cap !== void 0 && usedSlots >= cap) denial ??= { ok: false, limit: "workstream", used: usedSlots, max: cap };
+  if (opts.agents?.length && limits.atOnce.size) {
+    const demand = /* @__PURE__ */ new Map();
+    for (const agent of opts.agents) if (limits.atOnce.has(agent)) increment(demand, agent);
+    for (const [agent, extra] of demand) {
+      const max = limits.atOnce.get(agent);
+      const used = usage.agents?.get(agent) ?? 0;
+      if (used + extra > max) denial ??= { ok: false, limit: "agent", used, max, agent };
+    }
+  }
+  return denial ?? { ok: true };
+}
+function slotReason({ limit, used, max, agent }) {
+  if (limit === "settings") return "Waiting: factory.json cannot be read";
+  if (limit === "agent" && agent) {
+    const name2 = agent[0].toUpperCase() + agent.slice(1);
+    return `Waiting for a free ${name2} session (${used} of ${max} at once)`;
+  }
+  return `Waiting for a free slot (${used} of ${max} slots)`;
+}
+function appliedLimits(workstreams) {
+  return { ...readCapacity({}, workstreams, []), inFlight: null };
+}
+function waitingCandidates(items, projectId2, entries, workstreams, settingsReadable) {
+  const candidates = [];
+  for (const { item: item2, identity, target: target4 } of entries) {
+    const visit5 = item2.visits[identity.ordinal];
+    if (!visit5 || visit5.leftAt || visit5.workstream !== target4.workstream) continue;
+    const flow = workstreams.get(target4.workstream);
+    const block2 = target4.block ?? (flow ? flow.blocks.find(({ kind: kind2 }) => kind2 === "start")?.id : visit5.stage);
+    if (visit5.stage === block2 && block2) {
+      candidates.push({ item: item2, itemId: item2.id, workstreamId: target4.workstream, at: visit5.at, kind: "start" });
+    }
+  }
+  for (const item2 of items) {
+    const flow = item2.flow;
+    const handoff2 = flow?.pendingHandoff;
+    if (item2.projectId !== projectId2 || !handoff2 || !flow.visit || !flow.workstream || flow.held || flow.takenOver || flow.terminal || flow.awaiting?.kind === "escalation" || item2.status === "escalated" || item2.status === "shipped" || item2.status === "ended") continue;
+    if (settingsReadable && !workstreams.get(flow.workstream)?.blocks.some(({ id: id9 }) => id9 === flow.block)) continue;
+    candidates.push({ item: item2, itemId: item2.id, workstreamId: handoff2.target.workstream, at: handoff2.at, kind: "handoff" });
+  }
+  return candidates.sort(compareAdmissions);
+}
+var capacitySelector = external_exports.union([
+  external_exports.strictObject({ projectId: external_exports.string().min(1) }),
+  external_exports.strictObject({ allProjects: external_exports.literal(true) })
+]);
+function createCapacityApi({ adapter, store: store2, items, state, readSettings, log }) {
+  async function capacity(selector2) {
+    const selection = capacitySelector.parse(selector2);
+    const allProjects = "allProjects" in selection;
+    let projects;
+    if (allProjects) {
+      const result2 = await adapter.orca.host.call("project.list", {});
+      projects = result2.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ projectId: id9, root: path2 }] : []);
+    } else {
+      const project4 = await factoryRoot(adapter, selection);
+      if (!project4.ok) throw new Error(project4.error.message);
+      projects = [project4];
+    }
+    if (!projects.length) return [];
+    const [allItems] = await Promise.all([items.all(), store2.load()]);
+    const usedAgents = agentUsage(store2.allRuns(), store2, log);
+    const views = await Promise.all(projects.map(async ({ projectId: projectId2, root }) => {
+      const [config2, control] = await Promise.all([readSettings(root), state.isPaused(projectId2)]);
+      const catalog2 = await readWorkstreamCatalog(root).catch((error62) => {
+        if (config2.ok) throw error62;
+        return { files: [], bad: [] };
+      });
+      const workstreams = new Map(catalog2.files.map(({ id: id9, flow }) => [id9, flow]));
+      const slots = slotUsage(allItems, projectId2);
+      const limits = config2.ok ? appliedLimits(/* @__PURE__ */ new Set([...workstreams.keys(), ...slots.perWorkstream.keys()])) : null;
+      const usage = { ...slots, agents: usedAgents };
+      const waiting = [];
+      if (!control.paused) {
+        const entries = await items.engineRouteEntries(projectId2);
+        for (const { item: item2, workstreamId, at: at3, kind: kind2 } of waitingCandidates(allItems, projectId2, entries, workstreams, config2.ok)) {
+          const handoff2 = kind2 === "handoff";
+          const otherUsage = handoff2 && item2.flow?.workstream === workstreamId ? { ...usage, selfWorkstream: workstreamId } : usage;
+          const denial = limits ? checkLimits(limits, otherUsage, workstreamId, { handoff: handoff2 }) : unreadable2;
+          if (!denial.ok) waiting.push({
+            itemId: item2.id,
+            label: itemLabel(item2),
+            title: item2.title,
+            workstreamId,
+            since: at3,
+            kind: kind2,
+            limit: denial.limit,
+            text: slotReason(denial)
+          });
+        }
+      }
+      const configured = config2.ok ? config2.settings.agents : {};
+      const agents = [.../* @__PURE__ */ new Set([...Object.keys(configured), ...usedAgents.keys()])].sort();
+      return {
+        projectId: projectId2,
+        inFlight: { used: slots.items, max: limits?.inFlight ?? null },
+        workstreams: catalog2.files.map(({ id: id9, flow }) => ({
+          id: id9,
+          name: flow.name,
+          used: slots.perWorkstream.get(id9) ?? 0,
+          cap: limits?.caps.get(id9) ?? null
+        })),
+        agents: agents.map((agent) => ({
+          agent,
+          used: usedAgents.get(agent) ?? 0,
+          max: limits?.atOnce.get(agent) ?? null,
+          on: configured[agent]?.on ?? true
+        })),
+        waiting
+      };
+    }));
+    return allProjects ? views : views[0];
+  }
+  return { capacity };
+}
+
 // src/worker/board-overview-history.ts
 var relevant = (event) => event.kind === "team" && event.action === "finished" || event.kind === "conductor" && (event.action === "shipped" || event.action === "stage-started");
 function createOverviewHistory(events) {
@@ -41036,7 +41221,7 @@ async function focusedProjectInfo(adapter, workspaces, projects) {
 }
 var approvalsSelector = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute9).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute10).optional(),
   allProjects: external_exports.boolean().optional()
 });
 var approvalsQuery = approvalsSelector.extend({
@@ -41766,7 +41951,7 @@ ${prompt}`, focus: false });
       if (selector2.projectId !== void 0 || selector2.workspacePath !== void 0) return routingFailure("invalid_selector", "Select one project or all projects.");
       const listed = await orca2.host.call("project.list", {}).catch(() => null);
       if (!listed) return routingFailure("host_failed", "Could not read the projects from the Orca host.");
-      const reads = listed.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [projectRouting({ ok: true, projectId: id9, root: path2 }).then((view) => ({ ...view, projectId: id9 }))] : []);
+      const reads = listed.projects.flatMap(({ id: id9, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute10(path2) ? [projectRouting({ ok: true, projectId: id9, root: path2 }).then((view) => ({ ...view, projectId: id9 }))] : []);
       return { ok: true, projects: await Promise.all(reads) };
     },
     routingTest: async (input3 = {}) => {
@@ -41803,7 +41988,7 @@ ${prompt}`, focus: false });
       const selected = allProjects ? null : await factoryRoot(adapter, selector2);
       if (selected && !selected.ok) throw new Error(selected.error.message);
       const { projects: projects2 } = await orca2.host.call("project.list", {});
-      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path: path2, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute9(path2) ? [{ ok: true, projectId: id9, root: path2, projectName: name2 || baseName(path2) }] : []);
+      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id9 }) => id9 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id9, path: path2, hostId, name: name2, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute10(path2) ? [{ ok: true, projectId: id9, root: path2, projectName: name2 || baseName(path2) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
@@ -42305,6 +42490,7 @@ ${prompt}`, focus: false });
       },
       ownerNeededCodes: /* @__PURE__ */ new Set(["gate-timeout", "rework-limit"])
     }),
+    ...createCapacityApi({ adapter, store: store2, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message3) => orca2.log(message3) }),
     boardTeams,
     async boardTeamDelete(input3) {
       const { projectId: projectId2, ...remove } = external_exports.strictObject({
@@ -43326,7 +43512,7 @@ var ApprovalService = class {
 };
 
 // src/worker/automations.ts
-import { isAbsolute as isAbsolute10 } from "node:path";
+import { isAbsolute as isAbsolute11 } from "node:path";
 var unverifiedAutomationPort = {
   async list() {
     return { kind: "unsupported" };
@@ -43339,7 +43525,7 @@ function quote(value) {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function automationSpecs(settings) {
-  if (!isAbsolute10(settings.executable)) throw new Error("Automation executable must be an absolute path");
+  if (!isAbsolute11(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project4 = quote(settings.project);
   const specs = [{
@@ -45895,11 +46081,18 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
 var text2 = (value) => Array.isArray(value) ? value.length ? value.join(", ") : "None" : value === null || value === void 0 ? "None" : typeof value === "boolean" ? value ? "On" : "Off" : String(value);
 var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", gates: "Gates and guardrails", decisions: "Decisions" };
 var days = (value) => value === null ? "Forever" : `${value} days`;
 var duration3 = (value) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id9, fallback }) => [id9, fallback]));
 var PATCHABLE_PATHS = [
+  { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
+  {
+    path: ["capacity", "perWorkstream", (segment) => workstreamIdSchema.safeParse(segment).success],
+    section: "capacity",
+    label: (path2) => `${path2[2]} at once`,
+    valueText: (value) => String(value ?? 1)
+  },
   ...[
     [["intake", "github", "enabled"], "intake", "GitHub issues", text2],
     [["intake", "github", "label"], "intake", "Label", text2],
@@ -46523,7 +46716,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
 }
 
 // src/worker/board-owner.ts
-import { isAbsolute as isAbsolute11 } from "node:path";
+import { isAbsolute as isAbsolute12 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual7 } from "node:util";
 var input2 = external_exports.strictObject({ runId: external_exports.string().regex(REOPEN_RUN_ID) });
 var StopRefused = class extends Error {
@@ -46611,7 +46804,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock, lo
     if (!run) throw new StopRefused("The active run was not found.");
     if (run.stop || run.status !== "active") throw new StopRefused("The run has already ended or is stopping.");
     const lead = store2.lead(run.leadAgentId);
-    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute11(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
+    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute12(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
       throw new StopRefused("The run no longer has the same lead and workspace binding.");
     }
     return { run, binding: {
@@ -47955,9 +48148,9 @@ function createRetention(deps) {
 
 // src/worker/workstream-delete.ts
 import { mkdir as mkdir14, mkdtemp, readFile as readFile17, readdir as readdir11, rename as rename6, rm, unlink as unlink8 } from "node:fs/promises";
-import { dirname as dirname9, isAbsolute as isAbsolute12, join as join32 } from "node:path";
+import { dirname as dirname9, isAbsolute as isAbsolute13, join as join32 } from "node:path";
 var digest4 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
-var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute12), id: workstreamIdSchema });
+var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute13), id: workstreamIdSchema });
 var item = external_exports.strictObject({
   itemId: external_exports.string().refine(isWorkItemId),
   label: external_exports.string(),
@@ -48832,7 +49025,7 @@ async function archiveFactoryRuns(store2, items, now2) {
 async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factoryWriter, stateRoot, kickoff, postChanged, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, checkActive, commands, stop, workstreamEdits, intakePorts) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca2.host.call("project.list", {}))?.projects ?? [];
-  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path: path2, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute13(path2) ? [{ projectId: id9, projectPath: path2, projectName: name2 || baseName(path2) }] : []);
+  const listProjects = async () => (await projectRows()).flatMap(({ id: id9, path: path2, name: name2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute14(path2) ? [{ projectId: id9, projectPath: path2, projectName: name2 || baseName(path2) }] : []);
   const recoveredProjects = /* @__PURE__ */ new Set();
   const recoveringProjects = /* @__PURE__ */ new Map();
   const recoverProject = (project4) => {
@@ -49093,6 +49286,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardTeamRead",
     "boardTeamSave",
     "boardTeams",
+    "capacity",
     "factorySettings",
     "factoryStatus",
     "factorySummary",

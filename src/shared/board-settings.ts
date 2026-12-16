@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, type FactorySettings } from "./factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -11,11 +11,14 @@ export interface SettingsPathEntry {
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", gates: "Gates and guardrails", decisions: "Decisions" };
 const days = (value: unknown) => value === null ? "Forever" : `${value} days`;
 const duration = (value: unknown) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
+  { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
+  { path: ["capacity", "perWorkstream", (segment) => workstreamIdSchema.safeParse(segment).success], section: "capacity",
+    label: (path) => `${path[2]} at once`, valueText: (value) => String(value ?? 1) },
   ...([
     [["intake", "github", "enabled"], "intake", "GitHub issues", text],
     [["intake", "github", "label"], "intake", "Label", text],
@@ -40,7 +43,6 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
-  capacity: "F17",
   notifications: "F18",
   agents: "F16",
   skills: "F19",

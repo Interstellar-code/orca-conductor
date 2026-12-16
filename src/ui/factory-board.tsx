@@ -15,6 +15,7 @@ import { call, onPanelScope, orca, syncTheme } from "./orca";
 
 const reads: BoardReads = {
   summary: (scope) => call("factorySummary", scope),
+  capacity: (scope) => call("capacity", scope),
   settings: (scope) => call("factorySettings", scope),
   status: (scope) => call("factoryStatus", scope),
 };
