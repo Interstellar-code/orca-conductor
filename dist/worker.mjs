@@ -44045,22 +44045,25 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
 var text2 = (value) => Array.isArray(value) ? value.length ? value.join(", ") : "None" : value === null || value === void 0 ? "None" : typeof value === "boolean" ? value ? "On" : "Off" : String(value);
 var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
+var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", gates: "Gates and guardrails", decisions: "Decisions" };
+var days = (value) => value === null ? "Forever" : `${value} days`;
+var duration3 = (value) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
 var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id9, fallback }) => [id9, fallback]));
 var PATCHABLE_PATHS = [
   ...[
-    [["intake", "github", "enabled"], "Intake", "GitHub issues"],
-    [["intake", "github", "label"], "Intake", "Label"],
-    [["intake", "github", "repository"], "Intake", "Repository"],
-    [["intake", "manual", "enabled"], "Intake", "Manual requests"],
-    [["archive", "keepDays"], "Archive", "Keep ended runs"],
-    [["archive", "keepAtLeast"], "Archive", "Always keep at least"],
-    [["gates", "planApproval"], "Gates and guardrails", "Plan approval"],
-    [["gates", "reworkLimit"], "Gates and guardrails", "Default rework limit"],
-    [["gates", "escalateAfterHours"], "Gates and guardrails", "Escalate after"]
-  ].map(([path2, section, label]) => ({ path: path2, section, label: () => label, valueText: text2 })),
+    [["intake", "github", "enabled"], "intake", "GitHub issues", text2],
+    [["intake", "github", "label"], "intake", "Label", text2],
+    [["intake", "github", "repository"], "intake", "Repository", (value) => value ? String(value) : "(empty)"],
+    [["intake", "manual", "enabled"], "intake", "Manual requests", text2],
+    [["archive", "keepDays"], "archive", "Keep ended runs", days],
+    [["archive", "keepAtLeast"], "archive", "Always keep at least", (value) => `${value} runs`],
+    [["gates", "planApproval"], "gates", "Plan approval", text2],
+    [["gates", "reworkLimit"], "gates", "Default rework limit", (value) => `${value} rounds`],
+    [["gates", "escalateAfterHours"], "gates", "Escalate after", duration3]
+  ].map(([path2, section, label, valueText]) => ({ path: path2, section, label: () => label, valueText })),
   ...Object.entries(decisionLabels).map(([id9, label]) => ({
     path: ["decisions", id9, "fallback"],
-    section: "Decisions",
+    section: "decisions",
     label: () => label,
     valueText: (value, path2) => {
       const resolved = value ?? decisionDefaults.get(path2[1]);
@@ -44165,7 +44168,7 @@ function settingsReviewChanges(current, command, registry2, schema) {
   return command.patches.map(({ path: path2 }) => {
     const entry = settingsPathEntry(path2, registry2);
     return {
-      section: entry.section,
+      section: SETTINGS_TITLES[entry.section] ?? entry.section,
       label: entry.label(path2),
       oldValue: entry.valueText(valueAt(current, path2), path2),
       newValue: entry.valueText(valueAt(validated.settings, path2), path2)
@@ -47220,7 +47223,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
     const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
-    return { command, projectId: project4.projectId, root: project4.root, file: ".conductor/factory.json", changes };
+    const row3 = (await projectRows()).find(({ id: id9 }) => id9 === project4.projectId);
+    return { command, projectId: project4.projectId, projectName: row3?.name || baseName(project4.root), root: project4.root, file: ".conductor/factory.json", changes };
   }, async ({ command, root }) => {
     const project4 = await api.factorySettings({});
     return project4.ok && !project4.stateError && project4.projectId === command.projectId && project4.root === root && !await api.panelScope({});
