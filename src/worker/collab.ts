@@ -2156,8 +2156,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const pick = candidate ? ctx.team.candidates.find((entry) => key(entry.name) === key(candidate)) : existing ? ctx.team.candidates.find((entry) => key(entry.name) === key(existing.candidate)) : undefined;
       const list = ctx.team.candidates.map((entry) => `${entry.name} (${runtimeLabel(entry)})`).join(", ");
       if (!pick) return fail(candidate ? `There is no candidate "${candidate}". Candidates: ${list}.` : `Pick a candidate for the new role. Candidates: ${list}.`);
-      const moved = existing !== undefined && (existing.agent !== pick.agent || existing.model !== pick.model || existing.effort !== pick.effort);
-      if (moved && busy) return fail(`A member of ${roleName} is still working on ${existing!.candidate}: end your turn, and change it once the plugin tells you it reported.`);
+      const runtime = active?.roleRuntime?.[key(homeRole(active, roleName) ?? roleName)];
+      const moved = existing !== undefined && (!runtime || !!candidate) && (
+        existing.agent !== pick.agent || existing.model !== pick.model || existing.effort !== pick.effort ||
+        !!runtime && (runtime.agent !== pick.agent || runtime.model !== (pick.model ?? null) || runtime.effort !== (pick.effort ?? null))
+      );
+      if (moved && busy) return fail(`A member of ${roleName} is still working: end your turn, and change it once the plugin tells you it reported.`);
       const role: SessionRole = {
         name: existing?.name ?? roleName,
         candidate: pick.name,

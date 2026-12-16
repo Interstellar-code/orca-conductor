@@ -26,7 +26,7 @@ import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
-import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
@@ -853,6 +853,40 @@ describe("member limit fallback", () => {
       expect(fake.launched).toHaveLength(2);
     },
   );
+
+  it("moves an idle fallback member back to the formed role's original candidate only when explicitly selected", async () => {
+    const { runId, member } = await start({ formed: true });
+    const working = fake.noteWorking.bind(fake);
+    vi.spyOn(fake, "noteWorking").mockImplementation((id) => { if (id !== "lead1") working(id); });
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+
+    const fallback = fake.launched[1]!.terminalId;
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    const original = { name: "writer", candidate: "fast" };
+    expect(await shim("lead1", "role", { name: "writer", instructions: "Keep the original formatting." })).toMatchObject({ isError: false });
+    expect(await shim("lead1", "role", original)).toMatchObject({ isError: true, text: expect.stringContaining("still working") });
+    expect(store.get(runId)!.roleRuntime?.writer).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(fake.launched).toHaveLength(2);
+
+    expect(await shim(fallback, "task", { action: "claim" })).toMatchObject({ isError: false });
+    const at = new Date(Date.now() - 20_000).toISOString();
+    await store.mutate(runId, (run) => updateMember(run, fallback, { dispatchedAt: at, reminders: MAX_REMINDERS }, at));
+    await onAgentStatus({ terminalId: fallback, state: "working" });
+    fake.idle(fallback);
+    await onAgentStatus({ terminalId: fallback, state: "done", mainAgent: { outcome: "success" } });
+    expect(store.get(runId)!.members.find(({ agentId }) => agentId === fallback)).toMatchObject({ state: "done", retired: false });
+    expect(store.get(runId)!.tasks[0]).toMatchObject({ state: "doing", owner: fallback });
+
+    expect(await shim("lead1", "role", original)).toMatchObject({ isError: false });
+    const run = store.get(runId)!;
+    expect(run.members.find(({ agentId }) => agentId === fallback)?.retired).toBe(true);
+    expect(run.roleRuntime?.writer).toBeUndefined();
+    expect(fake.launched).toHaveLength(3);
+    expect(fake.launched[2]).toMatchObject({ agent: "claude", model: "haiku" });
+    expect(run.members.find(({ agentId }) => agentId === fake.launched[2]!.terminalId)).toMatchObject({ title: "writer 3", retired: false });
+  });
 
   it.each(["ask", "exhausted"] as const)("keeps claims while the %s member's turn is blocked, then returns work without restarting", async (kind) => {
     if (kind === "ask") settings.onLimit.policy = "ask";
