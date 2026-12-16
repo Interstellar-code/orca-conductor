@@ -28,3 +28,9 @@
         - listitem:
           - strong: /#\d+ Keep filters after refresh/
           - text: "Development Waiting: factory.json cannot be read"
+    - region "Pending hand-offs":
+      - heading "Pending hand-offs" [level=4]
+      - list:
+        - listitem:
+          - strong: /#\d+ Build feature/
+          - text: "Support Waiting: factory.json cannot be read"

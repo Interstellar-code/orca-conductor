@@ -83,6 +83,7 @@ for (const width of BOARD_WIDTHS) {
         await expect(rows.first()).toContainText(scenario === "waiting-settings" ? "Development" : "Support");
         if (scenario === "waiting-many") await expect(rail.getByText("+2 more", { exact: true })).toBeVisible();
         if (scenario === "waiting-agent" || scenario === "waiting-workstream") {
+          await expect(page.getByRole("region", { name: "Pending hand-offs" })).toHaveCount(0);
           await expect(page.getByRole("complementary", { name: "Running now" }).getByRole("button", { name: new RegExp(`#53 Build feature.*${reason.split(" (")[0]}`) })).toContainText(reason);
           await expect(page.getByText(/Waiting for capacity in/)).toHaveCount(0);
         }
@@ -90,6 +91,11 @@ for (const width of BOARD_WIDTHS) {
           const error = page.getByRole("alert").filter({ hasText: "Could not load workstreams" });
           await expect(error.getByRole("button", { name: "Retry" })).toBeVisible();
           await expect(page.getByRole("group", { name: "Workstream flow", exact: true })).toHaveCount(0);
+          const handoffs = page.getByRole("region", { name: "Pending hand-offs" }).getByRole("listitem");
+          await expect(handoffs).toHaveCount(1);
+          await expect(handoffs).toContainText("#53 Build feature");
+          await expect(handoffs).toContainText("Support");
+          await expect(handoffs).toContainText(reason);
         }
       }
     } else {

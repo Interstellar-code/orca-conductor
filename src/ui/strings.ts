@@ -1257,6 +1257,7 @@ export const STRINGS = {
    },
    "waiting": {
     "title": "Waiting to start",
+    "handoffs": "Pending hand-offs",
     "more": "+{{count}} more",
     "unavailable": "Could not read what waits to start"
    },

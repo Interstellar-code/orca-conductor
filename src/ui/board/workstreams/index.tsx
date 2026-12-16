@@ -6,7 +6,7 @@ import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { WorkstreamCanvas, readWorkstreamDraft } from "./edit-canvas";
 import { newDraft, type Draft } from "./edit-model";
-import { buildFlowModel, waitingRows } from "./model";
+import { buildFlowModel, waitingRows, type WaitingRow } from "./model";
 import { useWorkstreams } from "./use-workstreams";
 
 type Props = BoardTabProps & {
@@ -16,6 +16,22 @@ type ViewState = { projectId?: string; workstream?: string; block?: string; show
 type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean; initialDirty?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
+
+function WaitingRail({ title, rows, error = false }: { title: string; rows: readonly WaitingRow[]; error?: boolean }) {
+  if (!error && !rows.length) return null;
+  return <section className="wf-waiting" aria-label={title}>
+    <h4 className="wf-cap">{title}</h4>
+    {error ? <small className="wf-note">{t("board.waiting.unavailable")}</small> : <>
+      <ol className="wf-waiting-list" role="list">
+        {rows.slice(0, 5).map((item) => <li className="wf-running" key={item.itemId}>
+          <span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span>
+          <span className="wf-run-copy"><strong>{item.label} {item.title}</strong><small>{item.workstream}</small><small>{item.text}</small></span>
+        </li>)}
+      </ol>
+      {rows.length > 5 && <small className="wf-note">{t("board.waiting.more", { count: rows.length - 5 })}</small>}
+    </>}
+  </section>;
+}
 
 export function WorkstreamsTab(props: Props) {
   const state = (props.viewState && typeof props.viewState === "object" ? props.viewState : {}) as ViewState;
@@ -119,18 +135,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   if (!draft && ((loading && !value) || !recovery || recovery.draft)) return <p role="status">{text("loading")}</p>;
   const projectPicker = "allProjects" in props.scope && props.projects.length > 1 &&
     <label>{text("project")} <select className="select" value={projectId} onChange={(event) => update({ projectId: event.target.value, workstream: "", block: "" })}>{props.projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}</select></label>;
-  const waitingRail = (capacityError || waiting.length > 0) && <section className="wf-waiting" aria-label={t("board.waiting.title")}>
-    <h4 className="wf-cap">{t("board.waiting.title")}</h4>
-    {capacityError ? <small className="wf-note">{t("board.waiting.unavailable")}</small> : <>
-      <ol className="wf-waiting-list" role="list">
-        {waiting.slice(0, 5).map((item) => <li className="wf-running" key={item.itemId}>
-          <span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span>
-          <span className="wf-run-copy"><strong>{item.label} {item.title}</strong><small>{item.workstream}</small><small>{item.text}</small></span>
-        </li>)}
-      </ol>
-      {waiting.length > 5 && <small className="wf-note">{t("board.waiting.more", { count: waiting.length - 5 })}</small>}
-    </>}
-  </section>;
+  const waitingRail = <WaitingRail title={t("board.waiting.title")} rows={waiting} error={capacityError} />;
   return <section className="wf-host">
     {applied?.projectId === projectId && <><p role="status">{applied.message}</p>{applied.warning && <p role="alert">{applied.warning}</p>}</>}
     {recoveryError && <p role="alert">{recoveryError} <button className="btn sm" type="button" onClick={() => {
@@ -140,6 +145,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
     {!value && projectPicker}
     {!model && waitingRail}
+    {error && (!value || !model) && <WaitingRail title={t("board.waiting.handoffs")} rows={waitingRows(capacity, "handoff")} />}
     {value && <>
       <header className="wf-header">
         {projectPicker && <div inert={!!draft} className="wf-picker">{projectPicker}</div>}

@@ -32,10 +32,12 @@ export interface FlowNode {
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const stateWord = (state: WorkstreamLiveState) => text(state === "needs" ? "needsYou" : state);
 
-export function waitingRows(view: CapacityView | null) {
+export type WaitingRow = CapacityView["waiting"][number] & { workstream: string };
+
+export function waitingRows(view: CapacityView | null, kind: WaitingRow["kind"] = "start"): WaitingRow[] {
   if (!view) return [];
   const names = new Map(view.workstreams.map(({ id, name }) => [id, name]));
-  return view.waiting.filter((row) => row.kind === "start").map((row) => ({ ...row, workstream: names.get(row.workstreamId) ?? row.workstreamId }));
+  return view.waiting.filter((row) => row.kind === kind).map((row) => ({ ...row, workstream: names.get(row.workstreamId) ?? row.workstreamId }));
 }
 
 export function itemMeta(row: WorkstreamRunningItem, block: FlowBlock, now: number): string {

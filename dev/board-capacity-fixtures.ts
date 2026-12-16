@@ -15,6 +15,7 @@ export const capacityExtraWorkstreams = Array.from({ length: 7 }, (_, index) => 
 type Wait = CapacityView["waiting"][number];
 const workstreamReason = "Waiting for a free slot (1 of 1 slots)";
 const agentReason = "Waiting for a free Claude session (3 of 3 at once)";
+const settingsReason = "Waiting: factory.json cannot be read";
 
 function queued(index: number, workstreamId: string, title: string, limit: Wait["limit"], text: string): Wait {
   return {
@@ -39,7 +40,7 @@ const waits: Partial<Record<string, Wait[]>> = {
     .map((title, index) => queued(index + 2, index % 2 ? "support" : "development", title, "items", waitingItems[0]!.text))],
   "waiting-workstream": [queued(0, "support", "Investigate a slow intake sweep", "workstream", workstreamReason), handoff("workstream", workstreamReason)],
   "waiting-agent": [queued(0, "support", "Investigate a slow intake sweep", "agent", agentReason), handoff("agent", agentReason)],
-  "waiting-settings": [queued(0, "development", "Keep filters after refresh", "settings", "Waiting: factory.json cannot be read")],
+  "waiting-settings": [queued(0, "development", "Keep filters after refresh", "settings", settingsReason), handoff("settings", settingsReason)],
 };
 
 export function boardCapacityFixture(scenario: string, project: BoardProjectView, projects: readonly BoardProjectView[], inFlight: number, partial: boolean): CapacityView {
