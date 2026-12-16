@@ -355,4 +355,4 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 10. **Date:** no deadline (Rohit, 2026-12-16; replaces "Dec 23 stays"). Quality decides when a feature is done; due dates in this plan and the feature plans are void, and nothing is cut to meet one.
 11. **Owner answers (Rohit, 2026-12-16):** (a) an item under "Hold the item for you" shows a quiet "Held for you" card with Retry on a model and Take over, no notification and no automatic resume (F16.2); (b) queued items show in a "Waiting to start" list in the Workstreams tab (F17.1); (c) an agent whose skills cannot be read never stops a stage, it starts with the warning "could not check {agent}" (F19); (d) a stage whose skill no agent has escalates with its own code `skill-missing`, with Retry and Take over (F16.2 declares it, F19 raises it).
 
-One question waits for the owner: F16.2 Q7, how fallback treats models that share one provider account. Each feature plan raises its own.
+No question waits for the owner here. F16.2 Q7 is answered (2026-12-16): an account limit skips every model of that account, a model limit only its model. Each feature plan raises its own.
