@@ -126,7 +126,7 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
     const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
-      "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, decision: 0, route: 0 };
+      "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, held: 0, decision: 0, route: 0 };
     const byFilter = { all: cards.length, plans: byKind["plan-gate"], ui: byKind["ui-check"], escalations: byKind.escalation };
     return {
       scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },

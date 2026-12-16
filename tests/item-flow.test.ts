@@ -36,6 +36,11 @@ describe("item flow persistence", () => {
     },
   );
 
+  it.each(["out-of-credits", "agent-off", "stalled", "skill-missing"] as const)("preserves an awaiting %s escalation on disk", (code) => {
+    const awaiting = { kind: "escalation", code, reason: "Owner action needed", at } as const;
+    expect(throughDisk({ ...flow, awaiting })?.awaiting).toEqual(awaiting);
+  });
+
   it("preserves a gate send-back and pending handoff even above the target limit", () => {
     const state: ItemFlow = {
       ...flow,

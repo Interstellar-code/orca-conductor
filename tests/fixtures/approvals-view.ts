@@ -135,11 +135,12 @@ function counts(
   oldestSince: string | null = null, waitingOnLeads = 0, approvedToday = { byYou: 0, byLeads: 0 },
 ): ApprovalCounts {
   const normalize = (entries: Partial<ApprovalCounts["byKind"]>): ApprovalCounts["byKind"] => ({
-    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0, ...entries,
+    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, held: 0, decision: 0, route: 0, ...entries,
   });
   const filters = (k: ApprovalCounts["byKind"]): Record<ApprovalFilter, number> => {
     const plans = k.brief + k["plan-gate"] + k["release-gate"] + k["generic-gate"] + k.decision + k.route;
-    return { all: plans + k["ui-check"] + k.escalation, plans, ui: k["ui-check"], escalations: k.escalation };
+    const escalations = k.escalation + k.held;
+    return { all: plans + k["ui-check"] + escalations, plans, ui: k["ui-check"], escalations };
   };
   const byKind = normalize(kinds);
   const actionableByKind = normalize(actionable);

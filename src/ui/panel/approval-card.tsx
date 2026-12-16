@@ -16,6 +16,7 @@ const KIND: Record<ApprovalKind, readonly [icon: string, tone: string]> = {
   "generic-gate": ["clipboard", "var(--c-plans)"],
   "ui-check": ["eye", "var(--c-tasks)"],
   escalation: ["alert", "var(--bad)"],
+  held: ["pause", "var(--c-reports)"],
   decision: ["help", "var(--c-reports)"],
   route: ["split", "var(--c-split)"],
 };
@@ -84,6 +85,7 @@ function CardDetail({ card }: { card: Card }) {
         <span className="small muted">{card.decision?.question ?? card.summary}</span>
         {card.decision?.point && <span className="tiny muted">{card.decision.point}</span>}
       </>;
+    case "held":
     case "route":
       return <span className="small muted">{card.summary}</span>;
     case "ui-check":

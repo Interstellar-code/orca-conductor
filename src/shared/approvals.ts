@@ -144,6 +144,7 @@ const KIND_FILTER = {
   "generic-gate": "plans",
   "ui-check": "ui",
   escalation: "escalations",
+  held: "escalations",
   decision: "plans",
   route: "plans",
 } as const satisfies Record<ApprovalCard["kind"], Exclude<ApprovalFilter, "all">>;
@@ -174,7 +175,7 @@ export function summarize(
   approvedToday: ApprovalCounts["approvedToday"],
 ): ApprovalCounts {
   const byKind: ApprovalCounts["byKind"] = {
-    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, decision: 0, route: 0,
+    brief: 0, "plan-gate": 0, "release-gate": 0, "generic-gate": 0, "ui-check": 0, escalation: 0, held: 0, decision: 0, route: 0,
   };
   const byFilter = { all: 0, plans: 0, ui: 0, escalations: 0 };
   const actionableByKind = { ...byKind };
@@ -234,6 +235,11 @@ export const CARD_ACTIONS: Record<Exclude<ApprovalCard["kind"], "escalation" | "
   "approval-missing": takeOver,
   "handoff-capacity-cycle": takeOver,
   "flow-problems": { actions: [], links: ["item"] },
+  "out-of-credits": retry,
+  "agent-off": retry,
+  stalled: takeOver,
+  "skill-missing": retry,
+  held: retry,
   decision: { actions: ["answer-yes", "answer-no"], links: ["run", "run-report", "item"] },
   route: { actions: ["route"], links: ["item"] },
 };
@@ -244,8 +250,8 @@ export function approvalControls(
   source: { links: readonly ApprovalLink["kind"][]; changes?: boolean },
 ): Pick<ApprovalCard, "actions" | "links"> {
   const key = kind === "escalation" ? reason : kind;
-  if (!key || key === "ui-check") return { actions: [], links: [] };
-  const { actions, links } = CARD_ACTIONS[key];
+  if (key === "ui-check") return { actions: [], links: [] };
+  const { actions, links } = key ? CARD_ACTIONS[key] : CARD_ACTIONS["flow-problems"];
   return {
     actions: actions.flatMap((name) => {
       const needsNote = name === "send-back";

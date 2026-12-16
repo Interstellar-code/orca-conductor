@@ -884,6 +884,7 @@ export const STRINGS = {
     "generic-gate": "Gate approval",
     "ui-check": "UI check",
     "escalation": "Escalation",
+    "held": "Held for you",
     "decision": "Decision",
     "route": "Route"
    },

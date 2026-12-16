@@ -52,6 +52,7 @@ export const ITEM_AWAITING_CODES = [
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
   "decision-held",
   "handoff-capacity",
+  "out-of-credits", "agent-off", "stalled", "skill-missing",
 ] as const;
 
 export const itemAwaitingSchema = z.strictObject({
@@ -69,6 +70,10 @@ export const itemAwaitingSchema = z.strictObject({
   limit: reworkLimitSchema.optional(),
 });
 export type ItemAwaiting = z.infer<typeof itemAwaitingSchema>;
+
+export function isHeldForOwner(awaiting: ItemAwaiting | null | undefined): boolean {
+  return awaiting?.code === "decision-held" && awaiting.point === "stuck" && awaiting.continuation?.kind === "same-stage";
+}
 
 const repoRelativePath = z.string().min(1).refine((path) => !/^(?:[/\\]|[a-z]:)|(?:^|[/\\])\.\.(?:$|[/\\])/i.test(path));
 

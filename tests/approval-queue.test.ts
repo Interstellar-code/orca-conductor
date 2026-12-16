@@ -76,6 +76,46 @@ function withFlow(workstream: string, flow: Flow) {
 }
 
 describe("worker approvals queue", () => {
+  it("shows a generic escalation when an awaiting escalation code has no specialized card", async () => {
+    const { itemId } = await park("development", "pgate");
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, {
+      ...item.flow!, pendingEffect: null, awaiting: { kind: "escalation", code: "invalid-flow", at, reason: "The linked flow could not be read." },
+    }, "escalated", at);
+    const view = await services().queue.read(context, { filter: "escalations" });
+    expect(view.cards).toEqual([expect.objectContaining({
+      kind: "escalation", id: `escalation:${itemId}:${at}`, escalation: null,
+      summary: "The linked flow could not be read.", actions: [], links: [{ kind: "item", label: "Open item" }],
+    })]);
+    expect(view.counts).toMatchObject({ escalated: 1, waitingOnYou: 0 });
+  });
+
+  it.each([
+    ["stuck", true, "waiting", true],
+    ["stuck", false, "waiting", false],
+    ["plancheck", true, "waiting", false],
+    ["stuck", true, "escalated", false],
+  ] as const)("projects a held card for %s / same-stage=%s / %s only when eligible", async (point, continuation, status, visible) => {
+    const { itemId } = await park("development", "pgate");
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, {
+      ...item.flow!, pendingEffect: null,
+      awaiting: { kind: "decision", code: "decision-held", at, point, reason: "Held until you choose.",
+        ...(continuation && { continuation: { kind: "same-stage", target: { workstream: "development", block: "pgate" } } }) },
+    }, status, at);
+    const { queue } = services();
+    const id = `held:${itemId}:${at}`;
+    const view = await queue.read(context, { filter: "escalations" });
+    expect(view.cards).toHaveLength(visible ? 1 : 0);
+    expect(view.counts).toMatchObject({ escalated: 0, byFilter: { escalations: visible ? 1 : 0 } });
+    if (visible) {
+      expect(view.cards[0]).toMatchObject({ id, kind: "held", actions: [{ name: "retry", enabled: true }, { name: "take-over", enabled: true }] });
+      expect(await queue.resolve(context, id)).toMatchObject({ card: { id } });
+    } else {
+      expect(await queue.resolve(context, id)).toBeNull();
+    }
+  });
+
   it.each([
     ["development", false, false, "ship", "rel"],
     ["development", true, false, "team", "rel"],

@@ -74,7 +74,10 @@ interface OwnerActionDeps {
   log?(message: string): void;
 }
 
-const TAKEOVER_REASONS = ["rework-limit", "command-stopped", "stage-time", "lead-never-started", "approval-missing", "handoff-capacity-cycle"] as const;
+const TAKEOVER_REASONS = [
+  "rework-limit", "command-stopped", "stage-time", "lead-never-started", "approval-missing", "handoff-capacity-cycle",
+  "out-of-credits", "agent-off", "stalled", "skill-missing",
+] as const;
 
 function routeOperation(input: Route, operationId: string): OwnerRoute {
   return { origin: "owner", projectId: input.projectId, operationId, expectedRevision: input.expectedRevision, expectedVisit: input.expectedVisit,

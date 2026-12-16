@@ -552,9 +552,10 @@ export interface RunListQuery {
   cursor?: string;
 }
 
-export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "decision" | "route";
+export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "held" | "decision" | "route";
 export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
-export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle";
+export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle"
+  | "out-of-credits" | "agent-off" | "stalled" | "skill-missing";
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;

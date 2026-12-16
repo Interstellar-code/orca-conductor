@@ -2,6 +2,7 @@ import { approvalControls, digestBrief, selectApprovalCards, summarize } from ".
 import type { Run } from "../shared/collab";
 import { comingUp } from "../shared/coming-up";
 import { escalationWhy, reworkState } from "../shared/gates";
+import { isHeldForOwner } from "../shared/item-flow";
 import type { PlanImportProof } from "../shared/item-flow";
 import { runCounts } from "../shared/run-counts";
 import { teamTitle } from "../shared/team";
@@ -64,6 +65,7 @@ export type ApprovalSource =
 const escalationReasons: Record<EscalationReason, true> = {
   "rework-limit": true, "gate-timeout": true, "stage-time": true, "lead-never-started": true,
   "approval-missing": true, "flow-problems": true, "command-stopped": true, "handoff-capacity-cycle": true,
+  "out-of-credits": true, "agent-off": true, stalled: true, "skill-missing": true,
 };
 
 function baseCard(at: string, since: string, required: Pick<ApprovalCard, "id" | "revision" | "kind" | "project" | "where" | "item" | "title" | "summary">): ApprovalCard {
@@ -162,7 +164,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       .filter((item): item is WorkItem => !!item && inScope(context, approvalItemProject(item, context)));
     for (let item of items) {
       if (cardId !== undefined && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`)
-        && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
+        && !cardId.startsWith(`held:${item.id}:`) && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
       if (!item.flow || item.flow.takenOver || item.status === "shipped" || item.status === "ended") continue;
       try {
         const projectId = approvalItemProject(item, context);
@@ -187,7 +189,9 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const loaded = flow.workstream ? project?.flows[flow.workstream] : undefined;
         const graph = loaded && "flow" in loaded ? loaded.flow : null;
         const block = graph?.blocks.find(({ id }) => id === flow.block);
-        const kind = reason ? "escalation" : gate ? gate.purpose === "plan" ? "plan-gate" : gate.purpose === "release" ? "release-gate" : "generic-gate"
+        const held = item.status === "waiting" && isHeldForOwner(awaiting);
+        const kind = held ? "held" : awaiting.code === "decision-held" ? null
+          : awaiting.kind === "escalation" ? "escalation" : gate ? gate.purpose === "plan" ? "plan-gate" : gate.purpose === "release" ? "release-gate" : "generic-gate"
           : awaiting.kind === "decision" && awaiting.code === "decision-sent-to-you" ? "decision" : awaiting.kind === "route" ? "route" : null;
         if (!kind) continue;
         const since = gate && !reason ? gate.visitAt : awaiting.at;
