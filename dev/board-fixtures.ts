@@ -68,17 +68,18 @@ export function boardSkillsView(scenario: string): SkillsView {
     : scenario === "skills-empty-given-to" ? [] : [{ name: "accessibility-review", kind: "skill", agents: ["claude"], allMissing: true, label: "ui-polish · designer", route: designRoute }];
   const unreadable = { kind: "failed" as const, text: "Orca could not read skills." };
   const never = scenario === "skills-never-scanned" || scenario === "role-unknown-scan";
+  const failed = scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good";
   const scan: SkillsScan = {
     scannedAt: never ? null : ago(2), scanning: scenario === "skills-scanning", cli: scenario === "skills-cli-missing" ? "missing" : "ok",
     agents: {
-      claude: { skills: scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? { skillsError: unreadable } : {}) },
-      codex: { skills: "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok" },
+      claude: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(failed ? { skillsError: unreadable } : {}) },
+      codex: { skills: failed ? "unreadable" : "ok", mcp: scenario === "skills-mcp-off" ? "off" : "ok", ...(failed ? { skillsError: unreadable } : {}) },
       gemini: { skills: "unsupported", mcp: "unsupported" }, opencode: { skills: "unsupported", mcp: "unsupported" }, omp: { skills: "unsupported", mcp: "unsupported" },
     },
-    entries: never ? [] : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
+    entries: never || scenario === "skills-agent-unreadable" ? [] : scenario === "skills-mcp-off" ? entries.filter((entry) => entry.kind !== "mcp") : entries,
     sharedSkillNames: [],
   };
-  const confirmed = never || scenario === "skills-cli-missing" || scenario === "skills-agent-unreadable" || scenario === "skills-rescan-failed-after-good" ? [] : problems;
+  const confirmed = never || scenario === "skills-cli-missing" || failed ? [] : problems;
   const entriesWithMissing = confirmed.some((problem) => problem.name === "accessibility-review")
     ? [...scan.entries, { name: "accessibility-review", kind: "skill" as const, source: "", agents: [] }] : scan.entries;
   return { scan, entries: entriesWithMissing, givenTo, problems: confirmed };
