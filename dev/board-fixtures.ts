@@ -8,6 +8,7 @@ import type { FactoryEvent } from "../src/shared/work-items";
 import type { BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
 import { boardCapacityScenarios } from "./board-capacity-fixtures";
+import { boardLimitsScenarios, limitsApproval } from "./board-limits-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 import { skillMissingApproval } from "../tests/fixtures/approvals-view";
 import { buildSkillsGivenTo, type SkillsScan, type SkillsView } from "../src/shared/skills";
@@ -25,6 +26,7 @@ export const scenarios = [
   "role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan", "ws-block-skill-missing", "ws-block-skill-partial", "stage-skill-warned", "stage-skill-unchecked", "skill-missing",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
+  ...boardLimitsScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -192,15 +194,17 @@ export function fixtureFor(scenario: BoardScenario) {
       });
     }
     if (scenario === "skill-missing" && (input.allProjects || input.projectId === projectId)) cards.push({ ...skillMissingApproval(), project: { id: projectId, name: "web", path: null } });
+    const limitApproval = limitsApproval(scenario);
+    if (limitApproval && (input.allProjects || input.projectId === projectId)) cards.push(limitApproval);
     if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
     const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
-      "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, held: 0, decision: 0, route: 0 };
+      "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, held: cards.filter(({ kind }) => kind === "held").length, decision: 0, route: 0 };
     const byFilter = { all: cards.length, plans: byKind["plan-gate"], ui: byKind["ui-check"], escalations: byKind.escalation };
     return {
       scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },
       filter: "all", cards: (input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards).slice(0, input.limit),
       counts: { waitingOnYou: cards.length, byKind, byFilter, actionableByKind: byKind, actionableByFilter: byFilter,
-        escalated: 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
+        escalated: limitApproval ? byKind.escalation : 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
       last: null, comingUp: { entries: [], total: 0 },
       memberPlans: [], problems: [], at: ago(0),
     };

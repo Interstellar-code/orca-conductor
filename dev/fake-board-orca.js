@@ -2,6 +2,8 @@
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
+import { boardLimitsScenarios } from "./board-limits-fixtures";
+import { fakeBoardLimits } from "./fake-board-limits";
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView } from "./board-fixtures";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
@@ -68,7 +70,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const overview = params.get("tab") === "overview" && params.get("feature") === "overview";
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
-  const scenario = (!overview || boardCapacityScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
+  const scenario = (!overview || boardCapacityScenarios.includes(requested) || boardLimitsScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
   const fixture = fixtureFor(scenario);
   const capacity = fakeBoardCapacity(scenario, fixture, params);
   if (params.get("manyProjects") === "yes") {
@@ -218,6 +220,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const initialRoute = params.get("route");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null;
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
   let bulkBusy = false;
   const bulkStatuses = new Map();
@@ -276,6 +279,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           return new Promise(() => {});
         }
         switch (name) {
+          case "api.limits": return limits.read();
           case "api.skills":
             if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
