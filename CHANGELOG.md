@@ -8,7 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.7] - 2026-12-16
+### Changed
+- The Factory Board Archive follows its approved design: one filter line, a full-height list and detail, clearer actions, and empty states that say what to do ([#257](https://github.com/Interstellar-code/orca-conductor/pull/257)).
+
+### Fixed
+- Orca can install and update the plugin again: the repository had grown past Orca's 52,428,800-byte limit, so 0.12.6 could not be installed. Tracked PNGs are recompressed losslessly, and a test now fails before the limit is reached.
+- Archive notes show bold text, lists and headings instead of raw Markdown, and no longer repeat the run's title ([#257](https://github.com/Interstellar-code/orca-conductor/pull/257)).
+
+See the [0.12.7 release notes](docs/releases/0.12.7.md).
+
 ## [0.12.6] - 2026-12-16
+Orca cannot install this version; use 0.12.7.
+
 ### Added
 - Edit Intake, Archive, Gates and guardrails, and Decisions settings on the Factory Board. The sidebar shows old and new values and must confirm before anything is saved ([#251](https://github.com/Interstellar-code/orca-conductor/pull/251)).
 - Direct runs on the Overview: live runs started outside a workstream, each opening in the Runs tab ([#253](https://github.com/Interstellar-code/orca-conductor/pull/253)).
