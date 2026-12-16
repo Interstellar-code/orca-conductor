@@ -53,7 +53,8 @@ import { localStopCleanup } from "./stop-cleanup";
 import { registerBulkFactoryReview } from "./bulk-factory-review";
 import { lockoutFile } from "./owner-lockout";
 import { ProjectProblems } from "./project-problems";
-import { createGateService } from "./gates";
+import { createGateService, createRetryModels } from "./gates";
+import { leadRuntime, type LimitLookup } from "./fallback";
 import { onAgentLaunch, onAgentPrompt, type HookDeps } from "./hooks";
 import { IntakeService, sweepIntervalMinutes, type IntakeServiceDeps } from "./intake";
 import { IntakeStore, IntakeStoreError } from "./intake-store";
@@ -206,7 +207,26 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       },
     });
     const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
-    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock });
+    let currentLimit: LimitLookup | undefined;
+    const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
+    const choices = async (agent: string) => (await modelChoices(agent, false, {
+      orca: (name, wait) => models.list(name, wait), cli: (name) => adapter.agentModels(name),
+    })).models;
+    const retryModels = createRetryModels({ runs: store, isLimited: (agent, model) => {
+      if (!currentLimit) throw new Error("Limit detection is not running.");
+      return currentLimit(agent, model);
+    }, choices,
+    async stageLead(item, project) {
+      const flow = item.flow;
+      const target = flow?.awaiting?.continuation?.target;
+      const workstream = target?.workstream ?? flow?.workstream;
+      const loaded = workstream && project.flows[workstream];
+      const block = loaded && "flow" in loaded && loaded.flow.blocks.find(({ id }) => id === (target?.block ?? flow?.block));
+      if (!block || block.kind !== "team") return;
+      const resolved = await resolveNamedTeam(orca, project.root, block.team.replace(/^preset:/, ""), "");
+      if (resolved) return leadRuntime(resolved);
+    } });
+    const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock, retryModels, runs: store });
     const recoverFactoryAudit = async () => {
       const replay = await factoryState.recoverAudit();
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
@@ -280,14 +300,15 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const journal = new ApprovalJournal(namespace, root);
     const gateActions = createApprovalActions({ journal, gates, items: workItems });
     const itemActions = createApprovalOwnerActions({ journal, items: workItems, store, gates, engine, routing, events: eventLog, clock, log,
+      limitedLead: retryModels.limitedLead,
       terminals: {
         alive: (id) => adapter.terminalAlive(id),
-        close: async (terminalId) => { await orca.host.call("terminal.close", { terminalId }); },
+        close: (id) => isChatHandle(id) ? adapter.closeTerminal(id) : orca.host.call<void>("terminal.close", { terminalId: id }),
       },
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last });
+    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last, retryModels });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
@@ -335,7 +356,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, intakePorts);
+    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     void engine.tick().catch((error) => log(`Factory recovery: ${String(error)}`));
@@ -484,6 +505,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle">,
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
+  modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
@@ -660,7 +682,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     appendEvent: (input, at) => eventLog.append(input, at),
     log: (message) => orca.log(message),
   });
-  const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
+  modelPorts.setLimit(limits.isLimited);
   async function limitSettings(projectId: string | null | undefined, path: string | undefined): Promise<LimitSettings> {
     if (!projectId && !path) return { ok: true, settings: defaultFactorySettings() };
     const selected = await factoryRoot(adapter, projectId ? { projectId } : { workspacePath: path });
@@ -677,9 +699,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     leadSettings: (lead) => limitSettings(lead.projectId, lead.path),
     leadLimited: (id, input) => engine.handle(id, input),
     isLimited: limits.isLimited,
-    choices: async (agent) => (await modelChoices(agent, false, {
-      orca: (name, wait) => models.list(name, wait), cli: (name) => adapter.agentModels(name),
-    })).models,
+    choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
   });
   const limitDecisions = new Map<string, Promise<void>>();
@@ -694,7 +714,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const stopLimitTick = engine.onTick("member-limits", reconcileMemberLimits);
   const api = createApi({
-    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models,
+    adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models,
     approvalReads: approvalQueue.reads,
     retention,
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),

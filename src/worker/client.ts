@@ -45,7 +45,7 @@ const FACTORY_FLAGS: ReadonlySet<string> = new Set(["status", "kind", "project",
 const WORKSTREAM_FLAGS: ReadonlySet<string> = new Set(["as"]);
 const INTAKE_VALUED: ReadonlySet<string> = new Set(["kind", "details", "goes-to", "filter", "search", "outcome"]);
 const ROUTING_VALUED: ReadonlySet<string> = new Set(["kind", "label", "files"]);
-const APPROVALS_VALUED: ReadonlySet<string> = new Set(["filter", "revision", "note"]);
+const APPROVALS_VALUED: ReadonlySet<string> = new Set(["filter", "revision", "note", "model"]);
 const APPROVAL_MUTATIONS: ReadonlySet<string> = new Set(["approve", "send-back", "retry", "take-over", "undo", "answer", "route"]);
 
 /** The command line after the command: `--name value`, `--name=value`, `--flag`, and the rest as words. */
@@ -155,8 +155,9 @@ async function requestApprovalCommand(
   const [verb, cardId, parameter] = words;
   const count = verb === "undo" ? 1 : verb === "answer" || verb === "route" ? 3 : 2;
   if (!APPROVAL_MUTATIONS.has(verb) || words.length !== count
-    || Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && (flag !== "revision" || verb === "undo") && (flag !== "note" || verb !== "send-back"))
-    || isBlankFlag(flags.revision)) return fail(`See ${CLIENT_BIN} help for the approvals actions.`);
+    || Object.keys(flags).some((flag) => flag !== "project" && flag !== "all-projects" && (flag !== "revision" || verb === "undo")
+      && (flag !== "note" || verb !== "send-back") && (flag !== "model" || verb !== "retry"))
+    || isBlankFlag(flags.revision) || isBlankFlag(flags.model)) return fail(`See ${CLIENT_BIN} help for the approvals actions.`);
   const selector = queueSelector(request.cwd, flags);
   if (typeof selector === "string") return fail(selector);
   const note = text(flags.note)?.trim();
@@ -179,7 +180,7 @@ async function requestApprovalCommand(
     switch (verb) {
       case "approve": action = card.kind === "brief" ? "confirmBriefCard" : "approveCard"; break;
       case "send-back": action = "sendBackCard"; input.note = note; break;
-      case "retry": action = "retryCard"; break;
+      case "retry": action = "retryCard"; if (flags.model !== undefined) input.model = text(flags.model); break;
       case "take-over": action = "takeOverCard"; break;
       case "answer": action = "answerDecision"; input.answer = parameter; break;
       case "route": {

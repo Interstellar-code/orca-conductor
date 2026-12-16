@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ownerTerminalAllowed, requestOwnerAction } from "../src/cli/orca-conductor";
 import type { ShimRequest } from "../src/shared/ipc";
 import { CLIENT_HELP } from "../src/shared/client-help";
+import { APPROVALS_FIXTURES } from "./fixtures/approvals-view";
 import { handleClient, handleOwnerAction, type ClientDeps } from "../src/worker/client";
 
 const input = (command: string, value: unknown, patch: Partial<ShimRequest> = {}): ShimRequest => ({ command, input: value,
@@ -96,6 +97,26 @@ describe("terminal owner actions", () => {
     expect(send.mock.calls[1]).toEqual(["owner-action-redeem", { requestId: "request", code: "701825" }]);
     expect(owner.redeem).toHaveBeenCalledWith({ requestId: "request", code: "701825" });
     expect(JSON.stringify([...report.mock.calls, result])).not.toContain("701825");
+  });
+
+  it("sends an explicit retry model through the owner challenge, never through an agent", async () => {
+    const owner = registry();
+    const card = APPROVALS_FIXTURES.sidebar.cards[0];
+    const api = { approvals: vi.fn(async () => ({ ...APPROVALS_FIXTURES.sidebar,
+      scope: { projectId: null, allProjects: true, reason: null } })) } as unknown as Pick<ClientDeps["api"], "approvals">;
+    const args = ["retry", card.id, "--model", "claude:sonnet", "--all-projects"];
+    const send = vi.fn(async (command: string, body: unknown) => (await handleOwnerAction(input(command, body), owner, api))!);
+    const result = await requestOwnerAction({ verb: "approvals", args }, {
+      send, prompt: async () => "701825", report: () => undefined,
+    });
+    expect(result).toMatchObject({ isError: false });
+    expect(owner.request).toHaveBeenCalledWith({ action: "retryCard", input: {
+      allProjects: true, cardId: card.id, revision: card.revision, model: "claude:sonnet",
+    } });
+    expect(owner.redeem).toHaveBeenCalledWith({ requestId: "request", code: "701825" });
+    await expect(handleOwnerAction(input("approvals", { args }, { client: false, terminalId: "agent" }), owner, api))
+      .resolves.toMatchObject({ isError: true, data: rejected });
+    expect(owner.request).toHaveBeenCalledOnce();
   });
 
   it("reports wrong codes without reopening and stops when the request expires", async () => {

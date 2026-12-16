@@ -145,7 +145,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
-    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait,
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait, restart: run.restart,
     brief: run.brief ? { title: run.brief.title, goal: run.brief.goal, acceptance: run.brief.acceptance } : null,
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
@@ -186,7 +186,7 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     supersededBy: run.supersededBy ?? null,
     outcomeNote: run.outcomeNote,
     ...(run.stop && { stopCleanup: stopSummary(run.stop) }),
-    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait,
+    swaps: run.swaps, roleRuntime: run.roleRuntime, limitWait: run.limitWait, restart: run.restart,
     brief: run.brief,
     plan: run.plan ?? null,
     signals: run.signals ?? null,
@@ -400,10 +400,11 @@ export interface ApprovalReads {
 
 export function createApprovalReads(
   { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
-  options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null> } = {},
+  options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null>;
+    retryModels?: ApprovalQueueDeps["retryModels"] } = {},
 ): ApprovalReads {
   const queue = createApprovalQueue({
-    items: workItems, store, events: eventLog, last: options.last, clock: options.clock ?? (() => new Date().toISOString()),
+    items: workItems, store, events: eventLog, last: options.last, retryModels: options.retryModels, clock: options.clock ?? (() => new Date().toISOString()),
     project: options.project ?? (async (projectId) => {
       const selected = await factoryRoot(adapter, { projectId });
       if (!selected.ok) return null;

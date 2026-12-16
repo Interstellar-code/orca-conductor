@@ -13,7 +13,8 @@ import { createEngine } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { createGateService, skipOpenPlanGate } from "../src/worker/gates";
+import { createGateService, createRetryModels, skipOpenPlanGate } from "../src/worker/gates";
+import { Store } from "../src/worker/store";
 import { readPlanDigest } from "../src/worker/plan-import";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -175,6 +176,47 @@ it("recovers after the first audit append, with the original timestamp and a dis
     ["gate-sent-back", decisionAt, projectId, request.itemId, authorization.operationId],
   ]);
 });
+
+it.each(["agent-off", "rework-limit"] as const)(
+  "carries an allowed Retry model through Pause and applies exactly the retry allowance for %s", async (code) => {
+    const stage = "planning";
+    const target = { workstream, block: stage };
+    const selected = { ...project, root, settings: defaultFactorySettings(), flows: { [workstream]: { flow: {
+      ...flow, blocks: flow.blocks.map((block) => block.kind === "team" ? { ...block, reworkMax: 1 } : block),
+    } } } };
+    selected.settings.agents.claude = { on: true, models: ["sonnet", "haiku"], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    const item = await items.create({ title: "Retry model", kind: "bug", source: "manual", projectId }, at);
+    const context = { ...selected, itemId: item.id, projectId, at };
+    const seeded = step(context, null, { type: "enter", receiptId: "enter", ...target, at }).state!;
+    const retry = { ...authorization, operationId: "model-retry" };
+    const request = { itemId: item.id, ...target, visit: seeded.visit!, visitAt: timeoutAt, escalatedAt: timeoutAt };
+    const snapshot = await items.setFlowState(item.id, { ...seeded, pendingEffect: null, awaiting: {
+      kind: "escalation", code, reason: "Retry stage", at: timeoutAt, continuation: { kind: "same-stage", target }, round: 1, limit: 1,
+    } }, "escalated", timeoutAt, { expectedRevision: 0, openVisit: { workstream, stage } });
+    const runs = new Store(namespace);
+    const retryModels = createRetryModels({ runs, stageLead: async () => ({ agent: "omp", model: "fast", effort: null }),
+      isLimited: (_agent, model) => model === "haiku" ? { since: at, resetsAt: null } : null });
+    const writer = new FactoryWriter(items, log, () => now);
+    const gates = createGateService({ items, state, writer, project: async () => selected, approvals: approvalService(), clock: () => now, retryModels, runs });
+    await expect(gates.retry({ ...request, model: "claude:unapproved" }, retry)).rejects.toThrow("not allowed in this project");
+    await expect(gates.retry({ ...request, model: "claude:haiku" }, retry)).rejects.toThrow("is limited now");
+    expect(await items.get(item.id)).toEqual(snapshot);
+    await state.setPaused(projectId, true, now);
+    const accepted = await gates.retry({ ...request, model: "claude:sonnet" }, retry);
+    const rework = code === "rework-limit";
+    const cause = rework ? "retry" : "agent-off";
+    expect(accepted.flow?.retry).toMatchObject({ model: { agent: "claude", model: "sonnet" }, cause, startBypass: rework });
+    const resumedAt = new Date(Date.parse(now) + 60_000).toISOString();
+    const persisted = await new WorkItems(namespace, { stateRoot: root }).get(item.id);
+    const opened = step({ ...context, at: resumedAt }, persisted!.flow!, { type: "resume" }).state!;
+    const effect = opened.pendingEffect!;
+    expect(effect).toMatchObject({ type: "start-stage", round: rework ? 2 : 1, model: { agent: "claude", model: "sonnet" }, cause });
+    const closed = step(context, opened, { type: "stage-closed", effectId: effect.id, visit: effect.visit, runId: "R00000001",
+      outcome: "failed", by: "lead", endReason: "lead-closed", tasks: [], note: "Failed again", at: resumedAt }).state!;
+    expect(step(context, closed, { type: "exit-result", effectId: closed.pendingEffect!.id, visit: closed.visit!,
+      result: "fail", detail: "Failed again" })).toMatchObject({ status: "escalated", state: { awaiting: { code: "rework-limit" } } });
+  },
+);
 
 it("hands the exact stopped command to F8 once while paused and fences stale or stage-time retries", async () => {
   const command = "verify";

@@ -11,6 +11,10 @@ import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "..
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, OWNER_ACTION_NAMES } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { ApprovalJournal } from "../src/worker/approvals-log";
+import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
+import { createApprovalQueue } from "../src/worker/approval-queue";
+import { createGateService, createRetryModels } from "../src/worker/gates";
+import { readPlanDigest } from "../src/worker/plan-import";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { FactoryState } from "../src/worker/factory-state";
 import { createEngine, createStageObserver } from "../src/worker/engine";
@@ -687,6 +691,7 @@ describe("factory lead limit handling", () => {
 
   async function factory(settings: FactorySettings, kickoff = true, options: {
     chat?: boolean;
+    plan?: boolean;
     afterStart?(id: string, emit: (hit: limitsModule.LimitHit) => Promise<void>): Promise<void>;
   } = {}) {
     const path = realpathSync(root);
@@ -712,14 +717,38 @@ describe("factory lead limit handling", () => {
     const log = new EventLog(dir(), { stateRoot: path });
     const writer = new FactoryWriter(items, log, clock);
     const state = new FactoryState(path, dir());
-    const project = { root: path, settings, flows: { [workstream]: { flow: graph } } };
+    const planGate = "plan";
+    const flowGraph = options.plan ? FlowSchema.parse({ ...graph,
+      blocks: [...graph.blocks, { id: planGate, kind: "gate", purpose: "plan", who: "owner", title: "Plan", x: 0, y: 0 }],
+      links: [{ id: "to-plan", from: "start", to: planGate, on: "next" }, { id: "approved", from: planGate, to: block, on: "approved" },
+        graph.links[1]!],
+    } satisfies input<typeof FlowSchema>) : graph;
+    const project = { root: path, settings, flows: { [workstream]: { flow: flowGraph } } };
     const item = await items.create({ title: "Work", projectId, kind: "bug", source: "manual" }, clock());
     const at = clock();
+    const approvals = new ApprovalService(dir(), { stateRoot: path, clock, writer, openVisit: async (project, id, gate) =>
+      options.plan && project === projectId && id === item.id && gate === planGate ? at : null });
     const flow = step({ ...project, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "enter", workstream, block, at });
-    await items.setFlowState(item.id, { ...flow.state!, workspacePath: path }, flow.status, at, {
-      expectedRevision: 0, openVisit: { workstream, stage: block },
+    const planState = { ...flow.state!, workspacePath: path };
+    if (options.plan) {
+      const planPath = "docs/plans/feature.md";
+      mkdirSync(join(path, "docs/plans"), { recursive: true });
+      writeFileSync(join(path, planPath), "# Approved plan\n");
+      const digest = await readPlanDigest(path, planPath);
+      await items.setFlowState(item.id, planState, "needs", at, { expectedRevision: 0, openVisit: { workstream, stage: planGate } });
+      const grant = await approvals.grantPlanApproval({ principal: { type: "owner", via: "panel", osUser: "owner" },
+        scope: { repo: projectId, planPath, phase: null }, planDigest: digest, workspaceRoot: path,
+        factoryGrant: { itemId: item.id, blockId: planGate, visitAt: at }, operationId: "approve-plan" });
+      planState.gateOutcome = { decision: "approved", operationId: "approve-plan", visit: `v:${workstream}/${planGate}`, note: "Approved", approvalId: grant.id };
+      planState.planImport = { repo: projectId, canonicalPath: planPath, phase: null, digest, labels: [1],
+        tasks: [{ title: "Implement the approved work" }], review: "required-passed" };
+    }
+    await items.setFlowState(item.id, planState, flow.status, at, {
+      expectedRevision: options.plan ? 1 : 0, openVisit: { workstream, stage: block, ...(options.plan && { via: "approved" }) },
     });
 
+    const limits = new Map<string, { since: string; resetsAt: string | null }>();
+    const isLimited = (agent: string, model?: string) => limits.get(`${agent}:${model ?? "default"}`) ?? null;
     let listener: (hit: limitsModule.LimitHit) => Promise<void>;
     const emit = (hit: limitsModule.LimitHit) => listener(hit);
     function connect() {
@@ -734,11 +763,10 @@ describe("factory lead limit handling", () => {
         replacement: { runs: store, busy: replacementBusy, closeLead: closeReplacedLead },
         observe: createStageObserver({ runs: store, terminalAlive: (id) => fake.terminalAlive(id) }),
       });
-      const approvals = new ApprovalService(dir(), { stateRoot: path, clock, writer, openVisit: async () => null });
       initCollaboration(fake, store, async (session) => ({ team: session.team, source: "Test Team" }), "agent-team",
         { approvals, item: (id) => items.get(id), admitStaffing: async () => false }, undefined, {
           settings: async () => settingsResult(settings), leadSettings: async () => settingsResult(settings),
-          isLimited: () => null, choices: async () => [{ id: model, label: "Fast", isDefault: false, efforts: null }],
+          isLimited, choices: async () => [{ id: model, label: "Fast", isDefault: false, efforts: null }],
           appendEvent: (event, at) => log.append(event, at), leadLimited: (id, signal) => engine.handle(id, signal),
         });
       listener = (hit) => onMemberLimit(hit.runId, hit);
@@ -756,7 +784,19 @@ describe("factory lead limit handling", () => {
       memberRole: null, projectId, workspaceId: "w", source: "screen", scope: "model",
       matcherId: null, quote: null, since: clock(), resetsAt, expiresAt: resetsAt ?? clock(), firstForKey: true,
     });
-    return { items, id: item.id, log, engine, connect, emit, hit, run, visit, original };
+    function ownerPorts(activeEngine = engine) {
+      const retryModels = createRetryModels({ runs: store, isLimited, stageLead: async () => ({ agent, model, effort: null }) });
+      const gates = createGateService({ items, state, writer, project: async () => project, approvals, clock, retryModels, runs: store });
+      const queue = createApprovalQueue({ items, store, events: log, project: async () => project, retryModels, clock, targets: async () => [] });
+      const context = { scope: { projectId, allProjects: false, reason: null }, projects: [{ id: projectId, name: "Test", path }],
+        projectsByPath: new Map([[path, projectId]]), leads: store.leads() };
+      const ownerActions = createApprovalOwnerActions({ items, store, events: log, engine: activeEngine, gates, clock,
+        journal: new ApprovalJournal(dir(), path), limitedLead: retryModels.limitedLead,
+        routing: { routeOwner: async () => { throw new Error("Not a routing action."); } },
+        terminals: { alive: (id) => fake.terminalAlive(id), close: (id) => fake.closeTerminal(id) } });
+      return { queue, context, ownerActions };
+    }
+    return { items, id: item.id, log, engine, connect, emit, hit, run, visit, original, ownerPorts, state, approvals, limits };
   }
 
   it("holds an OMP lead wait across restart, suppresses mail and switches once on the next hit", async () => {
@@ -854,7 +894,7 @@ describe("factory lead limit handling", () => {
     expect((await items.get(id))!.flow!.replacement).toBeUndefined();
   });
 
-  it.each(["idle", "gone"] as const)("proves a chat lead is %s from a scoped host response after restart", async (state) => {
+  it.each([["idle", false], ["gone", false], ["idle", true], ["gone", true]] as const)("proves a chat lead is %s from a scoped host response after restart (owner Retry: %s)", async (state, retry) => {
     let agents: { sessionId: string; state: string }[] | undefined;
     const call = vi.fn(async (_method: string, _args?: unknown) => {
       if (!agents) throw new Error("host unavailable");
@@ -863,9 +903,9 @@ describe("factory lead limit handling", () => {
     fake = new FakeOrca({ ...worker, api: { major: 1, minor: 10 },
       host: { ...worker.host, call: call as OrcaWorker["host"]["call"] } });
     const settings = defaultFactorySettings();
-    settings.onLimit = { policy: "switch", waitMaxMinutes: 30 };
+    settings.onLimit = { policy: retry ? "ask" : "switch", waitMaxMinutes: 30 };
     settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
-    const { connect, emit, hit, original } = await factory(settings, false, { chat: true });
+    const { connect, emit, hit, original, ownerPorts } = await factory(settings, false, { chat: true });
     const sessionId = "host-session";
     await store.patchLead(original, { agentSessionId: sessionId });
     await emit(hit());
@@ -873,6 +913,12 @@ describe("factory lead limit handling", () => {
     await store.load();
     fake.agents.clear();
     const restarted = connect();
+    if (retry) {
+      const { queue, context, ownerActions } = ownerPorts(restarted);
+      const [card] = (await queue.read(context)).cards;
+      const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+      expect(await ownerActions.perform(command, owner("chat-retry"))).toMatchObject({ ok: true });
+    }
     await restarted.tick();
     expect(fake.launched).toHaveLength(1);
     agents = state === "idle" ? [{ sessionId, state: "done" }] : [];
@@ -924,6 +970,85 @@ describe("factory lead limit handling", () => {
     await engine.tick();
     expect(fake.launched).toHaveLength(2);
     expect(fake.sent).not.toEqual(expect.arrayContaining([expect.objectContaining({ terminalId: "waiting-member" })]));
+  });
+
+  const owner = (operationId: string) => ({ projectId, operationId, principal: { type: "owner" as const, via: "panel" as const, osUser: "owner" } });
+
+  it.each(["active", "closed", "agent-off"] as const)("retries a Build behind its used Plan grant when the prior run is %s", async (previous) => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: previous === "agent-off" ? "switch" : "ask", waitMaxMinutes: 30 };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, engine, ownerPorts, original, run, approvals } = await factory(settings, true, { plan: true });
+    const tries = (await items.get(id))!.flow!.tries;
+    fake.idle(original);
+    if (previous === "closed") await store.mutate(run!.id, (current) => endRun(current, { endReason: "lead-closed", now: clock() }));
+    // A hit before the next kickoff sees a lead, not an active run.
+    await emit(previous === "closed" ? { ...hit(), runId: null } : hit());
+    if (previous === "agent-off") {
+      settings.agents.claude = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+      await engine.tick();
+      expect((await items.get(id))!.flow!.awaiting?.code).toBe("agent-off");
+      expect(fake.launched).toHaveLength(1);
+      settings.agents.claude.on = true;
+    }
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    expect(card?.kind).toBe("escalation");
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision },
+      { name: "retry", model: "claude:sonnet" });
+    expect(await ownerActions.perform(command, owner("build-retry"))).toMatchObject({ ok: true });
+    const pending = (await items.get(id))!.flow!.replacement!;
+    expect(pending).toMatchObject({ origin: "owner-retry", predecessorRunId: run!.id, to: { agent: "claude", model: "sonnet" } });
+    await engine.tick();
+    await engine.tick();
+    expect(fake.launched).toHaveLength(2);
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: false });
+    expect(await shim(fake.launched[1]!.terminalId, "kickoff", {})).toMatchObject({ isError: true });
+    expect(store.allRuns().filter(({ status }) => status === "active").map(({ id }) => id)).toEqual([pending.successorRunId]);
+    expect((await approvals.readApprovalRecords()).map(({ status }) => status)).toEqual(["used"]);
+    expect((await items.get(id))!.flow!.tries).toEqual(tries);
+    const { api } = factoryApi();
+    const successor = store.get(pending.successorRunId)!;
+    expect(await api.runDetail({ runId: successor.id })).toMatchObject({ restart: successor.restart });
+    expect((await api.leadRuns({ terminalId: successor.leadAgentId }))).toEqual(expect.arrayContaining([expect.objectContaining({ restart: successor.restart })]));
+  });
+
+  it("releases a held no-run lead once on the selected model after Pause and a worker restart", async () => {
+    const settings = defaultFactorySettings();
+    settings.onLimit = { policy: "ask", waitMaxMinutes: 30 };
+    settings.decisions.stuck = { fallback: "hold" };
+    settings.fallbacks = { "omp:fast": ["claude:sonnet"] };
+    const { items, id, emit, hit, engine, ownerPorts, original, state, connect, limits } = await factory(settings, false);
+    fake.idle(original);
+    await emit(hit());
+    const { queue, context, ownerActions } = ownerPorts();
+    const [card] = (await queue.read(context)).cards;
+    expect(card).toMatchObject({ kind: "held", retryModel: "claude:sonnet" });
+    expect((await items.routeSnapshot(id))?.launch).toBeUndefined();
+    const tries = (await items.get(id))!.flow!.tries;
+    limits.set("claude:sonnet", { since: clock(), resetsAt: null });
+    const blocked = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry", model: "claude:sonnet" });
+    expect(await ownerActions.perform(blocked, owner("held-limited-retry"))).toMatchObject({ ok: false, message: expect.stringContaining("is limited now") });
+    expect(fake.launched).toHaveLength(1);
+    expect((await items.get(id))?.flow?.awaiting?.code).toBe("decision-held");
+    limits.clear();
+    await state.setPaused(projectId, true, clock());
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: "retry" });
+    expect(await ownerActions.perform(command, owner("held-retry"))).toMatchObject({ ok: true });
+    expect(await items.get(id)).toMatchObject({ flow: { retry: { startBypass: false, model: { agent: "claude" },
+      replacement: { predecessorLeadId: original, predecessorRunId: null } }, pendingEffect: null } });
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched.map(({ agent }) => agent)).toEqual(["omp", "claude"]);
+    expect((await items.get(id))?.flow?.tries).toEqual(tries);
+    expect(store.lead(original)?.endedAt).toBeTruthy();
+    expect(await shim(original, "kickoff", {})).toMatchObject({ isError: true });
   });
 
   it("fences an OMP lead limited before kickoff while it is blocked", async () => {

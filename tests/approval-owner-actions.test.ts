@@ -7,6 +7,7 @@ import { step } from "../src/shared/engine";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { checkTeam } from "../src/shared/team";
+import type { WorkItem } from "../src/shared/work-items";
 import { createApprovalQueue, type ApprovalQueueScope } from "../src/worker/approval-queue";
 import { createApprovalOwnerActions, prepareOwnerAction } from "../src/worker/approval-owner-actions";
 import { ApprovalService } from "../src/worker/approvals";
@@ -15,9 +16,9 @@ import { createEngine, type EngineProject } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { createGateService } from "../src/worker/gates";
+import { createGateService, createRetryModels } from "../src/worker/gates";
 import { createRouting } from "../src/worker/routing";
-import { Store } from "../src/worker/store";
+import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { listWorkstreamFlows } from "../src/worker/workstream-flows";
 
@@ -48,26 +49,29 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
-function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) }) {
+function services(terminals = { alive: vi.fn(async (_id: string) => true), close: vi.fn(async (_id: string): Promise<void> => undefined) },
+  limitedLead?: (item: WorkItem) => Promise<LeadSession | undefined>) {
   const project = async (id: string) => id === projectId ? selected : null;
   const factoryProject = { ok: true, projectId, root } as const;
   const events = new EventLog(namespace, { stateRoot: root });
   const state = new FactoryState(root, namespace);
   const writer = new FactoryWriter(items, events, () => now);
   const approvals = new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now, openVisit: async () => null });
-  const gates = createGateService({ items, approvals, state, writer, project, clock: () => now });
+  const retryModels = createRetryModels({ runs: store, isLimited: () => null,
+    stageLead: async () => ({ agent: "codex", model: null, effort: null }) });
+  const gates = createGateService({ items, approvals, state, writer, project, clock: () => now, retryModels, runs: store });
   const routing = createRouting({ items, writer, project: async () => factoryProject, clock: () => now,
     readFlows: (resolved) => listWorkstreamFlows(resolved, async () => true) });
   const engine = createEngine({ items, routing, state, writer, project, clock: () => now });
   const journal = new ApprovalJournal(namespace, root);
   const log = vi.fn();
-  const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log });
+  const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log, limitedLead });
   const queue = createApprovalQueue({ items, store, events, project, clock: () => now, targets: () => routing.targets(factoryProject),
     last: async () => (await journal.current())?.record ?? null });
   return { actions, engine, events, gates, journal, log, queue, routing, terminals };
 }
 
-async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "escalated") {
+async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "waiting" | "escalated") {
   const item = await items.create({ title: "Factory item", kind: "bug", source: "manual", projectId, projectPath: root }, at);
   const entered = step({ ...selected, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", workstream, block, at });
   return items.setFlowState(item.id, { ...entered.state!, awaiting, workspacePath: worktree }, status, at,
@@ -77,6 +81,66 @@ async function seed(workstream: string, block: string, awaiting: NonNullable<Ret
 const triage = { workstream: "support", block: "tri" };
 
 describe("scoped owner mutations", () => {
+  it("persists the selected retry model in the prepared journal and passes the same model to the real gate", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const model = "codex:default";
+    const item = await seed(workstream, block, { kind: "escalation", code: "agent-off", reason: "Agent refused at start", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "escalated");
+    const { actions, queue, gates } = services();
+    const [card] = (await queue.read(context)).cards;
+    const ref = { cardId: card.id, revision: card.revision };
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), ref, { name: "retry", model });
+    expect(prepared).toMatchObject({ name: "retry", revision: card.revision, awaitingAt: at, model });
+    const retry = gates.retry.bind(gates);
+    vi.spyOn(gates, "retry").mockImplementation(async (request, operation) => {
+      const journal = JSON.parse(await readFile(join(namespace, "approval-journal.json"), "utf8"));
+      expect(journal.pending).toEqual({ operationId: "model-retry", payload: prepared });
+      expect(request).toMatchObject({ itemId: item.id, escalatedAt: at, model });
+      return retry(request, operation);
+    });
+    expect(await actions.perform(prepared, owner("model-retry"))).toMatchObject({ ok: true });
+    const journal = JSON.parse(await readFile(join(namespace, "approval-journal.json"), "utf8"));
+    expect(journal.committed.at(-1).payload).toEqual(prepared);
+    expect((await items.get(item.id))?.flow?.appliedRetryAuthorizationIds).toContain("model-retry");
+  });
+
+  it("takes over a stuck hold and closes its pre-kickoff lead after the launch receipt was cleared", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "decision", code: "decision-held", point: "stuck", reason: "Limit reached", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "waiting");
+    const valid = checkTeam({ version: 1, name: "QA", mode: "team", lead: { agent: "codex" }, roles: [{ name: "qa", agent: "codex" }] });
+    if (!valid.ok) throw new Error(valid.errors.join(", "));
+    await store.setLead({ terminalId: "limited-lead", workspaceId: "ws-item", path: worktree, projectId, projectName: "Project", source: { kind: "inline" },
+      team: valid.team, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null });
+    expect((await items.routeSnapshot(item.id))?.launch?.receipt).toBeUndefined();
+    const limitedLead = vi.fn(async () => store.lead("limited-lead"));
+    const { actions, queue, terminals } = services(undefined, limitedLead);
+    const [card] = (await queue.read(context)).cards;
+    expect(card.kind).toBe("held");
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, { name: "take-over" });
+    expect(await actions.perform(prepared, owner("held-take-over"))).toMatchObject({ ok: true, workspaceId: "ws-item", worktreePath: worktree });
+    expect(limitedLead).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }));
+    expect(store.lead("limited-lead")?.endedAt).toBe(now);
+    expect(terminals.close).toHaveBeenCalledWith("limited-lead");
+    expect(await items.get(item.id)).toMatchObject({ status: "needs", flow: { takenOver: { cleanup: {
+      runId: null, leadId: "limited-lead", finished: true,
+    } } } });
+  });
+
+  it("does not allow Take over on a decision held at another point", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "decision", code: "decision-held", point: "route", reason: "Held", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "waiting");
+    const { actions, queue } = services();
+    expect((await queue.read(context)).cards).toEqual([]);
+    expect(await actions.perform({ name: "take-over", cardId: `held:${item.id}:${at}`, revision: at, awaitingAt: at,
+      projectId, itemId: item.id, runId: null }, owner("wrong-hold"))).toMatchObject({ ok: false });
+    expect(await items.get(item.id)).toMatchObject({ status: "waiting", flow: { awaiting: { code: "decision-held", point: "route" } } });
+  });
+
   it("rejects a stale F7 revision and a substituted route destination, preserving the original receipt", async () => {
     const { actions, queue, routing } = services();
     const item = await items.create({ title: "No rule", kind: "chore", source: "manual", projectId }, at);

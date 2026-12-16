@@ -395,7 +395,7 @@ export interface RunFactory {
 }
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
-type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait">;
+type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait" | "restart">;
 type RunMemberLimitFields = Pick<RunMember, "limit" | "replacedBy" | "replaces">;
 
 export interface RunView extends RunEndFields, RunLimitFields {

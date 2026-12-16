@@ -32,7 +32,8 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} approvals show <card-id>              Read one card in the same project scope
   ${CLIENT_BIN} approvals approve <card-id> [--revision <r>]
   ${CLIENT_BIN} approvals send-back <card-id> --note <text|->
-  ${CLIENT_BIN} approvals retry|take-over <card-id>
+  ${CLIENT_BIN} approvals retry <card-id> [--model <agent:model>]
+  ${CLIENT_BIN} approvals take-over <card-id>
   ${CLIENT_BIN} approvals answer <card-id> yes|no
   ${CLIENT_BIN} approvals route <card-id> <workstream>[/<block>]
   ${CLIENT_BIN} approvals undo                       Undo the last eligible action

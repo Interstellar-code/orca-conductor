@@ -1046,6 +1046,11 @@ describe("approvals CLI", () => {
   const at = "2026-12-08T17:00:00.000Z";
   const context = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
 
+  it("keeps the shared IPC contract byte-identical to the baseline", () => {
+    expect(createHash("sha256").update(readFileSync("src/shared/ipc.ts")).digest("hex"))
+      .toBe("6097a80809c04a5536d5d051b3a698b6e0df7d7304b99a543c1338ffeba73c3a");
+  });
+
   it("refuses an actual non-TTY approval action before contacting a worker", () => {
     const root = mkdtempSync(join(tmpdir(), "conductor-approvals-cli-"));
     try {
@@ -1191,6 +1196,35 @@ describe("approvals CLI", () => {
       const operation = { origin: "owner", operationId: reviewed.operationId, projectId, expectedRevision: snapshot!.revision, expectedVisit: snapshot!.visit,
         request: { mode: "force-rules", expectedTarget: { workstream: "support", block: "fix" } } } as const;
       expect(await items.routeReceipt(waiting.id, operation)).toMatchObject({ outcome: { outcome: "routed", via: "rule" } });
+
+      const retryItem = await items.create({ kind: "chore", title: "Retry stage", source: "manual", projectId }, at);
+      const retryFlow = step({ ...factory, itemId: retryItem.id, projectId, at }, null,
+        { type: "enter", receiptId: "retry-seed", workstream: "support", block: "tri", at }).state!;
+      await items.setFlowState(retryItem.id, { ...retryFlow, awaiting: {
+        kind: "escalation", code: "rework-limit", reason: "Failed twice", at, round: 2, limit: 2,
+        continuation: { kind: "same-stage", target: { workstream: "support", block: "tri" } },
+      } }, "escalated", at, { expectedRevision: 0, openVisit: { workstream: "support", stage: "tri" } });
+      const retryCard = (await reads.read({ projectId })).cards.find((card) => card.item?.id === retryItem.id)!;
+      const retryArgs = ["retry", retryCard.id, "--model", "claude:sonnet", "--project", projectId];
+      const direct = { command: "approvals", input: { args: retryArgs }, client: false, terminalId: "agent", workspaceId: null, userDataPath: null, cwd: root };
+      expect(await handleOwnerAction(direct, registry, api)).toMatchObject({ isError: true, data: { code: "GRANT_FORBIDDEN" } });
+      itemAction.mockClear();
+      itemAction.mockResolvedValueOnce({ ok: true, message: "Retried", last: null });
+      const retried = await requestOwnerAction({ verb: "approvals", args: retryArgs }, {
+        send: (command, body) => wire(command, body),
+        prompt: async () => {
+          const [challenge] = await pending();
+          expect(challenge.action).toBe("retryCard");
+          expect(payload(challenge.detail)).toMatchObject({ name: "retry", cardId: retryCard.id, revision: retryCard.revision, model: "claude:sonnet" });
+          expect(itemAction).not.toHaveBeenCalled();
+          return challenge.code;
+        },
+        report: () => undefined,
+      });
+      expect(retried).toMatchObject({ isError: false });
+      expect(itemAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        name: "retry", cardId: retryCard.id, revision: retryCard.revision, model: "claude:sonnet",
+      }), expect.objectContaining({ principal: { type: "owner", via: "cli", osUser: "owner" } }));
 
       const legacy = await items.create({ kind: "chore", title: "Open Inbox item", source: "manual", projectId }, at);
       expect(await wire("owner-action-request", { verb: "intake-route", args: ["route", legacy.id, "Support/Triage", "--project", projectId] })).toMatchObject({ isError: false });
