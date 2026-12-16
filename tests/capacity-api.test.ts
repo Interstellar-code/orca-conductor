@@ -268,6 +268,24 @@ it("excludes escalated handoffs and gives pause precedence over slot reasons", a
   expect((await api.capacity({ projectId: "a" })).waiting).toEqual([]);
 });
 
+it("projects the same quiet hold in status and settings without changing paused", async () => {
+  const file = join(root, "a/.conductor/factory.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...config, quietHours: { enabled: true, from: "22:00", to: "07:00" } }));
+  const time = new Date(2026, 11, 10, 23);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(time);
+    const hold = { reason: "quiet-hours", until: new Date(2026, 11, 11, 7).toISOString(), heldCount: 0 };
+    expect(await api.factoryStatus({ projectId: "a" })).toMatchObject({ ok: true, paused: false, hold });
+    expect(await api.factorySettings({ projectId: "a" })).toMatchObject({ ok: true, paused: false, hold });
+    await state.setPaused("a", true, time.toISOString());
+    expect(await api.factoryStatus({ projectId: "a" })).toMatchObject({ ok: true, paused: true, hold: { reason: "paused", until: null } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reports unreadable settings without changing the file and lists each project once", async () => {
   const queued = await route("Waiting for settings", "beta");
   const file = join(root, "a/.conductor/factory.json");
