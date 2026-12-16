@@ -21,9 +21,9 @@ Roadmap context: D5, milestone M5 "Runs unattended". Part of [M5: Runs unattende
 
 D5 undoes, for four cards only, what [M4 D4](./M4D4-DesignPass.md) removed. D4 deleted every element M4 does not build and listed it in the `boardHidden` note of `canvas.json`, naming the full board by commit. D5 reads that note, takes the named commit as its source, and puts back exactly the F16 to F19 rows, edited by the umbrella's decisions 2, 5, 6 and 8. It does not redraw M6 or v2 rows (Jev, Commands, UI testing, Telegram). It builds on D4's board and on the F15.1 Settings shell, F12.1 header, F12.3 run report, F12.5 Activity, F14.2 role panel and F13.1 and F13.2 gate and stage panels ([M4F12.1](./M4F12.1-BoardShell.md), [M4F12.3](./M4F12.3-RunsTab.md), [M4F12.5](./M4F12.5-ActivityTab.md), [M4F13.2](./M4F13.2-WorkstreamsEdit.md), [M4F14.2](./M4F14.2-RolePanelCapabilities.md), [M4F15.1](./M4F15.1-SettingsShellIntakeAutomations.md), [M4F15.2](./M4F15.2-SettingsGatesDecisionsArchive.md)), and on [M2F10](./M2F10-ApprovalsQueue.md) for the card actions.
 
-D4 is not on main yet: today `canvas.json` has no `boardHidden` note and `Factory.dc.html` is still the full pre-D4 board (its last commit on main is `11beb6d`). This plan assumes D4 has merged. The source commit is whatever D4's task 1 recorded as the pre-D4 commit and D4's task 10 wrote into `boardHidden` (the main commit D4 branched from, after the M3 canvas edits). D5 task 1 reads it from the note and stops if the note is missing. D4 pointed its restore at "F16 to F22 restore their part from the pre-D4 commit when their plan says so"; this plan is that plan for F16 to F19.
+D4 is on main: the `boardHidden` note in `canvas.json` names the pre-D4 commit, `a687b1b7911d3d3020b499e612a286877fbbb074`, in its `source` field and its text. That commit is the source for every restored element. D4 pointed its restore at "F16 to F22 restore their part from the pre-D4 commit when their plan says so"; this plan is that plan for F16 to F19.
 
-Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data; the Jev call on "wait or switch" and the Jev line under "When a member runs out" stay hidden until F22. Current line numbers cited below are of the pre-D4 board on main and drift; search by the quoted string.
+Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data; the Jev call on "wait or switch" and the Jev line under "When a member runs out" stay hidden until F22. Search both versions by the quoted string, not by line number. Later M4 work also changed the board: its Settings tab is read-only (a "Read-only" badge, no switches, columns Configured trigger, Runs as configured and Status). Controls come back with this plan, in the pre-D4 board's style. D5 draws no save or confirm step and waits for no Settings PR: PR 1 (`docs/plans/BoardSettingsPolish.md`, branch `board/ui-polish`) is read-only and does not touch the canvas files. In the product the board proposes a change and the verified sidebar confirms it (Rohit, 2026-12-16); that shared flow is PR 2, not planned yet. Only the feature plans' Settings code waits for these PRs.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data
 2. Restore whole only the sections D4 deleted: Settings › Agents, Capacity, Notifications, Skills and the Limit messages drawer. In sections D4 kept and rewrote (header, Automations, Gates, Decisions, Approvals card, Runs embed, Activity, Overview, role panel, gate panel), port the hidden rows into D4's version; never replace the section. Task 7 checks D4's other edits there are unchanged. (applies to: 2, 3, 4)
 3. Settings group names: D4 left Factory (Automations, Intake, Archive) and Safety (Gates and guardrails, Decisions). D5 makes Factory hold Automations, Intake, Capacity, Notifications and Archive (as on the pre-D4 board, F15.1 Screens 2 and F17.1), and adds a group "Agents and tools" holding Agents and Skills. "Capacity and hosts" is renamed "Capacity" in every place. (applies to: 3, 6)
 4. The Agents section keeps the agent table with its On switch, models and default effort, and the "At once" column (F17.1), which reads the same Capacity numbers (umbrella 3.8; 0 to 6, 0 means none, counted across this Mac). Its "Jev makes this call first" note is not restored (F22); the rule line reads "This rule applies: Decisions are off". (applies to: 3)
-5. Stall watch and Daily digest rows keep their pre-D4 description and last-run text; the "Runs as" cell reads "Conductor · no agent" and is text, not a picker (umbrella decision 2; same form as D4's F14 for the other rows). (applies to: 3)
+5. Stall watch and Daily digest rows keep their pre-D4 description and last-run text; the "Runs as configured" cell reads "Conductor · no agent" and is text, not a picker (umbrella decision 2; same form as D4's F14 for the other rows). (applies to: 3)
 6. The quiet-hours banner is new, so there is no pre-D4 source: it reuses the paused banner's markup and tone and reads "Quiet hours until 07:00: nothing new starts". The pause banner wins when both hold. (applies to: 2)
 7. The escalation reasons are drawn as Approvals cards in the existing escalation card style, each with its heading, one sentence and the actions F10's table will hold; the sentences and actions are one wording table in the Changes table, which F16.2, F16.3 and F17.2 copy. (applies to: 2)
 8. Restored sample data keeps the board's story (Haiku 5.5 limited until 15:00, `ui` replaced by `ui 2` on Sonnet 5.5, #52, `bug-fix` nudged at #40); no item is renumbered. (applies to: 2, 3)
@@ -87,7 +87,7 @@ F16.2, F16.3 and F17.2 copy this table.
 
 | Element | Change from the pre-D4 board |
 | --- | --- |
-| Team role panel | "Fallback model" returns as an optional override under "Model" (with any helper D4 removed, such as `ALL_MODELS`, per M4-13); warning on a skill or MCP server not installed on the Mac (replaces D4's removal of the Ubuntu text). |
+| Team role panel | "Fallback model" returns as an optional override under "Model" (with any helper D4 removed, per M4-13; `ALL_MODELS` is still there); warning on a skill or MCP server not installed on the Mac (replaces D4's removal of the Ubuntu text). |
 | Workstreams | Gate panel sentence "You get an Orca notification; Settings › Notifications" (the Escalate after line); stage block warning when a stage gives a skill the Mac lacks. |
 
 ### Per-feature restore table, header to Activity (applies to: 2, 7)
@@ -130,25 +130,27 @@ Sections D4 deleted come back whole; kept sections get the rows ported in (Decis
 
 ## Constraints
 
-1. Follow AGENTS.md: edit design sources only; `WorkstreamFlow.js` comes from `node build.mjs` in `docs/designs/src/wsflow` after one `npm ci` there; no change under `src/`, `dev/`, `tests/`, `build.mjs`, `orca-plugin.json` or `dist/`.
+1. Follow AGENTS.md: edit design sources only; `WorkstreamFlow.js` comes from `node build.mjs` in `docs/designs/src/wsflow` after the lead's one `npm ci` there; no change under `src/`, `dev/`, `tests/`, `build.mjs`, `orca-plugin.json` or `dist/`.
 2. Do not edit `DesignSystem.dc.html`, the four Sidebar boards, `Main.dc.html`, the Panel boards, the Roadmap boards or `RunReportOutcome.dc.html`. The canvas publish is the owner's.
 3. Removing and restoring must not leave a layout gap or an unbound `{{ name }}`; check at 1400 x 904, the board's fixed stage size.
 4. Restore from the git commit named in `boardHidden` (`git show <sha>:docs/designs/project/Factory.dc.html`), never from a copy elsewhere.
 5. Small commits on the session branch, one per task; never push or publish.
+6. `<base>` in a command is the base branch named in the run request.
 
 ## Risks
 
-K1 — D4 has not merged, or `boardHidden` does not name a commit, so D5 has no source — level 3 — guard: task 1 stops and reports; the plan names the commit by D4's task 10 — task 1
+K1 — the commit named in `boardHidden` is not in the builder's clone, so D5 has no source — level 3 — guard: task 1 reads it with `git show` and stops if that fails — task 1
 K2 — a restored block pulls in Jev, Ubuntu or "conductor chat" text with it — level 3 — guard: rg scans after every task, Requirement 5 — task 2
 K3 — a restored or ported block binds to a script value D4 removed, or leaves one unbound — level 3 — guard: restore the block and its script values in one commit, `node --check` on the extracted `data-dc-script` after each task — task 3
 K4 — feature states boards collide with D4 — level 2 — guard: preserve D4 slots, use y 6200 below its maximum occupied bottom y 6100, and check the full merged manifest and rendered layout — task 6
-K5 — D5 starts while F15.1 or F12.x have changed the board shell — level 2 — guard: task 1 records the state of the board and D5 branches from main after those merge; conflicts are resolved by keeping the newer shell and re-applying the restore — task 1
+K5 — another branch edits `Factory.dc.html` while D5 runs (a control mockup for Settings PR 2 may) — level 2 — guard: D5 owns the canvas files until it merges; task 1 records the state of the board, and if it changed, the lead keeps the newer shell and re-applies the restore — task 1
 K6 — `WorkstreamFlow.js` rebuild produces unrelated diff (tool versions) — level 2 — guard: baseline rebuild diff empty before any edit — task 1
 
 ## Open Questions
 
 Q1 — Where does the Skills section sit if M5 ships F19 last? — blocks: none — pick: restore it in D5 anyway; a section the shell does not register stays hidden by F15.1's `HIDDEN_SECTIONS`, so the board and the product agree when F19 lands.
 Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: none — pick: no; D5 edits the board, and D4's Settings is already the shell the F15.1 plan draws.
+Q3 — What happens to the page-level "Read-only" badge in Settings once D5 restores controls? — blocks: none — pick: remove the badge; existing rows in Automations, Intake, Archive, Gates and Decisions keep their read-only form, and only the rows and sections D5 restores show controls, with the Stall watch and Daily digest switches in the Status column.
 
 ## Tasks
 
@@ -156,9 +158,9 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Role: ui-verifier
 - After: none
 - Files: none
-- Done when: the report shows, with output: `jq -r '.notes.boardHidden.text' docs/designs/project/canvas.json` prints the note and its commit id; `git show <sha>:docs/designs/project/Factory.dc.html | wc -c` succeeds; `cd docs/designs/src/wsflow && npm ci && node build.mjs && git diff --stat -- ../../project/WorkstreamFlow.js` prints nothing; the extracted board script passes `node --check`; and the counts of `rg -ci "jev"`, `ubuntu`, `telegram` for the three source files are recorded for task 7.
+- Done when: the report shows, with output: `jq -r '.notes.boardHidden.source' docs/designs/project/canvas.json` prints `a687b1b7911d3d3020b499e612a286877fbbb074`; `git show <sha>:docs/designs/project/Factory.dc.html | wc -c` succeeds; `cd docs/designs/src/wsflow && node build.mjs && git diff --stat -- ../../project/WorkstreamFlow.js` prints nothing; the extracted board script passes `node --check`; and the counts of `rg -ci "jev"`, `ubuntu`, `telegram` for the three source files are recorded for task 7.
 - Screens: states every tab of the Factory board before any edit (the baseline); board Factory.dc.html
-- Detail: If D4 is not merged or the note is missing, stop and tell the lead (K1). Edit nothing.
+- Detail: Before this task the lead runs `npm ci --prefix docs/designs/src/wsflow` once. If the commit cannot be read, stop and tell the lead (K1). Edit nothing.
 
 ### 2. Board: header, Overview, Approvals, Runs, Activity
 - Role: builder-tests-docs
@@ -188,7 +190,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Role: builder-tests-docs
 - After: 4
 - Files: docs/designs/project/WorkstreamFlow.js, docs/designs/src/wsflow/test/u1.html, docs/designs/src/wsflow/test/u2.html, docs/designs/src/wsflow/test/c1.html
-- Done when: `cd docs/designs/src/wsflow && node build.mjs` succeeds; each remaining test page, opened in headless Chrome (`--headless=new --virtual-time-budget=9000 --window-size=1440,1500 --dump-dom`), ends with `<pre id="res">` showing `err:[]`; `git diff --stat` shows `WorkstreamFlow.js` changed only by the rebuild.
+- Done when: `cd docs/designs/src/wsflow && node build.mjs` succeeds; each remaining test page, opened in headless Chrome (`--headless=new --virtual-time-budget=9000 --window-size=1440,1500 --dump-dom`), ends with `<pre id="res">` showing an empty error list (`err:[]`, or `"err":[]` on c1); `git diff --stat <base>...HEAD` shows `WorkstreamFlow.js` changed only by the rebuild.
 - Screens: states Teams pages u1 and u2 with the role panel open, Workstreams page c1 with the gate panel open; board Factory.dc.html
 - Detail: Edit a test page only if a restored element needs a new click step.
 
@@ -204,7 +206,7 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 - Role: ui-verifier
 - After: 5, 6
 - Files: none
-- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row of the Per-feature table found on the board or in `app.tsx` (`rg` the quoted string per row); the three new escalation cards present; `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet -- docs/designs/project/DesignSystem.dc.html` exits 0 (tokens unchanged); D4's other edits in the kept sections (header scope switch, Runs-as text, S7 Decisions rows, T5 Starts when) are unchanged (diff against D4's board); `jq` shows the rest of `boardHidden`; `git diff` of the sidebar boards is empty. Findings go to the lead, not fixed.
+- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row of the Per-feature table found on the board or in `app.tsx` (`rg` the quoted string per row); the three new escalation cards present; `git diff --stat <base>...HEAD` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet <base>...HEAD -- docs/designs/project/DesignSystem.dc.html` exits 0 (tokens unchanged); D4's other edits in the kept sections (header scope switch, Runs-as text, S7 Decisions rows, T5 Starts when) are unchanged (diff against D4's board); `jq` shows the rest of `boardHidden`; `git diff <base>...HEAD` of the sidebar boards is empty. Findings go to the lead, not fixed.
 - Screens: states every changed tab compared with the pre-D4 commit and D4's board, one screenshot at 1440 x 900 per tab; board Factory.dc.html
 - Detail: Where the canvas runtime does not bind in the emulator, say so; the owner's check stands in.
 
@@ -221,13 +223,13 @@ Q2 — Do the restored Settings sections wait for the F15.1 shell? — blocks: n
 3. Each row id of the Per-feature restore table is found on the board or in `app.tsx` by the quoted string (task 7 report).
 4. Stall watch and Daily digest rows read "Conductor · no agent"; Capacity has no host rows and a cap per workstream; the Notifications gate row reads "Orca notification." with the state legend; the quiet-hours banner exists (screenshots, task 7).
 5. The three new escalation cards are on Approvals (screenshots, task 7).
-6. `canvas.json` parses and `DesignSystem.dc.html` is unchanged (`git diff --quiet`, task 7).
+6. `canvas.json` parses and `DesignSystem.dc.html` is unchanged (`git diff --quiet <base>...HEAD`, task 7).
 7. The board script passes `node --check`; test pages end with `err:[]`; `node build.mjs` reproduces the committed `WorkstreamFlow.js` (tasks 3, 5, 8).
-8. `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, the test pages and `canvas.json` (task 7).
+8. `git diff --stat <base>...HEAD` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, the test pages and `canvas.json` (task 7).
 
 ## Gates
 
-1. Before task 2: D4 is merged, `boardHidden` names the commit, and the baseline is clean. (proves: G4)
+1. Before task 2: the commit in `boardHidden` is readable and the baseline is clean. (proves: G4)
 2. After tasks 2 to 4: the Requirement 5 scans are clean and the board script parses. (proves: G1, G2, G3)
 3. After task 5: `node build.mjs` succeeds and every test page ends with `err:[]`. (proves: G1, G2)
 4. After tasks 6 and 7: `canvas.json` parses, `DesignSystem.dc.html` is unchanged, and the verifier lists only intended differences. (proves: G4, G5)
