@@ -5,6 +5,7 @@ import {
   submitPlan, taskBoardText, taskOf, taskReady, unstaffedRoles, updateMember, updateTasks, upsertMember, waitingOn, TO_ALL, type Run,
   claimPaths, markVerdictsDelivered, retireMember, touchMember, undeliveredVerdicts, memberName, memberTitle,
   MAX_REMINDERS, owingMembers, stalledTasks, taskDetail, wakeMembers, acceptTasks, releaseRoles, closeMember,
+  linkSwapSuccessor, markMemberLimit, resumeLimitedMember, roleMovedAfterLimit, swapMember,
 } from "../src/shared/collab";
 
 const T = "2026-11-12T00:00:00.000Z";
@@ -22,6 +23,105 @@ function team(planApproval = false): Run {
 }
 
 const idle = (run: Run, ...ids: string[]) => ids.reduce((state, id) => updateMember(state, id, { state: "done" }, T), run);
+
+describe("usage limit transitions", () => {
+  const until = "2026-11-12T00:20:00.000Z";
+  const hit = {
+    agentId: "a", modelKey: "omp:provider/model", from: { agent: "omp", model: "provider/model", effort: "high" },
+    source: "screen", resetsAt: until, strategy: "replace", sessionId: "chat-session",
+  } as const;
+  const to = { agent: "claude", model: "sonnet", effort: "low" };
+
+  it.each(["completed", "failed"] as const)("fences claims through a %s turn until the swap is committed", (outcome) => {
+    const running = claimTask(team(), "a", "T1", T).run;
+    const fenced = markMemberLimit(running, hit, { outcome: "stopping" }, T);
+    expect(fenced.members[0]).toMatchObject({ retired: true, limit: { outcome: "stopping", sessionId: "chat-session" } });
+    expect(fenced.claims).toBe(running.claims);
+    expect(fenced.tasks).toBe(running.tasks);
+    expect(markMemberLimit(fenced, hit, { outcome: "stopping" }, T)).toBe(fenced);
+    const settled = finishMember(normalizeRun(JSON.parse(JSON.stringify(fenced))), "a", outcome, null, T);
+    expect(taskOf(settled, "T1")).toMatchObject({ state: "doing", owner: "a" });
+    expect(unstaffedRoles(settled)).not.toContain("api");
+    expect(claimPaths(settled, "u", ["src/api"], T).conflicts).toEqual([{ path: "src/api", heldBy: "api", held: "src/api/schema.ts" }]);
+    expect(updateTasks(settled, [{ id: "T1", role: "ui" }], T).run).toBe(settled);
+
+    const swap = swapMember(settled, "a", { outcome: "swapped", to }, T);
+    expect(swap.claims).toEqual([]);
+    expect(taskOf(swap, "T1")).toMatchObject({ state: "todo", owner: null, returnedBy: "a", returnedHow: "stopped" });
+    expect(unstaffedRoles(swap)).toContain("api");
+    expect(swap.roleRuntime).toEqual({ api: to });
+    expect(swap.swaps).toEqual([expect.objectContaining({ id: "R1/a/omp:provider/model", outcome: "swapped", to, taskIds: ["T1"], toAgentId: null })]);
+    expect(swapMember(swap, "a", { outcome: "swapped", to }, T)).toBe(swap);
+    const joined = linkSwapSuccessor(upsertMember(swap, { agentId: "a2", role: "api", title: "api 2", task: "" }, T), "api", "a2", T);
+    expect(joined.swaps?.[0].toAgentId).toBe("a2");
+    expect(joined.members[0].replacedBy).toBe("a2");
+    expect(joined.members.at(-1)?.replaces).toBe("a");
+    expect(linkSwapSuccessor(joined, "api", "a2", T)).toBe(joined);
+    expect(roleMovedAfterLimit(joined, "API", T).roleRuntime).toEqual({});
+  });
+
+  it.each(["lead-reassign", "asked", "exhausted"] as const)("does not restart an unclaimed role after %s until the lead moves it", (outcome) => {
+    const initial = { ...team(), tabs: { docs: "api" } };
+    const run = addTasks(initial, [{ title: "Guide", role: "docs" }], "lead", T).run;
+    const stopping = outcome === "lead-reassign";
+    const marked = markMemberLimit(run, hit, stopping ? { outcome: "stopping" } : { outcome }, T);
+    const settled = stopping ? swapMember(marked, "a", { outcome }, T) : finishMember(marked, "a", "completed", null, T);
+    expect(settled.roleRuntime).toBeUndefined();
+    expect(taskOf(settled, "T1")).toMatchObject({ state: "todo", returnedBy: "a", returnedHow: "stopped" });
+    expect(taskOf(settled, "T5")).toMatchObject({ state: "todo", returnedBy: "a", returnedHow: "stopped" });
+    expect(unstaffedRoles(settled)).not.toContain("api");
+    const moved = roleMovedAfterLimit(settled, "api", T);
+    expect(taskOf(moved, "T5")).toMatchObject({ returnedBy: null, returnedHow: null });
+    expect(unstaffedRoles(moved)).toContain("api");
+  });
+
+  it.each(["asked", "exhausted"] as const)("%s keeps a blocked member's work until the turn ends", (outcome) => {
+    const blocked = updateMember(claimTask(team(), "a", "T1", T).run, "a", { state: "attention" }, T);
+    const marked = markMemberLimit(blocked, hit, { outcome }, T);
+    expect(marked.claims).toBe(blocked.claims);
+    expect(marked.tasks).toBe(blocked.tasks);
+    const settled = finishMember(marked, "a", "completed", null, T);
+    expect(settled.claims).toEqual([]);
+    expect(taskOf(settled, "T1")).toMatchObject({ state: "todo", returnedBy: "a" });
+    expect(settled.members[0]).toMatchObject({ state: "failed", retired: true });
+    expect(finishMember(settled, "a", "failed", null, T)).toBe(settled);
+  });
+
+  it("waits without dispatching, reminding, delivering a verdict or finishing the round", () => {
+    const holding = claimTask(idle(team(true), "u"), "a", "T1", T).run;
+    const plan = submitPlan(holding, "a", "T1", "Change schema", T).run;
+    const verdict = reviewPlan(plan, "T1", true, "", T).run;
+    const dropped = updateTasks(verdict, [{ id: "T4", state: "dropped" }], T).run;
+    const started = markMemberLimit(dropped, hit, { outcome: "waiting", until }, T);
+    const waiting = finishMember(normalizeRun(JSON.parse(JSON.stringify(started))), "a", "completed", null, T);
+    expect(waiting.claims).toEqual(dropped.claims);
+    expect(waiting.limitWait).toEqual([{ agentId: "a", modelKey: hit.modelKey, until }]);
+    expect(waiting.swaps).toEqual([expect.objectContaining({ outcome: "waiting", from: hit.from, to: null })]);
+    expect(dispatchPlan(waiting)).toEqual([]);
+    expect(owingMembers(waiting)).toEqual([]);
+    expect(undeliveredVerdicts(waiting)).toEqual([]);
+    expect(nextStep(waiting)).toEqual({ kind: "none" });
+    expect(startRound(waiting, T).members[0]).toBe(waiting.members[0]);
+    expect(resumeLimitedMember(waiting, "a", T)).toBe(waiting);
+
+    const resumed = resumeLimitedMember(waiting, "a", until);
+    expect(resumed.limitWait).toEqual([]);
+    expect(resumed.swaps).toBe(waiting.swaps);
+    expect(resumed.members[0]).toMatchObject({ state: "working", limit: undefined });
+    expect(resumeLimitedMember(resumed, "a", until)).toBe(resumed);
+    expect(markMemberLimit(resumed, hit, { outcome: "stopping" }, until).swaps).toHaveLength(2);
+  });
+
+  it.each(["closed", "reassigned"] as const)("clears an expired wait without waking a %s member", (reason) => {
+    const waiting = markMemberLimit(claimTask(team(), "a", "T1", T).run, hit, { outcome: "waiting", until }, T);
+    const idleWait = finishMember(waiting, "a", "completed", null, T);
+    const changed = reason === "closed" ? closeMember(idleWait, "a", T) : updateTasks(idleWait, [{ id: "T1", role: "ui" }], T).run;
+    const elapsed = resumeLimitedMember(changed, "a", until);
+    expect(elapsed.members[0]).toMatchObject({ state: "done", limit: undefined });
+    expect(elapsed.limitWait).toEqual([]);
+    expect(elapsed.swaps).toBe(waiting.swaps);
+  });
+});
 
 describe("role start gates and acceptance", () => {
   it("stores verdicts and accepts only finished tasks atomically", () => {
@@ -717,6 +817,9 @@ describe("run outcomes and endRun", () => {
       outcomeBy: null,
       derivedOutcome: null,
       outcomeNote: "",
+      swaps: [],
+      roleRuntime: {},
+      limitWait: [],
     });
   });
 });

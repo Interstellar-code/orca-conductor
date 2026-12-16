@@ -39,6 +39,44 @@ export interface BoardPost {
 
 export type MemberState = "working" | "done" | "attention" | "failed";
 
+export interface ModelRef {
+  agent: string;
+  model: string | null;
+  effort: string | null;
+}
+
+export interface SwapRecord {
+  id: string;
+  at: string;
+  scope: "member" | "lead";
+  role: string | null;
+  cause: "limit" | "agent-off" | "retry";
+  source: "screen" | "conversation" | "start-failure" | "agent-off" | "retry";
+  from: ModelRef;
+  to: ModelRef | null;
+  fromAgentId: string;
+  toAgentId: string | null;
+  resetsAt: string | null;
+  taskIds: string[];
+  strategy: "replace" | "lead-reassign";
+  outcome: "swapped" | "lead-reassign" | "waiting" | "asked" | "exhausted" | "stopping";
+}
+
+export interface LimitWait {
+  agentId: string;
+  modelKey: string;
+  until: string;
+}
+
+export interface MemberLimit {
+  at: string;
+  resetsAt: string | null;
+  modelKey: string;
+  outcome: SwapRecord["outcome"];
+  stopTold?: boolean;
+  sessionId?: string;
+}
+
 export interface RunMember {
   role: string;
   agentId: string;
@@ -65,6 +103,9 @@ export interface RunMember {
   /** Replaced (its role moved to another model, or the lead let it go); gets no more work in this run. */
   retired: boolean;
   closedAt?: string;
+  limit?: MemberLimit;
+  replacedBy?: string | null;
+  replaces?: string | null;
   /** The `dispatchedAt` of the work for which the lead was last told this member needs attention; "" when never. */
   attentionTold: string;
   /** Times its turn ended while it still held a task, since it was last given work; the plugin reminds it, up to MAX_REMINDERS. */
@@ -296,6 +337,9 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   signals?: PlanSignals;
   members: RunMember[];
   posts: BoardPost[];
+  swaps?: SwapRecord[];
+  roleRuntime?: Record<string, ModelRef>;
+  limitWait?: LimitWait[];
   claims: Claim[];
   /** The shared task board. A team run's members claim and finish tasks; a delegation run's tasks mirror what was delegated. */
   tasks: BoardTask[];
@@ -423,6 +467,9 @@ export function normalizeRun(run: Run): Run {
     followUpOf: run.followUpOf ?? null,
     supersededBy: run.supersededBy ?? null,
     planApproval: run.planApproval ?? false,
+    swaps: run.swaps ?? [],
+    roleRuntime: run.roleRuntime ?? {},
+    limitWait: run.limitWait ?? [],
     roleStart: run.roleStart ?? {},
     startReleased: run.startReleased ?? [],
     startChecks: run.startChecks ?? {},
@@ -519,7 +566,7 @@ export function claimPaths(run: Run, agentId: string, paths: readonly string[], 
   const member = memberOf(run, agentId);
   if (!member) return { run, conflicts: [] };
   const wanted = [...new Set(paths.map(normalizePath))];
-  const holders = new Set(run.members.filter((entry) => entry.state === "working" || entry.state === "attention").map((entry) => entry.agentId));
+  const holders = new Set(run.members.filter((entry) => busy(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
   const conflicts = wanted.flatMap((path) =>
     run.claims
       .filter((claim) => claim.agentId !== agentId && holders.has(claim.agentId) && pathsOverlap(claim.path, path))
@@ -533,6 +580,7 @@ export function claimPaths(run: Run, agentId: string, paths: readonly string[], 
 
 /** Releases a member's claims, except the files of tasks it still holds. */
 export function releaseFreeClaims(run: Run, agentId: string): Run {
+  if (memberLimitPending(memberOf(run, agentId))) return run;
   const held = new Set((run.tasks ?? []).filter((task) => task.owner === agentId && task.state === "doing").flatMap((task) => task.files));
   return { ...run, claims: run.claims.filter((claim) => claim.agentId !== agentId || held.has(claim.path)) };
 }
@@ -545,9 +593,25 @@ export function releaseClaims(run: Run, agentId: string, paths?: readonly string
 
 const busy = (member: RunMember) => member.state === "working" || member.state === "attention";
 
+function requiresLead(outcome: SwapRecord["outcome"] | undefined): boolean {
+  return outcome === "lead-reassign" || outcome === "asked" || outcome === "exhausted";
+}
+
+/** This member still owns the work until it resumes or its turn is proven stopped. */
+export function memberLimitPending(member: RunMember | undefined): boolean {
+  if (!member?.limit) return false;
+  const { outcome } = member.limit;
+  return outcome === "stopping" || outcome === "waiting"
+    || ((outcome === "asked" || outcome === "exhausted") && !member.retired);
+}
+
+export function taskNeedsLimitReassignment(run: Run, task: BoardTask): boolean {
+  return !!task.returnedBy && requiresLead(memberOf(run, task.returnedBy)?.limit?.outcome);
+}
+
 /** No member is still working on the current round or batch. */
 export function roundComplete(run: Run): boolean {
-  return run.members.length > 0 && !run.members.some(busy);
+  return run.members.length > 0 && !run.members.some((member) => busy(member) || memberLimitPending(member));
 }
 
 /** Every member finished the run's last round or batch and no open task is waiting for an idle member; a follow-up may still reopen it. */
@@ -575,13 +639,16 @@ export function heldTasks(run: Run, agentId: string): BoardTask[] {
 /** Idle members of a team run the plugin wakes: a round prompt couldn't reach them, or they hold a task and have reminders left. */
 export function owingMembers(run: Run): string[] {
   if (run.mode !== "team" || run.status !== "active") return [];
-  return run.members.filter((member) => member.state === "done" && !member.retired && (member.roundOwed === run.round || (heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS))).map((member) => member.agentId);
+  return run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && (member.roundOwed === run.round || (heldTasks(run, member.agentId).length > 0 && member.reminders < MAX_REMINDERS))).map((member) => member.agentId);
 }
 
 /** Tasks held by members that are idle and were reminded as often as they get: the lead wakes them or reassigns the tasks. */
 export function stalledTasks(run: Run): BoardTask[] {
   if (run.mode !== "team") return [];
-  return run.tasks.filter((task) => task.state === "doing" && !waitsForVerdict(task) && memberOf(run, task.owner ?? "")?.state === "done");
+  return run.tasks.filter((task) => {
+    const member = memberOf(run, task.owner ?? "");
+    return task.state === "doing" && !waitsForVerdict(task) && member?.state === "done" && !memberLimitPending(member);
+  });
 }
 
 export type NextStep =
@@ -603,7 +670,7 @@ export type NextStep =
 export function untoldForLead(run: Run): { mail: number; attention: string[] } {
   const seen = Math.max(run.leadMailNotified ?? 0, run.leadInboxSeq);
   const mail = leadInbox(run).filter((post) => post.seq > seen).at(-1)?.seq ?? 0;
-  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
+  const attention = run.members.filter((member) => member.state === "attention" && !member.retired && !memberLimitPending(member) && member.attentionTold !== member.dispatchedAt).map((member) => member.agentId);
   return { mail, attention };
 }
 
@@ -632,7 +699,7 @@ export function nextStep(run: Run, options?: { fallback?: "team-lead" | "hold"; 
     if (plans.length || verdicts.length) return { kind: "none" };
   }
   if (tell) return tell;
-  if (!run.initialStaffing?.length && run.mode === "team" && run.notifiedRound < run.round
+  if (!run.members.some(memberLimitPending) && !run.initialStaffing?.length && run.mode === "team" && run.notifiedRound < run.round
     && stuckRoles(run, options).some(({ role }) => {
       const start = run.roleStart?.[role.trim().toLowerCase()];
       return !options?.commandNotices || start?.kind !== "condition" || start.check !== "command" || !start.command;
@@ -652,7 +719,7 @@ export function startRound(run: Run, now: string): Run {
     updatedAt: now,
     round: run.round + 1,
     rounds: Math.max(run.rounds, run.round + 1),
-    members: run.members.map((member) => (member.state === "failed" || member.retired || !openRole(run)(member.role) ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now })),
+    members: run.members.map((member) => (member.state === "failed" || member.retired || memberLimitPending(member) || !openRole(run)(member.role) ? member : { ...member, state: "working", collected: false, nudges: 0, dispatches: 0, reminders: 0, roundOwed: 0, dispatchedAt: now })),
   };
 }
 
@@ -720,6 +787,15 @@ export function markCollected(run: Run, now: string, readSeq?: number): Run {
 export function finishMember(run: Run, agentId: string, outcome: "completed" | "failed" | "canceled", lastMessage: string | null, now: string): Run {
   const member = memberOf(run, agentId);
   if (!member) return run;
+  const limit = member.limit;
+  if (limit?.outcome === "stopping" || limit?.outcome === "waiting") {
+    const state = outcome === "failed" ? "failed" : "done";
+    return member.state === state ? run : updateMember(run, agentId, { state }, now);
+  }
+  if (limit && member.retired) return run;
+  if (limit?.outcome === "asked" || limit?.outcome === "exhausted") {
+    return returnLimitedWork(run, member, limit, limit.outcome, now);
+  }
   const result = excerpt(lastMessage, 4000) || null;
   if (run.mode === "team" && outcome === "completed" && !member.retired && (member.roundOwed === run.round || heldTasks(run, agentId).length > 0)) {
     return updateMember(run, agentId, { state: "done", result, collected: false }, now);
@@ -836,7 +912,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   if (!member) return { run, error: "You are not a member of this run." };
   if (member.retired) return { run, error: "You were replaced in this run; take no more tasks." };
   const gate = openRole(run);
-  const ready = run.tasks.filter((task) => taskReady(run, task) && gate(task.role ?? member.role) && mayTake(member, task, run));
+  const ready = run.tasks.filter((task) => taskReady(run, task) && !taskNeedsLimitReassignment(run, task) && gate(task.role ?? member.role) && mayTake(member, task, run));
   const task = id
     ? taskOf(run, id)
     : ready.find((entry) => entry.role !== null) ?? ready[0];
@@ -844,6 +920,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
   if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
+  if (taskNeedsLimitReassignment(run, task)) return { run, error: `${task.id} needs the lead to reopen or reassign it.` };
   if (!gate(task.role ?? member.role)) return { run, error: `${task.id} waits for its role to start.` };
   const waiting = waitingOn(run, task);
   if (waiting.length) return { run, error: `${task.id} waits for ${waiting.join(", ")}.` };
@@ -943,6 +1020,11 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
     const reassigned = change.role !== undefined && !sameRole(change.role, task.role);
     const reopen = change.state === "todo" || (reassigned && task.state === "doing");
     const owner = reopen || change.state === "dropped" ? null : task.owner;
+    const holder = task.owner && task.state === "doing" ? memberOf(next, task.owner) : undefined;
+    if (holder && holder.limit?.outcome !== "waiting" && memberLimitPending(holder) && owner === null) {
+      errors.push(`${task.id} is still held by ${holder.title} until its turn stops.`);
+      continue;
+    }
     if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
     const updated: BoardTask = {
       ...task,
@@ -983,11 +1065,11 @@ export function dispatchPlan(run: Run, gate: (role: string) => boolean = () => t
   // After the lead was told the run finished, new work opens a new round (see assignTasks), with a fresh budget.
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
   const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner!));
-  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
+  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
   const used = new Set<string>();
   const assignments: Assignment[] = [];
   for (const task of run.tasks) {
-    if (!taskReady(run, task) || (task.role !== null && !gate(task.role))) continue;
+    if (!taskReady(run, task) || taskNeedsLimitReassignment(run, task) || (task.role !== null && !gate(task.role))) continue;
     // The member that gave a task back is passed over while another member could take it. When it is the role's only
     // member, a task it released itself (while ready) goes back to it once; one it stopped on, or that the lead took off
     // it, waits for the lead (set it todo again, or reassign it).
@@ -1013,7 +1095,7 @@ export function assignTasks(run: Run, assignments: readonly Assignment[], now: s
   for (const { taskId, agentId } of assignments) {
     const member = memberOf(next, agentId);
     const task = taskOf(next, taskId);
-    if (!member || !task || !taskReady(next, task) || member.state === "working") continue;
+    if (!member || !task || !taskReady(next, task) || member.state === "working" || memberLimitPending(member)) continue;
     const taken = claimTask(next, agentId, task.id, now);
     if (!taken.task) continue;
     next = updateMember(taken.run, agentId, { state: "working", collected: false, dispatchedAt: now, dispatches: (reopen ? 0 : member.dispatches) + 1, reminders: 0 }, now);
@@ -1091,12 +1173,14 @@ export function markInbox(run: Run, agentId: string | "lead", seq: number, now: 
 /** Roles with a ready task that no active member of the run can take; the plugin starts a member for each. */
 export function unstaffedRoles(run: Run, gate: (role: string) => boolean = () => true): string[] {
   if (run.status !== "active" || run.mode !== "team") return [];
-  const staffed = (role: string) => run.members.some((member) => !member.retired && member.state !== "failed" && sameRole(member.role, role));
+  const staffed = (role: string) => run.members.some((member) => sameRole(member.role, role)
+    && (memberLimitPending(member) || (!member.retired && member.state !== "failed")));
   const roles: string[] = [];
   for (const task of run.tasks) {
     // A role that shares a tab is staffed through the role whose member serves it.
     const home = task.role ? homeRole(run, task.role) : null;
-    if (home && task.role && gate(task.role) && taskReady(run, task) && !staffed(home) && !roles.some((role) => sameRole(role, home))) roles.push(home);
+    if (home && task.role && gate(task.role) && taskReady(run, task) && !taskNeedsLimitReassignment(run, task)
+      && !staffed(home) && !roles.some((role) => sameRole(role, home))) roles.push(home);
   }
   return roles;
 }
@@ -1116,7 +1200,8 @@ export function retireRole(run: Run, role: string, now: string): Run {
 
 /** Plans the lead decided on whose owner hasn't been given the verdict yet. */
 export function undeliveredVerdicts(run: Run): BoardTask[] {
-  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null && task.plan.status !== "pending" && !task.plan.delivered);
+  return run.tasks.filter((task) => task.state === "doing" && task.owner !== null && task.plan !== null
+    && task.plan.status !== "pending" && !task.plan.delivered && !memberLimitPending(memberOf(run, task.owner)));
 }
 
 export function markVerdictsDelivered(run: Run, taskIds: readonly string[], delivered: boolean, now: string): Run {
@@ -1145,6 +1230,103 @@ export function retireMember(run: Run, agentId: string, now: string): Run {
     tasks: run.tasks.map((task) => (task.owner === agentId && task.state === "doing" ? { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, returnedBy: agentId, returnedHow: "stopped", updatedAt: now } : task)),
     claims: run.claims.filter((claim) => claim.agentId !== agentId),
   };
+}
+
+type LimitDecision = { outcome: "waiting"; until: string } | { outcome: "stopping" | "asked" | "exhausted" };
+type MemberLimitInput = Pick<SwapRecord, "source" | "from" | "resetsAt" | "strategy"> & {
+  agentId: string; modelKey: string; sessionId?: string;
+};
+
+/** First decision for a hit. It does not hand on work before a stop or settle a still-running turn. */
+export function markMemberLimit(run: Run, hit: MemberLimitInput, decision: LimitDecision, now: string): Run {
+  const member = memberOf(run, hit.agentId);
+  if (!member || member.retired || member.limit || run.status !== "active") return run;
+  const { agentId, modelKey, sessionId, source, from, resetsAt, strategy } = hit;
+  const { outcome } = decision;
+  const id = `${run.id}/${agentId}/${modelKey}${outcome === "waiting" ? "/wait" : ""}`;
+  const record: SwapRecord = {
+    id, at: now, scope: "member", role: member.role, cause: "limit", source, from, to: null,
+    fromAgentId: agentId, toAgentId: null, resetsAt,
+    taskIds: run.tasks.filter((task) => task.state === "doing" && task.owner === agentId).map((task) => task.id),
+    strategy, outcome,
+  };
+  const limit: MemberLimit = { at: now, resetsAt, modelKey, outcome, ...(sessionId && { sessionId }) };
+  const next = updateMember(run, agentId, { limit, ...(outcome === "stopping" && { retired: true }) }, now);
+  next.swaps = [...run.swaps ?? [], record];
+  if (decision.outcome === "waiting") next.limitWait = [...run.limitWait ?? [], { agentId, modelKey, until: decision.until }];
+  return next;
+}
+
+function returnLimitedWork(run: Run, member: RunMember, limit: MemberLimit, outcome: SwapRecord["outcome"], now: string): Run {
+  const { agentId, role } = member;
+  const result = `Usage limit hit on ${limit.modelKey}.`;
+  let next = updateMember(run, agentId, { limit: { ...limit, outcome }, state: "failed", result, collected: false, roundOwed: 0 }, now);
+  if (run.mode === "delegation") {
+    next = updateMember(next, agentId, { retired: true }, now);
+    next.tasks = next.tasks.map((task) => task.owner === agentId && task.state === "doing"
+      ? { ...task, state: "dropped", result: `failed: ${result}`, updatedAt: now } : task);
+    return releaseClaims(next, agentId);
+  }
+  next = retireMember(next, agentId, now);
+  if (requiresLead(outcome)) {
+    next.tasks = next.tasks.map((task) => task.state === "todo" && servesRole(run, role, task.role)
+      ? { ...task, returnedBy: agentId, returnedHow: "stopped", updatedAt: now } : task);
+  }
+  return next;
+}
+
+type SwapCompletion = { outcome: "swapped"; to: ModelRef } | { outcome: "lead-reassign" | "exhausted" };
+
+/** Finish a fenced swap, only after the caller has proved the member stopped. */
+export function swapMember(run: Run, agentId: string, completion: SwapCompletion, now: string): Run {
+  const member = memberOf(run, agentId);
+  const swaps = run.swaps ?? [];
+  const index = swaps.findIndex((entry) => entry.fromAgentId === agentId && entry.outcome === "stopping");
+  if (run.status !== "active" || member?.limit?.outcome !== "stopping" || index < 0) return run;
+  const next = returnLimitedWork(run, member, member.limit, completion.outcome, now);
+  const to = completion.outcome === "swapped" ? completion.to : null;
+  next.swaps = swaps.map((entry, i) => i === index ? { ...entry, outcome: completion.outcome, to } : entry);
+  if (to) next.roleRuntime = { ...run.roleRuntime, [member.role.trim().toLowerCase()]: to };
+  return next;
+}
+
+/** Link the accepted successor exactly once; a launch failure leaves the swap ready for another staffing attempt. */
+export function linkSwapSuccessor(run: Run, role: string, agentId: string, now: string): Run {
+  const swaps = run.swaps ?? [];
+  const index = swaps.findLastIndex((entry) => entry.outcome === "swapped" && sameRole(entry.role, role));
+  const swap = swaps[index];
+  if (!swap || swap.toAgentId || !memberOf(run, agentId)) return run;
+  return { ...run, updatedAt: now,
+    swaps: swaps.map((entry, i) => i === index ? { ...entry, toAgentId: agentId } : entry),
+    members: run.members.map((member) => member.agentId === agentId && swap.fromAgentId ? { ...member, replaces: swap.fromAgentId }
+      : member.agentId === swap.fromAgentId ? { ...member, replacedBy: agentId } : member),
+  };
+}
+
+export function roleMovedAfterLimit(run: Run, role: string, now: string): Run {
+  const key = (homeRole(run, role) ?? role).trim().toLowerCase();
+  const runtime = run.roleRuntime;
+  const clears = (task: BoardTask) => task.state === "todo" && servesRole(run, key, task.role) && taskNeedsLimitReassignment(run, task);
+  if (!runtime?.[key] && !run.tasks.some(clears)) return run;
+  const roleRuntime = { ...runtime };
+  delete roleRuntime[key];
+  return { ...run, updatedAt: now, roleRuntime,
+    tasks: run.tasks.map((task) => clears(task) ? { ...task, returnedBy: null, returnedHow: null, updatedAt: now } : task),
+  };
+}
+
+export function canResumeMember(run: Run, agentId: string): boolean {
+  const member = memberOf(run, agentId);
+  return !!member && !member.retired && run.tasks.some((task) => task.owner === agentId && task.state === "doing");
+}
+
+export function resumeLimitedMember(run: Run, agentId: string, now: string): Run {
+  const wait = run.limitWait?.find((entry) => entry.agentId === agentId);
+  if (!wait || Date.parse(now) < Date.parse(wait.until)) return run;
+  const next = { ...run, updatedAt: now, limitWait: run.limitWait!.filter((entry) => entry !== wait) };
+  return updateMember(next, agentId, canResumeMember(run, agentId)
+    ? { limit: undefined, state: "working", collected: false, dispatchedAt: now, reminders: 0, roundOwed: 0 }
+    : { limit: undefined }, now);
 }
 
 /** Words in the texts the plugin writes for agents: the board, the task board, briefs and run summaries. */
