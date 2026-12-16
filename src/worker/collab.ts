@@ -1200,7 +1200,7 @@ async function onLeadLimit(runId: string | null, hit: LimitHit, deps: MemberLimi
   if ((runId && !run) || (run && (run.leadAgentId !== hit.sessionId || run.status !== "active" || run.stop || leadUnavailable(run)))) return;
   const from = { ...leadRuntime(lead), agent: hit.agent, model: hit.model };
   const id = `lead-limit:${hit.key}:${hit.since}`;
-  if (run?.swaps?.some((swap) => swap.id === id && (swap.outcome === "waiting" || !lead.factory))) return;
+  if (!lead.factory && run?.swaps?.some((swap) => swap.id === id)) return;
   const at = now();
   const mark = lead.factory && await verifyStageBinding(store.dir, lead);
   if (lead.factory && (!mark || !deps.leadLimited)) return;
@@ -1220,8 +1220,12 @@ async function onLeadLimit(runId: string | null, hit: LimitHit, deps: MemberLimi
   if (run && !to) {
     let written = false;
     const next = await store.mutate(run.id, (current) => {
-      if (current.status !== "active" || current.stop || leadUnavailable(current) || current.swaps?.some((swap) => swap.id === id)) return current;
-      const record: SwapRecord = { id, at, scope: "lead", role: null, cause: "limit", source: hit.source, from, to: null,
+      if (current.status !== "active" || current.stop || leadUnavailable(current)) return current;
+      // The shared model limit may retain its original `since` after this lead's wait has completed.
+      const prior = current.swaps?.find((swap) => swap.id === id);
+      const recordId = mark && prior?.outcome === "waiting" ? `${id}:after-wait` : id;
+      if (current.swaps?.some((swap) => swap.id === recordId)) return current;
+      const record: SwapRecord = { id: recordId, at, scope: "lead", role: null, cause: "limit", source: hit.source, from, to: null,
         fromAgentId: hit.sessionId, toAgentId: null, resetsAt: hit.resetsAt, taskIds: [], strategy: deps.strategy ?? SWAP_STRATEGY,
         outcome: until ? "waiting" : policy.kind === "ask" ? "asked" : "exhausted" };
       written = true;
@@ -1480,8 +1484,12 @@ async function leadLimitState(lead: LeadSession): Promise<"idle" | "gone" | null
 export async function replacementBusy(intent: ReplacementIntent): Promise<string | null> {
   const run = intent.predecessorRunId ? store.get(intent.predecessorRunId) : undefined;
   if (run?.status === "active") {
-    const member = run.members.find((entry) => entry.limit?.outcome === "stopping" || entry.state === "working" || entry.state === "attention"
-      || (!entry.retired && !entry.closedAt && orca().stateOf(entry.agentId) === "blocked"));
+    const member = run.members.find((entry) => {
+      if (entry.limit?.outcome === "stopping" || entry.state === "working" || entry.state === "attention") return true;
+      if (entry.retired || entry.closedAt) return false;
+      const live = orca().stateOf(entry.agentId);
+      return live === "working" || live === "blocked";
+    });
     if (member) return member.title;
     if (isStaffing(run.id)) return "A teammate still starting";
   }

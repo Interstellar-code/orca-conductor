@@ -34,7 +34,7 @@ import { WorkItems } from "../src/worker/work-items";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
-import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { addPost, addTasks, claimTask, completeTask, createRun, endRun, finishMember, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
@@ -827,7 +827,7 @@ describe("factory lead limit handling", () => {
       expect(fake.sent.slice(sent).map(({ text }) => text)).toEqual([expect.stringContaining("has reset")]);
       expect(store.get(run!.id)!.limitWait).toEqual([]);
       fake.idle(original);
-      await emit(hit(new Date(reset + 60_000).toISOString()));
+      await emit({ ...hit(new Date(reset + 60_000).toISOString()), since: first.since });
       const pending = (await items.get(id))!.flow!.replacement!;
       expect(pending.to).toMatchObject({ agent: "claude", model: "sonnet" });
       await restarted.tick();
@@ -953,6 +953,11 @@ describe("factory lead limit handling", () => {
     expect(fake.launched).toHaveLength(1);
     expect(fake.sent).toHaveLength(sent);
     await store.mutate(run!.id, (current) => finishMember(current, "builder", "completed", null, at));
+    fake.agents.set("builder", { ...fake.agents.get(original)!, terminalId: "builder" });
+    fake.busy("builder");
+    await engine.tick();
+    expect(fake.launched).toHaveLength(1);
+    fake.idle("builder");
     await engine.tick();
     expect(fake.launched).toHaveLength(2);
     expect(store.get(run!.id)?.endReason).toBe("replaced");
@@ -974,6 +979,53 @@ describe("factory lead limit handling", () => {
   });
 
   const owner = (operationId: string) => ({ projectId, operationId, principal: { type: "owner" as const, via: "panel" as const, osUser: "owner" } });
+
+  it.each(["retry", "take-over"] as const)("stops dispatch and notices while held, including after reset and reload, until owner %s", async (action) => {
+    const settings = defaultFactorySettings();
+    settings.decisions.stuck = { fallback: "hold" };
+    const { items, id, connect, emit, hit, engine, ownerPorts, original, run, limits } = await factory(settings);
+    const runId = run!.id;
+    const at = clock();
+    const reset = new Date(Date.parse(at) - 1).toISOString();
+    await store.mutate(runId, (current) => {
+      let next = upsertMember(current, { agentId: "writer", role: "writer", title: "Writer", task: "Write" }, at);
+      next = finishMember(next, "writer", "completed", null, at);
+      next = addTasks(next, [{ title: "Still needs an owner", role: "writer" }], "lead", at).run;
+      next = addPost(next, { author: "writer", agentId: "writer", kind: "question", text: "Lead notice", to: ["lead"], files: [] }, at).run;
+      return { ...next, limitWait: [{ agentId: "writer", modelKey: "claude:haiku", until: reset }] };
+    });
+    fake.idle(original);
+    fake.agents.set("writer", { ...fake.agents.get(original)!, terminalId: "writer" });
+    limits.set("omp:fast", { since: at, resetsAt: reset });
+    const signal = hit(reset);
+    await emit(signal);
+    expect(store.get(runId)).toMatchObject({ restarting: true, limitWait: [] });
+    const sent = fake.sent.length;
+    await advance(runId);
+    await engine.tick();
+    expect(fake.sent).toHaveLength(sent);
+    expect(store.get(runId)?.tasks[0]).toMatchObject({ state: "todo", owner: null });
+    limits.clear();
+    // Recover the durable item-only state left if the worker crashes before saving the run fence.
+    if (action === "retry") await store.mutate(runId, (current) => ({ ...current, restarting: false }));
+    store = new Store(dir());
+    await store.load();
+    const restarted = connect();
+    await restarted.tick();
+    await advance(runId);
+    expect(fake.sent).toHaveLength(sent);
+    expect((await items.get(id))?.flow?.awaiting?.code).toBe("decision-held");
+    expect(store.get(runId)?.restarting).toBe(true);
+    const { queue, context, ownerActions } = ownerPorts(restarted);
+    const [card] = (await queue.read(context)).cards;
+    const command = prepareOwnerAction(await queue.resolve(context, card!.id), { cardId: card!.id, revision: card!.revision }, { name: action });
+    expect(await ownerActions.perform(command, owner(`release-held-${action}`))).toMatchObject({ ok: true });
+    await restarted.tick();
+    await restarted.tick();
+    expect(fake.launched).toHaveLength(action === "retry" ? 2 : 1);
+    expect(store.get(runId)).toMatchObject({ status: "closed", endReason: action === "retry" ? "replaced" : "taken-over" });
+    if (action === "take-over") expect(store.get(runId)?.restarting).toBeFalsy();
+  });
 
   it.each(["active", "closed", "agent-off"] as const)("retries a Build behind its used Plan grant when the prior run is %s", async (previous) => {
     const settings = defaultFactorySettings();

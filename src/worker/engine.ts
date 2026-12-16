@@ -372,8 +372,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     });
   }
 
-  async function fencePredecessor(intent: ReplacementIntent) {
-    const runId = intent.predecessorRunId;
+  async function fencePredecessor(runId: string | null | undefined) {
     if (!replacement || !runId || replacement.runs.get(runId)?.status !== "active") return;
     await replacement.runs.mutate(runId, (run) => run.status !== "active" || run.stop || run.restarting ? run : {
       ...run, restarting: true, limitWait: [],
@@ -406,17 +405,18 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           predecessorRunId: runId, successorRunId: replacement.runs.newId(), cause: "limit", origin: "auto",
           to: hit.to, state: "pending", at: hit.at };
         await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch });
-        await fencePredecessor(intent);
+        await fencePredecessor(intent.predecessorRunId);
         return;
       }
       const code = hit.hold ? "decision-held" : "out-of-credits";
       const awaiting: ItemAwaiting = { kind: hit.hold ? "decision" : "escalation", code, reason: hit.reason, at: hit.at,
-        ...(hit.hold && { point: "stuck" }), runId: flow.awaiting?.runId,
+        ...(hit.hold && { point: "stuck" }), runId: flow.awaiting?.runId ?? runId ?? undefined,
         continuation: { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } };
       await save(id, { ...flow, pendingEffect: null, awaiting, seq: flow.seq + 1 }, hit.hold ? "waiting" : "escalated", hit.at,
         { expectedRevision: snapshot.revision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
           event: { kind: "conductor", action: hit.hold ? "held" : "escalated", actor: "conductor", text: hit.reason, runId,
             data: { code, reason: hit.reason, blockId: flow.block } } }] });
+      if (hit.hold) await fencePredecessor(runId);
     });
     await mirror();
   }
@@ -460,7 +460,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
 
   async function replacementReady(save: FlowSave, item: WorkItem, revision: number, intent: ReplacementIntent, at: string) {
     if (!replacement || !await startAllowed(state, item.projectId!, at)) return false;
-    await fencePredecessor(intent);
+    await fencePredecessor(intent.predecessorRunId);
     const busy = await replacement.busy(intent);
     if (!busy) return true;
     if (!intent.waitingSince) {
@@ -740,6 +740,10 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     if (prepareReconcile) {
       await mirror();
       all = await items.all();
+    }
+    // Finish parking a predecessor if the item write committed before the run fence did.
+    for (const { flow } of all) {
+      if (!flow?.takenOver && isHeldForOwner(flow?.awaiting)) await attempt(() => fencePredecessor(flow?.awaiting?.runId));
     }
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {
