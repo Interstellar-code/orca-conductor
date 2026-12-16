@@ -39,9 +39,10 @@ entry). Do not invent phrases; a phrase without a captured sample stays
 `verified: false`. Reset extraction recognizes numeric clock times, durations
 in seconds through days, ISO dates and month-name dates (including ordinal
 days). A weekday or date before a clock time is kept with it. The matcher
-keeps `UTC`, `GMT`, and parenthesized region zones such as
-`(America/New_York)`, but does not treat an arbitrary word as a time zone. The
-report does not convert the extracted text to an absolute time.
+keeps `UTC` and `GMT` with optional signed offsets (for example `GMT+5:30`),
+common uppercase abbreviations such as `EST` and `PST`, and parenthesized
+region zones such as `(America/New_York)`. It does not treat an arbitrary
+word as a zone or convert the extracted text to an absolute time.
 
 ## Scrub rule (K3)
 

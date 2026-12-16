@@ -11,7 +11,8 @@ const header = /^agent: (claude|codex|gemini|opencode|omp) \| cli: (\S+) \| date
 const weekday = String.raw`(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)`;
 const month = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)`;
 const date = String.raw`(?:\d{4}-\d{2}-\d{2}|${month}\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b`;
-const clock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?\b(?:[ \t]+(?:UTC\b|GMT\b|\([A-Za-z_]+(?:/[A-Za-z_+-]+)+\)))?`;
+const clock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*(?:am|pm))?\b`;
+const zone = /[ \t]+(?:(?:UTC|GMT)(?:[+−-]\d{1,2}(?::[0-5]\d)?)?\b|(?:[ECMP][SD]T|CES?T|EES?T|JST|KST|A[EW]ST|AEDT|NZ[SD]T)\b|\([A-Za-z_]+(?:\/[A-Za-z_+-]+)+\))/y;
 const resets = {
   "clock-time": new RegExp(String.raw`\b(?:(?:${weekday}|${date}),?\s+)?${clock}`, "i"),
   duration: /\b\d+\s*(?:seconds?|minutes?|hours?|days?)(?:\s+(?:and\s+)?\d+\s*(?:seconds?|minutes?|hours?|days?))*\b/i,
@@ -58,6 +59,10 @@ function check(root) {
         if (match && phrase.index + match.index < firstReset) {
           firstReset = phrase.index + match.index;
           reset = match[0];
+          if (entry.reset !== "duration" && reset.includes(":")) {
+            zone.lastIndex = firstReset + reset.length;
+            reset += zone.exec(text)?.[0] ?? "";
+          }
         }
       }
       results.push({ sample: `${agent}/${name}`, kind: meta[5], matches, reset });
@@ -96,6 +101,10 @@ function selfTest() {
       ["Synthetic limit. Try again at Dec 20th, 2026 3:45 PM.", "Dec 20th, 2026 3:45 PM"],
       ["12:01 build\nSynthetic limit · resets 3:45pm build", "3:45pm"],
       ["Synthetic limit · resets 3:45pm UTC", "3:45pm UTC"],
+      ["Synthetic limit. Access resets at 2:30 PM GMT+5:30.", "2:30 PM GMT+5:30"],
+      ["Synthetic limit. Access resets at 10:00 AM GMT+1.", "10:00 AM GMT+1"],
+      ["Synthetic limit. Access resets at 10:00 AM UTC-10.", "10:00 AM UTC-10"],
+      ["Synthetic limit. Access resets at 4:00 AM EST.", "4:00 AM EST"],
       ["Synthetic limit · resets Mon 12:00am (America/New_York)", "Mon 12:00am (America/New_York)"],
     ]) {
       writeFileSync(first, sample("limit", body));
