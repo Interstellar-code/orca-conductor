@@ -1,5 +1,6 @@
 import { stalledTasks, type Run } from "./collab";
 import { taskBoardReturn, taskPlanReturned, type FlowParty } from "./flow";
+import { cutText } from "./text";
 
 interface TaskAtRound {
   task: string;
@@ -72,7 +73,7 @@ export function diffSignals(before: (Run & { signals?: PlanSignals }) | null, af
         }
         if (task.feedback) {
           if (signals.feedback === previous.feedback) signals.feedback = [...signals.feedback];
-          signals.feedback.push({ task: task.id, round: after.round, by: actor, text: task.feedback.slice(0, MAX_FEEDBACK_TEXT) });
+          signals.feedback.push({ task: task.id, round: after.round, by: actor, text: cutText(task.feedback, MAX_FEEDBACK_TEXT) });
         }
       }
       if (taskPlanReturned(was, task)) update().planReturns += 1;
