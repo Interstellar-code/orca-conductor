@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limits Spike</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 12px; font: 14px system-ui, sans-serif; color: var(--orca-foreground, CanvasText); background: var(--orca-background, Canvas); }
+  fieldset { margin: 12px 0; min-width: 0; }
+  label { display: block; margin: 6px 0; }
+  input { box-sizing: border-box; display: block; max-width: 100%; }
+  button { margin: 2px 0; }
+  table { width: 100%; table-layout: fixed; }
+  th { text-align: left; vertical-align: top; }
+  th:first-child { width: 32%; }
+  th, pre, code { overflow-wrap: anywhere; }
+  pre { margin: 0 0 12px; white-space: pre-wrap; }
+</style>
+<h1>Limits Spike</h1>
+<p>Use scratch workspaces and the next natural limit only. Results are raw: scrub them before saving or sharing any excerpt.</p>
+<fieldset>
+  <legend>Agent output and status</legend>
+  <label>Scratch terminal ID <input id="terminalId"></label>
+  <button data-probe="readScreen">V1 · Read last 400 lines</button>
+  <label>Scratch Orca session ID <input id="sessionId"></label>
+  <button data-probe="readChat">V2 · Read chat entries</button>
+  <label>Event offset (blank = latest 100) <input id="offset" type="number" min="0" step="1"></label>
+  <button data-probe="statusLog">V3/V4 · Read status log</button>
+  <p>Open the log before starting the scratch agents. Compare <code>receivedAt</code> with the screen read's <code>calledAt</code>. A new <code>startedAt</code> means the worker restarted and its earlier in-memory log is gone.</p>
+</fieldset>
+<fieldset>
+  <legend>Desktop notifications</legend>
+  <button data-probe="notify">T1/T2/T4 · Send toast now</button>
+  <button data-probe="notifyDelayed">T2 · Send in 5 seconds</button>
+  <p>Use the delay to minimise Orca or switch apps. To check quit, send now and quit at once; check Notification Centre and reopen Orca. Check Focus separately.</p>
+  <label>Scratch workspace ID (click-target field test) <input id="workspaceId"></label>
+  <button data-probe="notifyTarget">T1 · Try workspaceId field</button>
+  <button data-probe="hostMethods">T1 · Check worker host methods</button>
+  <button data-probe="notifyEmpty">T3 · Try empty title</button>
+  <button data-probe="notifyLong">T3 · Try body over 1000 characters</button>
+  <button data-probe="notifyBurst">T3 · Send ten identical toasts</button>
+</fieldset>
+<table>
+  <caption>Latest result for each probe</caption>
+  <thead><tr><th scope="col">Probe</th><th scope="col">Raw result</th></tr></thead>
+  <tbody id="results" aria-live="polite"></tbody>
+</table>
+<p>After testing, run <code>orca plugin dev unload scripts/spike-limits/plugin</code>, close the scratch terminals and chats, and remove the scratch workspaces.</p>
+<script>
+  const value = (id) => document.getElementById(id).value.trim();
+  const toast = { title: "Spike · notification probe", body: "Record whether a toast appeared, made a sound or opened anything." };
+  const probes = {
+    readScreen: () => ["readScreen", { terminalId: value("terminalId") }],
+    readChat: () => ["readChat", { sessionId: value("sessionId") }],
+    statusLog: () => ["statusLog", value("offset") === "" ? {} : { offset: Number(value("offset")) }],
+    notify: () => ["notify", toast],
+    notifyDelayed: () => ["notify", { ...toast, delayed: true }],
+    notifyTarget: () => ["notify", { ...toast, extra: { workspaceId: value("workspaceId") } }],
+    hostMethods: () => ["hostMethods", {}],
+    notifyEmpty: () => ["notify", { title: "", body: "Spike · empty title probe" }],
+    notifyLong: () => ["notify", { title: "Spike · long body", body: `Start ${"0123456789 ".repeat(110)}End marker` }],
+    notifyBurst: () => ["notifyBurst", {}],
+  };
+  const results = document.getElementById("results");
+  for (const button of document.querySelectorAll("button[data-probe]")) {
+    let output;
+    button.addEventListener("click", async () => {
+      if (!output) {
+        const row = results.insertRow();
+        const heading = document.createElement("th");
+        heading.scope = "row";
+        heading.textContent = button.textContent;
+        row.append(heading);
+        output = row.insertCell().appendChild(document.createElement("pre"));
+      }
+      button.disabled = true;
+      output.textContent = "Waiting for Orca…";
+      try {
+        const [name, input] = probes[button.dataset.probe]();
+        const result = await window.orca.plugin.request(`api.${name}`, input);
+        output.textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.textContent = JSON.stringify({ requestError: { ...error, message: error.message } }, null, 2);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>
+</html>
