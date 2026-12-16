@@ -138,7 +138,7 @@ Before starting a stage, Conductor checks the lead and role agents in its team. 
 
 On the Factory Board, **Settings › Agents** lists each agent's enabled models and default effort, its fallback chains, and the policy for a member that runs out. A chain has up to two fallbacks; **Limit messages** shows built-in phrases and lets you add or remove project-specific phrases. Changes remain drafts until **Review changes** proposes them and you confirm them in the Conductor sidebar. A damaged settings file cannot be edited this way.
 
-The board header shows a chip for each limited model, ordered by reset time; select a chip to open Settings › Agents. If limits cannot be read, it shows **Limits unknown** and Retry instead. In sidebar Approvals, **Retry on** names a model only when the worker supplies one; otherwise the action is **Retry**. Board Approvals are read-only and open the sidebar for action.
+The board header shows chips for up to three limited models, earliest reset first and unknown resets last; **+N more** indicates additional limits. Select a chip to open Settings › Agents. If limits cannot be read, it shows **Limits unknown** and Retry instead. In sidebar Approvals, **Retry on** names a model only when the worker supplies one; otherwise the action is **Retry**. Board Approvals are read-only and open the sidebar for action.
 
 The run report shows recorded out-of-credits, waiting, and replacement states, including a replacement count when a member actually has a successor. With the current lead-reassign strategy it instead says the tasks returned to the lead, with no successor or replacement count. Activity records the move or return, and the Overview team card shows a reset wait or out-of-credits escalation.
 
