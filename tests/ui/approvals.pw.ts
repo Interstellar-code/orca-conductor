@@ -35,6 +35,11 @@ test.describe("F16.3 limits approvals", () => {
         const article = queue.getByRole("article", { name: card.title, exact: true });
         await expect(article).toBeVisible();
         await expect(article).toContainText(card.summary);
+        if (scenario === "out-of-credits") {
+          await expect(article).toContainText("No model in the chain is free. Earliest reset 18:00.");
+          await expect(article.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+          await expect(article.getByRole("button", { name: "Take over" })).toBeEnabled();
+        }
         if (scenario === "held-for-you") {
           await expect(article.getByText("Held for you", { exact: true })).toBeVisible();
           await expect(article.getByRole("button", { name: "Retry on Opus 5.5" })).toBeEnabled();

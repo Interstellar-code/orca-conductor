@@ -34,9 +34,9 @@ type OwnerActionInput = { name: "retry"; model?: string } | { name: "take-over" 
   | { name: "route"; destination: Route["destination"]; mode?: Route["mode"] };
 
 export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalCardRef, input: OwnerActionInput): PreparedOwnerAction {
-  // A disabled recommended model does not forbid an explicit, independently validated alternative.
+  // A missing or disabled recommended Retry does not forbid an explicit, independently validated alternative.
   const explicitAlternative = input.name === "retry" && input.model !== undefined && source && "item" in source
-    && source.card.revision === ref.revision && source.card.actions.some(({ name }) => name === "retry")
+    && source.card.revision === ref.revision
     && isCreditRetry(source.item.flow?.awaiting);
   const checked = explicitAlternative ? source : requireApprovalAction(source, ref.revision, input.name === "answer" ? `answer-${input.answer}` : input.name);
   if (!("item" in checked) || checked.card.id !== ref.cardId || !checked.item.projectId || !checked.item.flow?.awaiting) {

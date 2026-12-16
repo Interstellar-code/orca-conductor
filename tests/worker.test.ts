@@ -1656,9 +1656,14 @@ describe("factory lead limit handling", () => {
     limits.set("omp:fast", { since: clock(), resetsAt: reset });
     await emit(hit(reset));
     const { queue, context, ownerActions } = ownerPorts();
-    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [
-      { name: "retry", enabled: false, why: expect.stringContaining("Earliest reset") }, { name: "take-over", enabled: true },
-    ] }]);
+    expect((await queue.read(context)).cards).toMatchObject([{ kind: "held", retryModel: null, actions: [{ name: "take-over", enabled: true }],
+      summary: expect.stringMatching(/Your rule is Ask me\. No model in the chain is free\. Earliest reset \d\d:\d\d\.$/) }]);
+    const [blocked] = (await queue.read(context)).cards;
+    const blockedRef = { cardId: blocked!.id, revision: blocked!.revision };
+    const source = await queue.resolve(context, blocked!.id);
+    expect(() => prepareOwnerAction(source, blockedRef, { name: "retry" })).toThrow("not available");
+    // The CLI may still name another model; the gate checks it.
+    expect(prepareOwnerAction(source, blockedRef, { name: "retry", model: "claude:sonnet" })).toMatchObject({ name: "retry", model: "claude:sonnet" });
     limits.clear();
     const [card] = (await queue.read(context)).cards;
     expect(card).toMatchObject({ kind: "held", retryModel: "omp:fast", actions: [

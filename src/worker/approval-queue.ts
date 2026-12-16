@@ -14,7 +14,7 @@ import type { Flow } from "../shared/workstream-flow";
 import type { ApprovalJournalRecord } from "./approvals-log";
 import type { EngineProject } from "./engine";
 import type { EventLog } from "./event-log";
-import { leadRuntime, modelKey } from "./fallback";
+import { leadRuntime, modelKey, NO_FREE_MODEL } from "./fallback";
 import { inspectApprovalGate, type createRetryModels } from "./gates";
 import { countApprovalsToday, type LeadSession, type Store } from "./store";
 import type { RouteSnapshot, WorkItems } from "./work-items";
@@ -265,7 +265,11 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         if (credit && deps.retryModels) {
           const recommendation = project ? await deps.retryModels.recommend(item, project, limitLead) : null;
           card.retryModel = recommendation?.next ? modelKey(recommendation.next) : null;
-          if (!card.retryModel) card.actions = card.actions.map((action) => action.name === "retry"
+          if (recommendation?.noneFree) {
+            // Nothing to retry on: the card says why instead of showing a button that cannot work.
+            card.actions = card.actions.filter(({ name }) => name !== "retry");
+            card.summary = `${card.summary.replace(NO_FREE_MODEL, "").trim()} ${recommendation.why}`.trim();
+          } else if (!card.retryModel) card.actions = card.actions.map((action) => action.name === "retry"
             ? { ...action, enabled: false, why: recommendation?.why ?? "The project's retry models are unavailable." } : action);
         }
         if ((gate?.purpose === "plan" && !gate.reviewed) || !item.projectId || (kind === "decision" && !card.decision)

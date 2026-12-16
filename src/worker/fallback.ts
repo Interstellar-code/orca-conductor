@@ -21,10 +21,12 @@ export function leadRuntime(lead: { runtime?: ModelRef; team: { lead: Runtime & 
 
 const CLIENT_NAME: Record<LimitAgent, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 
+export const NO_FREE_MODEL = "No other model in its chain is free.";
+
 export function limitReason(hit: { agent: LimitAgent; model: string | null; resetsAt: string | null }, label: string | undefined, ask: boolean): string {
   const reset = hit.resetsAt ? `resets ${new Date(hit.resetsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`
     : "reset time unknown";
-  return `${CLIENT_NAME[hit.agent]} · ${label ?? hit.model ?? "default"} hit its usage limit (${reset}). ${ask ? "Your rule is Ask me." : "No other model in its chain is free."}`;
+  return `${CLIENT_NAME[hit.agent]} · ${label ?? hit.model ?? "default"} hit its usage limit (${reset}). ${ask ? "Your rule is Ask me." : NO_FREE_MODEL}`;
 }
 
 export function parseModelKey(key: string): ModelRef {

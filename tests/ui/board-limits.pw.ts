@@ -340,7 +340,7 @@ test.describe("F16.3 board", () => {
       });
     }
 
-    for (const [scenario, reason] of [["out-of-credits", "Claude · Haiku 5.5 hit its usage limit (resets 18:00). No other model in its chain is free."],
+    for (const [scenario, reason] of [["out-of-credits", "Claude · Haiku 5.5 hit its usage limit (resets 18:00). No model in the chain is free. Earliest reset 18:00."],
       ["agent-off", "Codex is turned off in Settings › Agents, and this stage's team uses it."],
       ["held-for-you", "Claude · Haiku 5.5 hit its usage limit (resets 18:00). Your rule is Ask me."]] as const) {
       test(`read-only ${scenario} at ${width}px`, async ({ page }) => {

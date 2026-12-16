@@ -139,12 +139,12 @@ export function limitsApproval(scenario: string): ApprovalCard | null {
     project: { id: "web", name: "web", path: "/fixtures/web" }, where: { workstream: "Development", stage: "Build", text: "Development › Build" },
     item: { id: "I00000052", label: "#52", title: "Keep the factory running overnight" }, title: "#52 Keep the factory running overnight",
     since, waitingSeconds: 300, summary: off ? "Codex is turned off in Settings › Agents, and this stage's team uses it."
-      : `Claude · Haiku 5.5 hit its usage limit (resets 18:00). ${held ? "Your rule is Ask me." : "No other model in its chain is free."}`,
+      : `Claude · Haiku 5.5 hit its usage limit (resets 18:00). ${held ? "Your rule is Ask me." : "No model in the chain is free. Earliest reset 18:00."}`,
     brief: null, plan: null, continuation: null, escalation: held ? null : { reason: off ? "agent-off" : "out-of-credits", round: 1, retry: null, lastFinding: null },
     decision: null, route: null, evidence: null, advice: null, run: null, worktreePath: null, links: [],
     retryModel: held ? "claude:claude-opus-5-5" : null,
     actions: [
-      { name: "retry", label: "Retry", enabled: off || held, why: off || held ? null : "No model is free.", needsNote: false },
+      ...(off || held ? [{ name: "retry" as const, label: "Retry", enabled: true, why: null, needsNote: false }] : []),
       { name: "take-over", label: "Take over", enabled: true, why: null, needsNote: false },
     ],
   };

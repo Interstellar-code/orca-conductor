@@ -335,11 +335,12 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
     return lead ? leadRuntime(lead) : stageLead(item, project);
   }
 
-  async function recommend(item: WorkItem, project: EngineProject, lead: LeadSession | undefined) {
+  async function recommend(item: WorkItem, project: EngineProject, lead: LeadSession | undefined):
+    Promise<{ next: ModelRef; why: null; noneFree?: undefined } | { next: null; why: string; noneFree?: boolean }> {
     if (!lead && item.flow && needsCreditPredecessor(item.flow)) return { next: null, why: missingCreditPredecessor };
     const runtime = await from(item, project, lead);
     const own = runtime && !modelBlockReason(runtime, project.settings) ? runtime : null;
-    const none = { next: null, why: "No model in the chain is free." };
+    const none = { next: null, why: "No model in the chain is free.", noneFree: true };
     if (!runtime) return none;
     const picked = resolveFallback({ from: runtime, settings: project.settings, isLimited });
     const next = (item.flow?.awaiting?.code === "agent-off" ? own : null) ?? (picked.ok ? picked.next : own);
@@ -348,7 +349,7 @@ export function createRetryModels({ runs, stageLead, isLimited, choices }: {
       const { agent, model } = parseModelKey(key);
       return isLimited(agent, model ?? undefined)?.resetsAt;
     }).filter((at): at is string => !!at).sort()[0];
-    return { next: null, why: reset ? `No model in the chain is free. Earliest reset ${new Date(reset).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : none.why };
+    return { ...none, why: reset ? `No model in the chain is free. Earliest reset ${new Date(reset).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : none.why };
   }
 
   async function select(key: string, item: WorkItem, project: EngineProject, lead: LeadSession | undefined): Promise<ModelRef> {
