@@ -44,6 +44,7 @@ import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
+import { createQuietHoursReader, createQuietReconciler } from "./start-hold";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -174,6 +175,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       workspaces: () => adapter.listWorkspaces() }) : undefined;
     await stop?.recover();
     const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
+    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
+    const quiet = {
+      roots: async () => (await localFactoryProjects(orca)).map(({ projectId, projectPath: root }) => ({ projectId, root })),
+      read: createQuietHoursReader({ readSettings: readFactorySettings, note: (projectId, error) =>
+        log(`Factory ${projectId}: settings-unreadable: ${error.message}`) }),
+      reconcile: createQuietReconciler({ dir: store.dir, items: workItems, events: eventLog,
+        changed: () => { if (!eventLog.onChange) changed(); } }),
+    };
     const commands = new CommandRunner(adapter);
     const prChecks = createPrChecks();
     const decider = new Decider({
@@ -243,7 +252,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
     };
     const engine = createEngine({
-      items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam,
+      items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam, quiet,
       ...projects,
       gateRecovery: {
         recover: async () => { await recoverFactoryAudit(); await gates.recover(); },
@@ -273,7 +282,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
     if (stop) closers.push(engine.onTick("stop-cleanup", stop.recover));
-    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log },
+    closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log,
+      reconcileQuiet: quiet.reconcile },
       recoverFactoryAudit));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
     // the engine tick retry, which reports the same typed error until the cause is fixed.
@@ -289,7 +299,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
-    const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
     closers.push(scanner.stop);
     let announced: Promise<unknown> | undefined;
@@ -522,6 +531,16 @@ export function publishRunChanges(
 
 type IntakeHostProject = { id: string; path?: string | null; name?: string; hidden?: boolean; hostId: string };
 
+async function localFactoryProjects(orca: OrcaWorker) {
+  return (await factoryProjectRows(orca)).flatMap(({ id, path, name, hostId, hidden }) =>
+    hostId === "local" && !hidden && path && isAbsolute(path)
+      ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+}
+
+async function factoryProjectRows(orca: OrcaWorker) {
+  return (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
+}
+
 export async function archiveFactoryRuns(store: Store, items: WorkItems, now: string): Promise<void> {
   const openItems = new Set<string>();
   for (const { id, status } of await items.all()) if (status !== "shipped" && status !== "ended") openItems.add(id);
@@ -536,10 +555,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
-  const projectRows = async () => (await orca.host.call<{ projects?: IntakeHostProject[] }>("project.list", {}))?.projects ?? [];
-  const listProjects = async () => (await projectRows()).flatMap(({ id, path, name, hostId, hidden }) =>
-    hostId === "local" && !hidden && path && isAbsolute(path)
-      ? [{ projectId: id, projectPath: path, projectName: name || baseName(path) }] : []);
+  const projectRows = () => factoryProjectRows(orca);
+  const listProjects = () => localFactoryProjects(orca);
   type IntakeProject = Awaited<ReturnType<typeof listProjects>>[number];
   const recoveredProjects = new Set<string>();
   const recoveringProjects = new Map<string, Promise<void>>();

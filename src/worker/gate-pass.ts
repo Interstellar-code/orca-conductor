@@ -3,10 +3,11 @@ import { isHeldForOwner, type ItemAwaiting, type ItemFlow } from "../shared/item
 import { currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import type { EngineDeps, EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
-import { startAllowed } from "./gates-settings";
+import { startAllowed, type ReconcileQuiet } from "./start-hold";
 
 export type GatePassDeps = Pick<EngineDeps, "items" | "writer" | "project" | "clock"> & {
   state: Pick<FactoryState, "isPaused">;
+  reconcileQuiet?: ReconcileQuiet;
   log?: (message: string) => void;
 };
 
@@ -43,9 +44,7 @@ function overdueBlock(project: EngineProject, { visit, flow, waitingGate }: Time
 }
 
 /** Runs only after the engine has recovered prepared gate decisions and Resume clock floors. */
-export async function gatePass({ items, writer, project, state, clock, log }: GatePassDeps): Promise<void> {
-  const at = clock();
-  const now = Date.parse(at);
+export async function gatePass({ items, writer, project, state, reconcileQuiet, clock, log }: GatePassDeps): Promise<void> {
   const projects = new Map<string, EngineProject | null>();
   let changed = false;
 
@@ -54,20 +53,28 @@ export async function gatePass({ items, writer, project, state, clock, log }: Ga
     if (!before) return;
     const { projectId } = before;
     if (!projects.has(projectId)) {
-      projects.set(projectId, await startAllowed(state, projectId, at) ? await project(projectId) : null);
+      projects.set(projectId, await project(projectId));
     }
     const selected = projects.get(projectId);
-    if (!selected || !overdueBlock(selected, before, now)) return;
-    await items.withFlowLock(async (save) => {
-      if (!await startAllowed(state, projectId, at)) return;
+    if (!selected) return;
+    await items.withFlowLock(async (save, lease) => {
+      const current = selected.reload ? await selected.reload() : selected;
+      if (!current) return;
+      const at = clock();
+      const now = new Date(at);
+      const quietHours = current.settings.quietHours;
+      if (reconcileQuiet) {
+        if (!lease) throw new Error("Quiet hours need the live namespace admission lock.");
+        await reconcileQuiet(projectId, now, quietHours, save, lease, false);
+      }
+      if (!await startAllowed({ state, quietHours }, projectId, now)) return;
       const snapshot = await items.routeSnapshot(item.id);
       if (!snapshot || snapshot.gateIntent) return;
       const fresh = timedVisit(snapshot.item);
       if (!fresh || fresh.projectId !== projectId || fresh.flow.visit !== before.flow.visit || fresh.visit.at !== before.visit.at) return;
       const { flow, visit, awaiting } = fresh;
-      const current = selected.reload ? await selected.reload() : selected;
-      const block = current && overdueBlock(current, fresh, now);
-      if (!current || !block) return;
+      const block = overdueBlock(current, fresh, +now);
+      if (!block) return;
       const effect = flow.pendingEffect;
       const loaded = current.flows[visit.workstream];
       const invalid = loaded && "flow" in loaded && loaded.problems?.some(({ blockId, code }) =>
