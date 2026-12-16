@@ -1166,6 +1166,7 @@ export const STRINGS = {
     "running": "Running",
     "paused": "Paused",
     "inFlight": "{{count}} in flight",
+    "slots": "{{used}} of {{max}} slots",
     "updated": "Updated {{age}} ago",
     "updating": "Updating…",
     "waitingOnYou": "Waiting on you · {{count}}",
@@ -1222,6 +1223,7 @@ export const STRINGS = {
     "shipped": "Shipped this week",
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",
+    "slots": "{{used}} of {{max}} slots",
     "escalations": "Escalations",
     "escalationsOpen": "{{count}} open"
    },
@@ -1238,6 +1240,25 @@ export const STRINGS = {
     "label": "Open factory",
     "command": "Conductor: Open the factory",
     "failed": "Could not open the factory: {{error}}"
+   },
+   "settings": {
+    "capacity": {
+     "title": "Capacity",
+     "description": "How much runs at once.",
+     "items": "Items in flight",
+     "itemsHint": "Across all workstreams. One-off runs do not count.",
+     "workstream": "{{name}} at once",
+     "lowestLimit": "The lowest limit wins: items in flight ({{items}}), the workstream's own cap, and each agent's At once ({{agents}} in total).",
+     "agents": "Agents →",
+     "notApplied": "Saved here, but not applied yet. For now one item runs per workstream at a time.",
+     "noWorkstreams": "This project has no workstreams yet.",
+     "zero": "0 means nothing new starts in {{name}}."
+    }
+   },
+   "waiting": {
+    "title": "Waiting to start",
+    "more": "+{{count}} more",
+    "unavailable": "Could not read what waits to start"
    },
    "workstreams": {
     "project": "Project",
