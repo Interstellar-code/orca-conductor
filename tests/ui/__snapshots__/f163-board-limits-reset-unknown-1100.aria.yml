@@ -1,0 +1,9 @@
+- heading "Software factory" [level=1]
+- text: web Running 6 in flight
+- button "Haiku 5.5 limited · reset unknown →"
+- tablist:
+  - tab "This project" [selected]
+  - tab "All projects"
+- status: Updated 2 min ago
+- button "Waiting on you · 3"
+- button "Refresh"

@@ -1,0 +1,157 @@
+- region "Settings":
+  - heading "Factory settings" [level=2]
+  - paragraph:
+    - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+    - code: .conductor/factory.json
+    - text: in this project. You confirm every change in the Conductor sidebar.
+  - button "Open factory.json"
+  - navigation "Settings sections":
+    - heading "Factory" [level=3]
+    - button "Automations"
+    - button "Intake"
+    - button "Archive"
+    - button "Capacity"
+    - heading "Agents and tools" [level=3]
+    - button "Agents"
+    - button "Skills"
+    - heading "Safety" [level=3]
+    - button "Gates and guardrails"
+    - button "Decisions"
+  - region "Agents":
+    - heading "Agents" [level=3]
+    - paragraph: Which coding agents and models the factory may start, and what takes over when one hits its limit. Roles and their models live in each team file.
+    - table:
+      - rowgroup:
+        - row "Agent Models it may use Default effort On":
+          - columnheader "Agent"
+          - columnheader "Models it may use"
+          - columnheader "Default effort"
+          - columnheader "On"
+      - rowgroup:
+        - row /Claude claude · Orca agent id claude Haiku 5\.5 limited until \d+:\d+ Fable 5\.2 Opus 5\.5 Sonnet 5\.5 Haiku 5\.5 medium Claude on/:
+          - rowheader /Claude claude · Orca agent id claude Haiku 5\.5 limited until \d+:\d+/
+          - cell "Fable 5.2 Opus 5.5 Sonnet 5.5 Haiku 5.5":
+            - button "Fable 5.2" [pressed]
+            - button "Opus 5.5" [pressed]
+            - button "Sonnet 5.5" [pressed]
+            - button "Haiku 5.5" [pressed]
+          - cell "medium":
+            - combobox "Default effort for Claude":
+              - option "default"
+              - option "low"
+              - option "medium" [selected]
+              - option "high"
+              - option "xhigh"
+              - option "max"
+          - cell "Claude on":
+            - switch "Claude on" [checked]
+        - row "Codex codex · reasoning effort flag gpt-5.5-codex gpt-5.5 medium Codex on":
+          - rowheader "Codex codex · reasoning effort flag"
+          - cell "gpt-5.5-codex gpt-5.5":
+            - button "gpt-5.5-codex" [pressed]
+            - button "gpt-5.5" [pressed]
+          - cell "medium":
+            - combobox "Default effort for Codex":
+              - option "default"
+              - option "low"
+              - option "medium" [selected]
+              - option "high"
+              - option "xhigh"
+              - option "max"
+          - cell "Codex on":
+            - switch "Codex on" [checked]
+        - row "Gemini gemini · via Orca gemini-2.5-pro default Gemini on":
+          - rowheader "Gemini gemini · via Orca"
+          - cell "gemini-2.5-pro":
+            - button "gemini-2.5-pro" [disabled] [pressed]
+          - cell "default":
+            - combobox "Default effort for Gemini":
+              - option "default" [selected]
+          - cell "Gemini on":
+            - switch "Gemini on" [checked]
+        - row "OpenCode opencode · GLM and others GLM 5.3 default OpenCode on":
+          - rowheader "OpenCode opencode · GLM and others"
+          - cell "GLM 5.3":
+            - button "GLM 5.3" [disabled] [pressed]
+          - cell "default":
+            - combobox "Default effort for OpenCode":
+              - option "default" [selected]
+          - cell "OpenCode on":
+            - switch "OpenCode on" [checked]
+        - row "OMP omp · Kimi and GLM models Kimi K3 default OMP on":
+          - rowheader "OMP omp · Kimi and GLM models"
+          - cell "Kimi K3":
+            - button "Kimi K3" [disabled] [pressed]
+          - cell "default":
+            - combobox "Default effort for OMP":
+              - option "default" [selected]
+          - cell "OMP on":
+            - switch "OMP on" [checked]
+    - heading "Fallback chains" [level=4]
+    - text: When a model runs out of credits or hits its limit, its roles move to the next one. Click a fallback to remove it.
+    - table:
+      - rowgroup:
+        - row "Model, then its fallbacks Used by Now":
+          - columnheader "Model, then its fallbacks"
+          - columnheader "Used by"
+          - columnheader "Now"
+      - rowgroup:
+        - 'row /Haiku 5\.5 Remove this fallback \+ ui-polish: designer limited until \d+:\d+/':
+          - cell "Haiku 5.5 Remove this fallback +":
+            - text: ""
+            - button "Remove this fallback": Sonnet 5.5 ×
+            - combobox "Add a fallback for Haiku 5.5":
+              - option "+" [selected]
+              - option "Fable 5.2"
+              - option "Opus 5.5"
+              - option "Codex · gpt-5.5-codex"
+              - option "Codex · gpt-5.5"
+              - option "Gemini · gemini-2.5-pro"
+              - option "OpenCode · zai/glm-5.3"
+              - option "OMP · kimi/k3"
+          - 'cell "ui-polish: designer"'
+          - cell /limited until \d+:\d+/
+        - row "Sonnet 5.5 Remove this fallback Remove this fallback 2 fallbacks at most No roles available":
+          - cell "Sonnet 5.5 Remove this fallback Remove this fallback 2 fallbacks at most":
+            - text: ""
+            - button "Remove this fallback": Opus 5.5 ×
+            - button "Remove this fallback": Gemini · gemini-2.5-pro ×
+            - text: ""
+          - cell "No roles"
+          - cell "available"
+        - row /Codex · gpt-5\.5-codex Remove this fallback limited until \d+:\d+ \+ No roles available/:
+          - cell /Codex · gpt-5\.5-codex Remove this fallback limited until \d+:\d+ \+/:
+            - text: ""
+            - button "Remove this fallback": Haiku 5.5 ×
+            - text: ""
+            - combobox "Add a fallback for Codex · gpt-5.5-codex":
+              - option "+" [selected]
+              - option "Fable 5.2"
+              - option "Opus 5.5"
+              - option "Sonnet 5.5"
+              - option "Codex · gpt-5.5"
+              - option "Gemini · gemini-2.5-pro"
+              - option "OpenCode · zai/glm-5.3"
+              - option "OMP · kimi/k3"
+          - cell "No roles"
+          - cell "available"
+    - combobox "Add a chain":
+      - option "Add a chain" [selected]
+      - option "Fable 5.2"
+      - option "Opus 5.5"
+      - option "Codex · gpt-5.5"
+      - option "Gemini · gemini-2.5-pro"
+      - option "OpenCode · zai/glm-5.3"
+      - option "OMP · kimi/k3"
+    - text: When a member runs out Short waits keep the same model; longer ones move the role on.
+    - group "When a member runs out":
+      - tablist:
+        - tab "Switch now"
+        - tab /Wait if reset ≤ \d+ min, else switch/ [selected]
+        - tab "Ask me"
+    - button "Limit messages"
+    - text: "This rule applies: Decisions › Stuck or out of credits is Escalate to you"
+    - button "Settings › Decisions →"
+  - status: No changes.
+  - button "Discard" [disabled]
+  - button "Review changes" [disabled]

@@ -1,0 +1,8 @@
+- article /#\d+ Keep the factory running overnight/:
+  - strong: Escalation
+  - text: · Development › Build waiting 5 min
+  - strong: /#\d+ Keep the factory running overnight/
+  - text: Codex is turned off in
+  - button "Settings › Agents"
+  - text: ", and this stage's team uses it."
+  - button "Open in the Conductor panel"

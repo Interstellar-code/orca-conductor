@@ -30,6 +30,9 @@
       - button "Intake"
       - button "Archive"
       - button "Capacity"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
       - heading "Safety" [level=3]
       - button "Gates and guardrails"
       - button "Decisions"
@@ -91,7 +94,9 @@
         - button "Decrease Extra workstream 7 at once": −
         - text: "1"
         - button "Increase Extra workstream 7 at once": +
-      - paragraph: "The lowest limit wins: items in flight (6), the workstream's own cap, and each agent's At once (8 in total)."
+      - paragraph:
+        - text: "The lowest limit wins: items in flight (6), the workstream's own cap, and each agent's At once (8 in total)."
+        - button "Agents →"
     - status: No changes.
     - button "Discard" [disabled]
     - button "Review changes" [disabled]

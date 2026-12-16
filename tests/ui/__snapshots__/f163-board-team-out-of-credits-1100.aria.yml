@@ -1,0 +1,3 @@
+- 'button /plan-build: open Approvals for #\d+/':
+  - strong: plan-build
+  - text: "/▲ out of credits #\\d+ · Dark mode for the settings page · 4 of \\d+ tasks/"

@@ -1,0 +1,7 @@
+- text: When a member runs out Short waits keep the same model; longer ones move the role on.
+- group "When a member runs out":
+  - tablist:
+    - tab "Switch now"
+    - tab /Wait if reset ≤ \d+ min, else switch/ [selected]
+    - tab "Ask me"
+- button "Limit messages"

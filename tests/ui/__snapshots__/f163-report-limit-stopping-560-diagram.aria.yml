@@ -1,0 +1,19 @@
+- text: Data flow
+- button "Orchestrator"
+- button "ui · Out of credits · stopping":
+  - img
+  - text: ""
+- button "api":
+  - img
+  - text: ""
+- button "tester":
+  - img
+  - text: ""
+- button "docs":
+  - img
+  - text: ""
+- 'button "Brief: Details"': Brief confirmed · 4 acceptance criteria brief sent to term_ui 3 h ago
+- 'button "Task board: Details"': Task board 2 in progress · 1 to do · 2 done api took T4 3 h ago
+- 'button "Plan approval: Details"': Plan approval 1 waiting · 3 approved · 0 sent back Orchestrator approved the plan of T4 3 h ago
+- 'button "Team board: Details"': "Team board 7 posts tester posted #7 3 h ago"
+- 'button "File claims: Details"': File claims 3 paths held tester was refused src/boot.ts 3 h ago

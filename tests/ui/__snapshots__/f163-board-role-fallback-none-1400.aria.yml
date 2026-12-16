@@ -1,0 +1,44 @@
+- dialog "Edit role":
+  - img
+  - text: FIXED ROLE builder not applied
+  - button "Close"
+  - text: Name
+  - textbox "Name": builder
+  - text: Agent
+  - combobox "Agent": gemini
+  - button "Agent"
+  - text: Model
+  - combobox "Model": gemini-2.5-pro
+  - button "Model"
+  - text: Effort
+  - combobox "Effort":
+    - option "Default"
+    - option "medium" [selected]
+  - text: Fallback model
+  - combobox "Fallback model":
+    - option "Use the chain in Settings" [selected]
+  - text: Tried first when gemini/gemini-2.5-pro runs out; then the chain in Settings › Agents. Its open tasks go with it. Skills Own setup
+  - switch "Assign skills"
+  - paragraph: "Off: gemini loads its own skills. This switch adds nothing and holds nothing back. 8 found by Orca."
+  - text: MCP servers Own setup
+  - switch "Assign MCP servers"
+  - paragraph: "Off: gemini loads its own MCP servers. This switch adds nothing and holds nothing back. 1 found by Orca."
+  - text: Folders src/
+  - button "Remove src/"
+  - textbox "Folders":
+    - /placeholder: Add another…
+  - paragraph: "Where it works. Empty: the whole project."
+  - text: Starts when
+  - radiogroup "Starts when":
+    - button "The lead needs it" [pressed]
+    - button "After another role"
+    - button "A condition holds"
+  - paragraph: "No prerequisite: the lead starts this role whenever a request needs it."
+  - text: Instructions
+  - textbox "Instructions":
+    - /placeholder: What this role does, how it should work, and what it must not touch.
+    - text: Build the approved change.
+  - button "Duplicate"
+  - button "Remove"
+  - button "Discard"
+  - button "Apply"

@@ -30,6 +30,9 @@
       - button "Intake"
       - button "Archive"
       - button "Capacity"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
       - heading "Safety" [level=3]
       - button "Gates and guardrails"
       - button "Decisions"
