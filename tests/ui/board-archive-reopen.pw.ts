@@ -42,5 +42,5 @@ test("reopen confirms the closing note, handles refusal, and refreshes after suc
   await dialog.getByRole("button", { name: "Reopen item" }).click();
   await expect(page.getByRole("status").filter({ hasText: /reopened/i })).toBeVisible();
   await expect(reopen).toBeDisabled();
-  await expect(page.getByText("Reopen item: This item has moved on from this run.")).toBeVisible();
+  await expect(reopen).toHaveAccessibleDescription("Reopen item is off: This item has moved on from this run.");
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createBoardRunsApi, type BoardRunsDeps } from "../src/worker/board-runs-api";
+import { createBoardRunsApi, projectDirectRuns, type BoardRunsDeps } from "../src/worker/board-runs-api";
 import type { RunDetail, RunListEntry } from "../src/shared/views";
 import type { LeadSession } from "../src/worker/store";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
@@ -53,6 +53,17 @@ describe("board runs reads", () => {
     expect(await api.boardRuns({ projectId: "A", filter: "needs" })).toEqual([
       expect.objectContaining({ id: "lead:starting", leadId: "starting", briefCardId: "brief:starting" }),
     ]);
+  });
+
+  it("keeps a factory-starting lead in Runs but out of direct runs", async () => {
+    const factory = { ...lead("factory", "A", true), factory: { itemId: "W000001", blockId: "build", briefDigest: "digest" } };
+    const api = setup([], [factory, lead("direct", "A", true)]);
+    const rows = await api.boardRuns({ projectId: "A" });
+    expect(rows).toMatchObject([
+      { id: "lead:factory", kind: "starting", status: "needs", factory: null, factoryStarted: true },
+      { id: "lead:direct", kind: "starting", status: "needs", briefCardId: "brief:direct" },
+    ]);
+    expect(projectDirectRuns(rows).map(({ id }) => id)).toEqual(["lead:direct"]);
   });
 
   it("counts only the closed visit that still awaits checks as Working", async () => {

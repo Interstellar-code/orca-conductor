@@ -43,8 +43,8 @@ for (const width of BOARD_WIDTHS) {
   await openBoardPage(page, { tab: "activity", scenario: "board" });
   const activity = page.getByRole("region", { name: "Activity" });
   await activity.getByRole("button", { name: "Commands", exact: true }).click();
-  await expect(activity.getByText("No command events yet", { exact: true })).toBeVisible();
-  await activity.getByRole("button", { name: "Show all events" }).click();
+  await expect(activity.getByText("Factory command started", { exact: true })).toBeVisible();
+  await activity.getByRole("button", { name: "All", exact: true }).click();
   await expect(activity.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
   await activity.getByRole("button", { name: "Show only #1" }).first().click();
   await activity.getByRole("button", { name: "GitHub", exact: true }).click();
@@ -64,6 +64,9 @@ for (const width of BOARD_WIDTHS) {
 
  test("an empty You filter has its own wording", async ({ page }) => {
   await openBoardPage(page, { tab: "activity", scenario: "activity-empty" });
+  await page.getByRole("button", { name: "Commands", exact: true }).click();
+  await expect(page.getByText("No command events yet", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show all events" }).click();
   await page.getByRole("button", { name: "You", exact: true }).click();
   await expect(page.getByText("No events from you yet", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show all events" }).click();
@@ -83,8 +86,6 @@ for (const width of BOARD_WIDTHS) {
   await page.getByRole("button", { name: "Show only #1" }).first().click();
   await expect(page.getByText("No events for #1", { exact: true })).toBeVisible();
   await page.locator(".activity-empty").getByRole("button", { name: "Show every item", exact: true }).click();
-  await page.getByRole("button", { name: "Commands", exact: true }).click();
-  await expect(page.getByText("No command events yet", { exact: true })).toBeVisible();
 });
 
 test("an empty scanned page can continue to older events", async ({ page }) => {

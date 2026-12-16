@@ -12,6 +12,7 @@ import { callerHandle, sharedToolCaller } from "../shared/agents";
 import { CLIENT_BIN, CLIENT_HELP } from "../shared/client-help";
 import type { ShimResponse } from "../shared/ipc";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
+import { stringifyStrict } from "../shared/text";
 
 function pluginRoot(): string | null {
   try {
@@ -287,7 +288,7 @@ async function main(): Promise<number> {
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
     const data = approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
-    process.stderr.write(json ? `${JSON.stringify(data)}\n` : `${message}\n`);
+    process.stderr.write(json ? `${stringifyStrict(data)}\n` : `${message}\n`);
     return 2;
   }
   const { answer, path } = reached;
@@ -306,11 +307,11 @@ async function main(): Promise<number> {
     } else {
       message += " Check with `orca-conductor sessions` before trying again.";
     }
-    process.stderr.write(json ? `${JSON.stringify(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}\n` : `${message}\n`);
+    process.stderr.write(json ? `${stringifyStrict(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}\n` : `${message}\n`);
     return 3;
   }
   const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary");
-  if (json) process.stdout.write(`${JSON.stringify(exactView ? answer.data : { ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, null, 2)}\n`);
+  if (json) process.stdout.write(`${stringifyStrict(exactView ? answer.data : { ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, 2)}\n`);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
   return answer.exitCode ?? (answer.isError ? 1 : 0);
 }

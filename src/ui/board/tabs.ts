@@ -3,7 +3,7 @@ import { BOARD_TABS, type BoardRoute, type BoardTab } from "../../shared/board-v
 import { t } from "../i18n";
 
 export type BoardScope = { projectId: string } | { allProjects: true };
-export type BoardGo = (route: BoardRoute, options?: { from: BoardTab }) => void;
+export type BoardGo = (route: BoardRoute, options?: { from: BoardTab; resetView?: true }) => void;
 
 export interface BoardTabProps {
   scope: BoardScope;

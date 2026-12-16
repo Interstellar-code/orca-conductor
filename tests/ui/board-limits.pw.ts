@@ -484,7 +484,7 @@ test.describe("F16.3 board", () => {
 
   test("one real Settings proposal writes every Agents draft only after sidebar confirmation", async ({ page, context }) => {
     const sidebar = await context.newPage();
-    const env = await setup(page, sidebar, 1400, "agents");
+    const env = await setup(page, sidebar, 1400, { scenario: "agents" });
     try {
       await section(page, "Agents").click();
       const region = agents(page);

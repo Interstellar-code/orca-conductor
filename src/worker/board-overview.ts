@@ -4,6 +4,7 @@ import { defaultFactorySettings } from "../shared/factory-settings";
 import { classifyEdges } from "../shared/overview-edges";
 import type { ApprovalCounts, EventsQuery, FactoryEventPage, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import { projectDirectRuns, type BoardRunRow } from "./board-runs-api";
 
 interface Scope { projectId: string | null; projectName: string | null; root: string | null; allProjects: boolean; reason: "no-focused-project" | null }
 type Project = { projectId: string; projectName: string; root: string };
@@ -18,6 +19,7 @@ export interface OverviewDeps {
   workstreams(project: Project): Promise<WorkstreamsView>;
   approvals(project: Project): Promise<Pick<ApprovalCounts, "waitingOnYou" | "approvedToday">>;
   runs(project: Project): Promise<readonly Run[]>;
+  boardRuns(selector: { projectId: string }): Promise<readonly BoardRunRow[]>;
   events(query: EventsQuery): Promise<FactoryEventPage>;
   history(project: Project): Promise<readonly FactoryEvent[]>;
   items(project: Project): Promise<readonly WorkItem[]>;
@@ -120,22 +122,31 @@ export function createOverviewApi(deps: OverviewDeps) {
     const scope = await deps.resolveScope(selector);
     const base: BoardOverviewView = { at, since, truncated: false, scope: { projectId: scope.projectId, projectName: scope.projectName, allProjects: scope.allProjects, reason: scope.reason },
       intake: { github: { enabled: false, label: null, today: 0 }, manual: { enabled: false, today: 0 } }, conductor: { routedToday: 0, handoffsToday: 0, reworkLimit: defaultFactorySettings().gates.reworkLimit },
-      you: { waiting: 0, approvedToday: 0 }, automation: { name: "Intake sweep", everyMinutes: 5, state: "never", reason: null, lastRunAt: null, nextAt: null, paused: false }, groups: [], edges: [], errors: { events: null, teams: null } };
+      you: { waiting: 0, approvedToday: 0 }, automation: { name: "Intake sweep", everyMinutes: 5, state: "never", reason: null, lastRunAt: null, nextAt: null, paused: false }, groups: [], directRuns: [], edges: [], errors: { events: null, teams: null, directRuns: null } };
     if (!scope.projectId || !scope.root || !scope.projectName) return base;
     const project = { projectId: scope.projectId, projectName: scope.projectName, root: scope.root };
-    const [settings, approvals, runs, automation, events, teams] = await Promise.all([
-      deps.settings(project), deps.approvals(project), deps.runs(project), deps.automation(project),
+    const [settings, approvals, runs, automation, events, teams, direct] = await Promise.all([
+      deps.settings(project), deps.approvals(project),
+      deps.runs(project).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error })),
+      deps.automation(project),
       dayEvents(deps, project.projectId, since).then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error: message(error) })),
       Promise.all([deps.workstreams(project), deps.history(project), deps.items(project)]).then((value) => ({ value, error: null }), (error: unknown) => ({ value: null, error: message(error) })),
+      deps.boardRuns({ projectId: project.projectId }).then(
+        (rows) => ({ value: projectDirectRuns(rows), error: null }),
+        (error: unknown) => ({ value: [], error: message(error) }),
+      ),
     ]);
+    // The two reads share the Runs source. Keep factory teams visible if it is unavailable.
+    if (!runs.ok && direct.error === null) throw runs.error;
     base.intake.github = { enabled: settings.intake.github.enabled, label: settings.intake.github.label, today: 0 };
     base.intake.manual.enabled = settings.intake.manual.enabled;
     base.conductor.reworkLimit = settings.gates.reworkLimit;
     base.you = { waiting: approvals.waitingOnYou, approvedToday: approvals.approvedToday.byYou };
     base.automation = { ...automation, everyMinutes: settings.intake.sweepMinutes, nextAt: automation.paused ? null : automation.nextAt };
-    base.errors = { events: events.error, teams: teams.error };
+    base.directRuns = direct.value;
+    base.errors = { events: events.error, teams: teams.error, directRuns: direct.error };
     if (teams.value) {
-      base.groups = groupsOf(teams.value[0], project.projectId, runs, teams.value[1], teams.value[2]);
+      base.groups = groupsOf(teams.value[0], project.projectId, runs.ok ? runs.value : [], teams.value[1], teams.value[2]);
       if (!base.groups.length) {
         const problems = teams.value[0].workstreams.filter((w) => w.projectId === project.projectId).flatMap((w) => w.problems.map((p) => p.text));
         if (problems.length) base.errors.teams = problems.join("; ");
@@ -179,7 +190,7 @@ export function createOverviewApi(deps: OverviewDeps) {
       base.intake.manual.today = classified.edges.find((e) => e.id === "intake-manual")!.count;
       base.conductor.handoffsToday = classified.handoffsToday;
       base.conductor.routedToday = new Set(rows.filter((e) => e.kind === "conductor" && e.action === "routed" && e.itemId).map((e) => e.itemId)).size;
-      for (const group of base.groups) for (const team of group.teams) if (!group.shared && !base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
+      for (const group of base.groups) for (const team of group.teams) if (!base.edges.some((e) => e.id === `start:${team.name}`)) base.edges.push({ id: `start:${team.name}`, from: "conductor", to: `team:${team.name}`, kind: "start", count: 0, lastAt: null });
     }
     return base;
   } };

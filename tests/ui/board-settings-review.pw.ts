@@ -60,23 +60,27 @@ test("confirmed intake changes refresh the board strip", async ({ page, context 
 });
 
 test("unanswered review expires without saving", async ({ page, context }) => {
-  const { mock } = await import("node:test");
   const sidebar = await context.newPage();
-  const env = await setup(page, sidebar);
+  let fireExpiry: (() => void) | undefined;
+  const env = await setup(page, sidebar, 1400, { schedule: (callback, delay) => {
+    if (delay === 60_000) fireExpiry = callback;
+    return setTimeout(callback, delay);
+  } });
   try {
     await section(page, "Intake").click();
     const label = page.getByRole("textbox", { name: "Label", exact: true });
     await label.fill("ready");
-    mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-12-08T17:00:00Z") });
     await page.getByRole("button", { name: "Review changes" }).click();
-    await expect(sidebar.getByRole("region", { name: "Review settings change" })).toBeVisible();
-    mock.timers.tick(60_000);
-    mock.timers.reset();
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(card).toBeVisible();
+    if (!fireExpiry) throw new Error("The worker did not schedule expiry after 60 seconds.");
+    fireExpiry();
     await expect(page.getByRole("status").filter({ hasText: "expired" })).toBeVisible();
+    await expect(card).toHaveCount(0);
     await expect(label).toHaveValue("ready");
     const saved = await env.host.settings();
     expect(saved.ok && saved.source).toBe("defaults");
-  } finally { mock.timers.reset(); await env.close(); await sidebar.close(); }
+  } finally { await env.close(); await sidebar.close(); }
 });
 
 test("stale review preserves draft and reads the changed file", async ({ page, context }) => {

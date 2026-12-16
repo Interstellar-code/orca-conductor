@@ -22,6 +22,7 @@ import * as P from "../shared/prompt";
 import type { RoleNote } from "../shared/prompt";
 import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
+import { cutText } from "../shared/text";
 import { closableMembers, openRole, roleGate, waitingOnRole } from "../shared/role-start";
 import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type WorkItem, type WorkItemVisit } from "../shared/work-items";
@@ -547,7 +548,7 @@ export async function resolveModel(model: string): Promise<string> {
 
 /** A worker's task for Orca: what it is, and that the team's own tools carry its work and its report. */
 function specBrief(spec: MemberSpec): string {
-  return [spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n").slice(0, 20_000);
+  return cutText([spec.instructions.trim(), spec.folders.length ? `Folders: ${spec.folders.join(", ")}` : "", `Work through the agent-team command (${TEAM_BIN} report <json>) and report with worker_done.`].filter(Boolean).join("\n\n"), 20_000);
 }
 
 /**
@@ -3117,7 +3118,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute({ closeMembers, archiveMembers: legacyArchive, note, outcome, criteria }, { agent }) {
       const archiveMembers = closeMembers ?? legacyArchive;
-      const closingNote = note?.trim().slice(0, 4000) ?? "";
+      const closingNote = cutText(note?.trim() ?? "", 4000);
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
       await leadContext(agent);
       const active = store.leadRun(agent.id, true);

@@ -36,7 +36,7 @@ The **Conductor sidebar** is live:
 
 See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 
-Select **Open factory** in the Conductor sidebar to open the [Factory Board](docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals are read-only on the board; Settings changes are proposed there and confirmed in the sidebar. Use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
+Select **Open factory** in the Conductor sidebar to open the [Factory Board](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/designs/project/Factory.dc.html) in an Orca editor tab. It has Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. Approvals are read-only on the board; Settings changes are proposed there and confirmed in the sidebar. Use the sidebar for owner actions and to start or adopt a run. Archive can open a report, export it, reopen an item to the Inbox, or draft a follow-up (starting a follow-up lead asks for confirmation). Remote and non-Mac factory operation, Telegram, and follow-on decision and AI features are outside v1.0.
 
 In sidebar **Runs**, **Stop** is available when Conductor recorded and can verify the run’s dedicated local agent terminals. Confirming Stop closes only those terminals, keeps the worktree, and parks any linked factory item. If Orca cannot confirm a terminal exit, close the listed agents yourself and use **I closed these agents** to confirm cleanup and unblock **Return to factory**. Other runs keep **End**, which forgets the session without stopping its agents.
 
@@ -116,7 +116,7 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 
 ### Model usage limits
 
-Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
+Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
 
 Limits are shared across projects on this Mac and survive restarts in `~/.orca-conductor/limits.json`. A model limit affects that model; an account limit affects all models of that account. A limit expires at the reported reset time; if none is known, Conductor assumes it is free 60 minutes after the last hit. Add owner phrases in `agents.<agent>.limitPhrases` in the project's root `.conductor/factory.json`.
 
@@ -321,7 +321,7 @@ orca-conductor intake route <id> <workstream>[/<block>] | --auto [--project <id|
 
 ### Import a plan
 
-A team can start from a written plan instead of a lead's own brief. A plan is one Markdown file in the [conductor-plan v1 template](./docs/plans/conductor-plan-template.md). Both import paths validate it the same way, so the same file becomes the same brief and the same task board.
+A team can start from a written plan instead of a lead's own brief. A plan is one Markdown file in the [conductor-plan v1 template](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/plans/conductor-plan-template.md). Both import paths validate it the same way, so the same file becomes the same brief and the same task board.
 
 ```sh
 orca-conductor start ~/code/app --plan docs/plans/dark-mode.md            # a single-phase plan
@@ -416,7 +416,7 @@ Orca plugins can't give agents new tools, so Conductor puts `agent-team` on the 
 orca plugin install https://github.com/Interstellar-code/orca-conductor
 ```
 
-or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build.
+or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build. Without a version, Orca installs the newest release and later updates to newer ones; add `@<full commit id>` to stay on one version.
 
 From a folder (development):
 
@@ -564,7 +564,17 @@ npm run watch                    # rebuild dist/ on change; Orca reloads a devel
 
 Layout: `src/worker/` (the plugin worker: hooks, the `agent-team` server, runs, the panel API), `src/cli/agent-team.ts` (the command), `src/shared/` (run model, task board, data flow, prompts), `src/ui/` (panel, team editor and run report frames, React), `dev/` (static harnesses for the UI with a fake `window.orca`).
 
-Versions: each release is a git tag `vX.Y.Z`, the version in `orca-plugin.json` and `package.json`. To release, bump both, run `npm run build`, commit, then tag and push the tag.
+Versions: each release has the same version in `orca-plugin.json` and `package.json`. `main` holds the full source; Orca installs from the small `install` branch, which holds only the files the plugin needs, so it stays below Orca's limits (52,428,800 bytes, 2,000 files plus folders). For releases after 0.12.7, the tag `vX.Y.Z` names the commit on `install` and `source/vX.Y.Z` the commit on `main` it was built from.
+
+Before the first release on the `install` branch (no `source/v*` tag exists yet), turn off any automation that deploys from `main`, before merging. To release, bump both versions, run `npm run build`, and merge to `main`. Then, with the merge commit:
+
+```sh
+node scripts/publish-install.mjs <main commit>                               # check only, pushes nothing
+node scripts/publish-install.mjs <main commit> --candidate                   # push to the install-next branch
+node scripts/publish-install.mjs <main commit> --release <candidate commit>  # after the candidate installed and started in a real Orca
+```
+
+The script builds the commit again, checks `dist/`, size and file count, and starts the plugin from the stripped files. `--release` pushes the branch and both tags together.
 
 ## License
 

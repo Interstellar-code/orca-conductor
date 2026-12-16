@@ -1,7 +1,12 @@
 .overview-diagram-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
 .overview-diagram-scaled { overflow: clip; margin-inline: auto; }
 .overview-legend { flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.overview-legend-item { gap: 5px; min-height: 20px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--legend-tone) 15%, transparent); font-size: 11px; font-weight: 600; }
+.overview-legend-item { gap: 5px; min-height: 24px; padding: 1px 7px; color: var(--muted-fg); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+button.overview-legend-item { border: 1px solid color-mix(in srgb, var(--legend-tone) 40%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--legend-tone) 15%, transparent); color: var(--fg); cursor: pointer; }
+.overview-legend:has([aria-pressed="true"]) [aria-pressed="false"]:not(:hover, :focus-visible) { color: var(--muted-fg); background: transparent; border-color: var(--border); }
+button.overview-legend-item:hover, .overview-legend-item[aria-pressed="true"] { border-color: var(--legend-tone); background: color-mix(in srgb, var(--legend-tone) 28%, transparent); }
+.overview-legend-item[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--legend-tone); }
+button.overview-legend-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .overview-legend-item .overview-swatch { background: var(--legend-tone); }
 .overview-skeleton { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .overview-skeleton span { height: 54px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--pop); }
@@ -55,6 +60,19 @@ button.overview-node { cursor: pointer; }
 .overview-team-reset > span:last-child { flex: none; color: var(--flow-limited); }
 .overview-empty-teams { position: absolute; width: 394px; color: var(--muted-fg, var(--flow-shared)); }
 .overview-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.overview-direct-heading { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.overview-direct-card .overview-team-heading strong { min-width: 0; }
+.light .overview-direct-card.overview-team-working .overview-state { color: #3448a3; }
+.light .overview-direct-card.overview-team-waiting .overview-state { color: #075d6a; }
+.light .overview-direct-card.overview-team-needs .overview-state { color: #795000; }
+.overview-direct-item { display: flex; gap: 8px; }
+.overview-direct-item span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-direct-item span + span { flex: none; }
+.overview-direct-more { position: absolute; padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer; }
+.overview-direct-more:hover:not(:disabled) { text-decoration: underline; }
+.overview-direct-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.overview-direct-more:disabled { cursor: default; opacity: .5; }
+.overview-direct-error { position: absolute; width: 394px; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--flow-card); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
 
 .ov-flow { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: calc(var(--radius) + 2px); background: var(--bg); }
 .ov-flow-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

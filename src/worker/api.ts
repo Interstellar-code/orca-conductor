@@ -1490,6 +1490,35 @@ export function createApi(deps: ApiDeps) {
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
     try { orca.panels.post("changed", { runs: [], boardProjectId }); } catch { /* No frame open. */ }
   } });
+  const boardRuns = createBoardRunsApi({
+    runs: api.runs, runDetail: api.runDetail, resolveProject,
+    async leadsWithoutRuns() {
+      await store.load();
+      const occupied = new Set([...store.allRuns(), ...store.archivedRuns()].map((run) => run.leadAgentId));
+      const leads = store.leads().filter((lead) => !occupied.has(lead.terminalId));
+      return resolveProjects(leads, leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces() : []);
+    },
+    async lead(id) { return store.lead(id); },
+    async runEntry(id, projectId) {
+      await store.load();
+      const workspaces = await adapter.listWorkspaces();
+      const cursor = listRuns(store.allRuns().filter((run) => run.id === id), store.archivedRuns().filter((run) => run.id === id),
+        resolveProjects(store.leads(), workspaces), { scope: "all", projectId }, workspaces);
+      return cursor.entries[0] ?? null;
+    },
+    async worktreeExists(path) { return existsSync(path); },
+    async openWorktree(path, leadId) {
+      if (leadId && !isChatHandle(leadId)) {
+        try {
+          await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
+          return true;
+        } catch {
+          // The lead may already be gone. Try the recorded checkout instead.
+        }
+      }
+      return (await openWorktree({ path })).ok;
+    },
+  });
   return {
     ...api, ...board,
     async limits(): Promise<LimitsView> {
@@ -1524,35 +1553,7 @@ export function createApi(deps: ApiDeps) {
       },
       runReason: (runId) => store.get(runId)?.endReason ?? null,
     }),
-    ...createBoardRunsApi({
-      runs: api.runs, runDetail: api.runDetail, resolveProject,
-      async leadsWithoutRuns() {
-        await store.load();
-        const occupied = new Set([...store.allRuns(), ...store.archivedRuns()].map((run) => run.leadAgentId));
-        const leads = store.leads().filter((lead) => !occupied.has(lead.terminalId));
-        return resolveProjects(leads, leads.some((lead) => lead.projectId == null) ? await adapter.listWorkspaces() : []);
-      },
-      async lead(id) { return store.lead(id); },
-      async runEntry(id, projectId) {
-        await store.load();
-        const workspaces = await adapter.listWorkspaces();
-        const cursor = listRuns(store.allRuns().filter((run) => run.id === id), store.archivedRuns().filter((run) => run.id === id),
-          resolveProjects(store.leads(), workspaces), { scope: "all", projectId }, workspaces);
-        return cursor.entries[0] ?? null;
-      },
-      async worktreeExists(path) { return existsSync(path); },
-      async openWorktree(path, leadId) {
-        if (leadId && !isChatHandle(leadId)) {
-          try {
-            await adapter.orca.host.call("terminal.focus", { terminalId: leadId });
-            return true;
-          } catch {
-            // The lead may already be gone. Try the recorded checkout instead.
-          }
-        }
-        return (await openWorktree({ path })).ok;
-      },
-    }),
+    ...boardRuns,
     async archiveRetention(selector: ProjectSelector = {}) {
       const input = factorySelectorSchema.parse(selector);
       if (!deps.retention) return routingFailure("unavailable", "Archive clean-up preview is not available.");
@@ -1648,6 +1649,7 @@ export function createApi(deps: ApiDeps) {
       async runs({ projectId }) {
         return (await api.runs({ scope: "live", status: "active", projectId, limit: 200 })).entries;
       },
+      boardRuns: boardRuns.boardRuns,
       events: api.events, history: ({ projectId }) => overviewHistory.read(projectId),
       items: async ({ projectId }) => (await workItems.all()).filter((item) => item.projectId === projectId),
       async automation({ projectId }) {

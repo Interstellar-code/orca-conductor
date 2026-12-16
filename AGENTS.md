@@ -97,6 +97,7 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 - Work done directly on `main` (in this checkout, on the `main` branch) is committed and pushed to `origin/main`; it needs no PR.
 - Work on any other branch reaches `main` through a PR on this repository (`gh pr create --repo Interstellar-code/orca-conductor`), merged with a merge commit (not squash), so commit hashes cited in plans and release notes stay valid.
 - After every PR merge, delete its branch on GitHub and locally (`gh pr merge <n> --repo Interstellar-code/orca-conductor --merge --delete-branch`, or `git push origin --delete <branch>` and `git branch -d <branch>`), then switch to `main` and `git pull --ff-only`.
+- `install` and `install-next` hold only the plugin files Orca downloads. Only `scripts/publish-install.mjs` writes them; never commit to them, merge them into `main`, or create a tag named `install`. For releases after 0.12.7, `vX.Y.Z` points to `install` and `source/vX.Y.Z` to `main`, so use the `source/` tag for commit ranges. A new file the plugin needs at runtime goes in `INSTALL_PATHS` in that script. Release steps: README, "Development", and `docs/plans/PluginInstallBranch.md`.
 
 ## Decisions and options
 

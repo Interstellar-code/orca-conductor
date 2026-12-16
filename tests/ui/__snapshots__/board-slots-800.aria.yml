@@ -1,12 +1,12 @@
 - main:
   - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
   - text: web Running 6 of 6 slots
   - tablist:
     - tab "This project" [selected]
     - tab "All projects"
-  - status: Updated 2 min ago
-  - button "Waiting on you · 3"
-  - button "Refresh"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"
@@ -21,7 +21,8 @@
     - term: Intake
     - definition: GitHub label · Manual
     - term: Automations
-    - definition: 2 automations · last check 1 min ago
+    - definition:
+      - button "2 automations · last check 1 min ago"
     - term: In flight
     - definition: 6 of 6 slots
     - term: Shipped this week
@@ -31,7 +32,11 @@
   - region "Overview":
     - heading "Factory flow" [level=2]
     - paragraph: "/Who hands what to whom\\. Arrows show the direction; a moving dot is a hand-off in the last \\d+ seconds\\. Select a node to open it: intake opens the Inbox, You opens Approvals, a team opens its run\\./"
-    - text: Development Support Docs Shared Gate
+    - button "Development"
+    - button "Support"
+    - button "Docs"
+    - button "Shared"
+    - text: Gate
     - region "Factory flow":
       - list "Factory flow in numbers":
         - listitem: "GitHub intake: label: factory · 3 today"

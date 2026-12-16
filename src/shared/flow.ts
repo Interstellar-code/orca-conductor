@@ -5,6 +5,7 @@
 // is traced the same way.
 import type { BoardTask, Run } from "./collab";
 import type { CollabMode } from "./modes";
+import { cutText } from "./text";
 
 /** The parts of a collaboration mode that agents read from and write to. */
 export const RUN_COMPONENTS = ["brief", "tasks", "plans", "board", "claims", "split", "contexts", "reports", "summary"] as const;
@@ -52,7 +53,7 @@ export function componentsOf(mode: CollabMode): RunComponent[] {
 
 const clip = (text: string | null | undefined, max: number) => {
   const value = (text ?? "").replace(/\s+/g, " ").trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+  return value.length <= max ? value : `${cutText(value, max - 1).trimEnd()}…`;
 };
 
 const range = (from: number, to: number) => (to > from + 1 ? `#${from + 1}–#${to}` : `#${to}`);

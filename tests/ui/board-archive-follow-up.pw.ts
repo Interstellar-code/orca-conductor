@@ -39,6 +39,17 @@ test("follow-up draft preserves the brief and unfinished work without starting a
   expect(calls).not.toContain("api.start");
 });
 
+test("Archive explains each empty detail tab", async ({ page }) => {
+  await openArchive(page);
+  for (const [tab, title] of [
+    ["Members", "No members recorded"], ["Tasks", "No tasks recorded"],
+    ["Decisions and checks", "No decisions or checks recorded"], ["Changes", "No files changed"], ["Timeline", "No events recorded"],
+  ]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await expect(page.getByRole("tabpanel", { name: tab }).getByText(title, { exact: true })).toBeVisible();
+  }
+});
+
 test("launches a follow-up only after confirmation and refreshes the archive", async ({ page }) => {
   const calls = await openArchive(page);
   const launch = page.getByRole("button", { name: "Follow-up run", exact: true });

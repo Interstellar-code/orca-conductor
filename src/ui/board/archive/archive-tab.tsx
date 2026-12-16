@@ -1,18 +1,26 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow, BoardTab, ItemNow } from "../../../shared/board-views";
 import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
 import { REOPEN_NOTE_MAX, trimReopenNote } from "../../../shared/work-items";
 import { t } from "../../i18n";
+import { AgentAvatar, Badge, Chip, Icon, Switch } from "../../kit";
+import "../activity/activity.css";
 import { call, onChanged, orca } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { followUpDraft } from "./follow-up-draft";
+import { ClosingNote, InlineNote, Note, withoutRepeatedTitle } from "./note";
 import "./archive.css";
 
 type Query = ArchiveQuery & { allProjects?: boolean };
 const request = <T,>(name: string, input: unknown): Promise<T> => orca().plugin.request(`api.${name}`, toJson(input));
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const date = (value: string) => new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const dayFormat = { month: "short", day: "numeric" } as const;
+const timeFormat = { hour: "2-digit", minute: "2-digit" } as const;
+const day = (value: string) => new Date(value).toLocaleDateString(undefined, dayFormat);
+const time = (value: string) => new Date(value).toLocaleTimeString(undefined, timeFormat);
+const date = (value: string) => new Date(value).toLocaleString(undefined, { ...dayFormat, ...timeFormat });
+const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
 const duration = (row: ArchiveRow) => {
   const minutes = Math.max(0, Math.floor((Date.parse(row.endedAt ?? row.createdAt) - Date.parse(row.createdAt)) / 60000));
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
@@ -20,6 +28,11 @@ const duration = (row: ArchiveRow) => {
 const outcome = (row: ArchiveRow) => row.outcome ? t(`runEnd.outcome.${row.outcome}`) : "Unknown";
 
 const outcomeOptions = ["done", "partial", "failed", "cancelled", "unknown"] as const;
+const outcomeColor = { done: "var(--ok)", partial: "var(--warn)", failed: "var(--bad)", cancelled: "var(--muted-fg)", unknown: "var(--muted-fg)" };
+const stateColor: Record<string, string> = {
+  done: "var(--ok)", approved: "var(--ok)", pass: "var(--ok)", failed: "var(--bad)", fail: "var(--bad)",
+  dropped: "var(--warn)", attention: "var(--warn)", "sent back": "var(--warn)", escalated: "var(--warn)", warned: "var(--warn)",
+};
 const nowLabel: Record<ItemNow["kind"], string> = {
   inbox: "In the Inbox", live: "In a live run", moved: "Moved on from this run",
   shipped: "Shipped", ended: "Ended", gone: "Item no longer available",
@@ -27,6 +40,10 @@ const nowLabel: Record<ItemNow["kind"], string> = {
 
 function Outcome({ row }: { row: ArchiveRow }) {
   return <span className={`ba-out ba-out-${row.outcome ?? "unknown"}`} title={row.outcome === "partial" ? "A task did not finish." : undefined}>{outcome(row)}</span>;
+}
+
+function ArchiveEmpty({ title, children }: { title: string; children: ReactNode }) {
+  return <div className="activity-empty"><strong>{title}</strong>{children}</div>;
 }
 
 function RunLocation({ row }: { row: ArchiveRow }) {
@@ -141,11 +158,19 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   }, [routeRun]);
   useEffect(() => {
     if (narrowDetail) backButton.current?.focus();
-    else if (restoreListFocus.current) {
-      restoreListFocus.current = false;
-      list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-    }
   }, [narrowDetail]);
+  useEffect(() => {
+    if (narrowDetail || !restoreListFocus.current) return;
+    if (document.activeElement !== document.body && document.activeElement !== backButton.current) {
+      restoreListFocus.current = false;
+      return;
+    }
+    const row = list.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (row) {
+      restoreListFocus.current = false;
+      row.focus();
+    }
+  }, [narrowDetail, page, detail, stale, selected]);
   useEffect(() => {
     let active = true;
     setDetailError(null);
@@ -191,6 +216,10 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
   }
   if (!scopeKey) return <p>{t("app.noFocusedProject")}</p>;
   const disablePaging = loading || stale || more;
+  const clearFilters = () => {
+    pinnedRun.current = null;
+    setSearch(""); setDebouncedSearch(""); setWorkstream(""); setTeam(""); setRange("30"); setSort("newest"); setOutcomes([]);
+  };
   const hasRuns = page && (page.facets.none > 0 || page.facets.workstreams.length > 0);
   const related = detail && !stale && !page?.rows.some(row => row.id === detail.row.id) ? detail.row : null;
   const projectId = detail?.row.projectId;
@@ -203,39 +232,43 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
     ? () => go({ tab: "teams", projectId, team: teamFile }, { from: "archive" }) : undefined;
   function rowButton(row: ArchiveRow, grouped = false) {
     return <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}>
-      <span className="ba-row-top"><Outcome row={row} /><span className="ba-when">{date(row.endedAt ?? row.createdAt)} · {duration(row)}</span></span>
-      <b>{grouped ? row.stage || row.title : row.itemTitle || row.title}</b>
-      <span className="ba-sub">{!grouped && row.itemLabel && <span>{row.itemLabel}</span>}{!grouped && <RunLocation row={row} />}{row.team && <span>{row.team}</span>}
+      <span className="ba-row-top"><Outcome row={row} /><b><InlineNote text={grouped ? row.stage || row.title : row.itemTitle || row.title} /></b><span className="ba-when">{date(row.endedAt ?? row.createdAt)}</span></span>
+      <span className="ba-sub">{!grouped && row.itemLabel && <span className="ba-mono">{row.itemLabel}</span>}{!grouped && <RunLocation row={row} />}{row.team && <span className="ba-mono">{row.team}</span>}
+        <span>{duration(row)}</span>
         {row.tasks.total > 0 && <span>tasks {row.tasks.done}/{row.tasks.total}</span>}
         {row.mode === "team" && row.rounds > 0 && <span>review rounds {row.round} of {row.rounds}</span>}</span>
     </button>;
   }
   return <section className={`ba-layout ${narrowDetail ? "ba-show-detail" : ""}`}>
     <header className="ba-heading">
-      <div><h2>Archive</h2><p>Ended runs. The newest also show in Runs for a day.</p></div>
-      {scopeKey !== "*" && hasTab("settings") && <button type="button" className="btn sm ghost ba-link" onClick={() => go({ tab: "settings", section: "archive" }, { from: "archive" })}>Retention →</button>}
+      <div><h2>Archive</h2><p>Ended runs. The newest also show in Runs for a day.{" "}
+        {scopeKey !== "*" && hasTab("settings") && <button type="button" className="ba-link" onClick={() => go({ tab: "settings", section: "archive" }, { from: "archive" })}>Retention →</button>}
+      </p></div>
       <input className="input ba-search" aria-label="Search the archive by item, title, team, stage or notes" placeholder="Search item, title, team, stage, notes…" value={search} onChange={event => { pinnedRun.current = null; setSearch(event.target.value); }} />
     </header>
     <div className="ba-filters">
-      <label>Workstream <select className="select" value={workstream} onChange={event => { pinnedRun.current = null; setWorkstream(event.target.value); }}><option value="">All</option><option value="none">None ({page?.facets.none ?? 0})</option>{page?.facets.workstreams.map(option => <option key={option.id} value={option.id}>{option.name} ({option.count})</option>)}</select></label>
-      <label>Team <select className="select" value={team} onChange={event => { pinnedRun.current = null; setTeam(event.target.value); }}><option value="">All</option>{page?.facets.teams.map(option => <option key={option.title}>{option.title}</option>)}</select></label>
-      <label>Ended <select className="select" value={range} onChange={event => { pinnedRun.current = null; setRange(event.target.value); }}><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="any">Any time</option></select></label>
-      <label>Sort <select className="select" value={sort} onChange={event => { pinnedRun.current = null; setSort(event.target.value as typeof sort); }}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
-      <div role="group" className="ba-outcomes" aria-label="Outcomes">{outcomeOptions.filter(value => value !== "unknown" || outcomes.includes(value) || page?.facets.unknown).map(value => <button key={value} type="button" className={`chip${outcomes.includes(value) ? " on" : ""}`} aria-pressed={outcomes.includes(value)} onClick={() => {
+      <select aria-label="Workstream" className="select" value={workstream} onChange={event => { pinnedRun.current = null; setWorkstream(event.target.value); }}><option value="">Workstream: All</option><option value="none">Workstream: None ({page?.facets.none ?? 0})</option>{page?.facets.workstreams.map(option => <option key={option.id} value={option.id}>Workstream: {option.name} ({option.count})</option>)}</select>
+      <select aria-label="Team" className="select" value={team} onChange={event => { pinnedRun.current = null; setTeam(event.target.value); }}><option value="">Team: All</option>{page?.facets.teams.map(option => <option key={option.title} value={option.title}>Team: {option.title}</option>)}</select>
+      <select aria-label="Ended" className="select" value={range} onChange={event => { pinnedRun.current = null; setRange(event.target.value); }}><option value="7">Ended: Last 7 days</option><option value="30">Ended: Last 30 days</option><option value="90">Ended: Last 90 days</option><option value="any">Ended: Any time</option></select>
+      <select aria-label="Sort" className="select" value={sort} onChange={event => { pinnedRun.current = null; setSort(event.target.value as typeof sort); }}><option value="newest">Sort: Newest first</option><option value="oldest">Sort: Oldest first</option></select>
+      <div role="group" className="ba-outcomes" aria-label="Outcomes">{outcomeOptions.filter(value => value !== "unknown" || outcomes.includes(value) || page?.facets.unknown).map(value => <Chip key={value} color={outcomeColor[value]} on={outcomes.includes(value)} pressed={outcomes.includes(value)} onClick={() => {
         pinnedRun.current = null;
         setOutcomes(old => old.includes(value) ? old.filter(item => item !== value) : [...old, value]);
-      }}>{value === "unknown" ? "Unknown" : t(`runEnd.outcome.${value}`)}</button>)}</div>
-      <label className="ba-group"><input type="checkbox" checked={group} onChange={event => setGroup(event.target.checked)} /> Group by work item</label>
+      }}>{value === "unknown" ? "Unknown" : t(`runEnd.outcome.${value}`)}</Chip>)}</div>
+      <div className="ba-group">Group by work item <Switch label="Group by work item" checked={group} onChange={setGroup} /></div>
     </div>
+    <p className="ba-hint">Partly done: a task did not finish.</p>
     <div className="ba-list" ref={list} aria-busy={loading || more}>
       {loading && <p className="small muted" role="status">Loading archive…</p>}
       {error && <p className="ba-alert" role="alert">Could not load archive: {error} <button className="btn sm" onClick={() => setReload(value => value + 1)}>Retry</button></p>}
       <div className="ba-scroll">
         {related && <div className="ba-group-rows"><h3>Opened run</h3>{rowButton(related)}</div>}
-        {page && !stale && !page.rows.length && !loading && <p className="ba-none">{hasRuns ? "No ended run matches. Clear the search or a filter, or pick a longer range." : "No ended runs yet."}</p>}
+        {page && !stale && !page.rows.length && !loading && (hasRuns
+          ? <ArchiveEmpty title="No run matches"><span>Try a different search or filter.</span><div><button className="btn sm" onClick={clearFilters}>Clear filters</button></div></ArchiveEmpty>
+          : <ArchiveEmpty title="No ended runs yet"><span>A run moves here when it ends.</span></ArchiveEmpty>)}
         {[...groups].map(([key, rows]) => {
           const grouped = group && !!rows[0].itemId;
-          return <div className="ba-group-rows" key={key}>{grouped && <h3>{rows[0].itemLabel} {rows[0].itemTitle || rows[0].title} · {rows[0].itemRuns} runs</h3>}
+          return <div className="ba-group-rows" key={key}>{grouped && <h3>{rows[0].itemLabel} <InlineNote text={rows[0].itemTitle || rows[0].title} /> · {rows[0].itemRuns} runs</h3>}
             {rows.map(row => rowButton(row, grouped))}</div>;
         })}
       </div>
@@ -358,11 +391,23 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
   const now = detail.now;
   const nowStage = now?.stage && ((row.workstream?.id === now.workstream && row.stageId === now.stage ? row.stage
     : detail.journey.find(visit => visit.workstream?.id === now.workstream && visit.stageId === now.stage)?.stage) ?? now.stage);
-  return <><header className="ba-det-h"><div className="ba-det-top"><Outcome row={row} />{row.itemLabel && <span>{row.itemLabel}</span>}{openStage ? <button className="btn sm ghost ba-link" onClick={openStage}><RunLocation row={row} /> →</button> : <RunLocation row={row} />}<span>{row.id}</span></div>
-    <h2>{row.itemTitle || row.title}</h2>
-    <div className="ba-det-top">{openTeam ? <button className="btn sm ghost ba-link" onClick={openTeam}>{row.team ?? "Team"} →</button> : row.team}
-      <p className="ba-meta">{[detail.lead && [detail.lead.agent, detail.lead.model].filter(Boolean).join(" / "), row.mode, `${date(row.createdAt)} → ${date(row.endedAt ?? row.createdAt)} · ${duration(row)}`, row.rounds && `rounds ${row.round} of ${row.rounds}`].filter(Boolean).join(" · ")}</p></div>
-    <div className="ba-actions"><button className="btn sm" onClick={() => void openReport()}>Open full report</button><button className="btn sm" disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button><button className="btn sm" disabled={!detail.reopen.ok || followingUp || reopening} onClick={() => { setReopenError(null); setConfirmation("reopen"); }}>Reopen item</button><span ref={exportControl} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(false); }} onKeyDown={event => {
+  const endedAt = row.endedAt ?? row.createdAt;
+  const multiDay = !sameDay(row.createdAt, endedAt);
+  const followUpWhy = detail.followUp.ok ? null : detail.followUp.reason;
+  const reopenWhy = detail.reopen.ok ? null : detail.reopen.reason;
+  const disabledReason = followUpWhy && followUpWhy === reopenWhy
+    ? `Follow-up run and Reopen item are off. ${archiveReason[followUpWhy]}`
+    : [followUpWhy && `Follow-up run is off: ${archiveReason[followUpWhy]}`, reopenWhy && `Reopen item is off: ${archiveReason[reopenWhy]}`].filter(Boolean).join(" ");
+  const whyId = `${tabId}-why`;
+  return <><header className="ba-det-h"><div className="ba-det-top"><Outcome row={row} />{row.itemLabel && <span className="ba-mono">{row.itemLabel}</span>}{openStage ? <button className="ba-link" onClick={openStage}><RunLocation row={row} /> →</button> : <RunLocation row={row} />}<span className="ba-mono ba-id">{row.id}</span></div>
+    <h2><InlineNote text={row.itemTitle || row.title} /></h2>
+    <p className="ba-meta">{row.team && <>team {openTeam ? <button className="ba-link ba-mono" onClick={openTeam}>{row.team} →</button> : <span className="ba-mono">{row.team}</span>} · </>}
+      {detail.lead && (detail.lead.agent || detail.lead.model) && <>team lead <span className="ba-mono">{[detail.lead.agent, detail.lead.model].filter(Boolean).join(" / ")}</span> · </>}
+      {row.mode === "team" ? "Team mode" : "Delegation mode"}</p>
+    <p className="ba-meta">{date(row.createdAt)} → {multiDay ? date(endedAt) : time(endedAt)} · {duration(row)}{row.rounds > 0 && ` · review rounds ${row.round} of ${row.rounds}`}</p>
+    <div className="ba-actions"><button className="btn sm" onClick={() => void openReport()}>Open full report</button>
+      <button type="button" className="btn sm" disabled={!detail.followUp.ok || followingUp || reopening} aria-describedby={followUpWhy ? whyId : undefined} onClick={() => { setError(null); setConfirmation("follow-up"); }}>Follow-up run</button>
+      <button className="btn sm" disabled={!detail.reopen.ok || followingUp || reopening} aria-describedby={reopenWhy ? whyId : undefined} onClick={() => { setReopenError(null); setConfirmation("reopen"); }}>Reopen item</button><span ref={exportControl} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(false); }} onKeyDown={event => {
       if (!menu) return;
       if (event.key === "Escape") { event.stopPropagation(); setMenu(false); exportControl.current?.querySelector<HTMLButtonElement>("button")?.focus(); }
       else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -372,19 +417,15 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
         items[(at + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length]?.focus();
       }
     }}><button className="btn sm" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu" aria-label="Export"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span>
-      <button type="button" className="btn sm primary" disabled={!detail.followUp.ok || followingUp || reopening} onClick={() => { setError(null); setConfirmation("follow-up"); }}>Follow-up run</button>
+      <button className="btn sm" disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button>
     </div>
-    {(row.followUpOf || openLive) && <div className="ba-actions">
-      {row.followUpOf && <button type="button" className="btn sm ghost ba-link" onClick={() => select(row.followUpOf!)}>Original run · {row.followUpOf}</button>}
-      {openLive && <button type="button" className="btn sm ghost ba-link" onClick={openLive}>Open its live run →</button>}
-    </div>}
-    {!detail.followUp.ok && (detail.reopen.ok || detail.reopen.reason !== detail.followUp.reason) && <p className="ba-why">Follow-up run: {archiveReason[detail.followUp.reason]}</p>}
-    {!detail.reopen.ok && <p className="ba-why">Reopen item: {archiveReason[detail.reopen.reason]}</p>}
+    {(disabledReason || openLive) && <p id={whyId} className="ba-meta">{disabledReason}{openLive && <>{" "}<button type="button" className="ba-link" onClick={openLive}>Open its live run →</button></>}</p>}
+    {row.followUpOf && <button type="button" className="ba-link ba-original" onClick={() => select(row.followUpOf!)}>Original run · {row.followUpOf}</button>}
     {error && confirmation !== "follow-up" && <p className="ba-alert" role="alert">{error}</p>}{notice && <p className="ba-notice" role="status">{notice}</p>}</header>
     <div className="ba-scroll ba-body">
     {confirmation === "follow-up" && <div className="ba-confirm" role="alertdialog" aria-labelledby="ba-follow-up-title" onKeyDown={event => { if (event.key === "Escape" && !followingUp) { event.stopPropagation(); setError(null); setConfirmation(null); } }}>
       <h3 id="ba-follow-up-title">Start a follow-up run?</h3>
-      <p>Open a lead from {row.team} to follow up on {row.title}. Members will not start until you confirm the brief.</p>
+      <p>Open a lead from {row.team} to follow up on <InlineNote text={row.title} />. Members will not start until you confirm the brief.</p>
       {error && <p className="ba-alert" role="alert">{error}</p>}
       <button type="button" className="btn sm" disabled={followingUp} onClick={() => { setError(null); setConfirmation(null); }}>Cancel</button>
       <button type="button" className="btn sm primary" ref={confirmButton} disabled={followingUp || !detail.followUp.ok} onClick={() => void startFollowUp()}>Start follow-up</button>
@@ -392,7 +433,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     {confirmation === "reopen" && <div className="ba-confirm" role="alertdialog" aria-labelledby="ba-reopen-title" onKeyDown={event => { if (event.key === "Escape" && !reopening) { event.stopPropagation(); setConfirmation(null); } }}>
       <h3 id="ba-reopen-title">Reopen {row.itemLabel || "item"}?</h3>
       <p>It goes back to the Inbox with this run's closing note (up to {REOPEN_NOTE_MAX} characters).</p>
-      <blockquote>{trimReopenNote(detail.closing.text)}</blockquote>
+      <blockquote className="ba-note"><Note text={trimReopenNote(detail.closing.text)} /></blockquote>
       {reopenError && <p className="ba-alert" role="alert">{reopenError}</p>}
       <button type="button" className="btn sm" disabled={reopening} onClick={() => setConfirmation(null)}>Cancel</button>
       <button type="button" className="btn sm primary" ref={confirmButton} disabled={reopening || !detail.reopen.ok} onClick={() => void reopenItem()}>Reopen item</button>
@@ -401,27 +442,57 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     {exported && <section className="ba-export"><h3>Export: {exported.filename}</h3>
       {orca().files ? <button type="button" className="btn sm" disabled={savingExport} onClick={() => void saveExport()}>Save file</button> : <p>Copy the exported text and save it as a file.</p>}
       <button type="button" className="btn sm" onClick={() => void copyExport()}>Copy</button><textarea className="textarea" aria-label="Exported text" readOnly value={exported.text} onFocus={event => event.currentTarget.select()} /></section>}
-    <section><h3>What happened</h3><div className="ba-close"><p>{detail.closing.text}</p><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></div></section>
+    <section><h3>What happened</h3><blockquote className="ba-close"><ClosingNote text={withoutRepeatedTitle(detail.closing.text, row.title, row.itemTitle)} /><small>{detail.closing.source === "lead" ? "Closing note by the team lead" : "Recorded by the plugin"}</small></blockquote></section>
     {detail.problems.filter(problem => problem.part === "item").map((problem, index) => <p key={index}>Could not load item: {problem.message}</p>)}
     {detail.problems.filter(problem => problem.part === "journey").map(problem => <p className="ba-alert" key={problem.part}>Could not load journey: {problem.message}</p>)}
-    {row.itemId && (detail.journey.length > 1 || detail.now || openActivity) && <section><h3>Journey of {row.itemLabel} {row.itemTitle || row.title}</h3>
-      {openActivity && <button type="button" className="btn sm ghost ba-link" onClick={openActivity}>Activity for this item →</button>}
-      {detail.journey.map(run => <button className="ba-jbtn" key={run.id} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}><Outcome row={run} /><strong>{run.stage || run.title}</strong><span className="ba-when">{date(run.endedAt ?? run.createdAt)}</span></button>)}
-      {now && <p className="ba-jnext">Now: {now.status === "waiting" ? "Waiting" : now.status === "needs" ? "Needs input" : nowLabel[now.kind]}{nowStage ? ` · ${nowStage}` : ""}</p>}
+    {row.itemId && (detail.journey.length > 1 || now || openActivity) && <section>
+      <div className="ba-section-heading"><h3>Journey of {row.itemLabel} <InlineNote text={row.itemTitle || row.title} /></h3>
+        {openActivity && <button type="button" className="ba-link" onClick={openActivity}>Activity for this item →</button>}</div>
+      <div className="ba-journey">
+        {detail.journey.map((run, index) => <div className="ba-jstep" key={run.id}>{index > 0 && <Icon name="arrow-right" size={12} />}
+          <button className={`ba-jbtn ba-out-${run.outcome ?? "unknown"}`} onClick={() => select(run.id)} aria-current={run.id === row.id ? "true" : undefined}>
+            <i aria-hidden className="ba-dot" /><InlineNote text={run.stage || run.title} /><small>{day(run.endedAt ?? run.createdAt)}</small><span className="ba-visually-hidden"> · {outcome(run)}</span>
+          </button></div>)}
+        {now && <div className="ba-jstep">{detail.journey.length > 0 && <Icon name="arrow-right" size={12} />}
+          <span className="ba-jnext">Now: {now.status === "waiting" ? "Waiting" : now.status === "needs" ? "Needs input" : nowLabel[now.kind]}{nowStage ? ` · ${nowStage}` : ""}</span></div>}
+      </div>
     </section>}
-    <section><h3>Brief against result</h3>{!detail.hasBrief ? <p className="ba-none">This run had no brief.</p> : <ul className="ba-criteria">{detail.criteria.map(item => <li key={item.index}><span role="img" className={`ba-tick ${item.verdict ? item.verdict.met === null ? "mid" : item.verdict.met ? "ok" : "bad" : ""}`} aria-label={item.verdict ? item.verdict.met === null ? "Not checked" : item.verdict.met ? "Met" : "Not met" : "No verdict recorded"}>{item.verdict ? item.verdict.met === null ? "?" : item.verdict.met ? "✓" : "✕" : "•"}</span> <span>{item.text}{item.verdict?.evidence && <small>{item.verdict.evidence}</small>}</span></li>)}</ul>}</section>
+    <section><h3>Brief against result</h3>{!detail.hasBrief ? <ArchiveEmpty title="No brief">This run had no brief.</ArchiveEmpty> : <ul className="ba-criteria">{detail.criteria.map(({ index, text, verdict }) => {
+      const met = verdict?.met;
+      return <li key={index}><span role="img" className={`ba-tick ${met === true ? "ok" : met === false ? "bad" : "mid"}`} aria-label={met === true ? "Met" : met === false ? "Not met" : "Not checked"}>{met === true ? "✓" : met === false ? "✕" : "·"}</span>
+        <span><InlineNote text={text} /></span><small>{met == null ? "No verdict recorded" : "lead verified"}{verdict?.evidence && <> · <InlineNote text={verdict.evidence} /></>}</small></li>;
+    })}</ul>}</section>
     <div role="tablist" aria-label="Run details" className="ba-tabs" onKeyDown={event => {
       const next = event.key === "ArrowRight" ? (tabIndex + 1) % tabs.length : event.key === "ArrowLeft" ? (tabIndex + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
       if (next >= 0) { event.preventDefault(); setTab(tabs[next].name); (event.currentTarget.children[next] as HTMLElement).focus(); }
     }}>{tabs.map(({ name, count }, index) => <button key={name} id={`${tabId}-${index}`} role="tab" aria-controls={`${tabId}-panel`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)}>{name} <span aria-hidden="true">{count}</span></button>)}</div>
-    <div role="tabpanel" tabIndex={0} id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tabIndex}`} className="ba-panel">{detail.problems.filter(problem => (tab === "Decisions and checks" || tab === "Timeline") && problem.part === "events").map(problem => <p key={problem.part}>Could not load {problem.part}: {problem.message}</p>)}
-      {tab === "Members" && !detail.members.length && <p className="ba-none">No members recorded.</p>}
-      {tab === "Tasks" && !detail.tasks.length && <p className="ba-none">No tasks recorded.</p>}
-      {tab === "Decisions and checks" && !detail.decisions.length && !detail.problems.some(problem => problem.part === "events") && <p className="ba-none">No decisions or checks recorded.</p>}
-      {tab === "Members" && detail.members.map((member, index) => <p key={index}><b>{member.role}</b> · {[member.agent, member.model, member.state, member.result].filter(Boolean).join(" · ")}</p>)}
-      {tab === "Tasks" && detail.tasks.map(task => <p key={task.id}><b>{task.id} {task.title}</b> · {[task.state, task.owner, task.result, task.sentBack && "sent back"].filter(Boolean).join(" · ")}</p>)}
-      {tab === "Decisions and checks" && detail.decisions.map((decision, index) => <p key={index}><b>{decision.text}</b> <span className="badge">{decision.result}</span><small>{date(decision.at)} · by {decision.by}</small></p>)}
-      {tab === "Changes" && (detail.changes.length ? detail.changes.map(path => <p key={path}>{path}</p>) : <p className="ba-none">No files changed.</p>)}
-      {tab === "Timeline" && <>{detail.timeline.map((entry, index) => <p key={index}>{date(entry.at)} · {entry.text}</p>)}<button className="btn sm" onClick={() => void openReport()}>Open full report</button></>}
+    <div role="tabpanel" tabIndex={0} id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tabIndex}`} className="ba-panel">
+      {(tab === "Decisions and checks" || tab === "Timeline") && detail.problems.filter(problem => problem.part === "events").map(problem => <p className="ba-alert" key={problem.part}>Could not load {problem.part}: {problem.message}</p>)}
+      {tab === "Members" && (detail.members.length ? detail.members.map((member, index) => <ArchiveEntry key={index}
+        mark={member.agent && <span aria-hidden><AgentAvatar agent={member.agent} model={member.model} size={23} /></span>}
+        label={<><b>{member.role}</b><span className="ba-mono">{[member.agent, member.model].filter(Boolean).join(" / ")}</span></>}
+        state={member.state} result={member.result && <InlineNote text={member.result} />}
+      />) : <ArchiveEmpty title="No members recorded"><span>No members took part in this run.</span></ArchiveEmpty>)}
+      {tab === "Tasks" && (detail.tasks.length ? detail.tasks.map(task => <ArchiveEntry key={task.id}
+        mark={<span className="ba-mono ba-entry-id">{task.id}</span>} label={<b><InlineNote text={task.title} /></b>} state={task.state}
+        result={<>{task.owner}{task.owner && task.result && " · "}{task.result && <InlineNote text={task.result} />}{task.sentBack && (task.owner || task.result ? " · sent back" : "sent back")}</>}
+      />) : <ArchiveEmpty title="No tasks recorded"><span>This run has no task board entries.</span></ArchiveEmpty>)}
+      {tab === "Decisions and checks" && (detail.decisions.length ? detail.decisions.map((decision, index) => <ArchiveEntry key={index}
+        mark={<Icon name={decision.by === "exit code" ? "terminal" : "clipboard"} />}
+        label={<b>{decision.text}</b>} state={decision.result} result={<>by {decision.by} · {date(decision.at)}</>}
+      />) : !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No decisions or checks recorded"><span>Review decisions and check results appear here.</span></ArchiveEmpty>)}
+      {tab === "Changes" && (detail.changes.length ? <ul className="ba-paths ba-mono">{detail.changes.map(path => <li key={path}>{path}</li>)}</ul>
+        : <ArchiveEmpty title="No files changed"><span>No changed paths were recorded for this run.</span></ArchiveEmpty>)}
+      {tab === "Timeline" && (detail.timeline.length ? <ol className="ba-timeline">{detail.timeline.map((entry, index) => <li key={index}>
+        <time className="ba-mono" dateTime={entry.at}>{multiDay ? date(entry.at) : time(entry.at)}</time><span>{entry.text}</span>
+      </li>)}</ol> : !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No events recorded"><span>Run events appear here in order.</span></ArchiveEmpty>)}
+      {tab === "Timeline" && <button className="ba-link ba-original" onClick={() => void openReport()}>Open full report</button>}
     </div></div></>;
+}
+
+function ArchiveEntry({ mark, label, state, result }: { mark: ReactNode; label: ReactNode; state: string; result: ReactNode }) {
+  return <div className="ba-entry">{mark}<div>
+    <div className="ba-entry-top">{label}<Badge tone={stateColor[state]}>{state}</Badge></div>
+    {result && <small>{result}</small>}
+  </div></div>;
 }

@@ -245,14 +245,32 @@ for (const [width, theme] of [[1400, "dark"], [800, "light"]] as const) {
   });
 }
 
-for (const [width, theme] of [[1400, "dark"], [1400, "light"], [800, "dark"]] as const) {
+for (const [width, theme] of [[1400, "dark"], [1400, "light"], [1100, "dark"], [800, "dark"]] as const) {
   test(`Archive uses kit controls at ${width}px ${theme}`, async ({ page }) => {
     const errors = await openBoardPage(page, { tab: "archive", feature: "archive", width, theme });
     const archive = page.getByRole("region", { name: "Archive", exact: true });
     await expect(archive.getByText("Showing 4 of 4 ended runs")).toBeVisible();
     await expect(archive.getByRole("button", { name: "Done", exact: true })).toHaveClass(/chip/);
-    if (width === 1400) await expect(archive.getByRole("heading", { name: "Intake through Orca automations", level: 2 })).toBeVisible();
+    const title = archive.getByRole("heading", { name: "Intake through Orca automations", level: 2 });
+    if (width >= 960) {
+      await expect(title).toBeVisible();
+      const bounds = await archive.locator(".ba-list, .ba-detail").evaluateAll(panes => panes.map(pane => {
+        const { top, bottom } = pane.getBoundingClientRect();
+        return [top, bottom];
+      }));
+      expect(bounds[0]).toEqual(bounds[1]);
+      expect(bounds[0][1]).toBeGreaterThan(850);
+    }
+    if (width === 1400) {
+      const row = await archive.locator(".ba-filters").evaluate(filters => [...filters.children].map(control => (control as HTMLElement).offsetTop));
+      expect(Math.max(...row) - Math.min(...row)).toBeLessThan(8);
+    }
     await expectLook(page, archive, `board-polish-archive-${theme}-${width}.png`);
+    if (width === 800) {
+      await archive.getByRole("button", { name: /Intake through Orca automations/ }).click();
+      await expect(title).toBeVisible();
+      await expectLook(page, archive, "board-polish-archive-detail-dark-800.png");
+    }
     await expectNoSideScroll(page);
     expect(errors).toEqual([]);
   });

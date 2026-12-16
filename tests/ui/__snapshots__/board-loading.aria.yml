@@ -1,11 +1,11 @@
 - main:
   - heading "Software factory" [level=1]
+  - status: Updating…
+  - button "Refresh" [disabled]
   - text: web
   - tablist:
     - tab "This project" [selected]
     - tab "All projects"
-  - status: Updating…
-  - button "Refresh" [disabled]
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"

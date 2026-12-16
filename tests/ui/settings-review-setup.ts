@@ -8,12 +8,24 @@ import type { settingsReviewHost as SettingsReviewHost } from "../../dev/setting
 import { openBoardPage } from "./board-harness";
 import { openSidebar } from "./harness";
 
-export async function setup(board: Page, sidebar: Page, width = 1400, scenario: "settings" | "agents" = "settings") {
+type Schedule = (callback: () => void, delay: number) => NodeJS.Timeout;
+
+export async function setup(board: Page, sidebar: Page, width = 1400, { scenario = "settings", schedule }: { scenario?: "settings" | "agents"; schedule?: Schedule } = {}) {
   const root = await mkdtemp(join(tmpdir(), "board-settings-ui-"));
   const bundle = join(root, "host.mjs");
-  buildSync({ entryPoints: ["dev/settings-review-host.ts"], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "silent" });
+  // Replace only the bundled host's timer, not Playwright's retry and timeout machinery.
+  buildSync({
+    entryPoints: ["dev/settings-review-host.ts"], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "silent",
+    ...(schedule && {
+      define: { setTimeout: "scheduleHostTimer" },
+      banner: { js: "let scheduleHostTimer = globalThis.setTimeout; export function setScheduler(next) { scheduleHostTimer = next; }" },
+    }),
+  });
   // Playwright's loader cannot import the worker's JSON dependency; load an isolated Node bundle instead.
-  const { settingsReviewHost } = await import(pathToFileURL(bundle).href) as { settingsReviewHost: typeof SettingsReviewHost };
+  const { settingsReviewHost, setScheduler } = await import(pathToFileURL(bundle).href) as {
+    settingsReviewHost: typeof SettingsReviewHost; setScheduler?: (schedule: Schedule) => void;
+  };
+  if (schedule) setScheduler!(schedule);
   const host = settingsReviewHost(root, (event, value) => {
     if (event === "changed") void board.evaluate(() => {
       (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();

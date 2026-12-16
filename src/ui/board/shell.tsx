@@ -25,7 +25,7 @@ function LeaveDialog({ message, choose }: { message: string; choose(choice: Leav
 
 type ShellNavigation = { go: BoardGo; hasTab(tab: BoardTab): boolean; changeScope(change: () => void, projectId?: string): void };
 
-export function BoardShell({ registry, initialRoute, subscribeNavigation, subscribeScope, scope, refreshKey = 0, renderHeader, overview }: {
+export function BoardShell({ registry, initialRoute, subscribeNavigation, subscribeScope, scope, refreshKey = 0, renderHeader, renderOverview }: {
   registry: BoardTabs;
   initialRoute?: BoardRoute;
   subscribeNavigation?: (go: (route: BoardRoute) => void) => () => void;
@@ -33,7 +33,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   scope: BoardScope;
   refreshKey?: number;
   renderHeader(navigation: ShellNavigation & { tab: BoardTab }): ReactNode;
-  overview?: ReactNode;
+  renderOverview?(navigation: ShellNavigation): ReactNode;
 }) {
   const tabs = readyTabs(registry);
   const limits = useBoardLimits();
@@ -75,7 +75,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
     }
     change();
   });
-  const move = (action: BoardAction) => {
+  const move = (action: BoardAction, resetView = false) => {
     const destination = action.type === "go" ? action.route.tab : action.type === "tab" ? action.tab : back?.from;
     if (!destination || !registry[destination]) return;
     const navigate = () => {
@@ -84,7 +84,8 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
       if (restore) setViews((previous) => ({ ...previous, [restore.tab]: restore.snapshot }));
       else if (action.type === "go") {
         const target = action.route;
-        if ((target.tab === "archive" && target.run)
+        if (resetView
+          || (target.tab === "archive" && target.run)
           || (target.tab === "activity" && (target.item || target.run || target.kind))
           || (target.tab === "workstreams" && (target.projectId || target.workstream || target.block || target.edit || target.problems))
           || (target.tab === "teams" && (target.projectId || target.team || target.step !== undefined))) {
@@ -97,17 +98,18 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   };
   const go: BoardGo = (target, options) => move(options
     ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
-    : { type: "go", route: target });
+    : { type: "go", route: target }, options?.resetView);
   const inbound = useRef({ go, changeScope });
   useLayoutEffect(() => { inbound.current = { go, changeScope }; });
   useEffect(() => subscribeNavigation?.((target) => inbound.current.go(target)), [subscribeNavigation]);
   useEffect(() => subscribeScope?.((change, projectId) => inbound.current.changeScope(change, projectId)), [subscribeScope]);
   const active = tabs.find(({ id }) => id === route.tab);
   const Component = registry[route.tab]?.Component;
+  const controls: ShellNavigation = { go, hasTab: (id) => Boolean(registry[id]), changeScope };
   return <BoardLimitsContext.Provider value={limits}><main className="fb-shell">
-    {renderHeader({ go, hasTab: (id) => Boolean(registry[id]), changeScope, tab: route.tab })}
+    {renderHeader({ ...controls, tab: route.tab })}
     {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
-    {active && route.tab === "overview" && overview}
+    {active && route.tab === "overview" && renderOverview?.(controls)}
     {active && Component ? <section key={active.id} aria-label={active.label}>
       <LeaveGuardContext.Provider value={register}>
         <Component scope={scope} route={route} go={go} refreshKey={refreshKey} viewState={views[route.tab]}

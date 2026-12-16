@@ -1,14 +1,14 @@
 - main:
   - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 5"
+  - button "Pause all projects"
+  - button "Refresh"
   - text: All projects Paused 1 of 3 9 in flight
   - tablist:
     - tab "This project"
     - tab "All projects" [selected]
   - status: 1 of 3 projects paused. Nothing new starts; running teams finish their stage.
-  - status: Updated 2 min ago
-  - button "Waiting on you · 5"
-  - button "Pause all projects"
-  - button "Refresh"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"

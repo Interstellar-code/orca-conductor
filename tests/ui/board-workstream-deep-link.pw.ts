@@ -80,16 +80,19 @@ test("switching to a workstream with identical bounds resets the camera", async 
   const intakeOffset = () => canvas.getByRole("button", { name: "Intake", exact: true }).evaluate((node) =>
     node.getBoundingClientRect().left - node.closest(".wf-canvas")!.getBoundingClientRect().left);
   const zoom = () => canvas.locator(".react-flow__viewport").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
-  await expect.poll(intakeOffset).toBeCloseTo(12, 0);
+  await expect.poll(intakeOffset).toBeGreaterThan(0);
+  const fitted = await zoom();
+  expect(fitted).toBeLessThan(.8);
+  const fittedOffset = await intakeOffset();
   await page.getByRole("button", { name: "Zoom out", exact: true }).click();
   await page.getByRole("button", { name: "Pan right", exact: true }).click();
-  await expect.poll(zoom).toBeLessThan(.8);
+  await expect.poll(zoom).toBeLessThan(fitted);
   await expect.poll(intakeOffset).toBeLessThan(0);
   const mirror = page.getByRole("navigation", { name: "Workstreams" }).getByRole("button", { name: "Mirror", exact: true });
   await mirror.click();
   await expect(mirror).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(zoom).toBeCloseTo(.8, 3);
-  await expect.poll(intakeOffset).toBeCloseTo(12, 0);
+  await expect.poll(zoom).toBeCloseTo(fitted, 3);
+  await expect.poll(intakeOffset).toBeCloseTo(fittedOffset, 0);
 });
 
 test("wheeling over the canvas zooms it instead of scrolling the board", async ({ page }) => {

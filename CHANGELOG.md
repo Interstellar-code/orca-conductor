@@ -8,9 +8,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.12.9] - 2026-12-16
+### Fixed
+- The Factory flow on the Overview draws arrows from Conductor to idle Shared teams and to direct runs, like those to workstream teams ([#261](https://github.com/Interstellar-code/orca-conductor/pull/261)).
+
+See the [0.12.9 release notes](docs/releases/0.12.9.md).
+
+## [0.12.8] - 2026-12-16
+### Changed
+- Orca downloads only the files the plugin needs: 45 files and about 10.6 MB instead of the full repository at about 49 MB. Releases are published to a small `install` branch; `main` stays the full source. From this release the tag `vX.Y.Z` names the commit on `install` and `source/vX.Y.Z` the commit on `main` ([#259](https://github.com/Interstellar-code/orca-conductor/pull/259)).
+
+No change to how Conductor works. See the [0.12.8 release notes](docs/releases/0.12.8.md).
+
+## [0.12.7] - 2026-12-16
+### Changed
+- The Factory Board Archive follows its approved design: one filter line, a full-height list and detail, clearer actions, and empty states that say what to do ([#257](https://github.com/Interstellar-code/orca-conductor/pull/257)).
+
+### Fixed
+- Orca can install and update the plugin again: the repository had grown past Orca's 52,428,800-byte limit, so 0.12.6 could not be installed. Tracked PNGs are recompressed losslessly, and a test now fails before the limit is reached.
+- Archive notes show bold text, lists and headings instead of raw Markdown, and no longer repeat the run's title ([#257](https://github.com/Interstellar-code/orca-conductor/pull/257)).
+
+See the [0.12.7 release notes](docs/releases/0.12.7.md).
+
+## [0.12.6] - 2026-12-16
+Orca cannot install this version; use 0.12.7.
+
+### Added
+- Edit Intake, Archive, Gates and guardrails, and Decisions settings on the Factory Board. The sidebar shows old and new values and must confirm before anything is saved ([#251](https://github.com/Interstellar-code/orca-conductor/pull/251)).
+- Direct runs on the Overview: live runs started outside a workstream, each opening in the Runs tab ([#253](https://github.com/Interstellar-code/orca-conductor/pull/253)).
+- Teams page actions: edit teams, presets and sessions, delete safely, and pick a team ([#246](https://github.com/Interstellar-code/orca-conductor/pull/246)).
+- Factory flow badges on the Overview filter the diagram to one group ([#254](https://github.com/Interstellar-code/orca-conductor/pull/254)).
+- `npm run demo`: a clickable demo of the sidebar and board with an Old/New switch ([#248](https://github.com/Interstellar-code/orca-conductor/pull/248)).
+
 ### Changed
 - Plan review is one pass by a separate reviewer who did not write the plan. It replaces the two EGM verdicts and needs no extra skill. The plan header is now `Review: required`; `egm-required` is still read as the same. Import needs one passing `review` verdict for the exact plan bytes, so plans with only the old `egm` and `readiness` verdicts need a new review. Old passes never count; an old failed verdict for the exact current bytes still blocks, and a malformed old verdict line is refused. The Plan review team no longer has an `egm-check` role, and the Development workstream's Planning stage no longer names the EGM skills.
 - Projects with their own copy of the Plan review team (`.conductor/teams/plan-review.team.json`) or the Development workstream (`.conductor/workstreams/development.flow.json`) must update those copies: remove the `egm-check` role and the `egm-draft` and `egm-review` skills, and have the reviewer return the single `review` verdict. Conductor does not change project copies.
+- Teams, Runs, Settings and Activity on the Factory Board follow their approved designs ([#245](https://github.com/Interstellar-code/orca-conductor/pull/245), [#247](https://github.com/Interstellar-code/orca-conductor/pull/247), [#250](https://github.com/Interstellar-code/orca-conductor/pull/250), [#252](https://github.com/Interstellar-code/orca-conductor/pull/252)).
+- The board's project switch sits at the right of the badge row, and the Workstreams block palette has the design's markers and help text ([#254](https://github.com/Interstellar-code/orca-conductor/pull/254)).
+- This repository tracks its own stage teams ([#249](https://github.com/Interstellar-code/orca-conductor/pull/249)).
+
+### Fixed
+- Open factory, Open Teams and Open Archive switch to the workspace the board opens in; from a worktree the click seemed to do nothing ([#248](https://github.com/Interstellar-code/orca-conductor/pull/248)).
+- The header and Overview counts refresh on changes and every 15 seconds, so "Waiting on you" no longer stays after an approval ([#251](https://github.com/Interstellar-code/orca-conductor/pull/251)).
+- Workstreams Fit shows the whole flow; "All projects" keeps the project you were viewing; the automations count includes only those switched on; the last approval message goes away after 5 minutes unless it can be undone ([#254](https://github.com/Interstellar-code/orca-conductor/pull/254)).
+- Shortened text no longer cuts an emoji in half, which made `orca-conductor sessions --json` unreadable for strict JSON readers such as `jq` ([#255](https://github.com/Interstellar-code/orca-conductor/pull/255)).
+
+See the [0.12.6 release notes](docs/releases/0.12.6.md).
 
 ## [0.12.5] - 2026-12-15
 ### Added

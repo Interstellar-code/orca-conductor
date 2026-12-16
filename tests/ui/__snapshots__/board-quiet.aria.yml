@@ -1,12 +1,12 @@
 - main:
   - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 0"
+  - button "Refresh"
   - text: web Running 0 in flight
   - tablist:
     - tab "This project" [selected]
     - tab "All projects"
-  - status: Updated 2 min ago
-  - button "Waiting on you · 0"
-  - button "Refresh"
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"
@@ -21,7 +21,8 @@
     - term: Intake
     - definition: Intake off
     - term: Automations
-    - definition: never run
+    - definition:
+      - button "Automations off"
     - term: In flight
     - definition: 0 items
     - term: Shipped this week

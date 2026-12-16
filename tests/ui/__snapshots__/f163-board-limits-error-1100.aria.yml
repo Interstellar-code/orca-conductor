@@ -1,10 +1,10 @@
 - heading "Software factory" [level=1]
+- status: Updated 2 min ago
+- button "Waiting on you · 3"
+- button "Refresh"
 - text: web Running 6 in flight
 - status: Limits unknown
 - button "Retry"
 - tablist:
   - tab "This project" [selected]
   - tab "All projects"
-- status: Updated 2 min ago
-- button "Waiting on you · 3"
-- button "Refresh"

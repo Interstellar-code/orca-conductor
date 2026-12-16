@@ -112,7 +112,7 @@ export const ITEM_STATE_ICONS = {
 } as const;
 
 export const HANDOFF_LIVE_MS = 30_000;
-export type OverviewNodeId = "github" | "manual" | "conductor" | "you" | "automation" | `team:${string}`;
+export type OverviewNodeId = "github" | "manual" | "conductor" | "you" | "automation" | `team:${string}` | `run:${string}`;
 export type OverviewEdgeKind = "issues" | "requests" | "waiting" | "approved" | "start" | "done" | "escalated" | "shipped" | "tick";
 export interface OverviewEdge {
   id: string;
@@ -139,6 +139,14 @@ export interface OverviewGroup {
   shared: boolean;
   teams: OverviewTeam[];
 }
+export interface OverviewDirectRun {
+  id: string;
+  team: string | null;
+  title: string;
+  status: "working" | "waiting" | "needs";
+  startedAt: string;
+  tasks: { done: number; total: number };
+}
 export interface BoardOverviewView {
   at: string;
   since: string;
@@ -149,8 +157,9 @@ export interface BoardOverviewView {
   you: { waiting: number; approvedToday: number };
   automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean };
   groups: OverviewGroup[];
+  directRuns: OverviewDirectRun[];
   edges: OverviewEdge[];
-  errors: { events: string | null; teams: string | null };
+  errors: { events: string | null; teams: string | null; directRuns: string | null };
 }
 
 export interface CapacityView {
