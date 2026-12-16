@@ -11,7 +11,7 @@ export type WorkstreamNode = Node<{ view: FlowNode; branches: readonly FlowLink[
 export type WorkstreamEdge = Edge<{ layout: EdgeLayout; from: FlowNode; to: FlowNode; live: boolean }>;
 
 function FlowBlock({ id, data: { view, branches, editable, problems }, selected }: NodeProps<WorkstreamNode>) {
-  const { w, h, kind, mode, stage, title, lines, tags, live, tone, target } = view;
+  const { w, h, kind, mode, stage, title, lines, tags, skillWarnings, live, tone, target } = view;
   const diamond = kind === "decision" || kind === "gate" || (kind === "command" && mode === "check");
   const pill = kind === "start" || kind === "end" || kind === "external";
   const icon = icons[kind];
@@ -34,7 +34,12 @@ function FlowBlock({ id, data: { view, branches, editable, problems }, selected 
       </div>
       {kind === "team" ? <>
         <span className="wf-node-detail wf-node-mono">{lines[0]}</span>
-        {tags.length > 0 && <div className="wf-node-tags">{tags.map((tag, i) => <span className="wf-node-tag" key={i}>{tag}</span>)}</div>}
+        {tags.length > 0 && <div className="wf-node-tags">{tags.map((tag, i) => {
+          const warning = skillWarnings?.find(item => item.name === tag);
+          const tone = warning ? warning.allMissing ? " wf-node-tag-missing" : " wf-node-tag-partial" : "";
+          return <span className={`wf-node-tag${tone}`} key={i}
+            title={warning && t(warning.allMissing ? "skills.stageNotInstalled" : "skills.stagePartlyInstalled")}>{tag}</span>;
+        })}</div>}
         <div className="wf-node-foot"><span className="wf-node-detail">{lines[1]}</span>{livePill}</div>
       </> : <>
         {lines.map((line, i) => line && <span className={`wf-node-detail${kind === "command" && i === 0 ? " wf-node-mono" : ""}`} key={i}>{line}</span>)}

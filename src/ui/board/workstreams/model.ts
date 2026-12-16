@@ -1,11 +1,14 @@
 import type { CapacityView } from "../../../shared/board-views";
 import { countFlowBlocks } from "../../../shared/flow-presets";
 import { resolveCommand, type FactoryCommand, type ResolvedDecisionPoint } from "../../../shared/factory-settings";
+import { skillStatus, type SkillProblem, type SkillsView } from "../../../shared/skills";
+import { TEAM_SUFFIX } from "../../../shared/team";
 import type { WorkstreamBlockView, WorkstreamLiveState, WorkstreamRunningItem, WorkstreamsView } from "../../../shared/views";
 import { stageNumbers, type Flow, type FlowBlock } from "../../../shared/workstream-flow";
 import type { FlowProblem } from "../../../shared/workstream-validate";
 import { t } from "../../i18n";
 import { deriveHandles, edgeStyleOf } from "./edge-layout";
+import type { EditContext } from "./inspector-shell";
 
 // Widths follow the prototype; heights for content-sized rectangles and pills are
 // layout estimates until the renderer measures them. Diamonds have fixed sizes.
@@ -13,6 +16,8 @@ export const NODE_SIZE = { team: [250, 120], decision: [176, 176], gate: [150, 1
 
 type LiveBlock = Pick<WorkstreamBlockView, "id" | "stage" | "live">;
 type LiveView = Pick<WorkstreamsView["workstreams"][number], "summary" | "problems" | "running"> & { blocks: LiveBlock[] };
+type DraftTeam = EditContext["teams"][number];
+export type StageSkillWarning = Pick<SkillProblem, "name" | "agents" | "allMissing">;
 export interface FlowModelInput {
   flow: Flow;
   id?: string;
@@ -22,11 +27,14 @@ export interface FlowModelInput {
   settings?: { decisions: ResolvedDecisionPoint[]; settings: { commands: FactoryCommand[] } } | null;
   showRuns?: boolean;
   flows?: Record<string, Flow>;
+  skills?: SkillsView | null;
+  draftTeams?: readonly DraftTeam[];
   now?: number;
 }
 export interface FlowNode {
   id: string; kind: FlowBlock["kind"] | "external"; x: number; y: number; w: number; h: number;
   title: string; lines: string[]; tags: string[]; tone: string; stage?: string; live?: NonNullable<LiveBlock["live"]>;
+  skillWarnings?: readonly StageSkillWarning[];
   mode?: "check" | "run"; problem?: FlowProblem; target?: { workstream: string; block: string };
 }
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
@@ -76,8 +84,43 @@ function blockLines(block: FlowBlock, input: FlowModelInput): string[] {
   return lines;
 }
 
+function findDraftTeam(teams: readonly DraftTeam[], reference: string): DraftTeam | undefined {
+  if (!reference) return;
+  if (reference.startsWith("preset:")) return teams.find(team => team.source === "preset" && team.id === reference.slice(7));
+  const key = reference.toLowerCase();
+  const file = teams.find(team => team.source === "file" && (
+    team.file === reference || team.name.toLowerCase() === key || team.file.toLowerCase().endsWith(`/${key}${TEAM_SUFFIX}`)
+  ));
+  if (file) return file;
+  const presets = teams.filter(team => team.source === "preset");
+  const byId = presets.find(team => team.id === reference);
+  if (byId) return byId;
+  const titles = presets.filter(team => team.name.toLowerCase() === key);
+  const matches = titles.length ? titles : presets.filter(team => team.name.toLowerCase().startsWith(key));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function draftSkillWarnings(scan: SkillsView["scan"], block: Extract<FlowBlock, { kind: "team" }>, teams: readonly DraftTeam[]): StageSkillWarning[] | undefined {
+  const team = findDraftTeam(teams, block.team);
+  if (!team) return;
+  const agents = [...new Set([team.lead.agent, ...team.roles.map(role => role.agent)])];
+  return block.skills.flatMap(name => {
+    const missing = agents.filter(agent => skillStatus(scan, agent, name) === "missing");
+    return missing.length ? [{ name, agents: missing, allMissing: missing.length === agents.length }] : [];
+  });
+}
+
 export function buildFlowModel(input: FlowModelInput) {
-  const { flow, live } = input;
+  const { flow, live, id, skills, draftTeams } = input;
+  const published = new Map<string, StageSkillWarning[]>();
+  for (const warning of skills?.problems ?? []) {
+    const { route } = warning;
+    if (warning.kind !== "skill" || route.tab !== "workstreams" || route.workstream !== id || !route.block) continue;
+    const list = published.get(route.block);
+    if (list) list.push(warning);
+    else published.set(route.block, [warning]);
+  }
+  const saved = draftTeams && id ? input.flows?.[id]?.blocks : undefined;
   const problems = [...(input.problems ?? [])];
   for (const problem of live?.problems ?? []) {
     if (!problems.some((existing) => existing.blockId === problem.blockId && existing.code === problem.code && existing.text === problem.text)) problems.push(problem);
@@ -91,9 +134,19 @@ export function buildFlowModel(input: FlowModelInput) {
   const nodes: FlowNode[] = flow.blocks.map((block) => {
     const [w, h] = block.kind === "command" && block.mode === "check" ? NODE_SIZE.decision : NODE_SIZE[block.kind];
     const current = show ? liveById.get(block.id)?.live : null;
+    let skillWarnings: readonly StageSkillWarning[] | undefined;
+    if (block.kind === "team" && block.skills.length && skills) {
+      const original = saved?.find(row => row.id === block.id);
+      const sameTeam = original?.kind === "team" && original.team === block.team;
+      const sameSkills = sameTeam && block.skills.every(name => original.skills.includes(name));
+      skillWarnings = !draftTeams || sameSkills
+        ? published.get(block.id)?.filter(warning => block.skills.includes(warning.name))
+        : draftSkillWarnings(skills.scan, block, draftTeams);
+    }
     return { id: block.id, kind: block.kind, x: block.x, y: block.y, w, h, title: block.title,
       lines: blockLines(block, input), tags: block.kind === "team" ? block.skills : [], tone: block.kind === "decision" || (block.kind === "command" && block.mode === "check") ? "primary" : block.kind,
       ...(block.kind === "command" && { mode: block.mode }), ...(block.kind === "team" && stageOf[block.id] && { stage: stageOf[block.id] }),
+      ...(skillWarnings?.length && { skillWarnings }),
       ...(current && current.items > 0 && { live: current }), ...(problems.find((p) => p.blockId === block.id) && { problem: problems.find((p) => p.blockId === block.id) }) };
   });
   const edges = flow.links.flatMap((link) => {
