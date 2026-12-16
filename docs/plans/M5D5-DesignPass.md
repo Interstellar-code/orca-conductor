@@ -9,7 +9,7 @@ Team: .conductor/teams/m5-build.team.json
 
 ## Goal
 
-G1: `Factory.dc.html` and `app.tsx` draw again every element the umbrella (section 3) gives to F16.3, F17.1, F17.2, F18 and F19, with the umbrella's changes, and `boardHidden` no longer lists them.
+G1: `Factory.dc.html` and `app.tsx` draw again every element the umbrella (section 3) gives to F16.3, F17.1, F17.1b, F17.2, F18 and F19, with the umbrella's changes, and `boardHidden` no longer lists them.
 G2: No Ubuntu text, host column or host choice, no "conductor chat", and no Jev, Commands, UI testing or Telegram element comes back with the restored parts.
 G3: Stall watch and Daily digest read "Conductor · no agent"; Capacity lists a cap per workstream the project has; Notifications has the item-state legend and no chat line; a quiet-hours banner exists; the escalation reasons `out-of-credits`, `agent-off` and `stalled` are drawn.
 G4: `canvas.json` parses, `boardHidden` keeps only the rows that belong to M6, v2 or later, and `DesignSystem.dc.html` is byte-identical.
@@ -23,7 +23,7 @@ D5 undoes, for four cards only, what [M4 D4](./M4D4-DesignPass.md) removed. D4 d
 
 D4 is on main: the `boardHidden` note in `canvas.json` names the pre-D4 commit, `a687b1b7911d3d3020b499e612a286877fbbb074`, in its `source` field and its text. That commit is the source for every restored element. D4 pointed its restore at "F16 to F22 restore their part from the pre-D4 commit when their plan says so"; this plan is that plan for F16 to F19.
 
-Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data; the Jev call on "wait or switch" and the Jev line under "When a member runs out" stay hidden until F22. Search both versions by the quoted string, not by line number. Later M4 work also changed the board: its Settings tab is read-only (a "Read-only" badge, no switches, columns Configured trigger, Runs as configured and Status). Controls come back with this plan, in the pre-D4 board's style. D5 draws no save or confirm step and waits for no Settings PR: PR 1 (`docs/plans/BoardSettingsPolish.md`, branch `board/ui-polish`) is read-only and does not touch the canvas files. In the product the board proposes a change and the verified sidebar confirms it (Rohit, 2026-12-16); that shared flow is PR 2 (`docs/plans/BoardSettingsProposeConfirm.md`, branch `board/ui-polish`, not merged yet). Only the feature plans' Settings code waits for these PRs.
+Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data; the Jev call on "wait or switch" and the Jev line under "When a member runs out" stay hidden until F22. Search both versions by the quoted string, not by line number. Later M4 work also changed the board: the Settings tab it draws is read-only (a "Read-only" badge, no switches, columns Configured trigger, Runs as configured and Status). Controls come back with this plan, in the pre-D4 board's style. D5 draws no save or confirm step and waits for no Settings PR: PR 1 (#250, `docs/plans/BoardSettingsPolish.md`) and PR 2 (#251) are merged to `origin/main` and did not touch the canvas files. In the product the board proposes a change and the verified sidebar confirms it (Rohit, 2026-12-16); that shared flow is PR 2 (`docs/plans/BoardSettingsProposeConfirm.md`). Only the feature plans' Settings code needs these PRs.
 
 ## Requirements
 
@@ -40,7 +40,7 @@ Hidden, not faked still holds. After D5 the board draws M5 elements from M5 data
 1. The source of truth for every restored element is the pre-D4 commit, not memory or the umbrella's prose; where the umbrella names a change (Changes table) the umbrella wins. (applies to: 2, 3, 4)
 2. Restore whole only the sections D4 deleted: Settings › Agents, Capacity, Notifications, Skills and the Limit messages drawer. In sections D4 kept and rewrote (header, Automations, Gates, Decisions, Approvals card, Runs embed, Activity, Overview, role panel, gate panel), port the hidden rows into D4's version; never replace the section. Task 7 checks D4's other edits there are unchanged. (applies to: 2, 3, 4)
 3. Settings group names: D4 left Factory (Automations, Intake, Archive) and Safety (Gates and guardrails, Decisions). D5 makes Factory hold Automations, Intake, Capacity, Notifications and Archive (as on the pre-D4 board, F15.1 Screens 2 and F17.1), and adds a group "Agents and tools" holding Agents and Skills. "Capacity and hosts" is renamed "Capacity" in every place. (applies to: 3, 6)
-4. The Agents section keeps the agent table with its On switch, models and default effort, and the "At once" column (F17.1), which reads the same Capacity numbers (umbrella 3.8; 0 to 6, 0 means none, counted across this Mac). Its "Jev makes this call first" note is not restored (F22); the rule line reads "This rule applies: Decisions are off". (applies to: 3)
+4. The Agents section keeps the agent table with its On switch, models and default effort, and the "At once" column (F17.1b), which reads the same Capacity numbers (umbrella 3.8; 0 to 6, 0 means none, counted across this Mac). Its "Jev makes this call first" note is not restored (F22); the rule line reads "This rule applies: Decisions are off". (applies to: 3)
 5. Stall watch and Daily digest rows keep their pre-D4 description and last-run text; the "Runs as configured" cell reads "Conductor · no agent" and is text, not a picker (umbrella decision 2; same form as D4's F14 for the other rows). (applies to: 3)
 6. The quiet-hours banner is new, so there is no pre-D4 source: it reuses the paused banner's markup and tone and reads "Quiet hours until 07:00: nothing new starts". The pause banner wins when both hold. (applies to: 2)
 7. The escalation reasons are drawn as Approvals cards in the existing escalation card style, each with its heading, one sentence and the actions F10's table will hold; the sentences and actions are one wording table in the Changes table, which F16.2, F16.3 and F17.2 copy. (applies to: 2)
@@ -101,7 +101,7 @@ Feature plans cite this table by row id. "Board" is `Factory.dc.html`, "app" is 
 | R16.3d | F16.3 | Run report member "out of credits", "replaced", "Members 4 · 1 replaced", legend (board, Runs report embed). |
 | R16.3e | F16.3 | Activity row "Moved ui from … to …" (board, Activity). |
 | R16.3f | F16.3 | Overview team-card state "out of credits" / "waiting for a reset" (board, Overview). |
-| R17.1a | F17.1 | "6 of 6 slots" on the strip and the header count (board). |
+| R17.1a | F17.1, live with F17.1b | "6 of 6 slots" on the strip and the header count (board). |
 | R17.2c | F17.2 | Activity "Stall watch nudged bug-fix …"; the `stalled` escalation card (board). |
 | R18b | F18 | Daily digest row in Automations ("Conductor · no agent") and the Activity "Daily digest" row (board). |
 | R19b | F19 | Run report member chip "Skills: …" (board, Runs report embed). |
@@ -113,7 +113,7 @@ Feature plans cite this table by row id. "Board" is `Factory.dc.html`, "app" is 
 | R16.3b | F16.3 | Settings › Agents: agent table without the "At once" column (that column is R17.1b), Fallback chains, "When a member runs out", Limit messages drawer (board, Settings). |
 | R16.3g | F16.3 | Settings › Decisions `stuck` row (board). |
 | R16.3h | F16.3 | Role panel "Fallback model" (app, Teams). |
-| R17.1b | F17.1 | Settings › Capacity in Factory (Items in flight, per-workstream caps 0 to 6) and the "At once" column and "lowest limit wins" note in Agents (board, Settings). |
+| R17.1b | F17.1 (Capacity), F17.1b (At once column) | Settings › Capacity in Factory (Items in flight, per-workstream caps 0 to 6) and the "At once" column and "lowest limit wins" note in Agents (board, Settings). |
 | R17.2a | F17.2 | Quiet hours block in Automations; the quiet-hours banner (board, Settings and header). |
 | R17.2b | F17.2 | Stall watch row ("Conductor · no agent"); Overview "nudges teams" (board). |
 | R17.2d | F17.2 | Third limit in the Gates note (board, Settings). |
@@ -143,7 +143,7 @@ K1 — the commit named in `boardHidden` is not in the builder's clone, so D5 ha
 K2 — a restored block pulls in Jev, Ubuntu or "conductor chat" text with it — level 3 — guard: rg scans after every task, Requirement 5 — task 2
 K3 — a restored or ported block binds to a script value D4 removed, or leaves one unbound — level 3 — guard: restore the block and its script values in one commit, `node --check` on the extracted `data-dc-script` after each task — task 3
 K4 — feature states boards collide with D4 — level 2 — guard: preserve D4 slots, use y 6200 below its maximum occupied bottom y 6100, and check the full merged manifest and rendered layout — task 6
-K5 — another branch edits `Factory.dc.html` while D5 runs (a control mockup for Settings PR 2 may) — level 2 — guard: D5 owns the canvas files until it merges; task 1 records the state of the board, and if it changed, the lead keeps the newer shell and re-applies the restore — task 1
+K5 — another branch edits `Factory.dc.html` while D5 runs (Settings PR 2 is merged and did not) — level 2 — guard: D5 owns the canvas files until it merges; task 1 records the state of the board, and if it changed, the lead keeps the newer shell and re-applies the restore — task 1
 K6 — `WorkstreamFlow.js` rebuild produces unrelated diff (tool versions) — level 2 — guard: baseline rebuild diff empty before any edit — task 1
 
 ## Open Questions
@@ -241,7 +241,7 @@ Q3 — What happens to the page-level "Read-only" badge in Settings once D5 rest
 
 1. Jev rows, the Jev line under "When a member runs out", decision modes and thresholds, and the "switched ui instead of waiting" decision row: F22 (M6).
 2. Run command and Settings › Commands: F20 (M6). UI testing, the UI check evidence and screenshots: F21 (M6). Telegram: v2.
-3. The five feature plans draw and register their own states boards in D5's reserved row at y 6200, x = 1480 × n (F16.3 0, F17.1 1, F17.2 2, F18 3, F19 4); D5 adds no board there.
+3. The five feature plans draw and register their own states boards in D5's reserved row at y 6200, x = 1480 × n (F16.3 0, F17.1 1, F17.2 2, F18 3, F19 4; F17.1b adds to F17.1's board); D5 adds no board there.
 4. Any `src/`, `dev/` or `tests/` change, and `tests/ui` snapshots: the feature plans own them.
 5. Redrawing the Language switch: no owner (umbrella 5.3 item 9, a later candidate).
 6. Publishing to the canvas and pushing: the owner's.

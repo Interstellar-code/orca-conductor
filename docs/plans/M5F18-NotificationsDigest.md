@@ -20,7 +20,7 @@ G6: Every new state has a harness scenario, a Playwright test and a design-canva
 
 Part of [M5: Runs unattended](./M5-RunsUnattended.md): section 2 (what M4 hands over), section 3.5, 3.7 and 3.8 (rows), section 4 "F18", and decisions 2 (worker, "Conductor · no agent"), 6 (Orca notification replaces "a line in the conductor chat") and 7 (digest delivery, nothing in the repo).
 
-Depends on: [M2F5.6](./M2F5.6-FactoryContracts.md) (events, `awaiting.code`), [M2F6](./M2F6-Intake.md) (GitHub client), [M2F8](./M2F8-WorkstreamEngine.md) (`engine.onTick`), [M2F9](./M2F9-GatesAndPause.md) (gate and escalation events, pause), [M2F10](./M2F10-ApprovalsQueue.md) (cards), [M4F12.1](./M4F12.1-BoardShell.md) (`BoardRoute`, `ITEM_STATE_ICONS`), [M4F12.5](./M4F12.5-ActivityTab.md) (rows, targets), [M4F13.1](./M4F13.1-WorkstreamsDisplay.md) and [M4F13.2](./M4F13.2-WorkstreamsEdit.md) (gate panel), [M4F15.1](./M4F15.1-SettingsShellIntakeAutomations.md) (read-only Settings tab, `validateSettingsPatch` and `PATCHABLE_PATHS` in `src/shared/board-settings.ts`); all merged. Settings PR 1 (#250, merged to `origin/main` as `bffa18b`, read-only) delivers `src/ui/board/settings/sections/<id>.tsx` and `sections/index.ts`. Settings PR 2 (`docs/plans/BoardSettingsProposeConfirm.md`, branch `board/ui-polish`, not merged yet) delivers the save path, the path registry and `controls.tsx` (`Switch`, `Stepper`, `SelectField`, `TextField`, `FieldError`); its "Extension contract" rules every Settings task here. Settled by the owner: a control only edits a draft ("Not saved. Now: <old value>"), "Review changes" proposes all drafts of the project at once and the sidebar confirms or declines the whole; the board never saves directly. Tasks 6 to 8 wait for PR 2; Tasks 1 to 5 do not. `isRegistered(id)` is Task 7's; PR 1 does not export it. Within M5: F16.2 (the one schema commit with `notifications` and `digest`, the limit events), F16.3, F17.2 (`quietNow`, quiet hours, stall escalations) and the S2 spike findings T1 to T4 (click behaviour, loss while Orca is closed).
+Depends on: [M2F5.6](./M2F5.6-FactoryContracts.md) (events, `awaiting.code`), [M2F6](./M2F6-Intake.md) (GitHub client), [M2F8](./M2F8-WorkstreamEngine.md) (`engine.onTick`), [M2F9](./M2F9-GatesAndPause.md) (gate and escalation events, pause), [M2F10](./M2F10-ApprovalsQueue.md) (cards), [M4F12.1](./M4F12.1-BoardShell.md) (`BoardRoute`, `ITEM_STATE_ICONS`), [M4F12.5](./M4F12.5-ActivityTab.md) (rows, targets), [M4F13.1](./M4F13.1-WorkstreamsDisplay.md) and [M4F13.2](./M4F13.2-WorkstreamsEdit.md) (gate panel), [M4F15.1](./M4F15.1-SettingsShellIntakeAutomations.md) (read-only Settings tab, `validateSettingsPatch` and `PATCHABLE_PATHS` in `src/shared/board-settings.ts`); all merged. Settings PR 1 (#250, merged to `origin/main` as `bffa18b`, read-only) delivers `src/ui/board/settings/sections/<id>.tsx` and `sections/index.ts`. Settings PR 2 (#251, merged to `origin/main` as `f4d9f55`, `docs/plans/BoardSettingsProposeConfirm.md`) delivers the save path, the path registry and `controls.tsx` (`Switch`, `Stepper`, `SelectField`, `TextField`, `FieldError`); its "Extension contract" rules every Settings task here. Settled by the owner: a control only edits a draft ("Not saved. Now: <old value>"), "Review changes" proposes all drafts of the project at once and the sidebar confirms or declines the whole; the board never saves directly. Tasks 6 to 8 need PR 2 on the shared M5 branch through a merge of `origin/main`; Tasks 1 to 5 do not. `isRegistered(id)` is Task 7's; PR 1 does not export it. Within M5: F16.2 (the one schema commit with `notifications` and `digest`, the limit events), F16.3, F17.2 (`quietNow`, quiet hours, stall escalations) and the S2 spike findings T1 to T4 (click behaviour, loss while Orca is closed).
 
 Team: `m5-build`, as for all M5 features; two thirds of the work is worker code. `builder-ui` builds the screens (one section, one row, one view, one sentence) and `reviewer` does the board comparison (Task 13).
 
@@ -111,7 +111,7 @@ K3 — notifications are dropped while Orca is closed or hidden — level 3 — 
 K4 — the 18:00 slot is missed, doubled or wrong across DST or a sleeping Mac — level 3 — guard: wall-clock `dueSlots` tests across DST, once-per-day rule, 12 h late rule with "sent late" — task 5
 K5 — F17.2's `quietNow` is not shaped as assumed, so quiet hours do not defer, or a paused factory lets a night notification through — level 3 — guard: tests that pause alone never defers and quiet hours defer when paused, Gate 1 — task 2
 K6 — a limit swap and its escalation (or `limit-hit`) notify twice, or a gate spams during a long quiet night — level 2 — guard: Requirement 4 merge rule, the summary rule, tests with 5 and 20 due entries — task 2
-K7 — Settings PR 2 lands late, so the settings screens wait — level 2 — guard: worker tasks first; Tasks 6 to 8 start after it merges — task 7
+K7 — Settings PR 2 (merged to `origin/main`) reaches the shared M5 branch late, so the settings screens wait — level 2 — guard: worker tasks first; Tasks 6 to 8 start after the merge of `origin/main` — task 7
 
 ## Open Questions
 
@@ -162,7 +162,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 - After: 1
 - Files: `src/ui/strings.ts`, `src/shared/board-settings.ts`, `tests/board-settings.test.ts`, `dev/board-fixtures.ts`, `dev/board-notify-fixtures.ts`, `dev/fake-board-notify.js`, `dev/fake-board-orca.js`
 - Done when: `npm run typecheck` and `node build.mjs && node dev/build-board-harness.mjs` pass; every scenario of Design "Harness scenarios" loads with no "fake orca: no handler" console error; the path registry lists the six paths of Requirement 16 and `["digest", "at"]` as segments, each with section, label and value text.
-- Detail: after Settings PR 1 and PR 2 merge. The paths use PR 2's registry, with propose, card text, confirm and save cases in `tests/board-settings.test.ts`. PR 2's fake proposal call runs the real `validateSettingsPatch`.
+- Detail: needs Settings PR 1 and PR 2 on the shared M5 branch through a merge of `origin/main`. The paths use PR 2's registry, with propose, card text, confirm and save cases in `tests/board-settings.test.ts`. PR 2's `dev/settings-review-host.ts` runs the real review and file writer for the proposal.
 - Screens: states of all scenarios named in Design; board Factory.dc.html (Settings › Notifications, Automations)
 
 ### 7. Settings › Notifications section and legend
@@ -177,7 +177,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 - After: 6
 - Files: `src/ui/board/settings/automations-model.ts`, `src/ui/board/settings/sections/automations.tsx`
 - Done when: `npm run typecheck` and `npm run build` pass; `digest-row-on` shows "Every day at 18:00", "Conductor · no agent", "Yesterday, 18:00 · 3 shipped" and an on switch; `digest-row-off` shows "Off"; `digest-time-invalid` shows the message and blocks Review changes; a valid time drafts `["digest", "at"]`; the switch and "Something ships" show the same draft.
-- Detail: after Settings PR 1 and PR 2 merge and F17.2 task 6 (`TimeField`) is on the shared M5 branch; add a row, not a table (Requirement 18).
+- Detail: after Settings PR 1 and PR 2 (a merge of `origin/main`) and F17.2 task 6 (`TimeField`) are on the shared M5 branch; add a row, not a table (Requirement 18).
 - Screens: states digest-row-on, digest-row-off, digest-time-invalid; board Factory.dc.html (Settings › Automations) and FactoryNotifyStates.dc.html
 
 ### 9. Digest view, Activity row and route
@@ -246,7 +246,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 
 1. Before Task 2: S2 findings T1 and T2 are recorded (click behaviour and closed-app loss), and the plans of F16.2 (event names, schema keys) and F17.2 (`quietNow` shape) are read and Q2 is filled; any mismatch is listed in the lead's report. (proves: G1, G2, G3)
 2. After Tasks 1 to 5: `npm test -- tests/notify-shared.test.ts tests/notify.test.ts tests/notify-github.test.ts tests/digest.test.ts tests/digest-timer.test.ts` and `npm run typecheck` pass. (proves: G1, G2, G3, G4)
-3. Before Task 1: F16.2's schema commit is on the shared M5 branch. Before Tasks 6 to 8: Settings PR 1 and PR 2 have merged; before Task 8, F17.2 task 6 is on the shared M5 branch. (proves: G5)
+3. Before Task 1: F16.2's schema commit is on the shared M5 branch. Before Tasks 6 to 8: Settings PR 1 and PR 2 are on it too (a merge of `origin/main` with #251); before Task 8, F17.2 task 6 is on the shared M5 branch. (proves: G5)
 4. After Task 11: `npm run test:ui -- tests/ui/board-notify.pw.ts` passes at three widths with no Jev, conductor-chat or Ubuntu text. (proves: G5, G6)
 5. After Tasks 12 and 13: the comparison report lists only intended differences and `canvas.json` parses. (proves: G6)
 6. Before any PR: the lead runs `npm run typecheck`, `npm test`, `npm run build`, `node dev/build-board-harness.mjs`, `npm run test:ui` and `codegraph cycles` when indexed, and commits the regenerated `dist/`. (proves: G1, G2, G3, G4, G5, G6)
@@ -255,7 +255,7 @@ Q4 — Is the digest route `{ tab: "activity", digest }` or a tab of its own? �
 ## Not in scope
 
 1. Fallback chains, limit detection and the limit events themselves (F16.1, F16.2, F16.2b); the header chip and "Moved ui" rows (F16.3).
-2. Quiet hours settings, `startHold`, stall watch and its escalations (F17.2); Capacity (F17.1).
+2. Quiet hours settings, `startHold`, stall watch and its escalations (F17.2); Capacity (F17.1, F17.1b).
 3. Skills warnings (F19).
 4. Jev, "Decisions are off" notes and Jev rows (F22, M6); Run command and Settings › Commands (F20, M6); UI testing evidence (F21, M6).
 5. Telegram, email, Slack or any channel other than Orca notifications and the one GitHub comment (v2); a conductor chat (none exists, decision 6).
