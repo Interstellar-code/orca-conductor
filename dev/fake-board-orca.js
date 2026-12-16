@@ -5,7 +5,7 @@ import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fi
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail } from "./board-fixtures";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
-import { fakeBoardCapacity } from "./fake-board-capacity";
+import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -398,7 +398,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.workstreams":
             if (badWorkstreamSettings && input.projectId === workstreamProject.projectId) throw new Error(badWorkstreamSettings.error.message);
             return input.allProjects || input.projectId === workstreamProject.projectId
-              ? workstreams().live : { workstreams: [], teams: [] };
+              ? fakeCapacityWorkstreams(scenario, workstreams().live) : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
           case "api.boardRuns": {

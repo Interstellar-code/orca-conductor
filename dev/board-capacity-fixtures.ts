@@ -4,7 +4,13 @@ import { fixtureItems, fixtureNow, flowFixtures } from "./board-workstreams-fixt
 export const boardCapacityScenarios = [
   "slots-not-applied", "slots", "slots-all-projects", "slots-unavailable",
   "waiting-items", "waiting-many", "waiting-workstream", "waiting-agent", "waiting-settings", "waiting-unavailable",
+  "capacity", "capacity-full", "capacity-low", "capacity-no-workstreams", "capacity-file-damaged", "capacity-not-applied", "capacity-long-text",
 ] as const;
+
+export const capacityExtraWorkstreams = Array.from({ length: 7 }, (_, index) => ({
+  id: `extra-${index + 1}`,
+  name: index === 0 ? "A very long workstream name for cross-platform infrastructure migration and integration coordination across multiple teams" : `Extra workstream ${index + 1}`,
+}));
 
 type Wait = CapacityView["waiting"][number];
 const workstreamReason = "Waiting for a free slot (1 of 1 slots)";
@@ -38,16 +44,26 @@ const waits: Partial<Record<string, Wait[]>> = {
 
 export function boardCapacityFixture(scenario: string, project: BoardProjectView, projects: readonly BoardProjectView[], inFlight: number, partial: boolean): CapacityView {
   const index = projects.indexOf(project);
-  const used = index === 0 ? inFlight : index === 1 ? 2 : index === 2 ? 1 : 0;
+  const settingsScenario = scenario === "capacity" || scenario.startsWith("capacity-");
+  const used = index === 0 ? (scenario === "capacity-no-workstreams" ? 0 : inFlight) : index === 1 ? 2 : index === 2 ? 1 : 0;
   const max = scenario === "slots-all-projects" ? (index === 0 ? 6 : index === 1 ? 4 : index === 2 && !partial ? 2 : null)
     : scenario === "slots" && index === 0 ? 6 : null;
+  const settingsWorkstreams: CapacityView["workstreams"] = settingsScenario ? Object.entries(flowFixtures).sort(([a], [b]) => a.localeCompare(b)).map(([id, { flow }]) => ({
+    id, name: flow.name, used: fixtureItems[id]!.length,
+    cap: scenario === "capacity-file-damaged" ? null : scenario === "capacity-not-applied" ? 1 : id === "docs" ? 1 : scenario === "capacity-low" && id === "support" ? 0 : 3,
+  })) : [];
+  if (scenario === "capacity-long-text") settingsWorkstreams.push(...capacityExtraWorkstreams.map((workstream) => ({ ...workstream, used: 0, cap: 1 })));
   return {
     projectId: project.projectId,
-    inFlight: { used, max },
-    workstreams: index === 0 ? Object.entries(flowFixtures).map(([id, { flow }]) => ({
+    inFlight: { used, max: settingsScenario && index === 0 ? (scenario === "capacity-not-applied" || scenario === "capacity-file-damaged" ? null : scenario === "capacity-low" ? 2 : 6) : max },
+    workstreams: index === 0 ? (settingsScenario ? (scenario === "capacity-no-workstreams" ? [] : settingsWorkstreams) : Object.entries(flowFixtures).map(([id, { flow }]) => ({
       id, name: flow.name, used: used ? fixtureItems[id]!.length : 0, cap: scenario === "waiting-settings" ? null : 1,
-    })) : [],
-    agents: scenario === "waiting-agent" && index === 0 ? [{ agent: "claude", used: 3, max: 3, on: true }] : [],
+    }))) : [],
+    agents: index !== 0 ? [] : scenario === "waiting-agent" ? [{ agent: "claude", used: 3, max: 3, on: true }]
+      : settingsScenario && scenario !== "capacity-not-applied" && scenario !== "capacity-file-damaged" ? [
+        { agent: "claude", used: 2, max: 3, on: true },
+        { agent: "codex", used: 2, max: 5, on: true },
+      ] : [],
     waiting: index === 0 ? waits[scenario] ?? [] : [],
   };
 }
