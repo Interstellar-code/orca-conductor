@@ -44048,19 +44048,19 @@ var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead d
 var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id9, fallback }) => [id9, fallback]));
 var PATCHABLE_PATHS = [
   ...[
-    [["intake", "github", "enabled"], "intake", "GitHub intake"],
-    [["intake", "github", "label"], "intake", "GitHub label"],
-    [["intake", "github", "repository"], "intake", "GitHub repository"],
-    [["intake", "manual", "enabled"], "intake", "Manual intake"],
-    [["archive", "keepDays"], "archive", "Keep for"],
-    [["archive", "keepAtLeast"], "archive", "Keep at least"],
-    [["gates", "planApproval"], "gates", "Plan approval"],
-    [["gates", "reworkLimit"], "gates", "Rework limit"],
-    [["gates", "escalateAfterHours"], "gates", "Escalate after"]
+    [["intake", "github", "enabled"], "Intake", "GitHub issues"],
+    [["intake", "github", "label"], "Intake", "Label"],
+    [["intake", "github", "repository"], "Intake", "Repository"],
+    [["intake", "manual", "enabled"], "Intake", "Manual requests"],
+    [["archive", "keepDays"], "Archive", "Keep ended runs"],
+    [["archive", "keepAtLeast"], "Archive", "Always keep at least"],
+    [["gates", "planApproval"], "Gates and guardrails", "Plan approval"],
+    [["gates", "reworkLimit"], "Gates and guardrails", "Default rework limit"],
+    [["gates", "escalateAfterHours"], "Gates and guardrails", "Escalate after"]
   ].map(([path2, section, label]) => ({ path: path2, section, label: () => label, valueText: text2 })),
   ...Object.entries(decisionLabels).map(([id9, label]) => ({
     path: ["decisions", id9, "fallback"],
-    section: "decisions",
+    section: "Decisions",
     label: () => label,
     valueText: (value, path2) => {
       const resolved = value ?? decisionDefaults.get(path2[1]);
