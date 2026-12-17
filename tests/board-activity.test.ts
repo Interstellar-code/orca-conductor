@@ -12,7 +12,7 @@ const actions = {
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
-  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"], hidden: [] },
+  automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], digest: ["digest-built"], hidden: [] },
   github: { item: ["labeled"], run: ["comment-failed"], hidden: [] },
   team: { item: [], run: ["finished", "plan-approved"], hidden: [] },
   you: {
@@ -24,13 +24,15 @@ const actions = {
     ],
     hidden: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
   },
-} satisfies Record<FactoryEventKind, Record<"item" | "run" | "hidden", string[]>>;
+} satisfies Record<FactoryEventKind, Record<"item" | "run" | "hidden", string[]> & { digest?: string[] }>;
 
 test.each(Object.keys(actions) as FactoryEventKind[])("classifies all canonical %s events", (kind) => {
-  const { item, run, hidden } = actions[kind];
-  expect([...item, ...run, ...hidden].sort()).toEqual([...FACTORY_EVENT_ACTIONS[kind]].sort());
+  const group = actions[kind];
+  const { item, run, hidden } = group;
+  const digest = "digest" in group ? group.digest : [];
+  expect([...item, ...run, ...digest, ...hidden].sort()).toEqual([...FACTORY_EVENT_ACTIONS[kind]].sort());
   const filter = kind === "decision" ? "conductor" : kind;
-  for (const [order, visible] of [["item", item], ["run", run]] as const) {
+  for (const [order, visible] of [["item", item], ["run", run], ["digest", digest]] as const) {
     for (const action of visible) {
       const event = { kind, action, actor: "conductor" };
       expect(activityFilterOf(event), action).toBe(filter);

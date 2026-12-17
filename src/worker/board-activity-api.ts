@@ -158,8 +158,14 @@ export function boardActivity(deps: ActivityDeps) {
         else if (event.kind === "you" && event.action === "settings-changed") {
           if (projectId !== undefined && event.data?.section === "intake") target = { tab: "settings", section: "intake" };
         }
-        else if (targetOrderFor(event) === "item") target = await itemTarget(value) ?? runTarget(event.runId);
-        else target = runTarget(event.runId) ?? await itemTarget(value);
+        else {
+          const order = targetOrderFor(event);
+          if (order === "digest") {
+            const digest = event.data?.digestId;
+            if (typeof digest === "string" && digest.trim()) target = { tab: "activity", digest };
+          } else if (order === "item") target = await itemTarget(value) ?? runTarget(event.runId);
+          else target = runTarget(event.runId) ?? await itemTarget(value);
+        }
       } catch { target = null; }
       if ((event.itemId && failedItems.has(event.itemId)) || (target && input.tabs && !input.tabs.includes(target.tab))) target = null;
       const label = value ? itemLabel(value) : null;

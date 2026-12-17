@@ -111,7 +111,8 @@ export function boardSkillsView(scenario: string): SkillsView {
 }
 
 export function fixtureFor(scenario: BoardScenario) {
-  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects" || scenario === "quiet-banner-all-projects";
+  const digestLinks = scenario === "activity-digest-row" || (scenario.startsWith("digest-") && !scenario.startsWith("digest-row-") && scenario !== "digest-time-invalid");
+  const allProjects = digestLinks || scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects" || scenario === "quiet-banner-all-projects";
   const quiet = scenario === "quiet";
   const long = scenario === "long-text";
   const projects: BoardProjectView[] = [
@@ -197,9 +198,10 @@ export function fixtureFor(scenario: BoardScenario) {
   }
   function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
     let cards: ApprovalCard[] = [];
-    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting" || scenario.startsWith("digest-") || scenario === "activity-digest-row") && (input.allProjects || input.projectId === projectId)) {
+    const approvalProject = digestLinks ? "api" : projectId;
+    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting" || digestLinks) && (input.allProjects || input.projectId === approvalProject)) {
       const base = {
-        revision: "1", project: { id: projectId, name: "web", path: null }, where: { workstream: null, stage: null, text: "" },
+        revision: "1", project: { id: approvalProject, name: approvalProject, path: null }, where: { workstream: null, stage: null, text: "" },
         item: null, since: ago(5), waitingSeconds: 300, continuation: null, escalation: null, decision: null, route: null,
         evidence: null, advice: null, run: null, worktreePath: null, links: [], retryModel: null,
       };

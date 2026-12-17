@@ -84,7 +84,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
   const boardSample = requested === "board" || requested === "direct-demo";
-  const activityScene = boardSample || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
+  const activityScene = boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
+    || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);

@@ -86,7 +86,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
         const target = action.route;
         if (resetView
           || (target.tab === "archive" && target.run)
-          || (target.tab === "activity" && (target.item || target.run || target.kind))
+          || (target.tab === "activity" && !target.digest && (target.item || target.run || target.kind))
           || (target.tab === "workstreams" && (target.projectId || target.workstream || target.block || target.edit || target.problems))
           || (target.tab === "teams" && (target.projectId || target.team || target.step !== undefined))) {
           setViews((previous) => ({ ...previous, [target.tab]: undefined }));
@@ -108,7 +108,8 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   const controls: ShellNavigation = { go, hasTab: (id) => Boolean(registry[id]), changeScope };
   return <BoardLimitsContext.Provider value={limits}><main className="fb-shell">
     {renderHeader({ ...controls, tab: route.tab })}
-    {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from} onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move({ type: "back" })} />}
+    {active && <BoardTabBar tabs={tabs} active={route.tab} back={back?.from ?? (route.tab === "activity" && route.digest ? "activity" : undefined)}
+      onSelect={(tab) => move({ type: "tab", tab })} onBack={() => move(back ? { type: "back" } : { type: "tab", tab: "activity" })} />}
     {active && route.tab === "overview" && renderOverview?.(controls)}
     {active && Component ? <section key={active.id} aria-label={active.label}>
       <LeaveGuardContext.Provider value={register}>

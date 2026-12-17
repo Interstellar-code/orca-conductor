@@ -1,5 +1,5 @@
 import { defaultFactorySettings } from "../src/shared/factory-settings";
-import { digestFixture, digestId, previousDigest } from "./board-notify-fixtures";
+import { digestAt, digestFixture, digestId, previousDigest } from "./board-notify-fixtures";
 
 export function fakeBoardNotify(scenario, settingsFor) {
   let cancelReview;
@@ -18,8 +18,8 @@ export function fakeBoardNotify(scenario, settingsFor) {
     },
     activityRow(input) {
       return scenario === "activity-digest-row" && !input.before && !input.itemId && input.limit !== 0 && ["all", "automation"].includes(input.filter)
-        ? { id: "2026-12-000099", at: previousDigest.at, kind: "automation", filter: "automation", actor: "conductor", text: "Daily digest: 3 shipped, 1 waiting",
-          meta: null, itemId: null, itemLabel: null, runId: null, target: { tab: "activity", digest: digestId } }
+        ? { id: "2026-12-000099", at: digestAt, kind: "automation", filter: "automation", actor: "conductor", text: "Daily digest: 3 shipped, 1 waiting",
+          meta: "", itemId: null, itemLabel: null, runId: null, target: { tab: "activity", digest: digestId } }
         : null;
     },
     review(fallback) {

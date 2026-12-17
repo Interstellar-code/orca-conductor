@@ -27,8 +27,7 @@ export const boardRouteSchema = z.discriminatedUnion("tab", [
   z.strictObject({ tab: z.literal("teams"), team: id, step: z.int().nonnegative().optional(), projectId: id }),
   z.strictObject({ tab: z.literal("runs"), run: id, start: flag }),
   z.strictObject({ tab: z.literal("archive"), run: id }),
-  // M5 F18 adds digest navigation and its decoding.
-  z.strictObject({ tab: z.literal("activity"), item: id, run: id, kind: id }),
+  z.strictObject({ tab: z.literal("activity"), item: id, run: id, kind: id, digest: z.string().min(1).optional() }),
   z.strictObject({ tab: z.literal("settings"), section: id, command: id, new: flag }),
 ]);
 
