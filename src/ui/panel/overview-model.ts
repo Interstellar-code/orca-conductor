@@ -108,8 +108,9 @@ export function groupDirectRuns(entries: readonly BoardRunRow[], projects: reado
 
 export function isQuietSweep(event: FactoryEvent): boolean {
   // A sweep can route existing work without claiming anything new.
-  return event.action === "sweep-ran" && event.data?.result === "ran" && !event.data.reason
-    && event.data.claimed === 0 && event.meta === QUIET_SWEEP_META;
+  if (event.action !== "sweep-ran" || event.data?.claimed !== 0 || event.meta !== QUIET_SWEEP_META) return false;
+  const { result, reason } = event.data;
+  return (result === "ran" && !reason) || (result === "skipped" && reason === "intake-off");
 }
 
 export async function collectRecentActivity(
