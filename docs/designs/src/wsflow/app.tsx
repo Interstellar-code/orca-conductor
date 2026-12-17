@@ -7,11 +7,11 @@ import {
   type Node, type Edge, type Connection, type NodeProps,
 } from "@xyflow/react";
 
-const C = { bg: "#0f1115", card: "#161a20", line: "#2a2f37", text: "#e6e6e6", muted: "#9aa3ad", primary: "#6d8cff", gate: "#f5a524", skill: "#2dd4bf", ok: "#30a46c", bad: "#e5484d", dev: "#60a5fa", sup: "#f472b6", docs: "#34d399" };
+const C = { bg: "#0f1115", card: "#161a20", line: "#2a2f37", text: "#e6e6e6", muted: "#9aa3ad", primary: "#6d8cff", jev: "#c084fc", gate: "#f5a524", skill: "#2dd4bf", ok: "#30a46c", bad: "#e5484d", dev: "#60a5fa", sup: "#f472b6", docs: "#34d399" };
 
 type Live = { items?: number; state?: "working" | "waiting" | "escalated" | "idle" | "needs" };
-type TeamData = { kind: "team"; stage: string; team: string; lead: string; skills: string[]; exitBy: "code" | "pr-checks" | "lead" | "cmd"; exitCmd?: string; retry: number; live?: Live };
-type DecisionData = { kind: "decision"; title: string; question: string; by: "rules" | "lead"; point: string; yes: string; no: string; live?: Live };
+type TeamData = { kind: "team"; stage: string; team: string; lead: string; skills: string[]; exitBy: "code" | "pr-checks" | "jev" | "lead" | "cmd"; exitCmd?: string; retry: number; live?: Live };
+type DecisionData = { kind: "decision"; title: string; question: string; by: "jev" | "rules" | "lead"; point: string; yes: string; no: string; live?: Live };
 type GateData = { kind: "gate"; title: string; who: string; timeout: string; live?: Live };
 type EndData = { kind: "start" | "end"; title: string; sub: string; live?: Live };
 type CommandData = { kind: "command"; mode: "run" | "check"; title: string; cmd: string; oneOff: string; yes: string; no: string; onFail: "stop" | "warn"; retry: number; live?: Live };
@@ -49,6 +49,7 @@ function stageNumbers(nodes: Node<AnyData>[], edges: Edge[]): Record<string, str
 }
 
 function TeamNode({ id, data, selected }: NodeProps<Node<TeamData>>) {
+  useDecisions();
   const t = data.live?.state && ShowLive.current ? stateTone[data.live.state] : undefined;
   return <div className={"wf-node wf-team" + (selected ? " sel" : "") + (t ? " wf-glow" : "")} style={t ? ({ borderColor: t, ["--g" as string]: t } as React.CSSProperties) : undefined}>
     <Handle type="target" position={Position.Left} id="in" />
@@ -63,7 +64,7 @@ function TeamNode({ id, data, selected }: NodeProps<Node<TeamData>>) {
       const installed = capOnMac("skills", s);
       return <span key={s} className={installed ? "wf-tag" : "wf-tag bad"} title={installed ? undefined : macWarning(s)}>{s}</span>;
     })}</div>
-    <div className="wf-foot"><span>{data.exitBy === "cmd" ? "▷ " + (cmdById(data.exitCmd || "")?.name || "command") : data.exitBy === "pr-checks" ? "PR checks pass" : data.exitBy === "code" ? "checks pass" : "team lead decides"} · {data.retry} reworks max</span><LiveChip live={data.live} show={ShowLive.current} /></div>
+    <div className="wf-foot"><span>{data.exitBy === "cmd" ? "▷ " + (cmdById(data.exitCmd || "")?.name || "command") : data.exitBy === "jev" && jevLive() ? "checks, then Jev" : data.exitBy === "pr-checks" ? "PR checks pass" : data.exitBy === "code" ? "checks pass" : "team lead decides"} · {data.retry} reworks max</span><LiveChip live={data.live} show={ShowLive.current} /></div>
     <Handle type="source" position={Position.Right} id="out" />
   </div>;
 }
@@ -88,11 +89,12 @@ function Diamond({ size, tone, sel, glow, no, yl, nl, children }: { size: number
 }
 function DecisionNode({ data, selected }: NodeProps<Node<DecisionData>>) {
   const p = useDecisions()[data.point];
-  return <Diamond size={176} tone={C.primary} sel={selected} yl={data.yes} nl={data.no}>
-    <span className="wf-icon" style={{ color: C.primary, background: C.primary + "26" }}>{brain}</span>
+  const tone = jevLive() && data.by !== "lead" ? C.jev : C.primary;
+  return <Diamond size={176} tone={tone} sel={selected} yl={data.yes} nl={data.no}>
+    <span className="wf-icon" style={{ color: tone, background: tone + "26" }}>{brain}</span>
     <b>{data.title}</b>
     <span className="wf-dq">{data.question}</span>
-    <span className="wf-sub">{data.by === "lead" ? "Team lead" : p ? "Rules · else " + p.fallback.toLowerCase() : "Rules · no decision point"}</span>
+    <span className="wf-sub">{!jevLive() ? (data.by === "lead" ? "Team lead" : p ? "Rules · else " + p.fallback.toLowerCase() : "Rules · no decision point") : data.by === "jev" ? "Jev" : data.by === "rules" ? "Rules, then Jev" : "Team lead"}{jevLive() && data.by !== "lead" ? (p ? " · " + p.threshold.toFixed(2) : " · no decision point") : ""}</span>
   </Diamond>;
 }
 function GateNode({ data, selected }: NodeProps<Node<GateData>>) {
@@ -141,8 +143,8 @@ const yes = (id: string, s: string, t: string, label: string, o: Partial<Edge> =
 const back = (id: string, s: string, t: string, label: string) => E(id, s, t, { sourceHandle: "no", targetHandle: "back", type: "smoothstep", label, style: { stroke: C.gate, strokeWidth: 1.6, strokeDasharray: "5 4" }, markerEnd: { type: MarkerType.ArrowClosed, color: C.gate } });
 
 type Flow = { nodes: Node<AnyData>[]; edges: Edge[] };
-const team = (id: string, x: number, y: number, stage: string, t: string, skills: string[], live?: Live, exitBy: TeamData["exitBy"] = "lead"): Node<AnyData> => ({ id, type: "team", position: { x, y }, data: { kind: "team", stage, team: t, lead: TEAMS[t], skills, exitBy, retry: 2, live } });
-const dec = (id: string, x: number, y: number, title: string, question: string, y1: string, n1: string, point: string, by: DecisionData["by"] = "rules"): Node<AnyData> => ({ id, type: "decision", position: { x, y }, data: { kind: "decision", title, question, by, point, yes: y1, no: n1 } });
+const team = (id: string, x: number, y: number, stage: string, t: string, skills: string[], live?: Live, exitBy: TeamData["exitBy"] = "jev"): Node<AnyData> => ({ id, type: "team", position: { x, y }, data: { kind: "team", stage, team: t, lead: TEAMS[t], skills, exitBy, retry: 2, live } });
+const dec = (id: string, x: number, y: number, title: string, question: string, y1: string, n1: string, point: string, by: DecisionData["by"] = "jev"): Node<AnyData> => ({ id, type: "decision", position: { x, y }, data: { kind: "decision", title, question, by, point, yes: y1, no: n1 } });
 const gate = (id: string, x: number, y: number, title: string, live?: Live): Node<AnyData> => ({ id, type: "gate", position: { x, y }, data: { kind: "gate", title, who: "You", timeout: "1 day", live } });
 const cmdn = (id: string, x: number, y: number, mode: CommandData["mode"], title: string, cmd: string, y1 = "passed", n1 = "failed", live?: Live): Node<AnyData> => ({ id, type: "command", position: { x, y }, data: { kind: "command", mode, title, cmd, oneOff: "", yes: y1, no: n1, onFail: "stop", retry: 2, live } });
 const endn = (id: string, kind: "start" | "end", x: number, y: number, title: string, sub: string): Node<AnyData> => ({ id, type: kind, position: { x, y }, data: { kind, title, sub } });
@@ -307,15 +309,17 @@ function goToTeam(name: string, from = "Workstreams") {
 }
 
 // ----- Decision points: one source of truth, Settings › Decisions on the board (window.__factoryDecisions). These defaults match it for the test pages.
-type DecPoint = { label: string; fallback: string };
+type DecPoint = { label: string; mode: "off" | "advise" | "decide"; threshold: number; fallback: string };
 const DEC_DEFAULTS: Record<string, DecPoint> = {
-  plancheck: { label: "Plan check", fallback: "Sent to you" },
-  route: { label: "Inbox routing", fallback: "You pick in the Inbox" },
-  docscheck: { label: "Docs check", fallback: "Sent to you" },
-  exit: { label: "Stage exit", fallback: "Team lead decides" },
-  cmdcheck: { label: "Command check", fallback: "Sent to you" },
-  uicheck: { label: "UI check", fallback: "Sent to you" },
-  rolestart: { label: "Role start", fallback: "Team lead decides" },
+  route: { label: "Inbox routing", mode: "decide", threshold: 0.85, fallback: "You pick in the Inbox" },
+  dupe: { label: "Duplicate check", mode: "decide", threshold: 0.9, fallback: "You confirm in the Inbox" },
+  plancheck: { label: "Plan check", mode: "decide", threshold: 0.8, fallback: "Sent to you" },
+  exit: { label: "Stage exit", mode: "decide", threshold: 0.9, fallback: "Team lead decides" },
+  cmdcheck: { label: "Command check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  uicheck: { label: "UI check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  docscheck: { label: "Docs check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  rolestart: { label: "Role start", mode: "decide", threshold: 0.85, fallback: "Team lead decides" },
+  stuck: { label: "Stuck or out of credits", mode: "decide", threshold: 0.8, fallback: "Escalate to you" },
 };
 const DecSub = { v: 0, subs: new Set<() => void>() };
 window.addEventListener("factory:decisions", () => { DecSub.v++; DecSub.subs.forEach((f) => f()); });
@@ -323,12 +327,15 @@ function useDecisions(): Record<string, DecPoint> {
   useSyncExternalStore((f) => { DecSub.subs.add(f); return () => { DecSub.subs.delete(f); }; }, () => DecSub.v);
   return { ...DEC_DEFAULTS, ...((window as any).__factoryDecisions || {}) };
 }
+const decText = (p: DecPoint) => !jevLive() || p.mode === "off" ? "Fallback: " + p.fallback + "."
+  : p.mode === "advise" ? "Jev only advises (shown when sure at " + p.threshold.toFixed(2) + " or more). " + p.fallback + "."
+  : "Decides when sure at " + p.threshold.toFixed(2) + " or more. Otherwise: " + p.fallback + ".";
 /** A decision point shown read-only, with the way to change it. */
 function DecRef({ id, from, pre = "" }: { id: string; from: string; pre?: string }) {
   const p = useDecisions()[id];
   const [msg, setMsg] = useState("");
   if (!p) return null;
-  return <><div className="st-dec"><span className="st-dec-ic">◆</span><span className="st-dec-main"><b>Decision point: {p.label}</b><small>{pre}Fallback: {p.fallback}.</small></span><button className="st-link" onClick={() => { if (!factoryGo({ to: "settings", section: "decisions", from })) setMsg("Opens Settings › Decisions on the factory board."); }}>Settings › Decisions →</button></div>{msg && <small>{msg}</small>}</>;
+  return <><div className="st-dec"><span className="st-dec-ic">◆</span><span className="st-dec-main"><b>Decision point: {p.label}</b><small>{pre}{decText(p)}</small></span><button className="st-link" onClick={() => { if (!factoryGo({ to: "settings", section: "decisions", from })) setMsg("Opens Settings › Decisions on the factory board."); }}>Settings › Decisions →</button></div>{msg && <small>{msg}</small>}</>;
 }
 
 // ----- Items in flight, per block (the same story as the board: Approvals, Runs, Activity). go: where the row leads.
@@ -798,11 +805,12 @@ function CmdPick({ value, onChange, scope, from }: { value: string; onChange(id:
     {msg && <small>{msg}</small>}
   </div>;
 }
-const EXIT_HELP: Record<TeamData["exitBy"], string> = { code: "The team's own tests and checks must pass.", "pr-checks": "The pull request is open and its checks pass. The item shows 'waiting on checks' until they settle.", cmd: "A terminal command decides by its exit code.", lead: "The team lead (the run's lead agent) says when the work is done." };
+const EXIT_HELP: Record<TeamData["exitBy"], string> = { jev: "Checks first; when they cannot tell, Jev decides.", code: "The team's own tests and checks must pass.", "pr-checks": "The pull request is open and its checks pass. The item shows 'waiting on checks' until they settle.", cmd: "A terminal command decides by its exit code.", lead: "The team lead (the run's lead agent) says when the work is done." };
 type LinkKind = "yes" | "no" | "next";
 function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsName, items, openItem, others, linkOf, link, openIntake }: { node: Node<AnyData>; update(d: Partial<AnyData>): void; remove(): void; dup(): void; close(): void; ro: boolean; edit(): void; openTeam(): void; wsName: string; items: LiveItem[]; openItem(it: LiveItem): void; others: { id: string; name: string }[]; linkOf(k: LinkKind): string; link(k: LinkKind, target: string): void; openIntake(): void }) {
   const d = node.data;
   const dec = useDecisions();
+  const exitBy = d.kind === "team" && (d.exitBy === "jev" && !jevLive() ? "lead" : d.exitBy);
   const [picking, setPicking] = useState(false);
   const [asking, setAsking] = useState(false);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".wf-modal")) close(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [close]);
@@ -818,15 +826,16 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
       <div className="wf-field"><span>Stage skills <small>· added to every role in this stage, even a role set to "Only these"</small></span><div className="wf-tags">{d.skills.map((s) => <span key={s} className={capOnMac("skills", s) ? "wf-tag" : "wf-tag bad"}>{s}<button aria-label={"Remove skill " + s} onClick={() => update({ skills: d.skills.filter((x) => x !== s) })}>✕</button></span>)}<button className="wf-add" aria-expanded={picking} onClick={() => setPicking(!picking)}>+ skill</button></div>
         {d.skills.filter((s) => !capOnMac("skills", s)).map((s) => <small key={s} className="cap-warn">{macWarning(s)}</small>)}
         {picking && <div className="wf-tags wf-pick">{SKILLS.filter((s) => capOnMac("skills", s) && !d.skills.includes(s)).map((s) => <button key={s} onClick={() => { update({ skills: [...d.skills, s] }); setPicking(false); }}>{s}</button>)}</div>}</div>
-      <div className="wf-field"><span>Done when</span><Seg label="Done when" value={d.exitBy} options={[["code", "Checks pass"], ["pr-checks", "PR checks"], ["cmd", "Command"], ["lead", "Team lead"]]} onChange={(v) => update({ exitBy: v, ...(v === "cmd" && !d.exitCmd ? { exitCmd: "unit" } : {}) })} /><small>{EXIT_HELP[d.exitBy]}</small></div>
+      <div className="wf-field"><span>Done when</span><Seg label="Done when" value={exitBy || "lead"} options={jevLive() ? [["code", "Checks pass"], ["pr-checks", "PR checks"], ["jev", "Checks, then Jev"], ["cmd", "Command"], ["lead", "Team lead"]] : [["code", "Checks pass"], ["pr-checks", "PR checks"], ["cmd", "Command"], ["lead", "Team lead"]]} onChange={(v) => update({ exitBy: v, ...(v === "cmd" && !d.exitCmd ? { exitCmd: "unit" } : {}) })} /><small>{EXIT_HELP[exitBy || "lead"]}</small></div>
       {d.exitBy === "cmd" && <div className="wf-field"><span>Done when this passes</span><CmdPick value={d.exitCmd || ""} scope={wsName} from="Workstreams" onChange={(v) => update({ exitCmd: v })} /></div>}
       <div className="wf-row"><span>Rework limit<small>Rounds sent back before it comes to you</small></span><Stepper label="rework limit" value={d.retry} step={1} min={1} max={5} fmt={(v) => String(v)} onChange={(v) => update({ retry: v })} /></div>
     </>}
     {d.kind === "decision" && <>
       <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
       <label>Question<input value={d.question} onChange={(e) => update({ question: e.target.value })} /><small>What the Conductor asks each time an item arrives</small></label>
-      <div className="wf-field"><span>Decided by</span><Seg label="Decided by" value={d.by} options={[["rules", "Rules, then its fallback"], ["lead", "Team lead"]]} onChange={(v) => update({ by: v })} /></div>
-      {d.by !== "lead" && <label>Decision point<select value={d.point} onChange={(e) => update({ point: e.target.value })}>{!d.point && <option value="">Pick a decision point…</option>}{Object.entries(dec).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}</select><small>Its fallback is set once, in Settings › Decisions.</small></label>}
+      <div className="wf-field"><span>Decided by</span><Seg label="Decided by" value={d.by === "jev" && !jevLive() ? "rules" : d.by} options={jevLive() ? [["jev", "Jev"], ["rules", "Rules, then Jev"], ["lead", "Team lead"]] : [["rules", "Rules, then its fallback"], ["lead", "Team lead"]]} onChange={(v) => update({ by: v })} /></div>
+      {d.by !== "lead" && <label>Decision point<select value={d.point} onChange={(e) => update({ point: e.target.value })}>{!d.point && <option value="">Pick a decision point…</option>}{Object.keys(DEC_DEFAULTS).map((k) => <option key={k} value={k}>{dec[k].label}</option>)}</select><small>Its threshold and fallback are set once, in Settings › Decisions.</small></label>}
+      {jevLive() && d.by !== "lead" && dec[d.point] && <div className="wf-row"><span>Sure at</span><b className="wf-val">{dec[d.point].threshold.toFixed(2)}</b></div>}
       <div className="wf-two"><label>Yes branch<input value={d.yes} onChange={(e) => update({ yes: e.target.value })} /></label><label>No branch<input value={d.no} onChange={(e) => update({ no: e.target.value })} /></label></div>
     </>}
     {d.kind === "command" && <>
@@ -852,7 +861,7 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
     </>}
     {!ro && branches.length ? <div className="wf-field"><span className="wf-cap">Links</span>{branches.map(([k, l]) => <label key={k} className="wf-link">{l}<select value={linkOf(k)} onChange={(e) => link(k, e.target.value)}><option value="">(not linked)</option>{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>)}<small>Or drag from a dot on the block to another block.</small></div> : null}
     </fieldset>
-    {d.kind === "team" && d.exitBy === "lead" && <DecRef id="exit" from="Workstreams" />}
+    {d.kind === "team" && (d.exitBy === "lead" || d.exitBy === "jev") && <DecRef id="exit" from="Workstreams" />}
     {d.kind === "decision" && d.by !== "lead" && d.point && <DecRef id={d.point} from="Workstreams" />}
     {d.kind === "command" && d.mode === "check" && jevLive() && (cmdById(d.cmd)?.judge || "exit") !== "exit" && <DecRef id="cmdcheck" from="Workstreams" />}
     {d.kind === "start" && <div className="wf-field"><span>Where items come from</span><b className="wf-val">{d.sub}</b><button className="st-link" onClick={openIntake}>Set in Settings › Intake →</button></div>}
@@ -888,6 +897,7 @@ const edgeStyle = (sourceHandle?: string | null, targetHandle?: string | null): 
 
 const FIT_MIN = 0.8;
 function Canvas() {
+  useDecisions();
   const H = new URLSearchParams(location.hash.slice(1));
   const [wsList, setWsList] = useState<WsDef[]>(WS);
   const [ws, setWs] = useState(H.get("ws") || "development");
@@ -1020,7 +1030,7 @@ function Canvas() {
     <div className="wf-body">
       {editing ? <nav className="wf-pal" aria-label="Blocks">
         <span className="wf-cap">Blocks</span>
-        {PALETTE.map((p) => <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: p.tone }} /><span><b>{p.label}</b><small>{p.hint}</small></span></button>)}
+        {PALETTE.map((p) => <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: p.tone }} /><span><b>{p.label}</b><small>{p.kind === "decision" && jevLive() ? "Yes or no: Jev (the decision model) or rules pick" : p.hint}</small></span></button>)}
         <small className="wf-note">Drag a block onto the canvas, or tap to add it. Link blocks by dragging from a dot, or with "Leads to" in the block's panel. A diamond's green dot (✓) is yes and its amber dot (✕) is no; a no branch can point back to an earlier stage. Select a link and press Delete to remove it.</small>
         <span style={{ flex: 1 }} />
         <div className="wf-legend"><span className="wf-cap">{cur.name}</span><span>{plural(nodes.filter((n) => n.type === "team").length, "stage")} · {plural(nodes.filter((n) => n.type === "decision").length, "decision")}{nodes.some((n) => n.type === "command") ? " · " + plural(nodes.filter((n) => n.type === "command").length, "command") : ""} · {plural(nodes.filter((n) => n.type === "gate").length, "gate")}</span></div>
@@ -1042,7 +1052,7 @@ function Canvas() {
           onNodeClick={(_, n) => { setTeamOpen(null); setSel(n.id); reveal(n.id); }} onNodeDoubleClick={(_, n) => { if (n.type === "team") openTeamOf(n.id); }} onPaneClick={() => setSel(null)} defaultViewport={{ x: 24, y: 40, zoom: 1 }} panOnScroll minZoom={0.3} maxZoom={1.6} proOptions={{ hideAttribution: true }} deleteKeyCode={editing ? ["Delete", "Backspace"] : null}>
           <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color={editing ? "#3a414c" : "#22272f"} />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={(n) => (n.type === "decision" ? C.primary : n.type === "gate" ? C.gate : n.type === "command" ? "#fb923c" : n.type === "team" ? C.dev : C.muted)} maskColor="rgba(15,17,21,0.7)" style={{ background: C.card, width: 150, height: 96 }} />
+          <MiniMap pannable zoomable nodeColor={(n) => (n.type === "decision" ? jevLive() && n.data.by !== "lead" ? C.jev : C.primary : n.type === "gate" ? C.gate : n.type === "command" ? "#fb923c" : n.type === "team" ? C.dev : C.muted)} maskColor="rgba(15,17,21,0.7)" style={{ background: C.card, width: 150, height: 96 }} />
         </ReactFlow>
         {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
       </div>
@@ -1088,7 +1098,7 @@ function CommandsApp() {
   const set = (p: Partial<CmdT>) => setD((o) => (o ? { ...o, ...p } : o));
   const len = d?.cmd.length || 0;
   const max = 2000;
-  const judge = d && judgeOf(d);
+  const judge = d ? judgeOf(d) : "exit";
   const uses = d && !isNew ? cmdUses(d.id) : [];
   const empty = !!d && !d.cmd.trim();
   const why = !d ? "" : !d.name.trim() ? "Give it a name to save it." : empty ? "Type the command to save it." : len > max ? "Too long to save." : "";
@@ -1113,7 +1123,7 @@ function CommandsApp() {
           <small>Runs in a new terminal in the item's worktree, on the host that runs it (your login shell).</small></label>
         <div className="tz-two"><label className="tm-f">Scope<select value={d.scope} onChange={(e) => set({ scope: e.target.value })}>{SCOPES.map((x) => <option key={x}>{x}</option>)}</select><small>{d.scope === "Factory" ? "Every workstream can use it." : "Only " + d.scope + " offers it."}</small></label>
           <div className="tm-f">Timeout<Stepper label="timeout" value={d.timeout} step={5} min={1} max={120} fmt={(v) => v + " min"} onChange={(v) => set({ timeout: v })} /><small>Past this the run stops and counts as unclear.</small></div></div>
-        <div className="tm-f">Pass or fail by<Seg label="Pass or fail by" value={judge!} options={Object.entries(JUDGE).filter(([id]) => id === "exit" || jevLive()) as [CmdT["judge"], string][]} onChange={(v) => set({ judge: v })} />
+        <div className="tm-f">Pass or fail by<Seg label="Pass or fail by" value={judge} options={Object.entries(JUDGE).filter(([id]) => id === "exit" || jevLive()) as [CmdT["judge"], string][]} onChange={(v: CmdT["judge"]) => set({ judge: v })} />
           <small>{judge === "exit" ? "0 passes, anything else fails. No model call." : judge === "exit+model" ? "The exit code decides when it is clear; a timeout or flaky result goes to Jev with the output." : "Jev reads the output and answers pass or fail with how sure it is."}</small></div>
         {judge !== "exit" && <DecRef id="cmdcheck" from="Commands" />}
         <div className="tm-f">Last run{running ? <span className="cmd-res mid">running…</span> : <span className="cmd-last"><ResultChip last={d.last} />{d.last ? <small>{d.last.at}</small> : null}</span>}</div>
