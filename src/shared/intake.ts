@@ -74,6 +74,9 @@ export const intakeRequestSchema = z.strictObject({
 });
 export type IntakeRequest = z.output<typeof intakeRequestSchema>;
 
+/** Persisted in sweep-ran event metadata; keep the value compatible with existing logs. */
+export const QUIET_SWEEP_META = "Nothing new to route";
+
 const sweepResult = z.enum(["ran", "skipped", "error"]);
 export type IntakeSweepOutcome = z.output<typeof sweepResult>;
 /** `receipt-unwired`: intake is on but F7 has not wired the route receipt, so the sweep claims nothing. */

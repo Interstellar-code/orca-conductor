@@ -1,14 +1,13 @@
 import { useContext, useState, type ReactNode } from "react";
-import type { EventsQuery, WorkstreamRunningItem } from "../../shared/views";
-import type { FactoryEvent } from "../../shared/work-items";
+import type { EventsQuery, RunListEntry, WorkstreamRunningItem } from "../../shared/views";
 import { t } from "../i18n";
 import { Banner, Button, Empty, ListRow, SectionHeader, Spinner, StateChip, StatusStrip } from "../kit";
 import { call } from "../orca";
 import { ApprovalCardCompact } from "./approval-card";
 import { readApprovals } from "./approvals-data";
-import { groupLiveByTeam, pickActivity } from "./overview-model";
+import { collectRecentActivity, groupDirectRuns, groupLiveByTeam, isQuietSweep } from "./overview-model";
 import { OpenFactory } from "./open-factory";
-import { age } from "./runs-model";
+import { age, readPages, RUNS_PAGE_SIZE } from "./runs-model";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { ScopeLease, usePolled } from "./use-polled";
 
@@ -17,22 +16,16 @@ export const useOverviewBadge: UseTabBadge = () => null;
 const POLL = 15_000;
 const OPTIONS = { restartOnRefresh: true };
 const ACTIVITY_OPTIONS = { ...OPTIONS, catchUp: false };
-const ACTIVITY_LIMIT = 4;
 type Selector = NonNullable<EventsQuery["scope"]>;
 
 async function readActivity(scope: Selector, signal: AbortSignal) {
-  const rows: FactoryEvent[] = [];
-  let before: string | undefined;
-  do {
-    signal.throwIfAborted();
-    const page = await call("events", { scope, ...(before === undefined ? { limit: 20 } : { before, limit: 200 }) });
+  return collectRecentActivity(async (before, limit) => {
+    const page = await call("events", { scope, limit, ...(before === undefined ? {} : { before }) });
     if ("projectId" in scope && page.events.some((event) => event.projectId !== scope.projectId)) {
       throw new Error(t("overview.wrongScope"));
     }
-    rows.push(...pickActivity(page.events, ACTIVITY_LIMIT - rows.length));
-    before = page.nextBefore ?? undefined;
-  } while (rows.length < ACTIVITY_LIMIT && before !== undefined);
-  return rows;
+    return page;
+  }, signal);
 }
 
 function ReadSection<T>({ label, result, children }: {
@@ -69,6 +62,16 @@ export function OverviewTab({ scope, goTo }: TabProps) {
       view.teams.some((team) => team.projectId !== projectId))) throw new Error(t("overview.wrongScope"));
     return { groups: groupLiveByTeam(view), problems: view.projectProblems };
   }, POLL, OPTIONS);
+  const direct = usePolled(key, async (signal) => {
+    const entries = new Map<string, RunListEntry>();
+    await readPages((query) => call("runs", query), {
+      scope: "live", status: "active", limit: RUNS_PAGE_SIZE, ...(projectId === null ? {} : { projectId }),
+    }, signal, (entry) => {
+      if (projectId !== null && entry.projectId !== projectId) throw new Error(t("overview.wrongScope"));
+      if (!entries.has(entry.id)) entries.set(entry.id, entry);
+    });
+    return groupDirectRuns(entries.values());
+  }, POLL, OPTIONS);
   const activity = usePolled(key, (signal) => readActivity(selector!, signal), POLL, ACTIVITY_OPTIONS);
   const [reportError, setReportError] = useState<{ lease: AbortSignal; error: string } | null>(null);
   if (!scope.ready || !lease || lease.aborted) return null;
@@ -77,7 +80,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
   const navigate: TabProps["goTo"] = (target, hint) => {
     if (!lease.aborted) goTo(target, hint);
   };
-  const open = async (target: NonNullable<WorkstreamRunningItem["go"]>) => {
+  const open = async (target: Pick<NonNullable<WorkstreamRunningItem["go"]>, "to" | "id">) => {
     if (lease.aborted) return;
     if (target.to === "approvals") {
       navigate("approvals", { card: target.id });
@@ -119,7 +122,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
         <ReadSection label={t("overview.live")} result={live}>{({ groups, problems }) => <>
           {problems?.map(({ projectId, projectName, message }) => <Banner key={projectId} tone="error"
             action={<Button variant="ghost" size="sm" onClick={live.retry}>{t("overview.retry")}</Button>}>{projectName}: {message}</Banner>)}
-          {groups.length ? groups.map((group) => {
+          {groups.map((group) => {
             const label = group.workstreamName ?? t("overview.shared");
             return <div className="stack" key={JSON.stringify([group.projectId, group.workstreamId])}>
               <h3 className="label ellipsis">{scope.allProjects ? t("overview.group", { project: group.projectName, name: label }) : label}</h3>
@@ -135,16 +138,34 @@ export function OverviewTab({ scope, goTo }: TabProps) {
                   </div>;
               })}
             </div>;
-          }) : !problems?.length && <Empty>{t("overview.noTeams")}</Empty>}
+          })}
         </>}</ReadSection>
+        <ReadSection label={t("overview.direct")} result={direct}>{({ groups, remaining }) => <>
+          {[...groups].map(([id, { projectName, rows }]) => <div className="stack" key={id ?? ""}>
+            <h3 className="label ellipsis">{scope.allProjects
+              ? t("overview.group", { project: projectName ?? t("overview.unknownProject"), name: t("overview.direct") })
+              : t("overview.direct")}</h3>
+            {rows.map((row) => <ListRow key={row.id} title={row.title}
+              meta={row.team ?? t("overview.noTeam")} state={row.status}
+              badge={<span className="row"><StateChip state={row.status} /><span className="tiny muted nowrap">{age(row.startedAt, now)}</span></span>}
+              onOpen={() => { void open({ to: "run", id: row.id }); }} />)}
+          </div>)}
+          {remaining > 0 ? <p className="tiny muted">{t("overview.moreDirect", { count: remaining })} · <button type="button" className="btn inline-link"
+            onClick={() => navigate("runs")}>{t("overview.openRuns")}</button></p> : null}
+        </>}</ReadSection>
+        {live.error === null && live.value?.groups.length === 0 && !live.value.problems?.length
+          && direct.error === null && direct.value?.groups.size === 0 ? <Empty>{t("overview.noTeams")}</Empty> : null}
       </section>
       <section className="stack">
         <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="activity" /> : null} />
         <ReadSection label={t("overview.activity")} result={activity}>{(events) => events.length ?
-          <div className="stack">{events.map((event) => <div key={event.id} className="row between">
-            <span className="grow ellipsis" title={event.text}>{event.text}</span>
-            <span className="tiny muted nowrap">{age(event.at, now)}</span>
-          </div>)}</div> : <Empty>{t("overview.noActivity")}</Empty>}</ReadSection>
+          <div className="stack">{events.map((event) => {
+            const text = isQuietSweep(event) ? t("overview.quietSweep") : event.text;
+            return <div key={event.id} className="row between">
+              <span className="grow ellipsis" title={text}>{text}</span>
+              <span className="tiny muted nowrap">{age(event.at, now)}</span>
+            </div>;
+          })}</div> : <Empty>{t("overview.noActivity")}</Empty>}</ReadSection>
       </section>
     </>}
   </div>;

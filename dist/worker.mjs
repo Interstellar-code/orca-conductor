@@ -22329,6 +22329,7 @@ var intakeRequestSchema = external_exports.strictObject({
   path: ["issue"],
   message: "A committed issue create must have an issue link, and no other request may have one."
 });
+var QUIET_SWEEP_META = "Nothing new to route";
 var sweepResult = external_exports.enum(["ran", "skipped", "error"]);
 var intakeSweepStateSchema = external_exports.strictObject({
   version: external_exports.literal(1),
@@ -30296,7 +30297,7 @@ var boards = {
     x: 0,
     y: 0,
     w: 480,
-    h: 1100,
+    h: 2200,
     page: "sidebar-factory",
     title: "Sidebar · Overview tab (480 px)"
   },
@@ -41944,6 +41945,18 @@ function boardRunStatus(input3) {
   if (input3.waitingOnChecks) return "waiting";
   return input3.closed ? "ended" : "working";
 }
+function indexedBoardRunStatus(row3) {
+  return boardRunStatus({
+    itemStatus: row3.factory?.itemStatus ?? null,
+    waitingOnChecks: row3.factory?.waitingOn === "checks",
+    attention: row3.members.attention > 0,
+    briefWaiting: false,
+    closed: row3.status === "closed"
+  });
+}
+function selectDirectRuns(rows) {
+  return rows.filter((row3) => row3.factory == null && !row3.factoryStarted && !row3.endedAt && !row3.archived && (row3.status === "needs" || row3.status === "working" || row3.status === "waiting")).sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs") || Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}
 function filterRows(rows, filter) {
   return rows.filter((row3) => filter === "all" || (filter === "needs" ? row3.status === "needs" || row3.status === "escalated" : row3.status === "working" || row3.status === "waiting"));
 }
@@ -41970,8 +41983,7 @@ function askedBy(run) {
 
 // src/worker/board-runs-api.ts
 function projectDirectRuns(rows) {
-  const live = rows.filter((row3) => row3.factory === null && !row3.factoryStarted && !row3.endedAt && !row3.archived && (row3.status === "needs" || row3.status === "working" || row3.status === "waiting"));
-  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs") || Date.parse(b.startedAt) - Date.parse(a.startedAt)).map(({ id: id9, team, title: title2, status, startedAt, tasks }) => ({ id: id9, team, title: title2, status, startedAt, tasks }));
+  return selectDirectRuns(rows).map(({ id: id9, team, title: title2, status, startedAt, tasks }) => ({ id: id9, team, title: title2, status, startedAt, tasks }));
 }
 var selector = {
   projectId: external_exports.string().min(1).optional(),
@@ -42010,13 +42022,7 @@ function createBoardRunsApi(deps) {
           kind: "run",
           team: row3.team,
           title: factory ? `${factory.itemLabel} ${row3.title}` : row3.title,
-          status: boardRunStatus({
-            itemStatus: factory?.itemStatus ?? null,
-            waitingOnChecks: factory?.waitingOn === "checks",
-            attention: row3.members.attention > 0,
-            briefWaiting: false,
-            closed: row3.status === "closed"
-          }),
+          status: indexedBoardRunStatus(row3),
           factory,
           meta: { where: null, detail: null },
           round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
@@ -50200,7 +50206,7 @@ var IntakeSweep = class {
         text: "Intake sweep ran",
         projectId: projectId2,
         actor: "automation",
-        meta: result2.errors[0]?.message ?? (result2.claimed.length || result2.routed ? `${result2.claimed.length} new · ${result2.routed} routed` : "Nothing new to route"),
+        meta: result2.errors[0]?.message ?? (result2.claimed.length || result2.routed ? `${result2.claimed.length} new · ${result2.routed} routed` : QUIET_SWEEP_META),
         data: { result: outcome, reason: reason2, claimed: result2.claimed.length, automation: "Intake sweep" }
       }, result2.at);
     } catch (error62) {

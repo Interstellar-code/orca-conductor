@@ -31,7 +31,7 @@ export interface ActiveRuns {
 
 type ReadRuns = (query: RunListQuery) => Promise<RunListPage>;
 
-async function readPages(read: ReadRuns, query: RunListQuery, signal: AbortSignal, accept: (entry: RunListEntry) => void) {
+export async function readPages(read: ReadRuns, query: RunListQuery, signal: AbortSignal, accept: (entry: RunListEntry) => void) {
   let cursor: string | null = null;
   do {
     signal.throwIfAborted();

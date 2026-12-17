@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { askedBy, boardRunStatus, filterRows, splitOrder, type BoardRunFilter, type BoardRunStatus } from "../shared/board-runs";
+import { askedBy, boardRunStatus, filterRows, indexedBoardRunStatus, selectDirectRuns, splitOrder, type BoardRunFilter, type BoardRunStatus } from "../shared/board-runs";
 import type { OverviewDirectRun } from "../shared/board-views";
 import { teamTitle } from "../shared/team";
 import type { EndReason } from "../shared/collab";
@@ -28,11 +28,7 @@ export interface BoardRunRow {
 }
 
 export function projectDirectRuns(rows: readonly BoardRunRow[]): OverviewDirectRun[] {
-  const live = rows.filter((row): row is BoardRunRow & { status: OverviewDirectRun["status"] } =>
-    row.factory === null && !row.factoryStarted && !row.endedAt && !row.archived
-      && (row.status === "needs" || row.status === "working" || row.status === "waiting"));
-  return live.sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs")
-    || Date.parse(b.startedAt) - Date.parse(a.startedAt))
+  return selectDirectRuns(rows)
     .map(({ id, team, title, status, startedAt, tasks }) => ({ id, team, title, status, startedAt, tasks }));
 }
 
@@ -98,8 +94,7 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
         const factory = row.factory ?? null;
         return {
           id: row.id, leadId: row.leadAgentId, kind: "run", team: row.team, title: factory ? `${factory.itemLabel} ${row.title}` : row.title,
-          status: boardRunStatus({ itemStatus: factory?.itemStatus ?? null, waitingOnChecks: factory?.waitingOn === "checks",
-            attention: row.members.attention > 0, briefWaiting: false, closed: row.status === "closed" }),
+          status: indexedBoardRunStatus(row),
           factory, meta: { where: null, detail: null },
           round: factory?.round != null && factory.limit != null ? { round: factory.round, limit: factory.limit, extra: factory.extra } : null,
           tasks: row.tasks, endReason: row.endReason, startedAt: row.createdAt, endedAt: row.endedAt,

@@ -1,5 +1,7 @@
 import { activityFilterOf } from "../../shared/board-activity";
-import type { WorkstreamRunningItem, WorkstreamsView } from "../../shared/views";
+import { indexedBoardRunStatus, selectDirectRuns } from "../../shared/board-runs";
+import { QUIET_SWEEP_META } from "../../shared/intake";
+import type { RunListEntry, WorkstreamRunningItem, WorkstreamsView } from "../../shared/views";
 import { compareTimestamps, type FactoryEvent } from "../../shared/work-items";
 
 interface LiveTeamRow {
@@ -89,11 +91,51 @@ export function groupLiveByTeam(view: WorkstreamsView): LiveTeamGroup[] {
   return groups;
 }
 
-export function pickActivity(events: readonly FactoryEvent[], limit: number): FactoryEvent[] {
+export function groupDirectRuns(entries: Iterable<RunListEntry>) {
+  const candidates = Array.from(entries, (entry) => ({
+    id: entry.id, title: entry.title, team: entry.team, projectId: entry.projectId, projectName: entry.projectName,
+    factory: entry.factory, archived: entry.archived, endedAt: entry.endedAt,
+    startedAt: entry.createdAt, status: indexedBoardRunStatus(entry),
+  }));
+  const rows = selectDirectRuns(candidates);
+  const groups = new Map<string | null, { projectName: string | null; rows: typeof rows }>();
+  for (let i = 0; i < Math.min(rows.length, 5); i++) {
+    const row = rows[i];
+    const group = groups.get(row.projectId);
+    if (group) group.rows.push(row);
+    else groups.set(row.projectId, { projectName: row.projectName ?? row.projectId, rows: [row] });
+  }
+  return { groups, remaining: Math.max(0, rows.length - 5) };
+}
+
+export function isQuietSweep(event: FactoryEvent): boolean {
+  // A sweep can route existing work without claiming anything new.
+  return event.action === "sweep-ran" && event.data?.result === "ran" && !event.data.reason
+    && event.data.claimed === 0 && event.meta === QUIET_SWEEP_META;
+}
+
+export async function collectRecentActivity(
+  read: (before: string | undefined, limit: number) => Promise<{ events: FactoryEvent[]; nextBefore: string | null }>,
+  signal: AbortSignal,
+): Promise<FactoryEvent[]> {
   const rows: FactoryEvent[] = [];
-  for (const event of events) {
-    if (rows.length >= limit) break;
-    if (activityFilterOf(event) !== null) rows.push(event);
+  const quietProjects = new Set<string>();
+  let before: string | undefined;
+  // Bound sparse reads while still looking past bookkeeping and routine sweeps.
+  for (let pageIndex = 0; pageIndex < 6; pageIndex++) {
+    signal.throwIfAborted();
+    const page = await read(before, pageIndex === 0 ? 20 : 200);
+    for (const event of page.events) {
+      if (activityFilterOf(event) === null) continue;
+      if (event.projectId !== null && isQuietSweep(event)) {
+        if (quietProjects.has(event.projectId)) continue;
+        quietProjects.add(event.projectId);
+      }
+      rows.push(event);
+      if (rows.length === 4) return rows;
+    }
+    if (!page.nextBefore) break;
+    before = page.nextBefore;
   }
   return rows;
 }
