@@ -59,8 +59,11 @@
 .wf-node-body { position: relative; height: 100%; padding: 8px 11px; display: flex; flex-direction: column; justify-content: center; gap: 4px; overflow: hidden; color: var(--fg); font-size: 11px; line-height: 1.2; }
 .wf-node-card { justify-content: flex-start; }
 .wf-node-pill { padding-inline: 14px; gap: 2px; }
-.wf-node-head, .wf-node-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.wf-node-foot { justify-content: space-between; margin-top: auto; }
+.wf-node-head, .wf-node-team-name, .wf-node-setup, .wf-node-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wf-node-team-name { justify-content: space-between; }
+.wf-node-setup, .wf-node-foot { gap: 4px; color: var(--muted-fg); }
+.wf-node-setup > :last-child, .wf-node-foot > :last-child:not(:first-child) { flex: none; white-space: nowrap; }
+.wf-node-foot { margin-top: auto; }
 .wf-node-title, .wf-node-detail, .wf-node-tag, .wf-live-label > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wf-node-title { font-size: 13px; font-weight: 700; }
 .wf-node-detail { color: var(--muted-fg); }
@@ -83,7 +86,7 @@
 .wf-live-escalated { --wf-live-tone: var(--bad); }
 .wf-live-idle { --wf-live-tone: var(--muted-fg); }
 .wf-live-label { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 18px; padding: 0 6px; border-radius: 999px; color: color-mix(in srgb, var(--wf-live-tone) 65%, var(--fg)); background: color-mix(in srgb, var(--wf-live-tone) 17%, transparent); font-weight: 650; }
-.wf-node-foot .wf-live-label { flex: none; max-width: 60%; }
+.wf-node-team-name .wf-live-label { flex: none; max-width: 60%; }
 .wf-node-card > .wf-live-label { margin-top: auto; }
 .wf-node-diamond .wf-live-label { align-self: center; max-width: 90%; }
 .wf-live-label > i { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--wf-live-tone); }
@@ -127,6 +130,7 @@
 .wf-edit-problem { color: var(--c-plans); }
 .wf-edit-notice { margin: 0; padding: 8px 12px; color: var(--fg); background: var(--card); }
 .wf-node-problem { position: absolute; right: 6px; bottom: 4px; color: var(--c-plans); }
+.wf-node-head .wf-node-problem { position: static; flex: none; white-space: nowrap; }
 .wf-canvas .react-flow { --xy-background-color: transparent; --xy-minimap-background-color: var(--bg); --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 62%, transparent); }
 .wf-node .react-flow__handle { width: 12px; height: 12px; border: 2px solid var(--card); background: var(--muted-fg); }
 .wf-node .wf-hidden-handle { visibility: hidden; }

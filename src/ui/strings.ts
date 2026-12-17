@@ -1607,6 +1607,8 @@ export const STRINGS = {
     "itemMeta": "{{state}} · {{details}}",
     "upToRounds_one": "up to {{count}} round",
     "upToRounds_other": "up to {{count}} rounds",
+    "reworksMax_one": "{{count}} rework max",
+    "reworksMax_other": "{{count}} reworks max",
     "mode": "Mode",
     "lead": "Lead",
     "usedBy": "Used by",

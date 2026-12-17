@@ -11,7 +11,7 @@ export type WorkstreamNode = Node<{ view: FlowNode; branches: readonly FlowLink[
 export type WorkstreamEdge = Edge<{ layout: EdgeLayout; from: FlowNode; to: FlowNode; live: boolean }>;
 
 function FlowBlock({ id, data: { view, branches, editable, problems }, selected }: NodeProps<WorkstreamNode>) {
-  const { w, h, kind, mode, stage, title, lines, tags, skillWarnings, live, tone, target } = view;
+  const { w, h, kind, mode, stage, title, lines, tags, setup, reworkLimit, skillWarnings, live, tone, target } = view;
   const diamond = kind === "decision" || kind === "gate" || (kind === "command" && mode === "check");
   const pill = kind === "start" || kind === "end" || kind === "external";
   const icon = icons[kind];
@@ -20,6 +20,7 @@ function FlowBlock({ id, data: { view, branches, editable, problems }, selected 
   const updateInternals = useUpdateNodeInternals();
   useLayoutEffect(() => { updateInternals(id); }, [id, mode, updateInternals]);
   const livePill = live && <span className="wf-live-label"><i aria-hidden /><span>{liveText(live)}</span></span>;
+  const problem = problems > 0 && <span className="wf-node-problem" title={t("board.workstreams.edit.problemCount", { count: problems })}>⚠ {problems}</span>;
   const handles = editable ? "" : "wf-hidden-handle";
   return <div className={`wf-node wf-node-${tone}${live ? ` wf-live wf-live-${live.state}` : ""}${selected ? " wf-selected" : ""}`}>
     <svg className="wf-node-outline" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
@@ -31,21 +32,28 @@ function FlowBlock({ id, data: { view, branches, editable, problems }, selected 
         {icon && <span className="wf-node-icon"><Icon name={icon} /></span>}
         <strong className="wf-node-title" title={title}>{title}</strong>
         {stage && <span className="wf-node-stage">{t("board.workstreams.stage", { stage })}</span>}
+        {kind === "team" && problem}
       </div>
       {kind === "team" ? <>
-        <span className="wf-node-detail wf-node-mono">{lines[0]}</span>
+        <div className="wf-node-team-name"><span className="wf-node-detail wf-node-mono" title={lines[0]}>{lines[0]}</span>{livePill}</div>
+        {setup && <div className="wf-node-setup" title={`${setup.runtime} · ${setup.details}`}>
+          <span className="wf-node-detail">{setup.runtime}</span><span>· {setup.details}</span>
+        </div>}
         {tags.length > 0 && <div className="wf-node-tags">{tags.map((tag, i) => {
           const warning = skillWarnings?.find(item => item.name === tag);
           const tone = warning ? warning.allMissing ? " wf-node-tag-missing" : " wf-node-tag-partial" : "";
           return <span className={`wf-node-tag${tone}`} key={i}
             title={warning && t(warning.allMissing ? "skills.stageNotInstalled" : "skills.stagePartlyInstalled")}>{tag}</span>;
         })}</div>}
-        <div className="wf-node-foot"><span className="wf-node-detail">{lines[1]}</span>{livePill}</div>
+        <div className="wf-node-foot">
+          <span className="wf-node-detail" title={lines[1]}>{lines[1]}</span>
+          {reworkLimit !== undefined && <span>· {t("board.workstreams.reworksMax", { count: reworkLimit })}</span>}
+        </div>
       </> : <>
         {lines.map((line, i) => line && <span className={`wf-node-detail${kind === "command" && i === 0 ? " wf-node-mono" : ""}`} key={i}>{line}</span>)}
         {livePill}
       </>}
-      {problems > 0 && <span className="wf-node-problem" title={t("board.workstreams.edit.problemCount", { count: problems })}>⚠ {problems}</span>}
+      {kind !== "team" && problem}
     </div>
     <Handle type="target" position={Position.Left} id="in" className={handles} isConnectable={editable && !target} />
     {!target && <>

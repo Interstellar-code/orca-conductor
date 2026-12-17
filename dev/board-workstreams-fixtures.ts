@@ -9,6 +9,7 @@ const live = (id: string, state: "working" | "waiting" | "needs" | "escalated") 
 export const fixtureNow = Date.parse("2026-12-08T17:00:00Z");
 export const fixtureSettings = defaultFactorySettings();
 export const fixtureDecisions = resolveDecisionPoints(fixtureSettings);
+export const longStageModel = "claude-opus-5.5-with-a-long-local-model-selector-for-this-project";
 export const fixtureTeamFiles = ["plan-review", "plan-build", "qa-live", "release", "bug-triage", "bug-fix", "ui-polish", "docs-write"].map((name) => ({
   file: `.conductor/teams/${name}.team.json`,
   title: name,

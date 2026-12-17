@@ -1,12 +1,14 @@
 import type { CapacityView } from "../../../shared/board-views";
 import { countFlowBlocks } from "../../../shared/flow-presets";
 import { resolveCommand, type FactoryCommand, type ResolvedDecisionPoint } from "../../../shared/factory-settings";
+import { resolveReworkLimit } from "../../../shared/item-flow";
 import { skillStatus, type SkillProblem, type SkillsView } from "../../../shared/skills";
 import { TEAM_SUFFIX } from "../../../shared/team";
 import type { WorkstreamBlockView, WorkstreamLiveState, WorkstreamRunningItem, WorkstreamsView } from "../../../shared/views";
 import { stageNumbers, type Flow, type FlowBlock } from "../../../shared/workstream-flow";
 import type { FlowProblem } from "../../../shared/workstream-validate";
 import { t } from "../../i18n";
+import { runtimeMono } from "../../team/TeamBlocks";
 import { deriveHandles, edgeStyleOf } from "./edge-layout";
 import type { EditContext } from "./inspector-shell";
 
@@ -17,6 +19,7 @@ export const NODE_SIZE = { team: [250, 120], decision: [176, 176], gate: [150, 1
 type LiveBlock = Pick<WorkstreamBlockView, "id" | "stage" | "live">;
 type LiveView = Pick<WorkstreamsView["workstreams"][number], "summary" | "problems" | "running"> & { blocks: LiveBlock[] };
 type DraftTeam = EditContext["teams"][number];
+type FlowTeam = DraftTeam | { source: "file"; file: string; name: string; lead?: undefined; roles?: undefined };
 export type StageSkillWarning = Pick<SkillProblem, "name" | "agents" | "allMissing">;
 export interface FlowModelInput {
   flow: Flow;
@@ -24,16 +27,19 @@ export interface FlowModelInput {
   live?: LiveView | null;
   problems?: FlowProblem[];
   stages?: Record<string, string>;
-  settings?: { decisions: ResolvedDecisionPoint[]; settings: { commands: FactoryCommand[] } } | null;
+  settings?: { decisions: ResolvedDecisionPoint[]; settings: { commands: FactoryCommand[]; gates?: { reworkLimit: number } } } | null;
   showRuns?: boolean;
   flows?: Record<string, Flow>;
   skills?: SkillsView | null;
+  teams?: readonly FlowTeam[];
   draftTeams?: readonly DraftTeam[];
   now?: number;
 }
 export interface FlowNode {
   id: string; kind: FlowBlock["kind"] | "external"; x: number; y: number; w: number; h: number;
   title: string; lines: string[]; tags: string[]; tone: string; stage?: string; live?: NonNullable<LiveBlock["live"]>;
+  setup?: { runtime: string; details: string };
+  reworkLimit?: number;
   skillWarnings?: readonly StageSkillWarning[];
   mode?: "check" | "run"; problem?: FlowProblem; target?: { workstream: string; block: string };
 }
@@ -84,7 +90,7 @@ function blockLines(block: FlowBlock, input: FlowModelInput): string[] {
   return lines;
 }
 
-function findDraftTeam(teams: readonly DraftTeam[], reference: string): DraftTeam | undefined {
+function findDraftTeam(teams: readonly FlowTeam[], reference: string): FlowTeam | undefined {
   if (!reference) return;
   if (reference.startsWith("preset:")) return teams.find(team => team.source === "preset" && team.id === reference.slice(7));
   const key = reference.toLowerCase();
@@ -100,9 +106,8 @@ function findDraftTeam(teams: readonly DraftTeam[], reference: string): DraftTea
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function draftSkillWarnings(scan: SkillsView["scan"], block: Extract<FlowBlock, { kind: "team" }>, teams: readonly DraftTeam[]): StageSkillWarning[] | undefined {
-  const team = findDraftTeam(teams, block.team);
-  if (!team) return;
+function draftSkillWarnings(scan: SkillsView["scan"], block: Extract<FlowBlock, { kind: "team" }>, team: FlowTeam | undefined): StageSkillWarning[] | undefined {
+  if (!team?.lead) return;
   const agents = [...new Set([team.lead.agent, ...team.roles.map(role => role.agent)])];
   return block.skills.flatMap(name => {
     const missing = agents.filter(agent => skillStatus(scan, agent, name) === "missing");
@@ -112,6 +117,14 @@ function draftSkillWarnings(scan: SkillsView["scan"], block: Extract<FlowBlock, 
 
 export function buildFlowModel(input: FlowModelInput) {
   const { flow, live, id, skills, draftTeams } = input;
+  const teams = draftTeams ?? input.teams;
+  const defaultReworks = input.settings?.settings.gates?.reworkLimit;
+  const linkLimits = new Set<string>();
+  for (const link of flow.links) if (link.max !== undefined) linkLimits.add(link.to);
+  if (id) for (const [workstream, other] of Object.entries(input.flows ?? {})) {
+    if (workstream === id) continue;
+    for (const link of other.links) if (link.max !== undefined && link.to.startsWith(`${id}/`)) linkLimits.add(link.to);
+  }
   const published = new Map<string, StageSkillWarning[]>();
   for (const warning of skills?.problems ?? []) {
     const { route } = warning;
@@ -135,18 +148,26 @@ export function buildFlowModel(input: FlowModelInput) {
     const [w, h] = block.kind === "command" && block.mode === "check" ? NODE_SIZE.decision : NODE_SIZE[block.kind];
     const current = show ? liveById.get(block.id)?.live : null;
     let skillWarnings: readonly StageSkillWarning[] | undefined;
+    const team = block.kind === "team" && teams ? findDraftTeam(teams, block.team) : undefined;
+    const setup = team?.lead && {
+      runtime: runtimeMono(team.lead),
+      details: [team.lead.effort, t("board.overview.roles", { count: team.roles.length })].filter(Boolean).join(" · "),
+    };
+    const reworkLimit = block.kind === "team" && !linkLimits.has(block.id) && (!id || !linkLimits.has(`${id}/${block.id}`))
+      && (block.reworkMax !== undefined || defaultReworks !== undefined)
+      ? resolveReworkLimit(undefined, block.reworkMax, defaultReworks) : undefined;
     if (block.kind === "team" && block.skills.length && skills) {
       const original = saved?.find(row => row.id === block.id);
       const sameTeam = original?.kind === "team" && original.team === block.team;
       const sameSkills = sameTeam && block.skills.every(name => original.skills.includes(name));
       skillWarnings = !draftTeams || sameSkills
         ? published.get(block.id)?.filter(warning => block.skills.includes(warning.name))
-        : draftSkillWarnings(skills.scan, block, draftTeams);
+        : draftSkillWarnings(skills.scan, block, team);
     }
     return { id: block.id, kind: block.kind, x: block.x, y: block.y, w, h, title: block.title,
       lines: blockLines(block, input), tags: block.kind === "team" ? block.skills : [], tone: block.kind === "decision" || (block.kind === "command" && block.mode === "check") ? "primary" : block.kind,
       ...(block.kind === "command" && { mode: block.mode }), ...(block.kind === "team" && stageOf[block.id] && { stage: stageOf[block.id] }),
-      ...(skillWarnings?.length && { skillWarnings }),
+      ...(setup && { setup }), ...(reworkLimit !== undefined && { reworkLimit }), ...(skillWarnings?.length && { skillWarnings }),
       ...(current && current.items > 0 && { live: current }), ...(problems.find((p) => p.blockId === block.id) && { problem: problems.find((p) => p.blockId === block.id) }) };
   });
   const edges = flow.links.flatMap((link) => {
@@ -164,7 +185,7 @@ export function buildFlowModel(input: FlowModelInput) {
     const layout = deriveHandles(link, from, cross ? undefined : byId.get(target));
     const style = edgeStyleOf(link.on, layout.dashed, cross);
     const label = link.label ?? (link.on === "yes" || link.on === "no" ? link.on : link.on === "approved" || link.on === "changes" ? link.on : "");
-    return [{ id: link.id, from: link.from, to: target, ...layout, ...style, label: link.max != null && link.on === "no" ? `${label}${label ? " · " : ""}${text("upToRounds", { count: link.max })}` : label, animated: !!(show && liveById.get(target)?.live?.items) }];
+    return [{ id: link.id, from: link.from, to: target, ...layout, ...style, label: link.max !== undefined ? `${label}${label ? " · " : ""}${text("upToRounds", { count: link.max })}` : label, animated: !!(show && liveById.get(target)?.live?.items) }];
   });
   const counts = live?.summary ?? { ...countFlowBlocks(flow.blocks), inFlight: null };
   const parts = [text("dotStage", { count: counts.stages }), text("dotDecision", { count: counts.decisions }), ...(counts.commands ? [text("dotCommand", { count: counts.commands })] : []), text("dotGate", { count: counts.gates })];

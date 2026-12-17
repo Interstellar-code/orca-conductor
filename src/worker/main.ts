@@ -848,7 +848,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
     "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
+    "deletePreset", "panelScope", "presets", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";

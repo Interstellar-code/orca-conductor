@@ -1,5 +1,6 @@
 // Dev-only Orca frame bridge. Unsupported calls fail rather than pretending to mutate state.
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { splitOrder } from "../src/shared/board-runs";
 import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
@@ -10,7 +11,7 @@ import { fakeBoardNotify } from "./fake-board-notify";
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView, quietActivityPage } from "./board-fixtures";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
-import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
+import { fixtureNow, fixtureTeamFiles, flowFixtures, longStageModel } from "./board-workstreams-fixtures";
 import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 
@@ -96,7 +97,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const editCase = requested?.startsWith("edit-") ? requested
     : requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
-  const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
+  const teamFiles = params.has("longStageModel") ? fixtureTeamFiles.map(entry => entry.title === "plan-build"
+    ? { ...entry, team: { ...entry.team, lead: { ...entry.team.lead, model: longStageModel } } } : entry) : fixtureTeamFiles;
+  const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, teamFiles) : null;
   const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
   const requests = [];
@@ -494,7 +497,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return input.allProjects || input.projectId === workstreamProject.projectId
               ? capacityWorkstreams(workstreams().live) : { workstreams: [], teams: [] };
           case "api.teamFiles":
-            return input.root === `/fixtures/${workstreamProject.projectId}` ? fixtureTeamFiles : [];
+            return input.root === `/fixtures/${workstreamProject.projectId}` ? teamFiles : [];
+          case "api.presets": return PRESET_TEAMS;
           case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-loading") return new Promise(() => {});
