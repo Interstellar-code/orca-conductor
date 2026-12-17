@@ -267,7 +267,7 @@ test("narrowing Runs scope drops foreign results without changing the workspace 
   await openSidebar(page, { scenario: "runs-all" });
   const scope = page.getByRole("checkbox", { name: "All projects" });
   await scope.check();
-  await page.getByRole("button", { name: "All runs" }).click();
+  await page.getByRole("button", { name: "All runs", exact: true }).click();
   const list = page.getByRole("region", { name: "All runs" });
   const foreign = list.getByRole("link", { name: /Triage login reports/ });
   await expect(foreign).toBeVisible();

@@ -4,3 +4,6 @@
   - link /#\d+ Login loop on Safari, web, Support › Triage, Round 1 of 3, working, \d+ min/: /#\d+ Login loop on Safari web · Support › Triage · Round 1 of 3 working \d+ min/
   - link /#\d+ Dark mode toggle, web, Development › Build, Round 1 of 3, working, 2 h/: /#\d+ Dark mode toggle web · Development › Build · Round 1 of 3 working 2 h/
   - link /#\d+ Later page factory match, web, Development › Build, Round 1 of 3, working, 5 h/: /#\d+ Later page factory match web · Development › Build · Round 1 of 3 working 5 h/
+  - paragraph:
+    - text: /\d+ other active runs ·/
+    - 'button "All runs: show other active runs"'

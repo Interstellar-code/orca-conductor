@@ -61,9 +61,8 @@
       - button "Open full report"
       - button "End"
       - text: Forgets the session; agents keep running.
-    - region "Factory runs":
-      - heading "Factory runs" [level=2]
-      - button "All runs"
+    - region "Active runs":
+      - heading "Active runs" [level=2]
       - alert:
         - text: "Could not load active runs: Active runs did not answer."
         - button "Retry"

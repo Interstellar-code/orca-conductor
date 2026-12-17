@@ -46,15 +46,14 @@ export async function collectActiveRuns(
   read: ReadRuns,
   projectId: string | undefined,
   signal: AbortSignal,
-  factoryOnly = false,
 ): Promise<ActiveRuns> {
   const active: ActiveRuns = { all: [], factory: [], factoryTotal: 0, ids: new Map() };
   const query: RunListQuery = { scope: "live", status: "active", limit: RUNS_PAGE_SIZE, ...(projectId !== undefined ? { projectId } : {}) };
   await readPages(read, query, signal, (entry) => {
     const factory = !!entry.factory;
-    if ((factoryOnly && !factory) || active.ids.has(entry.id)) return;
+    if (active.ids.has(entry.id)) return;
     active.ids.set(entry.id, factory);
-    if (!factoryOnly && active.all.length <= RUNS_PAGE_SIZE) active.all.push(entry);
+    if (active.all.length <= RUNS_PAGE_SIZE) active.all.push(entry);
     if (factory) {
       active.factoryTotal++;
       if (active.factory.length <= RUNS_PAGE_SIZE) active.factory.push(entry);
@@ -64,7 +63,7 @@ export async function collectActiveRuns(
 }
 
 export async function collectFactoryRuns(read: ReadRuns, projectId: string | undefined, signal: AbortSignal): Promise<ActiveRuns> {
-  const active = await collectActiveRuns(read, projectId, signal, true);
+  const active = await collectActiveRuns(read, projectId, signal);
   const closed: RunListEntry[] = [];
   const checksIds = new Set<string>();
   const query: RunListQuery = {
@@ -101,6 +100,18 @@ export async function collectFactoryRuns(read: ReadRuns, projectId: string | und
   }
   active.factory = merged;
   return active;
+}
+
+export type RunsView = "factory" | "all";
+
+export function defaultRunsView(runs: ActiveRuns): RunsView {
+  return runs.factoryTotal === 0 && runs.ids.size > 0 ? "all" : "factory";
+}
+
+export function otherActiveRuns(runs: ActiveRuns, pinnedId: string | null): number {
+  // The combined Factory read puts closed checks in both ids and factoryTotal.
+  const pinnedOther = pinnedId !== null && runs.ids.get(pinnedId) === false;
+  return runs.ids.size - runs.factoryTotal - (pinnedOther ? 1 : 0);
 }
 
 export function splitRuns(active: ActiveRuns, allRuns: boolean, pinnedId: string | null): Pick<RunListPage, "entries" | "total"> {

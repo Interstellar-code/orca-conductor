@@ -69,6 +69,8 @@
     if (row.status === "closed") return true;
     if (["runs-none", "shell-stubs", "shell-badges"].includes(sidebar)) return false;
     if (sidebar === "runs-ended-pinned" && row === primaryRow) return false;
+    if (sidebar === "runs-pin-only") return row === primaryRow;
+    if (sidebar === "runs-other-only") return row === primaryRow || row === siblingRow;
     return row !== siblingRow || sidebar === "runs-all";
   });
   if (factoryLine) {
@@ -97,6 +99,9 @@
         }
       }
     }
+  }
+  if (sidebar === "runs-other-only") {
+    window.__startFactoryFixtureRun = () => sidebarRows.push(firstFactoryRow);
   }
   if (sidebar === "runs-multi-lead") sidebarRows.push(secondRow);
   if (sidebar === "runs-factory") {
@@ -595,7 +600,8 @@
       }
     }
     const fault = badge ? "active-badge" : kind;
-    if (sidebar === "runs-error" && kind !== "checks" && !sidebarFaults.has(fault)) {
+    if (((sidebar === "runs-error" && kind !== "checks") ||
+      (sidebar === "runs-other-only" && params.get("activeRead") === "error" && kind === "active" && !badge)) && !sidebarFaults.has(fault)) {
       sidebarFaults.add(fault);
       throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
     }
