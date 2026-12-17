@@ -253,3 +253,22 @@ describe("revision-bound owner gate actions", () => {
     await expect(next.actions.prepareUndo("plan", projectId)).rejects.toMatchObject({ code: "final" });
   });
 });
+
+describe("a gate that opens straight after an approved gate", () => {
+  it("writes one gate-waiting event for the second gate, once across a replay", async () => {
+    const dev = FLOW_PRESETS.find(({ id }) => id === "development")!.flow;
+    selected = { ...selected, flows: { ...selected.flows, development: { flow: { ...dev,
+      links: dev.links.map((link) => link.id === "e5" ? { ...link, to: "rgate" } : link) } } } };
+    const id = await park("pgate");
+    const first = services();
+    const input = await prepare(first.queue);
+    expect(await first.actions.perform(input, owner("chain"))).toMatchObject({ ok: true });
+    expect(await items.get(id)).toMatchObject({ status: "needs", flow: { block: "rgate", awaiting: { code: "gate-waiting" } } });
+    const waits = (await first.events.list({ itemId: id })).events.filter(({ action }) => action === "gate-waiting");
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toMatchObject({ kind: "conductor", actor: "conductor", projectId, itemId: id, text: expect.stringContaining("waits at Release gate") });
+    const again = restart();
+    await again.actions.recover();
+    expect((await again.events.list({ itemId: id })).events.filter(({ action }) => action === "gate-waiting")).toHaveLength(1);
+  });
+});

@@ -31482,6 +31482,19 @@ function createGateService({ items, state, writer, approvals, project: project4,
         effectId: result2.state.pendingEffect?.id,
         ...ship && { endHere: true }
       };
+      if (result2.state.visit !== flow.visit && result2.status === "needs" && result2.state.awaiting?.code === "gate-waiting" && targetBlock.kind === "gate" && gateRequiresApproval(targetBlock, effective.gates)) {
+        const loaded = current.flows[target4.workstream];
+        const name3 = loaded && "flow" in loaded ? loaded.flow.name : target4.workstream;
+        result2.events.push({
+          kind: "conductor",
+          action: "gate-waiting",
+          actor: "conductor",
+          operationId: `gate-waiting:${result2.state.visit}`,
+          at: at3,
+          text: `${itemLabel(item2)} waits at ${targetBlock.title}`,
+          meta: `${name3} › ${targetBlock.title}`
+        });
+      }
       const outcome = outcomeFor(item2, result2, action2, {
         kind: "you",
         action: kind2 === "approved" ? "gate-approved" : "gate-sent-back",
