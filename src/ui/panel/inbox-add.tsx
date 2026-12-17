@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { INTAKE_DETAILS_MAX, INTAKE_TITLE_MAX, type IntakeAddFields } from "../../shared/intake";
 import type { RouteTargetOption } from "../../shared/routing";
 import type { IntakeStatus, RouteTargetsView } from "../../shared/views";
@@ -67,7 +67,7 @@ function addSession(actions: InboxActions, projectId: string) {
 }
 const sessions = new WeakMap<InboxActions, Map<string, ReturnType<typeof addSession>>>();
 
-export function useInboxAddRecovery(projectId: string) {
+function useInboxAddRecovery(projectId: string) {
   const actions = useContext(InboxActionsContext);
   let cache = sessions.get(actions);
   if (!cache) { cache = new Map(); sessions.set(actions, cache); }
@@ -86,12 +86,11 @@ interface AddProps {
   projectId: string;
   status: IntakeStatus | null;
   target: InboxTarget | null;
-  titleRef?: Ref<HTMLInputElement>;
   submitLabel?: string;
   refresh(): void;
 }
 
-export function InboxAdd({ projectId, status, target, titleRef, submitLabel, refresh }: AddProps) {
+export function InboxAdd({ projectId, status, target, submitLabel, refresh }: AddProps) {
   const { actions, session, view } = useInboxAddRecovery(projectId);
   const { draft, result, busy, error, storage, hydrated } = view;
   const lease = useContext(ScopeLease);
@@ -135,7 +134,7 @@ export function InboxAdd({ projectId, status, target, titleRef, submitLabel, ref
         <div><h2 className="h2">{t("inbox.addTitle")}</h2><p className="tiny muted">{t("inbox.addIntro")}</p></div>
       </header>
       <Field label={t("inbox.title")} hint={title.length >= 180 ? t("inbox.countTitle", { count: title.length }) : undefined}>
-        <input ref={titleRef} className="input" placeholder={submitLabel ? t("board.inbox.titlePlaceholder") : undefined} value={draft.title} readOnly={!editable} onChange={(event) => session.edit({ title: event.target.value })} />
+        <input className="input" placeholder={submitLabel ? t("board.inbox.titlePlaceholder") : undefined} value={draft.title} readOnly={!editable} onChange={(event) => session.edit({ title: event.target.value })} />
       </Field>
       <Field label={t("inbox.details")}><AutoText placeholder={submitLabel ? t("board.inbox.detailsPlaceholder") : undefined} value={draft.details} readOnly={!editable} onChange={(details) => session.edit({ details })} /></Field>
       <div className="row wrap inbox-add-options">

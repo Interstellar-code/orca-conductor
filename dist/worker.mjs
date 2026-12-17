@@ -30312,7 +30312,7 @@ var boards = {
     x: 560,
     y: 0,
     w: 480,
-    h: 3700,
+    h: 1900,
     page: "sidebar-factory",
     title: "Sidebar · Inbox tab (480 px)"
   },
@@ -30328,7 +30328,7 @@ var boards = {
     x: 1680,
     y: 0,
     w: 480,
-    h: 7e3,
+    h: 8500,
     page: "sidebar-factory",
     title: "Sidebar · Runs tab (480 px)"
   },

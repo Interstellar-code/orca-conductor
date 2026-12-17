@@ -39,10 +39,60 @@
     - region "This workspace":
       - heading "This workspace" [level=2]
       - text: No team run in this workspace.
-    - region "Factory runs":
-      - heading "Factory runs · 0" [level=2]
-      - button "All runs"
-      - text: No factory runs yet.
+    - region "All runs":
+      - heading /All runs · \d+/ [level=2]
+      - button "Factory runs"
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link "Badge run 9 web needs you 3 h"
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link "Badge run 8 web needs you 3 h"
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link "Badge run 7 web needs you 3 h"
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link "Badge run 6 web needs you 3 h"
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - link /Badge run \d+ web needs you 3 h/
+      - text: /Showing \d+ of \d+/
     - region "Ended today":
       - heading "Ended today · 3" [level=2]
       - button "Show"

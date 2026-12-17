@@ -16,7 +16,7 @@ button{font:inherit;color:inherit}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 </style>
 </helmet>
-<div style="width:480px;min-height:7000px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6">
+<div style="width:480px;min-height:8500px;background:#0f1115;font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#e6e6e6">
 <div id="state-1" style="padding:20px 14px 8px;display:flex;flex-direction:column;gap:4px"><span style="font-size:11px;font-weight:650;letter-spacing:0.06em;text-transform:uppercase;color:#6d8cff">State 1 · default · 480px</span><span style="font-size:11.5px;color:#9aa3ad">Staged Runs tab. See Design system → Sidebar header for shared controls. Widths 400, 480 and 560px use the same order.</span></div>
 <div style="padding:12px 14px 10px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid #2a2f37;background:#0f1115">
 <div style="display:flex;align-items:center;gap:8px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#232831"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><h1 style="margin:0;font-size:15px;font-weight:650;flex:1">Conductor Software Factory</h1><button aria-label="Refresh" style="border:0;background:transparent"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></svg></button></div>
@@ -109,16 +109,41 @@ button{font:inherit;color:inherit}
 </section>
 <section class="sf-run-factory" id="state-19">
 <h2>State 19 · Initial checks read error</h2>
-<h3>Factory runs <a>All runs ›</a></h3>
+<h3>Active runs</h3>
 <div class="retry" role="alert">
 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4 M12 17h.01 M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
 <span>Could not load active runs: Checks runs did not answer.</span>
 <button type="button">Retry</button>
 </div>
 </section>
+<section class="sf-run-factory" id="state-20">
+<h2>State 20 · Factory runs with other active runs</h2>
+<p style="color:var(--muted);font-size:11.5px">Factory is selected when factory runs are active. The count excludes the run pinned in This workspace.</p>
+<h3>This workspace</h3>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">Keyboard shortcuts help</strong><div class="row-meta"><span>web · lead claude/opus · ad hoc</span></div></div><div class="row-state"><span class="row-badge">working</span></div></article>
+<h3 style="margin-top:16px">Factory runs · 2 <a href="#">All runs ›</a></h3>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">#57 Login loop on Safari</strong><div class="row-meta"><span>web · Support › Triage</span></div></div><div class="row-state"><span class="row-badge">working</span><span class="row-age">25 min</span></div></article>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">#142 Dark mode toggle</strong><div class="row-meta"><span>web · Development › Build</span></div></div><div class="row-state"><span class="row-badge">working</span><span class="row-age">2 h</span></div></article>
+<div style="padding:4px 0;color:var(--muted);font-size:12px">2 other active runs · <a href="#" style="text-decoration:underline">All runs</a></div>
+</section>
+<section class="sf-run-factory" id="state-21">
+<h2>State 21 · All runs selected automatically</h2>
+<p style="color:var(--muted);font-size:11.5px">Only non-factory runs are active, so All runs is selected. A manual selection stays while the panel is open.</p>
+<h3>All runs · 2 <a href="#">Factory runs ›</a></h3>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">Review keyboard navigation</strong><div class="row-meta"><span>web</span></div></div><div class="row-state"><span class="row-badge">working</span><span class="row-age">23 h</span></div></article>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">Triage login reports</strong><div class="row-meta"><span>support</span></div></div><div class="row-state"><span class="row-badge">working</span><span class="row-age">2 h</span></div></article>
+</section>
+<section class="sf-run-factory" id="state-22">
+<h2>State 22 · Only the pinned run is active</h2>
+<p style="color:var(--muted);font-size:11.5px">The pinned run is not repeated in the list or counted as a hidden run.</p>
+<h3>This workspace</h3>
+<article><span class="row-dot" aria-hidden="true"></span><div><strong class="row-title">Keyboard shortcuts help</strong><div class="row-meta"><span>web · lead claude/opus · ad hoc</span></div></div><div class="row-state"><span class="row-badge">working</span></div></article>
+<h3 style="margin-top:16px">All runs · 0 <a href="#">Factory runs ›</a></h3>
+<p style="color:var(--muted);font-size:12px">The pinned run is shown above.</p>
+</section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":480,"height":7000}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":480,"height":8500}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

@@ -29,10 +29,8 @@ interface Request { name: string; input: Record<string, unknown> }
 interface OverviewHost {
   __overviewRequests: Request[];
   __boardOpenRequests: Record<string, unknown>[];
-  __inboxRequests: Request[];
   __sidebarActions: Request[];
   __runDetailRequests: { runId: string }[];
-  __inboxBoundary(): Promise<boolean[]>;
   __overviewChanged(): void;
   __holdOverview(method: string, projectId?: string): number;
   __releaseOverview(id: number, value?: unknown): void;
@@ -165,7 +163,7 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
         await expect(panel(page).getByRole("heading", { name: "web · Shared", exact: true })).toBeVisible();
         await expect(panel(page).getByRole("heading", { name: "support · Shared", exact: true })).toBeVisible();
         await expect(panel(page).getByText("qa-live", { exact: true })).toHaveCount(2);
-        await expect(panel(page).getByRole("button", { name: "Add to inbox" })).toHaveCount(0);
+        await expect(panel(page).getByRole("button", { name: "Add to inbox" })).toBeEnabled();
         expect(await requests(page)).toContainEqual({ name: "api.events", input: { scope: { allProjects: true }, limit: 20 } });
         break;
       case "no-project": case "pending-brief": break;
@@ -399,36 +397,16 @@ test("An explicit early tab choice wins over a later pending brief", async ({ pa
   await expect(tab(page, "Inbox")).toHaveAttribute("aria-selected", "true");
 });
 
-test("Repeated shortcuts focus retained context without launching or enabling Inbox writes", async ({ page }) => {
-  await openOverview(page, "shortcuts", 480, { inbox: "board" });
+test("Repeated Start a run shortcuts focus the retained draft without launching", async ({ page }) => {
+  await openOverview(page, "shortcuts");
   await expect(banner(page)).toBeVisible();
   const request = page.getByRole("textbox", { name: "What should the team do?" });
-  const title = page.getByRole("textbox", { name: "Title", exact: true });
   for (let repetition = 0; repetition < 2; repetition++) {
     await panel(page).getByRole("button", { name: "Start a run" }).click();
     await expect(request).toBeFocused();
     if (repetition === 0) await request.fill("Retained draft");
     else await expect(request).toHaveValue("Retained draft");
     await tab(page, "Overview").click();
-    await panel(page).getByRole("button", { name: "Add to inbox" }).click();
-    await expect(title).toBeFocused();
-    await title.fill("Unsubmitted fixture draft");
-    const add = page.getByRole("region", { name: "Add a request" });
-    await expect(add.getByRole("button", { name: "Add request", exact: true })).toBeDisabled();
-    await expect(add).toContainText("Live Inbox actions aren’t enabled yet.");
-    await tab(page, "Overview").click();
   }
-  await tab(page, "Inbox").click();
-  await expect(title).not.toBeFocused();
-  await setFocus(page, "other");
-  await setFocus(page, "main");
-  await expect(title).not.toBeFocused();
-  await expect(page.getByRole("tabpanel", { name: /^Inbox/ }).getByRole("button", { name: /Sweep now/i })).toBeDisabled();
-  expect(await page.evaluate(() => (window as unknown as OverviewHost).__inboxBoundary())).toEqual([true, true, true, true]);
-  const dispatched = await page.evaluate(() => {
-    const host = window as unknown as OverviewHost;
-    return [...host.__inboxRequests, ...host.__sidebarActions].filter(({ name }) => /api\.(?:start|intake(Add|Send|Resume|Sweep))/.test(name));
-  });
-  expect(dispatched).toEqual([]);
-  expect(await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((key) => /inbox/i.test(key)))).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as OverviewHost).__sidebarActions.filter(({ name }) => name === "api.start"))).toEqual([]);
 });

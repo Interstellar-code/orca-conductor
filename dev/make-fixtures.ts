@@ -526,25 +526,12 @@ const sidebarBrief: PendingBriefView = {
 };
 
 const inbox = {
-  target: { repository: "acme/web", label: "factory" },
   waiting: {
     manual: { source: "manual", requestId: "I00000003", title: "Polish keyboard shortcuts", kind: "chore", goesTo: null, issue: null },
     github: { source: "github", number: 121, title: "Rerun the slow integration tests", labels: ["factory"],
       labeledAt: null, url: "https://github.com/acme/web/issues/121" },
     blocked: { source: "manual", key: "blocked-create", title: "Confirm the report export issue", reason: "uncertain-create", resumeRequestId: "I00000001" },
   },
-  issues: [
-    { number: 163, title: "Dark mode toggle", labels: ["feature"], state: "not-in-factory", item: null },
-    { number: 168, title: "Export reports as Markdown", labels: ["documentation"], state: "not-in-factory", item: null },
-    { number: 170, title: "Keyboard shortcuts in the settings panel", labels: [], state: "not-in-factory", item: null },
-    { number: 57, title: "Login loop on Safari", labels: ["factory"], state: "in-factory", item: { id: "fixture-57", status: "needs", stage: "Triage" } },
-    { number: 121, title: "Rerun the slow integration tests", labels: ["factory"], state: "next-sweep", item: null },
-  ],
-  options: [
-    { workstream: "development", block: null, title: "Development" },
-    { workstream: "development", block: "planning", title: "Development › Planning" },
-    { workstream: "support", block: "triage", title: "Support › Triage" },
-  ],
 };
 
 const overviewCards = APPROVALS_DESIGN_FIXTURES.sidebar.cards.map((card) => ({

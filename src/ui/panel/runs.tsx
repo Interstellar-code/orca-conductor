@@ -8,7 +8,7 @@ import { factoryParts } from "../run/factory-text";
 import { RunEndTime, RunOutcomeBadge } from "../run/run-end";
 import { OpenFactory } from "./open-factory";
 import { PinnedRun } from "./pinned-run";
-import { age, collectActiveRuns, collectFactoryRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday } from "./runs-model";
+import { age, collectActiveRuns, collectFactoryRuns, defaultRunsView, otherActiveRuns, rowState, RUNS_PAGE_SIZE, splitRuns, startOfToday, type RunsView } from "./runs-model";
 import { StartCard, type LaunchIdentity } from "./start-card";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { usePolled } from "./use-polled";
@@ -51,7 +51,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
   const origin = focus.current;
   const [pin, setPin] = useState<RunPin | null>(null);
   const [stopPin, setStopPin] = useState<LeadView | null>(null);
-  const [allRuns, setAllRuns] = useState(false);
+  const [viewChoice, setViewChoice] = useState<RunsView | null>(null);
   const [showEnded, setShowEnded] = useState(false);
   const openLeads = state.leads.filter((lead) => !lead.ended);
   const localLeads = focused ? openLeads.filter((lead) => inWorkspace(focused, lead)) : [];
@@ -114,7 +114,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
         </section>
       )}
       {selector && visible ? <RunsLists projectId={"projectId" in selector ? selector.projectId : undefined} boardProjectId={scope.projectId}
-        pinnedId={lead?.run?.id ?? null} allRuns={allRuns} toggleAll={() => setAllRuns(!allRuns)}
+        pinnedId={lead?.run?.id ?? null} viewChoice={viewChoice} setViewChoice={setViewChoice}
         showEnded={showEnded} toggleEnded={() => setShowEnded(!showEnded)} /> : null}
     </div>
   );
@@ -133,26 +133,32 @@ function RunRowMeta({ entry, allProjects }: { entry: RunListEntry; allProjects: 
   return [allProjects && entry.projectName !== entry.team ? entry.projectName : null, entry.team, stage].filter(Boolean).join(" · ");
 }
 
-function RunsLists({ projectId, boardProjectId, pinnedId, allRuns, toggleAll, showEnded, toggleEnded }: {
+function RunsLists({ projectId, boardProjectId, pinnedId, viewChoice, setViewChoice, showEnded, toggleEnded }: {
   projectId: string | undefined;
   boardProjectId: string | null;
   pinnedId: string | null;
-  allRuns: boolean;
-  toggleAll(): void;
+  viewChoice: RunsView | null;
+  setViewChoice(view: RunsView): void;
   showEnded: boolean;
   toggleEnded(): void;
 }) {
   const now = useNow(MINUTE_MS);
   const key = projectId ?? "";
-  const active = usePolled(`${allRuns ? "all" : "factory"}:${key}`, (signal) => (
-    allRuns ? collectActiveRuns(readRuns, projectId, signal) : collectFactoryRuns(readRuns, projectId, signal)
+  const activeOnly = viewChoice === "all";
+  const active = usePolled(`${activeOnly ? "all" : "factory"}:${key}`, (signal) => (
+    activeOnly ? collectActiveRuns(readRuns, projectId, signal) : collectFactoryRuns(readRuns, projectId, signal)
   ), RUNS_POLL_MS);
   const ended = usePolled(key, () => readRuns({
     scope: "all", status: "closed", limit: RUNS_PAGE_SIZE, endedAfter: startOfToday(Date.now()), ...(projectId ? { projectId } : {}),
   }), MINUTE_MS);
   const [reportError, setReportError] = useState<string | null>(null);
+  const view = viewChoice ?? (active.value ? defaultRunsView(active.value) : null);
+  const allRuns = view === "all";
   const group = active.value ? splitRuns(active.value, allRuns, pinnedId) : null;
-  const viewLabel = t(allRuns ? "runs.list.all" : "runs.list.factory");
+  const hidden = active.value && !allRuns ? otherActiveRuns(active.value, pinnedId) : 0;
+  const ids = active.value?.ids;
+  const showPin = pinnedId !== null && ids?.has(pinnedId) && (allRuns || ids.get(pinnedId) || ids.size === 1);
+  const viewLabel = t(view ? `runs.list.${view}` : "runs.list.active");
   const openReport = (runId: string) => {
     setReportError(null);
     void call("openReport", { runId }).then((result) => {
@@ -163,14 +169,14 @@ function RunsLists({ projectId, boardProjectId, pinnedId, allRuns, toggleAll, sh
   return <>
     {reportError ? <Banner tone="error">{reportError}</Banner> : null}
     <section className="stack" aria-label={viewLabel}>
-      <SectionHeader label={viewLabel} count={group?.total} action={
-        <button type="button" className="btn ghost sm sidebar-list-toggle" onClick={toggleAll}>
+      <SectionHeader label={viewLabel} count={group?.total} action={view ?
+        <button type="button" className="btn ghost sm sidebar-list-toggle" onClick={() => setViewChoice(allRuns ? "factory" : "all")}>
           {t(allRuns ? "runs.list.factory" : "runs.list.all")}<Icon name="right" />
-        </button>
+        </button> : null
       } />
       {active.error ? <RunListError message={t("runs.list.activeError", { error: active.error })} retry={active.retry} /> : null}
       {!group && !active.error ? <Loading>{t("runs.list.activeLoading")}</Loading> : null}
-      {group?.total === 0 ? <Empty icon="layers">{t(allRuns ? "runs.list.noActive" : "runs.list.noFactory")}</Empty> : null}
+      {group?.total === 0 ? <Empty icon="layers">{t(showPin ? "runs.list.shownAbove" : allRuns ? "runs.list.noActive" : "runs.list.noFactory")}</Empty> : null}
       {group?.entries.map((entry) => {
         const state = rowState(entry);
         const rowAge = age(entry.createdAt, now);
@@ -189,6 +195,8 @@ function RunsLists({ projectId, boardProjectId, pinnedId, allRuns, toggleAll, sh
           meta={<RunRowMeta entry={entry} allProjects={projectId === undefined} />} state={state} age={rowAge} onOpen={onOpen} />;
       })}
       {group && group.total > group.entries.length ? <span className="tiny muted">{t("runs.list.showing", { shown: group.entries.length, total: group.total })}</span> : null}
+      {hidden > 0 ? <p className="tiny muted">{t("runs.list.other", { count: hidden })} · <button type="button" className="btn inline-link"
+        aria-label={t("runs.list.showOther")} onClick={() => setViewChoice("all")}>{t("runs.list.all")}</button></p> : null}
     </section>
     <section className="stack" aria-label={t("runs.list.ended")}>
       <SectionHeader label={t("runs.list.ended")} count={ended.value?.total} action={

@@ -1,13 +1,10 @@
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
-import type { IntakeStatus, ProjectIntakeStatus } from "../../shared/views";
+import { useContext, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { Badge, Banner, Button, Empty, Icon, useNow } from "../kit";
-import { useInboxAddRecovery } from "./inbox-add";
-import { inboxTarget, sameInboxTarget, type InboxActions, type InboxSelector, type InboxTarget } from "../../shared/inbox-actions";
-import { InboxActionsContext, inboxError, readInboxSettings, useInboxPending } from "./inbox-data";
-import { inboxSources, pendingModel, sweepEstimate, sweepMessage, type InboxBlockedRow } from "./inbox-model";
+import type { InboxActions, InboxSelector } from "../../shared/inbox-actions";
+import { InboxActionsContext, inboxError, useInboxPending } from "./inbox-data";
+import { pendingModel, sweepEstimate, sweepMessage } from "./inbox-model";
 import { selectorOf, type PanelScope } from "./tabs";
-import { RefreshEpoch, ScopeLease } from "./use-polled";
 
 interface SweepState { running: boolean; message: string | null; error: string | null; rejected: boolean }
 const idle: SweepState = { running: false, message: null, error: null, rejected: false };
@@ -57,61 +54,17 @@ export function useSweep(scope: PanelScope) {
   };
 }
 
-function BlockedRow({ row, status, refresh }: { row: InboxBlockedRow; status: IntakeStatus | null; refresh(): void }) {
-  const { actions, session, view } = useInboxAddRecovery(row.projectId);
-  const lease = useContext(ScopeLease);
-  const epoch = useContext(RefreshEpoch);
-  const recovery = view.result?.state === "incomplete" && view.result.requestId === row.resumeRequestId ? view.result : null;
-  const [verified, setVerified] = useState<{ lease: AbortSignal | null; target: InboxTarget | null; error: string | null } | null>(null);
-  useEffect(() => {
-    if (!recovery?.target || !actions.enabled) return;
-    const selector = { projectId: row.projectId };
-    let mounted = true;
-    const publish = (target: InboxTarget | null, error: string | null) => {
-      if (mounted && !lease?.aborted) setVerified({ lease, target, error });
-    };
-    void readInboxSettings(selector).then((settings) => publish(inboxTarget(settings, selector), settings.ok ? null : settings.error.message),
-      (reason) => publish(null, inboxError(reason)));
-    return () => { mounted = false; };
-  }, [actions, recovery?.target, row.projectId, epoch, lease]);
-  const sources = inboxSources(status);
-  const ready = view.storage && sources.manual && (!recovery?.target || (sources.github && verified?.lease === lease && sameInboxTarget(verified.target, recovery.target)));
-  return (
-    <li className="stack inbox-issue">
-      <div className="row wrap between"><strong>{row.title}</strong>{row.projectName ? <Badge>{row.projectName}</Badge> : null}</div>
-      <p className="tiny muted">{t(`inbox.blockedReason.${row.reason}`)}</p>
-      {!actions.enabled && row.resumeRequestId ? <div className="row wrap"><Button disabled>{t("inbox.resume")}</Button><span className="tiny muted">{t("inbox.liveDenied")}</span></div> : null}
-      {actions.enabled && recovery ? <div className="row wrap">
-        <Button disabled={!ready || view.busy} onClick={() => void session.resume(recovery.requestId).then(refresh)}>{t("inbox.resume")}</Button>
-        <Button disabled={view.busy} onClick={() => void session.check()}>{t("inbox.checkStatus")}</Button>
-      </div> : null}
-      {recovery && view.error ? <Banner tone="error">{view.error}</Banner> : null}
-      {verified?.lease === lease && verified.error ? <Banner tone="error">{verified.error}</Banner> : null}
-      {view.result?.state === "committed" && view.result.request.id === row.resumeRequestId ? <p role="status">{t("inbox.added")}</p> : null}
-    </li>
-  );
-}
-
-interface WaitingProps { scope: PanelScope; selector: InboxSelector; showSweep?: boolean }
-export function InboxWaiting({ scope, selector, showSweep = true }: WaitingProps) {
+export function InboxWaiting({ scope, selector }: { scope: PanelScope; selector: InboxSelector }) {
   const { snapshot, reader } = useInboxPending(scope);
-  const sweep = useSweep(scope);
   const now = useNow();
   const model = pendingModel(snapshot.pending, snapshot.status, selector, now);
-  const aggregate = "allProjects" in selector;
   const status = Array.isArray(snapshot.status) ? null : snapshot.status;
-  const statuses: ProjectIntakeStatus[] = Array.isArray(snapshot.status) ? snapshot.status : [];
-  const estimate = sweepEstimate(status, aggregate, now);
+  const estimate = sweepEstimate(status, "allProjects" in selector, now);
   const count = model.rows.length;
   const retry = () => { void reader?.refresh(true); };
   return (
     <section className="card stack inbox-card" aria-label={t("inbox.waiting")}>
-      <header className="row wrap between">
-        <h2 className="h2">{t("inbox.waiting")}{snapshot.pending ? ` · ${count}` : ""}</h2>
-        {showSweep && !aggregate ? <span className={sweep.deny ? "inbox-sweep-disabled" : undefined} title={sweep.deny ?? undefined}>
-          <Button icon="refresh" size="sm" disabled={!!sweep.deny || sweep.running} onClick={sweep.run}>{sweep.running ? t("inbox.sweeping") : t("inbox.sweep")}</Button>
-        </span> : null}
-      </header>
+      <h2 className="h2">{t("inbox.waiting")}{snapshot.pending ? ` · ${count}` : ""}</h2>
       {snapshot.error || model.partial ? <Banner tone="error" action={<Button onClick={retry}>{t("inbox.retry")}</Button>}>
         {snapshot.error ? <p>{snapshot.error}</p> : null}{model.partial ? <p>{model.partial}</p> : null}
         {snapshot.stale ? <p>{t("inbox.stale")}</p> : null}
@@ -129,14 +82,13 @@ export function InboxWaiting({ scope, selector, showSweep = true }: WaitingProps
       </ul> : null}
       {model.unlisted ? <p className="tiny muted">{model.unlisted}</p> : null}
       {model.blocked.length ? <div className="stack"><h3 className="h2">{t("inbox.blocked")}</h3>
-        <ul className="stack inbox-issues">{model.blocked.map((row) => <BlockedRow key={row.key} row={row} refresh={() => { void reader?.refresh(); }}
-          status={aggregate ? statuses.find(({ projectId }) => projectId === row.projectId) ?? null : status} />)}</ul>
+        <ul className="stack inbox-issues">{model.blocked.map((row) => <li className="stack inbox-issue" key={row.key}>
+          <div className="row wrap between"><strong>{row.title}</strong>{row.projectName ? <Badge>{row.projectName}</Badge> : null}</div>
+          <p className="tiny muted">{t(`inbox.blockedReason.${row.reason}`)}</p>
+        </li>)}</ul>
       </div> : null}
-      {sweep.message ? <p role="status">{sweep.message}</p> : null}
-      {sweep.error ? <Banner tone="error" action={sweep.rejected ? <Button onClick={sweep.retry}>{t("inbox.retry")}</Button> : undefined}>{sweep.error}</Banner> : null}
       {estimate.reason ? <Banner tone="info">{estimate.reason}</Banner> : null}
       {estimate.text ? <p className="row tiny muted" role="status"><Icon name="clock" />{estimate.text}</p> : null}
-      {!aggregate && sweep.deny === t("inbox.liveDenied") ? <p className="tiny muted">{sweep.deny}</p> : null}
     </section>
   );
 }

@@ -82,8 +82,8 @@ for (const width of SIDEBAR_WIDTHS) {
 
 test("initial checks failure exposes Retry without publishing active-only data", async ({ page }) => {
   await open(page, "initial-error");
-  const region = factory(page);
-  await expect(region.getByRole("heading")).toHaveText("Factory runs");
+  const region = page.getByRole("region", { name: "Active runs", exact: true });
+  await expect(region.getByRole("heading")).toHaveText("Active runs");
   await expect(region.getByText(/Could not load active runs: Checks runs did not answer/)).toBeVisible();
   await expect(region.getByRole("link")).toHaveCount(0);
   await expect(region.getByText("No factory runs yet.")).toHaveCount(0);
@@ -131,7 +131,7 @@ test("switching to All runs while checks are held discards the obsolete Factory 
   await trigger(page, "hold");
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(async () => (await feed(page)).length).toBe(4);
-  await factory(page).getByRole("button", { name: "All runs" }).click();
+  await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
   const all = page.getByRole("region", { name: "All runs" });
   await expect(all.getByRole("heading")).toHaveText("All runs · 3");
   await trigger(page, "release");
@@ -143,14 +143,14 @@ test("switching to All runs while checks are held discards the obsolete Factory 
 test("All runs is active-only and non-factory row names are unchanged", async ({ page }) => {
   await open(page);
   await expect(checksRow(page)).toBeVisible();
-  await factory(page).getByRole("button", { name: "All runs" }).click();
+  await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
   const all = page.getByRole("region", { name: "All runs" });
   await expect(all.getByRole("heading")).toHaveText("All runs · 3");
   await expect(all.getByText("waiting on checks")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /^Runs\s*4$/ })).toBeVisible();
   expect(await feed(page)).toEqual([activeQuery, checksQuery, activeQuery]);
   await openSidebar(page, { scenario: "runs-all" });
-  await factory(page).getByRole("button", { name: "All runs" }).click();
+  await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
   const oneOff = all.getByRole("link", { name: /Review keyboard navigation/ });
   await expect(oneOff).toBeVisible();
   expect(await oneOff.getAttribute("aria-label")).toBeNull();

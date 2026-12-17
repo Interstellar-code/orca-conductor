@@ -12,6 +12,10 @@ const actions = (page: Page) => page.evaluate(() => {
   if ("__sidebarActions" in window && Array.isArray(window.__sidebarActions)) return window.__sidebarActions;
   throw new Error("Missing sidebar action recorder.");
 });
+const startFactoryRun = (page: Page) => page.evaluate(() => {
+  if ("__startFactoryFixtureRun" in window && typeof window.__startFactoryFixtureRun === "function") window.__startFactoryFixtureRun();
+  else throw new Error("Missing Factory fixture start hook.");
+});
 
 async function snapshot(page: Page, target: Locator, name: string) {
   await expectNoSideScroll(page);
@@ -64,7 +68,7 @@ for (const width of SIDEBAR_WIDTHS) {
 
   test(`${width}px all runs respects project scope and pin`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs-all", width });
-    await factory(page).getByRole("button", { name: "All runs" }).click();
+    await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
     await expect(all(page).getByRole("heading", { name: "All runs · 3" })).toBeVisible();
     await expect(all(page).getByRole("link", { name: /Review keyboard navigation/ })).toBeVisible();
     await expect(all(page).getByText("Keyboard shortcuts help")).toHaveCount(0);
@@ -87,12 +91,30 @@ for (const width of SIDEBAR_WIDTHS) {
 
   test(`${width}px selecting a different pinned lead updates the active list`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs-multi-lead", width });
-    await factory(page).getByRole("button", { name: "All runs" }).click();
+    await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
     await expect(all(page).getByText("Keyboard shortcuts help")).toHaveCount(0);
     await page.getByRole("combobox", { name: "Lead session" }).selectOption("sidebar-second");
     await expect(page.getByRole("region", { name: "This workspace" })).toContainText("Second team's run");
     await expect(all(page).getByRole("link", { name: /Keyboard shortcuts help/ })).toBeVisible();
     await snapshot(page, all(page), `runs-pin-selection-${width}`);
+  });
+
+  test(`${width}px ordinary active runs open All runs automatically`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs-other-only", width });
+    await expect(all(page).getByRole("heading")).toHaveText("All runs · 1");
+    await expect(all(page).getByRole("link", { name: /Review keyboard navigation/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^Runs\s*2$/ })).toBeVisible();
+    await expect(factory(page)).toHaveCount(0);
+    await snapshot(page, all(page), `runs-auto-all-${width}`);
+  });
+
+  test(`${width}px a lone pinned run is shown above, not reported missing`, async ({ page }) => {
+    await openSidebar(page, { scenario: "runs-pin-only", width });
+    await expect(page.getByRole("region", { name: "This workspace" })).toContainText("Keyboard shortcuts help");
+    await expect(all(page).getByText("The pinned run is shown above.")).toBeVisible();
+    await expect(all(page).getByRole("link")).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: /^Runs\s*1$/ })).toBeVisible();
+    await snapshot(page, all(page), `runs-pin-only-${width}`);
   });
 
   test(`${width}px no active runs`, async ({ page }) => {
@@ -143,10 +165,11 @@ for (const width of SIDEBAR_WIDTHS) {
 
   test(`${width}px failed lists retry independently`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs-error", width });
-    await expect(factory(page)).toContainText("Could not load active runs");
+    const active = page.getByRole("region", { name: "Active runs", exact: true });
+    await expect(active).toContainText("Could not load active runs");
     await expect(ended(page)).toContainText("Could not load ended runs");
     await snapshot(page, page.locator("body"), `runs-error-${width}`);
-    await factory(page).getByRole("button", { name: "Retry" }).click();
+    await active.getByRole("button", { name: "Retry" }).click();
     await expect(factory(page).getByRole("link", { name: /#142 Dark mode toggle/ })).toBeVisible();
     await expect(ended(page)).toContainText("Could not load ended runs");
     await ended(page).getByRole("button", { name: "Retry" }).click();
@@ -155,7 +178,9 @@ for (const width of SIDEBAR_WIDTHS) {
 
   test(`${width}px loading lists`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs-loading", width });
-    await expect(factory(page).getByText("Loading active runs…")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Active runs", exact: true }).getByText("Loading active runs…")).toBeVisible();
+    await expect(factory(page)).toHaveCount(0);
+    await expect(all(page)).toHaveCount(0);
     await expect(ended(page).getByText("Loading ended runs…")).toBeVisible();
     await snapshot(page, page.locator("body"), `runs-loading-${width}`);
   });
@@ -180,6 +205,51 @@ for (const width of SIDEBAR_WIDTHS) {
   });
 }
 
+test("the other-runs link counts only hidden rows and persists as a view choice", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-other-only" });
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 1");
+  await startFactoryRun(page);
+  await refresh.click();
+  const region = factory(page);
+  await expect(region.getByRole("heading")).toHaveText("Factory runs · 1");
+  await expect(region.getByText("1 other active run", { exact: false })).toBeVisible();
+  await expect(region.getByText(/Keyboard shortcuts help|Review keyboard navigation/)).toHaveCount(0);
+  await region.getByRole("button", { name: "All runs: show other active runs" }).click();
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 2");
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: /^Runs/ }).click();
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 2");
+  const calls = (await requests(page)).length;
+  await refresh.click();
+  await expect.poll(async () => (await requests(page)).length).toBeGreaterThan(calls);
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 2");
+  await expectNoSideScroll(page);
+});
+
+test("choosing All runs survives a new Factory run and refresh", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-other-only" });
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await all(page).getByRole("button", { name: "Factory runs", exact: true }).click();
+  await expect(factory(page).getByText("No factory runs yet.")).toBeVisible();
+  await factory(page).getByRole("button", { name: "All runs: show other active runs" }).click();
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 1");
+  await startFactoryRun(page);
+  await refresh.click();
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 2");
+  await expect(factory(page)).toHaveCount(0);
+});
+
+test("an unsuccessful first read does not guess the view; Retry can open All runs", async ({ page }) => {
+  await openSidebar(page, { scenario: "runs-other-only", params: { activeRead: "error" } });
+  const active = page.getByRole("region", { name: "Active runs", exact: true });
+  await expect(active.getByRole("alert")).toContainText("Active runs did not answer.");
+  await expect(factory(page)).toHaveCount(0);
+  await expect(all(page)).toHaveCount(0);
+  await active.getByRole("button", { name: "Retry" }).click();
+  await expect(all(page).getByRole("heading")).toHaveText("All runs · 1");
+});
+
 for (const width of SIDEBAR_WIDTHS) {
   test(`${width}px unresolved focus does not dispatch runs reads`, async ({ page }) => {
     await openSidebar(page, { scenario: "runs", width, params: { state: "held" }, waitUntilReady: false });
@@ -200,8 +270,9 @@ for (const width of SIDEBAR_WIDTHS) {
     await expect(factory(page).getByRole("heading", { name: "Factory runs · 3" })).toBeVisible();
     await expect(factory(page).getByRole("link", { name: /#199 Later page factory match/ })).toBeVisible();
     expect(await requests(page)).toContainEqual({ scope: "live", status: "active", limit: 50, projectId: "project", cursor: "50" });
+    await expect(factory(page).getByText("51 other active runs", { exact: false })).toBeVisible();
     await snapshot(page, factory(page), `runs-factory-paged-${width}`);
-    await factory(page).getByRole("button", { name: "All runs" }).click();
+    await factory(page).getByRole("button", { name: "All runs", exact: true }).click();
     await expect(all(page).getByRole("heading", { name: "All runs · 54" })).toBeVisible();
     await expect(all(page).getByText("Showing 50 of 54")).toBeVisible();
     await expect(all(page).getByRole("link")).toHaveCount(50);
@@ -214,6 +285,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await openSidebar(page, { scenario: "shell-badges", width });
     const capped = page.getByRole("tab", { name: /Runs.*99\+/ });
     await expect(capped).toBeVisible();
+    await expect(all(page).getByRole("link").first()).toBeVisible();
     await snapshot(page, page.locator("body"), `runs-badge-capped-${width}`);
     await page.getByRole("tab", { name: /Inbox/ }).click();
     await page.evaluate(() => {

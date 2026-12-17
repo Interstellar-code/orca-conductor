@@ -1,1 +1,3 @@
-- tabpanel "Inbox": Inbox is not available yet.
+- tabpanel "Inbox":
+  - button "Add in Factory Board"
+  - text: Inbox is not available yet.

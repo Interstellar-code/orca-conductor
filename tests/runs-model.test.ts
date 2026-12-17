@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunListEntry, RunListPage } from "../src/shared/views";
 import { StateChip } from "../src/ui/kit";
-import { age, collectActiveRuns, rowState, splitRuns, startOfToday } from "../src/ui/panel/runs-model";
+import { age, collectActiveRuns, collectFactoryRuns, defaultRunsView, otherActiveRuns, rowState, splitRuns, startOfToday } from "../src/ui/panel/runs-model";
 import { countBadgeText, STRINGS } from "../src/ui/strings";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
@@ -99,6 +99,31 @@ describe("Runs model", () => {
     expect(splitRuns(active, true, "late-pin")).toEqual({ entries: first, total: 51 });
     expect(splitRuns(active, true, "run-0")).toEqual({ entries: [...first.slice(1), late], total: 51 });
     expect(splitRuns(active, false, "run-1")).toEqual({ entries: [first[0], late, pinned], total: 3 });
+  });
+
+  it.each([
+    [[], "factory"],
+    [[entry("other")], "all"],
+    [[entry("factory", true)], "factory"],
+    [[entry("other"), entry("factory", true)], "factory"],
+  ] as const)("chooses an initial view from all active runs in scope", async (entries, view) => {
+    const active = await collectActiveRuns(async () => page([...entries], null), "project", new AbortController().signal);
+    expect(defaultRunsView(active)).toBe(view);
+  });
+
+  it("counts other active runs across pages without counting the pin or closed checks", async () => {
+    const first = Array.from({ length: 50 }, (_, index) => entry(`other-${index}`));
+    const factory = entry("factory", true);
+    const pin = entry("other-pin");
+    const checks: RunListEntry = { ...entry("checks", true), status: "closed" };
+    const read = vi.fn().mockResolvedValueOnce(page([factory, ...first.slice(1)], "next"))
+      .mockResolvedValueOnce(page([first[1], pin], null))
+      .mockResolvedValueOnce(page([checks], null));
+    const runs = await collectFactoryRuns(read, "project", new AbortController().signal);
+    expect(defaultRunsView(runs)).toBe("factory");
+    expect(otherActiveRuns(runs, pin.id)).toBe(49);
+    expect(otherActiveRuns(runs, factory.id)).toBe(50);
+    expect(otherActiveRuns(runs, null)).toBe(50);
   });
 
   it("caps both lists at 50 while retaining totals and filling an early pin", async () => {
