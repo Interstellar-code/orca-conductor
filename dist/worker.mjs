@@ -49617,12 +49617,14 @@ function registerInboxReview(panels, inspect2, execute) {
 // src/worker/bulk-factory-review.ts
 import { randomUUID as randomUUID17 } from "node:crypto";
 import { realpath as realpath6 } from "node:fs/promises";
-var proposal = external_exports.strictObject({ action: external_exports.enum(["pause", "resume"]) });
+var proposal = external_exports.strictObject({ action: external_exports.enum(["pause", "resume"]), projectId: external_exports.string().min(1).optional() });
 var decision2 = external_exports.strictObject({ token: external_exports.uuid(), approve: external_exports.boolean() });
 var empty = external_exports.strictObject({});
 var lifetime2 = 6e4;
 var stale4 = "This factory review expired or changed. Refresh and review the action again.";
 var changedProject = "The project or its factory state changed after review.";
+var expired = "The factory review expired. Nothing was changed.";
+var wrongScope = "Focus the reviewed project or select All projects before approving.";
 var message2 = (error62) => error62 instanceof Error ? error62.message : String(error62);
 function dashboard2(context) {
   if (fromPanel(context) && context && typeof context === "object" && "panel" in context) {
@@ -49635,7 +49637,7 @@ async function sameProject(catalog2, bound) {
   const row3 = catalog2.find(({ projectId: projectId2 }) => projectId2 === bound.projectId);
   return !!row3 && !row3.ambiguous && row3.name === bound.name && row3.path === bound.path && await realpath6(row3.path).catch(() => null) === bound.root;
 }
-function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
+function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedProject) {
   const { panels } = orca2;
   let pending;
   let active = false;
@@ -49647,22 +49649,24 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
     } catch {
     }
   };
-  const cancel = (entry) => {
+  const cancel = (entry, reason2 = stale4) => {
     if (pending !== entry) return;
     entry.clear();
-    entry.reject(new Error(stale4));
+    entry.reject(new Error(reason2));
   };
   const requireBoard = (panel) => {
     if (!fromBoard(panel)) throw new Error("This operation is only available in the Factory Board.");
   };
   const catalog2 = () => boardProjectRoots(orca2);
-  const inspect2 = async () => {
-    if (!await api.panelScope()) throw new Error("Select All projects before reviewing factory changes.");
+  const inScope3 = async (projectId2) => await api.panelScope() || projectId2 !== void 0 && await focusedProject() === projectId2;
+  const inspect2 = async (projectId2) => {
+    if (projectId2 === void 0 && !await api.panelScope()) throw new Error("Select All projects before reviewing factory changes.");
     const rows = await catalog2();
-    if (!rows.length) throw new Error("There are no local projects to review.");
+    const targets = projectId2 === void 0 ? rows : rows.filter((row3) => row3.projectId === projectId2);
+    if (!targets.length) throw new Error(projectId2 === void 0 ? "There are no local projects to review." : changedProject);
     const roots = /* @__PURE__ */ new Set();
     const selected = [];
-    for (const { ambiguous, ...row3 } of rows.sort((a, b) => a.projectId.localeCompare(b.projectId))) {
+    for (const { ambiguous, ...row3 } of targets.sort((a, b) => a.projectId.localeCompare(b.projectId))) {
       if (ambiguous) throw new Error(`The project identity for ${row3.name} is ambiguous.`);
       const root = await realpath6(row3.path).catch(() => {
         throw new Error(`Could not resolve the project root for ${row3.name}.`);
@@ -49692,25 +49696,26 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
     }),
     panels.handle("api.proposeBulkFactory", async (input3, context) => {
       requireBoard(context?.panel);
-      const { action: action2 } = proposal.parse(input3);
+      const { action: action2, projectId: projectId2 } = proposal.parse(input3);
       if (active) throw new Error("A factory review is already in progress in the Conductor sidebar.");
       const signal = context.signal;
       const generation2 = scopeGeneration;
-      const current = () => !stopped && !signal?.aborted && generation2 === scopeGeneration;
+      const current = () => !stopped && !signal?.aborted && (projectId2 !== void 0 || generation2 === scopeGeneration);
       if (!current()) throw new Error(stale4);
       active = true;
       notify();
       try {
-        const projects = await inspect2();
+        const projects = await inspect2(projectId2);
         if (!current()) throw new Error(stale4);
         if (projects.every(({ paused }) => paused) !== (action2 === "resume")) throw new Error(stale4);
         return await new Promise((resolve5, reject) => {
           const abort = () => cancel(entry);
           const expiresAt2 = Date.now() + lifetime2;
-          const timer = setTimeout(abort, lifetime2);
+          const timer = setTimeout(() => cancel(entry, projectId2 === void 0 ? stale4 : expired), lifetime2);
           timer.unref?.();
           const entry = {
             action: action2,
+            projectId: projectId2,
             projects,
             expiresAt: expiresAt2,
             tokens: /* @__PURE__ */ new Map(),
@@ -49741,7 +49746,13 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
       const token = entry.tokens.get(id9) ?? randomUUID17();
       entry.tokens.set(id9, token);
       const projects = entry.projects.map(({ projectId: projectId2, name: name3, root, paused }) => ({ projectId: projectId2, name: name3, root, paused }));
-      panels.post("bulk-factory-review", { token, action: entry.action, projects, expiresAt: entry.expiresAt }, { panel: id9 });
+      panels.post("bulk-factory-review", {
+        token,
+        action: entry.action,
+        projects,
+        expiresAt: entry.expiresAt,
+        ...entry.projectId !== void 0 && { projectId: entry.projectId }
+      }, { panel: id9 });
       return true;
     }),
     panels.handle("api.answerBulkFactory", async (input3, context) => {
@@ -49750,17 +49761,23 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
       const entry = pending;
       if (!entry || entry.tokens.get(id9) !== token) throw new Error(stale4);
       entry.clear();
+      const staleReason = () => entry.projectId !== void 0 && Date.now() >= entry.expiresAt ? expired : stale4;
       if (!entry.current()) {
-        entry.reject(new Error(stale4));
-        throw new Error(stale4);
+        const error62 = new Error(staleReason());
+        entry.reject(error62);
+        throw error62;
       }
       if (!approve) {
         entry.resolve(null);
         return null;
       }
       try {
-        const inspected = await inspect2();
-        if (JSON.stringify(inspected) !== JSON.stringify(entry.projects) || !await api.panelScope() || !entry.current()) throw new Error(stale4);
+        const inspected = await inspect2(entry.projectId);
+        if (JSON.stringify(inspected) !== JSON.stringify(entry.projects)) {
+          throw new Error(entry.projectId === void 0 ? stale4 : changedProject);
+        }
+        if (!await inScope3(entry.projectId)) throw new Error(entry.projectId === void 0 ? stale4 : wrongScope);
+        if (!entry.current()) throw new Error(staleReason());
         const result2 = await execute(entry, context);
         entry.resolve(result2);
         return result2;
@@ -49770,7 +49787,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
       }
     })
   ];
-  async function execute({ projects, action: action2 }, context) {
+  async function execute({ projects, action: action2, projectId: target4 }, context) {
     const writeErrors = /* @__PURE__ */ new Map();
     for (const project4 of projects) {
       const { projectId: projectId2, path: path2, generation: generation2 } = project4;
@@ -49778,11 +49795,12 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
         const result2 = await owner.executeReviewedFactoryControl(action2 === "pause" ? "pauseAsOwner" : "resume", projectId2, context, {
           path: path2,
           generation: generation2,
-          // FactoryState calls this under its admission and state locks. No focus or client IDs are used.
+          // FactoryState calls this under its admission and state locks. Focus can refuse, never retarget.
           guard: async (current) => {
             if (factoryControlRevision(current) !== project4.revision || !await sameProject(await catalog2(), project4)) {
               throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", changedProject);
             }
+            if (target4 !== void 0 && !await inScope3(target4)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", wrongScope);
           }
         });
         if (!result2.ok) writeErrors.set(projectId2, result2.error);
@@ -49794,7 +49812,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
     const latest = await catalog2().catch(() => null);
     const matches = await Promise.all(projects.map((row3) => latest ? sameProject(latest, row3) : false));
     return {
-      matchingCatalog: latest?.length === projects.length && matches.every(Boolean),
+      matchingCatalog: (target4 !== void 0 || latest?.length === projects.length) && matches.every(Boolean),
       projects: projects.map(({ projectId: projectId2, name: name3, root }, index) => {
         const read = reads[index];
         const writeError = writeErrors.get(projectId2) ?? null;
@@ -49808,7 +49826,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard) {
   return {
     leaveAllProjects() {
       ++scopeGeneration;
-      if (pending) cancel(pending);
+      if (pending && pending.projectId === void 0) cancel(pending);
     },
     stop() {
       stopped = true;
@@ -53009,6 +53027,18 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     await openDashboard();
     return null;
   });
+  const overviewTip = orca2.panels.handle("api.boardOverviewTip", async (input3, context) => {
+    requireBoard(context);
+    const key5 = "board.overviewTipDismissed";
+    if (input3 && typeof input3 === "object" && Object.keys(input3).length === 0 && !Array.isArray(input3)) {
+      return await orca2.storage.get(key5) === true;
+    }
+    if (!input3 || typeof input3 !== "object" || Object.keys(input3).length !== 1 || !("dismissed" in input3) || input3.dismissed !== true) {
+      throw new Error("Invalid overview tip preference.");
+    }
+    await orca2.storage.set(key5, true);
+    return true;
+  });
   const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
   const stopReady = orca2.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
   const stopEligibility = orca2.panels.handle("api.stopEligibility", async (input3, context) => {
@@ -53144,7 +53174,10 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     lockout: lockoutFile(store2.dir, orca2.log),
     log: (message3) => orca2.log(message3)
   });
-  const bulkFactoryReview = registerBulkFactoryReview(orca2, factoryState, owner, api, fromBoard);
+  const bulkFactoryReview = registerBulkFactoryReview(orca2, factoryState, owner, api, fromBoard, async () => {
+    const project4 = await factoryRoot(adapter);
+    return project4.ok ? project4.projectId : null;
+  });
   await owner.recoverQueueBriefs();
   owner.registerPanels(orca2.panels);
   const runChanges = publishRunChanges(store2, workItems, (runs) => {
@@ -53303,6 +53336,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       settingsReviews.stop();
       workstreamDrafts.dispose();
       bulkFactoryReview.stop();
+      overviewTip.dispose();
       owner.dispose();
       stopSweep();
       retention.stop();

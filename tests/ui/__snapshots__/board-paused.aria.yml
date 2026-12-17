@@ -1,13 +1,14 @@
 - main:
   - heading "Software factory" [level=1]
   - status: Paused
+  - button "Resume factory" [pressed]
   - button "Waiting on you · 3"
   - button "Refresh"
   - text: web Paused 6 in flight
   - tablist:
     - tab "This project" [selected]
     - tab "All projects"
-  - status: Factory paused. Nothing new starts; running teams finish their stage. Resume is unavailable here.
+  - status: Factory paused. Nothing new starts; running teams finish their stage.
   - navigation "Factory views":
     - button "Overview"
     - button "Inbox"
