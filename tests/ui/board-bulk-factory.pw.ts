@@ -88,6 +88,16 @@ for (const width of BOARD_WIDTHS) {
     const requestLog = await requests(page);
     expect(requestLog.filter(({ name }) => name === "api.proposeBulkFactory").map(({ input }) => input)).toEqual([{ action: "pause" }, { action: "pause" }]);
     expect(requestLog.filter(({ name }) => ["api.pause", "api.resume", "api.answerBulkFactory"].includes(name))).toEqual([]);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as { __boardFixture: { setFactoryPaused(id: string, value: boolean): void; changed(): void } }).__boardFixture;
+      fixture.setFactoryPaused("docs", false);
+      fixture.changed();
+    });
+    await expect(root(page)).toContainText("Paused 1 of 3");
+    await expect(failure).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as { __boardFixture: { setFactoryPaused(id: string, value: boolean): void } }).__boardFixture.setFactoryPaused("docs", true);
+    });
     await failure.getByRole("button", { name: "Retry" }).click();
     await expect(failure).toHaveCount(0);
     await expect(root(page)).toContainText("Paused 2 of 3");

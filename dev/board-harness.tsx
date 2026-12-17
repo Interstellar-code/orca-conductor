@@ -135,8 +135,9 @@ function FixtureBoard({ projectId }: { projectId: string }) {
   const scope = useMemo<BoardScope | null>(() =>
     selection === "all" ? { allProjects: true } : selection === "project" && project ? { projectId } : null,
   [selection, project, projectId]);
-  const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects);
-  const bulk = useBulkFactory(scope, projects, data, loading, refreshKey, refresh);
+  const board = useBoardData(reads, scope, projects);
+  const { loading, refresh, refreshKey } = board;
+  const bulk = useBulkFactory(scope, projects, board, loading, refresh);
   const now = useNow();
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation}
     scope={scope ?? { projectId }} refreshKey={refreshKey}

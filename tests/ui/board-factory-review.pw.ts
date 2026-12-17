@@ -81,6 +81,41 @@ for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS
   });
 }
 
+test("live reads replace a reviewed pause after another surface resumes the project", async ({ page }) => {
+  const link = await connect(page);
+  try {
+    await openBoardPage(page, { production: true });
+    const header = page.locator(".fb-header");
+    const pause = header.getByRole("button", { name: "Pause factory", exact: true });
+    await pause.click();
+    await link.card.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(header.locator(".fb-status")).toHaveText("Paused");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as { __boardFixture: { setFactoryPaused(id: string, value: boolean): void; changed(): void } }).__boardFixture;
+      fixture.setFactoryPaused("web", false);
+      fixture.changed();
+    });
+    await expect(header.locator(".fb-status")).toHaveText("Running");
+    await expect(pause).toBeEnabled();
+  } finally { await link.dispose(); }
+});
+
+test("live reads restore controls after an expired project review", async ({ page }) => {
+  await page.exposeFunction("__requestBulkFactory", () => { throw new Error("The factory review expired. Try again."); });
+  await openBoardPage(page, { production: true });
+  const header = page.locator(".fb-header");
+  const pause = header.getByRole("button", { name: "Pause factory", exact: true });
+  await pause.click();
+  const expired = page.getByRole("alert").filter({ hasText: "The factory review expired." });
+  await expect(expired).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
+  });
+  await expect(header.locator(".fb-status")).toHaveText("Running");
+  await expect(pause).toBeEnabled();
+  await expect(expired).toBeVisible();
+});
+
 test("the sidebar refuses a different focused project, and the board reports a decline or worker refusal", async ({ page }) => {
   const link = await connect(page);
   try {

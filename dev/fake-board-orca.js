@@ -255,6 +255,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     setScope,
     setWaiting: (value) => { waitingOverride = value; },
     changed: () => emit("changed", { runs: [] }),
+    setFactoryPaused: (projectId, paused) => { bulkStatuses.set(projectId, paused); },
     setDirectRefreshCount: (count, notify) => {
       if (requested !== "direct-refresh") throw new Error("Not the direct refresh fixture.");
       directRefreshCount = count;

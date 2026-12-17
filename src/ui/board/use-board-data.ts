@@ -58,8 +58,9 @@ async function readBoard(reads: BoardReads, scope: BoardScope, projects: readonl
 export function useBoardData(reads: BoardReads, scope: BoardScope | null, projects: readonly BoardProjectView[]) {
   const [refreshKey, setRefreshKey] = useState(0);
   const epoch = useRef(0);
+  const startedRead = useRef(0);
   const reread = useRef<(() => void) | null>(null);
-  const [loaded, setLoaded] = useState<{ scope: BoardScope; projects: readonly BoardProjectView[]; refreshKey: number; data: BoardData } | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: BoardScope; projects: readonly BoardProjectView[]; refreshKey: number; readId: number; data: BoardData } | null>(null);
   useEffect(() => {
     if (!scope) return;
     const controller = new AbortController();
@@ -72,11 +73,12 @@ export function useBoardData(reads: BoardReads, scope: BoardScope | null, projec
       if (pending) { again = true; return; }
       pending = true;
       const refreshKey = epoch.current;
+      const readId = ++startedRead.current;
       const background = !foreground;
       foreground = false;
       try {
         const data = await readBoard(reads, scope, projects, signal, background);
-        if (!signal.aborted) setLoaded({ scope, projects, refreshKey, data });
+        if (!signal.aborted) setLoaded({ scope, projects, refreshKey, readId, data });
       } finally {
         pending = false;
         if (!signal.aborted && again) { again = false; void poll(); }
@@ -90,8 +92,12 @@ export function useBoardData(reads: BoardReads, scope: BoardScope | null, projec
     return () => { controller.abort(); reread.current = null; unsubscribe(); clearInterval(timer); };
   }, [reads, scope, projects]);
   const current = loaded?.scope === scope && loaded.projects === projects ? loaded : null;
-  return { data: current?.data ?? empty, loading: scope !== null && current?.refreshKey !== refreshKey, refreshKey, refresh: () => {
-    setRefreshKey(++epoch.current);
-    reread.current?.();
-  } };
+  return {
+    data: current?.data ?? empty, loading: scope !== null && current?.refreshKey !== refreshKey, refreshKey,
+    completedRead: current?.readId ?? 0, latestStartedRead: () => startedRead.current,
+    refresh: () => {
+      setRefreshKey(++epoch.current);
+      reread.current?.();
+    },
+  };
 }
