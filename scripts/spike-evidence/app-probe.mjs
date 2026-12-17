@@ -18,6 +18,9 @@ printf '\\n[conductor:cmd:%s] exit %s\\n' "$2" "$status"`;
 const quote = (word) => `'${word.replaceAll("'", "'\\''")}'`;
 const wrapLine = (line, token) => `sh -c ${quote(captureExit)} conductor-command ${quote(line)} ${quote(token)}`;
 const commandText = (line, token) => `${wrapLine(line, token)}\nexec tail -f /dev/null`;
+// Submit as one shell input so a long-lived command cannot read the queued tail suffix from its tty.
+const inputText = (line, token) => `{\n${commandText(line, token)}\n}`;
+const isHandle = (handle) => typeof handle === "string" && /^term_[\w-]+$/.test(handle);
 const now = () => performance.now();
 const elapsed = (start) => ((now() - start) / 1000).toFixed(3);
 const log = (...args) => console.log(...args);
@@ -30,27 +33,48 @@ process.on("SIGTERM", () => {
 });
 
 async function cli(args) {
-  const create = args[1] === "create";
-  let stdout;
+  const { stdout } = await exec(process.env.APP_PROBE_ORCA || process.env.ORCA_CLI_COMMAND || "orca", [
+    ...args, "--environment", "local", "--json",
+  ], { maxBuffer: 8 * 1024 * 1024, timeout: args[1] === "create" ? 120_000 : 15_000 });
+  let data;
   try {
-    ({ stdout } = await exec(process.env.APP_PROBE_ORCA || process.env.ORCA_CLI_COMMAND || "orca", [
-      ...args,
-      "--environment",
-      "local",
-      "--json",
-    ], { maxBuffer: 8 * 1024 * 1024, timeout: create ? 120_000 : 15_000 }));
-  } catch (error) {
-    if (create && error.killed) {
-      throw new Error(
-        "Terminal create timed out: its handle is unknown; inspect Orca for an orphaned terminal. It was not retried.",
-      );
-    }
-    throw error;
+    data = JSON.parse(stdout);
+  } catch {
+    throw new Error(`Orca terminal ${args[1]} returned invalid JSON`);
   }
-  const data = JSON.parse(stdout);
-  if (!data.result) throw new Error("Orca returned no result");
+  if (!data?.result) throw new Error("Orca returned no result");
   return data.result;
 }
+
+function* layoutTabs(node) {
+  if (node?.type === "group") yield* node.tabs;
+  else if (node?.type === "split") {
+    yield* layoutTabs(node.first);
+    yield* layoutTabs(node.second);
+  }
+}
+
+async function recoverHandle(t) {
+  // Creation can become visible just after a transport failure. Recover only an exact,
+  // single-pane tab in the selected worktree, never a foreground title or a port owner.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { visualLayouts, terminals } = await cli([
+      "terminal", "list", "--worktree", `path:${t.path}`, "--include-visual-layouts",
+    ]);
+    if (!Array.isArray(visualLayouts) || !Array.isArray(terminals)) break;
+    const tabs = visualLayouts.filter((layout) => layout.worktreePath === t.path)
+      .flatMap((layout) => [...layoutTabs(layout.root)]).filter((tab) => tab.title === t.title);
+    if (tabs.length > 1 || (tabs.length === 1 && tabs[0].panes?.type !== "terminal")) break;
+    const tab = tabs[0];
+    if (tab && isHandle(tab.panes.handle) && terminals.some((row) =>
+      row.worktreePath === t.path && row.tabId === tab.tabId && row.leafId === tab.panes.leafId &&
+      row.handle === tab.panes.handle
+    )) return tab.panes.handle;
+    if (attempt < 3) await delay(250);
+  }
+  throw new Error(`Could not verify the idle tab "${t.title}" for cleanup; no app command was sent`);
+}
+
 async function processes() {
   const { stdout } = await exec("ps", ["-ww", "-axo", "pid=,ppid=,stat=,lstart=,command="]);
   return stdout.trim().split("\n").map((line) => {
@@ -180,30 +204,38 @@ class Probe {
     for (const p of all) if (owned.has(p.pid)) t.owned.set(p.pid, p.started);
     return all;
   }
-  async start(path) {
+  async assertPortFree() {
+    if (!await free(Number(this.url.port || 80)) || await connected(this.url)) {
+      throw new Error("busy: address or port already in use");
+    }
+  }
+  async start(path, compare = false) {
+    const token = `probe_${randomBytes(12).toString("hex")}`;
     const t = {
-      path,
-      token: `probe_${randomBytes(12).toString("hex")}`,
+      path: await realpath(path),
+      token,
+      title: `Evidence probe ${token}`,
       owned: new Map(),
-      start: now(),
       marker: null,
       tail: [],
     };
-    this.terminals.push(t);
-    const result = await cli([
-      "terminal",
-      "create",
-      "--worktree",
-      `path:${path}`,
-      "--title",
-      "Evidence probe",
-      "--command",
-      commandText(this.opts.start, t.token),
-    ]);
-    if (!result.terminal?.handle) throw new Error("Orca did not return a terminal handle");
-    t.handle = result.terminal.handle;
-    await this.observe(t);
     if (interrupted) throw new Error("Interrupted");
+    this.terminals.push(t);
+    const { terminal } = await cli([
+      "terminal", "create", "--worktree", `path:${t.path}`, "--title", t.title,
+    ]);
+    if (!isHandle(terminal?.handle) || terminal.title !== t.title || terminal.isReattach) {
+      throw new Error("Orca did not return a new terminal handle");
+    }
+    t.handle = terminal.handle;
+    if (!compare) await this.assertPortFree();
+    if (interrupted) throw new Error("Interrupted");
+    t.start = now();
+    const { send } = await cli([
+      "terminal", "send", "--terminal", t.handle, "--text", inputText(this.opts.start, t.token), "--enter",
+    ]);
+    if (send?.accepted !== true || send.handle !== t.handle) throw new Error("Orca did not confirm input acceptance");
+    await this.observe(t);
     return t;
   }
   async read(t) {
@@ -266,7 +298,9 @@ class Probe {
     }
   }
   async stop(t) {
-    if (!t.handle || t.closed) return;
+    if (t.closed) return;
+    // If create failed, recovery is for cleanup only. Never dispatch into a recovered tab.
+    t.handle ??= await recoverHandle(t);
     const errors = [];
     try {
       await this.observe(t);
@@ -325,16 +359,14 @@ class Probe {
     if (errors.length) throw new Error(`Cleanup failed: ${errors.join("; ")}`);
   }
   async run() {
-    if (!await free(Number(this.url.port || 80)) || await connected(this.url)) {
-      throw new Error("busy: address or port already in use");
-    }
+    await this.assertPortFree();
     if (interrupted) throw new Error("Interrupted");
     try {
       const first = await this.start(this.opts.worktree);
       const ready = await this.poll(first, this.opts["until-exit"]);
       if (this.opts.second) {
         if (!ready) throw new Error("First app did not become ready; second was not started");
-        const second = await this.start(this.opts.second);
+        const second = await this.start(this.opts.second, true);
         // Sample the whole comparison window: a second app may fail late or choose another port.
         const deadline = now() + this.wait * 1000;
         const seen = new Set();
@@ -399,7 +431,9 @@ async function main() {
     log(
       `Would create terminal in ${opts.worktree}${
         opts.second ? ` and ${opts.second}` : ""
-      }, poll ${url.href} for ${wait}s, then close; command:\n${commandText(opts.start, "DRY_RUN")}`,
+       }, then send the command only after receiving its handle. ${
+         opts["until-exit"] ? "Wait for the exit marker" : `Poll ${url.href}`
+       } for ${wait}s, then close; command:\n${inputText(opts.start, "DRY_RUN")}`,
     );
     return;
   }
@@ -407,19 +441,19 @@ async function main() {
   await new Probe(opts, url, wait).run();
 }
 
+const fakeHandle = /^term_[0-9a-f]{16}$/;
+
 // The fake Orca is a separate process, so the self-test exercises JSON CLI boundaries and signals.
 async function fakeOrca() {
   const args = process.argv.slice(3), dir = process.env.APP_PROBE_FAKE_DIR;
   const arg = (name) => args[args.indexOf(name) + 1];
   const action = args[1];
+  const reply = (result) => console.log(JSON.stringify({ result }));
   if (action === "create") {
-    const handle = randomBytes(8).toString("hex"), path = arg("--worktree").slice(5);
+    assert.ok(!args.includes("--command"), "create must not carry the live command");
+    const handle = `term_${randomBytes(8).toString("hex")}`;
     const recorder = spawn(process.execPath, [
-      fileURLToPath(import.meta.url),
-      "--fake-recorder",
-      handle,
-      path,
-      arg("--command"),
+      fileURLToPath(import.meta.url), "--fake-recorder", handle, arg("--worktree").slice(5), arg("--title"),
     ], { detached: true, stdio: "ignore", env: process.env });
     recorder.unref();
     for (let i = 0; i < 200; i++) {
@@ -432,35 +466,63 @@ async function fakeOrca() {
       }
     }
     if (process.env.APP_PROBE_FAKE_CREATE_DELAY) await delay(Number(process.env.APP_PROBE_FAKE_CREATE_DELAY));
-    console.log(JSON.stringify({ result: { terminal: { handle } } }));
+    if (process.env.APP_PROBE_FAKE_LOST_CREATE) console.log("incomplete create reply");
+    else reply({ terminal: { handle, title: arg("--title") } });
+  } else if (action === "list") {
+    assert.ok(args.includes("--include-visual-layouts"));
+    const worktreePath = arg("--worktree").slice(5);
+    const names = await readdir(dir);
+    const terminals = [];
+    const tabs = [];
+    for (const handle of names.filter((name) => fakeHandle.test(name) && !names.includes(`${name}.closed`))) {
+      const row = JSON.parse(await readFile(join(dir, handle), "utf8"));
+      if (row.path !== worktreePath) continue;
+      const pane = { type: "terminal", handle, tabId: `tab-${handle}`, leafId: `leaf-${handle}` };
+      // The shell's own title must not be used by recovery.
+      terminals.push({ ...pane, title: "Evidence probe", worktreePath });
+      tabs.push({ tabId: pane.tabId, title: row.title, panes: pane });
+    }
+    reply({ terminals, visualLayouts: [{ worktreePath, root: { type: "group", tabs } }] });
   } else {
     const handle = arg("--terminal"), file = join(dir, handle);
     const data = JSON.parse(await readFile(file, "utf8"));
-    if (action === "close") {
+    if (action === "send") {
+      assert.ok(args.includes("--enter"), "submit the grouped input");
+      await writeFile(`${file}.command.tmp`, arg("--text"));
+      renameSync(`${file}.command.tmp`, `${file}.command`);
+      reply({ send: { accepted: true, handle } });
+    } else if (action === "close") {
       try {
         process.kill(-data.pid, "SIGTERM");
-      } catch {}
-      console.log(JSON.stringify({ result: {} }));
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+      await writeFile(`${file}.closed`, "");
+      reply({});
     } else {
       if (process.env.APP_PROBE_FAKE_FAIL_READ) throw new Error("injected read failure");
-      console.log(JSON.stringify({ result: { terminal: { status: "running", tail: data.output.split("\n") } } }));
+      reply({ terminal: { status: "running", tail: data.output.split("\n") } });
     }
   }
 }
+
 async function fakeRecorder() {
-  const [, , , handle, path, command] = process.argv;
+  const [, , , handle, path, title] = process.argv;
   const file = join(process.env.APP_PROBE_FAKE_DIR, handle);
-  const child = spawn("sh", ["-c", command], { cwd: path, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const waitForInput = `while ! test -f "$1"; do sleep 0.03; done; exec sh "$1"`;
+  const child = spawn("sh", ["-c", waitForInput, "fake-orca", `${file}.command`], {
+    cwd: path, detached: true, stdio: ["ignore", "pipe", "pipe"],
+  });
   const started = (await processes()).find((p) => p.pid === child.pid)?.started;
   if (!started) throw new Error("Cannot identify fake terminal process");
   let output = "";
-  await writeFile(file, JSON.stringify({ pid: child.pid, started, output }));
   const record = () => {
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify({ pid: child.pid, started, output }));
+      writeFileSync(`${file}.tmp`, JSON.stringify({ pid: child.pid, started, output, path, title }));
       renameSync(`${file}.tmp`, file);
     } catch {}
   };
+  record();
   child.stdout.on("data", (data) => {
     output += data;
   });
@@ -522,7 +584,7 @@ async function selfTest() {
     const { wrapLine: productionWrap } = await import(
       `data:text/javascript;base64,${Buffer.from(compiled.code).toString("base64")}`
     );
-    assert.equal(commandText("echo 'hi'", "TOKEN"), `${productionWrap("echo 'hi'", "TOKEN")}\nexec tail -f /dev/null`);
+    assert.equal(inputText("echo 'hi'", "TOKEN"), `{\n${productionWrap("echo 'hi'", "TOKEN")}\nexec tail -f /dev/null\n}`);
     await assert.rejects(invoke(base.filter((arg) => arg !== "--yes")), /require --yes/);
 
     const one = join(root, "one"), two = join(root, "two");
@@ -555,6 +617,26 @@ async function selfTest() {
     const freed = pair.stdout.indexOf("free: true");
     assert.ok(freed > 0 && pair.stdout.indexOf(`cwd ${two}`) > freed, "second worktree answers only after the port was freed");
 
+    const { stdout: foreignCreate } = await exec(fake, [
+      "terminal", "create", "--worktree", `path:${one}`, "--title", "Evidence probe",
+    ], { env });
+    const foreign = JSON.parse(foreignCreate).result.terminal.handle;
+    const beforeCreate = new Set(await readdir(root));
+    await assert.rejects(invoke(args, { APP_PROBE_FAKE_LOST_CREATE: "1" }), /terminal create returned invalid JSON/);
+    const afterCreate = await readdir(root);
+    const recovered = afterCreate.filter((name) => fakeHandle.test(name) && !beforeCreate.has(name));
+    assert.equal(recovered.length, 1, "do not retry terminal creation");
+    assert.ok(afterCreate.includes(`${recovered[0]}.closed`), "close the exact recovered terminal");
+    assert.ok(!afterCreate.includes(`${recovered[0]}.command`), "never dispatch without the create receipt");
+    assert.ok(!afterCreate.includes(`${foreign}.closed`), "leave the unrelated terminal in the same worktree alone");
+    const probeProcess = JSON.parse(await readFile(join(root, recovered[0]), "utf8"));
+    const foreignProcess = JSON.parse(await readFile(join(root, foreign), "utf8"));
+    const alive = await processes();
+    const sameProcess = (saved) => alive.some((p) => p.pid === saved.pid && p.started === saved.started && !p.state.startsWith("Z"));
+    assert.ok(!sameProcess(probeProcess) && sameProcess(foreignProcess), "only the probe's process was stopped");
+    assert.equal(await free(port), true);
+    await exec(fake, ["terminal", "close", "--terminal", foreign], { env });
+
     await assert.rejects(invoke(args, { APP_PROBE_FAKE_FAIL_READ: "1" }));
     assert.equal(await free(port), true, "thrown read error must close the terminal");
 
@@ -583,7 +665,7 @@ async function selfTest() {
     if (server?.listening) await new Promise((resolve) => server.close(resolve));
     const all = await processes();
     for (const name of await readdir(root)) {
-      if (!/^[0-9a-f]{16}$/.test(name)) continue;
+      if (!fakeHandle.test(name)) continue;
       const data = JSON.parse(await readFile(join(root, name), "utf8"));
       const owner = all.find((p) => p.pid === data.pid && p.started === data.started && !p.state.startsWith("Z"));
       if (owner) {
