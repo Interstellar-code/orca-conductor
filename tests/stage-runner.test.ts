@@ -4,19 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { digestBrief } from "../src/shared/approvals";
+import { createRun } from "../src/shared/collab";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { type PlanImportProof } from "../src/shared/item-flow";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
+import type { SkillsScan } from "../src/shared/skills";
 import { step } from "../src/shared/engine";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
+import { ApprovalService } from "../src/worker/approvals";
 import { handleShim, initCollaboration } from "../src/worker/collab";
 import { CommandRunner } from "../src/worker/commands";
 import { createEngine, type LaunchRequest } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { createGateService } from "../src/worker/gates";
 import { onAgentLaunch, shellQuote } from "../src/worker/hooks";
 import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
@@ -111,6 +115,167 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
   expect(prompts[0]).toContain("worker-held");
   await expect(new StageRunner({ adapter, store: restarted, clock: () => at }).lookup(input))
     .resolves.toMatchObject({ status: "accepted", receipt: { leadId: "terminal-stage", workspacePath: path } });
+});
+
+function skillFixture(scan: SkillsScan) {
+  const { adapter, launch } = setup();
+  const ensureFresh = vi.fn(async (_maxAgeMs: number, _budgetMs: number) => scan);
+  const runner = new StageRunner({ adapter, store, clock: () => at, readHead: async () => "a".repeat(40), skillsScan: { ensureFresh } });
+  return { runner, launch, ensureFresh };
+}
+
+async function skillRequest(skills = ["impeccable"]) {
+  const input = await request("plan");
+  const stageFlow = structuredClone(flow);
+  const block = stageFlow.blocks.find((candidate) => candidate.id === "plan");
+  if (block?.kind !== "team") throw new Error("Missing Plan stage");
+  block.skills = skills;
+  const project = { ...input.project, flows: { ...input.project.flows, development: { flow: stageFlow } } };
+  const preset = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
+  const team = { ...preset.team, lead: { ...preset.team.lead, agent: "claude" },
+    roles: preset.team.roles.map((role) => ({ ...role, agent: "codex" })) };
+  return { input: { ...input, project, resolvedTeam: { source: { kind: "preset" as const, presetId: "plan-build" }, team } }, block, team };
+}
+
+function skillScan(): SkillsScan {
+  return { scannedAt: at, scanning: false, cli: "ok", agents: {
+    claude: { skills: "ok", mcp: "ok" }, codex: { skills: "ok", mcp: "ok" }, omp: { skills: "unreadable", mcp: "ok" },
+  }, entries: [], sharedSkillNames: [] };
+}
+
+it("refuses a stage missing its skill for every readable team agent before launching", async () => {
+  const { runner, launch, ensureFresh } = skillFixture(skillScan());
+  const { input, block, team } = await skillRequest();
+  await expect(runner.start(input)).rejects.toMatchObject({
+    code: "skill-missing",
+    message: `Stage ${block.title}: skill impeccable is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`,
+  });
+  expect(ensureFresh).toHaveBeenCalledWith(30 * 60_000, 15_000);
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("records each missing-skill card once and starts only after an owner Retry finds the skill", async () => {
+  const scan = skillScan();
+  const { runner, launch } = skillFixture(scan);
+  const { input, block, team } = await skillRequest();
+  const id = input.item.id;
+  let now = at;
+  const clock = () => now;
+  const events = new EventLog(dir);
+  const state = new FactoryState(root, dir);
+  const writer = new FactoryWriter(workItems, events, clock);
+  const project = async () => input.project;
+  const engine = createEngine({ items: workItems, writer, state, project, clock,
+    start: (next) => runner.start({ ...next, resolvedTeam: input.resolvedTeam }) });
+  const approvals = new ApprovalService(dir, { clock, writer, openVisit: async () => null });
+  const gates = createGateService({ items: workItems, writer, state, project, clock, approvals });
+  await workItems.setFlowState(id, input.item.flow!, "working", now, { expectedRevision: 0, openVisit: { workstream: "development", stage: "plan" } });
+  const reason = `Stage ${block.title}: skill impeccable is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`;
+  const escalations = async () => (await events.list({ itemId: id })).events.filter((event) => event.action === "escalated");
+  const retry = async (operationId: string) => {
+    const current = (await workItems.get(id))!;
+    const visit = current.visits.at(-1)!;
+    now = new Date(Date.parse(now) + 1_000).toISOString();
+    await gates.retry({ itemId: id, block: "plan", workstream: "development", visit: current.flow!.visit!,
+      visitAt: visit.at, escalatedAt: current.flow!.awaiting!.at },
+    { operationId, projectId: "repo", principal: { type: "owner", via: "panel", osUser: "owner" } });
+  };
+
+  await engine.tick();
+  await engine.tick();
+  expect(await escalations()).toEqual([expect.objectContaining({ text: reason, data: expect.objectContaining({ code: "skill-missing" }) })]);
+  expect(launch).not.toHaveBeenCalled();
+  await retry("retry-still-missing");
+  await engine.tick();
+  expect(await escalations()).toHaveLength(2);
+  expect(launch).not.toHaveBeenCalled();
+
+  scan.entries.push({ name: "impeccable", kind: "skill", source: "home", agents: ["claude", "codex"] });
+  await engine.tick();
+  expect(launch).not.toHaveBeenCalled(); // Rescan is not an implicit Retry.
+  await retry("retry-after-rescan");
+  await engine.tick();
+  await engine.tick();
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(await workItems.get(id)).toMatchObject({ status: "working", flow: {
+    tries: { "development/plan": 1 }, extraRounds: {}, pendingEffect: { type: "start-stage", started: true, round: 1 },
+  } });
+  expect(await escalations()).toHaveLength(2);
+});
+
+it.each(["warn setting", "partial availability", "unreadable agent", "unreadable scan", "stale scan"] as const)(
+  "launches with skill warnings for %s and recovers the same receipt warnings", async (scenario) => {
+    const scan = skillScan();
+    const { input } = await skillRequest();
+    if (scenario === "warn setting") input.project.settings.skills.stageCheck = "warn";
+    if (scenario === "partial availability") scan.entries.push({ name: "impeccable", kind: "skill", source: "home", agents: ["claude"] });
+    if (scenario === "unreadable agent") input.resolvedTeam.team.roles[0]!.agent = "omp";
+    if (scenario === "unreadable scan") scan.cli = "missing";
+    if (scenario === "stale scan") scan.scannedAt = new Date(Date.parse(at) - 31 * 60_000).toISOString();
+    const { runner, launch, ensureFresh } = skillFixture(scan);
+    const receipt = await runner.start(input);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(ensureFresh).toHaveBeenCalledWith(30 * 60_000, 15_000);
+    expect(receipt).toMatchObject({ kind: "stage", skillWarnings: expect.any(String) });
+    if (receipt.kind !== "stage") throw new Error("Expected stage receipt");
+    expect(receipt.skillWarnings).toContain(scenario === "unreadable agent" ? "could not check OMP"
+      : scenario === "unreadable scan" ? "could not check Claude"
+      : scenario === "stale scan" ? "older than 30 minutes" : "impeccable");
+    await expect(runner.lookup(input)).resolves.toMatchObject({ status: "accepted", receipt: { skillWarnings: receipt.skillWarnings } });
+  },
+);
+
+it("does not add skill warnings for a stage without skills", async () => {
+  const { runner, launch } = skillFixture(skillScan());
+  const { input } = await skillRequest([]);
+  const receipt = await runner.start(input);
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(receipt).not.toHaveProperty("skillWarnings");
+  await expect(runner.lookup(input)).resolves.toMatchObject({ status: "accepted", receipt: expect.not.objectContaining({ skillWarnings: expect.anything() }) });
+});
+
+it("checks a replacement against its overridden lead and warns instead of stopping", async () => {
+  const scan = skillScan();
+  scan.entries.push({ name: "impeccable", kind: "skill", source: "home", agents: ["claude"] });
+  const { runner, launch } = skillFixture(scan);
+  const { input, block } = await skillRequest([]);
+  input.resolvedTeam.team.roles = [];
+  await runner.start(input);
+  block.skills = ["impeccable"];
+  const predecessorRunId = "R00000001";
+  const successorRunId = "R00000002";
+  const run = (id: string, leadAgentId: string) => createRun({ id, leadAgentId, workspaceId: "repo::item",
+    mode: "team", title: "Plan", now: at });
+  await store.create(run(predecessorRunId, "terminal-stage"));
+  const current = input.item.flow!;
+  current.pendingEffect = { ...current.pendingEffect!, started: true };
+  current.replacement = { id: "replacement", visit: input.effect.visit, predecessorLeadId: "terminal-stage", predecessorRunId,
+    successorRunId, cause: "limit", origin: "auto", to: { agent: "codex", model: null, effort: null }, state: "pending", at };
+  await workItems.setFlowState(input.item.id, current, "working", at, { expectedRevision: 0, openVisit: { workstream: "development", stage: "plan" } });
+  launch.mockResolvedValueOnce({ terminalId: "terminal-replacement", surface: "terminal", note: null });
+  const events = new EventLog(dir);
+  const closeLead = vi.fn(async () => {});
+  const engine = createEngine({ items: workItems, writer: new FactoryWriter(workItems, events, () => at),
+    state: new FactoryState(root, dir), project: async () => input.project, clock: () => at,
+    replacement: { runs: store, busy: async () => null, closeLead },
+    start: async (request) => {
+      const receipt = await runner.start({ ...request, resolvedTeam: input.resolvedTeam });
+      if (receipt.kind !== "stage") throw new Error("Expected stage receipt");
+      await store.create(run(successorRunId, receipt.leadId)); // The new lead immediately kicks off.
+      return { ...receipt, runId: successorRunId };
+    },
+  });
+  await engine.tick();
+  await engine.tick();
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "codex" }));
+  expect(closeLead).toHaveBeenCalledExactlyOnceWith("terminal-stage");
+  expect(store.activeRuns().map(({ id }) => id)).toEqual([successorRunId]);
+  const activity = (await events.list({ itemId: input.item.id })).events;
+  expect(activity.filter(({ action }) => action === "stage-restarted")).toEqual([expect.objectContaining({
+    text: expect.stringContaining("impeccable"), data: expect.objectContaining({ skillWarnings: "with skills not installed on this Mac: impeccable" }),
+  })]);
+  expect(activity.some(({ data }) => data?.code === "skill-missing")).toBe(false);
 });
 
 it("refuses an off team agent before launching and reads settings again at start", async () => {

@@ -104,7 +104,7 @@ const flowLaunchSchema = z.strictObject({
   earlyLeadLimit: leadLimitedSchema.optional(),
   kickoffAgents: z.array(id).optional(),
   receipt: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional() }),
+    z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional(), skillWarnings: id.optional() }),
     z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
       terminalId: id, token: id, line: id, startedAt: ordinal, timeoutMinutes: z.int().positive(),
     }) }),

@@ -10,6 +10,7 @@ import type { FactorySettings } from "../shared/factory-settings";
 import { checksPass } from "../shared/exit-checks";
 import { baseName, validateStateFile } from "../shared/paths";
 import * as P from "../shared/prompt";
+import { stageSkillProblems, type SkillsScan } from "../shared/skills";
 import { buildStageBrief, type StageBriefContext } from "../shared/stage-brief";
 import { teamTitle, type Team } from "../shared/team";
 import { currentVisit } from "../shared/work-items";
@@ -23,7 +24,7 @@ import { recordStopIncarnation } from "./stop-cleanup";
 import { resolveNamedTeam, teamFiles } from "./teams";
 
 export class StageRefused extends Error {
-  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" | "agent-off" | "invalid_settings" | "flow-problems" = "lead-never-started") {
+  constructor(message: string, readonly code: "lead-never-started" | "approval-missing" | "agent-off" | "invalid_settings" | "flow-problems" | "skill-missing" = "lead-never-started") {
     super(message);
   }
 }
@@ -41,6 +42,7 @@ export interface StageBinding extends FactoryLaunch {
   releaseRunId?: string;
   successorRunId?: string;
   restart?: Run["restart"];
+  skillWarnings?: string;
   acceptedLead?: string;
   signature: string;
 }
@@ -99,11 +101,14 @@ export async function launchLead(adapter: OrcaAdapter, input: { path: string; te
 type TeamStage = Extract<FlowBlock, { kind: "team" }>;
 export type ResolvedStageTeam = { source: Exclude<TeamSource, { kind: "inline" }>; team: Team };
 const git = promisify(execFile);
+const SKILLS_MAX_AGE_MS = 30 * 60_000;
+const SKILLS_REFRESH_BUDGET_MS = 15_000;
 
 export class StageRunner {
   constructor(private readonly deps: { adapter: OrcaAdapter; store: Store; clock: () => string;
     readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string>;
     readSettings?: typeof readFactorySettings;
+    skillsScan?: { ensureFresh(maxAgeMs: number, budgetMs: number): Promise<SkillsScan> };
     modelBlockReason?: (model: ModelRef, settings: FactorySettings) => string | undefined }) {}
 
   async team(root: string, ref: string): Promise<ResolvedStageTeam> {
@@ -140,7 +145,8 @@ export class StageRunner {
         if (shown?.terminal?.connected !== true) continue;
       }
       if (mark.releaseRunId && !store.get(mark.releaseRunId)) await this.registerRelease(lead, mark);
-      return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId } };
+      return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId,
+        ...(mark.skillWarnings && { skillWarnings: mark.skillWarnings }) } };
     }
     // Nothing reached the host when the earlier attempt failed before launching; try again a few times before escalating.
     const failed = this.preLaunchFailures.get(request.successorRunId ?? request.effect.id) ?? 0;
@@ -234,6 +240,14 @@ export class StageRunner {
       }
       else throw new StageRefused("Build requires the exact approval from the Plan visit.", "approval-missing");
     }
+    let skillWarnings: string | undefined;
+    if (block.skills.length) {
+      const scan = await this.deps.skillsScan?.ensureFresh(SKILLS_MAX_AGE_MS, SKILLS_REFRESH_BUDGET_MS) ?? null;
+      const stale = !!scan?.scannedAt && Date.parse(clock()) - Date.parse(scan.scannedAt) > SKILLS_MAX_AGE_MS;
+      const problems = stageSkillProblems(scan, block, namedTeam, { stageCheck: settings.skills?.stageCheck, replacement: !!successorRunId, stale });
+      if (problems.stop) throw new StageRefused(problems.stop, "skill-missing");
+      skillWarnings = problems.warnings.join("; ") || undefined;
+    }
     const planning = await this.planning(flow, block, project.root);
     const { brief: full } = buildStageBrief(item, flow, block, item.flow.lastResult, effect.round, { planning, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
@@ -278,6 +292,7 @@ export class StageRunner {
       effectId: effect.id, visit: effect.visit, workstream: effect.workstream, baseline, ...(authority && { authority }),
       ...(gate && { planVisit: gate.visit }), ...(approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } }),
       ...(successorRunId && { successorRunId }), ...(restart && { restart }),
+      ...(skillWarnings && { skillWarnings }),
       ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
     const factory: StageBinding = { ...fields, signature: sign(key, lead, fields).toString("hex") };
     const launchId = newLaunchId();
@@ -307,6 +322,6 @@ export class StageRunner {
       await this.registerRelease(store.lead(started.terminalId)!, factory);
       await adapter.send(started.terminalId, `Release run ${factory.releaseRunId} is ready. Verify and report only; close the run with your verdict.`);
     }
-    return { kind: "stage", leadId: started.terminalId, workspacePath: path, runId: factory.releaseRunId };
+    return { kind: "stage", leadId: started.terminalId, workspacePath: path, runId: factory.releaseRunId, ...(skillWarnings && { skillWarnings }) };
   }
 }

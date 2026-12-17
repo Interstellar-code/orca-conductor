@@ -65,6 +65,33 @@ it("spends one pause-safe same-stage bypass, then applies the same limit again",
   ]);
 });
 
+it("retries repeated missing skills without spending a try or bypassing the next rework limit", () => {
+  const flows = context({ alpha: flow([team], [link("start", "work"), link("work", "end")]) });
+  const started = enter(flows);
+  const missing = (state: NonNullable<StepResult["state"]>) => ({
+    ...state, pendingEffect: null, awaiting: {
+      kind: "escalation" as const, code: "skill-missing" as const, reason: "Skill is not installed", at,
+      continuation: { kind: "same-stage" as const, target: { workstream: "alpha", block: "work" } },
+    },
+  });
+  const held = step({ ...flows, holdReason: "paused" }, missing(started.state!), retry);
+  expect(held.state).toMatchObject({ retry: { startBypass: false }, held: { reason: "paused" } });
+  expect(held.effects).toEqual([]);
+  const firstRetry = step(flows, missing(started.state!), retry);
+  expect(firstRetry.state).toMatchObject({ tries: { "alpha/work": 1 }, extraRounds: {}, retry: null });
+  expect(firstRetry.effects).toEqual([expect.objectContaining({ type: "start-stage", block: "work", round: 1 })]);
+
+  const missingAgain = missing(reload(firstRetry));
+  const secondRetry = step(flows, missingAgain, { ...retry, authorizationId: "owner-retry-2" });
+  expect(secondRetry.state).toMatchObject({ tries: { "alpha/work": 1 }, extraRounds: {}, retry: null });
+  expect(secondRetry.effects).toEqual([expect.objectContaining({ type: "start-stage", block: "work", round: 1 })]);
+
+  const failed = close(flows, secondRetry, "fail");
+  expect(failed.state).toMatchObject({
+    awaiting: { code: "rework-limit", round: 1, limit: 1 }, tries: { "alpha/work": 1 }, extraRounds: {},
+  });
+});
+
 it("honors the entering link's cap and retries the persisted cross-flow edge only after admission", () => {
   const alpha = flow([team, plan], [link("start", "work"), link("work", "plancheck"), link("plancheck", "end", "yes"), link("plancheck", "beta/work", "no", 1)]);
   const beta = flow([{ ...team, reworkMax: 3 }], [link("start", "work"), link("work", "end")]);
