@@ -32,7 +32,7 @@ var import_promises = require("node:readline/promises");
 var import_node_stream = require("node:stream");
 
 // package.json
-var version = "0.12.9";
+var version = "0.13.0";
 
 // src/shared/agents.ts
 var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
@@ -84,7 +84,8 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} approvals show <card-id>              Read one card in the same project scope
   ${CLIENT_BIN} approvals approve <card-id> [--revision <r>]
   ${CLIENT_BIN} approvals send-back <card-id> --note <text|->
-  ${CLIENT_BIN} approvals retry|take-over <card-id>
+  ${CLIENT_BIN} approvals retry <card-id> [--model <agent:model>]
+  ${CLIENT_BIN} approvals take-over <card-id>
   ${CLIENT_BIN} approvals answer <card-id> yes|no
   ${CLIENT_BIN} approvals route <card-id> <workstream>[/<block>]
   ${CLIENT_BIN} approvals undo                       Undo the last eligible action
@@ -94,6 +95,10 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
+  ${CLIENT_BIN} digest [--send] [--json]         Print the latest digest; --send builds and queues one now
+  ${CLIENT_BIN} limits [--json]                  List this machine's active model limits, earliest expiry first
+  ${CLIENT_BIN} limits clear <model|key>         Clear one limit by its exact launch model or agent:model key
+                                                 Model aliases are not merged
   ${CLIENT_BIN} factory settings [--project <id|path>]  Read the project's current factory settings
   ${CLIENT_BIN} factory status|pause [--project <id|path>]  Read or pause one factory
   ${CLIENT_BIN} factory summary [--project <id|path> | --all-projects]  Read the factory header counts
@@ -107,10 +112,11 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} intake issues [--filter not-in|in|all] [--search <title>] [--limit <n>] [--project <id|path>]
   ${CLIENT_BIN} intake send <n…> [--project <id|path>]   Add the factory label to open issues
   ${CLIENT_BIN} intake add|send --outcome <id> [--project <id|path>]   Look up the original operation without resubmitting
-  ${CLIENT_BIN} intake pending|sweep [--project <id|path>]
-                                                 Pending exits 4 when there is no actionable work and no overriding error.
+  ${CLIENT_BIN} intake pending [--project <id|path> | --all-projects]
+                                                 Exits 4 when there is no actionable work and no overriding error.
+  ${CLIENT_BIN} intake sweep [--project <id|path>]
                                                  Sweep exits 1 if it reports any errors, even when skipped.
-                                                 Otherwise it exits 4 if skipped (e.g. paused, off, busy or receipt-unwired), or 0 if completed, even with zero items.
+                                                 Otherwise it exits 4 if skipped (e.g. paused, quiet hours, off, busy or receipt-unwired), or 0 if completed, even with zero items.
   ${CLIENT_BIN} intake route <id> <workstream>[/<block>] | --auto [--project <id|path>]
                                                  Route with a one-time code from the Conductor panel
   ${CLIENT_BIN} routing list [--project <id|path> | --all-projects]
