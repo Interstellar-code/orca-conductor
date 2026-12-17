@@ -103,22 +103,67 @@ export function createProbes({ root = join(homedir(), ".orca-conductor-spike"), 
   const checkStore = (store) => {
     if (!stores.includes(store)) throw new Error("Select keychain or Orca secrets.");
   };
-  const hashPath = async (store, create) => join(await scratch(create), `${store}.sha256`);
-  async function expectedHash(store) {
-    const file = await open(await hashPath(store), constants.O_RDONLY | constants.O_NOFOLLOW);
-    try { return await file.readFile("utf8"); } finally { await file.close(); }
+  const pending = new Map();
+  function exclusively(store, action) {
+    checkStore(store);
+    const result = (pending.get(store) ?? Promise.resolve()).then(action);
+    pending.set(store, result.catch(() => {}));
+    return result;
   }
-  async function forgetHash(store) {
-    try { await rm(await hashPath(store), { force: true }); } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+
+  const hashPath = async (store, create) => join(await scratch(create), `${store}.owned.sha256`);
+  async function expectedHash(store) {
+    try {
+      const file = await open(await hashPath(store), constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const saved = await file.readFile("utf8");
+        if (!/^[0-9a-f]{64}$/.test(saved)) throw new Error("Invalid spike ownership receipt.");
+        return saved;
+      } finally { await file.close(); }
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
     }
   }
-  async function remove(store) {
-    return capture(async () => {
-      const result = store === "keychain" ? (await keychain("delete-generic-password")).report : await orca("delete");
-      await forgetHash(store);
-      return result;
-    }, true);
+  async function readOrca() {
+    const result = await orca("get");
+    if (result?.value !== null && typeof result?.value !== "string") {
+      throw new Error("Orca secrets returned an unexpected value.");
+    }
+    return result;
+  }
+  const checkAbsent = async (store) => store === "keychain"
+    ? (await keychain("find-generic-password")).report
+    : { absent: (await readOrca()).value === null };
+  const deleteItem = async (store) => store === "keychain"
+    ? (await keychain("delete-generic-password")).report
+    : orca("delete");
+
+  async function readAndDeleteOwned(store) {
+    const receipt = await capture(() => expectedHash(store), true);
+    if (!receipt.answer) {
+      const skipped = { answer: { skipped: "No confirmed spike ownership; did not delete." } };
+      return { read: receipt.error ? receipt : skipped, deleted: skipped };
+    }
+    let read;
+    let deleted;
+    try {
+      read = await capture(async () => {
+        const result = store === "keychain" ? await keychain("find-generic-password", " -w") : await readOrca();
+        const present = typeof result.value === "string";
+        return { ...result.report, present, matches: present && hash(result.value) === receipt.answer };
+      }, true);
+    } finally {
+      deleted = await capture(async () => {
+        // A confirmed mismatch is not our value. A failed read still cleans up a recorded creation.
+        const result = read?.answer && !read.answer.matches
+          ? { skipped: read.answer.present ? "Stored value changed; did not delete." : "Already absent." }
+          : await deleteItem(store);
+        await rm(await hashPath(store), { force: true });
+        return result;
+      }, true);
+    }
+    return { read, deleted };
   }
 
   return {
@@ -155,39 +200,35 @@ export function createProbes({ root = join(homedir(), ".orca-conductor-spike"), 
         : { ...context, skipped: "Focus a scratch Orca workspace to try editor.open." };
       return { opened, revealed, editor };
     },
-    async storeKey({ store }) {
-      checkStore(store);
-      const protection = store === "orca" ? await capture(() => hostCall("secrets.protection", {}), true) : undefined;
-      return { protection, stored: await capture(async () => {
-        const value = `spike+/${randomBytes(32).toString("base64")}`;
-        await writeFile(await hashPath(store, true), hash(value), { flag: "wx", mode: 0o600 });
-        if (store === "keychain") return (await keychain("add-generic-password", ` -w "${value}"`)).report;
-        return orca("set", { value });
-      }, true) };
+    storeKey({ store }) {
+      return exclusively(store, async () => {
+        const protection = store === "orca" ? await capture(() => hostCall("secrets.protection", {}), true) : undefined;
+        return { protection, stored: await capture(async () => {
+          if (await expectedHash(store)) throw new Error("Clean up the previous spike value before storing again.");
+          if (!(await checkAbsent(store)).absent) throw new Error("The test entry already exists; did not change it.");
+          const path = await hashPath(store, true);
+          const value = `spike+/${randomBytes(32).toString("base64")}`;
+          // Keychain does not use -U, so even a competing add cannot overwrite an existing item.
+          const result = store === "keychain" ? (await keychain("add-generic-password", ` -w "${value}"`)).report
+            : await orca("set", { value });
+          try {
+            await writeFile(path, hash(value), { flag: "wx", mode: 0o600 });
+          } catch (error) {
+            throw Object.assign(error, { rollback: await capture(() => deleteItem(store), true) });
+          }
+          return result;
+        }, true) };
+      });
     },
-    async readAndDeleteKey({ store }) {
-      checkStore(store);
-      let read;
-      let deleted;
-      try {
-        read = await capture(async () => {
-          const saved = await expectedHash(store);
-          const result = store === "keychain" ? await keychain("find-generic-password", " -w") : await orca("get");
-          return { ...result.report, present: typeof result.value === "string", matches: typeof result.value === "string" && hash(result.value) === saved };
-        }, true);
-      } finally {
-        deleted = await remove(store);
-      }
-      return { read, deleted };
+    readAndDeleteKey({ store }) {
+      return exclusively(store, () => readAndDeleteOwned(store));
     },
     async cleanupKeys() {
-      const results = await Promise.all(stores.map(async (store) => {
-        const deleted = await remove(store);
-        const checked = await capture(async () => store === "keychain"
-          ? (await keychain("find-generic-password")).report
-          : { absent: (await orca("get")).value === null }, true);
+      const results = await Promise.all(stores.map((store) => exclusively(store, async () => {
+        const { deleted } = await readAndDeleteOwned(store);
+        const checked = await capture(() => checkAbsent(store), true);
         return [store, { deleted, checked, absent: checked.answer?.absent === true }];
-      }));
+      })));
       return Object.fromEntries(results);
     },
   };

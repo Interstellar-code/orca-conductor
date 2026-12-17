@@ -14,8 +14,11 @@ const values = new Set();
 const argsSeen = [];
 const logs = [];
 const results = [];
+const testItem = "conductor-spike-jev";
+const preexisting = "synthetic preexisting value";
 let keychain = null;
 let failRead = null;
+let raceKeychainAdd = false;
 
 function execFile(file, args, options, callback) {
   if (typeof options === "function") callback = options;
@@ -30,8 +33,11 @@ function execFile(file, args, options, callback) {
     if (command.startsWith("add-generic-password ")) {
       const match = command.match(/^add-generic-password -s conductor-spike-jev -a conductor-spike-jev -w (?:"([^"]*)"|'([^']*)'|(\S+))$/);
       assert.ok(match, "one add command with fixed service and account");
-      keychain = match[1] ?? match[2] ?? match[3];
-      values.add(keychain);
+      const value = match[1] ?? match[2] ?? match[3];
+      values.add(value);
+      if (raceKeychainAdd) keychain = preexisting;
+      if (keychain !== null) stderr = "security: SecKeychainAddGenericPassword: The specified item already exists in the keychain.";
+      else keychain = value;
     } else if (command === `find-generic-password ${prefix} -w` || command === `find-generic-password ${prefix}`) {
       if (failRead === "keychain") {
         failRead = null;
@@ -111,6 +117,37 @@ try {
   assert.equal(manifest.main, "worker.mjs");
 
   let probes = create();
+  keychain = preexisting;
+  secrets.set(testItem, preexisting);
+  const assertPreexisting = () => {
+    assert.equal(keychain, preexisting);
+    assert.equal(secrets.get(testItem), preexisting);
+  };
+  for (const store of ["keychain", "orca"]) {
+    const refused = await record(probes.storeKey({ store }));
+    assert.match(refused.stored.error?.message, /already exists/);
+  }
+  assertPreexisting();
+  // A non-overwriting Keychain add can still lose a race after the absence check.
+  keychain = null;
+  raceKeychainAdd = true;
+  const duplicate = await record(probes.storeKey({ store: "keychain" }));
+  raceKeychainAdd = false;
+  assert.match(duplicate.stored.error?.stderr, /already exists/);
+  assert.deepEqual((await readdir(root)).filter((name) => name.endsWith(".sha256")), []);
+  assertPreexisting();
+  for (const store of ["keychain", "orca"]) {
+    const untouched = await record(create().readAndDeleteKey({ store }));
+    assert.match(untouched.deleted.answer?.skipped, /No confirmed spike ownership/);
+  }
+  assertPreexisting();
+  const preexistingCleanup = await record(create().cleanupKeys({}));
+  assert.equal(preexistingCleanup.keychain.absent, false);
+  assert.equal(preexistingCleanup.orca.absent, false);
+  assertPreexisting();
+  keychain = null;
+  secrets.clear();
+
   for (const store of ["keychain", "orca"]) {
     const stored = await record(probes.storeKey({ store }));
     assert.ok(stored.stored.answer, `${store} store succeeds`);
@@ -141,6 +178,14 @@ try {
   const cleanedAgain = await record(create().cleanupKeys({}));
   assert.equal(cleanedAgain.keychain.absent, true);
   assert.equal(cleanedAgain.orca.absent, true);
+
+  for (const store of ["keychain", "orca"]) assert.ok((await record(probes.storeKey({ store }))).stored.answer);
+  keychain = preexisting;
+  secrets.set(testItem, preexisting);
+  const replaced = await record(create().cleanupKeys({}));
+  assert.match(replaced.keychain.deleted.answer?.skipped, /changed/);
+  assert.match(replaced.orca.deleted.answer?.skipped, /changed/);
+  assertPreexisting();
 
   for (const path of [outside, join(root, "escape.png"), join(root, "wrong.txt")]) {
     await assert.rejects(() => probes.resize({ path }));
