@@ -2,7 +2,7 @@
 
 *   **Author:** Rohit Sharma (drafted with Claude)
 *   **Status:** Approved by the owner 2026-12-09 (all twelve recommendations in section 7 accepted). Amended 2026-12-10 after the Opus review and crosschecks (section 7, "Amendment ids"). Nothing is built yet; each feature needs its own reviewed plan.
-*   **Roadmap:** milestone M6 "Evidence and Jev", reached by Dec 26, three cards: F20 "Run command" (Dec 21 to 24, risk R1), F21 "UI testing stage and evidence" (Dec 21 to 26), F22 "Jev decisions, undo, log" (Dec 22 to 26) ([features](../designs/project/RoadmapFeatures.dc.html), [timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW)).
+*   **Roadmap:** M6 "Evidence and Jev": F20 "Run command" (risk R1), F21 "UI testing stage and evidence", F22 "Jev decisions, undo, log". No deadline (decision 12). [Features](../designs/project/RoadmapFeatures.dc.html), [original timeline](../designs/project/RoadmapTimeline.dc.html), [risks](../designs/project/RoadmapRisks.dc.html), [roadmap dashboard](https://claude.ai/artifact/JwR7sKpgnPeWAFZB18v6nW).
 *   **Covers:** the three cards, split into eleven features, a spike and a design pass (section 4), plus every item the M2, M3, M4 and M5 plans hand to "M6", "F20", "F21" or "F22" (section 2).
 *   **Grounded in:** the Factory board (`Factory.dc.html`, the pre-D4 board on main at `11beb6d`): the run report's "▷ Run command" menu, Approvals' UI check card and Jev boxes, Overview's Jev node, Inbox's duplicate check, Activity's Decisions pill, Settings › Decisions, Archive's screenshot strip; in `docs/designs/src/wsflow/app.tsx` `CommandsApp`, `UiTestApp`, `UiField`, `UiPicker`, `ArchiveSettings`, `DecRef`; the sidebar boards; risk R1.
 *   **Builds on:** [M2-FirstItemShips.md](./M2-FirstItemShips.md) with its Errata, [M3-SidebarLive.md](./M3-SidebarLive.md), [M4-FullBoard.md](./M4-FullBoard.md), [M5-RunsUnattended.md](./M5-RunsUnattended.md) and their feature plans. A feature plan wins over its umbrella. M6 edits none of those plans; section 5.3 lists what they should add. **Reviewed 2026-12-10** ([M6 plans review](https://claude.ai/artifact/2nHEGWpJ9Gop9KvvqH1hH5), Rohit: "apply all"); fixes for M2 to M5 stay review tables.
@@ -126,7 +126,7 @@ Owner: the building feature. **New**: not on the roadmap cards. **Changed**: bui
 | Commands: "Import from Orca quick commands: not available yet." (R1 answer, as drawn); "Script writes a result file" (`.conductor/runs/<run>/result.json`, read from the item's worktree) | F20.1 (result file last in slip order) | |
 | UI testing › App under test (Address, "Start it with", ready within 60 s, desktop-app note) | F21.1 (UI), F21.2 (worker) | needs F20.1; decision 4 |
 | UI testing › UI testers in four groups, Offer switch, "+ Mark a …", Remove, "used by …" | F21.1 | **Changed:** no "not on Ubuntu server" chips |
-| UI testing › Evidence: Screenshots (Every step, Failures only, End of each test), recording switch, "Show screenshots on the approval card", "Jev reads the same screenshots …" | F21.1, F21.2, F22.4a (`uitest.evidence.jevReads`, while Jev is live) | Recording only when `RECORDING_AVAILABLE` (decision 5). **Changed:** "Saved with the run report under .conductor/runs/<run>/ui/" becomes "Kept on this Mac with the run" (decision 2) |
+| UI testing › Evidence: Screenshots (Every step, Failures only, End of each test), recording switch, "Show screenshots on the approval card" | F21.1, F21.2 | Recording only when `RECORDING_AVAILABLE` (decision 5). "Kept on this Mac with the run" (decision 2). No image sharing with Jev (decision 14). |
 | UI testing › Sharing the app | F21.2 (lock), F21.1 (text) | **Changed:** fixed text, no switch, no `oneAtATime` key: "One UI-testing run per project uses the app at a time; the others wait." |
 | Decisions: intro, status pill "Not connected" / "Connected · on", "Set up the API", API sheet (key "Kept in the macOS keychain, never written to .conductor/factory.json", Test connection, "Use Jev for decisions", privacy line, Disconnect) | F22.4a (UI), F22.1 (worker) | decision 8 |
 | Decisions › Default model: "Jev · TypeSafe", "Local model", "Code rules only" | F22.4a | **Changed:** "Local model" hidden (decision 9) |
@@ -140,7 +140,7 @@ One spike, one design pass and eleven features, each with its own plan `docs/pla
 
 ### S3. Spike: evidence capture and the Jev API (can start now; R1 was due Dec 10)
 
-Plan: [M6S3-EvidenceJevSpike.md](./M6S3-EvidenceJevSpike.md). Covers R1 closure, screenshot and recording capture, images in a sandboxed frame, the app under test, and the TypeSafe API and keychain. Output: `M6S3-EvidenceJevSpike.findings.md`. Its recording verdict sets the one capability `RECORDING_AVAILABLE`, consumed by F21.1, F21.2 and F21.3: when false, stored evidence has no recording, the nullable card view carries `recording: null`, a recording add is refused and every recording element is hidden.
+Plan: [M6S3-EvidenceJevSpike.md](./M6S3-EvidenceJevSpike.md). S3 R1’s discrepancy describes the earlier drafts. Its finding should cite the alignment already made in F20.1 Overview and D6 Decision 6: no import action, only an explanatory note if no API exists. Do not reopen that copy decision. Covers R1 closure, screenshot and recording capture, images in a sandboxed frame, the app under test, and the TypeSafe API and keychain. Output: `M6S3-EvidenceJevSpike.findings.md`. Its recording verdict sets the one capability `RECORDING_AVAILABLE`, consumed by F21.1, F21.2 and F21.3: when false, stored evidence has no recording, the nullable card view carries `recording: null`, a recording add is refused and every recording element is hidden.
 
 ### D6. Design pass (after D5 merges)
 
@@ -182,7 +182,7 @@ One seam `askDecision(request)` for F7 (route), F6 (dupe, new), F8 (plancheck, e
 
 ### F22.4a Settings › Decisions and the Agents line
 
-Settings › Decisions: intro, status pill, the API sheet (`jevSetKey`, `jevTest`, `jevDisconnect` are panel-only owner actions; the key never travels in a request the CLI can send), Default model, the table (Mode, Sure at, Otherwise; `dupe`, `stuck`, `plan`, `review` rows), Advice only, privacy line, "Jev reads the same screenshots", and Agents' "Jev makes this call first". Creates `FactoryJevStates.dc.html` at slot 4 (x 5920) with three sections; draws the first.
+Settings › Decisions: intro, status pill, the API sheet (`jevSetKey`, `jevTest`, `jevDisconnect` are panel-only owner actions; the key never travels in a request the CLI can send), Default model (a published model name, not the provider name), the table (Mode, Sure at, Otherwise; `dupe`, `stuck`, `plan`, `review` rows), Advice only, text-only privacy line, and Agents' "Jev makes this call first". Creates `FactoryJevStates.dc.html` at slot 4 (x 5920) with three sections; draws the first.
 
 ### F22.4b Jev in Approvals and Inbox
 
@@ -194,17 +194,15 @@ Overview's Jev node and popover, the sidebar line and digest-view state; Activit
 
 Every Jev element renders only when `jev.enabled` and connected and `jev.model` is not `rules`; with Jev off the board is M5's. Off-state screens keep saved settings but show neutral effective fallbacks, with no Jev options or stored Jev labels outside Decisions. Past Jev rows stay visible after a disconnect and Undo stays reachable while `undo.state` allows; only live controls hide.
 
-### M6 exit (Dec 26)
+### M6 exit
 
 Section 1's four steps on this repo, with Rohit's live check in Orca on the Mac.
 
-## 5. Running alongside M3 to M5
+## 5. Building on the released factory
 
-M6 (Dec 21 to 26) overlaps M4 (to Dec 22) and M5 (Dec 18 to 23) over the holidays, and leads with work touching no M2 to M5 file.
+### 5.1 Starting point
 
-### 5.1 What can start now (Dec 9), with no M2 to M5 code
-
-The S3 spike; the F22.1 client, keychain and fake provider (new files only); the F22.2 pure `decide(rule, jevAnswer, mode, threshold, fallback)` in `src/shared/decide.ts` (call sites wait for the seam); the F21.2 evidence store (new files).
+Use v0.14.1 or later. Start with S3. The old design is a source for missing elements, not a replacement for the current board. Preserve sidebar-confirmed settings and Pause/Resume, the Overview guide and legend, direct runs, quiet sweep grouping, the Inbox handoff, Workstreams team details and dead-run protections. Run the existing tests for each affected surface alongside new scenarios.
 
 ### 5.2 What M6 needs from M2 to M5 (the contracts)
 
@@ -269,12 +267,16 @@ Without 1, 2, 5 and 6, M6 has to reopen merged M2 code.
 4.  **`src/shared/team.ts`:** F21.1 adds `Role.ui` after F16.3.
 5.  **`src/shared/ipc.ts`:** F21.2 adds `agent-team evidence`; F20.1 and F22.3 add `orca-conductor commands` and `decisions` as `case` lines in `worker/client.ts`, no `ipc.ts` edit. Run `codegraph impact` first.
 6.  **M4 and M5 UI files:** M6 adds states only, after the owning feature merges; D6 alone edits `Factory.dc.html` and `app.tsx`.
-7.  **M6 canvas row:** D6 reserves a row in `canvas.json` with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html`; F22.4b, c extend it). Its y is 7720 as the floor (below D5's row at y 6200); D6 task 10 records the real bound, and if it moves D6 updates the feature plans. The merged canvas is checked for overlap.
+7.  **M6 canvas row:** D6 reserves a row in `canvas.json` with x = 1480 × n: F20.1 at 0, F20.2 at 1, F21.1 at 2, F21.3 at 3, F22.4a/b/c share slot 4 at x 5920 (F21.3 adds `FactoryEvidenceStates.dc.html`; F22.4a creates `FactoryJevStates.dc.html`; F22.4b, c extend it). D6 records the actual y below the merged boards. Consumers read that reservation; 7720 is only a floor. Check the merged canvas for overlap.
 8.  **Tracked `dist/` bundles:** rebuild after merging, never by hand.
 
 ### 5.5 Order
 
-Three lanes meet at the M6 exit. Commands: F20.1 (needs M2 F8 slice, M4 F15.1, F13.2), then F20.2 (M4 F12.3). Evidence: S3 and F20.1, then F21.1 (M4 F14.1, F14.2, M5 F16.3, F19), F21.2 (M2 F10), F21.3 (M4 F12.4, F12.6, F15.2). Jev: S3, F22.1, F22.2 (M5 F16.2), F22.3, F22.4a (M4 F15.2, F12.5, F12.2), then F22.4b and F22.4c. D6 follows M5 D5.
+S3 uses `.conductor/teams/plan-build.team.json`. D6 and all eleven feature plans use `.conductor/teams/m6-build.team.json`, with only the assigned roles starting as their tasks become ready. Each brief requires owner confirmation.
+
+One plan per run. Start with S3 and its owner checks, then D6. F20.1 consumes S3's command and model findings and owns the shared schema. Follow with F20.2, then F21.1 → F21.2 → F21.3. F21.1 owns `RECORDING_AVAILABLE` in `src/shared/uitest.ts`; capture and display use the same value.
+
+For Jev, run F22.1 → F22.3 → F22.2 → F22.4a → F22.4b → F22.4c. F22.3 provides the log, applied receipt and Undo contracts before F22.2 integrates decision effects. No run depends on a partial merge of the next plan.
 
 ## 6. Risks
 
@@ -282,7 +284,7 @@ Three lanes meet at the M6 exit. Commands: F20.1 (needs M2 F8 slice, M4 F15.1, F
 2.  **Capture is unproven (new).** Whether a member can save Orca browser screenshots and recordings as files is unchecked. S3 decides; the fallback is Playwright screenshots only, with recording hidden.
 3.  **R1.** Orca has no plugin API for quick commands; the M2 slice's own list and new terminal stay the answer, and Settings says so.
 4.  **Jev and untrusted text.** Issue and PR text reaches Jev for `route` and `dupe`. Answers are bounded to the point's choices, so a hostile issue can at most mis-route an item or mark a duplicate for the owner to confirm; closing an issue is always an owner click, and Undo covers the rest. `inject` stays later (decision 9).
-5.  **Dates and overlap.** M6 lands on top of M4 and M5 UI files over the holidays. Slip order: the recording, the duplicate check, the Overview popover, the advice points, the result file.
+5.  **Shared screens.** Reconcile each feature with the current UI before dispatch. A conflict is not permission to drop a feature (decision 12).
 6.  **Live check:** harnesses don't prove the browser, keychain or Jev; the exit needs a live run on the Mac.
 
 ## 7. Decisions

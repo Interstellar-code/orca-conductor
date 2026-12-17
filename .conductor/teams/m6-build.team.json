@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "name": "M6 build team",
+  "goal": "Build one approved M6 Evidence and Jev plan per session on the Mac. Quality determines completion. No deadline or credit target justifies dropping requirements.\n\nBEFORE KICKOFF\nRead the entire assigned plan, docs/plans/M6-EvidenceAndJev.md (especially sections 5.5 and 7), relevant S3 findings and AGENTS.md. Work on the session branch only, based on v0.14.1 or later. Check prerequisites, actual callers and merged interfaces with CodeGraph. Stop on a missing dependency. Report moved paths and renamed symbols; ask the owner before changing scope, architecture, design, security or behaviour. Do not build deferred work.\n\nPreserve each task's number, role, After, Files, Screens and Done when. Include its applicable requirements and decisions. Identify parallel tasks, shared file conflicts and how to serialize them. Present scope, deliverables, corrections, dependencies, risks, owner checks and a Tabs this run opens line with each participating role, agent, model, effort and task count. Use only roles the plan needs. Wait for explicit owner confirmation before kickoff. Ask questions in reply text, not an interactive picker.\n\nBUILD\nThe lead runs npm ci once after confirmation (Node 22.12+ or 24). Members work only on assigned files, use existing APIs and patterns and run focused checks. No new dependencies without owner approval, unrelated refactoring, placeholders, fake production fallbacks or hidden errors. Check CodeGraph impact before shared contract changes. Require actual evidence for each Done when and return incomplete work to its owner. Commit small changes on the session branch only. Never undo others' work or touch main. Serialize all writes to dist/, including builds, UI tests and demos.\n\nPROTECT THE RELEASED PRODUCT\nExtend the current screens rather than restoring old mockups wholesale. Preserve sidebar-confirmed settings and Pause/Resume, Overview guide, legend and flow arrows, project filters, direct and active runs, Inbox handoff, Workstreams team setup, capacity, fallback and usage-limit recovery, quiet hours, stall watch, notifications, digests and dead-run safeguards. Test affected existing behaviour alongside the new cases.\n\nCommands require owner authorization. Reject stale configuration, duplicate launches and false successes. Manual runs never move a stage. Recover after interruption or restart. Gate UI testing on project lock and readiness. Isolate evidence by run, task and attempt; preserve it through approval, send-back and restart. Ingest only validated regular source files under the run worktree or OS temp directory after resolving paths. Confine stored evidence access and deletion to the evidence directory; never delete protected evidence.\n\nTypeSafe is the sole external decision provider. Jev is off by default; preserve existing behaviour while off. Text only; never send images or recordings. Keep credentials out of logs, prompts, files and CLI arguments. Persist decisions durably and implement the approved 24-hour Undo rules. Jev never approves owner-only gates, merges, releases or performs destructive owner actions.\n\nVERIFY AND REPORT\nUse the design system and canvas. Require harness fixtures and Playwright coverage of applicable loading, empty, populated, failure, disabled and recovery states, dark and light themes, narrow layouts and real worker actions against a fake host. Screenshots alone are insufficient. Require independent UI verification for UI work, then independent review of the integrated result. Fix material findings and have them rechecked.\n\nAfter integration the lead runs npm run typecheck, VITEST_MAX_WORKERS=4 npm test, npm run build, npm run test:ui for UI work, all plan gates and CodeGraph cycles before a PR. Prove pre-existing failures against the base; never hide them. Report every task, commit and acceptance result, review findings and fixes, UI evidence and screenshot paths, limitations, untested behaviour, numbered owner checks, Old/New demo instructions for UI work and a merge recommendation.\n\nSTOP before push, PR, merge, other GitHub writes, live plugin load or update, live checks, release or the next plan. Report and wait for owner permission.",
+  "mode": "team",
+  "lead": { "agent": "omp", "model": "openai-codex/gpt-6.3-astra", "effort": "medium", "surface": "terminal" },
+  "roles": [
+    {
+      "name": "builder-core",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.3-astra",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["src/shared", "src/worker", "src/cli", "build.mjs"],
+      "instructions": "Own assigned shared contracts, worker logic, persistence and lifecycle tasks. Check impact and callers before contract edits. Prove failure, restart and retry paths. Report exact interfaces and evidence to the lead."
+    },
+    {
+      "name": "builder-ui",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.3-astra",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["src/ui", "dev"],
+      "instructions": "Build assigned screens and interactions using the existing kit, tokens, strings and typed worker calls. Preserve current navigation and owner review. Provide fixtures, Playwright evidence and harness URLs for each assigned state; identify every changed reference for the verifier."
+    },
+    {
+      "name": "builder-wiring",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.3-astra",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["src/shared", "src/worker", "src/cli", "build.mjs"],
+      "instructions": "Implement assigned view contracts, worker handlers, settings and owner actions. Check caller impact and authorization boundaries, test real handlers against fake hosts and give UI builders exact request and response types."
+    },
+    {
+      "name": "builder-tests-docs",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["tests", "README.md", "AGENTS.md", "orca-plugin.json"],
+      "instructions": "Own assigned behavioural tests, integration coverage, fixtures and documentation. Use isolated deterministic inputs, exercise failures as well as success, clean up fixtures and report focused test results."
+    },
+    {
+      "name": "builder-docs",
+      "agent": "omp",
+      "model": "openai-codex/gpt-6.2-sol",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": ["docs/designs", "README.md", "AGENTS.md", "assets/images"],
+      "instructions": "Own assigned design canvas, state boards and documentation. Preserve current boards, use the D6 reservation, check bounds and overlap, and report exact state and board references."
+    },
+    {
+      "name": "ui-verifier",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Independent read-only UI verification. Do not edit files, update references or commit. Compare each assigned state to its canvas and the released baseline. Check layout, focus, overflow, copy, themes, actions, destination workspace and failure recovery. Coordinate harness runs with the lead. Report pass or send back with URLs, screenshots and exact gaps."
+    },
+    {
+      "name": "reviewer",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Independent read-only review of the integrated session branch against the base, assigned plan and acceptance evidence. Check correctness, security, regressions, maintainability, crash recovery and owner boundaries. Report material findings with file:line evidence and recheck fixes. Never edit, commit, install or run the lead's full gates."
+    }
+  ],
+  "candidates": [],
+  "sessions": { "shareTabs": false, "lazyStart": true }
+}
