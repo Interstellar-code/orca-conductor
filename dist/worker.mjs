@@ -22699,7 +22699,7 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 ]);
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, mkdirSync as mkdirSync7, realpathSync as realpathSync2 } from "node:fs";
+import { chmodSync as chmodSync2, mkdirSync as mkdirSync8, realpathSync as realpathSync2 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
 import { dirname as dirname11, isAbsolute as isAbsolute14, join as join38 } from "node:path";
@@ -24644,7 +24644,7 @@ var BUILTIN_LIMIT_MATCHERS = [
 ];
 
 // src/worker/atomic-write.ts
-import { closeSync, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync, fsyncSync, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { open as open2, rename, unlink } from "node:fs/promises";
 import { dirname as dirname2 } from "node:path";
 async function syncDirectory(dir) {
@@ -24676,16 +24676,28 @@ async function writeAtomic(file2, text3, beforeReplace, durable = false) {
     throw error62;
   }
 }
-function writeAtomicSync(file2, text3) {
+function writeAtomicSync(file2, text3, durable = false) {
   const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   const fd = openSync(temp, "wx", 384);
   try {
     try {
       writeFileSync2(fd, text3);
+      if (durable) fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     renameSync2(temp, file2);
+    if (durable) {
+      let directory2;
+      try {
+        directory2 = openSync(dirname2(file2), "r");
+        fsyncSync(directory2);
+      } catch (error62) {
+        if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
+      } finally {
+        if (directory2 !== void 0) closeSync(directory2);
+      }
+    }
   } catch (error62) {
     try {
       unlinkSync(temp);
@@ -26816,6 +26828,7 @@ import { readFile as readFile5 } from "node:fs/promises";
 import { join as join8 } from "node:path";
 
 // src/worker/event-log.ts
+import { closeSync as closeSync2, fsyncSync as fsyncSync2, mkdirSync as mkdirSync2, openSync as openSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { mkdir as mkdir3, open as open4, readdir as readdir3, readFile as readFile4 } from "node:fs/promises";
 import { join as join7 } from "node:path";
 
@@ -27669,6 +27682,9 @@ var EventLog = class {
     if (lease && !holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("Event append needs the live namespace lock.");
     return this.appendRow(input3, at3, operationId, lease);
   }
+  appendUnlessStopped(input3, at3, stopped) {
+    return this.appendRow(input3, at3, void 0, void 0, stopped);
+  }
   async months() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
     return (await readdir3(join7(this.dir, "events"))).filter((name3) => name3.endsWith(".jsonl") && isEventMonth(name3.slice(0, -6))).map((name3) => name3.slice(0, -6)).sort().reverse();
@@ -27688,11 +27704,12 @@ var EventLog = class {
     }
     return null;
   }
-  async appendRow(input3, now2, operationId, lease) {
+  async appendRow(input3, now2, operationId, lease, stopped) {
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
     const fields2 = normalizeEventInput(input3);
     if (!fields2.ok) throw new Error(fields2.error);
     const month = eventFileName(now2);
+    if (stopped?.()) return null;
     const lock = lease ? void 0 : await acquireWorkLock(this.dir, this.lockOptions);
     let event;
     try {
@@ -27701,22 +27718,38 @@ var EventLog = class {
         if (original) return original;
       }
       const { stateRoot } = this.lockOptions;
-      if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir3(join7(this.dir, "events"), { recursive: true, mode: 448 });
-        if (lease) await syncDirectory(this.dir);
-      }
       const { lines, separator } = await this.lines(month);
+      if (stopped?.()) return null;
+      if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
+        if (stopped) mkdirSync2(join7(this.dir, "events"), { recursive: true, mode: 448 });
+        else {
+          await mkdir3(join7(this.dir, "events"), { recursive: true, mode: 448 });
+          if (lease) await syncDirectory(this.dir);
+        }
+      }
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
       event = { id: slotId(month, lines.length + 1), at: now2, ...fields2.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
-      const file2 = await open4(eventMonthFile(this.dir, month), "a", 384);
-      try {
-        const row3 = operationId === void 0 ? event : { ...event, dedupKey: operationId };
-        await file2.writeFile(`${separator}${JSON.stringify(row3)}
-`, "utf8");
-        if (operationId !== void 0) await file2.sync();
-      } finally {
-        await file2.close();
+      const row3 = operationId === void 0 ? event : { ...event, dedupKey: operationId };
+      const text3 = `${separator}${JSON.stringify(row3)}
+`;
+      const path2 = eventMonthFile(this.dir, month);
+      if (stopped) {
+        const fd = openSync2(path2, "a", 384);
+        try {
+          writeFileSync3(fd, text3, "utf8");
+          fsyncSync2(fd);
+        } finally {
+          closeSync2(fd);
+        }
+      } else {
+        const file2 = await open4(path2, "a", 384);
+        try {
+          await file2.writeFile(text3, "utf8");
+          if (operationId !== void 0) await file2.sync();
+        } finally {
+          await file2.close();
+        }
       }
       if (lease) await syncDirectory(join7(this.dir, "events"));
     } finally {
@@ -27854,6 +27887,9 @@ var FactoryWriter = class {
   }
   recordOnce(operationId, event, at3) {
     return this.events.appendOnce(operationId, event, at3);
+  }
+  recordUnlessStopped(event, at3, stopped) {
+    return this.events.appendUnlessStopped(event, at3, stopped);
   }
 };
 
@@ -28656,7 +28692,7 @@ Could not load ${problem.part}: ${problem.message}`);
 }
 
 // src/worker/store.ts
-import { lstatSync as lstatSync3, mkdirSync as mkdirSync2 } from "node:fs";
+import { lstatSync as lstatSync3, mkdirSync as mkdirSync3 } from "node:fs";
 import { readdir as readdir4, readFile as readFile8, rename as rename3, unlink as unlink4 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
@@ -28967,8 +29003,8 @@ var Store = class {
     this.archiveDir = join11(dir, "archive");
     const archive = lstatSync3(this.archiveDir, { throwIfNoEntry: false });
     if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
-    mkdirSync2(join11(dir, "runs"), { recursive: true });
-    if (!archive) mkdirSync2(this.archiveDir, { recursive: true });
+    mkdirSync3(join11(dir, "runs"), { recursive: true });
+    if (!archive) mkdirSync3(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
@@ -46981,20 +47017,20 @@ function workstreamTables(workstreams) {
 }
 
 // src/worker/client-install.ts
-import { closeSync as closeSync2, fchmodSync, mkdirSync as mkdirSync3, openSync as openSync2, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { closeSync as closeSync3, fchmodSync, mkdirSync as mkdirSync4, openSync as openSync3, renameSync as renameSync3, unlinkSync as unlinkSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname6, join as join29, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
   return join29(dirname6(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text3, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
-  const fd = openSync2(temp, "wx", 384);
+  const fd = openSync3(temp, "wx", 384);
   try {
     try {
-      writeFileSync3(fd, text3);
+      writeFileSync4(fd, text3);
       fchmodSync(fd, mode);
     } finally {
-      closeSync2(fd);
+      closeSync3(fd);
     }
     renameSync3(temp, file2);
   } catch (error62) {
@@ -47006,7 +47042,7 @@ function replaceFile(file2, text3, pid, mode) {
   }
 }
 function writeCurrent(home2, info, log = console.warn) {
-  mkdirSync3(conductorStateRoot(home2), { recursive: true, mode: 448 });
+  mkdirSync4(conductorStateRoot(home2), { recursive: true, mode: 448 });
   const { socket, pluginRoot: pluginRoot2, node: node2, pid } = info;
   const launcher = resolve3(pluginRoot2, "bin", CLIENT_BIN);
   const fallback = resolve3(node2);
@@ -47133,7 +47169,7 @@ function clientScript(file2) {
 }
 function installClientCommand(home2) {
   const dir = join29(home2, ".local", "bin");
-  mkdirSync3(dir, { recursive: true });
+  mkdirSync4(dir, { recursive: true });
   const path2 = join29(dir, CLIENT_BIN);
   replaceFile(path2, clientScript(resolve3(clientPathsFile(home2))), process.pid, 493);
   return path2;
@@ -49067,19 +49103,19 @@ async function gatePass({ items, writer, project: project4, state, reconcileQuie
 
 // src/worker/board-inbox-actions.ts
 import { createHash as createHash12, randomUUID as randomUUID15 } from "node:crypto";
-import { closeSync as closeSync3, fsyncSync, mkdirSync as mkdirSync4, openSync as openSync3, readFileSync as readFileSync3, renameSync as renameSync4, unlinkSync as unlinkSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { closeSync as closeSync4, fsyncSync as fsyncSync3, mkdirSync as mkdirSync5, openSync as openSync4, readFileSync as readFileSync3, renameSync as renameSync4, unlinkSync as unlinkSync3, writeFileSync as writeFileSync5 } from "node:fs";
 import { join as join31, resolve as resolve4 } from "node:path";
 var queues2 = /* @__PURE__ */ new Map();
 var adding = /* @__PURE__ */ new Set();
 function syncDirectory2(dir) {
   let fd;
   try {
-    fd = openSync3(dir, "r");
-    fsyncSync(fd);
+    fd = openSync4(dir, "r");
+    fsyncSync3(fd);
   } catch (error62) {
     if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
   } finally {
-    if (fd !== void 0) closeSync3(fd);
+    if (fd !== void 0) closeSync4(fd);
   }
 }
 function createBoardInboxActions(dir, api, stateRoot, store2) {
@@ -49100,19 +49136,19 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
     },
     setItem(key5, value) {
       if (!validateFactoryPaths(stateRoot, dir, "board-inbox-journal")) {
-        mkdirSync4(root, { mode: 448 });
+        mkdirSync5(root, { mode: 448 });
         validateFactoryPaths(stateRoot, dir, "board-inbox-journal");
         syncDirectory2(dir);
       }
       const target4 = file2(key5);
       const temp = `${target4}.${randomUUID15()}.tmp`;
       try {
-        const fd = openSync3(temp, "wx", 384);
+        const fd = openSync4(temp, "wx", 384);
         try {
-          writeFileSync4(fd, value);
-          fsyncSync(fd);
+          writeFileSync5(fd, value);
+          fsyncSync3(fd);
         } finally {
-          closeSync3(fd);
+          closeSync4(fd);
         }
         renameSync4(temp, target4);
         syncDirectory2(root);
@@ -49843,7 +49879,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
 }
 
 // src/worker/owner-lockout.ts
-import { existsSync as existsSync4, readFileSync as readFileSync4, renameSync as renameSync5, unlinkSync as unlinkSync4, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4, renameSync as renameSync5, unlinkSync as unlinkSync4, writeFileSync as writeFileSync6 } from "node:fs";
 import { join as join32 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
@@ -49865,7 +49901,7 @@ function lockoutFile(dir, log) {
     save(state) {
       const temp = `${file2}.${process.pid}.tmp`;
       try {
-        writeFileSync5(temp, JSON.stringify(state), { mode: 384 });
+        writeFileSync6(temp, JSON.stringify(state), { mode: 384 });
         renameSync5(temp, file2);
       } catch (error62) {
         log?.(`owner lockout: could not save ${file2}: ${String(error62)}`);
@@ -49970,7 +50006,7 @@ var IntakeSweep = class {
         for (const project4 of await listProjects()) {
           if (stopped) return;
           await schedule(async () => {
-            if (!stopped) await this.runProject(project4, true);
+            if (!stopped) await this.runProject(project4, true, void 0, () => stopped);
           }).catch((error62) => log(`Scheduled intake sweep for ${project4.projectId}: ${String(error62)}`));
         }
       })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`)).finally(() => {
@@ -49983,7 +50019,7 @@ var IntakeSweep = class {
       clearInterval(timer);
     };
   }
-  async runProject(project4, scheduled = false, binding) {
+  async runProject(project4, scheduled = false, binding, stopped) {
     const { intake } = this.deps;
     const { projectId: projectId2 } = project4;
     const result2 = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
@@ -50028,7 +50064,7 @@ var IntakeSweep = class {
       }
     } finally {
       try {
-        if (record2) await this.recordResult(projectId2, result2, true);
+        if (record2) await this.recordResult(projectId2, result2, true, stopped);
       } finally {
         this.active.delete(projectId2);
       }
@@ -50185,7 +50221,7 @@ var IntakeSweep = class {
     }
     await this.deps.intake.store.acknowledgeClaim(claim2.key, "auditAcknowledged");
   }
-  async recordResult(projectId2, result2, save) {
+  async recordResult(projectId2, result2, save, stopped) {
     if (save && result2.nextAt !== null && result2.skipped !== "quiet-hours") {
       const outcome2 = result2.errors.length ? "error" : result2.skipped ? "skipped" : "ran";
       try {
@@ -50197,10 +50233,11 @@ var IntakeSweep = class {
         }
       }
     }
+    if (stopped?.()) return;
     const outcome = result2.errors.length ? "error" : result2.skipped ? "skipped" : "ran";
     const reason2 = result2.errors[0]?.code ?? result2.skipped;
     try {
-      await this.deps.writer.recordOnce(`intake-sweep:${randomUUID18()}`, {
+      const event = {
         kind: "automation",
         action: "sweep-ran",
         text: "Intake sweep ran",
@@ -50208,7 +50245,9 @@ var IntakeSweep = class {
         actor: "automation",
         meta: result2.errors[0]?.message ?? (result2.claimed.length || result2.routed ? `${result2.claimed.length} new · ${result2.routed} routed` : QUIET_SWEEP_META),
         data: { result: outcome, reason: reason2, claimed: result2.claimed.length, automation: "Intake sweep" }
-      }, result2.at);
+      };
+      if (stopped) await this.deps.writer.recordUnlessStopped(event, result2.at, stopped);
+      else await this.deps.writer.recordOnce(`intake-sweep:${randomUUID18()}`, event, result2.at);
     } catch (error62) {
       result2.errors.push({ source: "sweep", ...intakeError(error62) });
     }
@@ -50306,12 +50345,11 @@ function createNotifier(deps) {
     if (validateStateFile(file2)) return stateSchema3.parse(JSON.parse(await readFile18(file2, "utf8")));
   }
   async function save(state) {
+    if (stopped) return;
     validateStateFile(file2);
     const text3 = JSON.stringify(state);
     if (deps.writeState) await deps.writeState(file2, text3);
-    else await writeAtomic(file2, text3, async (staged) => {
-      validateStateFile(staged);
-    }, true);
+    else writeAtomicSync(file2, text3, true);
   }
   async function latest() {
     let before;
@@ -50876,7 +50914,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
 }
 
 // src/worker/listen.ts
-import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync5, statSync, unlinkSync as unlinkSync5 } from "node:fs";
+import { chmodSync, lstatSync as lstatSync4, mkdirSync as mkdirSync6, statSync, unlinkSync as unlinkSync5 } from "node:fs";
 import { connect } from "node:net";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname8, sep as sep5 } from "node:path";
@@ -50884,7 +50922,7 @@ function privateSocketFolder(path2, uid = process.getuid?.(), home2 = homedir4()
   if (path2.startsWith("\\\\")) return null;
   const dir = dirname8(path2);
   try {
-    mkdirSync5(dir, { recursive: true, mode: 448 });
+    mkdirSync6(dir, { recursive: true, mode: 448 });
     const stat4 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
     if (!stat4.isDirectory()) return `${dir} is not a folder`;
     if (uid !== void 0 && stat4.uid !== uid) return `${dir} belongs to another user`;
@@ -51335,7 +51373,7 @@ function createRetention(deps) {
 }
 
 // src/worker/skills-scan.ts
-import { mkdirSync as mkdirSync6, readFileSync as readFileSync5 } from "node:fs";
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync5 } from "node:fs";
 import { dirname as dirname9, join as join36 } from "node:path";
 var providerAgents = { claude: "claude", codex: "codex", "agent-skills": null };
 var MCP_SCAN_ENABLED = true;
@@ -51435,7 +51473,7 @@ function projectSkills(skills) {
 }
 function saveCache(path2, scan) {
   const dir = dirname9(path2);
-  mkdirSync6(dir, { recursive: true, mode: 448 });
+  mkdirSync7(dir, { recursive: true, mode: 448 });
   validateFactoryPaths(void 0, dir);
   validateStateFile(path2);
   writeAtomicSync(path2, JSON.stringify(scan));
@@ -51983,7 +52021,7 @@ var SCHEDULED_INTAKE_VERIFIED = true;
 async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup } = {}) {
   const home2 = homedir5();
   const root = conductorStateRoot(home2);
-  mkdirSync7(root, { recursive: true, mode: 448 });
+  mkdirSync8(root, { recursive: true, mode: 448 });
   const namespace = dataDir(pluginRoot, process.platform, home2);
   adoptLegacyState(namespace, legacyDataDirs(pluginRoot, process.platform, home2), (message3) => orca2.log(message3));
   const validate2 = () => {

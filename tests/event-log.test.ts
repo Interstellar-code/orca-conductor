@@ -161,6 +161,22 @@ describe("factory event log", () => {
     expect(await reopened.list({ before: second.id })).toEqual({ events: [first], nextBefore: null });
   });
 
+  it("does not append when shutdown overtakes the read under the event lock", async () => {
+    const before = await events.append(eventInput({ text: "Before shutdown" }), T1);
+    const target = events as unknown as { lines(month: string): Promise<{ lines: string[]; separator: string }> };
+    const lines = target.lines.bind(target);
+    let stopped = false;
+    const read = vi.spyOn(target, "lines").mockImplementationOnce(async (month) => {
+      const result = await lines(month);
+      stopped = true;
+      return result;
+    });
+    try {
+      await events.appendUnlessStopped(eventInput({ text: "Cancelled" }), T2, () => stopped);
+      expect((await events.list()).events).toEqual([before]);
+    } finally { read.mockRestore(); }
+  });
+
   it("appends sequential ids in one month file, separates months, and reads newest first", async () => {
     const e1 = await events.append(eventInput({ text: "First" }), T1);
     const e2 = await events.append(eventInput({ text: "Second" }), T2);

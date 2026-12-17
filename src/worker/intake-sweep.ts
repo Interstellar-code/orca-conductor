@@ -33,7 +33,7 @@ export function intakeRoutingReceipt(routing: Pick<RoutingService, "routeIntake"
 
 type SweepDeps = {
   intake: IntakeService;
-  writer: Pick<FactoryWriter, "createItemOnce" | "recordOnce">;
+  writer: Pick<FactoryWriter, "createItemOnce" | "recordOnce" | "recordUnlessStopped">;
   items: Pick<WorkItems, "all" | "get">;
   /** Without a receipt the worker may only reconcile already committed intake evidence. */
   receipt?: IntakeReceiptPort;
@@ -102,7 +102,7 @@ export class IntakeSweep {
         for (const project of await listProjects()) {
           if (stopped) return;
           await schedule(async () => {
-            if (!stopped) await this.runProject(project, true);
+            if (!stopped) await this.runProject(project, true, undefined, () => stopped);
           }).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
         }
       })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`)).finally(() => { ticking = false; });
@@ -111,7 +111,7 @@ export class IntakeSweep {
     return () => { stopped = true; clearInterval(timer); };
   }
 
-  private async runProject(project: IntakeProject, scheduled = false, binding?: InboxSweepBinding): Promise<IntakeSweepResult> {
+  private async runProject(project: IntakeProject, scheduled = false, binding?: InboxSweepBinding, stopped?: () => boolean): Promise<IntakeSweepResult> {
     const { intake } = this.deps;
     const { projectId } = project;
     const result: IntakeSweepResult = { at: intake.now(), nextAt: null, ran: false, skipped: null, claimed: [], routed: 0, errors: [] };
@@ -158,7 +158,7 @@ export class IntakeSweep {
       }
     } finally {
       try {
-        if (record) await this.recordResult(projectId, result, true);
+        if (record) await this.recordResult(projectId, result, true, stopped);
       } finally {
         this.active.delete(projectId);
       }
@@ -313,7 +313,7 @@ export class IntakeSweep {
     await this.deps.intake.store.acknowledgeClaim(claim.key, "auditAcknowledged");
   }
 
-  private async recordResult(projectId: string, result: IntakeSweepResult, save: boolean): Promise<void> {
+  private async recordResult(projectId: string, result: IntakeSweepResult, save: boolean, stopped?: () => boolean): Promise<void> {
     if (save && result.nextAt !== null && result.skipped !== "quiet-hours") {
       const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
       try {
@@ -325,14 +325,17 @@ export class IntakeSweep {
         }
       }
     }
+    if (stopped?.()) return;
     const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
     const reason = result.errors[0]?.code ?? result.skipped;
     try {
-      await this.deps.writer.recordOnce(`intake-sweep:${randomUUID()}`, {
+      const event = {
         kind: "automation", action: "sweep-ran", text: "Intake sweep ran", projectId, actor: "automation",
         meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : QUIET_SWEEP_META),
         data: { result: outcome, reason, claimed: result.claimed.length, automation: "Intake sweep" },
-      }, result.at);
+      } as const;
+      if (stopped) await this.deps.writer.recordUnlessStopped(event, result.at, stopped);
+      else await this.deps.writer.recordOnce(`intake-sweep:${randomUUID()}`, event, result.at);
     } catch (error) {
       result.errors.push({ source: "sweep", ...intakeError(error) });
     }

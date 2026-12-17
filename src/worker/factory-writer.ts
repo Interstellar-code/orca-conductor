@@ -59,4 +59,8 @@ export class FactoryWriter {
   recordOnce(operationId: string, event: FactoryWriteEvent, at: string) {
     return this.events.appendOnce(operationId, event, at);
   }
+
+  recordUnlessStopped(event: FactoryWriteEvent, at: string, stopped: () => boolean) {
+    return this.events.appendUnlessStopped(event, at, stopped);
+  }
 }
