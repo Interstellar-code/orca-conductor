@@ -45,6 +45,14 @@
       "x": 2960,
       "y": 6200
     },
+    "FactoryNotifyStates.dc.html": {
+      "h": 2200,
+      "page": "factory",
+      "title": "Factory · Notifications and daily digest states",
+      "w": 1400,
+      "x": 4440,
+      "y": 6200
+    },
     "FactorySkillsStates.dc.html": {
       "h": 2500,
       "page": "factory",
@@ -212,6 +220,7 @@
     "panelNote",
     "factoryNote",
     "capacityDelta",
+    "notifyDelta",
     "boardHidden",
     "sfTitle",
     "sfWidth",
@@ -236,6 +245,14 @@
       "w": 340,
       "x": 1480,
       "y": 9300
+    },
+    "notifyDelta": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "Notifications and daily digest: switches draft changes for sidebar confirmation; quiet hours can hold alerts. The daily digest groups shipped and waiting work by project and opens from Activity. GitHub escalation comments are optional and off by default.",
+      "w": 340,
+      "x": 4440,
+      "y": 8500
     },
     "boardHidden": {
       "fill": "blue",
@@ -322,6 +339,7 @@
     "FactoryLimitsStates.dc.html",
     "FactoryCapacityStates.dc.html",
     "FactoryQuietStallStates.dc.html",
+    "FactoryNotifyStates.dc.html",
     "FactorySkillsStates.dc.html",
     "FactoryWorkstreamsStates.dc.html",
     "FactoryWorkstreamsEditStates.dc.html",
