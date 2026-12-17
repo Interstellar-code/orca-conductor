@@ -786,7 +786,20 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 </aside>
 <div aria-label="Run report" class="rr-pane" style="flex:1;min-width:0;overflow-y:auto;border:1px solid #2a2f37;border-radius:10px;background:#0f1115">
 <div class="r-root"><header class="r-head"><div class="r-head-main"><span class="r-head-icon" style="--c: var(--c-tasks);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span><div class="grow" style="min-width: 0px;"><h1 class="r-title" title="{{ rrTitle }}">{{ rrTitle }}</h1><div class="r-head-badges"><span class="badge" style="--tone: var(--c-tasks);">{{ rrMode }}</span><span style="{{ rrStatusStyle }}"><span aria-hidden="true">{{ rrIcon }}</span>{{ rrStatus }}</span><sc-if value="{{ rrNeedsOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrAnswerToggle }}" aria-expanded="{{ rrAnswerOpen }}" style="display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;border:1px solid #f5a524;background:color-mix(in srgb, #f5a524 14%, transparent);color:#e6e6e6;font-size:11.5px;font-weight:600;cursor:pointer">Answer ui 2 →</button></sc-if><span class="badge" title="Each stage may try twice; the retry limit is set per stage">{{ rrRound }}</span><sc-if value="{{ rrArchOn }}" hint-placeholder-val="{{ false }}"><span class="badge" style="color:#9aa3ad">{{ rrArchLabel }}</span></sc-if><sc-if value="{{ rrPlansOn }}" hint-placeholder-val="{{ true }}"><span class="badge" style="--tone: var(--c-plans);"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M9 2h6v4H9z"></path><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M9 14l2 2 4-4"></path></svg>plans need approval</span></sc-if></div></div><div class="r-head-actions"><span class="tiny muted" title="8:08:27 AM">Updated just now</span><button type="button" class="btn sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path><path d="M3 21v-5h5"></path></svg>Refresh</button></div></div><dl class="r-head-facts"><div><dt>Run</dt><dd class="mono">{{ rrId }}</dd></div><div><dt>Work item</dt><dd>{{ rrItem }}</dd></div><div><dt>Where</dt><dd><sc-if value="{{ rrHasStage }}" hint-placeholder-val="{{ false }}"><button type="button" class="r-link" onClick="{{ rrStageGo }}">{{ rrWhere }} →</button></sc-if><sc-if value="{{ rrNoStage }}" hint-placeholder-val="{{ true }}">{{ rrWhere }}</sc-if></dd></div><div><dt>Team</dt><dd><sc-if value="{{ rrHasTeam }}" hint-placeholder-val="{{ false }}"><button type="button" class="r-link mono" onClick="{{ rrTeamGo }}">{{ rrTeam }} →</button></sc-if><sc-if value="{{ rrNoTeam }}" hint-placeholder-val="{{ true }}"><span class="mono">{{ rrTeam }}</span></sc-if></dd></div><div><dt>Team lead</dt><dd><button type="button" class="r-party-tag click" title="Show its terminal in Orca"><span class="dot" style="--tone: var(--lead);"></span><span class="ellipsis">Team lead</span></button></dd></div><div><dt>Created</dt><dd>{{ rrCreated }}</dd></div><div><dt>Running for</dt><dd>{{ rrAge }}</dd></div></dl><div class="r-reason"><span class="r-field-label">Why this mode</span> <span>{{ rrWhy }}</span></div></header>
-<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button type="button" onClick="{{ rrWt }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Open worktree</button><sc-if value="{{ rrLive }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrStop }}" style="{{ rrStopStyle }}">{{ rrStopLabel }}</button></sc-if><span style="flex:1"></span><sc-if value="{{ rrApOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrApGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>{{ rrApLabel }}</button></sc-if><sc-if value="{{ rrActOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrActGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>{{ rrActLabel }}</button></sc-if></div><sc-if value="{{ rrNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#c3cad3">{{ rrNote }}</span></sc-if><sc-if value="{{ rrAnswerOpen }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 6%, #161a20)"><span style="font-size:12px"><b>ui 2 asks:</b> Which dark-mode tokens should the toggle label use, the new ones in src/ui/tokens.ts or the old theme.css values?</span><textarea ref="{{ answerRef }}" aria-label="Your answer to ui 2" rows="2" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;resize:none">Use the new tokens in src/ui/tokens.ts.</textarea><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" onClick="{{ rrAnswerToggle }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Cancel</button><button type="button" onClick="{{ rrAnswerSend }}" style="display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12px;font-weight:600;cursor:pointer">Send to ui 2</button></div></div></sc-if><sc-if value="{{ rrFull }}" hint-placeholder-val="{{ true }}"><nav class="r-tabs" aria-label="Run report parts" style="margin:4px 0 0"><button type="button" aria-pressed="{{ rtFsel }}" class="{{ rtFcls }}" onClick="{{ rtFgo }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="12" r="3"></circle><path d="M9 6h3a3 3 0 0 1 3 3v0M9 18h3a3 3 0 0 0 3-3"></path></svg><span>Data flow</span></button><button type="button" aria-pressed="{{ rt0sel }}" class="{{ rt0cls }}" onClick="{{ rt0go }}" style="--c: var(--c-brief);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg><span>Brief</span><span class="r-tab-count" title="6 events in the Brief history">6</span></button><button type="button" aria-pressed="{{ rt1sel }}" class="{{ rt1cls }}" onClick="{{ rt1go }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 3h18v18H3z"></path><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg><span>Task board</span><span class="r-tab-count" title="18 events in the Task board history">18</span></button><button type="button" aria-pressed="{{ rt3sel }}" class="{{ rt3cls }}" onClick="{{ rt3go }}" style="--c: var(--c-board);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span>Team board</span><span class="r-tab-count" title="14 events in the Team board history">14</span></button><button type="button" aria-pressed="{{ rt4sel }}" class="{{ rt4cls }}" onClick="{{ rt4go }}" style="--c: var(--c-claims);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M4 22V4a2 2 0 0 1 2-2h8l6 6v4"></path><path d="M14 2v6h6"></path><path d="M12 17h8v5h-8z"></path><path d="M14 17v-2a2 2 0 0 1 4 0v2"></path></svg><span>File claims</span><span class="r-tab-count" title="12 events in the File claims history">12</span></button></nav>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="position:relative">
+<button type="button" class="btn sm" onClick="{{ rcToggle }}" aria-haspopup="menu" aria-expanded="{{ rcOpen }}" disabled="{{ rcDisabled }}" style="{{ rcBtnStyle }}"><span aria-hidden="true" style="color:#fb923c">▷</span>Run command</button>
+<sc-if value="{{ rcOpen }}" hint-placeholder-val="{{ false }}">
+<div onClick="{{ rcClose }}" style="position:fixed;inset:0;z-index:29"></div>
+<div role="menu" aria-label="Run a command in this run" style="position:absolute;left:0;top:32px;z-index:30;width:340px;padding:6px;border-radius:8px;border:1px solid #2a2f37;background:#1b2028;box-shadow:0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:3px">
+<span style="font-size:11px;color:#9aa3ad;padding:3px 6px">From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.</span>
+<sc-for list="{{ rcRows }}" as="c" hint-placeholder-count="3"><button type="button" role="menuitem" class="btn ghost" onClick="{{ c.run }}" style="height:auto;min-width:0;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;white-space:normal;text-align:left"><span>{{ c.name }}</span><span class="mono" style="font-size:11px;color:#9aa3ad;overflow-wrap:anywhere">{{ c.line }}</span></button></sc-for>
+<button type="button" role="menuitem" class="fs-link" onClick="{{ rcManage }}" style="padding:6px 8px;text-align:left">Manage commands in Settings →</button>
+</div></sc-if></span>
+<button type="button" onClick="{{ rrWt }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Open worktree</button><sc-if value="{{ rrLive }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrStop }}" style="{{ rrStopStyle }}">{{ rrStopLabel }}</button></sc-if><span style="flex:1"></span><sc-if value="{{ rrApOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrApGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>{{ rrApLabel }}</button></sc-if><sc-if value="{{ rrActOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrActGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>{{ rrActLabel }}</button></sc-if></div>
+<sc-if value="{{ rrEnded }}" hint-placeholder-val="{{ false }}"><span style="font-size:11.5px;color:#9aa3ad">{{ rcReason }}</span></sc-if>
+<sc-if value="{{ rcNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" class="row wrap" style="font-size:12px;color:#fdba74">{{ rcNote }}<sc-if value="{{ rcDoneOn }}" hint-placeholder-val="{{ false }}"><button type="button" class="fs-link" onClick="{{ rcSeeAct }}">See it in Activity →</button></sc-if></span></sc-if>
+<sc-if value="{{ rrNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#c3cad3">{{ rrNote }}</span></sc-if><sc-if value="{{ rrAnswerOpen }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 6%, #161a20)"><span style="font-size:12px"><b>ui 2 asks:</b> Which dark-mode tokens should the toggle label use, the new ones in src/ui/tokens.ts or the old theme.css values?</span><textarea ref="{{ answerRef }}" aria-label="Your answer to ui 2" rows="2" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;resize:none">Use the new tokens in src/ui/tokens.ts.</textarea><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" onClick="{{ rrAnswerToggle }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Cancel</button><button type="button" onClick="{{ rrAnswerSend }}" style="display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12px;font-weight:600;cursor:pointer">Send to ui 2</button></div></div></sc-if><sc-if value="{{ rrFull }}" hint-placeholder-val="{{ true }}"><nav class="r-tabs" aria-label="Run report parts" style="margin:4px 0 0"><button type="button" aria-pressed="{{ rtFsel }}" class="{{ rtFcls }}" onClick="{{ rtFgo }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="12" r="3"></circle><path d="M9 6h3a3 3 0 0 1 3 3v0M9 18h3a3 3 0 0 0 3-3"></path></svg><span>Data flow</span></button><button type="button" aria-pressed="{{ rt0sel }}" class="{{ rt0cls }}" onClick="{{ rt0go }}" style="--c: var(--c-brief);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg><span>Brief</span><span class="r-tab-count" title="6 events in the Brief history">6</span></button><button type="button" aria-pressed="{{ rt1sel }}" class="{{ rt1cls }}" onClick="{{ rt1go }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 3h18v18H3z"></path><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg><span>Task board</span><span class="r-tab-count" title="18 events in the Task board history">18</span></button><button type="button" aria-pressed="{{ rt3sel }}" class="{{ rt3cls }}" onClick="{{ rt3go }}" style="--c: var(--c-board);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span>Team board</span><span class="r-tab-count" title="14 events in the Team board history">14</span></button><button type="button" aria-pressed="{{ rt4sel }}" class="{{ rt4cls }}" onClick="{{ rt4go }}" style="--c: var(--c-claims);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M4 22V4a2 2 0 0 1 2-2h8l6 6v4"></path><path d="M14 2v6h6"></path><path d="M12 17h8v5h-8z"></path><path d="M14 17v-2a2 2 0 0 1 4 0v2"></path></svg><span>File claims</span><span class="r-tab-count" title="12 events in the File claims history">12</span></button></nav>
 <style>
 .rr-plan-sample { padding:12px; }
 .rr-plan-sample dl { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 142px),1fr));gap:8px;margin:8px 0 0; }
@@ -1498,20 +1511,26 @@ sendStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;padding:0
 };
 }
 actAll(st) {
+const history = this.jevLive(st) || !!st.jevHistory;
+const T = (id) => this.thr(st, id);
 return (st.extraAct || []).concat([
 ["github", "#44 labeled factory", "by you, from the Inbox · the next sweep routes it", "just now"],
+...(history ? [["decision", "Jev: #47 may duplicate #33 · 0.88", (this.under(st, "dupe", 0.88) ? "Below " + T("dupe") : "The bar was higher then") + ", so it waits for you in the Inbox", "1 min ago"]] : []),
 ["automation", "Intake sweep ran", "Nothing new to route; checked open issues for repeats", "1 min ago"],
+...(history ? [["decision", "Jev: the UI check on #52 is unclear · 0.71", (this.under(st, "uicheck", 0.71) ? "Below " + T("uicheck") : "The bar was higher then") + ", so it waits for you in Approvals", "3 min ago"]] : []),
 ["command", "unit tests passed · exit 0 · 1m 12s", "#36 · Development › Build · run by plan-build after task 4", "4 min ago"],
 ["command", "build and typecheck passed · exit 0 · 48s", "#36 · Development › Build · run by plan-build", "6 min ago"],
 ["automation", "Stall watch nudged bug-fix", "#40 · no output for 15 min after the e2e failure", "9 min ago"],
 ["conductor", "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", "#52 · usage limit, resets 15:00 · fallback chain", "10 min ago"],
 ["conductor", "Started bug-triage for #43", "worktree bug-43 on this Mac", "12 min ago"],
+...(history ? [["decision", "Jev routed #43 to Support › Triage · 0.91", "Asked: which workstream? · decided, at or above " + T("route"), "13 min ago"]] : []),
 ["team", "plan-build finished task 4 of 11", "#36 Rebrand Ensemble to Conductor", "18 min ago"],
 ["command", "e2e suite failed · exit 1 · 3 of 41 specs", "#40 · Support › e2e passes? · back to Fix with the output, round 1 of 2", "19 min ago"],
 ["github", "PR #61 opened, checks running", "#40 · bug-fix", "25 min ago"],
 ["conductor", "Started plan-review", "#51 Intake through Orca automations", "40 min ago"],
 ["conductor", "Started plan-build", "#36 Rebrand Ensemble to Conductor", "1 h ago"],
-["conductor", "Routed #40 to Support › Fix", "no rule matched · you picked in the Inbox", "2 h ago"],
+...(history ? [["decision", "Jev advised: approve #53's plan · 0.82", "Advice only: plan gates stay yours", "2 h ago"]] : []),
+[history ? "you" : "conductor", "Routed #40 to Support › Fix", history ? (this.under(st, "route", 0.71) ? "Jev said Fix at 0.71, below " + T("route") + ", so you picked" : "Jev said Fix at 0.71, under the bar at the time, so you picked") : "no rule matched · you picked in the Inbox", "2 h ago"],
 ["conductor", "Escalated #46 to you", "qa-live failed 2 rounds, the retry limit", "3 h ago"],
 ["conductor", "release shipped v0.5.16", "#34 Remove Chinese language support", "4 h ago"],
 ["you", "Approved the release gate", "#34 Remove Chinese language support · v0.5.16", "4 h ago"],
@@ -1521,12 +1540,14 @@ return (st.extraAct || []).concat([
 ]);
 }
 activity(st) {
-const kinds = { all: "All", conductor: "Conductor", command: "Commands", automation: "Automations", github: "GitHub", team: "Team", you: "You" };
-const one = { conductor: "Conductor", command: "Command", automation: "Automation", github: "GitHub", team: "Team", you: "You" };
-const tones = { conductor: "#6d8cff", command: "#fb923c", automation: "#22d3ee", github: "#9aa3ad", you: "#f5a524", team: "#60a5fa" };
-const cur = st.act || "all";
 const item = st.actItem || null;
-const shown = this.actAll(st).filter((e) => (cur === "all" || e[0] === cur) && (!item || (e[1] + " " + e[2]).indexOf("#" + item) >= 0));
+const scoped = this.actAll(st).filter((e) => !item || (e[1] + " " + e[2]).indexOf("#" + item) >= 0);
+const kinds = { all: "All", conductor: "Conductor", decision: "Decisions", command: "Commands", automation: "Automations", github: "GitHub", team: "Team", you: "You" };
+const one = { conductor: "Conductor", decision: "Decision", command: "Command", automation: "Automation", github: "GitHub", team: "Team", you: "You" };
+const tones = { conductor: "#6d8cff", decision: "#c084fc", command: "#fb923c", automation: "#22d3ee", github: "#9aa3ad", you: "#f5a524", team: "#60a5fa" };
+if (!scoped.some((e) => e[0] === "decision")) delete kinds.decision;
+const cur = kinds[st.act] ? st.act : "all";
+const shown = scoped.filter((e) => cur === "all" || e[0] === cur);
 const target = (e) => {
 if (e[1] === "Daily digest") return () => this.setState({ digestOpen: true });
 if (e[4]) return this.archRuns()[e[4]] ? () => this.go({ to: "archive", id: e[4], from: "Activity" }) : () => this.goRun(e[4], "Activity");
@@ -1548,7 +1569,7 @@ const earlier = shown.filter(early).map(row);
 return {
 actFilters: Object.keys(kinds).map((k) => ({
 label: kinds[k], pressed: k === cur ? "true" : "false",
-style: "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (k === cur ? "border:1px solid #6d8cff;background:color-mix(in srgb, #6d8cff 14%, transparent);color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;"),
+style: "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (k === cur ? "border:1px solid " + (k === "decision" ? "#c084fc;background:color-mix(in srgb, #c084fc 14%, transparent);" : "#6d8cff;background:color-mix(in srgb, #6d8cff 14%, transparent);") + "color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;"),
 pick: () => this.setState({ act: k })
 })),
 actItemOn: !!item, actItemLabel: item ? "Only #" + item + " ✕" : "", actItemClear: () => this.setState({ actItem: null }),
@@ -1885,7 +1906,7 @@ d = d || {};
 const st = this.state || {};
 const here = st.tab || "overview";
 const rp = this.reactPlace && this.reactPlace.tab === here ? this.reactPlace.nav : null;
-const s = { decOpen: false, rpOpen: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
+const s = { decOpen: false, rcOpen: false, rpOpen: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
 const TABS = ["overview", "inbox", "approvals", "workstreams", "teams", "runs", "archive", "activity", "settings"];
 if (d.to === "run") {
 const r = this.findRun(st, d.id);
@@ -1909,7 +1930,7 @@ goTeam(name, from) { this.go({ to: "team", id: name, from: from }); }
 goStage(ws, id, from) { this.go({ to: "stage", ws: ws, id: id, from: from }); }
 nav(st) {
 const b = st.back;
-const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rpOpen: null }, extra || {})));
+const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null }, extra || {})));
 return {
 goOverview: tabGo("overview"), goInbox: tabGo("inbox"), goApprovals: tabGo("approvals"), goWorkstreams: tabGo("workstreams"), goTeams: tabGo("teams", { tm: null }), goRuns: tabGo("runs"), goArchive: tabGo("archive"), goActivity: tabGo("activity", { actItem: null, digestOpen: false }), goSettings: tabGo("settings"),
 goHaiku: () => this.go({ to: "settings", section: "agents", from: this.tabLabel(st.tab) }),
@@ -1961,7 +1982,7 @@ team: r.team, title: ttl(r), status: labels[r.status], icon: icons[r.status], cu
 meta: (r.ws ? r.ws + " › " + r.stage : "One-off · no workstream") + " · " + r.note + (r.age && !done(r) ? " · " + r.age : ""),
 style: "display:flex;flex-direction:column;gap:3px;text-align:left;padding:8px 11px;border-radius:8px;cursor:pointer;color:#e6e6e6;border:1px solid " + (picked ? "#6d8cff" : "#2a2f37") + ";background:" + (picked ? "color-mix(in srgb, #6d8cff 10%, #161a20)" : "#161a20") + ";" + (done(r) && !picked ? "opacity:0.65;" : ""),
 badgeStyle: badge(tones[r.status]),
-pick: () => this.setState({ runId: r.id, stopAsk: null, answerOpen: false, rrNote: "" })
+pick: () => this.setState({ runId: r.id, rcOpen: false, stopAsk: null, answerOpen: false, rrNote: "" })
 };
 });
 const ap = st.apDone || {};
@@ -1969,6 +1990,13 @@ const apN = sel.id === "R8D3B5E2" ? (ap.ui52 ? 0 : 1) + 1 : sel.id === "R8D0F4B6
 const actN = sel.item ? this.actAll(st).filter((e) => (e[1] + " " + e[2]).indexOf("#" + sel.item) >= 0).length : 0;
 const ended = done(sel);
 const backRuns = { label: "Runs", state: { tab: "runs", runId: sel.id } };
+const commands = window.__factoryCommands ?? [
+{ id: "unit", name: "unit tests", line: "npm test -- --changed" },
+{ id: "e2e", name: "e2e suite", line: "node scripts/e2e.mjs --ci" },
+{ id: "build", name: "build and typecheck", line: "npm run build && npm run typecheck" }
+];
+const command = st.rcRuns?.[sel.id];
+const canRun = !ended && !(command && !command.done);
 const stopAsk = st.stopAsk === sel.id;
 const tone = tones[sel.status];
 const rf = (k, label) => ({ ["rf_" + k]: () => this.setState({ rf: k }), ["rf_" + k + "Style"]: chip(f === k), ["rf_" + k + "Pressed"]: f === k ? "true" : "false", ["rf_" + k + "Label"]: label + " " + all.filter((r) => k === "all" || (k === "needs" ? isNeeds(r) : isWork(r))).length });
@@ -1988,6 +2016,28 @@ rrActOn: actN > 0, rrActLabel: "Activity for this run · " + actN, rrActGo: () =
 rrLive: false, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
 rrArchOn: !!arSel, rrArchLabel: "Ended run · from Archive",
 }, this.runBody(st, sel, ended, !!arSel), {
+rcOpen: !!st.rcOpen && canRun,
+rcToggle: () => { if (canRun) this.setState({ rcOpen: !st.rcOpen }); },
+rcClose: () => this.setState({ rcOpen: false }),
+rcBtnStyle: "height:28px",
+rcDisabled: !canRun,
+rcReason: ended ? "Commands run only in live runs. This run has ended." : "",
+rcManage: () => this.go({ to: "settings", section: "commands", from: "Runs" }),
+rcRows: st.rcOpen && canRun ? commands.map((c) => ({ name: c.name, line: c.line || c.cmd || "", run: () => {
+const current = this.state || {};
+if (!canRun || !current.rcOpen || current.stopped?.[sel.id]) return;
+const name = c.id || c.name;
+this.setState({ rcOpen: false, rcRuns: { ...current.rcRuns, [sel.id]: { note: "Running " + name + " in " + sel.id + "'s worktree…", done: false } } });
+setTimeout(() => {
+const latest = this.state || {};
+if (latest.stopped?.[sel.id]) return;
+const result = name + " passed · exit 0 · 52s";
+const event = ["command", result, (sel.item ? "#" + sel.item : sel.id) + " · run by you from Runs", "just now", sel.id];
+this.setState({ extraAct: [event, ...(latest.extraAct || [])], rcRuns: { ...latest.rcRuns, [sel.id]: { note: result + ".", done: true } } });
+}, 1500);
+} })) : [],
+rcNoteOn: !ended && !!command, rcNote: command?.note || "", rcDoneOn: !!command?.done,
+rcSeeAct: () => this.setState({ tab: "activity", act: "command", actItem: null, digestOpen: false, back: backRuns }),
 rrWt: () => this.setState({ rrNote: "Opened the worktree " + (sel.item ? "factory/item-" + sel.item : "factory/one-off") + " in a new Orca terminal." }),
 rrStopLabel: stopAsk ? "Stop this run? Click again" : "Stop run",
 rrStopStyle: "display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;color:#e5484d;background:none;border:1px solid " + (stopAsk ? "#e5484d" : "color-mix(in srgb, #e5484d 45%, #2a2f37)"),
@@ -2134,7 +2184,7 @@ this.onResize = () => this.fit();
 window.addEventListener("resize", this.onResize);
 this.onGo = (e) => this.go(e && e.detail);
 window.addEventListener("factory:go", this.onGo);
-this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.sr || st.rpOpen || st.answerOpen || st.decOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false }); };
+this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
 window.addEventListener("keydown", this.onKey);
 this.decPublish(this.state || {});
 this.fit();
