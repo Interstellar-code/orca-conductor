@@ -29,11 +29,11 @@ import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Tea
 import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { defaultFactorySettings, type FactorySettings } from "../shared/factory-settings";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chatSessionId, isChatHandle, resolvePiModel, surfaceOf, type Surface } from "../shared/agents";
-import { LaunchRefused, type AgentRow, type AgentState, type LaunchNote, type OrcaAdapter } from "./adapter";
+import { LaunchRefused, type AgentRow, type AgentState, type LaunchNote, type OrcaAdapter, type WorkspaceRow } from "./adapter";
 import type { LeadLimited } from "./engine";
 import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } from "./approvals";
 import { asCaller, type Caller as ShellCaller } from "./caller";
@@ -925,11 +925,31 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
   return persisted;
 }
 
+/** Whether a lead's workspace is gone from both Orca and the disk. An unreadable or partial list proves nothing. */
+async function workspaceRemoved(lead: LeadSession, workspaces: readonly WorkspaceRow[] | null): Promise<boolean> {
+  if (!workspaces?.some((row) => row.hostId === "local" && row.projectId && row.projectId === lead.projectId)) return false;
+  if (workspaces.some((row) => row.id === lead.workspaceId || row.path === lead.path)) return false;
+  return stat(lead.path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+}
+
 /** End runs whose leads are gone, once their members stop working. Leave the members' terminals alone. */
 export async function endOrphanedRuns(): Promise<void> {
+  let workspaces: Promise<WorkspaceRow[] | null> | undefined;
   for (const run of store.activeRuns()) {
     const lead = store.lead(run.leadAgentId);
-    if ((lead && !lead.endedAt) || !canEndRun(run)) continue;
+    if (lead && !lead.endedAt) continue;
+    // Orca forgets the handles of a removed workspace, so reconcile never learns that these members stopped.
+    if (lead && !run.stop && workingMembers(run).length) {
+      workspaces ??= orca().listWorkspaces().catch(() => null);
+      if (await workspaceRemoved(lead, await workspaces)) {
+        for (const member of workingMembers(run)) {
+          if (!(await orca().terminalStale(member.agentId))) continue;
+          await finishIfCurrent(run.id, member, Date.now(), "failed", "(the member's terminal is gone with its workspace)");
+        }
+      }
+    }
+    const latest = store.get(run.id);
+    if (!latest || !canEndRun(latest)) continue;
     await store.mutate(run.id, (current) => canEndRun(current) ? endRun(current, { endReason: "lead-gone", now: now() }) : current);
   }
 }
