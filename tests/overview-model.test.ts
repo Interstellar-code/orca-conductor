@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RunListEntry, WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
+import type { WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
 import { collectRecentActivity, groupDirectRuns, groupLiveByTeam } from "../src/ui/panel/overview-model";
 import { runWaitingOnChecks } from "./fixtures/factory-run-view";
+import type { BoardRunRow } from "../src/worker/board-runs-api";
 
 const alpha = "/teams/alpha.team.json";
 const beta = "preset:beta";
@@ -45,11 +46,10 @@ const activity = (...pages: FactoryEvent[][]) => {
   return { read, rows: collectRecentActivity(read, new AbortController().signal) };
 };
 
-const run = (id: string, fields: Partial<RunListEntry> = {}): RunListEntry => ({
-  id, title: id, projectId: "a", projectName: "A", projectPath: "/a", leadAgentId: "lead",
-  mode: "team", status: "active", archived: false, outcome: null, outcomeBy: null, endReason: null, endedAt: null,
-  createdAt: at, updatedAt: at, team: "Alpha", tasks: { done: 0, total: 0 },
-  members: { total: 1, working: 1, attention: 0, failed: 0 }, ...fields,
+const run = (id: string, fields: Partial<BoardRunRow> = {}): BoardRunRow => ({
+  id, title: id, projectId: "a", leadId: "lead", kind: "run", status: "working", factory: null,
+  meta: { where: null, detail: null }, round: null, archived: false, endReason: null, endedAt: null,
+  startedAt: at, team: "Alpha", tasks: { done: 0, total: 0 }, ...fields,
 });
 
 describe("Overview projection", () => {
@@ -104,12 +104,13 @@ describe("Overview projection", () => {
     const { groups, remaining } = groupDirectRuns([
       run("factory", { factory: runWaitingOnChecks }),
       run("archived", { archived: true }),
-      run("closed", { status: "closed" }),
+      run("closed", { status: "ended" }),
+      run("factory-lead", { kind: "starting", factoryStarted: true }),
       run("ended", { endedAt: at }),
-      run("recent-a"), run("recent-b", { projectId: "b", projectName: "B" }), run("third"), run("fourth"),
+      run("recent-a"), run("recent-b", { projectId: "b" }), run("third"), run("fourth"),
       run("fifth"), run("sixth"),
-      run("old-needs", { createdAt: before, members: { total: 1, attention: 1, working: 0, failed: 0 } }),
-    ]);
+      run("old-needs", { kind: "starting", startedAt: before, status: "needs" }),
+    ], [{ projectId: "a", name: "A" }, { projectId: "b", name: "B" }]);
     expect([...groups].map(([id, group]) => [id, group.projectName, group.rows.map(({ title, status }) => [title, status])]))
       .toEqual([["a", "A", [["old-needs", "needs"], ["recent-a", "working"], ["third", "working"], ["fourth", "working"]]],
         ["b", "B", [["recent-b", "working"]]]]);
@@ -123,13 +124,13 @@ describe("Overview projection", () => {
       [...visible.slice(1), event(0, "shipped")]).rows).toEqual(visible);
   });
 
-  it("keeps the newest quiet sweep in its place across pages, separately for each project", async () => {
+  it("keeps only the latest quiet sweep across projects and leaves space for work", async () => {
     const shipped = event(8, "shipped");
-    const routed = event(4, "routed");
-    const a = sweep(7, "a");
-    const b = sweep(5, "b");
-    expect(await activity([shipped, a, sweep(6)], [b, sweep(4), sweep(3, "b"), routed]).rows)
-      .toEqual([shipped, a, b, routed]);
+    const routed = event(3, "routed");
+    const resumed = event(2, "resumed");
+    const latest = sweep(7, "a");
+    expect(await activity([shipped, latest, sweep(6, "b")], [sweep(5, "c"), sweep(4, "d"), routed, resumed]).rows)
+      .toEqual([shipped, latest, routed, resumed]);
   });
 
   it("keeps failures, holds, claims and route-only work as separate events", async () => {

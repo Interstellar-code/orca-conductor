@@ -48,7 +48,7 @@
   const overview = params.get("overview");
   const overviewFixtures = window.__OVERVIEW_FIXTURES;
   const quietBanner = overview === "quiet-banner" || sidebar === "quiet-banner";
-  const overviewQuiet = !overview || overview === "quiet";
+  const overviewQuiet = !overview || overview === "quiet" || overview === "starting-direct";
   const factoryLine = sidebar === "runs-factory-line";
   const factoryCase = params.get("factoryCase");
   const checksId = "factory-round-2-checks";
@@ -112,6 +112,12 @@
       })));
     }
   }
+  let startingDirect = overview === "starting-direct";
+  if (startingDirect) window.__recordDirectRun = () => {
+    sidebarRows.push({ ...primaryRow, title: "Review infrastructure", leadAgentId: "starting-direct",
+      members: { ...primaryRow.members, attention: 0 } });
+    startingDirect = false;
+  };
   if (sidebar === "runs-multi-lead") sidebarRows.push(secondRow);
   if (sidebar === "runs-factory") {
     sidebarRows.push(...Array.from({ length: 51 }, (_, index) => ({
@@ -598,10 +604,7 @@
   const sidebarPage = async (input) => {
     const kind = input.waitingOn === "checks" ? "checks" : input.endedAfter === undefined ? "active" : "ended";
     const badge = kind === "active" && input.limit === 1;
-    // Overview and Runs issue identical active-list queries; isolate Runs-tab fixture state.
-    const overviewList = kind === "active" && !badge
-      && document.getElementById("sidebar-panel-overview")?.getAttribute("aria-selected") === "true";
-    if (!overviewList) sidebarRequests.push({ ...input });
+    sidebarRequests.push({ ...input });
     if (sidebar === "runs-loading" && !badge) return new Promise(() => {});
     if (kind === "checks") {
       if (input.scope !== "live" || input.status !== "closed") throw new Error("fake orca: invalid checks selector");
@@ -611,9 +614,9 @@
         throw new Error("Checks runs did not answer.");
       }
     }
-    const fault = badge ? "active-badge" : overviewList ? "overview-active" : kind;
+    const fault = badge ? "active-badge" : kind;
     if (((sidebar === "runs-error" && kind !== "checks") ||
-      ((overview === "direct-error" || (sidebar === "runs-other-only" && params.get("activeRead") === "error")) && kind === "active" && !badge)) && !sidebarFaults.has(fault)) {
+      (sidebar === "runs-other-only" && params.get("activeRead") === "error" && kind === "active" && !badge)) && !sidebarFaults.has(fault)) {
       sidebarFaults.add(fault);
       throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
     }
@@ -641,7 +644,7 @@
     // Simulate a row repeated across two different active-list cursors.
     const start = sidebar === "runs-factory" && kind === "active" && !badge && offset === 50 ? offset - 1 : offset;
     const page = { entries: entries.slice(start, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
-    if (factoryLine && factoryCase === "transition" && kind === "active" && !badge && !overviewList && page.nextCursor === null) {
+    if (factoryLine && factoryCase === "transition" && kind === "active" && !badge && page.nextCursor === null) {
       const index = sidebarRows.findIndex((entry) => entry.id === checksId && entry.status === "active");
       if (index >= 0) sidebarRows[index] = sidebarFixtures.factoryLineRows.find((entry) => entry.id === checksId);
     }
@@ -963,6 +966,21 @@
           return localStorage.getItem("fake.panelScope") === "true";
         }
         if (name === "api.runs") return sidebarPage(input);
+        if (name === "api.boardProjects") return [{ projectId: "project", name: "web" }, { projectId: "other-project", name: "support" }];
+        if (name === "api.boardRuns") {
+          if (overview === "direct-error" && !sidebarFaults.has("board-runs")) {
+            sidebarFaults.add("board-runs");
+            throw new Error("Active runs did not answer.");
+          }
+          const rows = sidebarRows.filter((run) => input.allProjects || run.projectId === input.projectId)
+            .map((run) => ({ ...run, kind: "run", startedAt: run.createdAt,
+              status: run.status === "closed" ? "ended" : run.members.attention > 0 ? "needs" : "working" }));
+          if (startingDirect && (input.allProjects || input.projectId === "project")) {
+            rows.push({ id: "lead:starting-direct", kind: "starting", projectId: "project", team: "Infra",
+              title: "Review infrastructure", status: "needs", startedAt: "2026-12-08T16:50:00Z", endedAt: null, archived: false });
+          }
+          return rows;
+        }
         if (sidebar) {
           if (name === "api.state") return sidebarState();
           if (name === "api.teamFiles") {

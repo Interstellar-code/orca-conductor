@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { OrcaAdapter } from "../../src/worker/adapter";
 import { createBoardApi } from "../../src/worker/board-api";
-import { openSidebar, setFocus } from "./harness";
+import { openBoardPage } from "./board-harness";
+import { expectLook, openSidebar, setFocus } from "./harness";
 
 const BOARD = ".conductor/runs/factory.factory-board.json";
 const roots: string[] = [];
@@ -66,12 +67,17 @@ for (const [tab, label] of [["Inbox", "Add in Factory Board"], ["Overview", "Add
     const { orca, api } = await connectWorker(page);
     await openSidebar(page, { tab, params: { inbox: "board" } });
     await setFocus(page, "feature");
-    await page.getByRole("checkbox", { name: "All projects" }).check();
+    await expect(page.getByRole("checkbox", { name: "All projects" })).not.toBeChecked();
     await page.getByRole("tabpanel", { name: new RegExp(`^${tab}`) }).getByRole("button", { name: label, exact: true }).click();
     await expect.poll(() => orca.tabs).toEqual([{ workspaceId: "main", path: BOARD }]);
     expect(orca.shown).toBe("main");
-    expect(await api.boardRoute({ projectId: "project" })).toEqual({ tab: "inbox" });
+    const route = await api.boardRoute({ projectId: "project" });
+    expect(route).toEqual({ tab: "inbox" });
     await expect(page.getByRole("tab", { name: new RegExp(`^${tab}`) })).toHaveAttribute("aria-selected", "true");
+    const board = await page.context().newPage();
+    await openBoardPage(board, { feature: "inbox", production: true, params: { route: JSON.stringify(route) } });
+    await expect(board.getByRole("heading", { name: "Add a request", exact: true })).toBeVisible();
+    await expect(board.getByRole("textbox", { name: "Title", exact: true })).toBeEditable();
   });
 
   test(`${label} displays a Board open failure inline`, async ({ page }) => {
@@ -84,6 +90,26 @@ for (const [tab, label] of [["Inbox", "Add in Factory Board"], ["Overview", "Add
     expect(orca).toEqual({ shown: "feature", tabs: [] });
   });
 }
+
+test("All projects hides Overview add and disables Inbox add without changing scope", async ({ page }) => {
+  const { orca } = await connectWorker(page);
+  await openSidebar(page, { tab: "Overview", params: { inbox: "board" } });
+  await setFocus(page, "feature");
+  const scope = page.getByRole("checkbox", { name: "All projects" });
+  await scope.check();
+  await expect(page.getByRole("button", { name: "Add to inbox", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Inbox/ }).click();
+  await expect(page.getByRole("button", { name: "Add in Factory Board", exact: true })).toBeDisabled();
+  await expect(page.getByText("Turn off All projects to add a request.")).toBeVisible();
+  const inbox = page.getByRole("tabpanel", { name: /^Inbox/ });
+  await expect(inbox.getByRole("region", { name: "Waiting for the next sweep" })).toContainText("Support request");
+  await expect(inbox).toMatchAriaSnapshot({ name: "inbox-all-projects.aria.yml" });
+  await expectLook(page, inbox, "inbox-all-projects.png");
+  await expect(scope).toBeChecked();
+  expect(orca.tabs).toEqual([]);
+  await scope.uncheck();
+  await expect(page.getByRole("button", { name: "Add in Factory Board", exact: true })).toBeEnabled();
+});
 
 test("Inbox cannot open the Board without a focused project, even in All projects", async ({ page }) => {
   const { orca } = await connectWorker(page);

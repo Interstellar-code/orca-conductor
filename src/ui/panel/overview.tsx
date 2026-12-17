@@ -1,5 +1,5 @@
 import { useContext, useState, type ReactNode } from "react";
-import type { EventsQuery, RunListEntry, WorkstreamRunningItem } from "../../shared/views";
+import type { EventsQuery, WorkstreamRunningItem } from "../../shared/views";
 import { t } from "../i18n";
 import { Banner, Button, Empty, ListRow, SectionHeader, Spinner, StateChip, StatusStrip } from "../kit";
 import { call } from "../orca";
@@ -7,7 +7,7 @@ import { ApprovalCardCompact } from "./approval-card";
 import { readApprovals } from "./approvals-data";
 import { collectRecentActivity, groupDirectRuns, groupLiveByTeam, isQuietSweep } from "./overview-model";
 import { OpenFactory } from "./open-factory";
-import { age, readPages, RUNS_PAGE_SIZE } from "./runs-model";
+import { age } from "./runs-model";
 import { selectorOf, type TabProps, type UseTabBadge } from "./tabs";
 import { ScopeLease, usePolled } from "./use-polled";
 
@@ -62,15 +62,13 @@ export function OverviewTab({ scope, goTo }: TabProps) {
       view.teams.some((team) => team.projectId !== projectId))) throw new Error(t("overview.wrongScope"));
     return { groups: groupLiveByTeam(view), problems: view.projectProblems };
   }, POLL, OPTIONS);
-  const direct = usePolled(key, async (signal) => {
-    const entries = new Map<string, RunListEntry>();
-    await readPages((query) => call("runs", query), {
-      scope: "live", status: "active", limit: RUNS_PAGE_SIZE, ...(projectId === null ? {} : { projectId }),
-    }, signal, (entry) => {
-      if (projectId !== null && entry.projectId !== projectId) throw new Error(t("overview.wrongScope"));
-      if (!entries.has(entry.id)) entries.set(entry.id, entry);
-    });
-    return groupDirectRuns(entries.values());
+  const direct = usePolled(key, async () => {
+    const [rows, projects] = await Promise.all([
+      call("boardRuns", selector!),
+      scope.allProjects ? call("boardProjects", {}) : [],
+    ]);
+    if (projectId !== null && rows.some((row) => row.projectId !== projectId)) throw new Error(t("overview.wrongScope"));
+    return groupDirectRuns(rows, projects);
   }, POLL, OPTIONS);
   const activity = usePolled(key, (signal) => readActivity(selector!, signal), POLL, ACTIVITY_OPTIONS);
   const [reportError, setReportError] = useState<{ lease: AbortSignal; error: string } | null>(null);
@@ -80,7 +78,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
   const navigate: TabProps["goTo"] = (target, hint) => {
     if (!lease.aborted) goTo(target, hint);
   };
-  const open = async (target: Pick<NonNullable<WorkstreamRunningItem["go"]>, "to" | "id">) => {
+  const open = async (target: Pick<NonNullable<WorkstreamRunningItem["go"]>, "to" | "id"> | { to: "starting"; id: string; projectId: string }) => {
     if (lease.aborted) return;
     if (target.to === "approvals") {
       navigate("approvals", { card: target.id });
@@ -88,8 +86,13 @@ export function OverviewTab({ scope, goTo }: TabProps) {
     }
     setReportError(null);
     try {
-      const result = await call("openReport", { runId: target.id });
-      if (!result.ok) throw new Error(result.error ?? target.id);
+      if (target.to === "starting") {
+        const result = await call("openBoard", { projectId: target.projectId, route: { tab: "runs", run: target.id } });
+        if (!result.ok) throw new Error(result.error.message);
+      } else {
+        const result = await call("openReport", { runId: target.id });
+        if (!result.ok) throw new Error(result.error ?? target.id);
+      }
     } catch (reason) {
       if (!lease.aborted) setReportError({ lease, error: reason instanceof Error ? reason.message : String(reason) });
     }
@@ -98,7 +101,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
   return <div className="stack sidebar-runs sidebar-overview">
     <div className="row wrap">
       {scope.workspacePath ? <Button icon="play" size="sm" onClick={() => navigate("runs", "start-run")}>{t("overview.start")}</Button> : null}
-      {scope.projectId !== null ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="inbox" label={t("overview.add")} /> : null}
+      {!scope.allProjects && scope.projectId !== null ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="inbox" label={t("overview.add")} /> : null}
     </div>
     {!selector ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty> : <>
       <ReadSection label={t("overview.summary")} result={summary}>{(view) => <StatusStrip figures={[
@@ -148,7 +151,11 @@ export function OverviewTab({ scope, goTo }: TabProps) {
             {rows.map((row) => <ListRow key={row.id} title={row.title}
               meta={row.team ?? t("overview.noTeam")} state={row.status}
               badge={<span className="row"><StateChip state={row.status} /><span className="tiny muted nowrap">{age(row.startedAt, now)}</span></span>}
-              onOpen={() => { void open({ to: "run", id: row.id }); }} />)}
+              onOpen={() => {
+                if (row.kind === "run") void open({ to: "run", id: row.id });
+                else if (row.projectId !== null) void open({ to: "starting", id: row.id, projectId: row.projectId });
+                else navigate("runs");
+              }} />)}
           </div>)}
           {remaining > 0 ? <p className="tiny muted">{t("overview.moreDirect", { count: remaining })} · <button type="button" className="btn inline-link"
             onClick={() => navigate("runs")}>{t("overview.openRuns")}</button></p> : null}

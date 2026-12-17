@@ -32,6 +32,7 @@ interface OverviewHost {
   __sidebarActions: Request[];
   __runDetailRequests: { runId: string }[];
   __overviewChanged(): void;
+  __recordDirectRun(): void;
   __holdOverview(method: string, projectId?: string): number;
   __releaseOverview(id: number, value?: unknown): void;
   __holdSidebarState(): void;
@@ -164,7 +165,7 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
         await expect(panel(page).getByRole("heading", { name: "web · Shared", exact: true })).toBeVisible();
         await expect(panel(page).getByRole("heading", { name: "support · Shared", exact: true })).toBeVisible();
         await expect(panel(page).getByText("qa-live", { exact: true })).toHaveCount(2);
-        await expect(panel(page).getByRole("button", { name: "Add to inbox" })).toBeEnabled();
+        await expect(panel(page).getByRole("button", { name: "Add to inbox" })).toHaveCount(0);
         expect(await requests(page)).toContainEqual({ name: "api.events", input: { scope: { allProjects: true }, limit: 20 } });
         break;
       case "no-project": case "pending-brief": break;
@@ -366,6 +367,24 @@ test("Activity drains sparse history using exact cursors without queuing a scan"
     ...[1981, 1781, 1581, 1381, 1181].map((id) => ({ scope: { projectId: "project" }, limit: 200, before: `2026-12-${id}` }))]);
   expect(await panel(page).locator("[title^='#']").filter({ hasText: /Shipped the export fix|Started Build|Waiting for a UI check|Routed to Support/ }).allTextContents())
     .toEqual(["#128 Shipped the export fix", "#142 Started Build", "#138 Waiting for a UI check", "#57 Routed to Support"]);
+});
+
+test("a starting direct team opens Board Runs, then appears once as a recorded run", async ({ page }) => {
+  await openOverview(page, "starting-direct", 480, { boardOpen: "ready" });
+  const row = panel(page).getByRole("link", { name: /Review infrastructure/ });
+  await expect(row).toBeVisible();
+  await expect(panel(page).getByText("No teams are in use yet.")).toHaveCount(0);
+  await expect(panel(page)).toMatchAriaSnapshot({ name: "overview/starting-direct-480.aria.yml" });
+  await expectLook(page, panel(page), ["overview", "starting-direct-480.png"]);
+  await row.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as OverviewHost).__boardOpenRequests))
+    .toContainEqual({ projectId: "project", route: { tab: "runs", run: "lead:starting-direct" } });
+  await page.evaluate(() => (window as unknown as OverviewHost).__recordDirectRun());
+  await refresh(page).click();
+  await expect(row).toContainText("working");
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(page).toHaveURL(/run-harness\.html\?run=outcome-active/);
 });
 
 test("All projects groups direct runs by project and caps the combined list", async ({ page }) => {

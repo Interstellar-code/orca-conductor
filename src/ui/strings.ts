@@ -911,6 +911,7 @@ export const STRINGS = {
     "error": "Error: {{error}}"
    },
    "openBoard": "Add in Factory Board",
+   "openBoardProject": "Turn off All projects to add a request.",
    "waiting": "Waiting for the next sweep",
    "emptyWaiting": "No requests waiting for the next sweep.",
    "blocked": "Needs a look",

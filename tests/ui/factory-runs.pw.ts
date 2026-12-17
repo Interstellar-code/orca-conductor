@@ -87,10 +87,24 @@ test("initial checks failure exposes Retry without publishing active-only data",
   await expect(region.getByText(/Could not load active runs: Checks runs did not answer/)).toBeVisible();
   await expect(region.getByRole("link")).toHaveCount(0);
   await expect(region.getByText("No factory runs yet.")).toHaveCount(0);
-  await snapshot(page, region, "initial-error-480-light");
+  await expect(region.getByRole("button", { name: "All runs", exact: true })).toBeVisible();
+  await expectNoSideScroll(page);
   await region.getByRole("button", { name: "Retry" }).click();
   await expect(checksRow(page)).toBeVisible();
   expect(await feed(page)).toEqual([activeQuery, checksQuery, activeQuery, checksQuery]);
+});
+
+test("initial checks failure lets the user open All runs", async ({ page }) => {
+  await open(page, "initial-error");
+  const region = page.getByRole("region", { name: "Active runs", exact: true });
+  await expect(region.getByText(/Could not load active runs: Checks runs did not answer/)).toBeVisible();
+  await expect(region.getByRole("link")).toHaveCount(0);
+  await snapshot(page, region, "checks-error");
+  await region.getByRole("button", { name: "All runs", exact: true }).click();
+  const all = page.getByRole("region", { name: "All runs", exact: true });
+  await expect(all.getByRole("heading")).toHaveText("All runs · 3");
+  await expect(all.getByRole("link")).toHaveCount(3);
+  expect(await feed(page)).toEqual([activeQuery, checksQuery, activeQuery]);
 });
 
 test("a failed refresh retains the last combined value for that scope and mode", async ({ page }) => {

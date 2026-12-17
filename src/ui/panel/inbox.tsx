@@ -16,7 +16,10 @@ export function InboxTab({ scope }: TabProps) {
   const { snapshot } = useInboxPending(scope);
   if (!scope.ready) return <div className="empty row" role="status"><Spinner />{t("inbox.loading")}</div>;
   return <div className="stack inbox">
-    <div className="row wrap"><OpenFactory key={scope.projectId} projectId={scope.projectId} tab="inbox" /></div>
+    <div className="row wrap">
+      <OpenFactory key={scope.allProjects ? "all" : scope.projectId} projectId={scope.allProjects ? null : scope.projectId} tab="inbox" />
+      {scope.allProjects ? <span className="tiny muted">{t("inbox.openBoardProject")}</span> : null}
+    </div>
     {!selector ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty>
       : snapshot.loading ? <div className="empty row" role="status"><Spinner />{t("inbox.loading")}</div>
         : snapshot.unwired ? <Empty icon="inbox">{t("sidebar.unavailable", { tab: t("sidebar.tabs.inbox") })}</Empty>
