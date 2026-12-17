@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.13.0] - 2026-12-17
+### Added
+- Software Factory runs unattended: limit detection, capacity and quiet-hour holds, stall watch, a skill check at stage start, and notifications with a daily digest ([#263](https://github.com/Interstellar-code/orca-conductor/pull/263), [#264](https://github.com/Interstellar-code/orca-conductor/pull/264)).
+
+See the [0.13.0 release notes](docs/releases/0.13.0.md).
+
 ## [0.12.9] - 2026-12-16
 ### Fixed
 - The Factory flow on the Overview draws arrows from Conductor to idle Shared teams and to direct runs, like those to workstream teams ([#261](https://github.com/Interstellar-code/orca-conductor/pull/261)).
