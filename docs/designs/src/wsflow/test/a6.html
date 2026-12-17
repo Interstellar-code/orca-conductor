@@ -8,13 +8,28 @@ const root=document.querySelector('[data-archset-root]');
 const log=[];
 setTimeout(()=>{
   log.push('Open items protected:'+root.textContent.includes('Runs linked to an open item are never removed.'));
-  log.push('Export is available on demand:'+root.textContent.includes('Markdown summary or JSON on demand'));
-  log.push('No screenshot retention:'+!root.textContent.includes('screenshots'));
-  log.push('Read-only preview:'+(!root.querySelector('button,input,select')&&root.textContent.includes('Next clean-up would remove 36 runs')));
-  const result=document.createElement('pre');
-  result.id='res';
-  result.hidden=true;
-  result.textContent=JSON.stringify(log)+' err:'+JSON.stringify(errors);
-  document.body.appendChild(result);
+  const boxes=[...root.querySelectorAll('section')];
+  const box=(heading)=>boxes.find(s=>s.querySelector('h4')?.textContent===heading);
+  const button=(section,label)=>[...(section?.querySelectorAll('button')||[])].find(b=>b.textContent===label);
+  const storage=box('Where it is kept')?.textContent||'';
+  log.push('Local storage and exports on demand:'+['~/.orca-conductor/','Export in Archive gives a Markdown summary, JSON or the screenshots folder on demand.','Nothing is written into the repo.'].every(text=>storage.includes(text)));
+  const evidence=box('Evidence');
+  log.push('Screenshot and recording retention:'+Boolean(evidence?.textContent.includes('Delete screenshots and recordings after')&&['30 days','90 days','Keep with the run'].every(label=>button(evidence,label))));
+  const impact=()=>root.querySelector('.ar-impact[role="status"]')?.textContent||'';
+  log.push('Initial cleanup impact:'+impact().includes('36 runs and the evidence of 171 more runs would be removed'));
+  button(evidence,'90 days')?.click();
+  setTimeout(()=>{
+    log.push('Evidence proposal changes impact:'+impact().includes('36 runs and the evidence of 112 more runs would be removed'));
+    button(box('Keep ended runs'),'30 days')?.click();
+    setTimeout(()=>{
+      log.push('Runs go first:'+root.textContent.includes('Runs go after 30 days, so their evidence goes with them before 90 days.'));
+      log.push('Sidebar confirmation required:'+root.textContent.includes('Proposed changes · Confirm in the sidebar.'));
+      const result=document.createElement('pre');
+      result.id='res';
+      result.hidden=true;
+      result.textContent=JSON.stringify(log)+' err:'+JSON.stringify(errors);
+      document.body.appendChild(result);
+    },300);
+  },300);
 },900);
 </script></body></html>
