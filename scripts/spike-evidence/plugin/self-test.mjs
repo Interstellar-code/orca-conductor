@@ -151,6 +151,7 @@ try {
   for (const store of ["keychain", "orca"]) {
     const stored = await record(probes.storeKey({ store }));
     assert.ok(stored.stored.answer, `${store} store succeeds`);
+    assert.deepEqual(JSON.parse(JSON.stringify(stored)), stored, `${store} reply must survive Orca's JSON bridge`);
     assert.equal(stored.stored.error, undefined);
     probes = create();
     const read = await record(probes.readAndDeleteKey({ store }));

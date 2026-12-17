@@ -2,11 +2,11 @@
 
 ## Header block
 
-- Source-reading date: 2026-12-17 (team reading of help text, typings, repo code and public docs; no live owner probes were run).
+- Source reading and delegated live Mac checks: 2026-12-17.
 - Orca: 1.4.311 (`node scripts/spike-evidence/probe-orca.mjs --yes`, 2026-12-17). macOS: 27.2.1 (`sw_vers`, 2026-12-17). Node: v24.22.2. Playwright: 1.65.2 (repo `@playwright/test`, `npx playwright --version`).
 - TypeSafe spec: OpenAPI 0.2.0 at `https://api.typesafe.ai/openapi.json`, read 2026-12-17; docs index `https://docs.typesafe.ai/llms.txt`, same date.
 - Owner ruling (2026-12-17, lead note): no-key path. J4 live latency and real error bodies are `not tested — deferred to final M6 QA just before deployment`. The probes stay in the repo for that run; this file is not evidence they ran.
-- Scope: source observations are not live Orca results. The owner records trimmed output, dates and verdicts below, without account names, email addresses, tokens or other secrets.
+- Scope: owner authorized isolated scratch checks only. No owner app or demo harness used. The locked Mac blocked native window checks. The HTML panel probes ran via temporary on-load instrumentation, removed after capture.
 
 ## Copy for F20.1, F21.1, F21.2, F21.3, F22.1, F22.2, F22.4a
 
@@ -15,14 +15,16 @@ One row per feature: the path it takes under Decision 7, the finding ids it read
 | Feature | Path (Decision 7) | Findings | Source-backed vs live |
 | --- | --- | --- | --- |
 | F20.1 | No plugin call exists for Orca quick commands: F20.1 builds its own list, no import action and no disabled control; explanatory text only. `jev.model` selection follows J2's published names and aliases (account availability not verified under the no-key ruling). | R1, J2 | Source-backed (help text and typings, no candidate invoked; J2 from the spec and docs, 2026-12-17). The original plan sentences in R1 are alignment references, not the recommended UI. |
-| F21.1 | `TESTER_AVAILABLE` set per tool; "recommended" on the tool that works; recording switch only when `RECORDING_AVAILABLE`; measured permissions in the note; 60 s ready window kept unless A2 measures differently. | X1–X5, U1, U2, A2 | Live: X1–X5, U1, U2 and A2 all await the owner's run; only help text (agent-browser `screenshot`, `record start/stop`) is read so far. |
-| F21.2 | Evidence roots, per-file and per-run size limits from measured sizes; thumbnail copy via `sips` only if resize works; app started through `CommandRunner`, dead server learned from the exit marker, no time limit ending a healthy server; one-tester lock kept. | X1–X5, U2, I1, A1–A4 | Live: all of these await the owner's run; I1's payload ceiling is untested without the plugin. |
-| F21.3 | Thumbnails as data URLs if they render in the frame; `api.evidenceOpen`/`api.evidenceReveal` via `open` if it works; recording card only when `RECORDING_AVAILABLE`; thumbnail budget under half the largest passing answer. | I1–I3, X1–X5 | Live: I1–I3 await the owner's plugin run; X findings per F21.1. |
-| F22.1 | Client built against the published OpenAPI 0.2.0 shape; `jev.model` holds a name from `GET /v1/models` (alias or versioned id), not `"typesafe"`; score read as the chosen option's probability, `note` stays empty; key in the macOS keychain until the owner chooses from J6. | J1–J6 | J1–J5 source-backed (spec and docs, 2026-12-17); J4 latency/error bodies deferred to final M6 QA; J6 storage awaits the owner's keychain/Orca test. |
-| F22.2 | Terminal output tail of a finished command read via the wrapper marker and `terminal.read`; Jev asked with labels and flags only, text only (owner, 2026-12-17). | A1, J2 | J2 source-backed; A1's tail behaviour awaits the owner's app-probe run. |
+| F21.1 | `TESTER_AVAILABLE` set per tool; "recommended" on the tool that works; recording switch only when `RECORDING_AVAILABLE`; measured permissions in the note; 60 s ready window kept unless A2 measures differently. | X1–X5, U1, U2, A2 | Recommend Orca browser; recording available. Playwright SDK works, not proof of skill or MCP. Native capture blocked. Keep 60 s. |
+| F21.2 | Evidence roots, per-file and per-run size limits from measured sizes; thumbnail copy via `sips` only if resize works; app started through `CommandRunner`, dead server learned from the exit marker, no time limit ending a healthy server; one-tester lock kept. | X1–X5, U2, I1, A1–A4 | Temporary files verified; 320 px resize passed. Same-port false positive reproduced. Scratch server only. |
+| F21.3 | Thumbnails as data URLs if they render in the frame; `api.evidenceOpen`/`api.evidenceReveal` via `open` if it works; recording card only when `RECORDING_AVAILABLE`; thumbnail budget under half the largest passing answer. | I1–I3, X1–X5 | Use data URLs under 512 KiB total. Visual open/reveal still unverified; WebM reveal timed out. |
+| F22.1 | Client built against the published OpenAPI 0.2.0 shape; `jev.model` holds a name from `GET /v1/models` (alias or versioned id), not `"typesafe"`; score read as the chosen option's probability, `note` stays empty; key in the macOS keychain until the owner chooses from J6. | J1–J6 | J1–J5 source-backed; live J4 deferred to final QA. J6 passed for both stores. |
+| F22.2 | Terminal output tail of a finished command read via the wrapper marker and `terminal.read`; Jev asked with labels and flags only, text only (owner, 2026-12-17). | A1, J2 | J2 source-backed; A1 returned output and exit marker. |
 | F22.4a | No "Jev reads the same screenshots" line (text only, owner, 2026-12-17); privacy line states only what TypeSafe's terms say. | J2, J5 | Source-backed (images page and legal pages, 2026-12-17). |
 
-## Owner live checks (Mac only, owner runs each step)
+## Owner live checks (Mac only, reproduction steps)
+
+Cleanup (2026-12-17): both test values absent, plugin unloaded, scratch tab closed, servers stopped, ports free, probe terminals and scratch files removed. Reused existing worktrees; no scratch checkout created. Native window state could not be inspected.
 
 Numbered, in order; each step names the findings it feeds. J4 is not here: its latency and real error bodies are deferred to final M6 QA just before deployment (owner ruling, 2026-12-17); the probe stays in the repo for that run. No step is a team action.
 
@@ -47,142 +49,142 @@ Numbered, in order; each step names the findings it feeds. J4 is not here: its l
 ## X1. Orca browser screenshot
 
 - **Question:** Started from a member in a worktree, does `orca screenshot` (and `orca exec --command "screenshot PATH"`) save a file the member can hand to `agent-team evidence add`? Exact command, format, size, time, save folder, and does F21.2 accept the folder?
-- **Command or action:** Owner live test 1 (Design "Live tests for the owner"): plain agent in a scratch worktree, one prompt to open the page, save a screenshot and print its path; then `file-check.mjs --worktree PATH` on the result. Help text read so far: `orca screenshot` "Save a viewport screenshot of the active browser tab and print its path", `--format <png|jpeg>`, `--annotate`, `--if-changed`, `--worktree`; agent-browser `screenshot [path]`. No live run.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required.
-- **Source:** help (Orca 1.4.311 help text).
+- **Command or action:** `orca screenshot` and `orca exec` screenshot on the scratch button page; file-check on both.
+- **Observed:** Both returned temporary PNG paths (669×1306, 13,328 bytes); 523 ms default and 184 ms explicit. Default path expires; collect promptly.
+- **Date:** 2026-12-17.
+- **Verdict:** works.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** X1, X3, X4, U2 set F21.1's `TESTER_AVAILABLE`. The Orca browser `works`: F21.1 marks it `recommended` and F21.2's member instruction names its command. Only Playwright works: Playwright is `recommended` and the Orca browser is shown as unavailable. Neither works: only Command testers, the card says "no screenshots", and umbrella exit step 2 is reported against that. A save folder outside F21.2's two roots: the instruction adds a copy step, or the finding names the root F21.2 must add.
 
 ## X2. Orca browser recording
 
 - **Question:** Does `orca exec --command "record start PATH"` and its stop produce an MP4/WebM a member can hand over, with and without ffmpeg?
-- **Command or action:** Owner live test 1 (10 seconds of a click): attempt `orca exec --command "record start PATH"` and its stop; if ffmpeg is missing when it runs, install it and repeat the try once, recording both results. Help text read so far: bundled agent-browser lists `record start <path> [url]` "Start video recording (.webm/.mp4; supports cursor and contact sheets)" and `record stop` "Stop and save video"; the plan's Overview notes recording needs ffmpeg (unverified here). No live run.
-- **Observed:** No live output recorded. Bundled agent-browser help documents record start/stop; that is not proof Orca exec produces a usable recording from a member worktree.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required; `does not work` needs that live result.
-- **Source:** help (agent-browser help inside Orca.app 1.4.311).
+- **Command or action:** `orca exec` record start, click, wait 10 s, record stop; ffmpeg already installed.
+- **Observed:** Clicked state observed; temporary WebM, 323 frames at 30 fps, 10.766 s, 173,389 bytes.
+- **Date:** 2026-12-17.
+- **Verdict:** works.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** X2 and X5 set `RECORDING_AVAILABLE`, read by F21.1, F21.2 and F21.3. True when one tool records to an MP4, WebM or MOV file (what F21.2 accepts) that a member can hand over; a trace or a GIF alone leaves it false. The finding names any install it needs, such as ffmpeg. False: umbrella decision 5 applies and every recording element stays hidden.
 
 ## X3. Playwright through its skill
 
 - **Question:** Started from a member in a worktree, can Playwright (its skill) save a screenshot file a member can hand over? Browser install needed, headless or headed, run time?
-- **Command or action:** Owner live test 1: plain agent per tool, one prompt, `file-check.mjs` on the result. Docs read so far (playwright.dev, 2026-12-17): `npx playwright install` fetches browsers; tests run headless by default (`--headed` for headed); no Playwright skill was found on this machine, so the skill path is itself unconfirmed.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required.
-- **Source:** docs (playwright.dev, 2026-12-17).
+- **Command or action:** Checked skill availability; separate headless SDK baseline.
+- **Observed:** No registered skill. Direct Chromium produced a 1280×720 temporary PNG, 12,834 bytes in 25.2 ms. This does not verify the skill.
+- **Date:** 2026-12-17.
+- **Verdict:** not tested — skill unavailable.
+- **Source:** live Mac check (tool inventory).
 - **Decision:** X1, X3, X4, U2 set F21.1's `TESTER_AVAILABLE`. The Orca browser `works`: F21.1 marks it `recommended` and F21.2's member instruction names its command. Only Playwright works: Playwright is `recommended` and the Orca browser is shown as unavailable. Neither works: only Command testers, the card says "no screenshots", and umbrella exit step 2 is reported against that. A save folder outside F21.2's two roots: the instruction adds a copy step, or the finding names the root F21.2 must add.
 
 ## X4. Playwright through its MCP server
 
 - **Question:** Does the Playwright MCP server produce a screenshot file a member can save, or only inline image data?
-- **Command or action:** Owner live test 1. Docs read so far (playwright.dev/mcp, README of microsoft/playwright-mcp, 2026-12-17): `browser_take_screenshot` saves the PNG in the MCP server's output directory unless a `filename` is passed; the response can also carry the image inline. The output dir is set by how the server is launched, so whether a member can reach it is the open question.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required.
-- **Source:** docs (playwright.dev/mcp and microsoft/playwright-mcp README, 2026-12-17).
+- **Command or action:** Checked configured MCP servers, PATH and global npm packages.
+- **Observed:** No Playwright MCP configured or installed globally. No screenshot or install.
+- **Date:** 2026-12-17.
+- **Verdict:** not tested — MCP unavailable.
+- **Source:** live Mac check (tool inventory).
 - **Decision:** X1, X3, X4, U2 set F21.1's `TESTER_AVAILABLE`. The Orca browser `works`: F21.1 marks it `recommended` and F21.2's member instruction names its command. Only Playwright works: Playwright is `recommended` and the Orca browser is shown as unavailable. Neither works: only Command testers, the card says "no screenshots", and umbrella exit step 2 is reported against that. A save folder outside F21.2's two roots: the instruction adds a copy step, or the finding names the root F21.2 must add.
 
 ## X5. Playwright recording
 
 - **Question:** Does Playwright recording (`recordVideo`, a trace or a GIF) produce an MP4/WebM/MOV file, what is its size per 10 seconds, and does the file exist only after the page closes?
-- **Command or action:** Owner live test 1 (10 seconds of a click). Docs read so far (playwright.dev/docs/videos and class-video, 2026-12-17): `recordVideo: { dir }` records `.webm`; the video is finalised on `context.close()` and `video.path()` is available after close, so the file exists only after the context closes. Size per 10 s unmeasured.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required; size per 10 s feeds F21.2's limits.
-- **Source:** docs (playwright.dev, 2026-12-17).
+- **Command or action:** Headless Chromium, `recordVideo`, click, confirm changed label, close context.
+- **Observed:** Temporary WebM, 44,687 bytes, 10.08 s. Click through finalization: 10.86 s.
+- **Date:** 2026-12-17.
+- **Verdict:** works — SDK.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** X2 and X5 set `RECORDING_AVAILABLE`, read by F21.1, F21.2 and F21.3. True when one tool records to an MP4, WebM or MOV file (what F21.2 accepts) that a member can hand over; a trace or a GIF alone leaves it false. The finding names any install it needs, such as ffmpeg. False: umbrella decision 5 applies and every recording element stays hidden.
 
 ## U1. Computer use permissions on the Mac
 
 - **Question:** What does a member need on the Mac for Orca computer use (Accessibility and Screen Recording, which app is granted), what happens with a permission missing, and is the note in M6 section 3.6 complete?
-- **Command or action:** Owner live test 2: computer use on for the scratch agent, record the prompts. Help text read so far: `orca computer permissions` "Open computer-use permission setup", `--id <accessibility|screenshots>`. The M6 umbrella 3.6 note names Accessibility and Screen Recording.
-- **Observed:** No live output recorded; the help names the two permission ids but not which app must be granted or what happens when one is missing.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live check required.
-- **Source:** help (Orca 1.4.311 `orca computer permissions --help`).
+- **Command or action:** `orca computer list-windows` for Preview.
+- **Observed:** Returned `screen_locked` before a permission test. No grants changed.
+- **Date:** 2026-12-17.
+- **Verdict:** not tested — locked Mac.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** U1: the measured permissions go into F21.1's note.
 
 ## U2. Computer use screenshot as a file
 
 - **Question:** Does a computer-use screenshot land as a file a member can hand over, or only as inline data?
-- **Command or action:** Owner live test 2 (same test as Decision 2): take a screenshot of a scratch window, record where the file goes. No live run.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live capture required.
-- **Source:** help (Orca 1.4.311 `orca computer get-app-state --help`: `--screenshot-format <png|jpeg>`, `--no-screenshot`, `--screenshot-max-edge <px>`; capture is optional and the help does not state where a screenshot is saved).
+- **Command or action:** `orca computer get-app-state` targeting scratch media in Preview, without pixels first.
+- **Observed:** `screen_locked`; no screenshot or save path verified.
+- **Date:** 2026-12-17.
+- **Verdict:** not tested — locked Mac.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** X1, X3, X4, U2 set F21.1's `TESTER_AVAILABLE`. The Orca browser `works`: F21.1 marks it `recommended` and F21.2's member instruction names its command. Only Playwright works: Playwright is `recommended` and the Orca browser is shown as unavailable. Neither works: only Command testers, the card says "no screenshots", and umbrella exit step 2 is reported against that. A save folder outside F21.2's two roots: the instruction adds a copy step, or the finding names the root F21.2 must add.
 
 ## I1. Largest frame payload and sips resize
 
 - **Question:** What is the largest `api.*` answer the frame path passes (64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB; first failure and how), and can the worker make a 320-pixel copy of a PNG and a JPEG with macOS `sips` through `execFile`, with time and size?
-- **Command or action:** Owner live test 3: load the spike plugin, press "Payload", then "Resize" once on a scratch PNG and once on a scratch JPEG (Decision 3: both formats, each with its time and size; a recording is not a resize input). Code read so far: `src/ui/orca.ts` `call()` sends `api.NAME` through `window.orca.plugin.request` as plain JSON with a 60 s default timeout; no size limit is documented in this repo. The spike worker's `api.echoBytes(n)` serves the listed sizes; `api.resize` runs `/usr/bin/sips -Z 320` via `execFile` on a path under `~/.orca-conductor-spike/`.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live plugin probe required.
-- **Source:** code (`src/ui/orca.ts`, spike `scripts/spike-evidence/plugin/worker.mjs`).
+- **Command or action:** Ran Payload in the actual sandboxed panel and resize via plugin dev request.
+- **Observed:** 64 and 256 KiB and 1 MiB passed; 4 and 16 MiB returned `too_large` (more than 1 MiB). PNG 13,328 → 4,155 bytes in 23.7 ms; JPEG 24,501 → 4,036 bytes in 19.5 ms. WebM resize failed with code 13.
+- **Date:** 2026-12-17.
+- **Verdict:** works — keep thumbnail answers below 512 KiB.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** I1: F21.3's thumbnail budget stays under half of the largest passing answer. Resize works: F21.2 stores the small copy; it does not: F21.2 serves originals below the limit and `too-large` above it.
 
 ## I2. Data URLs in the sandboxed frame
 
 - **Question:** Does an `img` with a data URL render in the sandboxed frame, how long to draw nine 40 KiB thumbnails from one answer, and does a `blob:` URL work instead?
-- **Command or action:** Owner live test 3: press "Thumbnails"; the spike worker generates nine 40 KiB data-URL PNG thumbnails in memory. Record both the data-URL render result and whether a `blob:` URL works instead, with the time to draw the nine thumbnails. Frames are sandboxed and hold no file access (`src/ui/orca.ts` header comment).
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live plugin probe required.
-- **Source:** code (`src/ui/orca.ts`; spike `worker.mjs` `thumbPage`).
+- **Command or action:** Ran the panel’s Thumbnails probe on load and inspected `orca plugin shot`.
+- **Observed:** Nine 40,958-byte URLs in one 147 ms request. Both rows visible: data 9/9 in 814 ms, blob 9/9 in 16 ms. Single observation, data first.
+- **Date:** 2026-12-17.
+- **Verdict:** works.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** I2: data URLs render: F21.3 uses them. Blocked: an open question to the owner.
 
 ## I3. macOS open and reveal from the worker
 
 - **Question:** Do `open PATH` and `open -R PATH` through `execFile` from the worker open a PNG and a recording and reveal the folder, for a file outside any workspace? What does `editor.open` answer for the same file?
-- **Command or action:** Owner live test 3: press "Open path" (the spike worker runs `/usr/bin/open`, `/usr/bin/open -R`, then host `editor.open` raw). Help text read so far: `orca file open <path>` takes a path relative to the worktree or "an absolute path inside that worktree"; Orca's typings say `editor.open` "opens a file of a workspace". Neither is documented for a file outside a workspace.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live plugin probe required.
-- **Source:** help (Orca 1.4.311 `file open --help`, generated typings).
+- **Command or action:** `api.openPath` via plugin dev request on scratch PNG and WebM.
+- **Observed:** Both open commands succeeded. PNG reveal exited successfully; WebM reveal timed out (SIGTERM). Both editor requests returned `invalid_params`: path must be relative and inside the workspace. Screen locked; actual windows unverified.
+- **Date:** 2026-12-17.
+- **Verdict:** not tested — visual confirmation outstanding; do not assume reveal works.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** I3: `open` works: F21.3 uses it for `api.evidenceOpen` and `api.evidenceReveal`, only for a real path inside the evidence folder (owner, 2026-12-17). It fails: F21.3 hides the links (its Q1).
 
 ## A1. Starting an app under test through CommandRunner
 
 - **Question:** Started through the shape `CommandRunner` uses, how does the worker see the server is alive, does the exit marker appear when the server dies, and can the output tail of a finished command be read (F22.2 Q1)? What is the time-limit conflict of `poll`?
-- **Command or action:** Owner live test 4: `app-probe.mjs` on the owner's app, once with `--until-exit` and a start line that ends by itself. Code read so far: `src/shared/command-block.ts` `wrapLine` prints `[conductor:cmd:TOKEN] exit N`; `CommandRunner.poll` reports a command as timed out at its time limit (10 minutes default, `timeoutMinutes` min 1 max 120 in `src/shared/factory-settings.ts`) and by default closes its terminal, which would stop a healthy dev server; `OrcaAdapter.runInTerminal` appends `exec tail -f /dev/null`, so the terminal outlives the line; `readTerminal` reads screen lines through host `terminal.read` (max 400 lines).
-- **Observed:** No live output recorded. Offline: the app-probe dry-run (post #13) prints the wrapper-shaped command ending in `exec tail -f /dev/null` and creates no terminal.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live app-probe run required.
-- **Source:** code (`src/worker/commands.ts`, `src/shared/command-block.ts`, `src/worker/adapter.ts`).
+- **Command or action:** Ran `app-probe.mjs` with `--until-exit` and the five-second shell command above.
+- **Observed:** Tail contained `up` and marker exit 3. No surviving processes. Keep the healthy server independent of the command timeout.
+- **Date:** 2026-12-17.
+- **Verdict:** works.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** A1 to A3: F21.2 starts the app through `CommandRunner`, learns of a dead server from the exit marker, and does not let the command time limit end a healthy server; the finding lists the sentence of its Requirement 8 that says so. A surviving child means a process-group stop. A2's seconds replace 60 only if they differ.
 - **Sentence to align:** `docs/plans/M6F21.2-EvidenceCapture.md:38` (Requirement 8): `release(projectId, runId) stops it when the stage closes (run ended, run archived or the stage's last UI-testing member finished), by ending the terminal the runner created.` — `poll`'s default close and 10-minute limit must not end a healthy server.
 
 ## A2. Ready check and seconds to ready
 
 - **Question:** Ready check: any HTTP status, only 2xx, or connect only? Seconds to ready for a cold and a warm start on the owner's app; is umbrella 3.8's 60 s kept or changed?
-- **Command or action:** Owner live test 4: `app-probe.mjs` twice (cold, then warm); it prints the first successful connect, first HTTP answer with status and first 2xx, each with seconds since the start.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live app-probe run required.
-- **Source:** code (`scripts/spike-evidence/app-probe.mjs` probe logic; offline dry-run only).
+- **Command or action:** Two `--wait 60` starts of a scratch Node HTTP server.
+- **Observed:** Both runs: connected at 0.839 s, first HTTP response and first 2xx at 0.844 s (200). Not representative of a real app build; retain 60 s.
+- **Date:** 2026-12-17.
+- **Verdict:** works — scratch only.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** A1 to A3: F21.2 starts the app through `CommandRunner`, learns of a dead server from the exit marker, and does not let the command time limit end a healthy server; the finding lists the sentence of its Requirement 8 that says so. A surviving child means a process-group stop. A2's seconds replace 60 only if they differ.
 
 ## A3. Stopping the app
 
 - **Question:** Does closing the terminal end the server and free the port, or does a forked child survive so a process-group stop is needed?
-- **Command or action:** Owner live test 4: `app-probe.mjs` closes its terminal and prints whether the port is free and which of its processes survive.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live app-probe run required.
-- **Source:** code (`scripts/spike-evidence/app-probe.mjs` stop logic; offline self-test only).
+- **Command or action:** Closed probe terminals after readiness and after early exit.
+- **Observed:** No observed descendants survived and the port was free after the listener closed. Detached processes not tested.
+- **Date:** 2026-12-17.
+- **Verdict:** works — scratch only.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** A1 to A3: F21.2 starts the app through `CommandRunner`, learns of a dead server from the exit marker, and does not let the command time limit end a healthy server; the finding lists the sentence of its Requirement 8 that says so. A surviving child means a process-group stop. A2's seconds replace 60 only if they differ.
 
 ## A4. Two worktrees on one port
 
 - **Question:** With two worktrees on one port: does the second start fail, silently pick another port, or does the first server answer the second's check? And does stopping A and starting B serve B's files?
-- **Command or action:** Owner live test 4: `app-probe.mjs --second PATH`; it prints each start's exit marker if it failed, every port either one listens on, and the working directory of the process that listens on the address.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live app-probe run required.
-- **Source:** code (`scripts/spike-evidence/app-probe.mjs` second-worktree logic; offline self-test only).
+- **Command or action:** `app-probe.mjs --second` with the same loopback port in two worktrees.
+- **Observed:** B exited 1 while the HTTP check returned 200 with only A listening. After A stopped, B owned the listener and returned 200 at 0.827 s. Ownership checked by cwd, not response content. Keep one tester at a time; a 200 alone is insufficient.
+- **Date:** 2026-12-17.
+- **Verdict:** works — collision reproduced.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** A4: F21.2's lock is kept and other runs wait; if the ready check can pass for the wrong app, F21.2 also compares the stage's worktree with the one that started the server and keeps waiting until it matches.
 
 ## J1. Published spec and docs
@@ -238,9 +240,9 @@ Numbered, in order; each step names the findings it feeds. J4 is not here: its l
 ## J6. Key storage: keychain vs Orca secret store
 
 - **Question:** Can the macOS keychain and Orca's own secret store each hold the key (store, plugin restart, read back, delete, hash match)?
-- **Command or action:** Owner live test 5: spike plugin panel "Store" for both stores, `orca plugin restart`, "Read and delete", "Clean up keys"; keychain via `security -i` through `execFile` (value on piped stdin, never in `ps`), Orca via host `secrets.protection`/`set`/`get`/`delete`. Typings read so far (Orca 1.4.311): host methods `secrets.get`, `secrets.set`, `secrets.delete`, `secrets.protection` (`os-keyring` or `unavailable`). No keychain or secrets call was made by the team.
-- **Observed:** No live output recorded.
-- **Date:** not tested.
-- **Verdict:** not tested — owner live keychain/secret-store test required.
-- **Source:** help (Orca 1.4.311 generated typings host-method list).
+- **Command or action:** Approved temporary trusted worker (`workspace:read`, `workspace:write`, `secrets:own`); store, restart, compare hashes, delete, check absence.
+- **Observed:** Both the macOS Keychain and Orca (`os-keyring`) matched after restart. Initial Keychain write succeeded but the undefined protection field caused a non-JSON reply; retest with null passed. No interactive response was needed; denial not tested. Both absent after cleanup, confirmed independently for Keychain. No real Jev key used.
+- **Date:** 2026-12-17.
+- **Verdict:** works — both stores.
+- **Source:** live Mac check (isolated scratch data).
 - **Decision:** J6: the finding compares both stores (prompts, approval, where the value rests) and asks the owner; until then F22.1 uses the keychain. Neither works: F22.1 reports `unavailable`; no plain file.

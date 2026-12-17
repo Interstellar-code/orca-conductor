@@ -202,7 +202,7 @@ export function createProbes({ root = join(homedir(), ".orca-conductor-spike"), 
     },
     storeKey({ store }) {
       return exclusively(store, async () => {
-        const protection = store === "orca" ? await capture(() => hostCall("secrets.protection", {}), true) : undefined;
+        const protection = store === "orca" ? await capture(() => hostCall("secrets.protection", {}), true) : null;
         return { protection, stored: await capture(async () => {
           if (await expectedHash(store)) throw new Error("Clean up the previous spike value before storing again.");
           if (!(await checkAbsent(store)).absent) throw new Error("The test entry already exists; did not change it.");
