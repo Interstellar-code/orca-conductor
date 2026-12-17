@@ -22,6 +22,17 @@ One row per feature: the path it takes under Decision 7, the finding ids it read
 | F22.2 | Terminal output tail of a finished command read via the wrapper marker and `terminal.read`; Jev asked with labels and flags only, text only (owner, 2026-12-17). | A1, J2 | J2 source-backed; A1's tail behaviour awaits the owner's app-probe run. |
 | F22.4a | No "Jev reads the same screenshots" line (text only, owner, 2026-12-17); privacy line states only what TypeSafe's terms say. | J2, J5 | Source-backed (images page and legal pages, 2026-12-17). |
 
+## Owner live checks (Mac only, owner runs each step)
+
+Numbered, in order; each step names the findings it feeds. J4 is not here: its latency and real error bodies are deferred to final M6 QA just before deployment (owner ruling, 2026-12-17); the probe stays in the repo for that run. No step is a team action.
+
+1. **X1–X5 — capture by tool.** In a scratch worktree of a small web app (never the `dev/` harness), start a plain agent per tool (Orca browser, Playwright skill, Playwright MCP) and ask in one prompt to open the page, save a screenshot and print its path; ask for 10 seconds of a click for the recordings (X2 `orca exec --command "record start PATH"` and its stop, X5 `recordVideo`/trace/GIF). Run `node scripts/spike-evidence/file-check.mjs --worktree <scratch worktree> <file>` on each result. Repeat X1, X3 and X4 once on the owner's app. Record each tool's format, size, time and save folder, and whether F21.2 accepts the folder.
+2. **U1–U2 — computer use.** Turn on Orca computer use for the scratch agent, take a screenshot of a scratch window, record the permission prompts (which app is granted), what happens with a permission missing, and where the file goes.
+3. **I1–I3 — frame and worker.** Load the spike plugin (`orca plugin dev load scripts/spike-evidence/plugin`), press "Payload" (64 KiB to 16 MiB, first failure and how), "Resize" and "Open path" with a scratch PNG and a recording saved under `~/.orca-conductor-spike/`; press "Thumbnails" and time nine 40 KiB data-URL thumbnails. Record the raw answers, including `editor.open`.
+4. **A1–A4 — app under test.** Run `node scripts/spike-evidence/app-probe.mjs` on the owner's app: cold and warm (`--wait 60`), once with `--until-exit` and a start line that ends by itself (`sh -c "echo up; sleep 5; exit 3"`), then with `--second <second worktree>`. Record connect/first-answer/first-2xx seconds, the exit marker and output tail, what survives the terminal close, and whose app answers on a shared port.
+5. **J6 — key storage.** Press "Store" for both stores, restart the plugin worker (`orca plugin restart <key from orca plugin list>`), press "Read and delete" for both, record any macOS prompt and the approval `secrets:own` asks for. If a prompt appears, allow it, record the match, then store again, restart and deny it once.
+6. **Cleanup.** Press "Clean up keys" and see both stores absent; unload the plugin (`orca plugin dev unload scripts/spike-evidence/plugin`); delete the scratch worktrees and terminals; remove `~/.orca-conductor-spike/`; confirm `security find-generic-password -s conductor-spike-jev` finds nothing; remove the test secret. Record the date and result here after doing so.
+
 ## R1. Quick commands through a plugin, CLI or capability
 
 - **Question:** Can a plugin list or run Orca quick commands through a host method, an `orca` subcommand or a manifest capability?
