@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.14.0] - 2026-12-17
+### Added
+- Factory Board Overview: Pause and Resume for a single project with a review in the sidebar, a closable intro tip and a status legend ([#266](https://github.com/Interstellar-code/orca-conductor/pull/266)).
+- Workstreams: stage blocks show the lead's agent and model, effort, number of roles and rework limit ([#266](https://github.com/Interstellar-code/orca-conductor/pull/266)).
+- Sidebar Overview lists active runs started outside a workstream as direct runs.
+
+### Changed
+- The sidebar Inbox links to the Factory Board instead of showing switched-off forms, and Runs opens on the list that has the active runs.
+- Intake sweeps that found nothing share one row in the sidebar's Recent activity, also for projects with intake off.
+
+### Fixed
+- Notification state and sweep events are no longer written after the plugin stops ([#266](https://github.com/Interstellar-code/orca-conductor/pull/266)).
+- A failed team preset read in Workstreams shows an error with Retry ([#266](https://github.com/Interstellar-code/orca-conductor/pull/266)).
+
+See the [0.14.0 release notes](docs/releases/0.14.0.md).
+
 ## [0.13.0] - 2026-12-17
 ### Added
 - Software Factory runs unattended: limit detection, capacity and quiet-hour holds, stall watch, a skill check at stage start, and notifications with a daily digest ([#263](https://github.com/Interstellar-code/orca-conductor/pull/263), [#264](https://github.com/Interstellar-code/orca-conductor/pull/264)).
