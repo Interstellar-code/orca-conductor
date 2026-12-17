@@ -101,8 +101,9 @@ export function createBoardRunsApi(deps: BoardRunsDeps) {
           archived: row.archived, projectId: row.projectId,
         };
       });
+      const recordedLeads = leads.length ? new Set(result.map((row) => row.leadId)) : null;
       for (const lead of leads) {
-        if (lead.endedAt || (projectId !== undefined && lead.projectId !== projectId)) continue;
+        if (lead.endedAt || recordedLeads?.has(lead.terminalId) || (projectId !== undefined && lead.projectId !== projectId)) continue;
         const waiting = !!lead.brief && !lead.brief.confirmedBy;
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined);
         result.push({ id: `lead:${lead.terminalId}`, leadId: lead.terminalId, kind: "starting", team, title: lead.brief?.brief.title || team,

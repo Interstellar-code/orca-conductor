@@ -1,0 +1,20 @@
+- tabpanel "Overview":
+  - button "Start a run"
+  - button "Add to inbox"
+  - term: Intake
+  - definition: "0"
+  - term: In flight
+  - definition: "0"
+  - term: Shipped · 7 d
+  - definition: "0"
+  - term: Escalations
+  - definition: "0"
+  - heading "Waiting on you · 0" [level=2]
+  - button "Approvals"
+  - text: Nothing waiting on you
+  - heading "Live by team" [level=2]
+  - heading "Direct runs" [level=3]
+  - link /Review infrastructure Infra needs you \d+ min/
+  - heading "Recent activity" [level=2]
+  - button "Open Activity"
+  - text: No recent activity.

@@ -49,7 +49,8 @@ test("Waiting keeps counts and aggregate rows scoped", async ({ page }) => {
   await expect(waiting(page)).toContainText("Support issue blocked");
   await expect(waiting(page)).not.toContainText("Missing project tag");
   await expect(waiting(page)).not.toContainText("Sweep estimate:");
-  await expect(openBoard(page)).toBeEnabled();
+  await expect(openBoard(page)).toBeDisabled();
+  await expect(panel(page).getByText("Turn off All projects to add a request.")).toBeVisible();
 });
 
 test("Blocked requests show reasons, not sidebar mutation controls", async ({ page }) => {

@@ -169,7 +169,7 @@ function RunsLists({ projectId, boardProjectId, pinnedId, viewChoice, setViewCho
   return <>
     {reportError ? <Banner tone="error">{reportError}</Banner> : null}
     <section className="stack" aria-label={viewLabel}>
-      <SectionHeader label={viewLabel} count={group?.total} action={view ?
+      <SectionHeader label={viewLabel} count={group?.total} action={view || active.error ?
         <button type="button" className="btn ghost sm sidebar-list-toggle" onClick={() => setViewChoice(allRuns ? "factory" : "all")}>
           {t(allRuns ? "runs.list.factory" : "runs.list.all")}<Icon name="right" />
         </button> : null

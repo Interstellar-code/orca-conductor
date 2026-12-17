@@ -1,8 +1,10 @@
 import { activityFilterOf } from "../../shared/board-activity";
-import { indexedBoardRunStatus, selectDirectRuns } from "../../shared/board-runs";
+import { selectDirectRuns } from "../../shared/board-runs";
+import type { BoardProjectView } from "../../shared/board-views";
 import { QUIET_SWEEP_META } from "../../shared/intake";
-import type { RunListEntry, WorkstreamRunningItem, WorkstreamsView } from "../../shared/views";
+import type { WorkstreamRunningItem, WorkstreamsView } from "../../shared/views";
 import { compareTimestamps, type FactoryEvent } from "../../shared/work-items";
+import type { BoardRunRow } from "../../worker/board-runs-api";
 
 interface LiveTeamRow {
   teamKey: string;
@@ -91,19 +93,15 @@ export function groupLiveByTeam(view: WorkstreamsView): LiveTeamGroup[] {
   return groups;
 }
 
-export function groupDirectRuns(entries: Iterable<RunListEntry>) {
-  const candidates = Array.from(entries, (entry) => ({
-    id: entry.id, title: entry.title, team: entry.team, projectId: entry.projectId, projectName: entry.projectName,
-    factory: entry.factory, archived: entry.archived, endedAt: entry.endedAt,
-    startedAt: entry.createdAt, status: indexedBoardRunStatus(entry),
-  }));
-  const rows = selectDirectRuns(candidates);
+export function groupDirectRuns(entries: readonly BoardRunRow[], projects: readonly BoardProjectView[]) {
+  const rows = selectDirectRuns(entries);
+  const names = new Map(projects.map(({ projectId, name }) => [projectId, name]));
   const groups = new Map<string | null, { projectName: string | null; rows: typeof rows }>();
   for (let i = 0; i < Math.min(rows.length, 5); i++) {
     const row = rows[i];
     const group = groups.get(row.projectId);
     if (group) group.rows.push(row);
-    else groups.set(row.projectId, { projectName: row.projectName ?? row.projectId, rows: [row] });
+    else groups.set(row.projectId, { projectName: row.projectId === null ? null : names.get(row.projectId) ?? row.projectId, rows: [row] });
   }
   return { groups, remaining: Math.max(0, rows.length - 5) };
 }
@@ -119,7 +117,7 @@ export async function collectRecentActivity(
   signal: AbortSignal,
 ): Promise<FactoryEvent[]> {
   const rows: FactoryEvent[] = [];
-  const quietProjects = new Set<string>();
+  let hasQuietSweep = false;
   let before: string | undefined;
   // Bound sparse reads while still looking past bookkeeping and routine sweeps.
   for (let pageIndex = 0; pageIndex < 6; pageIndex++) {
@@ -127,9 +125,9 @@ export async function collectRecentActivity(
     const page = await read(before, pageIndex === 0 ? 20 : 200);
     for (const event of page.events) {
       if (activityFilterOf(event) === null) continue;
-      if (event.projectId !== null && isQuietSweep(event)) {
-        if (quietProjects.has(event.projectId)) continue;
-        quietProjects.add(event.projectId);
+      if (isQuietSweep(event)) {
+        if (hasQuietSweep) continue;
+        hasQuietSweep = true;
       }
       rows.push(event);
       if (rows.length === 4) return rows;

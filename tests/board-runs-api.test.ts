@@ -66,6 +66,12 @@ describe("board runs reads", () => {
     expect(projectDirectRuns(rows).map(({ id }) => id)).toEqual(["lead:direct"]);
   });
 
+  it("does not list a starting lead beside a run recorded during the read", async () => {
+    const starting = lead("lead-direct", "A", true);
+    const api = setup([entry("direct", "A", null)], [], {}, { leadsWithoutRuns: async () => [starting] });
+    expect(projectDirectRuns(await api.boardRuns({ projectId: "A" })).map(({ id }) => id)).toEqual(["direct"]);
+  });
+
   it("counts only the closed visit that still awaits checks as Working", async () => {
     const earlier = { ...entry("earlier", "A", "2026-12-08T14:00:00Z"), factory: { ...runWaitingOnChecks, waitingOn: null } };
     const latest = { ...entry("latest", "A", "2026-12-08T15:00:00Z"), factory: runWaitingOnChecks };

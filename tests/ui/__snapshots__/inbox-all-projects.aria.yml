@@ -1,0 +1,23 @@
+- tabpanel "Inbox 3":
+  - button "Add in Factory Board" [disabled]
+  - text: Turn off All projects to add a request.
+  - region "Waiting for the next sweep":
+    - heading "Waiting for the next sweep · 3" [level=2]
+    - list:
+      - listitem:
+        - strong: Support request
+        - paragraph: support · 2 min ago
+        - text: Chore
+      - listitem:
+        - strong: Polish keyboard shortcuts
+        - paragraph: web · 2 min ago
+        - text: Chore
+      - listitem:
+        - strong: /#\d+ · Rerun the slow integration tests/
+        - paragraph: web · Age unknown
+    - heading "Needs a look" [level=3]
+    - list:
+      - listitem:
+        - strong: Support issue blocked
+        - text: support
+        - paragraph: The GitHub issue creation is unconfirmed.

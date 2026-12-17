@@ -16,7 +16,6 @@
 - main:
   - tabpanel "Overview":
     - button "Start a run"
-    - button "Add to inbox"
     - term: Intake
     - definition: "4"
     - term: In flight

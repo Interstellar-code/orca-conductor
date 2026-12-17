@@ -42034,8 +42034,9 @@ function createBoardRunsApi(deps) {
           projectId: row3.projectId
         };
       });
+      const recordedLeads = leads.length ? new Set(result2.map((row3) => row3.leadId)) : null;
       for (const lead of leads) {
-        if (lead.endedAt || projectId2 !== void 0 && lead.projectId !== projectId2) continue;
+        if (lead.endedAt || recordedLeads?.has(lead.terminalId) || projectId2 !== void 0 && lead.projectId !== projectId2) continue;
         const waiting = !!lead.brief && !lead.brief.confirmedBy;
         const team = teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0);
         result2.push({
