@@ -38,7 +38,7 @@ for (const scenario of quietCases) test(`M5 ${scenario}`, async ({ page }) => {
       expect((await requests(page)).filter(({ name }) => name === "api.settingsReview")).toEqual([]);
     }
   }
-  await expect(panel).not.toContainText(/Jev|Daily digest/);
+  await expect(panel).not.toContainText(/Jev|conductor chat/i);
   const surface = scenario === "automations-quiet-invalid" ? page.getByRole("region", { name: "Settings", exact: true }) : panel;
   await expect(surface).toMatchAriaSnapshot({ name: `${scenario}.aria.yml` });
   await expectLook(page, surface, `${scenario}.png`);
@@ -93,6 +93,29 @@ for (const action of ["Confirm save", "Decline", "Expiry"] as const) test(`M5 au
   } finally { await env.close(); await sidebar.close(); }
 });
 
+test("Notification and digest drafts save only after sidebar confirmation", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setup(page, sidebar);
+  try {
+    await env.host.changeLabel("ready");
+    await page.reload();
+    const file = join(env.root, ".conductor/factory.json");
+    const before = await readFile(file, "utf8");
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Notifications", exact: true }).click();
+    await page.getByRole("switch", { name: "Notify on gates" }).click();
+    await page.getByRole("switch", { name: "Notify on releases" }).click();
+    expect(await readFile(file, "utf8")).toBe(before);
+    await page.getByRole("button", { name: "Review changes" }).click();
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(card).toBeVisible();
+    expect(await readFile(file, "utf8")).toBe(before);
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    const saved = JSON.parse(await readFile(join(env.root, ".conductor/factory.json"), "utf8"));
+    expect(saved).toMatchObject({ notifications: { gateWaits: false }, digest: { enabled: false } });
+  } finally { await env.close(); await sidebar.close(); }
+});
+
 const sections = (page: Page) => page.getByRole("navigation", { name: "Settings sections" });
 const requests = (page: Page) => page.evaluate(() => {
   const host = window as unknown as { __boardRequests: { name: string; input: unknown }[] };
@@ -103,7 +126,7 @@ for (const width of BOARD_WIDTHS) test(`Settings shows sections at ${width}px`, 
   const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width });
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await expect(settings.getByRole("heading", { name: "Factory settings" })).toBeVisible();
-  for (const section of ["Automations", "Intake", "Archive", "Gates and guardrails", "Decisions"]) {
+  for (const section of ["Automations", "Notifications", "Intake", "Archive", "Gates and guardrails", "Decisions"]) {
     await sections(page).getByRole("button", { name: section, exact: true }).click();
     const panel = settings.getByRole("region", { name: section, exact: true });
     await expect(panel.getByRole("heading", { name: section, exact: true })).toBeVisible();
@@ -140,7 +163,7 @@ test("Automations separates configured triggers, detected installs and unavailab
   const sweep = panel.getByRole("row").filter({ hasText: "Intake sweep" });
   await expect(sweep.getByText("Installed", { exact: true })).toBeVisible();
   await expect(sweep.getByText("History unavailable", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Never", { exact: true })).toHaveCount(0);
+  await expect(sweep.getByText("Never", { exact: true })).toHaveCount(0);
   const labelTrigger = panel.getByRole("row").filter({ hasText: "GitHub label trigger" });
   await expect(labelTrigger.getByText(/github.labeled repository=example\/software/)).toBeVisible();
   await expect(labelTrigger.getByText("Status unverified", { exact: true })).toBeVisible();

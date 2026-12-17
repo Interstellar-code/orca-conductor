@@ -1,0 +1,45 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 5"
+  - button "Pause all projects"
+  - button "Refresh"
+  - text: All projects Running 9 in flight
+  - tablist:
+    - tab "This project"
+    - tab "All projects" [selected]
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+    - button "Back to Activity"
+  - region "Activity":
+    - article:
+      - heading /Daily digest · Dec 8, \d+:\d+/ [level=2]
+      - paragraph: What shipped and what waits for you
+      - region "web":
+        - heading "web" [level=3]
+        - text: 3 shipped · 0 waiting · 1 escalated
+        - heading "Shipped" [level=4]
+        - list:
+          - listitem:
+            - button /#\d+ Intake through Orca automations/
+            - text: Development
+          - listitem:
+            - button "#1 Keep report filters after a refresh"
+            - text: Development
+          - listitem:
+            - strong: /#\d+ Remove Chinese language support/
+            - text: Development
+        - heading "Needs a look" [level=4]
+        - list:
+          - listitem:
+            - strong: /#\d+ Check migration health/
+            - text: Development · The stage exceeded its time limit.
+        - paragraph: Moved to a fallback model 2 times · Stall watch nudged 1 time

@@ -84,6 +84,17 @@ describe("board activity", () => {
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
+  it("opens a digest from automation Activity without falling back to a run for a missing digest id", async () => {
+    const digestId = "2026-12-08-1800";
+    const row = { kind: "automation", action: "digest-built", runId: "live", text: "Daily digest: 3 shipped, 1 waiting" } as const;
+    const read = fixture([event(1, { ...row, data: { digestId } }), event(2, { ...row, data: null })], {}, { live: "active" });
+    expect((await read({ filter: "automation", tabs: ["activity", "runs"] })).rows.map(({ text, target }) => ({ text, target }))).toEqual([
+      { text: row.text, target: null },
+      { text: row.text, target: { tab: "activity", digest: digestId } },
+    ]);
+    expect((await read({ filter: "automation", tabs: ["runs"] })).rows.every(({ target }) => target === null)).toBe(true);
+  });
+
   it("projects stall nudges and quiet edges with only their intended targets", async () => {
     const nudge = (n: number, after?: string) => event(n, {
       kind: "automation", action: "stall-nudged", actor: "conductor", itemId, runId: "live",

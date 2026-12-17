@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { routeKey, type BoardRoute } from "../src/shared/board-views";
+import { boardRouteSchema, routeKey, type BoardRoute } from "../src/shared/board-views";
 import { requestMove, type LeaveChoice } from "../src/ui/board/leave-guard";
 import { reduce, type BoardState } from "../src/ui/board/router";
 
 const activity = { tab: "activity", item: "WI-1", kind: "automations" } as const;
 const runs = { tab: "runs", run: "R-1" } as const;
+const digest = { tab: "activity", digest: "2026-12-08-1800" } as const;
 const snapshot = { scroll: 240 };
 const initial: BoardState<typeof snapshot> = { route: activity, back: null };
 
@@ -27,6 +28,7 @@ describe("routeKey", () => {
       { tab: "archive" }, { tab: "archive", run: "R-1" },
       { tab: "activity" }, activity, { tab: "activity", item: "WI-1" },
       { tab: "activity", run: "R-1" }, { tab: "activity", kind: "automations" },
+      digest, { tab: "activity", digest: "2026-12-08-1900" },
       { tab: "settings" }, { tab: "settings", section: "commands" },
       { tab: "settings", section: "commands", command: "lint" },
       { tab: "settings", section: "commands", new: true },
@@ -39,6 +41,13 @@ describe("routeKey", () => {
     expect(routeKey({ tab: "activity", item: "x,run:y" }))
       .not.toBe(routeKey({ tab: "activity", item: "x", run: "y" }));
   });
+});
+
+it("decodes a saved digest deep link, but not a missing or invalid digest key", () => {
+  expect(boardRouteSchema.parse({ tab: "activity", digest: "2026-12-08-1800" })).toEqual(digest);
+  expect(boardRouteSchema.safeParse({ tab: "activity", digest: "" }).success).toBe(false);
+  expect(boardRouteSchema.safeParse({ tab: "activity", digest: 1800 }).success).toBe(false);
+  expect(boardRouteSchema.safeParse({ tab: "archive", digest: digest.digest }).success).toBe(false);
 });
 
 describe("board reducer", () => {
@@ -61,6 +70,21 @@ describe("board reducer", () => {
     expect(reduce(state, { type: "back" })).toEqual({
       state: { route: activity, back: null }, restore: { tab: "activity", snapshot: { scroll: 240 } },
     });
+  });
+
+  it("opens a digest within Activity and restores the filtered feed snapshot on Back", () => {
+    const { state } = reduce(initial, { type: "go", route: digest, from: "activity", snapshot });
+    expect(state.route).toEqual(digest);
+    expect(reduce(state, { type: "back" })).toEqual({
+      state: { route: activity, back: null }, restore: { tab: "activity", snapshot },
+    });
+  });
+
+  it("returns to the digest from an item link without creating a Back entry for the same digest", () => {
+    const digestState = { route: digest, back: null };
+    expect(reduce(digestState, { type: "go", route: digest, from: "activity", snapshot }).state.back).toBeNull();
+    const { state } = reduce(digestState, { type: "go", route: { tab: "activity", item: "W1" }, from: "activity", snapshot });
+    expect(reduce(state, { type: "back" }).state.route).toEqual(digest);
   });
 
   it("clears the chip even when clicking the currently selected tab", () => {

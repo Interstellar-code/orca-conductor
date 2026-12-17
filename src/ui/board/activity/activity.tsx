@@ -3,6 +3,7 @@ import { ACTIVITY_FILTERS, type ActivityFilter } from "../../../shared/board-act
 import type { BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import type { BoardTabProps } from "../tabs";
+import { DigestView } from "./digest-view";
 import { Feed } from "./feed";
 import { Handoffs } from "./handoffs";
 import { useActivity } from "./use-activity";
@@ -11,6 +12,7 @@ import "./activity.css";
 type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number; through?: string | null; scrollScope?: string };
 
 export function ActivityTab({ scope, route, go, viewState, setViewState, refreshKey, readyTabs = ["activity"] }: BoardTabProps & { readyTabs?: BoardTab[] }) {
+  if (route.tab === "activity" && route.digest) return <DigestView id={route.digest} go={go} readyTabs={readyTabs} />;
   const saved = (viewState && typeof viewState === "object" ? viewState : {}) as View;
   const initial: { kind?: string; item?: string; run?: string } = route.tab === "activity" ? route : {};
   const kind = saved.kind ?? (ACTIVITY_FILTERS.find((entry) => entry === initial.kind) || "all");

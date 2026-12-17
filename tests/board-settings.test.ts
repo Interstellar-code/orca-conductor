@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { settingsReviewHost } from "../dev/settings-review-host";
 import { defaultFactorySettings, FactorySettingsSchema } from "../src/shared/factory-settings";
 import {
   applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, SETTINGS_TITLES, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
-import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
+import { isRegistered, SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 import type { SettingsReview } from "../src/shared/settings-review";
 import type { OrcaWorker } from "../src/worker/adapter";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
@@ -343,10 +344,66 @@ describe("Agents settings contract", () => {
   });
 });
 
+it("proposes notification and digest changes as one card and saves only after confirmation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "board-notify-settings-"));
+  const events = vi.fn<(event: string, value: unknown) => void>();
+  const host = settingsReviewHost(root, events);
+  try {
+    const current = await host.settings();
+    if (!current.ok) throw new Error(current.error.message);
+    const patches = [
+      { path: ["notifications", "gateWaits"], value: false },
+      { path: ["notifications", "escalations"], value: false },
+      { path: ["notifications", "escalationIssueComment"], value: true },
+      { path: ["notifications", "limits"], value: false },
+      { path: ["notifications", "duringQuietHours"], value: "send" },
+      { path: ["digest", "enabled"], value: false },
+      { path: ["digest", "at"], value: "20:30" },
+    ];
+    const proposal = { projectId: "web", revision: current.revision, patches };
+    for (const badTime of ["8:00", "24:00", "20:60"]) {
+      const invalid = validateSettingsPatches(current.settings, [{ path: ["digest", "at"], value: badTime }]);
+      expect(invalid).toEqual({ ok: false, issues: [{ path: ["digest", "at"], code: "bad_format" }] });
+      if (!invalid.ok) expect(settingsMessage(invalid.issues[0]!)).toEqual({ key: "board.settings.automations.quietTimeFormat" });
+      await expect(host.request("api.settingsReview", { ...proposal, patches: [{ path: ["digest", "at"], value: badTime }] }, "board"))
+        .rejects.toThrow("The settings changes are invalid.");
+    }
+
+    const proposed = Promise.resolve(host.request("api.settingsReview", proposal, "board"));
+    void proposed.catch(() => {});
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("settings-review-changed", null, undefined));
+    const file = join(root, ".conductor", "factory.json");
+    await expect(readFile(file, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(host.request("api.settingsReview", {}, "sidebar")).resolves.toBe(true);
+    const card = events.mock.calls.findLast(([name]) => name === "settings-review")?.[1] as SettingsReview;
+    expect(card.changes).toEqual([
+      { section: "Notifications", label: "A gate waits for me", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "An item escalates", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "Also comment on the GitHub issue", oldValue: "Off", newValue: "On" },
+      { section: "Notifications", label: "An agent runs out of credits", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "During quiet hours", oldValue: "Hold until the hours end", newValue: "Send at once" },
+      { section: "Notifications", label: "Something ships", oldValue: "On", newValue: "Off" },
+      { section: "Automations", label: "Daily digest at", oldValue: "18:00", newValue: "20:30" },
+    ]);
+    await host.request("api.answerSettingsReview", { projectId: "web", token: card.token, approve: true }, "sidebar");
+    await expect(proposed).resolves.toMatchObject({ ok: true });
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+      notifications: { gateWaits: false, escalations: false, escalationIssueComment: true, limits: false, duringQuietHours: "send" },
+      digest: { enabled: false, at: "20:30" },
+    });
+  } finally {
+    host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 describe("Settings registration and messages", () => {
   it("accounts for each design section exactly once", () => {
     const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "notifications")).toMatchObject({ title: "Notifications", group: "factory" });
+    expect(isRegistered("notifications")).toBe(true);
+    expect(isRegistered("commands")).toBe(false);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([

@@ -34,6 +34,7 @@ import { clientPathsFile, installClientCommand, writeCurrent } from "./client-in
 import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { Decider } from "./decisions";
+import { createDigester, type DigestService } from "./digest";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
 import { EventLog } from "./event-log";
 import { createOverviewHistory } from "./board-overview-history";
@@ -44,7 +45,7 @@ import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
-import { createQuietHoursReader, createQuietReconciler, startHold } from "./start-hold";
+import { createQuietHoursReader, createQuietReconciler, quietNow, startHold } from "./start-hold";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -64,6 +65,8 @@ import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
+import { createGithubClient } from "./github";
+import { createNotifier } from "./notify";
 import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
@@ -406,11 +409,60 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         },
       }, scope),
     });
+    const notifier = createNotifier({
+      adapter, eventLog, store: workItems, stateDir: store.dir, now: () => new Date(), log,
+      github: ({ repository, cwd }) => createGithubClient({ repository, cwd }),
+      projectPath: async (projectId) => {
+        const selected = await factoryRoot(adapter, { projectId });
+        return selected.ok ? selected.root : undefined;
+      },
+      readSettings: async (projectId) => {
+        const selected = await factoryRoot(adapter, { projectId });
+        if (!selected.ok) return undefined;
+        const result = await readFactorySettings(selected.root);
+        return result.ok ? result.settings : undefined;
+      },
+      quietNow: (projectId, now) => quietNow({
+        quietHours: async (id) => {
+          const selected = await factoryRoot(adapter, { projectId: id });
+          return selected.ok ? quiet.read(id, selected.root) : defaultFactorySettings().quietHours;
+        },
+      }, projectId, now),
+    });
+    closers.push(() => notifier.stop());
+    const reportNotifyError = (error: unknown) => log(`Factory notifications: ${error instanceof Error ? error.message : String(error)}`);
+    await notifier.drain().catch(reportNotifyError);
+    if (cancelled) throw cancelledError;
+    const digester = createDigester({
+      stateDir: store.dir, notifier, eventLog, store: workItems, now: () => new Date(),
+      async projects() {
+        const projects = await localFactoryProjects(orca);
+        const defaultDigest = defaultFactorySettings().digest;
+        return Promise.all(projects.map(async ({ projectId, projectName, projectPath }) => {
+          const settings = await readFactorySettings(projectPath);
+          return { projectId, name: projectName, digest: settings.ok ? settings.settings.digest : defaultDigest };
+        }));
+      },
+      approvalCards: (items) => approvalReads.activityCards({ allProjects: true }, items),
+    });
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, intakePorts);
+    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
     closers.push(attached.stop);
+    if (cancelled) throw cancelledError;
+    const previousEventChange = eventLog.onChange;
+    eventLog.onChange = (event) => {
+      previousEventChange?.(event);
+      void notifier.onEvents().catch(reportNotifyError);
+    };
+    closers.push(engine.onTick("notify", () => notifier.drain().catch(reportNotifyError)));
+    const digestTick = () => digester.tick().catch((error: unknown) => {
+      log(`Factory digest: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    const notifyTimer = setInterval(() => { void digestTick(); }, 60_000);
+    closers.push(() => clearInterval(notifyTimer));
+    await digestTick();
     if (cancelled) throw cancelledError;
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
@@ -578,7 +630,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
-  skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, intakePorts?: ActivateOptions["intakePorts"]) {
+  skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = () => factoryProjectRows(orca);
   const listProjects = () => localFactoryProjects(orca);
@@ -794,8 +846,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
-    "capabilityCatalog", "capacity", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "limits", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
+    "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
+    "intakePending", "intakeStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
@@ -1096,7 +1148,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyTeamProblem: (title, message) => adapter.notify(title, message),
+    notifyTeamProblem: async (title, message) => { await adapter.notify(title, message); },
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
@@ -1149,7 +1201,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { api, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };

@@ -252,7 +252,7 @@ The following sections have defaults even when absent. Sections at their default
 - `notifications` (default `{ "gateWaits": true, "escalations": true, "limits": true, "escalationIssueComment": false, "duringQuietHours": "hold" }`).
 - `skills` (default `{ "stageCheck": "escalate" }`).
 
-Digest and notifications settings are reserved for later features; their presence does not enable those features in this build. See [Skills scan](#skills-scan) and [Quiet hours and stall watch](#quiet-hours-and-stall-watch) for active settings.
+See [Notifications and daily digest](#notifications-and-daily-digest), [Skills scan](#skills-scan), and [Quiet hours and stall watch](#quiet-hours-and-stall-watch) for these settings.
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. A valid pause stops claims and background audit replay. `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."). Explicit Add and Send still work and can record their own confirmed effects. Corrupt or unreadable pause or settings state fails closed with exit `1`; a precheck may record an operational error without replaying intake audits.
 
@@ -302,13 +302,23 @@ In **Factory Board › Settings › Automations**, configure each project's quie
 
 **Quiet hours** are off by default, with `22:00` to `07:00` prefilled. Times are local to the Mac, in `HH:MM`; a window can cross midnight, and equal times make it empty. During the window, new stages, rework, retries, decision blocks, commands, queued starts and intake sweep claims and routes wait. Manual requests and owner routing decisions can still be recorded. A sweep already admitted finishes its claim. Held work starts automatically after the window, in queue order; no Resume is needed. Pause takes precedence if both apply.
 
-Running teams and commands continue, as do PR checks, staffing and limit recovery. Gates still wait for you: your decision can be recorded, but its continuation waits. The gate-timeout and stage escalate-after clocks do not run in quiet hours; after the window, unfinished items get a fresh clock from its end. Stall watch continues during quiet hours. Notification delivery is not part of this feature.
+Running teams and commands continue, as do PR checks, staffing and limit recovery. Gates still wait for you: your decision can be recorded, but its continuation waits. The gate-timeout and stage escalate-after clocks do not run in quiet hours; after the window, unfinished items get a fresh clock from its end. Stall watch continues during quiet hours. Notifications are held until quiet hours end by default.
 
 `orca-conductor intake pending` and `orca-conductor factory pending` exit `4` during quiet hours, reporting `paused: false` and `pausedReason: "quiet-hours"`; a paused project reports pause instead. `factory status` shows the hold and its end. The Board and sidebar show a quiet-hours banner, and Activity records the beginning and end of each window.
 
 **Stall watch** runs as **Conductor · no agent** for factory teams, not ad hoc runs. It is on by default: after 15 minutes without progress it nudges the lead, again after 30 minutes, and escalates as `stalled` after 45 minutes. The silence window and number of nudges are project settings; a busy lead is not interrupted and an unsent nudge is retried. Progress includes board posts, task and member changes, file claims and meaningful screen or chat changes; a moving spinner or timer alone does not count. Progress resets the silence episode. Time paused, waiting for the owner or a model reset, or with the worker stopped does not count as watched silence.
 
 A stalled escalation leaves the team running and offers **Take over**, not Retry. Each delivered nudge appears in Activity. The lead decides how to respond; stall watch does not restart or reassign the team.
+
+### Notifications and daily digest
+
+In **Factory Board › Settings › Notifications**, choose whether gate waits, escalations and credit limits send Orca notifications. Changes are drafts until you review them and confirm in the Conductor sidebar. By default, notifications wait until quiet hours end; turn off **Hold until the hours end** to send them during quiet hours. A paused factory outside quiet hours still sends notifications. Several due notifications can be combined into one summary.
+
+The escalation row also offers **Also comment on the GitHub issue**. It is off by default because the comment is public; when enabled, an escalated GitHub item gets a fixed comment explaining why it needs a decision. Manual items do not get a comment. A comment failure does not block the Orca notification.
+
+The daily digest includes shipped work and items waiting for you, grouped by project. Set its time and switch in **Settings › Automations**; the default is 18:00 local time. **Something ships** in Notifications controls the same digest switch. Open its Activity row to see the digest. `orca-conductor digest` prints the latest digest; `orca-conductor digest --send` builds and sends one now. The notification outbox and saved digests are machine state in this Conductor install's data directory under `~/.orca-conductor/`, not in a repository. The latest 14 digests are kept.
+
+Notifications are nudges; Approvals and Activity are the records. A notification may be lost while Orca is closed, and neither a click target nor a sound is promised.
 
 ### Routing rules
 

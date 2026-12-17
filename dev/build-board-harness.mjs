@@ -1,12 +1,29 @@
 // Bundle a board frame and its dev-only Orca bridge without building the plugin.
 import { readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const here = (path) => new URL(path, import.meta.url);
 const options = { bundle: true, write: false, outdir: "board-harness-build", platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: true };
+const notifyRegistryFixture = {
+  name: "fixture-notify-registry",
+  setup(builder) {
+    builder.onLoad({ filter: /board\/settings\/sections\/index\.ts$/ }, async ({ path }) => ({
+      loader: "ts",
+      resolveDir: dirname(path),
+      contents: `${await readFile(path, "utf8")}
+        const fixture = new URLSearchParams(location.search).get("scenario");
+        const omitted = fixture === "block-gate-notify-hidden" ? "notifications"
+          : fixture === "notifications-no-quiet-section" ? "automations" : null;
+        const index = SETTINGS_SECTIONS.findIndex(section => section.id === omitted);
+        if (index >= 0) SETTINGS_SECTIONS.splice(index, 1);
+      `,
+    }));
+  },
+};
 const [entry, fake, styles, boardStyles, overviewStyles, runsStyles, workstreamsStyles, xyflowStyles, reportStyles, teamStyles] = await Promise.all([
-  build({ ...options, entryPoints: [fileURLToPath(here(process.argv[3] === "production" ? "../src/ui/factory-board.tsx" : "board-harness.tsx"))] }),
+  build({ ...options, plugins: [notifyRegistryFixture], entryPoints: [fileURLToPath(here(process.argv[3] === "production" ? "../src/ui/factory-board.tsx" : "board-harness.tsx"))] }),
   build({ ...options, entryPoints: [fileURLToPath(here("fake-board-orca.js"))] }),
   readFile(here("../src/ui/styles.css"), "utf8"),
   readFile(here("../src/ui/board/board.css"), "utf8"),

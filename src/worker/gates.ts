@@ -470,6 +470,14 @@ export function createGateService({ items, state, writer, approvals, project, cl
       if (result.state?.gateOutcome?.operationId !== operationId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       action.next = { ...target, linkId: edge.id, visit: result.state.visit!, effectId: result.state.pendingEffect?.id,
         ...(ship && { endHere: true }) };
+      // A gate that opens straight after this one needs its own wait event, or F18 sends no notification for it.
+      if (result.state.visit !== flow.visit && result.status === "needs" && result.state.awaiting?.code === "gate-waiting"
+        && targetBlock.kind === "gate" && gateRequiresApproval(targetBlock, effective.gates)) {
+        const loaded = current.flows[target.workstream];
+        const name = loaded && "flow" in loaded ? loaded.flow.name : target.workstream;
+        result.events.push({ kind: "conductor", action: "gate-waiting", actor: "conductor", operationId: `gate-waiting:${result.state.visit}`, at,
+          text: `${itemLabel(item)} waits at ${targetBlock.title}`, meta: `${name} › ${targetBlock.title}` });
+      }
       const outcome = outcomeFor(item, result, action, {
         kind: "you", action: kind === "approved" ? "gate-approved" : "gate-sent-back", actor: "user",
         text: kind === "approved" ? `You approved ${itemLabel(item)} at ${gate.title}` : `You sent ${itemLabel(item)} back to ${targetBlock.title}`,

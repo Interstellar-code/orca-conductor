@@ -1,0 +1,158 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Workstreams":
+    - navigation "Workstreams":
+      - button "Development" [pressed]
+      - button "Docs"
+      - button "Support"
+    - button "Edit flow" [disabled] [pressed]
+    - button "New workstream" [disabled]
+    - text: Saved /fixtures/web/.conductor/workstreams/development.flow.json
+    - checkbox "Show runs" [checked]
+    - text: Show runs
+    - complementary "Blocks":
+      - heading "Blocks" [level=3]
+      - button "Team stage A Conductor team does the work":
+        - strong: Team stage
+        - text: ""
+      - 'button "Decision Yes or no: rules or the team lead decide"':
+        - strong: Decision
+        - text: ""
+      - button "Approval gate You approve, or send it back":
+        - strong: Approval gate
+        - text: ""
+      - 'button "Command Run a script, or check it: yes or no"':
+        - strong: Command
+        - text: ""
+      - button "End Where an item leaves":
+        - strong: End
+        - text: ""
+      - text: Drag a block onto the canvas, or click to add it. Link blocks by dragging from a dot, or with “Leads to” in the block's panel. A diamond's green dot is yes and its amber dot is no; a no branch can point back to an earlier stage. Select a link and press Delete to remove it.
+    - complementary "Running now":
+      - heading "Running now" [level=3]
+      - button "Stage 1 Planning 1 item · working" [disabled]:
+        - strong: Stage 1 Planning
+        - text: ""
+      - button "Plan approval 1 item · needs you" [disabled] [pressed]:
+        - strong: Plan approval
+        - text: ""
+      - button "Stage 2 Build 1 item · working" [disabled]:
+        - strong: Stage 2 Build
+        - text: ""
+      - heading "Glow" [level=4]
+      - text: working waiting needs you escalated Development now 4 stages · 1 decision · 1 command · 2 gates · 3 items in flight
+    - group "Canvas navigation":
+      - button "Pan left": ←
+      - button "Pan up": ↑
+      - button "Pan down": ↓
+      - button "Pan right": →
+      - button "Fit"
+      - button "Zoom out": −
+      - button "Zoom in": +
+    - group "Workstream flow":
+      - application:
+        - img:
+          - group "Intake → Planning"
+        - img:
+          - group "Planning → Plan check"
+        - img:
+          - group "Plan check → Plan approval": complete
+        - img:
+          - group "Plan check → Planning": gaps · rework
+        - img:
+          - group "Plan approval → Build": approved
+        - img:
+          - group "Plan approval → Planning": changes
+        - img:
+          - group "Build → Tests pass?"
+        - img:
+          - group "Tests pass? → QA": passed
+        - img:
+          - group "Tests pass? → Build": rework · up to 2 rounds
+        - img:
+          - group "QA → Release gate"
+        - img:
+          - group "Release gate → Release": approved
+        - img:
+          - group "Release gate → QA": changes
+        - img:
+          - group "Release → Shipped"
+        - button "Intake":
+          - strong: Intake
+          - text: features and ideas
+        - button "Planning":
+          - strong: Planning
+          - text: Stage 1 plan-review Team lead decides 1 item · working
+        - button "Plan check":
+          - strong: Plan check
+          - text: Is the plan complete? Sent to you
+        - button "Plan approval" [pressed]:
+          - strong: Plan approval
+          - text: You · 1 day 1 item · needs you
+        - button "Build":
+          - strong: Build
+          - text: Stage 2 plan-build codegraph Team lead decides 1 item · working
+        - button "Tests pass?":
+          - strong: Tests pass?
+          - text: unit
+        - button "QA":
+          - strong: QA
+          - text: Stage 3 qa-live orca-cli Team lead decides
+        - button "Release gate":
+          - strong: Release gate
+          - text: You · 1 day
+        - button "Release":
+          - strong: Release
+          - text: Stage 4 release Command
+        - button "Shipped":
+          - strong: Shipped
+          - text: tag and release
+    - paragraph: Glowing blocks hold work. Select a team block for its summary. Teams are edited in the Teams tab.
+    - text: ✎ Editing
+    - textbox "Workstream name": Development
+    - text: "File: /fixtures/web/.conductor/workstreams/development.flow.json"
+    - status: No changes yet
+    - button "Preview delete impact"
+    - button "Clone"
+    - button "Done"
+    - complementary "Plan approval":
+      - button "Close": ×
+      - heading "Plan approval" [level=3]
+      - text: Name
+      - textbox "Name": Plan approval
+      - paragraph: "Approved by: You"
+      - text: Plan approval Escalate after
+      - combobox "Escalate after":
+        - option "4 h"
+        - option "1 day" [selected]
+        - option "3 days"
+        - option "Other…"
+      - paragraph: "If you have not answered by then, it comes back to you as an escalation. The gate stays open: nothing is approved on its own."
+      - text: Approved leads to
+      - combobox "Approved leads to":
+        - option "(not linked)"
+      - text: Changes go back to
+      - combobox "Changes go back to":
+        - option "(not linked)"
+      - heading "Items here now" [level=4]
+      - list:
+        - listitem: /#\d+ Review plan/
+      - button "Duplicate"
+      - button "Remove block"

@@ -173,7 +173,7 @@ async function createHarness(opts: {
   const releaseCodes = [...(opts.releaseExitCodes ?? [0])];
 
   vi.spyOn(adapter, "send").mockResolvedValue(true);
-  vi.spyOn(adapter, "notify").mockResolvedValue(undefined);
+  vi.spyOn(adapter, "notify").mockResolvedValue({ ok: true });
   vi.spyOn(adapter, "rename").mockResolvedValue();
   vi.spyOn(adapter, "listWorkspaces").mockImplementation(async () =>
     worktreeCreated

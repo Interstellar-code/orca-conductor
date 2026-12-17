@@ -95,6 +95,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Work items: label, status, title, stage, project, runs
   ${CLIENT_BIN} events [--limit <n>] [--item <id>] [--run <id>] [--kind <kind>] [--before <id>]
                                                  Factory events: kind, text, item and run, newest first
+  ${CLIENT_BIN} digest [--send] [--json]         Print the latest digest; --send builds and queues one now
   ${CLIENT_BIN} limits [--json]                  List this machine's active model limits, earliest expiry first
   ${CLIENT_BIN} limits clear <model|key>         Clear one limit by its exact launch model or agent:model key
                                                  Model aliases are not merged

@@ -20,7 +20,8 @@ export function reduce<Snapshot>(state: BoardState<Snapshot>, action: BoardActio
   switch (action.type) {
     case "go": {
       const route = normalizeBoardRoute(action.route);
-      const back = action.from === state.route.tab && action.from !== route.tab
+      const digestMove = state.route.tab === "activity" && route.tab === "activity" && state.route.digest !== route.digest;
+      const back = action.from === state.route.tab && (action.from !== route.tab || digestMove)
         ? { from: action.from, route: state.route, snapshot: action.snapshot }
         : null;
       return { state: { route, back } };

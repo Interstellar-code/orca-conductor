@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../src/shared/board-settings";
 import { FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
 import type { OrcaWorker } from "../src/worker/adapter";
@@ -5,10 +7,25 @@ import { SWAP_STRATEGY } from "../src/worker/fallback";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
 import { boardAgentSettings } from "./board-limits-fixtures";
+import { setNotifyFixture } from "./board-notify-fixtures";
 
 export async function seedLimitsSettings(root: string, scenario: string) {
   if (!scenario.startsWith("agents") || scenario === "agents-no-chains") return;
   const result = await updateFactorySettings(root, current => boardAgentSettings(scenario, current));
+  if (!result.ok) throw new Error(result.error.message);
+}
+
+export async function seedNotificationSettings(root: string, scenario: string) {
+  if (scenario === "notifications-file-damaged") {
+    await mkdir(join(root, ".conductor"), { recursive: true });
+    await writeFile(join(root, ".conductor", "factory.json"), "{\n  \"version\": ");
+    return;
+  }
+  const result = await updateFactorySettings(root, current => {
+    const settings = { ...current, quietHours: { ...current.quietHours }, notifications: { ...current.notifications }, digest: { ...current.digest } };
+    setNotifyFixture(scenario, settings);
+    return settings;
+  });
   if (!result.ok) throw new Error(result.error.message);
 }
 

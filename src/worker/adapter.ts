@@ -712,8 +712,13 @@ export class OrcaAdapter {
     await this.orca.host.call("terminal.close", { terminalId }).catch(() => this.runCli(["terminal", "close", "--terminal", terminalId]));
   }
 
-  async notify(title: string, body?: string): Promise<void> {
-    await this.orca.host.call("notifications.show", { title, ...(body ? { body: cutText(body, 1000) } : {}) }).catch(() => undefined);
+  async notify(title: string, body?: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await this.orca.host.call("notifications.show", { title, ...(body ? { body: cutText(body, 1000) } : {}) });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   async openFile(workspaceId: string, path: string): Promise<void> {
