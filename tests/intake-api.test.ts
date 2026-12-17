@@ -42,6 +42,7 @@ let focusedProject = "first";
 let secondProject: string;
 let extraProjects: { id: string; path: string; name: string; hostId: string; hidden?: boolean }[];
 let allProjects: boolean;
+let storedPreferences: Map<string, unknown>;
 let calls: Map<string, PanelHandler>;
 let post: Mock<OrcaWorker["panels"]["post"]>;
 let remote: Map<number, GithubIssue>;
@@ -90,8 +91,9 @@ function host(): OrcaWorker {
     },
     commands: { register }, hooks: { on: register }, events: { on: register },
     panels: { handle: (name, handler) => { calls.set(name, handler); return { dispose() { calls.delete(name); } }; }, post },
-    storage: { get: async (key) => key === "panel.allProjects" ? allProjects : null, set: async (key, value) => {
+    storage: { get: async (key) => key === "panel.allProjects" ? allProjects : storedPreferences.get(key) ?? null, set: async (key, value) => {
       if (key === "panel.allProjects") allProjects = value === true;
+      else storedPreferences.set(key, value);
     } }, settings: { get: async () => null }, log: () => {},
   };
 }
@@ -126,6 +128,7 @@ beforeEach(async () => {
   focusedProject = "first";
   extraProjects = [];
   allProjects = false;
+  storedPreferences = new Map();
   firstProject = join(home, "first");
   secondProject = join(home, "second");
   await settings(firstProject);
@@ -158,6 +161,17 @@ afterEach(async () => {
 
 const dashboard = { panel: { id: "dash", surface: "panel", contributionId: "dashboard" } } as never;
 const editor = { panel: { id: "editor", surface: "editor", contributionId: "factory-board" } } as never;
+
+it("stores the Overview tip dismissal in Orca preferences across worker activations", async () => {
+  await start();
+  const tip = () => calls.get("api.boardOverviewTip")!;
+  await expect(tip()({}, editor)).resolves.toBe(false);
+  await expect(tip()({ dismissed: true }, dashboard)).rejects.toThrow("only available in the Factory Board");
+  await expect(tip()({ dismissed: true }, editor)).resolves.toBe(true);
+  deactivate();
+  await start();
+  await expect(tip()({}, editor)).resolves.toBe(true);
+});
 
 async function readReview() {
   const offset = post.mock.calls.length;
@@ -588,12 +602,12 @@ it.each(["decline", "project", "root", "settings", "expiry", "disconnect", "rest
   } finally { clock?.mockRestore(); }
 });
 
-async function proposeBulk(action: "pause" | "resume" = "pause", signal?: AbortSignal) {
+async function proposeBulk(action: "pause" | "resume" = "pause", signal?: AbortSignal, projectId?: string) {
   const postReview = gate();
   post.mockImplementation((name) => {
     if (name === "bulk-factory-review-changed") postReview.open();
   });
-  const result = calls.get("api.proposeBulkFactory")!({ action }, {
+  const result = calls.get("api.proposeBulkFactory")!({ action, ...(projectId && { projectId }) }, {
     panel: { id: "editor", surface: "editor", contributionId: "factory-board" }, signal,
   } as never) as Promise<BulkFactoryResult | null>;
   const settled = result.then((value) => ({ value }), (error) => ({ error }));
@@ -625,7 +639,7 @@ it("binds the exact local catalog to one dashboard token, not a Board request, s
     { panel: { id: "other", surface: "panel", contributionId: "factory-board" } }]) {
     await expect(handle("proposeBulkFactory")({ action: "pause", panel: editor }, context as never)).rejects.toThrow("only available in the Factory Board");
   }
-  await expect(handle("proposeBulkFactory")({ action: "pause", projectId: "second" }, editor)).rejects.toThrow();
+  await expect(handle("proposeBulkFactory")({ action: "pause", projectIds: ["second"] }, editor)).rejects.toThrow();
   for (const context of [editor, {}, { panel: { id: "dash", surface: "panel", contributionId: "other" } }]) {
     expect(() => handle("bulkFactoryReview")({}, context as never)).toThrow("sidebar");
   }
@@ -669,6 +683,51 @@ it("binds the exact local catalog to one dashboard token, not a Board request, s
   ] } });
   expect(pause.mock.calls.map(([selector, via]) => [selector, via])).toEqual([[{ projectId: "first" }, "panel"], [{ projectId: "second" }, "panel"]]);
   await expect(handle("answerBulkFactory")(decision, dashboard)).rejects.toThrow("expired or changed");
+});
+
+it("reviews exactly one factory, then resumes it in All projects without touching the other factories", async () => {
+  await start();
+  const state = new FactoryState(root, namespace);
+  const answer = calls.get("api.answerBulkFactory")!;
+  const pause = await proposeBulk("pause", undefined, "first");
+  expect(pause.review).toMatchObject({ projectId: "first", action: "pause", projects: [{ projectId: "first", paused: false }] });
+  expect(await state.isPaused("first")).toMatchObject({ paused: false });
+  await answer(pause.decision, dashboard);
+  expect(await pause.settled).toMatchObject({ value: { matchingCatalog: true, projects: [{ projectId: "first", paused: true }] } });
+  await expect(answer(pause.decision, dashboard)).rejects.toThrow("expired or changed");
+
+  const resume = await proposeBulk("resume", undefined, "first");
+  focusedProject = "second";
+  allProjects = true;
+  await thirdProject(); // A single-project review doesn't depend on unrelated catalog entries.
+  await answer(resume.decision, dashboard);
+  expect(await resume.settled).toMatchObject({ value: { matchingCatalog: true, projects: [{ projectId: "first", paused: false }] } });
+  for (const id of ["second", "third"]) expect(await state.isPaused(id)).toMatchObject({ paused: false });
+});
+
+it.each(["decline", "expiry", "state changed", "wrong project focused"])("does not apply a single-project pause after %s", async (reason) => {
+  await start();
+  const { settled, decision } = await proposeBulk("pause", undefined, "first");
+  const state = new FactoryState(root, namespace);
+  if (reason === "state changed") {
+    await state.setPaused("first", true, at);
+    await state.setPaused("first", false, at);
+  }
+  if (reason === "wrong project focused") focusedProject = "second";
+  const clock = reason === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000) : undefined;
+  try {
+    const answer = calls.get("api.answerBulkFactory")!;
+    if (reason === "decline") {
+      await expect(answer({ ...decision, approve: false }, dashboard)).resolves.toBeNull();
+      expect(await settled).toEqual({ value: null });
+    } else {
+      const expected = reason === "expiry" ? "review expired" : reason === "state changed" ? "state changed" : "Focus the reviewed project";
+      await expect(answer(decision, dashboard)).rejects.toThrow(expected);
+      expect(await settled).toMatchObject({ error: { message: expect.stringContaining(expected) } });
+    }
+    await expect(answer(decision, dashboard)).rejects.toThrow("expired or changed");
+    for (const id of ["first", "second"]) expect(await state.isPaused(id)).toMatchObject({ paused: false });
+  } finally { clock?.mockRestore(); }
 });
 
 it.each(["decline", "expiry", "disconnect", "restart", "catalog", "root", "scope round trip", "pause generation"])(

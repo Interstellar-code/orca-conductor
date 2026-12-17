@@ -967,6 +967,18 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     await openDashboard();
     return null;
   });
+  const overviewTip = orca.panels.handle("api.boardOverviewTip", async (input, context) => {
+    requireBoard(context);
+    const key = "board.overviewTipDismissed";
+    if (input && typeof input === "object" && Object.keys(input).length === 0 && !Array.isArray(input)) {
+      return (await orca.storage.get(key)) === true;
+    }
+    if (!input || typeof input !== "object" || Object.keys(input).length !== 1 || !("dismissed" in input) || input.dismissed !== true) {
+      throw new Error("Invalid overview tip preference.");
+    }
+    await orca.storage.set(key, true);
+    return true;
+  });
   // Without a verified cleanup port a Stop could park an item with no way to finish cleanup or Return.
   const stopUnavailable = "Stop is unavailable until Orca can verify agent cleanup.";
   const stopReady = orca.panels.handle("api.stopReady", (_input, context) => fromPanel(context) && !!stop);
@@ -1081,7 +1093,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     changed: postChanged,
     lockout: lockoutFile(store.dir, orca.log), log: (message) => orca.log(message),
   });
-  const bulkFactoryReview = registerBulkFactoryReview(orca, factoryState, owner, api, fromBoard);
+  const bulkFactoryReview = registerBulkFactoryReview(orca, factoryState, owner, api, fromBoard, async () => {
+    const project = await factoryRoot(adapter);
+    return project.ok ? project.projectId : null;
+  });
   await owner.recoverQueueBriefs();
   owner.registerPanels(orca.panels);
   const runChanges = publishRunChanges(store, workItems, (runs) => {
@@ -1256,6 +1271,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       settingsReviews.stop();
       workstreamDrafts.dispose();
       bulkFactoryReview.stop();
+      overviewTip.dispose();
       owner.dispose();
       stopSweep();
       retention.stop();
