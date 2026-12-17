@@ -28,7 +28,7 @@ On macOS, the Software Factory takes manual requests or labelled GitHub issues a
 
 The **Conductor sidebar** is live:
 
-- **Overview** shows project counts, work waiting for you, live teams and up to five direct runs. Recent activity combines routine intake sweeps by project; the Factory Board’s Activity tab keeps each sweep. Pause or resume the focused project from the header.
+- **Overview** shows project counts, work waiting for you, live teams and up to five direct runs. Recent activity combines routine intake sweeps into one row; the Factory Board’s Activity tab keeps each sweep. Pause or resume the focused project from the header.
 - **Inbox** shows pending manual requests and GitHub intake. Prepare actions in **Factory Board → Inbox** and confirm them in the Conductor sidebar.
 - **Approvals** gathers briefs, gates, decisions, routes and escalations that need an owner action.
 - **Runs** starts or adopts an ad hoc team, pins the run in this workspace, and lists scoped runs. Open a row for its run report, or use `orca-conductor report <lead|run> [--open]`.
