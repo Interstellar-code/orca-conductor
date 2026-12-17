@@ -5,6 +5,8 @@ import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
+import { notifyFixtureRoute } from "./board-notify-fixtures";
+import { fakeBoardNotify } from "./fake-board-notify";
 import { editItems } from "./board-workstream-edit-fixtures";
 import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView, quietActivityPage } from "./board-fixtures";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
@@ -88,9 +90,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
+  const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
-  const edit = requested?.startsWith("edit-") || requested?.startsWith("ws-block-skill-") ? fakeWorkstreamEdit(requested?.startsWith("ws-block-skill-") ? "edit-clean" : requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
+  const editCase = requested?.startsWith("edit-") ? requested
+    : requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
+  const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
   const requests = [];
@@ -228,7 +233,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
-  let boardRoute = initialRoute ? JSON.parse(initialRoute) : scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null;
+  const notifyRoute = notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
@@ -239,7 +245,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   window.__boardRequests = requests;
   window.__overviewRequests = overviewRequests;
   window.__boardFixture = {
-    scenario, projects: fixture.projects,
+    scenario, projects: fixture.projects, notifyRoute,
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
@@ -299,7 +305,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.agentModels": return limits.models(input.agent);
           case "api.installedAgents": return [];
           case "api.fallbackChains": return limits.chains(settingsFor(input.projectId));
-          case "api.settingsReview": return limits.refusal();
+          case "api.notifications": return notify.notifications(input);
+          case "api.digest": return notify.digest(input);
+          case "api.digestRows": return notify.digestRows();
+          case "api.settingsReview": return notify.review(limits.refusal);
+          case "api.cancelSettingsReview":
+            if (scenario === "notifications-saving") return notify.cancel();
+            break;
           case "api.skills":
             if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
@@ -362,7 +374,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (input.runId !== params.get("stop-review")) throw new Error("Run is no longer eligible.");
             return null;
           case "api.openConductorPanel":
-            if (params.get("open-panel") === "error" || scenario === "bulk-open-error") throw new Error("Sidebar unavailable.");
+            if (params.get("open-panel") === "error" || scenario === "bulk-open-error" || scenario === "notifications-saving") throw new Error("Sidebar unavailable.");
             return null;
           case "api.bulkFactoryBusy": return bulkBusy;
           case "api.proposeBulkFactory": {
@@ -594,6 +606,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            const digestRow = notify.activityRow(input);
+            if (digestRow) {
+              const page = activityPage(input, false);
+              return { ...page, rows: [digestRow, ...page.rows] };
+            }
             if (scenario === "stall-rows") return quietActivityPage(input);
             const limitActivity = limits.activity(input);
             if (limitActivity) return limitActivity;

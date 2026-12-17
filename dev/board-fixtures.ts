@@ -9,6 +9,7 @@ import { projectDirectRuns, type BoardRunRow } from "../src/worker/board-runs-ap
 import type { TeamsView } from "../src/ui/board/teams";
 import { atOnceAgents, boardCapacityScenarios } from "./board-capacity-fixtures";
 import { boardAgentSettings, boardLimitsScenarios, limitsApproval } from "./board-limits-fixtures";
+import { boardNotifyScenarios, setNotifyFixture } from "./board-notify-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 import { skillMissingApproval } from "../tests/fixtures/approvals-view";
 import { buildSkillsGivenTo, type SkillsScan, type SkillsView } from "../src/shared/skills";
@@ -32,6 +33,7 @@ export const scenarios = [
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
   ...boardLimitsScenarios,
+  ...boardNotifyScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
@@ -152,7 +154,7 @@ export function fixtureFor(scenario: BoardScenario) {
       sweep: { state: paused ? "off" : "waiting", pausedReason: hold?.reason ?? null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error" || scenario === "capacity-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
+    if (scenario === "settings-error" || scenario === "capacity-file-damaged" || scenario === "notifications-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     if (scenario === "skills-on-missing-warn") settings.skills.stageCheck = "warn";
@@ -174,6 +176,7 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     const state = status(id);
     const resolved = boardAgentSettings(scenario, settings);
+    setNotifyFixture(scenario, resolved);
     if (state.ok && (state.hold?.reason === "quiet-hours" || scenario === "paused-wins")) resolved.quietHours = { enabled: true, from: "22:00", to: "07:00" };
     if (scenario === "stall-off") resolved.stallWatch = { enabled: false, silentMinutes: 15, maxNudges: 2 };
     if (["automations-quiet-on", "automations-quiet-invalid", "gates-three-limits-quiet"].includes(scenario)) resolved.quietHours.enabled = true;
@@ -194,7 +197,7 @@ export function fixtureFor(scenario: BoardScenario) {
   }
   function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
     let cards: ApprovalCard[] = [];
-    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting") && (input.allProjects || input.projectId === projectId)) {
+    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting" || scenario.startsWith("digest-") || scenario === "activity-digest-row") && (input.allProjects || input.projectId === projectId)) {
       const base = {
         revision: "1", project: { id: projectId, name: "web", path: null }, where: { workstream: null, stage: null, text: "" },
         item: null, since: ago(5), waitingSeconds: 300, continuation: null, escalation: null, decision: null, route: null,

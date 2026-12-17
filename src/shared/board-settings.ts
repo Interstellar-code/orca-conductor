@@ -13,7 +13,7 @@ const text = (value: unknown): string => Array.isArray(value) ? (value.length ? 
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
 const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 const agentId = FactorySettingsSchema.shape.agents.unwrap().keyType;
 const agentSegment = (segment: string) => agentId.safeParse(segment).success;
@@ -60,6 +60,13 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["quietHours", "to"], "automations", "Quiet hours to", text],
     [["stallWatch", "enabled"], "automations", "Stall watch", text],
     [["stallWatch", "silentMinutes"], "automations", "Stall watch after", (value: unknown) => `${value} min`],
+    [["notifications", "gateWaits"], "notifications", "A gate waits for me", text],
+    [["notifications", "escalations"], "notifications", "An item escalates", text],
+    [["notifications", "escalationIssueComment"], "notifications", "Also comment on the GitHub issue", text],
+    [["notifications", "limits"], "notifications", "An agent runs out of credits", text],
+    [["notifications", "duringQuietHours"], "notifications", "During quiet hours", (value: unknown) => value === "send" ? "Send at once" : "Hold until the hours end"],
+    [["digest", "enabled"], "notifications", "Something ships", text],
+    [["digest", "at"], "automations", "Daily digest at", text],
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
@@ -178,6 +185,7 @@ export function settingsMessage({ path, code }: SettingsIssue): {
     if (code === "bad_format") return { key: "board.settings.automations.quietTimeFormat" };
     if (code === "not_allowed") return { key: "board.settings.automations.quietDifferentTimes" };
   }
+  if (path[0] === "digest" && path[1] === "at" && code === "bad_format") return { key: "board.settings.automations.quietTimeFormat" };
   if (samePath(path, labelPath) && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
   if (samePath(path, repositoryPath) && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
   if (path[0] === "agents" && path[2] === "limitPhrases") {
