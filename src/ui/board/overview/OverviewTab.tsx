@@ -25,7 +25,7 @@ export function OverviewTab(props: OverviewProps) {
   const all = "allProjects" in scope;
   const projectId = all ? projectForAll(projects, props.defaultProjectId, state.picked) : scope.projectId;
   return <section className="stack">
-    <OverviewTip />
+    <OverviewTip workstreamsAvailable={props.hasTab("workstreams")} />
     <div className="ov-flow">
     <header className="ov-flow-head">
       <h2>{t("board.overview.flow")}</h2>
@@ -49,7 +49,7 @@ export function OverviewTab(props: OverviewProps) {
   </section>;
 }
 
-function OverviewTip() {
+function OverviewTip({ workstreamsAvailable }: { workstreamsAvailable: boolean }) {
   const [dismissed, setDismissed] = useState<boolean | null>(null);
   const [error, setError] = useState<"read" | "save" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +83,7 @@ function OverviewTip() {
     </div>}
     {dismissed === false && <div className="overview-tip">
       <Icon name="info" />
-      <span>{t("board.overview.tip")}</span>
+      <span>{t("board.overview.tip")}{workstreamsAvailable && ` ${t("board.overview.tipWorkstreams")}`}</span>
       <button type="button" aria-label={t("board.overview.hideTip")} disabled={busy} onClick={() => void dismiss()}><Icon name="x" /></button>
     </div>}
   </>;

@@ -1828,7 +1828,8 @@ export const STRINGS = {
     }
    },
    "overview": {
-    "tip": "The conductor takes in issues and ideas, routes each one to a workstream, starts the team for each stage and stops at the gates that need you. Open Workstreams to see every work item stage by stage.",
+    "tip": "The conductor takes in issues and ideas, routes each one to a workstream, starts the team for each stage and stops at the gates that need you.",
+    "tipWorkstreams": "Open Workstreams to see every work item stage by stage.",
     "hideTip": "Hide this tip",
     "tipReadError": "Could not load the overview tip preference.",
     "tipSaveError": "Could not save the overview tip preference.",

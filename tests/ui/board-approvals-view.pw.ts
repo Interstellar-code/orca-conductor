@@ -7,7 +7,7 @@ const approvalButtons = /^(Confirm and start|Approve|Send back|Undo|Revoke)$/;
 // This fixture has no mutating controls; only these reads and the sidebar navigation may reach the worker.
 const boardRequests = {
   "api.approvals": true, "api.boardProjects": true, "api.boardRoute": true, "api.boardTakenOver": true,
-  "api.capacity": true, "api.factorySettings": true, "api.factoryStatus": true, "api.factorySummary": true,
+  "api.bulkFactoryBusy": true, "api.capacity": true, "api.factorySettings": true, "api.factoryStatus": true, "api.factorySummary": true,
   "api.limits": true, "api.openConductorPanel": true, "api.panelScope": true,
 };
 const requests = (page: Page) => page.evaluate(() => {
