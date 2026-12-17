@@ -28,7 +28,7 @@ const now = "2026-12-08T17:00:00.000Z";
 const model = "claude:claude-opus-5-5";
 
 /** Real queue, owner action, gate and engine behind the sidebar fixture. */
-export async function limitsApprovalHost(root: string, scenario: "out-of-credits" | "held-for-you" | "escalation-stalled") {
+export async function limitsApprovalHost(root: string, scenario: "out-of-credits" | "held-for-you" | "escalation-stalled" | "skill-missing") {
   const namespace = join(root, "conductor");
   const worktree = join(root, "worktree");
   const flows = join(root, ".conductor/workstreams");
@@ -47,9 +47,10 @@ export async function limitsApprovalHost(root: string, scenario: "out-of-credits
   const entered = step({ ...selected, itemId: item.id, projectId, at }, null, { type: "enter", receiptId: "seed", ...target, at });
   if (!entered.state) throw new Error("Could not enter the fixture stage");
   const awaiting = { kind: scenario === "held-for-you" ? "decision" as const : "escalation" as const,
-    code: scenario === "held-for-you" ? "decision-held" as const : scenario === "escalation-stalled" ? "stalled" as const : "out-of-credits" as const,
+    code: scenario === "held-for-you" ? "decision-held" as const : scenario === "escalation-stalled" ? "stalled" as const : scenario === "skill-missing" ? "skill-missing" as const : "out-of-credits" as const,
     ...(scenario === "held-for-you" && { point: "stuck" }),
     reason: scenario === "escalation-stalled" ? "No progress for 45 min; 2 nudges got no answer."
+      : scenario === "skill-missing" ? "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry."
       : "Claude · Haiku 5.5 hit its usage limit (resets 18:00). Your rule is Ask me.", at,
     continuation: { kind: "same-stage" as const, target }, runId: "R00000001" };
   const seeded = await items.setFlowState(item.id, { ...entered.state, awaiting, workspacePath: worktree, pendingEffect: null },
