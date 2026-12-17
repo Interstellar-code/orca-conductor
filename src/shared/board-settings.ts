@@ -84,7 +84,6 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
-  notifications: "F18",
   commands: "F20",
   uitest: "F21",
 } as const;

@@ -1,0 +1,8 @@
+.bs-section-head[data-icon="notifications"] { --bs-icon: var(--c-summary); }
+.bs-notify-action { display: flex; flex-direction: column; align-items: flex-end; text-align: end; }
+.bs-notify-option { padding-inline-start: var(--gap); }
+.bs-notifications [data-state="working"] { color: var(--c-split); }
+.bs-notifications [data-state="waiting"] { color: var(--info); }
+.bs-notifications [data-state="needs"] { color: var(--warn); }
+.bs-notifications [data-state="escalated"] { color: var(--bad); }
+.bs-notifications [data-state="shipped"] { color: var(--ok); }

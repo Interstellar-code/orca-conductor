@@ -51,14 +51,14 @@ function reset(next = version) {
   draw(`You are in ${names[shown]}.`);
 }
 async function settingsRequest(method, input, surface, scenario) {
-  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface, scenario }) });
+  const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface, scenario: surface === "limits" ? scenario : query.get("scenario") ?? scenario }) });
   const { result, error } = await response.json();
   return { result, error };
 }
 async function pollEvents() {
   const current = version;
   try {
-    const response = await fetch(`/${current}/settings-events?after=${eventCursors[current]}`);
+    const response = await fetch(`/${current}/settings-events?${new URLSearchParams({ after: eventCursors[current], scenario: query.get("scenario") ?? "" })}`);
     const { events, index } = await response.json();
     if (version !== current) return;
     eventCursors[current] = index;
@@ -82,7 +82,7 @@ async function openBoard(input) {
   shown = next;
   if (!result.ok) { draw(result.error.message); return result; }
   tab = tabs.at(-1);
-  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? (version === "new" ? "direct-demo" : "board"), theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview", ...(input.route && { route: JSON.stringify(input.route) }) })}`;
+  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? (version === "new" ? "direct-demo" : "board"), theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview", ...(query.has("edit") && { edit: query.get("edit") }), ...(input.route && { route: JSON.stringify(input.route) }) })}`;
   draw(tab.workspaceId === shown ? "The board opened and you were taken to it." : `The board opened in ${names[tab.workspaceId]}, but you are still in ${names[shown]}.`);
   return result;
 }

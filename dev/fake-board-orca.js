@@ -283,7 +283,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
-        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
+        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)
+            && !(name === "api.settingsReview" && scenario === "notifications-save-fails")) return window.__settingsWorker(name, input);
         if (edit?.has(name)) {
           const result = await edit.request(name, input);
           if (name === "api.workstreamEditContext" && result.ok && scenario.startsWith("ws-block-skill-")) {

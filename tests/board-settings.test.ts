@@ -9,7 +9,7 @@ import {
   applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, SETTINGS_TITLES, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
-import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
+import { isRegistered, SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 import type { SettingsReview } from "../src/shared/settings-review";
 import type { OrcaWorker } from "../src/worker/adapter";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
@@ -401,6 +401,9 @@ describe("Settings registration and messages", () => {
   it("accounts for each design section exactly once", () => {
     const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "notifications")).toMatchObject({ title: "Notifications", group: "factory" });
+    expect(isRegistered("notifications")).toBe(true);
+    expect(isRegistered("commands")).toBe(false);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([

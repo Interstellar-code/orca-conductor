@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { createElement, type ComponentType } from "react";
 import { SETTINGS_TITLES } from "../../../../shared/board-settings";
 import type { FactorySettings, ResolvedDecisionPoint } from "../../../../shared/factory-settings";
 import type { SettingsDraft } from "../../../../shared/settings-review";
@@ -10,6 +10,7 @@ import { Capacity } from "./capacity";
 import { Decisions } from "./decisions";
 import { Gates } from "./gates";
 import { Intake } from "./intake";
+import { Notifications } from "./notifications";
 import { Skills } from "./skills";
 
 export interface SettingsSectionProps {
@@ -41,8 +42,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "intake", title: SETTINGS_TITLES.intake!, group: "factory", Component: Intake },
   { id: "archive", title: SETTINGS_TITLES.archive!, group: "factory", Component: Archive },
   { id: "capacity", title: SETTINGS_TITLES.capacity!, group: "factory", Component: Capacity },
+  { id: "notifications", title: SETTINGS_TITLES.notifications!, group: "factory", Component: props => createElement(Notifications, { ...props, hasQuietHours: isRegistered("automations") }) },
   { id: "agents", title: SETTINGS_TITLES.agents!, group: "agents-tools", Component: Agents },
   { id: "skills", title: SETTINGS_TITLES.skills!, group: "agents-tools", Component: Skills },
   { id: "gates", title: SETTINGS_TITLES.gates!, group: "safety", Component: Gates },
   { id: "decisions", title: SETTINGS_TITLES.decisions!, group: "safety", Component: Decisions },
 ];
+
+export function isRegistered(id: string): boolean {
+  return SETTINGS_SECTIONS.some(section => section.id === id);
+}
