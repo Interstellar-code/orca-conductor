@@ -978,6 +978,11 @@ Acceptance:
 <section aria-label="Waiting on you" style="width:470px;flex:none;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px">
 <div style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Waiting on you</span><span style="flex:1"></span><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#f5a524;background:color-mix(in srgb, #f5a524 15%, transparent)">{{ waitN }}</span></div>
 <sc-if value="{{ apPanelHint }}" hint-placeholder-val="{{ false }}"><div role="status" style="font-size:12px;color:#9aa3ad">In Orca, this opens the Conductor sidebar panel.</div></sc-if>
+<sc-for list="{{ decPending }}" as="d" hint-placeholder-count="0">
+<article aria-label="{{ d.title }}" class="fs-note" style="display:grid;gap:6px;border-color:#f5a524">
+<strong>{{ d.title }}</strong><span style="font-size:12px">{{ d.question }}</span><small style="color:#9aa3ad">Decision reopened · Waiting on you</small><button type="button" class="fs-link" style="justify-self:start" onClick="{{ apOpenPanel }}">Open sidebar to decide →</button>
+</article>
+</sc-for>
 <sc-if value="{{ waitNone }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 14px;border:1px dashed #2a2f37;border-radius:10px;text-align:center"><span style="font-size:12px;color:#9aa3ad">New approvals show up here, oldest first.</span></div></sc-if>
 <sc-if value="{{ apBriefOn }}" hint-placeholder-val="{{ true }}">
 <article aria-label="Confirm the migration brief" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid #2a2f37;background:#161a20">
@@ -991,6 +996,7 @@ Acceptance:
 <article aria-label="UI check" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 5%, #161a20)">
 <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#6d8cff;background:color-mix(in srgb, #6d8cff 15%, transparent)">UI check</span><span style="font-size:11.5px;color:#9aa3ad">One-off run · tester</span><span style="flex:1"></span><span style="font-size:11px;color:#9aa3ad">waiting 3 min</span></div>
 <span style="font-size:13.5px;font-weight:650">#52 Dark mode: Settings › Appearance after T3</span>
+<sc-if value="{{ apUiReopened }}" hint-placeholder-val="{{ false }}"><small style="color:#f5a524">Decision reopened · Waiting on you</small></sc-if>
 <span style="font-size:12px;color:#c3cad3">T3 put the dark palette in. The tester walked Settings › Appearance in the Orca browser and found the toggle label cut off at 1280 px. Evidence: 12 screenshots and a 12 s recording from the Orca browser.</span>
 <div style="display:flex;gap:8px"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:22px;width:60%;height:6px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;left:8px;top:34px;width:40%;height:6px;border-radius:3px;background:#2a2f37"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">1 · Settings opens</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;inset:14px 0 0 0;background:#0b0d10"></span><span style="position:absolute;left:8px;top:24px;width:50%;height:6px;border-radius:3px;background:#3a414c"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">2 · Dark theme on</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #e5484d;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:26px;width:70%;height:10px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;right:6px;top:22px;width:26px;height:18px;border:2px solid #e5484d;border-radius:4px"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">3 · Label cut off ⚠</span></span><span style="display:flex;flex-direction:column;gap:4px;flex:none;width:108px;height:58px"><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">+ 9 screenshots</span><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">▶ 12 s recording</span></span></div>
 
@@ -1047,8 +1053,18 @@ Acceptance:
 </div>
 <sc-if value="{{ apDecidedOn }}" hint-placeholder-val="{{ true }}">
 <sc-for list="{{ decDone }}" as="d" hint-placeholder-count="2">
-<div class="row" style="padding:6px 11px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><span class="grow" style="display:flex;flex-direction:column;gap:1px;min-width:0"><strong style="font-size:12px">{{ d.text }}</strong><span style="font-size:11px;color:#9aa3ad">{{ d.meta }}</span></span><button type="button" class="btn sm" onClick="{{ d.undo }}" disabled="{{ d.undoDisabled }}">{{ d.undoLabel }}</button></div>
+<div role="group" aria-label="{{ d.text }}" class="row" style="padding:6px 11px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><span class="grow" style="display:flex;flex-direction:column;gap:1px;min-width:0"><strong style="font-size:12px">{{ d.text }}</strong><span style="font-size:11px;color:#9aa3ad">{{ d.meta }}</span></span>
+<sc-if value="{{ d.available }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn sm" disabled="{{ decUndoRequested }}" onClick="{{ d.undo }}">{{ d.undoLabel }}</button></sc-if>
+<sc-if value="{{ d.returnToInbox }}" hint-placeholder-val="{{ false }}"><button type="button" class="fs-link" onClick="{{ d.openInbox }}">Open in Inbox →</button></sc-if>
+</div>
 </sc-for>
+<sc-if value="{{ decUndoRequested }}" hint-placeholder-val="{{ false }}">
+<aside aria-label="Conductor sidebar" class="fs-note" style="display:grid;gap:6px;border-color:#6d8cff">
+<b>Review Undo in the Conductor sidebar</b><span>{{ decUndoSummary }}</span>
+<div class="row" style="justify-content:flex-end"><button type="button" class="btn sm" onClick="{{ decUndoCancel }}">Cancel</button><button type="button" class="btn sm" onClick="{{ decUndoConfirm }}">Confirm Undo</button></div>
+</aside>
+</sc-if>
+<sc-if value="{{ decUndoRefused }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#f5a524">{{ decUndoRefusal }}</span></sc-if>
 </sc-if>
 <sc-if value="{{ apComingOn }}" hint-placeholder-val="{{ false }}"><div style="display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px;border:1px dashed #2a2f37;background:#0f1115"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span style="display:flex;flex-direction:column;gap:1px;flex:1"><span style="font-size:12.5px;font-weight:600">Merge and release: #36 Rebrand Ensemble to Conductor</span><span style="font-size:11px;color:#9aa3ad">Reaches you after QA · plan-build is at 4 of 11 tasks</span></span></div></sc-if>
 
@@ -1450,6 +1466,7 @@ togglePause: () => this.setState({ paused: !paused })
 inbox(st) {
 const live = this.jevLive(st);
 const dup47 = !!st.dismissedDuplicate;
+const reopened = st.decReopened || {};
 const propose = (text, changes) => {
   if (!st.inboxReview) this.setState({ inboxReview: { text, changes } });
 };
@@ -1476,16 +1493,16 @@ const all = [
 [37, "Run report: show token use per member", "enhancement", "opened 2 weeks ago by you", ""],
 [36, "Rebrand Ensemble to Conductor", "enhancement", "factory label Dec 7", "In factory · Build"],
 [33, "Team editor: model picker should list every agent model", "enhancement", "opened 3 weeks ago by you", ""]
-].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r[0] === 43 && st.decUndo?.u1 ? [r[0], r[1], r[2], r[3], ""] : r);
+].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r[0] === 43 && reopened.route ? [r[0], r[1], r[2], r[3], ""] : r);
 const inF = (r) => !!r[4];
 const openList = all.filter((r) => !inF(r));
 const inList = all.filter(inF);
 const shown = filter === "all" ? all : filter === "in" ? inList : openList;
 const DEC = {
 46: ["Jev · Triage 0.92", "#c084fc", "Routed by Jev: Support › Triage, 0.92 sure"],
-43: st.decUndo?.u1 ? ["Sent to you", "#f5a524", "Back with you in the Inbox"] : ["Routed by Jev · 0.91", "#c084fc", "Routed by Jev: Support › Triage, 0.91 sure"],
+43: reopened.route ? ["Sent to you", "#f5a524", "Back with you in the Inbox"] : ["Routed by Jev · 0.91", "#c084fc", "Routed by Jev: Support › Triage, 0.91 sure"],
 40: ["You routed", "#9aa3ad", this.under(st, "route", 0.71) ? "Jev said Fix at 0.71, below " + this.thr(st, "route") + ", so you picked" : "Jev said Fix at 0.71. The bar was higher then, so you picked"],
-47: dup47 ? ["Not a duplicate", "#9aa3ad", "You said it does not repeat #33"] : ["Duplicate of #33? 0.88", "#f5a524", this.under(st, "dupe", 0.88) ? "Jev thinks this repeats #33 (0.88). Below " + this.thr(st, "dupe") + ", so it is yours to confirm" : "Jev thinks this repeats #33 (0.88). That clears " + this.thr(st, "dupe") + ", but it came in before the change, so it is still yours to confirm"]
+47: dup47 ? ["Not a duplicate", "#9aa3ad", "You said it does not repeat #33"] : reopened.dupe ? ["Duplicate check · Waiting on you", "#f5a524", "Back with you at Duplicate check · Review #33 before routing."] : ["Duplicate of #33? 0.88", "#f5a524", this.under(st, "dupe", 0.88) ? "Jev thinks this repeats #33 (0.88). Below " + this.thr(st, "dupe") + ", so it is yours to confirm" : "Jev thinks this repeats #33 (0.88). That clears " + this.thr(st, "dupe") + ", but it came in before the change, so it is still yours to confirm"]
 };
 const hl = st.hl || 0;
 const issues = shown.map((r) => {
@@ -1645,11 +1662,7 @@ const trips = [
 ["Approve #53's plan?", "Approve · 0.82", "advice", "2 h ago"]
 ];
 const outC = { decided: "#30a46c", "sent to you": "#f5a524", advice: "#9aa3ad" };
-const undone = st.decUndo || {};
-const done = [
-["u1", "Routed #43 to Support › Triage", "Inbox routing · 0.91 · 13 min ago", "Undo · back to Inbox", "Back with you in the Inbox"],
-["u2", "Switched ui to Sonnet 5.5 instead of waiting", "Out of credits · 0.86 · 10 min ago", "Undo · back to Stuck", "Back with you at Stuck · Haiku resets at 15:00"]
-];
+const request = st.decUndoRequest;
 const decActivity = () => this.setState({ tab: "activity", act: "decision", actItem: null, digestOpen: false, decOpen: false, back: { label: this.tabLabel(st.tab), state: { tab: st.tab || "overview", act: st.act } } });
 return {
 ...this.decisionSettings(st, live),
@@ -1664,17 +1677,78 @@ decToggle: () => this.setState({ decOpen: false }),
 goDecisions: () => this.go({ to: "settings", section: "decisions", from: "Overview" }),
 goDecActivity: decActivity,
 decTrips: trips.map(([q, a, out, at]) => ({ q, a, at, out, outStyle: this.settingsPill(outC[out]) })),
-decDone: done.map(([id, text, meta, undoLabel, reopened]) => ({
-text: undone[id] ? "Undone: " + text : text, meta: undone[id] ? reopened : meta + " · undo within 24 h",
-undoLabel: undone[id] ? "Undone" : undoLabel, undoDisabled: !!undone[id],
+decPending: st.apEmpty ? [] : this.pendingDecisionCards(st),
+decUndoRequested: !!request, decUndoSummary: request?.summary || "",
+decUndoCancel: () => this.setState({ decUndoRequest: null }),
+decUndoConfirm: () => this.undoDecisionPreview(request),
+decUndoRefused: !!st.decUndoRefusal, decUndoRefusal: st.decUndoRefusal || "",
+decDone: this.previewDecisionRows(st).map((row) => {
+const { id, revision, text, point, label, score, at, inbox, startedRunId, undo } = row;
+return {
+text: undo.state === "done" ? "Undone: " + text : text,
+meta: label + " · " + score + " · " + at + " · " + (undo.message ?? (undo.state === "available" ? "Undo within 24 h" : "No applied decision")),
+available: undo.state === "available", undoLabel: "Undo · back to " + (point === "route" ? "Inbox" : label),
+returnToInbox: undo.state === "done" && !!inbox && !!st.decReopened?.[point],
+openInbox: () => this.setState({ tab: "inbox", filter: "open", hl: inbox, back: { label: "Approvals", state: { tab: "approvals" } } }),
 undo: () => {
-if (undone[id]) return;
-const decUndo = { ...undone, [id]: true };
-if (id === "u1") this.setState({ decUndo, filter: "open", hl: 43, stopped: { ...st.stopped, R8D3C7E1: true } });
-else this.setState({ decUndo, waitingForLimitReset: true });
+const current = (this.state || {});
+if (undo.state !== "available" || current.decUndoRequest) return;
+this.setState({ decUndoRefusal: null, decUndoRequest: { decisionId: id, expectedRevision: revision, summary: text + " · Return to " + label + (startedRunId ? " and stop " + startedRunId : "") } });
 }
-}))
 };
+})
+ };
+ }
+previewDecisionRows(st) {
+const samples = [
+["route", "Routed #43 to Support › Triage", "Inbox routing", "0.91", "13 min ago", 43, "R8D3C7E1", "Back with you in the Inbox"],
+["stuck", "Switched ui to Sonnet 5.5 instead of waiting", "Stuck", "0.86", "10 min ago", null, null, "Choose whether ui should wait for its 15:00 reset or switch to Sonnet 5.5."],
+["dupe", "Held #47 as a possible duplicate of #33", "Duplicate check", "0.94", "20 min ago", 47, null, "Back with you at Duplicate check"],
+["plancheck", "Imported the plan for #51", "Plan check", "0.86", "25 min ago", null, null, "Choose which plan to import for #51 before it reaches Plan approval."],
+["exit", "Passed the Build stage exit for #36", "Stage exit", "0.95", "30 min ago", null, null, "Review the Build results for #36 and decide whether the stage met its exit condition."],
+["cmdcheck", "Passed the timed-out unit command for #40", "Command check", "0.89", "34 min ago", null, null, "Review the unit command's timeout and output for #40 before continuing."],
+["uicheck", "Passed the UI check on #52", "UI check", "0.91", "38 min ago", null, null, "Review task T4's UI evidence for #52."],
+["docscheck", "Passed the documentation check for #44", "Docs check", "0.92", "41 min ago", null, null, "Review the docs changes for #44 before the Review gate."],
+["rolestart", "Cleared the reviewer start check for #46", "Role start", "0.90", "47 min ago", null, null, "Decide whether the reviewer’s start condition now holds for #46."]
+];
+const outcomes = {
+expired: { state: "expired", message: "The 24-hour Undo window has expired." },
+"passed-gate": { state: "final", reason: "passed-gate", message: "This item has already passed an owner gate." },
+shipped: { state: "final", reason: "shipped", message: "This item has already shipped." },
+"later-decision": { state: "final", reason: "later-decision", message: "Undo the later Jev decision first." },
+gone: { state: "final", reason: "gone", message: "This item or run is no longer available." },
+done: { state: "done", message: "This decision was already undone." },
+none: { state: "none", message: "Advice only; nothing to undo." }
+};
+const other = samples.slice(1).find((d) => d[0] === st.decPreview) ?? samples[1];
+return [samples[0], other].map(([point, text, label, score, at, inbox, startedRunId, question]) => {
+const revision = st.decUndone?.[point] ? 2 : 1;
+const selected = point === st.decPreview ? outcomes[st.decPreviewOutcome] : null;
+const undo = revision === 2 ? { state: "done", message: inbox ? question : "Back with you at " + label } : point === "dupe" && st.closedDuplicate ? outcomes.gone : selected || { state: "available", message: null };
+return { id: point, point, text: undo.state === "none" ? label + " · Jev advised, no change applied" : text, label, score, at, inbox, startedRunId, question, revision, undo };
+});
+}
+pendingDecisionCards(st) {
+return Object.entries(st.decReopened || {}).filter(([point, r]) => !r.inbox && point !== "uicheck").map(([, r]) => ({ title: "Reopened · " + r.label, question: r.question }));
+}
+undoDecisionPreview(request) {
+const current = this.state || {};
+if (!request || current.decUndoRequest !== request) return;
+const row = this.previewDecisionRows(current).find((r) => r.id === request.decisionId);
+if (!row || row.undo.state !== "available" || row.revision !== request.expectedRevision) {
+this.setState({ decUndoRequest: null, decUndoRefusal: row?.undo.message ?? "The decision changed. Review the current row before trying again." });
+return;
+}
+const { id, point, label, question, inbox, startedRunId } = row;
+this.setState({
+decUndoRequest: null, decUndoRefusal: null, decUndone: { ...current.decUndone, [id]: true },
+decReopened: { ...current.decReopened, [point]: { label, question, inbox } },
+...(inbox ? { filter: "open", hl: inbox } : { apEmpty: false }),
+...(point === "uicheck" ? { apDone: { ...current.apDone, ui52: null } } : {}),
+...(point === "dupe" ? { dismissedDuplicate: false, confirmDuplicate: false } : {}),
+...(startedRunId ? { stopped: { ...current.stopped, [startedRunId]: true } } : {})
+});
+if (!inbox) this.stageEl?.querySelector('[aria-label="Waiting on you"]')?.scrollTo(0, 0);
 }
 startRun(st) {
 const open = !!st.sr;
@@ -2031,7 +2105,7 @@ d = d || {};
 const st = this.state || {};
 const here = st.tab || "overview";
 const rp = this.reactPlace && this.reactPlace.tab === here ? this.reactPlace.nav : null;
-const s = { decOpen: false, rcOpen: false, rpOpen: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
+const s = { decOpen: false, rcOpen: false, rpOpen: null, decUndoRequest: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
 const TABS = ["overview", "inbox", "approvals", "workstreams", "teams", "runs", "archive", "activity", "settings"];
 if (d.to === "run") {
 const r = this.findRun(st, d.id);
@@ -2055,7 +2129,7 @@ goTeam(name, from) { this.go({ to: "team", id: name, from: from }); }
 goStage(ws, id, from) { this.go({ to: "stage", ws: ws, id: id, from: from }); }
 nav(st) {
 const b = st.back;
-const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null, jevModal: false, decisionProposal: null }, extra || {})));
+const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null, jevModal: false, decisionProposal: null, decUndoRequest: null }, extra || {})));
 return {
 goOverview: tabGo("overview"), goInbox: tabGo("inbox"), goApprovals: tabGo("approvals"), goWorkstreams: tabGo("workstreams"), goTeams: tabGo("teams", { tm: null }), goRuns: tabGo("runs"), goArchive: tabGo("archive"), goActivity: tabGo("activity", { actItem: null, digestOpen: false }), goSettings: tabGo("settings"),
 goHaiku: () => this.go({ to: "settings", section: "agents", from: this.tabLabel(st.tab) }),
@@ -2082,7 +2156,7 @@ waitBtnStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;paddin
 }
 waitCount(st) {
 const ap = st.apDone || {};
-return ["ui52", "plan53", "esc46"].filter((k) => !ap[k]).length;
+return ["ui52", "plan53", "esc46"].filter((k) => !ap[k]).length + this.pendingDecisionCards(st).length;
 }
 runsUi(st) {
 const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "var(--info)", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad", limited: "#f5a524", "limit-wait": "#f5a524" };
@@ -2264,7 +2338,7 @@ const escN = (empty || ap.esc46 ? 0 : 1) + cards.length;
 return {
 apM5On: cards.length > 0, apM5Cards: cards,
 waitN: String(n), waitNone: empty,
-apBriefOn: !empty, apUiOn: !empty && !ap.ui52, apPlanOn: !empty && !ap.plan53, apEscOn: !empty && !ap.esc46,
+apBriefOn: !empty, apUiOn: !empty && !ap.ui52, apUiReopened: !!st.decReopened?.uicheck, apPlanOn: !empty && !ap.plan53, apEscOn: !empty && !ap.esc46,
 apEscTaken: !empty && ap.esc46 === "take over",
 apPreviewLabel: empty ? "Preview loaded" : "Preview empty",
 apTogglePreview: () => this.setState({ apEmpty: !empty, apPanelHint: false, apM5Notice: null }),
@@ -2309,7 +2383,7 @@ this.onResize = () => this.fit();
 window.addEventListener("resize", this.onResize);
 this.onGo = (e) => this.go(e && e.detail);
 window.addEventListener("factory:go", this.onGo);
-this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.jevModal) { this.setState({ jevModal: false }); return; } if (st.decisionProposal) { this.setState({ decisionProposal: null }); return; } if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
+this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.jevModal) { this.setState({ jevModal: false }); return; } if (st.decisionProposal || st.decUndoRequest) { this.setState({ decisionProposal: null, decUndoRequest: null }); return; } if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
 window.addEventListener("keydown", this.onKey);
 this.decPublish(this.state || {});
 this.fit();
