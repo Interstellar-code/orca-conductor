@@ -141,7 +141,7 @@ describe("seeding the built-in preset teams", () => {
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
     const hooks = new Map<string, Parameters<OrcaWorker["hooks"]["on"]>[1]>();
     const focused = vi.spyOn(OrcaAdapter.prototype, "focusedWorkspace");
-    const notify = vi.spyOn(OrcaAdapter.prototype, "notify").mockResolvedValue(undefined);
+    const notify = vi.spyOn(OrcaAdapter.prototype, "notify").mockResolvedValue({ ok: true });
     const worker = {
       ...orca,
       host: { ...orca.host, call: async () => ({ settings: {} }) },

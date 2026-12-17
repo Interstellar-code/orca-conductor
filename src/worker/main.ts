@@ -44,7 +44,7 @@ import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
-import { createQuietHoursReader, createQuietReconciler, startHold } from "./start-hold";
+import { createQuietHoursReader, createQuietReconciler, quietNow, startHold } from "./start-hold";
 import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
@@ -64,6 +64,7 @@ import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
+import { createNotifier } from "./notify";
 import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
 import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
@@ -411,6 +412,34 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (cancelled) throw cancelledError;
     }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, intakePorts);
     closers.push(attached.stop);
+    if (cancelled) throw cancelledError;
+
+    const notifier = createNotifier({
+      adapter, eventLog, store: workItems, stateDir: store.dir, now: () => new Date(),
+      readSettings: async (projectId) => {
+        const selected = await factoryRoot(adapter, { projectId });
+        if (!selected.ok) return undefined;
+        const result = await readFactorySettings(selected.root);
+        return result.ok ? result.settings : undefined;
+      },
+      quietNow: (projectId, now) => quietNow({
+        quietHours: async (id) => {
+          const selected = await factoryRoot(adapter, { projectId: id });
+          return selected.ok ? quiet.read(id, selected.root) : defaultFactorySettings().quietHours;
+        },
+      }, projectId, now),
+    });
+    const reportNotifyError = (error: unknown) => log(`Factory notifications: ${error instanceof Error ? error.message : String(error)}`);
+    const previousEventChange = eventLog.onChange;
+    eventLog.onChange = (event) => {
+      previousEventChange?.(event);
+      void notifier.onEvents().catch(reportNotifyError);
+    };
+    closers.push(() => notifier.stop());
+    closers.push(engine.onTick("notify", () => notifier.drain().catch(reportNotifyError)));
+    const notifyTimer = setInterval(() => { void notifier.drain().catch(reportNotifyError); }, 60_000);
+    closers.push(() => clearInterval(notifyTimer));
+    await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
 
     // Agents launched by an earlier installed Conductor version retain that version's endpoint.
@@ -1096,7 +1125,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     pluginRoot,
     socket: ownSocket,
     nodeBin: process.execPath,
-    notifyTeamProblem: (title, message) => adapter.notify(title, message),
+    notifyTeamProblem: async (title, message) => { await adapter.notify(title, message); },
     settings: async () => {
       const value = await settings();
       return { directive: value.directive, defaultTeam: value.defaultTeam };
