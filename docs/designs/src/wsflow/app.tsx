@@ -114,6 +114,7 @@ function EndNode({ data, selected }: NodeProps<Node<EndData>>) {
 }
 function CommandNode({ data, selected }: NodeProps<Node<CommandData>>) {
   useShared();
+  useDecisions();
   const c = cmdById(data.cmd);
   const t = data.live?.state && ShowLive.current ? stateTone[data.live.state] : undefined;
   const name = c ? c.name : data.oneOff || "(no command)";
@@ -121,7 +122,7 @@ function CommandNode({ data, selected }: NodeProps<Node<CommandData>>) {
     <span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "26" }}>{term}</span>
     <b>{data.title}</b>
     <span className="wf-dq wf-mono">{name}</span>
-    <span className="wf-sub">Exit code</span>
+    <span className="wf-sub">{c ? JUDGE[judgeOf(c)] : "Exit code"}</span>
     {ShowLive.current && c?.last ? <ResultChip last={c.last} /> : null}
   </Diamond>;
   return <div className={"wf-node wf-cmd" + (selected ? " sel" : "") + (t ? " wf-glow" : "")} style={t ? ({ borderColor: t, ["--g" as string]: t } as React.CSSProperties) : undefined}>
@@ -752,35 +753,49 @@ function Stepper({ value, step, min, max, fmt, onChange, label }: { value: numbe
 }
 
 
-// ----- Factory commands used by blocks, role start conditions and stage exit checks.
-type CmdT = { id: string; name: string; cmd: string; scope: string; timeout: number; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string } };
-const cmdSeed = (id: string, name: string, cmd: string, scope: string, _judge: "exit", timeout: number, o: Partial<CmdT> = {}): CmdT => ({ id, name, cmd, scope, timeout, onFail: "stop", ...o });
+// ----- Commands: the factory's own list (Settings › Commands). Command blocks, role start conditions and stage exit checks pick from it.
+type CmdT = { id: string; name: string; cmd: string; scope: string; judge: "exit" | "exit+model" | "model"; timeout: number; resultFile: boolean; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string } };
+const cmdSeed = (id: string, name: string, cmd: string, scope: string, judge: CmdT["judge"], timeout: number, o: Partial<CmdT> = {}): CmdT => ({ id, name, cmd, scope, judge, timeout, resultFile: false, onFail: "stop", ...o });
 const Cmds = { list: [
   cmdSeed("unit", "unit tests", "npm test -- --changed", "Factory", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 1m 12s", at: "4 min ago" } }),
   cmdSeed("build", "build and typecheck", "npm run build && npm run typecheck", "Development", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 48s", at: "6 min ago" } }),
-  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit", 30, { last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
-  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "exit", 5, { onFail: "warn", last: { ok: false, text: "timed out · failed", at: "Dec 6" } }),
-  cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20),
+  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit+model", 30, { resultFile: true, last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
+  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "model", 5, { onFail: "warn", last: { ok: null, text: "timed out · Jev: pass · 0.88", at: "Dec 6" } }),
+  cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20, { resultFile: true }),
+  cmdSeed("devsrv", "dev server", "npm run dev", "Factory", "exit", 2),
 ] as CmdT[] };
 const C_CMD = "#fb923c";
 const cmdById = (id: string) => Cmds.list.find((c) => c.id === id);
-const runsAs = (c: CmdT) => c.cmd.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join("; ") + "; exit $?";
+/** The board's Runs "Run command" menu reads this list (Settings › Commands), kept up to date on every change. */
+const publishCmds = () => { (window as any).__factoryCommands = Cmds.list.map((c) => ({ id: c.id, name: c.name, line: c.cmd })); };
+publishCmds(); Shared.subs.add(publishCmds);
+const JUDGE: Record<CmdT["judge"], string> = { exit: "Exit code", "exit+model": "Exit code, then Jev", model: "Jev reads the output" };
+const jevLive = () => (window as any).__factoryJevLive !== false;
+const judgeOf = (c: CmdT) => jevLive() ? c.judge : "exit";
 const term = <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>;
+function goToCommands(from: string, id?: string) { return factoryGo({ to: "settings", section: "commands", id, from }); }
 function ResultChip({ last }: { last?: CmdT["last"] }) {
+  useDecisions();
   if (!last) return <span className="cmd-res none">not run yet</span>;
-  return <span className={"cmd-res " + (last.ok === true ? "ok" : last.ok === false ? "bad" : "mid")} title={last.at}>{last.ok === true ? "✓" : last.ok === false ? "✕" : "?"} {last.text}</span>;
+  return <span className={"cmd-res " + (last.ok === true ? "ok" : last.ok === false ? "bad" : "mid")} title={last.at}>{last.ok === true ? "✓" : last.ok === false ? "✕" : "?"} {jevLive() ? last.text : last.text.replace(" · Jev: pass · 0.88", " · failed")}</span>;
 }
 /** Factory-wide commands and commands in the current workstream. */
-function CmdPick({ value, onChange, scope }: { value: string; onChange(id: string): void; scope?: string; from: string }) {
+function CmdPick({ value, onChange, scope, from }: { value: string; onChange(id: string): void; scope?: string; from: string }) {
+  useShared();
+  useDecisions();
   const c = cmdById(value);
+  const [msg, setMsg] = useState("");
+  const toList = (id?: string) => { if (!goToCommands(from, id)) setMsg("Opens Settings › Commands on the factory board."); };
   const fits = Cmds.list.filter((x) => x.id === value || !scope || x.scope === "Factory" || x.scope === scope);
   return <div className="cmd-pick">
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Command">
+    <select value={value} onChange={(e) => { const v = e.target.value; if (v === "__new") { toList("__new"); return; } onChange(v); }} aria-label="Command">
       {!value && <option value="">Pick a command…</option>}
       {fits.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.scope}</option>)}
+      <option value="__new">+ New command in Settings…</option>
     </select>
-    {c && <><small className="wf-mono cmd-line">{c.cmd}</small><small>exit code decides · timeout {c.timeout} min</small></>}
-    <small>Commands are defined in .conductor/factory.json.</small>
+    {c && <small className="wf-mono cmd-line">{c.cmd}</small>}
+    {c && <small>Pass or fail by: {JUDGE[judgeOf(c)]} · timeout {c.timeout} min{c.resultFile ? " · reads its result file" : ""} · <button className="st-link" onClick={() => toList(c.id)}>Manage in Settings →</button></small>}
+    {msg && <small>{msg}</small>}
   </div>;
 }
 const EXIT_HELP: Record<TeamData["exitBy"], string> = { code: "The team's own tests and checks must pass.", "pr-checks": "The pull request is open and its checks pass. The item shows 'waiting on checks' until they settle.", cmd: "A terminal command decides by its exit code.", lead: "The team lead (the run's lead agent) says when the work is done." };
@@ -818,7 +833,7 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
       <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
       <div className="wf-field"><span>What it does</span><Seg label="What it does" value={d.mode} options={[["run", "Run it, then go on"], ["check", "Check: yes or no"]]} onChange={(v) => update({ mode: v })} /></div>
       <div className="wf-field"><span>Command</span><CmdPick value={d.cmd} scope={wsName} from="Workstreams" onChange={(v) => update({ cmd: v, oneOff: "" })} /></div>
-      {cmdById(d.cmd) && <small className="wf-note">Runs in the item's worktree as <code>{runsAs(cmdById(d.cmd)!)}</code>; the terminal's exit code is the result.</small>}
+      {cmdById(d.cmd) && <small className="wf-note">Runs as written in a shell in the item's worktree.</small>}
       {d.mode === "check" ? <>
         <div className="wf-two"><label>Yes branch<input value={d.yes} onChange={(e) => update({ yes: e.target.value })} /></label><label>No branch<input value={d.no} onChange={(e) => update({ no: e.target.value })} /></label></div>
         <div className="wf-row"><span>Rework limit<small>Times a "no" can send it back before it comes to you</small></span><Stepper label="rework limit" value={d.retry} step={1} min={1} max={5} fmt={(v) => String(v)} onChange={(v) => update({ retry: v })} /></div>
@@ -839,6 +854,7 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
     </fieldset>
     {d.kind === "team" && d.exitBy === "lead" && <DecRef id="exit" from="Workstreams" />}
     {d.kind === "decision" && d.by !== "lead" && d.point && <DecRef id={d.point} from="Workstreams" />}
+    {d.kind === "command" && d.mode === "check" && jevLive() && (cmdById(d.cmd)?.judge || "exit") !== "exit" && <DecRef id="cmdcheck" from="Workstreams" />}
     {d.kind === "start" && <div className="wf-field"><span>Where items come from</span><b className="wf-val">{d.sub}</b><button className="st-link" onClick={openIntake}>Set in Settings › Intake →</button></div>}
     {items.length ? <div className="wf-items"><span className="wf-cap">Items here now</span>{items.map((it) => <button key={it.item} className="wf-item wf-item-link" onClick={() => openItem(it)}><span>{it.item} {it.title}</span><small>{it.meta} · {it.go.to === "approvals" ? "open in Approvals →" : "open run →"}</small></button>)}</div> : null}
     <span style={{ flex: 1 }} />
@@ -866,6 +882,8 @@ function flowProblems(nodes: Node<AnyData>[], edges: Edge[]): { id?: string; tex
   if (!nodes.some((n) => n.type === "end" && seen.has(n.id))) out.push({ text: "No path from Intake to an End block" });
   return out;
 }
+/** Flows as the canvas has them now (edits included), for "Used by" in Settings › Commands. */
+const FlowStore: { flows: Record<string, Flow>; names: Record<string, string>; sig: string } = { flows: FLOWS, names: Object.fromEntries(WS.map((w) => [w.id, w.name])), sig: "" };
 const edgeStyle = (sourceHandle?: string | null, targetHandle?: string | null): Partial<Edge> => { const tone = sourceHandle === "yes" ? C.ok : sourceHandle === "no" ? C.gate : "#7b8491"; return { type: targetHandle === "back" || sourceHandle === "no" ? "smoothstep" : undefined, markerEnd: { type: MarkerType.ArrowClosed, color: tone }, style: { stroke: tone, strokeWidth: 1.6, ...(sourceHandle === "no" ? { strokeDasharray: "5 4" } : {}) } }; };
 
 const FIT_MIN = 0.8;
@@ -949,7 +967,9 @@ function Canvas() {
   const active = nodes.filter((n) => busy.has(n.id));
   useEffect(() => {
     const u: Record<string, string[]> = {}, r: Record<string, UseRef[]> = {}; for (const w of wsList) { const ns = w.id === ws ? nodes : store[w.id]?.nodes || []; ns.forEach((n) => { const d = n.data as AnyData; if (d.kind === "team" && d.team) { (u[d.team] ||= []).push(w.name + " › " + (w.id === ws && StageRef.current[n.id] ? "Stage " + StageRef.current[n.id] + " " : "") + d.stage); (r[d.team] ||= []).push({ ws: w.name, id: n.id, label: w.name + " › " + d.stage }); } }); }
-    if (JSON.stringify(u) !== JSON.stringify(Shared.usage) || JSON.stringify(r) !== JSON.stringify(Shared.uses)) { Shared.usage = u; Shared.uses = r; bump(); }
+    FlowStore.flows = { ...store, [ws]: { nodes, edges } }; FlowStore.names = Object.fromEntries(wsList.map((w) => [w.id, w.name]));
+    const sig = JSON.stringify(Object.entries(FlowStore.flows).map(([k, f]) => [FlowStore.names[k], f.nodes.map((n) => { const d = n.data as any; return [d.title || d.stage, d.cmd, d.exitBy === "cmd" ? d.exitCmd : ""]; })]));
+    if (JSON.stringify(u) !== JSON.stringify(Shared.usage) || JSON.stringify(r) !== JSON.stringify(Shared.uses) || sig !== FlowStore.sig) { Shared.usage = u; Shared.uses = r; FlowStore.sig = sig; bump(); }
   }, [nodes, store, wsList, ws]);
   const usedBy = (t: string) => { const out: string[] = []; for (const w of wsList) { const ns = w.id === ws ? nodes : store[w.id]?.nodes || []; ns.forEach((n) => { const d = n.data as AnyData; if (d.kind === "team" && d.team === t) out.push(w.name + " › " + d.stage); }); } return out; };
   const openTeamOf = (id: string) => { const n = nodes.find((x) => x.id === id); const d = n?.data as AnyData | undefined; if (d?.kind === "team" && d.team) setTeamOpen(id); };
@@ -1032,6 +1052,96 @@ function Canvas() {
   </div>;
 }
 
+
+const SCOPES = ["Factory", "Development", "Support", "Docs"];
+function cmdUses(id: string): string[] {
+  const out: string[] = [];
+  for (const [ws, f] of Object.entries(FlowStore.flows)) for (const n of f.nodes) { const d = n.data as any; if ((d.kind === "command" && d.cmd === id) || (d.kind === "team" && d.exitBy === "cmd" && d.exitCmd === id)) out.push((FlowStore.names[ws] || ws) + " › " + (d.title || d.stage)); }
+  for (const [tn, t] of Object.entries(Shared.teams)) for (const r of t.roles) { const s = r.start; if (s?.kind === "cond" && s.check === "command" && s.command === id) out.push(tn + " › " + r.name + " starts"); }
+  if (UiT.list.some((t) => t.kind === "command" && t.id === id)) out.push("UI testing › UI tester");
+  if (UiApp.start === id) out.push("UI testing › Start it with");
+  return out;
+}
+/** Settings › Commands: the factory's own list. Mounted into <div data-commands-root> on the board. */
+function CommandsApp() {
+  useShared();
+  useDecisions();
+  const [open, setOpen] = useState<string | null>(null);
+  const [d, setD] = useState<CmdT | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [ask, setAsk] = useState<null | (() => void)>(null);
+  const [running, setRunning] = useState(false);
+  const [toast, setToast] = useState("");
+  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(""), 3200); };
+  const base = open && !isNew ? cmdById(open) : undefined;
+  const dirty = !!d && (isNew || JSON.stringify(base) !== JSON.stringify(d));
+  const guard = (next: () => void) => { if (dirty) setAsk(() => next); else next(); };
+  const pickNow = (c: CmdT) => { setAsk(null); setIsNew(false); setOpen(c.id); setD(JSON.parse(JSON.stringify(c))); };
+  const pick = (c: CmdT) => { if (c.id !== open) guard(() => pickNow(c)); };
+  const add = () => guard(() => { const c = cmdSeed("cmd-" + Date.now().toString(36), "", "", "Factory", "exit", 10); setAsk(null); setIsNew(true); setOpen(c.id); setD(c); });
+  const closeEd = () => guard(() => { setAsk(null); setOpen(null); setD(null); setIsNew(false); });
+  const save = () => { if (d) flash("Confirm changes to " + d.name + " in the sidebar."); };
+  const del = () => { if (d) flash("Confirm removal of " + d.name + " in the sidebar."); };
+  const run = () => { if (!d) return; const id = d.id; setRunning(true); setTimeout(() => { const last = { ok: true, text: "passed · exit 0 · 9s", at: "just now" }; Cmds.list = Cmds.list.map((x) => (x.id === id ? { ...x, last } : x)); setD((o) => (o && o.id === id ? { ...o, last } : o)); setRunning(false); bump(); }, 1400); };
+  useHere("Commands", open && !isNew ? { to: "settings", section: "commands", id: open } : undefined);
+  useFactoryOpen((g) => { if (g.to !== "settings" || g.section !== "commands") return false; const c = g.id ? cmdById(g.id) : undefined; if (g.id === "__new") add(); else if (c) pick(c); return true; });
+  const set = (p: Partial<CmdT>) => setD((o) => (o ? { ...o, ...p } : o));
+  const len = d?.cmd.length || 0;
+  const max = 2000;
+  const judge = d && judgeOf(d);
+  const uses = d && !isNew ? cmdUses(d.id) : [];
+  const empty = !!d && !d.cmd.trim();
+  const why = !d ? "" : !d.name.trim() ? "Give it a name to save it." : empty ? "Type the command to save it." : len > max ? "Too long to save." : "";
+  return <div className="cmd-app">
+    <header className="cmd-head"><span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "22", width: 30, height: 30 }}>{term}</span><span className="tm-head-t"><b>Commands</b><small>Scripts and checks the factory runs: as a command block in a workstream, as a role's start condition, as a stage's exit check, or to start the app for UI testing. Each one runs in a real Orca terminal in the item's worktree; the exit code is the result.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={add}>+ New command</button></header>
+    <div className="cmd-orca"><span>{term}</span><small>Import from Orca quick commands: not available yet. Orca does not let plugins list or run them.</small></div>
+    <div className="cmd-main">
+      <div className="cmd-list" role="list">{Cmds.list.map((c) => { const u = cmdUses(c.id); return <button key={c.id} role="listitem" aria-current={open === c.id ? "true" : undefined} className={"cmd-row" + (open === c.id ? " on" : "")} onClick={() => pick(c)}>
+        <span className="cmd-row-top"><b>{c.name}</b><span className="cmd-kind">▷ Terminal</span><span className="tm-pill">{c.scope}</span><span style={{ flex: 1 }} /><ResultChip last={c.last} /></span>
+        <span className="wf-mono cmd-line">{c.cmd}</span>
+        <span className="cmd-row-sub">{JUDGE[judgeOf(c)]} · {c.timeout} min{c.resultFile ? " · result file" : ""} · {u.length ? "used by " + u.length : "not used yet"}</span>
+      </button>; })}{isNew && d ? <button role="listitem" className="cmd-row on" aria-current="true"><span className="cmd-row-top"><b>{d.name || "New command"}</b><span className="cmd-kind">not saved yet</span></span></button> : null}</div>
+      {d && <aside className="cmd-ed" aria-label="Command">
+        <div className="wf-m-head"><span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "22" }}>{term}</span><span><span className="wf-cap">{isNew ? "New command" : "Command"}</span><b>{d.name || "(no name)"}</b></span><span style={{ flex: 1 }} /><button className="wf-x" aria-label="Close the command" onClick={closeEd}>✕</button></div>
+        {ask && <div className="wf-ask" role="alertdialog" aria-label="Unsaved changes"><span>{isNew ? "This new command is not saved." : "Unsaved changes to " + (base?.name || d.name) + "."} Leave it?</span><span className="wf-ask-b"><button className="wf-btn" autoFocus onClick={() => setAsk(null)}>Keep editing</button><button className="wf-del" onClick={() => { const f = ask; setAsk(null); setIsNew(false); f(); }}>Discard</button></span></div>}
+        <div className="cmd-ed-body">
+        <label className="tm-f">Name<input value={d.name} placeholder="release check" onChange={(e) => set({ name: e.target.value })} /></label>
+        <span className="cmd-kind">▷ Terminal</span>
+        <label className="tm-f">Command<textarea className="wf-mono" rows={3} value={d.cmd} placeholder="./scripts/release-check.sh" onChange={(e) => set({ cmd: e.target.value })} />
+          <small className={len > max ? "tm-err" : ""}>{len} / 2000 characters · keep long logic in a script file in the repo and call it here</small>
+          {/\n/.test(d.cmd.trim()) && <small className="cap-warn">⚠ Several lines: the text runs as written in a shell. Heredocs and multi-line if or for blocks need care; move them into a script file.</small>}
+          <small>Runs in a new terminal in the item's worktree, on the host that runs it (your login shell).</small></label>
+        <div className="tz-two"><label className="tm-f">Scope<select value={d.scope} onChange={(e) => set({ scope: e.target.value })}>{SCOPES.map((x) => <option key={x}>{x}</option>)}</select><small>{d.scope === "Factory" ? "Every workstream can use it." : "Only " + d.scope + " offers it."}</small></label>
+          <div className="tm-f">Timeout<Stepper label="timeout" value={d.timeout} step={5} min={1} max={120} fmt={(v) => v + " min"} onChange={(v) => set({ timeout: v })} /><small>Past this the run stops and counts as unclear.</small></div></div>
+        <div className="tm-f">Pass or fail by<Seg label="Pass or fail by" value={judge!} options={Object.entries(JUDGE).filter(([id]) => id === "exit" || jevLive()) as [CmdT["judge"], string][]} onChange={(v) => set({ judge: v })} />
+          <small>{judge === "exit" ? "0 passes, anything else fails. No model call." : judge === "exit+model" ? "The exit code decides when it is clear; a timeout or flaky result goes to Jev with the output." : "Jev reads the output and answers pass or fail with how sure it is."}</small></div>
+        {judge !== "exit" && <DecRef id="cmdcheck" from="Commands" />}
+        <div className="tm-f">Last run{running ? <span className="cmd-res mid">running…</span> : <span className="cmd-last"><ResultChip last={d.last} />{d.last ? <small>{d.last.at}</small> : null}</span>}</div>
+        <div className="tm-f">Used by{uses.length ? <div className="wf-tags">{uses.map((u) => <span key={u} className="tm-pill">{u}</span>)}</div> : <small>Nothing yet. Pick it in a command block, a stage's exit check, a role's start condition or Settings › UI testing.</small>}</div>
+        <div className="tm-f"><span className="cap-h"><span>Script writes a result file</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={d.resultFile} aria-label="Script writes a result file" className={"cap-sw" + (d.resultFile ? " on" : "")} onClick={() => set({ resultFile: !d.resultFile })}><span /></button></span>
+          <small>{d.resultFile ? "The factory reads .conductor/runs/<run>/result.json ({ \"ok\": true, \"summary\": \"…\" }) instead of the terminal's exit code. Safer for long scripts: it still works if the terminal closes." : "Off: the terminal's exit code is the result."}</small></div>
+        </div>
+        <div className="tm-pfoot"><button className="wf-btn" disabled={dirty || running || empty} onClick={run}>▷ Run now</button>{isNew ? <button className="wf-btn" onClick={closeEd}>Cancel</button> : <button className="wf-del" disabled={!!uses.length} onClick={del}>Remove</button>}<span style={{ flex: 1 }} /><button className="wf-btn primary" disabled={!!why || !dirty} onClick={save}>Propose change</button></div>
+        <small className="cmd-why">{why || (uses.length && !isNew ? "In use in " + plural(uses.length, "place") + ", so it cannot be removed. Change those first. " : "") + (dirty && !why ? "Confirm in the sidebar to run it." : "")}</small>
+      </aside>}
+    </div>
+    {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
+  </div>;
+}
+
+// ----- UI testing: tools that open and drive a UI. Settings › UI testing keeps the list; a role's UI testing switch picks from it.
+type UiKind = "orca" | "skill" | "mcp" | "command";
+type UiTool = { id: string; name: string; kind: UiKind; ref: string; what: string; best: string; agents: string[]; note?: string; on: boolean };
+const UiT = { list: [
+  { id: "orca-browser", name: "Orca browser", kind: "orca", ref: "Comes with Orca · orca-cli skill", what: "Opens the app in Orca's own browser for the item's worktree: go to pages, click, fill forms, read the page, take screenshots.", best: "Web apps", agents: ALLAG, note: "Nothing to install. The default for web apps.", on: true },
+  { id: "orca-computer", name: "Orca computer use", kind: "orca", ref: "Comes with Orca · computer-use skill", what: "Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs, screenshots. Runs in the background where macOS allows.", best: "Desktop apps, Chrome or Safari windows", agents: ALLAG, note: "Needs Accessibility and Screen Recording permission on the Mac.", on: true },
+  { id: "playwright-skill", name: "playwright-skill", kind: "skill", ref: "~/.claude/skills (personal)", what: "The agent writes and runs short Playwright scripts against the app, then reports with screenshots.", best: "Web apps, scripted flows", agents: ["claude", "opencode", "omp"], on: true },
+  { id: "agent-desktop", name: "agent-desktop", kind: "skill", ref: "~/.claude/skills (personal)", what: "Operates desktop apps through native accessibility trees with the agent-desktop CLI.", best: "Desktop apps", agents: ["claude"], on: false },
+  { id: "playwright", name: "playwright", kind: "mcp", ref: "orca mcp list", what: "Browser automation the agent calls step by step: open, click, type, snapshot the page.", best: "Web apps, exploring", agents: ALLAG, on: true },
+  { id: "chrome-devtools", name: "chrome-devtools", kind: "mcp", ref: "orca mcp list", what: "Drives Chrome and reads its console, network and performance panels.", best: "Web apps, debugging", agents: ["claude", "codex", "gemini"], on: false },
+  { id: "e2e", name: "e2e suite", kind: "command", ref: "Settings › Commands", what: "Runs the repo's end-to-end tests. The exit code says pass or fail; no model needed.", best: "Repeatable pass or fail", agents: ALLAG, on: true },
+] as UiTool[] };
+const UiApp = { url: "http://localhost:5173", start: "devsrv", wait: 60, shots: "steps" as "steps" | "fail" | "end", record: true, approvals: true };
 
 function goToSettings(section: string, from = "Teams") { return factoryGo({ to: "settings", section, from }); }
 
@@ -1263,10 +1373,10 @@ const mount = (el: Host) => {
   if (el.__wf) return;
   el.classList.add("wf-host");
   el.__wf = createRoot(el);
-  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
+  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-commands-root") ? <CommandsApp /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
   setTimeout(() => { el.__wfReady = true; }, 800);
 };
-const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
+const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-commands-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
 let queued = 0;
 new MutationObserver(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50); }).observe(document.documentElement, { childList: true, subtree: true });
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
