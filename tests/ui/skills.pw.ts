@@ -78,8 +78,8 @@ for (const scenario of scenarios) for (const width of BOARD_WIDTHS) for (const t
       }
     }
     if (scenario === "skills-rescan-timeout") await rescan(page, panel, "timeout");
-    await expect(page.locator("body")).not.toContainText("Ubuntu");
-    await expect(panel).not.toContainText(/\bHosts\b|\bJev\b|SKILL\.md/);
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+    await expect(panel).not.toContainText(/SKILL\.md/);
     await expectNoSideScroll(page);
     const ref = `f19-${scenario}-${width}-${theme}`;
     await expect(panel).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
@@ -117,6 +117,7 @@ async function rescan(page: Page, panel: Locator, result: "ok" | "timeout") {
 test("skills-board rescan waits for the worker", async ({ page }) => {
   await openSkills(page, "skills-board", 1400, "dark");
   await rescan(page, panelFor(page), "ok");
+  await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
 });
 
 test("Skills stage check is saved only after the real worker review is confirmed", async ({ page, context }) => {
@@ -132,10 +133,12 @@ test("Skills stage check is saved only after the real worker review is confirmed
     const card = sidebar.getByRole("region", { name: "Review settings change" });
     await expect(card).toContainText("When a stage's skill is missing");
     await expect(card).toContainText("Start anyway and warn");
+    await expect(sidebar.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
     expect(await env.host.settings()).toMatchObject({ source: "defaults" });
     await card.getByRole("button", { name: "Confirm save" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
     expect(JSON.parse(await readFile(join(env.root, ".conductor/factory.json"), "utf8"))).toMatchObject({ skills: { stageCheck: "warn" } });
     await expect(field.locator("option:checked")).toHaveText("Start anyway and warn");
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
   } finally { await env.close(); await sidebar.close(); }
 });

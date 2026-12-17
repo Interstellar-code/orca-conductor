@@ -16,7 +16,7 @@ for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as c
       const inspector = page.getByRole("complementary", { name: "Build", exact: true });
       const warning = `${skill} is not installed on this Mac for ${scenario === "ws-block-skill-missing" ? "Claude and Codex" : "Claude"}.`;
       await expect(inspector.getByText(warning, { exact: true })).toBeVisible();
-      await expect(page.locator("body")).not.toContainText("Ubuntu");
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
       const ref = `f19-workstream-read-${scenario}-${theme}-${width}`;
       await expect(inspector).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
       await expectLook(page, inspector, `${ref}.png`);

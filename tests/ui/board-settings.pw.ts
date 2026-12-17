@@ -291,4 +291,5 @@ test("Skills explains the stage stop and its default setting", async ({ page }) 
   await expect(panel.getByText(/accessibility-review.*a stage where no agent of its team has it stops the item/)).toBeVisible();
   await expect(panel.getByRole("combobox", { name: "When a stage's skill is missing" }).locator("option:checked"))
     .toHaveText("Stop the item (recommended)");
+  await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
 });

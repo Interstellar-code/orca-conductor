@@ -23,7 +23,7 @@ for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS
     await expect(card).toContainText("Install it and Rescan, then retry.");
     await expect(card.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Take over", exact: true })).toHaveCount(0);
-    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
     const ref = `f19-board-skill-missing-${width}-${theme}`;
     await expect(card).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
     await expectLook(page, card, `${ref}.png`);

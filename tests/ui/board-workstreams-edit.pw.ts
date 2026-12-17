@@ -30,7 +30,7 @@ async function openDraft(page: Page, scenario: WorkstreamEditScenario = "edit-cl
 for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as const) {
   for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
     test(`${scenario} edit inspector keeps stage warnings at ${width} ${theme}`, async ({ page }) => {
-      const { card } = await openWorkstreamSidebar(page);
+      const { sidebar, card } = await openWorkstreamSidebar(page);
       const errors = await openBoardPage(page, { tab: "workstreams", scenario, width, theme, production: true });
       const skill = scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable";
       const warning = `${skill} is not installed on this Mac for ${scenario === "ws-block-skill-missing" ? "Claude and Codex" : "Claude"}.`;
@@ -42,7 +42,7 @@ for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as c
       const inspector = page.getByRole("complementary", { name: "Build", exact: true });
       await expect(inspector.getByText(warning, { exact: true })).toBeVisible();
       await expect(inspector.getByRole("textbox", { name: "Stage skills" })).toHaveValue(skill);
-      await expect(page.locator("body")).not.toContainText("Ubuntu");
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
       const ref = `f19-workstream-edit-${scenario}-${theme}-${width}`;
       await expect(inspector).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
       await expectLook(page, inspector, `${ref}.png`);
@@ -54,6 +54,8 @@ for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as c
       expect(proposal?.input).toMatchObject({
         kind: "save", flow: { blocks: expect.arrayContaining([expect.objectContaining({ id: "build", title: "Build review", skills: [skill] })]) },
       });
+      await expect(card).toBeVisible();
+      await expect(sidebar.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
       await card.getByRole("button", { name: "Confirm save" }).click();
       await expect(dialog).toHaveCount(0);
       await expect(fixtureRequest(page, "api.workstreamEditContext", { projectId: "web" })).resolves.toMatchObject({

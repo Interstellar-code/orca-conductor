@@ -13,7 +13,7 @@ for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS
       const activity = page.getByRole("region", { name: "Activity" });
       await expect(activity.getByText(text, { exact: true })).toBeVisible();
       await expect(activity).not.toContainText(absent);
-      await expect(page.locator("body")).not.toContainText("Ubuntu");
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
       await expectNoSideScroll(page);
       const ref = `f19-${scenario}-${width}-${theme}`;
       await expect(activity).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });

@@ -38,7 +38,7 @@ for (const scene of ["run-skills", "run-skills-missing", "run-skills-none", "run
         await expect(section.locator(".r-member.retired .r-member-skills")).toContainText("impeccable, codegraph");
       }
     }
-    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
     await expectNoSideScroll(page);
     const ref = `f19-${scene}-${width}-${theme}`;
     await expect(section).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });

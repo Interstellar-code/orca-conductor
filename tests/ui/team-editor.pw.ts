@@ -25,6 +25,7 @@ for (const scene of ["role-skill-missing", "role-mcp-missing", "role-agent-chang
       await page.getByRole("button", { name: "Edit the lead" }).click();
       const lead = page.getByRole("dialog", { name: "Edit lead" });
       await expect(lead).toContainText("The lead uses whatever Claude has installed on this Mac. Stage skills reach it through its brief.");
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
       const name = `f19-editor-lead-${width}-${theme}`;
       await expect(lead).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
       await expectLook(page, lead, `${name}.png`);
@@ -47,7 +48,7 @@ for (const scene of ["role-skill-missing", "role-mcp-missing", "role-agent-chang
     }
     await panel.getByRole("textbox", { name: "Instructions" }).fill("Build the edited interface.");
     await expect(panel.getByRole("button", { name: "Apply" })).toBeEnabled();
-    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
     await expectNoSideScroll(page);
     const name = `f19-editor-${scene}-${width}-${theme}`;
     await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });

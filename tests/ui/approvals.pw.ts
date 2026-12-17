@@ -32,7 +32,7 @@ for (const width of [1400, 1100, 800]) for (const theme of ["dark", "light"] as 
     await expect(card).toContainText("Install it and Rescan, then retry.");
     await expect(card.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
     await expect(card.getByRole("button", { name: "Take over", exact: true })).toBeEnabled();
-    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
     await expectNoSideScroll(page);
     const ref = `f19-sidebar-skill-missing-${width}-${theme}`;
     await expect(card).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
@@ -109,6 +109,7 @@ test.describe("F16.3 limits approvals", () => {
         await expect(article).toBeVisible();
         if (scenario === "skill-missing") {
           await expect(article).toContainText("skill impeccable is not installed");
+          await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
           await expectNoSideScroll(page);
         }
         if (action === "retry") {
