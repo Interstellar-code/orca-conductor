@@ -1,0 +1,25 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 5"
+  - button "Pause all projects"
+  - button "Refresh"
+  - text: All projects Running 9 in flight
+  - tablist:
+    - tab "This project"
+    - tab "All projects" [selected]
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+    - button "Back to Activity"
+  - region "Activity":
+    - alert:
+      - text: "Could not load the digest: The digest file could not be read."
+      - button "Retry"

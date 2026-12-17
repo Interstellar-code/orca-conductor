@@ -1,0 +1,69 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Settings":
+    - heading "Factory settings" [level=2]
+    - paragraph:
+      - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+      - code: .conductor/factory.json
+      - text: in this project. You confirm every change in the Conductor sidebar.
+    - button "Open factory.json"
+    - navigation "Settings sections":
+      - heading "Factory" [level=3]
+      - button "Automations"
+      - button "Intake"
+      - button "Archive"
+      - button "Capacity"
+      - button "Notifications"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
+      - heading "Safety" [level=3]
+      - button "Gates and guardrails"
+      - button "Decisions"
+    - region "Notifications":
+      - heading "Notifications" [level=3]
+      - paragraph: What reaches you, and where.
+      - strong: A gate waits for me
+      - text: Orca notification.
+      - switch "Notify on gates" [checked]
+      - group "An item escalates":
+        - strong: An item escalates
+        - text: Orca notification.
+        - switch "Notify on escalations" [checked]
+        - strong: Also comment on the GitHub issue
+        - switch "Also comment on the GitHub issue"
+      - strong: Something ships
+      - text: Included in the daily digest.
+      - switch "Notify on releases" [checked]
+      - strong: An agent runs out of credits
+      - text: Says which roles moved, to which model, and when the limit resets.
+      - switch "Notify on credit limits" [checked]
+      - group "During quiet hours":
+        - strong: During quiet hours
+        - text: /From \d+:\d+ to \d+:\d+, notifications wait until \d+:\d+\. If several wait, they can arrive as one summary\./
+        - button "Set the hours →"
+        - strong: Hold until the hours end
+        - switch "Hold until the hours end" [checked]
+      - group "Item states":
+        - strong: Item states
+        - text: Working Waiting on checks Needs you Escalated Shipped
+    - status: No changes.
+    - button "Discard" [disabled]
+    - button "Review changes" [disabled]
