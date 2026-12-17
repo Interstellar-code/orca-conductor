@@ -4798,11 +4798,11 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       },
     },
   };
-  let scheduledTick: (() => void) | undefined;
+  const minuteTicks: (() => void)[] = [];
   const interval = globalThis.setInterval;
   const capture = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
     if (ms === 60_000 && typeof fn === "function") {
-      scheduledTick = () => fn();
+      minuteTicks.push(() => fn());
       return { unref() {} } as unknown as ReturnType<typeof setInterval>;
     }
     return interval(fn, ms, ...args);
@@ -4879,7 +4879,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     }
     const persisted = new WorkItems(namespace);
     if (!enabled) {
-      expect(scheduledTick).toBeUndefined();
+      expect(minuteTicks).toHaveLength(1);
       expect(await confirmed({ projectId, action: "sweep" })).toMatchObject({ skipped: "receipt-unwired" });
       const fields = { title: "Keep report filters", kind: "feature", details: "", goesTo: null, openIssue: false };
       await expect(confirmed({ projectId, action: "add", fields, target: null })).resolves.toMatchObject({
@@ -4891,8 +4891,8 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       expect(await persisted.all()).toEqual([]);
       return;
     }
-    expect(scheduledTick).toBeTypeOf("function");
-    scheduledTick!();
+    expect(minuteTicks).toHaveLength(2);
+    for (const tick of minuteTicks) tick();
     const intake = new IntakeStore(namespace);
     await vi.waitFor(async () => {
       expect(await intake.sweepState(projectId)).toMatchObject({ result: "ran" });
