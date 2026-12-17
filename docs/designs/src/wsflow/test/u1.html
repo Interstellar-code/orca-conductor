@@ -3,6 +3,6 @@
 <script>
 window.onerror=(m)=>{(window.__e=window.__e||[]).push(String(m))};
 const log=[];const find=(sel,t)=>[...document.querySelectorAll(sel)].find(b=>b.textContent.includes(t));
-const steps=[["button","+ New team"],[".tz-card","Bug Fix"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],["button","Next"]];let at=900;for(const s of steps){setTimeout(()=>{const b=find(s[0],s[1]);if(b)b.click();log.push(s[1]+':'+!!b)},at);at+=600}
+const steps=[["button","+ New team"],[".tz-card","Bug Fix"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],["button","Next"],["check",".ui-card-h","tester"],["button","Next"]];let at=900;for(const s of steps){setTimeout(()=>{if(s[0]==='check'){log.push('UI testing step reached:'+!!find(s[1],s[2]));return}const b=find(s[0],s[1]);if(b)b.click();log.push(s[1]+':'+!!b)},at);at+=600}
 setTimeout(()=>{log.push('Review reached:'+!!find('h3','Review'));const d=document.createElement('pre');d.id='res';d.style='display:none';d.textContent=JSON.stringify(log)+' err:'+JSON.stringify(window.__e||[]);document.body.appendChild(d)},at+300);
 </script></body></html>
