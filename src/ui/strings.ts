@@ -692,6 +692,8 @@ export const STRINGS = {
    "lasted": "Lasted",
    "reason": "Why this mode",
    "focus": "Show its terminal in Orca",
+   "memberSkills": "Skills:",
+   "memberSkillMissing": "{{name}} (not installed)",
    "allFlows": "All flows",
    "daysAgo": "{{count}} d ago",
    "showMore": "Show more",

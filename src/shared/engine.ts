@@ -14,7 +14,7 @@ export type TaskFacts = readonly Pick<BoardTask, "state">[];
 type EffectResult = { effectId: string; visit: string };
 export type EngineInput = (
   | { type: "enter"; workstream: string; block: string; receiptId: string; at: string }
-  | ({ type: "stage-started"; runId?: string } & EffectResult)
+  | ({ type: "stage-started"; runId?: string; skillWarnings?: string } & EffectResult)
   | ({ type: "stage-closed"; runId: string; outcome: RunOutcome | null; by: "lead" | "plugin" | null; endReason: EndReason | null;
       tasks: TaskFacts; note: string; at: string; actor?: string; planPath?: string | null; files?: readonly string[] } & EffectResult)
   | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string; fallback?: DecisionFallback } & EffectResult)
@@ -411,18 +411,20 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     if (continuation.kind === "edge" ? qualifiedBlockKey(continuation.source) !== qualifiedBlockKey(source)
       : qualifiedBlockKey(target) !== qualifiedBlockKey(source)) return;
     const command = continuation.kind === "command-retry";
-    if ((!credit && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit"))
-      || (command && findBlock(target)?.kind !== "command") || (credit && (!model || !cause || findBlock(target)?.kind !== "team"))) return;
+    const skill = waiting.code === "skill-missing";
+    if ((!credit && !skill && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit"))
+      || (command && findBlock(target)?.kind !== "command") || (credit && (!model || !cause || findBlock(target)?.kind !== "team"))
+      || (skill && (continuation.kind !== "same-stage" || findBlock(target)?.kind !== "team" || model || cause || replacement))) return;
     const updated = edit();
-    updated.retry = { authorizationId, continuation, authorized: true, startBypass: !credit,
+    updated.retry = { authorizationId, continuation, authorized: true, startBypass: !credit && !skill,
       ...(model && { model }), ...(cause && { cause }), ...(replacement && { replacement }) };
     updated.appliedRetryAuthorizationIds = [...current.appliedRetryAuthorizationIds, authorizationId];
-    if (!command && !credit) {
+    if (!command && !credit && !skill) {
       const key = qualifiedBlockKey(target);
       updated.extraRounds = { ...current.extraRounds, [key]: (current.extraRounds[key] ?? 0) + 1 };
     }
     move({ source, target, linkId: continuation.kind === "edge" ? continuation.linkId : null, note: waiting.reason,
-      ...(command || credit ? { spendTry: false as const } : { rework: "machine" as const }) });
+      ...(command || credit || skill ? { spendTry: false as const } : { rework: "machine" as const }) });
   }
 
   function follow(source: QualifiedBlock, on: FlowLink["on"], note: string): void {
@@ -494,8 +496,11 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         if (block.kind !== "team" || !matches(input, "start-stage") || active?.type !== "start-stage" || active.started) return;
         edit().pendingEffect = { ...active, started: true };
         if (input.runId && current.awaiting) edit().awaiting = { ...current.awaiting, runId: input.runId };
-        event({ kind: "conductor", action: "stage-started", text: `Stage ${block.title} started with team ${block.team}`, actor: "conductor",
-          runId: input.runId ?? null, data: { team: block.team, round: active.round } });
+        event({ kind: "conductor", action: "stage-started", actor: "conductor", runId: input.runId ?? null,
+          text: input.skillWarnings
+            ? `Started ${block.title}${input.skillWarnings.startsWith("with ") ? " " : "; "}${input.skillWarnings}`
+            : `Stage ${block.title} started with team ${block.team}`,
+          data: { team: block.team, round: active.round, ...(input.skillWarnings && { skillWarnings: input.skillWarnings }) } });
         return;
       case "stage-closed": {
         if (block.kind !== "team" || !matches(input, "start-stage")

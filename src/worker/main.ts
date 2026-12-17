@@ -237,7 +237,27 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       const resolved = await resolveNamedTeam(orca, project.root, block.team.replace(/^preset:/, ""), "");
       if (resolved) return leadRuntime(resolved);
     } });
-    const stages = new StageRunner({ adapter, store, clock, modelBlockReason: retryModels.modelBlockReason });
+    const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json"), now: () => Date.parse(clock()) });
+    closers.push(scanner.stop);
+    let announced: Promise<unknown> | undefined;
+    const skillsScan = {
+      snapshot: scanner.snapshot,
+      scan() {
+        const pending = scanner.scan();
+        if (pending !== announced) {
+          announced = pending;
+          void pending.then(() => { if (!cancelled) changed(); }, () => { if (!cancelled) changed(); });
+        }
+        return pending;
+      },
+      ensureFresh(maxAgeMs: number, budgetMs: number) {
+        const pending = scanner.ensureFresh(maxAgeMs, budgetMs);
+        // Observe the same in-flight scan, without making the stage wait past its budget.
+        if (scanner.snapshot().scanning) void skillsScan.scan();
+        return pending;
+      },
+    };
+    const stages = new StageRunner({ adapter, store, clock, skillsScan, modelBlockReason: retryModels.modelBlockReason });
     const resolveStageTeam = stages.team.bind(stages);
     const capacity = createCapacityAdmission({
       items: workItems, store, readSettings: readFactorySettings, log,
@@ -310,20 +330,6 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
-    const scanner = createSkillsScan({ adapter, file: join(root, "skills-scan.json") });
-    closers.push(scanner.stop);
-    let announced: Promise<unknown> | undefined;
-    const skillsScan = {
-      snapshot: scanner.snapshot,
-      scan() {
-        const pending = scanner.scan();
-        if (pending !== announced) {
-          announced = pending;
-          void pending.then(() => { if (!cancelled) changed(); }, () => { if (!cancelled) changed(); });
-        }
-        return pending;
-      },
-    };
     const kickoff: ApprovalKickoffDeps = {
       approvals, item: (id) => workItems.get(id), refreshGate: changed, kickoffChanged: changed,
       admitStaffing: (run) => factoryStaffingAllowed(workItems, factoryState, run, clock()),
@@ -763,7 +769,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
-  });
+  }, skillsScan.snapshot);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;

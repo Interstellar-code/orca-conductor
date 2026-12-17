@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { addressedTo } from "../../shared/collab";
 import { BOARD_RUN_STATUS_MARKS, BOARD_RUN_STATUS_WORDS, type BoardRunStatus } from "../../shared/board-runs";
 import { componentsOf } from "../../shared/flow";
@@ -238,6 +238,7 @@ function Members({ run }: { run: RunDetail }) {
   const count = memberCounter(run.members, run);
   const legend = memberLegend(run.members, run);
   const limited = legend.some(({ tone }) => tone === "limit");
+  const skillsLabel = t("report.memberSkills");
   return (
     <section className="r-members">
       <SectionTitle icon="users" right={<span className="tiny muted">{count.active}{count.replaced > 0 ? ` · ${t("board.limits.replacedCount", { count: count.replaced })}` : null}</span>}>{t("app.members")}</SectionTitle>
@@ -247,8 +248,13 @@ function Members({ run }: { run: RunDetail }) {
           const state = memberLimitState(member, run, run.members);
           const { tone, pulse } = memberTone(member, member.live, state.tone);
           const runtime = member.agent ? (member.model ? `${member.agent} · ${member.model}` : member.agent) : null;
+          const skills = member.skills?.length ? member.skills.map((name) => {
+            const missing = member.skillsMissing?.includes(name);
+            return { missing, text: missing ? t("report.memberSkillMissing", { name }) : name };
+          }) : null;
+          const focusTitle = t("report.focus");
           return (
-            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}${state.tone === "limit" ? " r-member-limit" : ""}${state.replaced ? " r-member-replaced" : ""}`} onClick={() => focusAgent(member.agentId)} title={t("report.focus")}>
+            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}${state.tone === "limit" ? " r-member-limit" : ""}${state.replaced ? " r-member-replaced" : ""}`} onClick={() => focusAgent(member.agentId)} title={skills ? `${focusTitle}\n${skillsLabel} ${skills.map(({ text }) => text).join(", ")}` : focusTitle}>
               <span className="r-member-avatar">
                 <AgentAvatar agent={member.agent ?? "unknown"} model={member.model} size={32} title={runtime ?? member.role} />
                 <span className={`r-member-dot${pulse ? " live" : ""}`} style={{ "--tone": tone } as CSSProperties} />
@@ -264,6 +270,11 @@ function Members({ run }: { run: RunDetail }) {
                 <span className="r-member-sub ellipsis" title={runtime ?? undefined}>{member.role}{runtime ? <> · <span className="mono">{runtime}</span></> : null}</span>
                 {state.replaces && <span className="r-member-sub">{state.replaces}</span>}
                 {state.note && <span className="r-member-note">{state.note}</span>}
+                {skills && <span className="r-member-skills">
+                  {skillsLabel} {skills.map(({ text, missing }, index) => <Fragment key={index}>
+                    {index > 0 ? ", " : null}{missing ? <span className="warn">{text}</span> : text}
+                  </Fragment>)}
+                </span>}
               </span>
             </button>
           );

@@ -16,6 +16,26 @@ const requests = (page: Page) => page.evaluate(() => {
   return host.__boardRequests;
 });
 
+for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS) {
+  test(`skill-missing approval is read-only at ${width}px in ${theme}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { tab: "approvals", feature: "approvals", scenario: "skill-missing", width, theme });
+    const card = page.getByRole("article").filter({ hasText: "skill impeccable is not installed" });
+    await expect(card).toContainText("Install it and Rescan, then retry.");
+    await expect(card.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Take over", exact: true })).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+    const ref = `f19-board-skill-missing-${width}-${theme}`;
+    await expect(card).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+    await expectLook(page, card, `${ref}.png`);
+    await card.getByRole("button", { name: openLabel, exact: true }).click();
+    expect((await requests(page)).filter(({ name }) => ["api.openConductorPanel", "api.retryCard", "api.takeOverCard"].includes(name))).toEqual([
+      { name: "api.openConductorPanel", input: {} },
+    ]);
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("M5 escalation-stalled board hands Take over to the sidebar", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "approvals", feature: "approvals", scenario: "escalation-stalled", production: true });
   const card = page.getByRole("article").filter({ hasText: "No progress for 45 min" });

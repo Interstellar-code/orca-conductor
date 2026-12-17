@@ -107,6 +107,8 @@ export interface RunMember {
   limit?: MemberLimit;
   replacedBy?: string | null;
   replaces?: string | null;
+  skills?: string[];
+  skillsMissing?: string[];
   /** The `dispatchedAt` of the work for which the lead was last told this member needs attention; "" when never. */
   attentionTold: string;
   /** Times its turn ended while it still held a task, since it was last given work; the plugin reminds it, up to MAX_REMINDERS. */
@@ -529,7 +531,7 @@ export function updateMember(run: Run, agentId: string, patch: Partial<RunMember
 }
 
 /** Adds the member, or puts an existing one back to work on the new task. */
-export function upsertMember(run: Run, member: Pick<RunMember, "role" | "agentId" | "title" | "task">, now: string): Run {
+export function upsertMember(run: Run, member: Pick<RunMember, "role" | "agentId" | "title" | "task" | "skills" | "skillsMissing">, now: string): Run {
   const fresh: RunMember = { ...member, state: "working", result: null, collected: false, doneRound: 0, readSeq: memberOf(run, member.agentId)?.readSeq ?? 0, nudges: 0, dispatchedAt: now, dispatches: 0, inboxSeq: memberOf(run, member.agentId)?.inboxSeq ?? 0, retired: false, attentionTold: "", reminders: 0, roundOwed: 0 };
   const exists = memberOf(run, member.agentId) !== undefined;
   return { ...run, updatedAt: now, members: exists ? run.members.map((entry) => (entry.agentId === member.agentId ? fresh : entry)) : [...run.members, fresh] };

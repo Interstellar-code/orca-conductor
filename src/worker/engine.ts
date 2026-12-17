@@ -525,7 +525,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     code: ItemAwaiting["code"], reason: string, intent?: ReplacementIntent) {
     const flow = item.flow!;
     const seq = flow.seq + 1;
-    const continuation = (code === "agent-off" || code === "out-of-credits") && flow.workstream && flow.block
+    const continuation = (code === "agent-off" || code === "out-of-credits" || code === "skill-missing") && flow.workstream && flow.block
       ? { kind: "same-stage" as const, target: { workstream: flow.workstream, block: flow.block } } : undefined;
     await save(item.id, { ...flow, seq, pendingEffect: null, ...(intent && { replacement: { ...intent, state: "failed" } }),
       awaiting: { kind: "escalation", code, reason, at, runId: flow.awaiting?.runId, continuation } }, "escalated", at,
@@ -564,9 +564,10 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       awaiting: flow.awaiting && { ...flow.awaiting, runId: undefined } }, item.status, at, {
       expectedRevision: revision, attachRunId: receipt.runId ?? null, launch: { ...launch, receipt },
       events: [{ operationId: `stage-restarted:${intent.id}`, at, event: {
-        kind: "conductor", action: "stage-restarted", actor: "conductor", text: `Restarted ${flow.block} on ${modelKey(intent.to)}`,
+        kind: "conductor", action: "stage-restarted", actor: "conductor",
+        text: `Restarted ${flow.block} on ${modelKey(intent.to)}${receipt.skillWarnings ? `; ${receipt.skillWarnings}` : ""}`,
         runId: intent.successorRunId, data: { blockId: flow.block, from: old ? modelKey(old.runtime ?? old.team.lead) : "unknown",
-          to: modelKey(intent.to), cause: intent.cause },
+          to: modelKey(intent.to), cause: intent.cause, ...(receipt.skillWarnings && { skillWarnings: receipt.skillWarnings }) },
       } }],
     });
   }
@@ -706,7 +707,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           await acceptReplacement(save, item, revision, at, launch, receipt, intent);
           closeLeadId = intent.predecessorLeadId;
         } else if (!intent && receipt && (receipt.kind === "stage") === (effect.type === "start-stage")) {
-          const input = receipt.kind === "stage" ? { type: "stage-started" as const, runId: receipt.runId } : { type: "command-started" as const };
+          const input = receipt.kind === "stage" ? { type: "stage-started" as const, runId: receipt.runId, skillWarnings: receipt.skillWarnings }
+            : { type: "command-started" as const };
           const result: StepResult = effect.type === "evaluate-exit" && receipt.kind === "command"
             ? { state: { ...current, pendingEffect: { ...effect, started: true } }, status: item.status, effects: [], visit: null,
               events: [{ operationId: `${effect.id}:exit-command:started`, at, kind: "command", action: "started", actor: "conductor",

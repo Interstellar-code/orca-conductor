@@ -155,7 +155,8 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null,
-        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
+        skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
@@ -199,7 +200,8 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId),
-        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
+        skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),

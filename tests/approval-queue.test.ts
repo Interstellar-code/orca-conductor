@@ -94,6 +94,26 @@ describe("worker approvals queue", () => {
     ] }]);
   });
 
+  it("offers Retry and Take over for a missing required skill", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const { itemId } = await park(workstream, block);
+    const item = (await items.get(itemId))!;
+    await items.setFlowState(itemId, {
+      ...item.flow!, pendingEffect: null,
+      awaiting: { kind: "escalation", code: "skill-missing", at, reason: "Required skill review is missing.",
+        continuation: { kind: "same-stage", target: { workstream, block } } },
+    }, "escalated", at);
+    const { queue } = services();
+    const view = await queue.read(context, { filter: "escalations" });
+    expect(view.cards).toMatchObject([{
+      id: `escalation:${itemId}:${at}`, kind: "escalation", summary: "Required skill review is missing.",
+      escalation: { reason: "skill-missing" },
+      actions: [{ name: "retry", enabled: true }, { name: "take-over", enabled: true }],
+    }]);
+    expect(await queue.resolve(context, view.cards[0].id)).toMatchObject({ card: { id: view.cards[0].id } });
+  });
+
   it("shows a generic escalation when an awaiting escalation code has no specialized card", async () => {
     const { itemId } = await park("development", "pgate");
     const item = (await items.get(itemId))!;

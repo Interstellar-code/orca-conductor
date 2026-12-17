@@ -536,11 +536,14 @@ export function createGateService({ items, state, writer, approvals, project, cl
       const credit = isCreditRetry(awaiting);
       const held = item.status === "waiting" && isHeldForOwner(awaiting);
       if (!awaiting?.continuation || awaiting.at !== escalatedAt || (!held && (item.status !== "escalated" || awaiting.kind !== "escalation"))
-        || (!credit && awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped")) {
+        || (!credit && awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped" && awaiting.code !== "skill-missing")) {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This escalation cannot be retried.");
       }
       if (request.model !== undefined && awaiting.code === "command-stopped") {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This command does not start a team and cannot use a model.");
+      }
+      if (request.model !== undefined && awaiting.code === "skill-missing") {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Retry checks the stage team's own lead for missing skills.");
       }
       let model: ModelRef | undefined;
       let cause: ReplacementIntent["cause"] | undefined;

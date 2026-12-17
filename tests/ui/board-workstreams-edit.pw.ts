@@ -27,6 +27,46 @@ async function openDraft(page: Page, scenario: WorkstreamEditScenario = "edit-cl
   return { errors, edit, canvas: page.getByRole("group", { name: "Workstream flow" }) };
 }
 
+for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as const) {
+  for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
+    test(`${scenario} edit inspector keeps stage warnings at ${width} ${theme}`, async ({ page }) => {
+      const { sidebar, card } = await openWorkstreamSidebar(page);
+      const errors = await openBoardPage(page, { tab: "workstreams", scenario, width, theme, production: true });
+      const skill = scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable";
+      const warning = `${skill} is not installed on this Mac for ${scenario === "ws-block-skill-missing" ? "Claude and Codex" : "Claude"}.`;
+      const canvas = page.getByRole("group", { name: "Workstream flow" });
+      await canvas.getByRole("button", { name: /Stage \d+ · Build/ }).click();
+      await expect(page.getByRole("complementary", { name: "Build", exact: true }).getByText(warning, { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Edit flow", exact: true }).click();
+      await canvas.getByLabel("Build", { exact: true }).press("Enter");
+      const inspector = page.getByRole("complementary", { name: "Build", exact: true });
+      await expect(inspector.getByText(warning, { exact: true })).toBeVisible();
+      await expect(inspector.getByRole("textbox", { name: "Stage skills" })).toHaveValue(skill);
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+      const ref = `f19-workstream-edit-${scenario}-${theme}-${width}`;
+      await expect(inspector).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+      await expectLook(page, inspector, `${ref}.png`);
+      await inspector.getByRole("textbox", { name: "Stage name" }).fill("Build review");
+      await page.getByRole("button", { name: "Preview save impact" }).click();
+      const dialog = page.getByRole("dialog", { name: "Preview save impact" });
+      await dialog.getByRole("button", { name: "Request save" }).click();
+      const proposal = (await requests(page)).find(request => request.name === "api.workstreamReview");
+      expect(proposal?.input).toMatchObject({
+        kind: "save", flow: { blocks: expect.arrayContaining([expect.objectContaining({ id: "build", title: "Build review", skills: [skill] })]) },
+      });
+      await expect(card).toBeVisible();
+      await expect(sidebar.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+      await card.getByRole("button", { name: "Confirm save" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(fixtureRequest(page, "api.workstreamEditContext", { projectId: "web" })).resolves.toMatchObject({
+        flows: { development: { flow: { blocks: expect.arrayContaining([expect.objectContaining({ id: "build", title: "Build review", skills: [skill] })]) } } },
+      });
+      await expectNoSideScroll(page);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 for (const width of BOARD_WIDTHS) {
   test(`draft palette does not change the saved workstream at ${width}px`, async ({ page }, info) => {
     const { canvas, edit, errors } = await openDraft(page, "edit-clean", width);

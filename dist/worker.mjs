@@ -23856,6 +23856,37 @@ function roleSkillWarnings(scan, role2) {
   };
 }
 var displayAgents = new Map(Object.entries({ claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" }));
+function stageSkillProblems(scan, block2, team, { stageCheck = "escalate", replacement = false, stale: stale6 = false } = {}) {
+  if (!block2.skills.length) return { stop: null, warnings: [] };
+  const agents = /* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)]);
+  const unreadable3 = new Set([...agents].filter((agent) => !canRead(scan, agent, "skill")));
+  const warnings = /* @__PURE__ */ new Set();
+  const missingSkills = /* @__PURE__ */ new Set();
+  for (const name3 of block2.skills) {
+    let missing = 0;
+    for (const agent of agents) {
+      if (unreadable3.has(agent)) continue;
+      const status = skillStatus(scan, agent, name3);
+      if (status === "missing") missing++;
+      if (status === "unknown") warnings.add(`could not check ${name3}`);
+    }
+    if (missing === agents.size && !stale6 && !replacement && stageCheck === "escalate") {
+      return { stop: `Stage ${block2.title}: skill ${name3} is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`, warnings: [] };
+    }
+    if (missing) missingSkills.add(name3);
+  }
+  for (const role2 of team.roles) {
+    const roleWarnings = roleSkillWarnings(scan, role2);
+    for (const name3 of roleWarnings.skill) missingSkills.add(name3);
+    for (const name3 of roleWarnings.mcp) warnings.add(`${name3} is turned off for ${displayAgents.get(role2.agent) ?? role2.agent} in Orca`);
+  }
+  for (const agent of unreadable3) warnings.add(`could not check ${displayAgents.get(agent) ?? agent}`);
+  if (stale6) warnings.add("skills scan is older than 30 minutes");
+  return {
+    stop: null,
+    warnings: missingSkills.size ? [`with skills not installed on this Mac: ${[...missingSkills].join(", ")}`, ...warnings] : [...warnings]
+  };
+}
 function buildSkillsGivenTo(projectId2, teams, flows) {
   const uses = /* @__PURE__ */ new Map();
   function add(names, use) {
@@ -26408,19 +26439,20 @@ function step(context, state, input3) {
     const { target: target4 } = continuation;
     if (continuation.kind === "edge" ? qualifiedBlockKey(continuation.source) !== qualifiedBlockKey(source) : qualifiedBlockKey(target4) !== qualifiedBlockKey(source)) return;
     const command = continuation.kind === "command-retry";
-    if (!credit && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit") || command && findBlock(target4)?.kind !== "command" || credit && (!model || !cause || findBlock(target4)?.kind !== "team")) return;
+    const skill = waiting.code === "skill-missing";
+    if (!credit && !skill && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit") || command && findBlock(target4)?.kind !== "command" || credit && (!model || !cause || findBlock(target4)?.kind !== "team") || skill && (continuation.kind !== "same-stage" || findBlock(target4)?.kind !== "team" || model || cause || replacement)) return;
     const updated = edit();
     updated.retry = {
       authorizationId,
       continuation,
       authorized: true,
-      startBypass: !credit,
+      startBypass: !credit && !skill,
       ...model && { model },
       ...cause && { cause },
       ...replacement && { replacement }
     };
     updated.appliedRetryAuthorizationIds = [...current.appliedRetryAuthorizationIds, authorizationId];
-    if (!command && !credit) {
+    if (!command && !credit && !skill) {
       const key5 = qualifiedBlockKey(target4);
       updated.extraRounds = { ...current.extraRounds, [key5]: (current.extraRounds[key5] ?? 0) + 1 };
     }
@@ -26429,7 +26461,7 @@ function step(context, state, input3) {
       target: target4,
       linkId: continuation.kind === "edge" ? continuation.linkId : null,
       note: waiting.reason,
-      ...command || credit ? { spendTry: false } : { rework: "machine" }
+      ...command || credit || skill ? { spendTry: false } : { rework: "machine" }
     });
   }
   function follow(source, on, note) {
@@ -26504,10 +26536,10 @@ function step(context, state, input3) {
         event({
           kind: "conductor",
           action: "stage-started",
-          text: `Stage ${block2.title} started with team ${block2.team}`,
           actor: "conductor",
           runId: input3.runId ?? null,
-          data: { team: block2.team, round: active.round }
+          text: input3.skillWarnings ? `Started ${block2.title}${input3.skillWarnings.startsWith("with ") ? " " : "; "}${input3.skillWarnings}` : `Stage ${block2.title} started with team ${block2.team}`,
+          data: { team: block2.team, round: active.round, ...input3.skillWarnings && { skillWarnings: input3.skillWarnings } }
         });
         return;
       case "stage-closed": {
@@ -26878,7 +26910,7 @@ var flowLaunchSchema = external_exports.strictObject({
   earlyLeadLimit: leadLimitedSchema.optional(),
   kickoffAgents: external_exports.array(id3).optional(),
   receipt: external_exports.discriminatedUnion("kind", [
-    external_exports.strictObject({ kind: external_exports.literal("stage"), leadId: id3, workspacePath: id3, runId: id3.optional() }),
+    external_exports.strictObject({ kind: external_exports.literal("stage"), leadId: id3, workspacePath: id3, runId: id3.optional(), skillWarnings: id3.optional() }),
     external_exports.strictObject({ kind: external_exports.literal("command"), handle: external_exports.strictObject({
       terminalId: id3,
       token: id3,
@@ -29783,6 +29815,8 @@ async function launchLead(adapter, input3) {
   return started;
 }
 var git = promisify(execFile2);
+var SKILLS_MAX_AGE_MS = 30 * 6e4;
+var SKILLS_REFRESH_BUDGET_MS = 15e3;
 var StageRunner = class {
   constructor(deps) {
     this.deps = deps;
@@ -29815,7 +29849,13 @@ var StageRunner = class {
         if (shown2?.terminal?.connected !== true) continue;
       }
       if (mark.releaseRunId && !store2.get(mark.releaseRunId)) await this.registerRelease(lead, mark);
-      return { status: "accepted", receipt: { kind: "stage", leadId: lead.terminalId, workspacePath: lead.path, runId: mark.releaseRunId } };
+      return { status: "accepted", receipt: {
+        kind: "stage",
+        leadId: lead.terminalId,
+        workspacePath: lead.path,
+        runId: mark.releaseRunId,
+        ...mark.skillWarnings && { skillWarnings: mark.skillWarnings }
+      } };
     }
     const failed = this.preLaunchFailures.get(request2.successorRunId ?? request2.effect.id) ?? 0;
     return { status: failed > 0 && failed < PRE_LAUNCH_ATTEMPTS ? "not-accepted" : "indeterminate" };
@@ -29914,11 +29954,21 @@ var StageRunner = class {
         }
       } else throw new StageRefused("Build requires the exact approval from the Plan visit.", "approval-missing");
     }
+    const releaseGoal = "Verify and report only. Do not tag, publish, merge, or push. The factory runs the configured release exit command after this run closes.";
+    const team = release ? { ...namedTeam, goal: releaseGoal, roles: [], candidates: [] } : namedTeam;
+    let skillWarnings;
+    if (block2.skills.length) {
+      const scan2 = await this.deps.skillsScan?.ensureFresh(SKILLS_MAX_AGE_MS, SKILLS_REFRESH_BUDGET_MS) ?? null;
+      const stale6 = !!scan2?.scannedAt && Date.parse(clock()) - Date.parse(scan2.scannedAt) > SKILLS_MAX_AGE_MS;
+      const problems = stageSkillProblems(scan2, block2, team, { stageCheck: settings.skills?.stageCheck, replacement: !!successorRunId, stale: stale6 });
+      if (problems.stop) throw new StageRefused(problems.stop, "skill-missing");
+      skillWarnings = problems.warnings.join("; ") || void 0;
+    }
     const planning = await this.planning(flow, block2, project4.root);
     const { brief: full } = buildStageBrief(item2, flow, block2, item2.flow.lastResult, effect.round, { planning, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
     if (successorRunId) brief.requirements.unshift("An earlier lead stopped at a usage limit. Check git status, git log, and finished work first; continue what remains without repeating completed work.");
-    if (release) brief.requirements.unshift("Verify and report only. Do not tag, publish, merge, or push. The factory runs the configured release exit command after this run closes.");
+    if (release) brief.requirements.unshift(releaseGoal);
     const runLink = {
       itemId: item2.id,
       workstream: effect.workstream,
@@ -29975,9 +30025,39 @@ var StageRunner = class {
     const baseline = (earlier && (await verifyStageBinding(store2.dir, earlier))?.baseline) ?? (readHead ? await readHead(path2) : (await git("git", ["rev-parse", "--verify", "HEAD"], { cwd: path2, timeout: 5e3 })).stdout.trim());
     const key5 = await secret(store2.dir, true);
     if (!key5) throw new StageRefused("The factory stage signing key is not available.");
-    const delegation = release && resolved.team.mode === "delegation";
-    const team = release ? { ...namedTeam, goal: brief.requirements[0], roles: [], candidates: [] } : namedTeam;
+    const delegation = release && team.mode === "delegation";
     const source = release ? { kind: "inline" } : resolved.source;
+    const stageSkills = [...block2.skills];
+    const fields2 = {
+      itemId: item2.id,
+      blockId: block2.id,
+      briefDigest: digestBrief(brief),
+      visitAt: visit5.at,
+      effectId: effect.id,
+      visit: effect.visit,
+      workstream: effect.workstream,
+      baseline,
+      stageSkills,
+      ...authority && { authority },
+      ...gate2 && { planVisit: gate2.visit },
+      ...approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } },
+      ...successorRunId && { successorRunId },
+      ...restart && { restart },
+      ...skillWarnings && { skillWarnings },
+      ...delegation && { releaseRunId: successorRunId ?? store2.newId() }
+    };
+    const scan = this.deps.skillsScan?.snapshot() ?? null;
+    const skillNames = new Set(stageSkills);
+    const missingNames = new Set(stageSkills.filter((name3) => skillStatus(scan, team.lead.agent, name3) === "missing"));
+    for (const role2 of team.roles) {
+      if (!role2.skills) continue;
+      for (const name3 of role2.skills.names) {
+        skillNames.add(name3);
+        if (skillStatus(scan, role2.agent, name3) === "missing") missingNames.add(name3);
+      }
+    }
+    const skills = [...skillNames];
+    const skillsMissing = [...missingNames];
     const lead = {
       workspaceId,
       path: path2,
@@ -29990,28 +30070,14 @@ var StageRunner = class {
       roles: [],
       brief: pending,
       runLink,
+      skills,
+      skillsMissing,
       ...override && { runtime: override }
-    };
-    const fields2 = {
-      itemId: item2.id,
-      blockId: block2.id,
-      briefDigest: digestBrief(brief),
-      visitAt: visit5.at,
-      effectId: effect.id,
-      visit: effect.visit,
-      workstream: effect.workstream,
-      baseline,
-      ...authority && { authority },
-      ...gate2 && { planVisit: gate2.visit },
-      ...approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } },
-      ...successorRunId && { successorRunId },
-      ...restart && { restart },
-      ...delegation && { releaseRunId: successorRunId ?? store2.newId() }
     };
     const factory = { ...fields2, signature: sign(key5, lead, fields2).toString("hex") };
     const launchId = newLaunchId();
     const sourceLabel = resolved.source.kind === "file" ? resolved.source.file : teamTitle(resolved.team);
-    const prompt = delegation ? `${briefText(full)}
+    let prompt = delegation ? `${briefText(full)}
 
 ${brief.requirements[0]}
 Wait until the worker registers the Release run, then verify and close it with your result.` : `${leadStartPrompt(team, sourceLabel, brief.title)}
@@ -30019,6 +30085,9 @@ Wait until the worker registers the Release run, then verify and close it with y
 This factory stage has a worker-held brief. Do not record a new brief or wait for an owner quote. Run agent-team kickoff with no arguments to start the stage. No person accepts a stage result: when the round is integrated and checked, run agent-team close yourself with the honest outcome.
 
 ${briefText(full)}`;
+    if (skillsMissing.length) prompt += `
+
+Skills not installed on this Mac: ${skillsMissing.join(", ")}.`;
     const systemPrompt = delegation ? brief.requirements[0] : orchestratorPrompt(team, sourceLabel);
     await store2.addLaunch({ id: launchId, kind: "lead", lead: { ...lead, factory }, factory, prompt, systemPrompt, createdAt: clock() });
     const terminalPrompt = `[conductor:${launchId}]
@@ -30052,7 +30121,16 @@ ${prompt}`;
     const bound = store2.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, runtime: session.runtime, launchId, incarnationId: void 0 } : session;
+      index.leads[started.terminalId] = existing ? {
+        ...session,
+        ...existing,
+        factory: session.factory,
+        runtime: session.runtime,
+        skills,
+        skillsMissing,
+        launchId,
+        incarnationId: void 0
+      } : session;
     });
     recordStopIncarnation(adapter, store2, started.terminalId, path2, launchId, bound);
     await bound;
@@ -30060,7 +30138,7 @@ ${prompt}`;
       await this.registerRelease(store2.lead(started.terminalId), factory);
       await adapter.send(started.terminalId, `Release run ${factory.releaseRunId} is ready. Verify and report only; close the run with your verdict.`);
     }
-    return { kind: "stage", leadId: started.terminalId, workspacePath: path2, runId: factory.releaseRunId };
+    return { kind: "stage", leadId: started.terminalId, workspacePath: path2, runId: factory.releaseRunId, ...skillWarnings && { skillWarnings } };
   }
 };
 
@@ -31466,11 +31544,14 @@ function createGateService({ items, state, writer, approvals, project: project4,
       const awaiting = flow.awaiting;
       const credit = isCreditRetry(awaiting);
       const held = item2.status === "waiting" && isHeldForOwner(awaiting);
-      if (!awaiting?.continuation || awaiting.at !== escalatedAt || !held && (item2.status !== "escalated" || awaiting.kind !== "escalation") || !credit && awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped") {
+      if (!awaiting?.continuation || awaiting.at !== escalatedAt || !held && (item2.status !== "escalated" || awaiting.kind !== "escalation") || !credit && awaiting.code !== "rework-limit" && awaiting.code !== "command-stopped" && awaiting.code !== "skill-missing") {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This escalation cannot be retried.");
       }
       if (request2.model !== void 0 && awaiting.code === "command-stopped") {
         throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "This command does not start a team and cannot use a model.");
+      }
+      if (request2.model !== void 0 && awaiting.code === "skill-missing") {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Retry checks the stage team's own lead for missing skills.");
       }
       let model;
       let cause;
@@ -33995,17 +34076,19 @@ var approvalKickoff;
 var starting = /* @__PURE__ */ new Set();
 var roleChecks;
 var memberLimits;
+var skillsSnapshot;
 var LIMIT_CLAIMS_HELD = "Your usage limit is still pending. Your tasks and claims stay with you until this turn settles or the wait ends.";
 var limitRecovery = /* @__PURE__ */ new Set();
 var chatMisses = /* @__PURE__ */ new Map();
 var scopedChatMisses = /* @__PURE__ */ new Map();
 var closingLeads = /* @__PURE__ */ new Set();
-function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", approvals, commands, limits) {
+function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", approvals, commands, limits, snapshot) {
   adapterRef = adapter;
   store = runs;
   readTeamRef = readTeam;
   approvalKickoff = approvals;
   memberLimits = limits;
+  skillsSnapshot = snapshot;
   chatMisses.clear();
   scopedChatMisses.clear();
   roleChecks = commands && createRoleStartCheck({
@@ -34195,7 +34278,16 @@ async function dispatch(ctx, run, spec, prompt) {
     const sent = await sendMember(existing, prompt, valid);
     if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
-    return { agentId: existing, title: store.member(existing)?.title ?? spec.name, continued: true, surface: store.member(existing)?.surface ?? "terminal", note: null };
+    const record3 = store.member(existing);
+    return {
+      agentId: existing,
+      title: record3?.title ?? spec.name,
+      continued: true,
+      surface: record3?.surface ?? "terminal",
+      note: null,
+      skills: record3?.skills,
+      skillsMissing: record3?.skillsMissing
+    };
   }
   const title2 = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
   const launchId = newLaunchId();
@@ -34204,7 +34296,21 @@ async function dispatch(ctx, run, spec, prompt) {
   const strictModel = !!run.roleRuntime?.[key3(spec.name)];
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const launchedFor = { runId: run.id, runCreatedAt: run.createdAt, leadCreatedAt: ctx.lead.createdAt, launchId };
-  const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title: title2, launchedFor };
+  const skills = spec.skills?.names ?? [];
+  const scan = skills.length ? skillsSnapshot?.() ?? null : null;
+  const skillsMissing = skills.filter((name3) => skillStatus(scan, spec.agent, name3) === "missing");
+  const member = {
+    leadTerminalId: leadId,
+    role: spec.name,
+    agent: spec.agent,
+    model: spec.model,
+    effort: spec.effort,
+    surface: wanted,
+    title: title2,
+    launchedFor,
+    skills,
+    skillsMissing
+  };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   if (!valid() || !await store.admitAgentEffect(run, { kind: "launch", id: launchId, name: `${title2} launch` })) {
     throw new Error("The run is no longer admitting members.");
@@ -34241,6 +34347,7 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
     }
   }
   if (started.note) notes.push(launchNoteText(spec.agent, started.note));
+  if (skillsMissing.length) notes.push(`${title2}: skills not installed on this Mac: ${skillsMissing.join(", ")}.`);
   const { terminalId } = started;
   const ran = started.surface;
   const prior = store.member(terminalId);
@@ -34265,7 +34372,7 @@ ${memberStartPrompt(ctx.team, spec, prompt)}`;
   if (!valid()) throw new Error("The member launch belongs to a run that is no longer active.");
   void orca().rename(terminalId, title2);
   seenWorking.delete(terminalId);
-  return { agentId: terminalId, title: title2, continued: false, surface: ran, note: notes.join(" ") || null };
+  return { agentId: terminalId, title: title2, continued: false, surface: ran, note: notes.join(" ") || null, skills, skillsMissing };
 }
 function launchNoteText(agent, note) {
   if (note === "chat") return `${agent}: this agent takes a model only as a chat; it was started as one.`;
@@ -34797,6 +34904,9 @@ async function staff(runId) {
       const title2 = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === ready2.leadAgentId).map((entry) => entry.title));
       if (replacement && ready2.pendingAgentEffects?.some((effect) => effect.name === `${title2} launch`)) continue;
       launchingFallback = !!replacement;
+      const swap = replacement && ready2.swaps?.findLast((entry) => entry.outcome === "swapped" && entry.role && key3(entry.role) === key3(roleName));
+      const priorSkills = swap && !swap.toAgentId && swap.fromAgentId ? memberOf(ready2, swap.fromAgentId)?.skills : void 0;
+      if (priorSkills) spec = { ...spec, skills: priorSkills.length ? { ...spec.skills, mode: spec.skills?.mode ?? "add", names: priorSkills } : void 0 };
       const started = await dispatchForRun(ctx, ready2, spec, teamKickoffPrompt(ready2, ready2.brief, rosterOf(ctx, ready2, [spec]), spec, headerFor(spec)));
       launchingFallback = false;
       if (!started) continue;
@@ -34804,10 +34914,25 @@ async function staff(runId) {
       const joined2 = await store.mutate(runId, (latest) => {
         const reopened2 = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
         const at3 = now();
-        const member = upsertMember(staffedInitialRole(reopened2, roleName), { role: roleName, agentId: started.agentId, title: started.title, task: "" }, at3);
+        const member = upsertMember(staffedInitialRole(reopened2, roleName), {
+          role: roleName,
+          agentId: started.agentId,
+          title: started.title,
+          task: "",
+          skills: started.skills,
+          skillsMissing: started.skillsMissing
+        }, at3);
         const next = replacement && replacement === latest.roleRuntime?.[key3(roleName)] ? linkSwapSuccessor(member, roleName, started.agentId, at3) : member;
-        if (next !== member) linked = next.swaps?.findLast((swap) => swap.toAgentId === started.agentId);
-        return addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: roleName })} joined the run for its open tasks.`, to: [], files: [] }, at3).run;
+        if (next !== member) linked = next.swaps?.findLast((swap2) => swap2.toAgentId === started.agentId);
+        const note = `${memberName({ title: started.title, role: roleName })} joined the run for its open tasks.`;
+        return addPost(next, {
+          author: "lead",
+          agentId: run.leadAgentId,
+          kind: "note",
+          text: started.note ? `${note} ${started.note}` : note,
+          to: [],
+          files: []
+        }, at3).run;
       });
       if (!started.continued) await attachWorker(ctx, joined2, started, spec);
       if (linked) await emitSwap(joined2, linked, spec.fallback && modelKey2(spec.fallback) === modelKey2(spec) ? "role" : "project");
@@ -36163,7 +36288,14 @@ ${part}`).join("\n\n");
           const started = await dispatch(ctx, run, spec, delegationTaskPrompt(run, header ? `${header}
 
 ${task}` : task, spec.name));
-          run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task }, now()), spec.name, started.agentId, started.title, task));
+          run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, {
+            role: spec.name,
+            agentId: started.agentId,
+            title: started.title,
+            task,
+            skills: started.skills,
+            skillsMissing: started.skillsMissing
+          }, now()), spec.name, started.agentId, started.title, task));
           run = await store.log(run.id, [contextEvent(started.agentId, spec, started.continued)]);
           lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
           if (started.note) lines.push(`  ${started.note}`);
@@ -36483,7 +36615,14 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
                 lines.push(`- ${spec.name}: staffing held until the factory can start members`);
                 continue;
               }
-              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), {
+                role: spec.name,
+                agentId: started.agentId,
+                title: started.title,
+                task: "",
+                skills: started.skills,
+                skillsMissing: started.skillsMissing
+              }, now()));
               lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
               if (started.note) lines.push(`  ${started.note}`);
               const attached = started.continued ? null : await attachWorker(ctx, run, started, spec);
@@ -42206,7 +42345,9 @@ function runView(run, memberOf2 = () => void 0, factory, size = "full") {
         model: record2?.model ?? null,
         limit: member.limit,
         replacedBy: member.replacedBy,
-        replaces: member.replaces
+        replaces: member.replaces,
+        skills: member.skills ?? [],
+        skillsMissing: member.skillsMissing ?? []
       };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
@@ -42269,7 +42410,9 @@ function detailView(run, deps, archived, factory) {
         live: deps.adapter.stateOf(member.agentId),
         limit: member.limit,
         replacedBy: member.replacedBy,
-        replaces: member.replaces
+        replaces: member.replaces,
+        skills: member.skills ?? [],
+        skillsMissing: member.skillsMissing ?? []
       };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
@@ -47263,7 +47406,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
   async function refuseLaunch(save, item2, revision, at3, code, reason2, intent) {
     const flow = item2.flow;
     const seq2 = flow.seq + 1;
-    const continuation = (code === "agent-off" || code === "out-of-credits") && flow.workstream && flow.block ? { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } : void 0;
+    const continuation = (code === "agent-off" || code === "out-of-credits" || code === "skill-missing") && flow.workstream && flow.block ? { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } : void 0;
     await save(
       item2.id,
       {
@@ -47321,13 +47464,14 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         kind: "conductor",
         action: "stage-restarted",
         actor: "conductor",
-        text: `Restarted ${flow.block} on ${modelKey2(intent.to)}`,
+        text: `Restarted ${flow.block} on ${modelKey2(intent.to)}${receipt3.skillWarnings ? `; ${receipt3.skillWarnings}` : ""}`,
         runId: intent.successorRunId,
         data: {
           blockId: flow.block,
           from: old ? modelKey2(old.runtime ?? old.team.lead) : "unknown",
           to: modelKey2(intent.to),
-          cause: intent.cause
+          cause: intent.cause,
+          ...receipt3.skillWarnings && { skillWarnings: receipt3.skillWarnings }
         }
       } }]
     });
@@ -47470,7 +47614,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           await acceptReplacement(save, item2, revision, at3, launch, receipt3, intent);
           closeLeadId = intent.predecessorLeadId;
         } else if (!intent && receipt3 && receipt3.kind === "stage" === (effect.type === "start-stage")) {
-          const input3 = receipt3.kind === "stage" ? { type: "stage-started", runId: receipt3.runId } : { type: "command-started" };
+          const input3 = receipt3.kind === "stage" ? { type: "stage-started", runId: receipt3.runId, skillWarnings: receipt3.skillWarnings } : { type: "command-started" };
           const result2 = effect.type === "evaluate-exit" && receipt3.kind === "command" ? {
             state: { ...current, pendingEffect: { ...effect, started: true } },
             status: item2.status,
@@ -51021,7 +51165,30 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (resolved) return leadRuntime(resolved);
       }
     });
-    const stages = new StageRunner({ adapter, store: store2, clock, modelBlockReason: retryModels.modelBlockReason });
+    const scanner = createSkillsScan({ adapter, file: join36(root, "skills-scan.json"), now: () => Date.parse(clock()) });
+    closers.push(scanner.stop);
+    let announced;
+    const skillsScan = {
+      snapshot: scanner.snapshot,
+      scan() {
+        const pending = scanner.scan();
+        if (pending !== announced) {
+          announced = pending;
+          void pending.then(() => {
+            if (!cancelled) changed();
+          }, () => {
+            if (!cancelled) changed();
+          });
+        }
+        return pending;
+      },
+      ensureFresh(maxAgeMs, budgetMs) {
+        const pending = scanner.ensureFresh(maxAgeMs, budgetMs);
+        if (scanner.snapshot().scanning) void skillsScan.scan();
+        return pending;
+      }
+    };
+    const stages = new StageRunner({ adapter, store: store2, clock, skillsScan, modelBlockReason: retryModels.modelBlockReason });
     const resolveStageTeam = stages.team.bind(stages);
     const capacity = createCapacityAdmission({
       items: workItems,
@@ -51129,24 +51296,6 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       await recoverFactoryAudit().catch(recovering("Factory audit recovery"));
     }
     if (cancelled) throw cancelledError;
-    const scanner = createSkillsScan({ adapter, file: join36(root, "skills-scan.json") });
-    closers.push(scanner.stop);
-    let announced;
-    const skillsScan = {
-      snapshot: scanner.snapshot,
-      scan() {
-        const pending = scanner.scan();
-        if (pending !== announced) {
-          announced = pending;
-          void pending.then(() => {
-            if (!cancelled) changed();
-          }, () => {
-            if (!cancelled) changed();
-          });
-        }
-        return pending;
-      }
-    };
     const kickoff = {
       approvals,
       item: (id9) => workItems.get(id9),
@@ -51613,7 +51762,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input3, at3) => eventLog.append(input3, at3)
-  });
+  }, skillsScan.snapshot);
   const limitDecisions = /* @__PURE__ */ new Map();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;

@@ -3,6 +3,29 @@ import { flowFixtures } from "../../dev/board-workstreams-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as const) {
+  for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
+    test(`${scenario} stage warning at ${width} ${theme}`, async ({ page }) => {
+      const errors = await openBoardPage(page, { tab: "workstreams", scenario, production: true, width, theme });
+      const skill = scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable";
+      const canvas = page.getByRole("group", { name: "Workstream flow" });
+      const tag = canvas.getByText(skill, { exact: true });
+      await expect(tag).toHaveAttribute("title", scenario === "ws-block-skill-missing" ? "Not installed on this Mac" : "Not installed for some agents on this Mac");
+      await expect(tag).toHaveClass(scenario === "ws-block-skill-missing" ? /wf-node-tag-missing/ : /wf-node-tag-partial/);
+      await canvas.getByRole("button", { name: /Stage \d+ · Build/ }).click();
+      const inspector = page.getByRole("complementary", { name: "Build", exact: true });
+      const warning = `${skill} is not installed on this Mac for ${scenario === "ws-block-skill-missing" ? "Claude and Codex" : "Claude"}.`;
+      await expect(inspector.getByText(warning, { exact: true })).toBeVisible();
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+      const ref = `f19-workstream-read-${scenario}-${theme}-${width}`;
+      await expect(inspector).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+      await expectLook(page, inspector, `${ref}.png`);
+      await expectNoSideScroll(page);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 async function openWideFlow(page: Page, width = 800) {
   const errors = await openBoardPage(page, { tab: "workstreams", production: true, width });
   const canvas = page.getByRole("group", { name: "Workstream flow", exact: true });

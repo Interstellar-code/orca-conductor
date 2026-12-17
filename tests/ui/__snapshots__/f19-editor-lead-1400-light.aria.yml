@@ -1,0 +1,26 @@
+- dialog "Edit lead":
+  - banner:
+    - img
+    - text: LEAD lead
+    - button "Close"
+  - text: Agent
+  - combobox "Agent": claude
+  - button "Agent"
+  - text: Model
+  - combobox "Model": opus
+  - button "Model"
+  - text: Effort
+  - combobox "Effort":
+    - option "Default"
+    - option "low"
+    - option "medium"
+    - option "high" [selected]
+    - option "xhigh"
+    - option "max"
+  - text: Opens as
+  - button "Chat" [pressed]
+  - button "Terminal"
+  - paragraph: The lead uses whatever Claude has installed on this Mac. Stage skills reach it through its brief.
+  - contentinfo:
+    - button "Discard" [disabled]
+    - button "Apply" [disabled]
