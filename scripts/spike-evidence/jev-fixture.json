@@ -19,7 +19,7 @@
     }
   },
   "response": {
-    "model": "jev-latest",
+    "model": "jev-1.14.0",
     "answers": {
       "color": {
         "type": "choice",
