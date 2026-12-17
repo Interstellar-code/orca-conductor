@@ -61,6 +61,43 @@ test("Settings › Agents from an agent-off approval opens the main workspace bo
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+for (const [tab, label] of [["Inbox", "Add in Factory Board"], ["Overview", "Add to inbox"]] as const) {
+  test(`${label} opens the focused project's Board Inbox without changing the sidebar tab`, async ({ page }) => {
+    const { orca, api } = await connectWorker(page);
+    await openSidebar(page, { tab, params: { inbox: "board" } });
+    await setFocus(page, "feature");
+    await page.getByRole("checkbox", { name: "All projects" }).check();
+    await page.getByRole("tabpanel", { name: new RegExp(`^${tab}`) }).getByRole("button", { name: label, exact: true }).click();
+    await expect.poll(() => orca.tabs).toEqual([{ workspaceId: "main", path: BOARD }]);
+    expect(orca.shown).toBe("main");
+    expect(await api.boardRoute({ projectId: "project" })).toEqual({ tab: "inbox" });
+    await expect(page.getByRole("tab", { name: new RegExp(`^${tab}`) })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test(`${label} displays a Board open failure inline`, async ({ page }) => {
+    const { orca } = await connectWorker(page, { refuse: true });
+    await openSidebar(page, { tab, params: { inbox: "board" } });
+    await setFocus(page, "feature");
+    const panel = page.getByRole("tabpanel", { name: new RegExp(`^${tab}`) });
+    await panel.getByRole("button", { name: label, exact: true }).click();
+    await expect(panel.getByRole("alert")).toHaveText("Workspace refused");
+    expect(orca).toEqual({ shown: "feature", tabs: [] });
+  });
+}
+
+test("Inbox cannot open the Board without a focused project, even in All projects", async ({ page }) => {
+  const { orca } = await connectWorker(page);
+  await openSidebar(page, { tab: "Inbox", params: { inbox: "board" } });
+  await setFocus(page, "none");
+  const button = page.getByRole("button", { name: "Add in Factory Board", exact: true });
+  await expect(button).toBeDisabled();
+  await expect(page.getByText("No project is focused. Focus a project or select All projects.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(page.getByRole("region", { name: "Waiting for the next sweep" })).toContainText("Support request");
+  await expect(button).toBeDisabled();
+  expect(orca).toEqual({ shown: "feature", tabs: [] });
+});
+
 test("Open factory says why when Orca cannot show the workspace", async ({ page }) => {
   const { orca } = await connectWorker(page, { refuse: true });
   await openSidebar(page, { tab: "Overview", scenario: "runs-none" });

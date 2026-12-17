@@ -867,9 +867,6 @@ export const STRINGS = {
    "addNotSeen": "The worker has not recorded this request yet. Do not send it again.",
    "addUnknown": "The request outcome is unavailable: {{error}}",
    "importTitle": "Import GitHub issues",
-   "importIntro": "Send open issues to the factory’s next sweep.",
-   "repository": "Repository",
-   "noRepository": "No repository configured",
    "search": "Search open issues",
    "filters": "Filter issues",
    "notIn": "Not in factory",
@@ -901,6 +898,7 @@ export const STRINGS = {
     "not-found": "Not found",
     "error": "Error: {{error}}"
    },
+   "openBoard": "Add in Factory Board",
    "waiting": "Waiting for the next sweep",
    "emptyWaiting": "No requests waiting for the next sweep.",
    "blocked": "Needs a look",

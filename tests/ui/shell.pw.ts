@@ -29,7 +29,7 @@ for (const width of SIDEBAR_WIDTHS) {
     await page.getByRole("tab", { name: "Inbox" }).click();
     const inbox = page.getByRole("tabpanel", { name: "Inbox" });
     await expect(inbox.getByText(/not available yet/i)).toBeVisible();
-    await expect(inbox.getByRole("button")).toHaveCount(0);
+    await expect(inbox.getByRole("button", { name: "Add in Factory Board", exact: true })).toBeEnabled();
     await expect(inbox).toMatchAriaSnapshot({ name: `shell-inbox-${width}.aria.yml` });
     await expectLook(page, body, `shell-inbox-${width}.png`);
     await page.getByRole("tab", { name: "Approvals" }).click();

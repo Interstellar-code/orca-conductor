@@ -7,7 +7,7 @@ import { RunsTab, useRunsBadge } from "./runs";
 export type TabId = "overview" | "inbox" | "approvals" | "runs";
 export interface PanelScope { ready: boolean; allProjects: boolean; projectId: string | null; workspacePath: string | null }
 export interface TabBadge { count: number; tone: "muted" | "warn" | "primary" }
-export type GoToHint = "start-run" | "add-request" | { card: string };
+export type GoToHint = "start-run" | { card: string };
 export interface TabProps {
   scope: PanelScope;
   state: AppState;

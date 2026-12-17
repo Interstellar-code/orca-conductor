@@ -1,8 +1,8 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { INTAKE_ISSUES_MAX, type IntakeIssueFilters, type IntakeIssuesResult } from "../../shared/intake";
 import type { IntakeStatus } from "../../shared/views";
 import { t } from "../i18n";
-import { Banner, Badge, Button, Empty, Field, FilterPills, Icon, Spinner, useNow } from "../kit";
+import { useNow } from "../kit";
 import { sameInboxTarget, type InboxActions, type InboxSendSummary, type InboxTarget } from "../../shared/inbox-actions";
 import { InboxActionsContext, INBOX_BACKOFF_MS, INBOX_PASSIVE_MS, inboxError, readInboxIssues, readInboxStatus } from "./inbox-data";
 import { inboxSources } from "./inbox-model";
@@ -10,8 +10,6 @@ import { RefreshEpoch, ScopeLease } from "./use-polled";
 
 const filters = ["not-in", "in", "all"] as const;
 type Filter = typeof filters[number];
-const filterCopy = { "not-in": "notIn", in: "in", all: "all" } as const;
-const emptyCopy = { "not-in": "emptyNotIn", in: "emptyIn", all: "emptyAll" } as const;
 type Selection = { target: InboxTarget; numbers: readonly number[] };
 type RetryGroup = "unsent" | "failed";
 type Group = "selected" | RetryGroup;
@@ -196,91 +194,3 @@ export function useInboxImport(projectId: string, status: IntakeStatus | null, t
   return { actions, session, view, source, browse, ...query };
 }
 
-interface ImportProps {
-  projectId: string;
-  status: IntakeStatus | null;
-  target: InboxTarget | null;
-  settingsError: string | null;
-  onStatus(status: IntakeStatus | null): void;
-  refresh(): void;
-  footerExtra?: ReactNode;
-}
-
-export function InboxImport({ projectId, status, target, settingsError, onStatus, refresh, footerExtra }: ImportProps) {
-  const { actions, session, view, source, browse, state, staleQuery, loading, retry } = useInboxImport(projectId, status, target, onStatus);
-  const issues = state?.result;
-  const shown = !staleQuery || state?.error ? issues?.issues ?? [] : [];
-  const count = view.selected?.numbers.length ?? 0;
-  const summary = view.summary;
-  const ready = actions.enabled && view.hydrated && view.storage && !view.busy && !summary && source.github && !!target && !!issues
-    && sameInboxTarget(target, issues) && !state?.error && !settingsError;
-  const canSend = (selection: Selection | null) => ready && selection !== null && sameInboxTarget(selection.target, target);
-  const failed = retrySelection(view.failed, target);
-  const unsent = retrySelection(view.unsent, target);
-  const send = (kind: Group) => {
-    const selection = kind === "selected" ? view.selected : kind === "failed" ? failed : unsent;
-    if (target && canSend(selection)) void session.send(kind, target).then(refresh);
-  };
-  const formatNumbers = (numbers: number[]) => numbers.map((number) => `#${number}`).join(", ");
-  const discoveryError = state?.error || settingsError;
-  const reason = !actions.enabled ? t("inbox.liveDenied") : !view.storage && view.hydrated ? t("inbox.storageUnavailable")
-    : !source.github ? source.githubReason : issues && target && !sameInboxTarget(issues, target) ? t("inbox.targetChanged") : null;
-  return (
-    <section className="card stack inbox-card" aria-label={t("inbox.importTitle")}>
-      <header className="row">
-        <span className="tile"><Icon name="github" /></span>
-        <div><h2 className="h2">{t("inbox.importTitle")}</h2><p className="tiny muted">{t("inbox.importIntro")}</p></div>
-      </header>
-      <div className="inbox-import-fields">
-        <Field label={t("inbox.repository")}><select className="input" disabled>
-          <option>{issues?.repository ?? target?.repository ?? t("inbox.noRepository")}</option>
-        </select></Field>
-        <Field label={t("inbox.search")}><input className="input" value={view.search} disabled={!browse}
-          onChange={(event) => session.preferences({ search: event.target.value })} /></Field>
-      </div>
-      {issues && browse ? <div role="group" aria-label={t("inbox.filters")} className="inbox-filters">
-        <FilterPills value={view.filter} options={filters.map((value) => ({ value, label: `${t(`inbox.${filterCopy[value]}`)} (${issues.counts[filterCopy[value]]})` }))}
-          onChange={(filter) => session.preferences({ filter })} />
-      </div> : null}
-      {discoveryError ? <Banner tone="error" action={<Button onClick={() => { refresh(); retry(); }}>{t("inbox.retry")}</Button>}>{discoveryError}</Banner> : null}
-      {loading ? <p className="row tiny muted" role="status"><Spinner />{t("inbox.loading")}</p> : null}
-      {browse && issues && shown.length > 0 ? <ul className="stack inbox-issues">
-        {shown.map((issue) => {
-          const detail = issue.state === "next-sweep" ? t("inbox.nextSweep") : issue.item?.stage ? t("inbox.inStage", { stage: issue.item.stage }) : t("inbox.in");
-          const label = <><span className="tiny muted">#{issue.number}</span> <span className="strong">{issue.title}</span></>;
-          return <li key={issue.number} className="row inbox-issue">
-            {issue.state === "not-in-factory" ? <label className="row grow">
-              <input type="checkbox" checked={!!view.selected && sameInboxTarget(view.selected.target, issues) && view.selected.numbers.includes(issue.number)}
-                disabled={view.busy || !!summary || !!discoveryError} onChange={(event) => session.toggle(issues, issue.number, event.target.checked)} />
-              <span>{label}</span>
-            </label> : <><span className="grow">{label}</span><Badge>{detail}</Badge></>}
-          </li>;
-        })}
-      </ul> : !loading && browse && issues && !discoveryError && !staleQuery ? <Empty>{t(view.search.trim() ? "inbox.noMatches" : `inbox.${emptyCopy[view.filter]}`)}</Empty> : null}
-      {!discoveryError && !staleQuery && !view.search.trim() && issues && shown.length < issues.counts[filterCopy[view.filter]]
-        ? <p className="tiny muted">{t("inbox.showingIssues", { shown: shown.length, count: issues.counts[filterCopy[view.filter]] })}</p> : null}
-      {reason ? <p className="tiny muted">{reason}</p> : null}
-      {view.error ? <Banner tone="error" action={<Button onClick={() => { refresh(); retry(); void session.check(); }}>{t("inbox.retry")}</Button>}>{view.error}</Banner> : null}
-      {summary ? <div className="stack">
-        <h3 className="h2">{t("inbox.sendSummary")}</h3>
-        {summary.error ? <Banner tone="error">{summary.error}</Banner> : null}
-        <ul className="inbox-issues">{summary.confirmed.map((row) => <li key={row.number}>#{row.number} · {t(`inbox.sendResult.${row.result}`, row.result === "error" ? { error: row.error } : {})}</li>)}</ul>
-        {summary.unresolved.length ? <p>{t("inbox.sendUnresolved")}: {formatNumbers(summary.unresolved)}</p> : null}
-        {summary.unsent.length ? <p>{t("inbox.sendUnsent")}: {formatNumbers(summary.unsent)}</p> : null}
-        <div className="row wrap">
-          {summary.unresolved.length ? <Button disabled={view.busy} onClick={() => void session.check()}>{t("inbox.checkStatus")}</Button> : null}
-          <Button disabled={view.busy || summary.unresolved.length > 0} onClick={() => void session.acknowledge()}>{t("inbox.acknowledge")}</Button>
-        </div>
-      </div> : null}
-      {!summary && (view.failed.length > 0 || view.unsent.length > 0) ? <div className="row wrap">
-        {view.failed.length ? <Button disabled={!canSend(failed)} onClick={() => send("failed")}>{t("inbox.sendRetry")}</Button> : null}
-        {view.unsent.length ? <Button disabled={!canSend(unsent)} onClick={() => send("unsent")}>{t("inbox.sendTail")}</Button> : null}
-      </div> : null}
-      <footer className="row wrap between">
-        <p className="tiny muted">{t("inbox.selected", { count })}</p>
-        <Button variant="primary" disabled={!canSend(view.selected)} onClick={() => send("selected")}>{view.busy ? t("inbox.sending") : t("inbox.send")}</Button>
-        {footerExtra}
-      </footer>
-    </section>
-  );
-}

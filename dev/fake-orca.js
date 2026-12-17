@@ -642,27 +642,15 @@
   if (params.get("review") === "factory") window.__wakeBulkFactory = () => reviewListeners.get("bulk-factory-review-changed")?.();
   let releaseInbox;
   window.__releaseInbox = () => releaseInbox?.();
-  window.__resolveInboxSend = () => sessionStorage.setItem(`fake.inbox/${inbox}/resolved`, "1");
-  const inboxSendResolved = () => sessionStorage.getItem(`fake.inbox/${inbox}/resolved`) === "1";
-  let inboxSendCount = 0;
-  const inboxIssueRows = !inbox || inbox === "empty" ? []
-    : ["import-cap", "import-lost-middle"].includes(inbox)
-      ? Array.from({ length: 101 }, (_, index) => ({
-          number: index + 1, title: `${index < 50 ? "a" : index < 100 ? "b" : "c"}-group fixture issue ${index + 1}`,
-          labels: [], state: "not-in-factory", item: null,
-        }))
-      : structuredClone(inboxFixtures.issues);
-  let inboxSettingsReads = 0;
   let inboxPendingReads = 0;
   let inboxFault = null;
   window.__setInboxFault = (fault) => { inboxFault = fault; };
   const inboxStatus = (projectId = "project") => ({
-    manual: { enabled: !["manual-off", "intake-off"].includes(inbox) },
+    manual: { enabled: inbox !== "intake-off" },
     github: {
-      enabled: !["github-off", "intake-off"].includes(inbox),
-      readiness: inbox === "github-unknown" ? "unknown" : ["github-error", "github-missing"].includes(inbox) ? "failed" : "ready",
-      error: inbox === "github-error" ? { code: "network", message: "GitHub discovery did not answer." }
-        : inbox === "github-missing" ? { code: "no-repository", message: "No GitHub repository is configured." } : null,
+      enabled: inbox !== "intake-off",
+      readiness: inbox === "github-error" ? "failed" : "ready",
+      error: inbox === "github-error" ? { code: "network", message: "GitHub discovery did not answer." } : null,
     },
     paused: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)),
     pausedReason: inbox === "paused" || (overview !== null && pausedProjects.has(projectId)) ? "paused" : quietBanner && projectId === "project" ? "quiet-hours" : inbox === "intake-off" ? "intake-off" : null,
@@ -671,9 +659,6 @@
     sweepMinutes: 5, lastSweepAt: inbox === "no-last" ? null : new Date(Date.now() - 60_000).toISOString(),
     nextSweepAt: new Date(Date.now() + 240_000).toISOString(), sweepResult: "ran", sweepReason: null,
   });
-  const inboxKey = (input, id) => `fake.inbox/${inbox}/${input.projectId}/${id}`;
-  const storeInbox = (input, id, result) => sessionStorage.setItem(inboxKey(input, id), JSON.stringify(result));
-  const readInbox = (input, id) => JSON.parse(sessionStorage.getItem(inboxKey(input, id)) || "null");
   const inboxRequest = async (name, input) => {
     inboxRequests.push({ name, input });
     if (!inbox) throw new Error("Intake is not available in this worker.");
@@ -694,8 +679,8 @@
       const supportRow = { ...row, requestId: "I00000004", title: "Support request", projectId: "other-project", projectName: "support" };
       const supportBlocked = { ...blockedRow, title: "Support issue blocked", projectId: "other-project", projectName: "support" };
       let manual = expired ? [{ ...row, title: "Old lease request" }] : input.projectId === "other-project" ? [supportRow] : [row];
-      let github = ["github-error", "github-off"].includes(inbox) ? [] : [remote];
-      let blocked = ["blocked", "production", "blocked-recovery"].includes(inbox) ? [blockedRow] : [];
+      let github = inbox === "github-error" ? [] : [remote];
+      let blocked = ["blocked", "production"].includes(inbox) ? [blockedRow] : [];
       if (["blocked", "empty", "intake-off"].includes(inbox)) { manual = []; github = []; }
       if (inbox === "long") github = [{ ...remote, title: "A very long issue title that must wrap everywhere " + "unbroken".repeat(18) }];
       if (input.allProjects) {
@@ -707,111 +692,6 @@
       const count = manual.length + github.length + (inbox === "unlisted" ? 2 : 0);
       return { manual, github, blocked, count, work: count > 0, paused: current.paused, pausedReason: current.pausedReason,
         githubError: inbox === "github-error" ? current.github.error.message : null };
-    }
-    if (name === "api.intakeSweep") {
-      if (inbox === "sweep-rejected") throw new Error("Sweep reply was lost.");
-      if (inbox === "sweep-pending") await new Promise((resolve) => { releaseInbox = resolve; });
-      const skipped = { "sweep-busy": "busy", "sweep-unwired": "receipt-unwired" }[inbox] ?? null;
-      const errors = inbox === "sweep-partial" ? [{ source: "sweep", code: "receipt", message: "Receipt failed" }] : [];
-      const claimed = ["sweep-partial", "sweep-pending"].includes(inbox) ? [{ itemId: "one", source: "manual", title: "Fixture claim", issue: null }] : [];
-      return { ran: !skipped, skipped, errors, claimed, routed: 0, at: new Date().toISOString(), nextAt: null };
-    }
-    if (name === "api.routeTargets") return { ok: true, projectId: input.projectId, options: inboxFixtures.options };
-    if (name === "api.factorySettings") {
-      const current = inboxStatus();
-      const target = { ...inboxFixtures.target };
-      if (["add-drift", "import-drift"].includes(inbox) && ++inboxSettingsReads > 1) target.label = "changed";
-      if (inbox === "github-missing") target.repository = null;
-      return { ok: true, projectId: input.projectId, root: "/project/settings", path: "/project/settings/.conductor/factory.json",
-        source: "file", revision: "fixture", settings: { intake: { manual: current.manual, github: { enabled: current.github.enabled, ...target }, sweepMinutes: 5 } },
-        paused: current.paused, pausedSince: null, decisions: [] };
-    }
-    if (name === "api.intakeIssues") {
-      if (inbox === "import-loading") return new Promise(() => {});
-      if (inboxFault === "issues") { inboxFault = null; throw new Error("Issue discovery did not answer."); }
-      const held = inbox === "import-query" && !!input.search;
-      if (held) await new Promise((resolve) => { releaseInbox = resolve; });
-      const github = inboxStatus().github;
-      if (github.error) throw new Error(github.error.message);
-      const all = inboxIssueRows.map((issue) => ({
-        ...issue, author: "fixture", createdAt: new Date(Date.now() - 3_600_000).toISOString(), labeledAt: null,
-        url: `https://github.com/acme/web/issues/${issue.number}`,
-      }));
-      const notIn = all.filter((issue) => issue.state === "not-in-factory");
-      const inside = all.filter((issue) => issue.state !== "not-in-factory");
-      const selected = input.filter === "all" ? all : input.filter === "in" ? inside : notIn;
-      return { ...inboxFixtures.target, counts: { notIn: held && input.search === "dark" ? 99 : notIn.length, in: inside.length, all: all.length },
-        issues: selected.filter((issue) => issue.title.toLowerCase().includes((input.search || "").toLowerCase())).slice(0, input.limit || 50) };
-    }
-    if (name === "api.intakeSend") {
-      inboxSendCount++;
-      const results = input.numbers.map((number) => ({ number, result: "labelled" }));
-      const commit = () => storeInbox(input, input.sendId, { state: "committed", results });
-      const label = (number) => {
-        const row = inboxIssueRows.find((candidate) => candidate.number === number);
-        if (row) { row.state = "next-sweep"; row.labels.push("factory"); }
-      };
-      if (inbox === "import-partial") {
-        await new Promise((resolve) => { releaseInbox = resolve; });
-        const outcome = ["already", "not-open", "not-found"];
-        results.forEach((row, index) => { row.result = outcome[index]; });
-        commit();
-        return { labelled: 0, results };
-      }
-      if (inbox === "import-uncertain" && inboxSendCount === 1) {
-        label(input.numbers[0]);
-        storeInbox(input, input.sendId, { state: "incomplete", results: results.map(({ number }) => ({ number, result: "uncertain" })) });
-        return { labelled: 0, results: results.map(({ number }) => ({ number, result: "error", error: "ambiguous label response" })) };
-      }
-      if (inboxFault === "send-tail") {
-        inboxFault = null;
-        const failed = results.map(({ number }) => ({ number, result: "error", error: "tail label refused" }));
-        storeInbox(input, input.sendId, { state: "committed", results: failed });
-        return { labelled: 0, results: failed };
-      }
-      if (inbox === "import-lost-middle" && inboxSendCount === 2 && !inboxSendResolved()) {
-        results.slice(1).forEach(({ number }) => label(number));
-        storeInbox(input, input.sendId, { state: "incomplete", results: [{ number: 51, result: "uncertain" }, ...results.slice(1)] });
-        throw new Error("The middle reply was lost.");
-      }
-      for (const { number } of results) label(number);
-      commit();
-      return { labelled: results.length, results };
-    }
-    if (name === "api.intakeSendOutcome") {
-      const outcome = readInbox(input, input.sendId);
-      if (outcome?.state === "incomplete" && inboxSendResolved()) {
-        return { state: "committed", results: outcome.results.map((row) => row.result !== "uncertain" ? row
-          : inbox === "import-lost-middle" ? { number: row.number, result: "error", error: "label refused" }
-            : { number: row.number, result: "labelled" }) };
-      }
-      return outcome ?? { state: "not-seen" };
-    }
-    if (name === "api.intakeAdd") {
-      const request = { id: "I00000001", title: input.title, kind: input.kind, goesTo: input.goesTo, issue: null, createdAt: new Date().toISOString() };
-      if (inbox === "add-pending") await new Promise((resolve) => { releaseInbox = resolve; });
-      if (["add-incomplete", "add-abandoned", "blocked-recovery"].includes(inbox)) {
-        const incomplete = { code: "network", message: "GitHub create is incomplete.", requestId: request.id };
-        storeInbox(input, input.attemptId, { state: "incomplete", ...incomplete });
-        storeInbox(input, request.id, { attemptId: input.attemptId, request });
-        return { ok: false, ...incomplete };
-      }
-      if (inbox === "add-not-seen" || inbox === "add-lookup-error") throw new Error("Add reply was lost.");
-      storeInbox(input, input.attemptId, { state: "committed", request });
-      if (inbox === "add-committed") throw new Error("Add reply was lost.");
-      return { ok: true, request };
-    }
-    if (name === "api.intakeAddOutcome") {
-      if (inbox === "add-lookup-error") throw new Error("Lookup did not answer.");
-      const outcome = readInbox(input, input.attemptId);
-      if (inbox === "add-abandoned" && outcome?.state === "incomplete") return { ...outcome, state: "abandoned" };
-      return outcome ?? { state: "not-seen" };
-    }
-    if (name === "api.intakeResume") {
-      const original = readInbox(input, input.requestId);
-      if (!original) throw new Error("Original request not found.");
-      storeInbox(input, original.attemptId, { state: "committed", request: original.request });
-      return { ok: true, request: original.request };
     }
     throw new Error(`fake orca: no Inbox handler for ${name}`);
   };
@@ -924,7 +804,7 @@
     host: { call: async () => ({}), has: () => false },
     plugin: {
       request: async (name, input) => {
-        if (sidebar && (name.startsWith("api.intake") || (inbox && ["api.routeTargets", "api.factorySettings"].includes(name)))) {
+        if (sidebar && name.startsWith("api.intake")) {
           return inboxRequest(name, input);
         }
         if (name === "api.inboxReview") {
