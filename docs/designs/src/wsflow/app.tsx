@@ -228,7 +228,7 @@ function newNode(kind: AnyData["kind"], pos: { x: number; y: number }): Node<Any
 type Surface = "chat" | "terminal";
 type Runtime = { agent: string; model: string; eff: string; surface: Surface; skills: string[] };
 type RoleT = Runtime & { name: string; folders: string[]; instr: string; start?: StartT; ui?: { on: boolean; testers: string[] }; fallback?: string };
-type CandT = Runtime & { name: string; notes: string };
+type CandT = Runtime & { name: string; notes: string; ui?: RoleT["ui"] };
 type ModeT = "auto" | "team" | "delegation" | "none";
 type TeamT = { display: string; goal: string; mode: ModeT; lang: "orca" | "en"; lead: Runtime; roles: RoleT[]; cands: CandT[] };
 const AGENT_MODELS: Record<string, string[]> = { claude: ["opus-5.5", "sonnet-5.5", "haiku-5.5", "fable-5.2"], codex: ["gpt-5.5-codex", "gpt-5.5"], gemini: ["gemini-2.5-pro", "gemini-2.5-flash"], opencode: ["glm-5.3", "kimi-k3"], omp: ["kimi-k3", "glm-5.3"] };
@@ -265,7 +265,7 @@ const TEAM_SEED: Record<string, TeamT> = {
 /** Presets: one list for the Teams list, the wizard's Start step and Save as preset. file: the file name a copy gets. */
 type PresetT = { file: string; where: string; team: TeamT };
 const PRESETS: Record<string, PresetT> = {
-  bugfix: { file: "bug-fix-strict", where: "Demo preset", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", start: { kind: "cond", condition: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", command: "unit" } } as RoleT], cands: [] } },
+  bugfix: { file: "bug-fix-strict", where: "Demo preset", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", ui: { on: true, testers: ["orca-browser", "e2e"] }, start: { kind: "cond", condition: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", command: "unit" } } as RoleT], cands: [] } },
   bugtrace: { file: "bug-trace", where: "Demo preset", team: { display: "Bug Trace team", mode: "team", lang: "orca", goal: "Trace a bug to its cause; do not fix it.", lead: rt("claude/opus-5.5", "high"), roles: [role("tracer", "claude/opus-5.5", "high"), role("logger", "claude/sonnet-5.5", "medium")], cands: [cand("debugger", "claude/opus-5.5", "high", "Add when a trace needs a second look.")] } },
 };
 type UseRef = { ws: string; id: string; label: string };
@@ -391,7 +391,7 @@ function startProblems(t: TeamT): string[] {
       waits[n] = s.roles.filter((x) => names.includes(x));
     } else if (s.kind === "cond") {
       if (!s.condition.trim()) out.push(n + " starts when a condition holds, but the condition is empty.");
-      if (!s.command) out.push(n + "'s start check has no command picked.");
+      if (s.check === "command" && !s.command) out.push(n + "'s start check has no command picked.");
     }
   });
   const seen = new Set<string>(); const loop: string[] = [];
@@ -406,6 +406,7 @@ function problemsOf(t: TeamT) {
   const names = t.roles.map((r) => r.name.trim());
   t.roles.forEach((r, i) => { if (!r.name.trim()) p.push({ sec: "roles", text: "Role " + (i + 1) + " has no name.", err: true }); else if (names.indexOf(r.name.trim()) !== i) p.push({ sec: "roles", text: "Two roles are called " + r.name + ".", err: true }); });
   startProblems(t).forEach((x) => p.push({ sec: "roles", text: x, err: true }));
+  uiMembers(t).filter((m) => !m.r.ui.testers.length).forEach((m) => p.push({ sec: "uitest", text: (m.r.name || "A role") + " has UI testing on but no UI tester.", err: true }));
   if (t.mode === "none" && t.roles.length) p.push({ sec: "collab", text: "None starts no members, so the fixed roles are not used.", err: false });
   return p;
 }
@@ -461,8 +462,8 @@ function TeamListView({ onOpen, onNew }: { onOpen(n: string): void; onNew(src: s
 }
 
 const fileErr = (name: string) => !name ? "Pick a file name." : !/^[a-z0-9][a-z0-9-]*$/.test(name) ? "Use lowercase letters, digits and dashes." : Shared.teams[name] ? "A team with this name exists." : "";
-const stepErr = (t: TeamT, nameErr: string) => (k: string): string => k === "start" ? nameErr : k === "goal" ? (!t.goal.trim() ? "Write the goal: the lead works from it." : "") : k === "roles" ? (t.roles.some((r) => !r.name.trim()) ? "Every role needs a name." : new Set(t.roles.map((r) => r.name.trim())).size !== t.roles.length ? "Two roles have the same name." : startProblems(t)[0] || "") : "";
-const STEP_KEYS: Record<string, (t: TeamT) => unknown> = { start: (t) => t.display, goal: (t) => t.goal, collab: (t) => t.mode, lead: (t) => t.lead, roles: (t) => t.roles, cands: (t) => t.cands };
+const stepErr = (t: TeamT, nameErr: string) => (k: string): string => k === "start" ? nameErr : k === "goal" ? (!t.goal.trim() ? "Write the goal: the lead works from it." : "") : k === "roles" ? (t.roles.some((r) => !r.name.trim()) ? "Every role needs a name." : new Set(t.roles.map((r) => r.name.trim())).size !== t.roles.length ? "Two roles have the same name." : startProblems(t)[0] || "") : k === "uitest" ? problemsOf(t).find((p) => p.sec === k)?.text || "" : "";
+const STEP_KEYS: Record<string, (t: TeamT) => unknown> = { start: (t) => t.display, goal: (t) => t.goal, collab: (t) => t.mode, lead: (t) => t.lead, roles: (t) => t.roles, cands: (t) => t.cands, uitest: uiMembersForChange => uiMembers(uiMembersForChange).map(({ r }) => r.ui) };
 const stepChanged = (a: TeamT, b: TeamT, k: string) => !!STEP_KEYS[k] && JSON.stringify(STEP_KEYS[k](a)) !== JSON.stringify(STEP_KEYS[k](b));
 function TeamBlocks({ t, name, errOf, onEdit, changed }: { t: TeamT; name: string; errOf(k: string): string; onEdit(k: string): void; changed?(k: string): boolean }) {
   const Sum = ({ k, label, children }: { k: string; label: string; children: React.ReactNode }) => <div className="tz-sum"><span className="tz-sum-h"><b>{label}</b>{changed?.(k) ? <span className="tz-chg">changed</span> : null}{errOf(k) ? <span className="tz-bad">{errOf(k)}</span> : null}<button className="tm-back" aria-label={"Edit " + label} onClick={() => onEdit(k)}>Edit</button></span>{children}</div>;
@@ -473,6 +474,7 @@ function TeamBlocks({ t, name, errOf, onEdit, changed }: { t: TeamT; name: strin
     <Sum k="lead" label="Lead"><span className="tz-line"><Avatar agent={t.lead.agent} /><span className="wf-mono">{full(t.lead)} · {t.lead.eff}</span><span className="tm-surf">{t.lead.surface === "chat" ? "Chat" : "Terminal"}</span></span>{(t.lead as any).instr ? <span className="tm-hint">“{(t.lead as any).instr}”</span> : null}</Sum>
     {t.mode !== "none" && <Sum k="roles" label={"Fixed roles · " + t.roles.length}>{t.roles.length ? t.roles.map((r, i) => <span key={i} className="tz-line"><Avatar agent={r.agent} /><b>{r.name}</b> <span className="wf-mono">{full(r)} · {r.eff}</span>{capChips(r)}{r.folders.map((f) => <span key={f} className="tm-folder">{f}</span>)}{startLabel(startOf(r)) && <span className="tm-start">▶ {startLabel(startOf(r))}</span>}</span>) : <span className="tm-hint">None: the lead works alone.</span>}</Sum>}
     {t.mode !== "none" && <Sum k="cands" label={"Candidates · " + t.cands.length}>{t.cands.length ? t.cands.map((r, i) => <span key={i} className="tz-line"><Avatar agent={r.agent} /><b>{r.name}</b> <span className="wf-mono">{full(r)}</span> <span className="tm-hint">{r.notes}</span></span>) : <span className="tm-hint">None.</span>}</Sum>}
+    {uiMembers(t).length ? <Sum k="uitest" label={"UI testing · " + uiMembers(t).length}>{uiMembers(t).map((m) => <span key={m.kind + m.i} className="tz-line"><Avatar agent={m.r.agent} /><b>{m.r.name}</b>{m.kind === "cand" ? <span className="tm-hint">candidate</span> : null}{m.r.ui.testers.length ? (m.r.ui.testers as string[]).map((id) => { const x = uiTool(id); return x ? <UiChip key={id} t={x} agent={m.r.agent} /> : null; }) : <span className="tz-bad">no UI tester yet</span>}</span>)}<span className="tm-hint">Tests {UiApp.url}. Screenshots go to the run report and the approval card.</span></Sum> : null}
   </>;
 }
 /** A team's page: read-only. Every change goes through the wizard in edit mode. */
@@ -517,7 +519,7 @@ function TeamPage({ name, onBack, onSwitch, onEdit, onCopy, onDeleted, flash }: 
     </div></div>
   </div>;
 }
-const WSTEPS: [string, string][] = [["start", "Start"], ["goal", "Goal"], ["collab", "Collaboration"], ["lead", "Lead"], ["roles", "Fixed roles"], ["cands", "Candidates"], ["review", "Review"]];
+const WSTEPS: [string, string][] = [["start", "Start"], ["goal", "Goal"], ["collab", "Collaboration"], ["lead", "Lead"], ["roles", "Fixed roles"], ["cands", "Candidates"], ["uitest", "UI testing"], ["review", "Review"]];
 type WizInit = { name: string; src: string; team: TeamT; at?: string; edit?: boolean };
 function wizInit(src: string, at?: string): WizInit {
   if (src.startsWith("edit:")) { const n = src.slice(5); return { name: n, src, team: clone(Shared.teams[n]), at: at || "start", edit: true }; }
@@ -551,10 +553,18 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
   const [wmsg, setWmsg] = useState("");
   const [hi, setHi] = useState("");
   const flashW = (x: string) => { setWmsg(x); setTimeout(() => setWmsg(""), 3600); };
-  const steps = WSTEPS.filter(([k]) => !(k === "roles" && t.mode === "none") && !(k === "cands" && t.mode === "none"));
+  const steps = WSTEPS.filter(([k]) => !(k === "roles" && t.mode === "none") && !(k === "cands" && t.mode === "none") && !(k === "uitest" && !uiMembers(t).length));
   const idx0 = steps.findIndex(([k]) => k === step);
   const idx = idx0 < 0 ? steps.length - 1 : idx0;
   useEffect(() => { if (idx0 < 0) setStep("review"); }, [idx0]);
+  // The UI testing step comes and goes with the roles' UI testing switch: say so, and mark the step for a moment.
+  const hasUi = uiMembers(t).length > 0;
+  const hadUi = useRef(hasUi);
+  useEffect(() => {
+    if (hadUi.current === hasUi) return; hadUi.current = hasUi;
+    if (hasUi) { flashW("UI testing is on, so the step UI testing was added. Pick the testers there."); setHi("uitest"); const x = setTimeout(() => setHi(""), 2600); return () => clearTimeout(x); }
+    flashW("No role has UI testing on now, so the UI testing step is gone.");
+  }, [hasUi]);
   const nameErr = edit ? "" : fileErr(name);
   const errOf = (k: string) => edit && k === "goal" ? "" : stepErr(t, nameErr)(k);
   const changed = (k: string) => edit && stepChanged(t, init.team, k);
@@ -585,7 +595,10 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
   };
   const dupM = () => { if (!panel || panel.kind === "lead") return; const nt = applyPanel(t, panel); const key = panel.kind === "role" ? "roles" : "cands"; const list = [...(nt as any)[key]]; const c = { ...clone(panel.d), name: uniq(panel.d.name, list.map((x: any) => x.name)) }; list.splice(panel.i + 1, 0, c); setT({ ...nt, [key]: list }); setPanel(panelOf(panel.kind, panel.i + 1, c)); };
   const allErr = steps.map(([k]) => errOf(k)).find(Boolean);
-  const save = () => guard((nt) => onCreate(name, { ...nt, display: nt.display.trim() || name }));
+  const save = () => guard((nt) => {
+    if (stepErr(nt, nameErr)("uitest")) { setT(nt); goTo("uitest", nt); return; }
+    onCreate(name, { ...nt, display: nt.display.trim() || name });
+  });
   const mRow = (r: any, kind: "lead" | "role" | "cand", i: number) => <button key={kind + i} className={"tm-row" + (panel && panel.kind === kind && panel.i === i ? " on" : "")} aria-label={"Edit " + (kind === "lead" ? "the lead" : (r.name || "member " + (i + 1)))} onClick={() => guard((nt) => setPanel(panelOf(kind, i, kind === "lead" ? nt.lead : (kind === "role" ? nt.roles : nt.cands)[i])))}><Avatar agent={r.agent} /><span className="tm-row-main"><span className="tm-row-top"><b>{kind === "lead" ? "lead" : r.name || "(no name)"}</b><span className="wf-mono tm-rm">{full(r)}</span><span className="tm-eff">{r.eff}</span>{kind === "role" && startLabel(startOf(r)) && <span className="tm-start">▶ {startLabel(startOf(r))}</span>}</span><span className="tm-row-sub">{kind === "role" && capChips(r)}{(r.folders || []).map((f: string) => <span key={f} className="tm-folder">{f}</span>)}{r.instr ? <span className="tm-hint">“{r.instr.slice(0, 60)}{r.instr.length > 60 ? "…" : ""}”</span> : null}{r.notes ? <span className="tm-hint">when: {r.notes.slice(0, 60)}</span> : null}</span></span><span className="tm-chev">›</span></button>;
   const cards: [string, string, string][] = [["blank", "Blank team", "A lead and nothing else. You add the rest step by step."], ...Object.entries(PRESETS).map(([k, p]) => [k, p.team.display, "Preset · " + presetDesc(p.team)] as [string, string, string])];
   const cardName = (k: string) => (k.startsWith("copy:") ? "Copy of " + k.slice(5) : cards.find((c) => c[0] === k)?.[1] || k);
@@ -617,6 +630,11 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
           {t.roles.length ? t.roles.map((r, i) => mRow(r, "role", i)) : <div className="tm-empty">No roles yet. Add one, or go on: the lead then works alone.</div>}</section>}
         {step === "cands" && <section className="tm-sec"><div className="tm-sec-h"><span><h3>Candidates <span className="tm-ncount">{t.cands.length}</span></h3><p>Optional. Members the lead may add when the work needs them, with notes on when.</p></span><button className="wf-btn" onClick={() => addMember("cand")}>+ Add candidate</button></div>
           {t.cands.length ? t.cands.map((r, i) => mRow(r, "cand", i)) : <div className="tm-empty">None. Skip this step if the fixed roles cover the work.</div>}</section>}
+        {step === "uitest" && <section className="tm-sec"><h3>UI testing <span className="tm-ncount">{uiMembers(t).length}</span></h3><p>This step shows because {uiMembers(t).length === 1 ? "one role has" : uiMembers(t).length + " roles have"} UI testing on. Pick how each one opens and drives the app: an Orca built-in, an agent skill, an MCP server or a command.</p>
+          <div className="ui-appline"><span>◉</span><span><b>App under test</b><small><code>{UiApp.url}</code> · started with {cmdById(UiApp.start)?.name || "no command yet"} · screenshots {UiApp.shots === "steps" ? "every step" : UiApp.shots === "fail" ? "on failures" : "at the end"}. The same for every team; change it in Settings › UI testing.</small></span><button className="st-link" onClick={() => { if (!goToSettings("uitest")) flashW("Opens Settings › UI testing on the factory board."); }}>Settings › UI testing →</button></div>
+          {uiMembers(t).map((m) => <div key={m.kind + m.i} className="ui-card"><div className="ui-card-h"><Avatar agent={m.r.agent} /><b>{m.r.name || "(no name)"}</b><span className="wf-mono tm-rm">{full(m.r)}</span>{m.kind === "cand" ? <span className="tm-pill">candidate</span> : null}<span style={{ flex: 1 }} /><button className="tm-back" onClick={() => setT({ ...t, [m.kind === "role" ? "roles" : "cands"]: (m.kind === "role" ? t.roles : t.cands).map((x: any, k: number) => (k === m.i ? { ...x, ui: { ...x.ui, on: false } } : x)) } as TeamT)}>Turn UI testing off</button></div>
+            <UiPicker v={m.r} set={(p: any) => setT((o) => ({ ...o, [m.kind === "role" ? "roles" : "cands"]: ((m.kind === "role" ? o.roles : o.cands) as any[]).map((x, k) => (k === m.i ? { ...x, ...p } : x)) } as TeamT))} /></div>)}
+        </section>}
         {step === "review" && <section className="tm-sec"><h3>Review</h3><p>{edit ? "Check your changes, then save. Blocks marked changed differ from the saved file." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
           {edit && <div className="tm-kv"><span>Used by</span><span>{usedRefs.length ? <><UsedBy name={name} onMsg={flashW} /><small className="wf-note"> · saving changes the next run of {usedRefs.length === 1 ? "this stage" : "each of these stages"}</small></> : "No stage yet."}</span></div>}
           <TeamBlocks t={t} name={name} errOf={errOf} onEdit={(k) => guard((nt) => goTo(k, nt))} changed={changed} />
@@ -638,7 +656,7 @@ function AiText({ value, onChange, rows, className, placeholder, label, extra }:
   return <div><textarea className={className} rows={rows} value={value} placeholder={placeholder} aria-label={label} onChange={(e) => onChange(e.target.value)} />{extra}</div>;
 }
 
-type StartT = { kind: "lead" } | { kind: "after"; roles: string[]; result: "done" | "passed" } | { kind: "cond"; condition: string; check: "command"; command: string };
+type StartT = { kind: "lead" } | { kind: "after"; roles: string[]; result: "done" | "passed" } | { kind: "cond"; condition: string; check: "command" | "jev"; command: string };
 const startOf = (r: any): StartT => r.start || { kind: "lead" };
 function startLabel(s: StartT): string {
   if (s.kind === "after") return "after " + (s.roles.length ? s.roles.join(" + ") : "(pick a role)") + (s.result === "passed" ? " passes" : " is done");
@@ -646,6 +664,7 @@ function startLabel(s: StartT): string {
   return "";
 }
 function StartField({ v, set, others }: { v: any; set(p: any): void; others: string[] }) {
+  useDecisions();
   const s = startOf(v);
   const pick = (k: StartT["kind"]) => set({ start: k === "lead" ? { kind: "lead" } : k === "after" ? { kind: "after", roles: others.slice(0, 1), result: "done" } : { kind: "cond", condition: "", check: "command", command: "" } });
   return <div className="tm-f"><span>Starts when</span>
@@ -658,7 +677,9 @@ function StartField({ v, set, others }: { v: any; set(p: any): void; others: str
       <small>{s.roles.length ? "Waits until " + s.roles.join(" and ") + (s.result === "passed" ? " reports done and its check passed (a failing result goes back to the lead)." : " reports done on the board.") : "Pick at least one role to wait for."} Plain board state: no model call.</small></div>}
     {s.kind === "cond" && <div className="st-box">
       <AiText kind="cond" rows={3} value={s.condition} placeholder="For example: the fixer has pushed a change that touches src/ui/, and the unit tests pass." onChange={(x) => set({ start: { ...s, condition: x } })} label="Start condition" />
-      <div className="tm-f st-cmd">Check it with<CmdPick value={s.command} from="Teams" onChange={(v) => set({ start: { ...s, command: v } })} /><small>The command runs first. If it cannot tell, the team lead decides (Settings › Decisions › Role start).</small></div></div>}
+      {jevLive() && <div className="st-row"><span>Checked by</span><Seg label="Checked by" value={s.check} options={[["jev", "Jev"], ["command", "Command, then Jev"]]} onChange={(x: any) => set({ start: { ...s, check: x } })} /></div>}
+      {s.check === "command" && <div className="tm-f st-cmd">Command (passes means the condition holds)<CmdPick value={s.command} from="Teams" onChange={(v) => set({ start: { ...s, command: v } })} /><small>Commands come from Settings › Commands. To use a new one, add it there first.</small></div>}
+      <DecRef id="rolestart" from="Teams" pre={jevLive() ? (s.check === "command" ? "The command runs first; only an unclear result goes to Jev. " : "Jev checks the run’s board and member reports. ") : ""} /></div>}
   </div>;
 }
 
@@ -690,6 +711,7 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
   const what = cap === "skills" ? "skill" : "MCP server";
   const setMode = (m: CapMode) => set({ [cap + "Mode"]: m });
   const enforced = v.agent === "claude" && v.surface === "terminal";
+  const fromUi = v.ui?.on ? ((v.ui.testers || []) as string[]).map(uiTool).filter((x) => x && x.kind === (cap === "skills" ? "skill" : "mcp")) as UiTool[] : [];
   const how = cap === "mcp" ? "starts it with --strict-mcp-config and only these servers, so its own global and repo servers stay off" : "turns its other skills off for this member at launch";
   return <div className="tm-f cap">
     <span className="cap-h"><span>{cap === "skills" ? "Skills" : "MCP servers"}</span><span style={{ flex: 1 }} />
@@ -705,6 +727,7 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
       <small>Up to {max}, from what Orca {cap === "skills" ? "found" : "lists (orca mcp list)"} for {AGL[v.agent]}. {mode === "add" ? "The member keeps everything it has and is told to use these." : enforced ? AGL[v.agent] + " " + how + ". Smaller starting context." : v.surface === "chat" ? "Chats have no launch setting: set Opens as to Terminal (CLI) to hold the others back." : "Told to use only these, but " + AGL[v.agent] + " has no launch setting to hold the others back: not enforced."}</small>
       {cap === "mcp" && <small>The team file keeps server names only; commands, URLs and sign-ins stay in Orca.</small>}
     </>}
+    {fromUi.length ? <div className="cap-fromui"><small>Added by UI testing, whatever this switch says{mode === "only" ? " (also with Only these)" : ""}:</small><div className="wf-tags">{fromUi.map((x) => <UiChip key={x.id} t={x} agent={v.agent} />)}</div></div> : null}
   </div>;
 }
 function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "cand"; v: any; set(p: any): void; others?: string[] }) {
@@ -716,9 +739,11 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
   const changeAgent = (a: string) => {
     const dropped = (v.skills || []).filter((s: string) => !canUse(s, a));
     const badMcp = (v.mcp || []).filter((s: string) => !capOk("mcp", s, a));
+    const badUi = v.ui?.on ? ((v.ui.testers || []) as string[]).map(uiTool).filter((x) => x && !x.agents.includes(a)).map((x) => tName(x as UiTool)) : [];
     const note = ["Model reset to " + AGENT_MODELS[a][0] + " (was " + v.model + ")."];
     if (dropped.length) note.push("Not available for " + AGL[a] + ", shown in red: skills " + dropped.join(", ") + ".");
     if (badMcp.length) note.push("Not available for " + AGL[a] + ", shown in red: MCP " + badMcp.join(", ") + ".");
+    if (badUi.length) note.push("UI testers to change: " + badUi.join(", ") + ".");
     setAgentNote(note.join(" "));
     set({ agent: a, model: AGENT_MODELS[a][0], surface: CHAT_AGENTS.includes(a) ? v.surface : "terminal", ...withoutDuplicateFallback(a + "/" + AGENT_MODELS[a][0]) });
   };
@@ -731,6 +756,7 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
       {agentNote && <small className="cap-warn" role="status">{agentNote}</small>}
       <div className="tm-f">Opens as<div className="tm-chips"><button className={"tm-chip" + (v.surface === "chat" ? " on" : "")} aria-pressed={v.surface === "chat"} disabled={!CHAT_AGENTS.includes(v.agent)} onClick={() => set({ surface: "chat" })}>Chat (GUI)</button><button className={"tm-chip" + (v.surface === "terminal" ? " on" : "")} aria-pressed={v.surface === "terminal"} onClick={() => set({ surface: "terminal" })}>Terminal (CLI)</button></div>{!CHAT_AGENTS.includes(v.agent) && <small>{AGL[v.agent]} opens in a terminal only.</small>}</div>
       {panel.kind === "role" && <><CapField cap="skills" v={v} set={set} /><CapField cap="mcp" v={v} set={set} /></>}
+      {panel.kind !== "lead" && <UiField v={v} set={set} />}
       {panel.kind === "role" && <div className="tm-f">Folders<div className="wf-tags">{v.folders.map((f: string) => <span key={f} className="tm-folder">{f}<button aria-label={"Remove folder " + f} onClick={() => set({ folders: v.folders.filter((x: string) => x !== f) })}>✕</button></span>)}<input className="tm-fin" aria-label="Add a folder" value={folder} placeholder="src/ui/ then Enter" onChange={(e) => setFolder(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && folder.trim()) { set({ folders: [...v.folders, folder.trim()] }); setFolder(""); } }} /></div><small>Where this role may change files. Empty: the whole repository.</small></div>}
       {panel.kind === "lead" && <div className="tm-f"><span>Custom instructions</span><AiText kind="lead" rows={5} value={v.instr || ""} placeholder="How this lead should run requests, on top of the team goal. For example: always ask for a plan before dispatch; never merge." onChange={(x) => set({ instr: x })} label="Lead custom instructions" /><small>Added to the lead's standing instructions, after the team goal. Like a role's instructions, but for the lead.</small></div>}
       {panel.kind === "role" && <StartField v={v} set={set} others={others.filter((o) => o && o !== v.name)} />}
@@ -1154,6 +1180,110 @@ const UiT = { list: [
 const UiApp = { url: "http://localhost:5173", start: "devsrv", wait: 60, shots: "steps" as "steps" | "fail" | "end", record: true, approvals: true };
 
 function goToSettings(section: string, from = "Teams") { return factoryGo({ to: "settings", section, from }); }
+const UIK: Record<UiKind, [string, string, string]> = { orca: ["Orca built-in", "◉", "#6d8cff"], skill: ["Agent skill", "✦", "#2dd4bf"], mcp: ["MCP server", "⧉", "#7dd3fc"], command: ["Command", "▷", "#fb923c"] };
+const UIKINDS: UiKind[] = ["orca", "skill", "mcp", "command"];
+const uiTool = (id: string) => UiT.list.find((t) => t.id === id);
+/** A command tester keeps only the command's id; its name comes from Settings › Commands. */
+const tName = (t: UiTool) => (t.kind === "command" ? cmdById(t.id)?.name || t.name : t.name);
+/** Agent skills that drive a UI: the only ones "Mark a skill" offers. */
+const UI_SKILLS = ["webapp-testing", "playwright-skill", "agent-desktop"];
+function uiUses(id: string): string[] {
+  const out: string[] = [];
+  for (const [tn, t] of Object.entries(Shared.teams)) for (const r of [...t.roles, ...t.cands] as any[]) if (r.ui?.on && r.ui.testers.includes(id)) out.push(tn + " › " + r.name);
+  return out;
+}
+function UiChip({ t, agent, onRemove }: { t: UiTool; agent?: string; onRemove?(): void }) {
+  const ok = !agent || t.agents.includes(agent);
+  const col = UIK[t.kind][2];
+  return <span className={"ui-chip" + (ok ? "" : " bad")} style={ok ? { color: col, borderColor: col + "55", background: col + "14" } : undefined} title={UIK[t.kind][0] + " · " + t.what + (ok ? "" : " · not available for " + (AGL[agent || ""] || agent))}>{UIK[t.kind][1]} {tName(t)}{ok ? null : <small> · not for {AGL[agent || ""] || agent}</small>}{onRemove && <button aria-label={"Remove UI tester " + tName(t)} onClick={onRemove}>✕</button>}</span>;
+}
+/** The UI testing switch on a role or candidate. On adds the wizard's UI testing step, where its UI testers are picked. */
+function UiField({ v, set }: { v: any; set(p: any): void }) {
+  useShared();
+  const ui = v.ui || { on: false, testers: [] };
+  // Suggest UI testing only for a tester-like role that also works where a UI is: the harness, the UI folders, or a browser.
+  const suggest = /(^|[^a-z])(qa|tester|checker|e2e|ui)([^a-z]|$)/i.test(v.name || "") && /dev\/|src\/ui|harness|browser|screen|\bui\b/i.test([...(v.folders || []), v.instr || ""].join(" "));
+  const chosen = (ui.testers as string[]).map(uiTool).filter(Boolean) as UiTool[];
+  return <div className="tm-f cap">
+    <span className="cap-h"><span>UI testing</span><span style={{ flex: 1 }} />
+      <button role="switch" aria-checked={ui.on} aria-label="UI testing" className={"cap-sw" + (ui.on ? " on" : "")} onClick={() => set({ ui: { on: !ui.on, testers: ui.testers || [] } })}><span /></button><small>{ui.on ? "On" : "Off"}</small></span>
+    {!ui.on ? <small>{suggest ? <span className="ui-sugg">Suggested for {v.name}: its folders or instructions point at the app's UI. Turn on if it opens and drives the app.</span> : "Off: this role does not open or drive a UI."}</small>
+      : <>{chosen.length ? <div className="wf-tags">{chosen.map((t) => <UiChip key={t.id} t={t} agent={v.agent} />)}</div> : null}
+        <small className="ui-next">→ You pick {chosen.length ? "or change " : ""}its UI testers in the next step, <b>UI testing</b>: Orca built-ins, agent skills, MCP servers or commands.</small></>}
+  </div>;
+}
+/** The UI tester picker for one role, on the wizard's UI testing step. */
+function UiPicker({ v, set }: { v: any; set(p: any): void }) {
+  useShared();
+  const [pick, setPick] = useState(!(v.ui?.testers || []).length);
+  const ui = v.ui || { on: true, testers: [] };
+  const setUi = (p: any) => set({ ui: { ...ui, ...p } });
+  const chosen = (ui.testers as string[]).map(uiTool).filter(Boolean) as UiTool[];
+  return <div className="ui-picker">
+      <div className="wf-tags">{chosen.map((t) => <UiChip key={t.id} t={t} agent={v.agent} onRemove={() => setUi({ testers: ui.testers.filter((x: string) => x !== t.id) })} />)}{ui.testers.length < 3 && <button className={"wf-add" + (pick ? " on" : "")} onClick={() => setPick(!pick)}>+ UI tester</button>}</div>
+      {pick && <div className="ui-pick">{UIKINDS.map((k) => { const ts = UiT.list.filter((t) => t.on && t.kind === k && !ui.testers.includes(t.id)); if (!ts.length) return null; return <div key={k} className="ui-pick-g"><span className="ui-pick-h" style={{ color: UIK[k][2] }}>{UIK[k][1]} {UIK[k][0]}</span>{ts.map((t) => { const ok = t.agents.includes(v.agent); return <button key={t.id} className={"ui-opt" + (ok ? "" : " off")} disabled={!ok} title={ok ? t.what : "Not available for " + AGL[v.agent]} onClick={() => { setUi({ testers: [...ui.testers, t.id] }); setPick(false); }}><b>{tName(t)}{t.id === "orca-browser" ? " · recommended" : ""}</b><small>{ok ? t.best : "not for " + AGL[v.agent]}</small></button>; })}</div>; })}<small>Up to 3. Only the UI testers offered in Settings › UI testing show here. A common pair: one to explore (Orca browser, a skill or an MCP server) and a command to confirm.</small></div>}
+      {chosen.some((t) => t.id === "orca-computer") && <small>Orca computer use needs Accessibility and Screen Recording permission for Orca on the Mac (System Settings › Privacy and Security).</small>}
+      {chosen.some((t) => t.kind === "skill" || t.kind === "mcp") && <small>Skills and MCP servers picked here are added on top of the role's Skills and MCP servers, also when those switches are off or set to Only these. The role panel lists them as a separate group.</small>}
+      <DecRef id="uicheck" from="Teams" pre={chosen.some((t) => t.kind === "command") ? "The command’s exit code is checked first. " : ""} />
+  </div>;
+}
+const uiMembers = (t: TeamT) => t.mode === "none" ? [] : ([...t.roles.map((r, i) => ({ r: r as any, kind: "role" as const, i })), ...t.cands.map((r, i) => ({ r: r as any, kind: "cand" as const, i }))]).filter((m) => m.r.ui?.on);
+/** Settings › UI testing. Mounted into <div data-uitest-root> on the board. */
+function UiTestApp() {
+  useShared();
+  const [adding, setAdding] = useState<UiKind | null>(null);
+  const [app] = useState(() => ({ ...UiApp }));
+  const [tools] = useState(() => ({ list: UiT.list }));
+  const [revision, force] = useState(0);
+  const upd = (f: () => void) => { f(); force((x) => x + 1); };
+  useFactoryOpen((g) => g.to === "settings" && g.section === "uitest");
+  const listed = (s: string) => tools.list.some((t) => t.id === s);
+  const sources: Record<UiKind, string[]> = {
+    orca: [],
+    skill: UI_SKILLS.filter((s) => !listed(s)),
+    mcp: Object.keys(MCPINFO).filter((s) => !listed(s) && /browser|chrome|playwright|click/i.test(s + " " + MCPINFO[s][0])),
+    command: Cmds.list.filter((c) => c.id !== app.start && !listed(c.id)).map((c) => c.id),
+  };
+  const addFrom = (k: UiKind, id: string) => upd(() => {
+    const c = k === "command" ? cmdById(id) : undefined;
+    tools.list = [...tools.list, { id, name: c ? c.name : id, kind: k, ref: k === "skill" ? (SKINFO[id]?.[1] || "~/.claude/skills (personal)") : k === "mcp" ? "orca mcp list" : "Settings › Commands", what: k === "skill" ? "Agent skill you marked as a UI tester." : k === "mcp" ? (MCPINFO[id]?.[0] || "MCP server") + ", marked as a UI tester." : (c?.cmd || "") + " · the exit code is the result.", best: "Marked by you", agents: k === "skill" ? (SKINFO[id]?.[2] || ["claude"]) : k === "mcp" ? (MCPINFO[id]?.[1] || ALLAG) : ALLAG, on: true }];
+    setAdding(null);
+  });
+  return <div className="cmd-app ui-app">
+    <header className="cmd-head"><span className="wf-icon" style={{ color: "#6d8cff", background: "#6d8cff22", width: 30, height: 30 }}>◉</span><span className="tm-head-t"><b>UI testing</b><small>Tools that open the app and drive its UI, of four kinds: Orca built-ins, agent skills, MCP servers and commands. A role with its UI testing switch on picks from the ones offered here.</small></span></header>
+    {revision > 0 && <small className="wf-note" role="status">Proposed changes · Confirm in the sidebar.</small>}
+    <div className="ui-scroll">
+    <section className="ui-box"><h4>App under test</h4>
+      <div className="tz-two"><label className="tm-f">Address<input className="wf-mono" value={app.url} onChange={(e) => upd(() => { app.url = e.target.value; })} /><small>The page UI testers open first.</small></label>
+        <div className="tm-f">Start it with<CmdPick value={app.start} from="UI testing" onChange={(id) => upd(() => { app.start = id; })} /><small>Runs in the item's worktree before the first UI test. Ready when the address answers, within {app.wait} s.</small></div></div>
+      <small className="wf-note">Desktop apps: leave the address empty and name the app in the role's instructions; Orca computer use or agent-desktop finds its window.</small>
+    </section>
+    <section className="ui-box"><h4>UI testers <span className="tm-ncount">{tools.list.filter((t) => t.on).length} offered</span></h4>
+      {UIKINDS.map((k) => <div key={k} className="ui-grp">
+        <div className="ui-grp-h"><span style={{ color: UIK[k][2] }}>{UIK[k][1]}</span><b>{UIK[k][0]}</b><small>{k === "orca" ? "Come with Orca; always listed." : k === "skill" ? "From Settings › Skills: skills that teach the agent to drive a UI." : k === "mcp" ? "From orca mcp list: servers the agent calls step by step." : "From Settings › Commands: fixed test suites, pass or fail by exit code."}</small><span style={{ flex: 1 }} />{k !== "orca" && <button className={"wf-add" + (adding === k ? " on" : "")} aria-expanded={adding === k} onClick={() => setAdding(adding === k ? null : k)}>+ Mark {k === "skill" ? "a skill" : k === "mcp" ? "a server" : "a command"}</button>}</div>
+        {adding === k && <div className="wf-tags tm-skpick">{sources[k].length ? sources[k].map((s) => <button key={s} className="wf-opt" onClick={() => addFrom(k, s)}>{k === "command" ? cmdById(s)?.name : s}</button>) : <small>Nothing else to mark.</small>}<small>{k === "skill" ? "Only skills that drive a UI are listed." : k === "mcp" ? "Only servers that drive a browser are listed." : "Only terminal commands are listed."}</small></div>}
+        {tools.list.filter((t) => t.kind === k).map((t) => { const u = uiUses(t.id); return <div key={t.id} className={"ui-row" + (t.on ? "" : " off")}>
+          <span className="ui-row-main"><span className="ui-row-top"><b>{tName(t)}</b><span className="tm-pill">{t.best}</span></span>
+            <small>{t.what}</small>
+            <small className="ui-meta">{t.ref} · {t.agents.length === ALLAG.length ? "every agent" : t.agents.map((x) => AGL[x]).join(", ")} · {u.length ? "used by " + u.join(", ") : "not used yet"}{t.note ? " · " + t.note : ""}</small></span>
+          <span className="ui-row-sw"><button role="switch" aria-checked={t.on} aria-label={"Offer " + tName(t) + " to roles"} className={"cap-sw" + (t.on ? " on" : "")} disabled={!!u.length && t.on} onClick={() => upd(() => { tools.list = tools.list.map((x) => (x.id === t.id ? { ...x, on: !x.on } : x)); })}><span /></button><small>{t.on ? (u.length ? "Offered · in use" : "Offered") : "Hidden"}</small>
+            {t.kind !== "orca" && (u.length ? null : <button className="ui-rm" aria-label={"Remove UI tester " + tName(t)} onClick={() => upd(() => { tools.list = tools.list.filter((x) => x.id !== t.id); })}>Remove</button>)}</span>
+        </div>; })}
+      </div>)}
+    </section>
+    <section className="ui-box"><h4>Evidence</h4>
+      <div className="tm-f">Screenshots<Seg value={app.shots} options={[["steps", "Every step"], ["fail", "Failures only"], ["end", "End of each test"]]} onChange={(x) => upd(() => { app.shots = x; })} /><small>Kept on this Mac with the run</small></div>
+      <div className="cap-h"><span>Short screen recording when a UI test fails <small className="wf-note">Shown only when this Mac can record</small></span><span style={{ flex: 1 }} /><button role="switch" aria-checked={app.record} aria-label="Recording on failure" className={"cap-sw" + (app.record ? " on" : "")} onClick={() => upd(() => { app.record = !app.record; })}><span /></button></div>
+      <div className="cap-h"><span>Show screenshots on the approval card</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={app.approvals} aria-label="Screenshots on approvals" className={"cap-sw" + (app.approvals ? " on" : "")} onClick={() => upd(() => { app.approvals = !app.approvals; })}><span /></button></div>
+    </section>
+    <section className="ui-box"><h4>Sharing the app</h4>
+      <small>One UI-testing run per project uses the app at a time; the others wait.</small>
+    </section>
+    </div>
+  </div>;
+}
+// Seeded teams: their tester and QA roles start with UI testing on.
+for (const [tn, t] of Object.entries(Shared.teams)) for (const r of t.roles) if (["qa-live:tester", "ui-polish:checker"].includes(tn + ":" + r.name) && !r.ui) r.ui = { on: true, testers: ["orca-browser", "e2e"] };
 
 // ----- Archive: ended runs, kept long term. Mounted into <div data-archive-root> (Archive tab) and <div data-archset-root> (Settings › Archive).
 type Outcome = "done" | "partial" | "failed" | "cancelled";
@@ -1383,10 +1513,10 @@ const mount = (el: Host) => {
   if (el.__wf) return;
   el.classList.add("wf-host");
   el.__wf = createRoot(el);
-  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-commands-root") ? <CommandsApp /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
+  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-uitest-root") ? <UiTestApp /> : el.hasAttribute("data-commands-root") ? <CommandsApp /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
   setTimeout(() => { el.__wfReady = true; }, 800);
 };
-const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-commands-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
+const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-commands-root], [data-uitest-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
 let queued = 0;
 new MutationObserver(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50); }).observe(document.documentElement, { childList: true, subtree: true });
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
