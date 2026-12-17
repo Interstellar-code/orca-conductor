@@ -1117,6 +1117,8 @@ Acceptance:
 <span style="padding:12px 10px 4px;color:#9aa3ad">Agents and tools</span>
 <button type="button" aria-current="{{ ss_agentsCur }}" onClick="{{ ss_agentsGo }}" style="{{ ss_agentsStyle }}">Agents</button>
 <button type="button" aria-current="{{ ss_skillsCur }}" onClick="{{ ss_skillsGo }}" style="{{ ss_skillsStyle }}">Skills</button>
+<button type="button" aria-current="{{ ss_commandsCur }}" onClick="{{ ss_commandsGo }}" style="{{ ss_commandsStyle }}">Commands</button>
+<button type="button" aria-current="{{ ss_uitestCur }}" onClick="{{ ss_uitestGo }}" style="{{ ss_uitestStyle }}">UI testing</button>
 <span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span>
 <button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button>
 <button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button>
@@ -1166,7 +1168,7 @@ Acceptance:
 </div>
 </sc-for></div>
 <div class="fs-note" style="display:flex;align-items:center;gap:12px"><span style="width:170px;flex:none"><b>When a member runs out</b><br><small style="color:#9aa3ad">{{ fbNote }}</small></span><div role="group" aria-label="When a member runs out" style="display:flex;flex:1;padding:2px;border-radius:7px;background:#161a20;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ fbSwitchPressed }}" onClick="{{ fbSwitch }}" style="{{ fbSwitchStyle }}">Switch now</button><button type="button" aria-pressed="{{ fbWaitPressed }}" onClick="{{ fbWait }}" style="{{ fbWaitStyle }}">Wait if reset ≤ 30 min, else switch</button><button type="button" aria-pressed="{{ fbAskPressed }}" onClick="{{ fbAsk }}" style="{{ fbAskStyle }}">Ask me</button></div><button type="button" class="btn sm" onClick="{{ fbPatToggle }}">Limit messages</button></div>
-<div style="display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">This rule applies: Decisions are off</span><button type="button" class="fs-link" onClick="{{ ss_decisionsGo }}">Settings › Decisions →</button></div>
+<div style="display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">{{ fbJevRule }} This rule applies when Decisions › Stuck is off or advice only.</span><button type="button" class="fs-link" onClick="{{ ss_decisionsGo }}">Settings › Decisions →</button></div>
 </div>
 <sc-if value="{{ fbPatOpen }}" hint-placeholder-val="{{ false }}">
 <div role="dialog" aria-label="Limit messages" class="fs-drawer">
@@ -1233,26 +1235,74 @@ Acceptance:
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:11.5px;color:#9aa3ad;line-height:1.45"><span style="flex:1;min-width:0">Hand-offs between workstreams, such as Triage sending a bug that is too big to Development › Planning, are drawn on the Workstreams canvas with each stage's team and exit check.</span><button type="button" onClick="{{ goWsSetup }}" style="height:auto;padding:0;border:0;background:none;color:#9fb2ff;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap">Open the Workstreams canvas →</button></div>
 </section>
 </sc-if>
+<sc-if value="{{ ss_commandsOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Commands" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
+<div data-commands-root aria-label="Commands list" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</section>
+</sc-if>
+<sc-if value="{{ ss_uitestOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="UI testing" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
+<div data-uitest-root aria-label="UI testing" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</section>
+</sc-if>
 <sc-if value="{{ ss_archiveOn }}" hint-placeholder-val="{{ false }}">
 <section aria-label="Archive settings" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
 <div data-archset-root aria-label="Archive settings" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
 </section>
 </sc-if>
 <sc-if value="{{ ss_decisionsOn }}" hint-placeholder-val="{{ false }}">
-<section aria-label="Decisions" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-<h3 style="margin:0;font-size:15px;font-weight:700">Decisions</h3>
-<div style="padding:10px 12px;border:1px dashed #3a414c;border-radius:8px;background:#0f1115;font-size:12px">Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked.</div>
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Decision point</span><span>Asked when</span><span>Otherwise</span></div>
-<sc-for list="{{ decRows }}" as="r" hint-placeholder-count="7">
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
-<span style="font-weight:650">{{ r.name }}</span><span style="font-size:11px;color:#9aa3ad">{{ r.when }}</span>
-<span class="fs-badge" style="justify-self:start">{{ r.fallback }}</span>
+<section aria-label="Decisions" style="position:relative;flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
+<header class="row wrap" style="justify-content:space-between"><h3 style="margin:0;font-size:15px;font-weight:700">Decisions</h3><span class="row"><span style="{{ jevPillStyle }}">{{ jevPill }}</span><button type="button" class="btn sm" onClick="{{ jevOpen }}">Set up the API</button></span></header>
+<sc-if value="{{ jevConnected }}" hint-placeholder-val="{{ true }}"><span style="font-size:12px;color:#9aa3ad">Jev, a small and fast decision model from TypeSafe, answers the factory's routine questions: where an item goes, whether a stage is done, what to do when a member runs out. It returns an answer and how sure it is. Below a point's threshold, the question goes to that point's fallback.</span></sc-if>
+<sc-if value="{{ jevOff }}" hint-placeholder-val="{{ false }}"><div style="padding:10px 12px;border:1px dashed #3a414c;border-radius:8px;background:#0f1115;font-size:12px">Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked.</div></sc-if>
+<div class="fs-note row wrap" style="gap:12px"><label for="decision-model"><b>Default model</b><br><small style="color:#9aa3ad">A point may override it</small></label><select id="decision-model" class="fs-pick" value="{{ dmValue }}" onChange="{{ dmChange }}"><option value="">Select a model</option><option value="jev-1.14.0">jev-1.14.0 · TypeSafe</option><option value="rules">Code rules only</option></select><small style="color:#9aa3ad">{{ dmNote }}</small></div>
+<div aria-label="Decision points" style="overflow-x:auto;flex:none">
+<div style="min-width:760px;display:grid;gap:6px">
+<sc-for list="{{ decGroups }}" as="g" hint-placeholder-count="2">
+<div style="display:flex;align-items:baseline;gap:8px;padding:4px 2px 0;color:#9aa3ad;font-size:11px"><b style="text-transform:uppercase;letter-spacing:0.04em">{{ g.title }}</b><span>{{ g.note }}</span></div>
+<div style="display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,.8fr) minmax(0,1fr) 78px minmax(0,1.25fr);gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Decision point</span><span>{{ g.actor }}</span><span>Mode</span><span>{{ g.bar }}</span><span>Otherwise</span></div>
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="4">
+<div class="fs-note" style="display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,.8fr) minmax(0,1fr) 78px minmax(0,1.25fr);gap:12px;align-items:center">
+<span><b>{{ r.name }}</b><br><small style="color:#9aa3ad">{{ r.when }}</small></span><span>{{ r.by }}</span>
+<span>
+<sc-if value="{{ r.canDecide }}"><select class="fs-pick" style="width:100%" aria-label="{{ r.modeLabel }}" value="{{ r.mode }}" disabled="{{ r.disabled }}" onChange="{{ r.modeChange }}"><option value="off">Off</option><option value="advise">Advise</option><option value="decide">Decide when sure</option></select></sc-if>
+<sc-if value="{{ r.adviceOnly }}"><select class="fs-pick" style="width:100%" aria-label="{{ r.modeLabel }}" value="{{ r.mode }}" disabled="{{ r.disabled }}" onChange="{{ r.modeChange }}"><option value="off">Off</option><option value="advise">Advise</option></select></sc-if>
+</span>
+<fieldset disabled="{{ r.disabled }}" style="display:flex;align-items:center;gap:2px;min-width:0;margin:0;padding:0;border:0"><button type="button" class="btn sm ghost" aria-label="{{ r.downLabel }}" onClick="{{ r.down }}">−</button><b>{{ r.thr }}</b><button type="button" class="btn sm ghost" aria-label="{{ r.upLabel }}" onClick="{{ r.up }}">+</button></fieldset>
+<sc-if value="{{ r.isStuck }}"><select class="fs-pick" aria-label="Stuck or out of credits fallback" value="{{ stuckFallback }}" onChange="{{ changeStuckFallback }}" style="width:100%;min-width:0"><option>Escalate to you</option><option>Hold the item for you</option></select></sc-if>
+<sc-if value="{{ r.notStuck }}"><span class="fs-badge" style="justify-self:start;white-space:normal">{{ r.fallback }}</span></sc-if>
 </div>
 </sc-for>
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
-<span style="font-weight:650">Stuck or out of credits</span><span style="font-size:11px;color:#9aa3ad">After the Agents rule asks you or runs out of fallbacks.</span>
-<select class="fs-pick" aria-label="Stuck or out of credits fallback" value="{{ stuckFallback }}" onChange="{{ changeStuckFallback }}" style="justify-self:start"><option>Escalate to you</option><option>Hold the item for you</option></select>
+</sc-for>
 </div>
+</div>
+<sc-if value="{{ jevConnected }}" hint-placeholder-val="{{ true }}">
+<div style="font-size:11px;color:#9aa3ad"><b>Later</b> · Model routing per task · Test and CI failure triage · PR risk tier · Off until version 1 has a track record</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+<div class="fs-note"><b>Never decides alone</b><br><small style="color:#9aa3ad">Merge, release, deleting anything, and plan gates stay yours.</small></div>
+<div class="fs-note"><b>Every answer is logged</b><br><small style="color:#9aa3ad">Question, answer, how sure, who acted: in Activity › Decisions.</small></div>
+<div class="fs-note"><b>You can undo</b><br><small style="color:#9aa3ad">When Undo is available in Approvals, it reopens the item at the decision point within 24 h, including Plan check, Docs check and Command check.</small></div>
+</div>
+</sc-if>
+<sc-if value="{{ jevModal }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;z-index:6;background:rgba(8,10,13,0.62);display:grid;place-items:center">
+<div role="dialog" aria-modal="true" aria-label="Jev API connection" style="width:470px;max-width:95%;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:12px;border:1px solid color-mix(in srgb, #c084fc 50%, #2a2f37);background:#14171d;box-shadow:0 16px 40px rgba(0,0,0,0.6)">
+<header class="row"><span style="flex:1"><b>Jev API connection</b><br><small style="color:#9aa3ad">TypeSafe's decision model. Needed before the factory asks it anything.</small></span><button type="button" class="btn icon ghost" aria-label="Close" onClick="{{ jevCancel }}">✕</button></header>
+<label style="display:grid;gap:5px"><b>API key</b><input type="password" class="fs-pick" placeholder="{{ jevKeyPlaceholder }}" readonly aria-label="API key"><small style="color:#9aa3ad">Kept in the macOS keychain, never written to .conductor/factory.json. Enter the key in the Conductor sidebar.</small></label>
+<div class="row"><button type="button" class="btn sm" onClick="{{ jevTest }}">Test connection</button><span role="status" style="{{ jevTestStyle }}">{{ jevTestNote }}</span></div>
+<label class="row"><b style="flex:1">Default model</b><select class="fs-pick" aria-label="Connection model" value="{{ jevDraftModel }}" onChange="{{ jevDraftModelChange }}"><option value="">Select a model</option><option value="jev-1.14.0">jev-1.14.0 · TypeSafe</option><option value="rules">Code rules only</option></select></label>
+<div class="row fs-note"><span style="flex:1"><b>Use Jev for decisions</b><br><small style="color:#9aa3ad">{{ jevSwitchNote }}</small></span><button type="button" role="switch" aria-label="Use Jev for decisions" aria-checked="{{ jevDraftOn }}" disabled="{{ jevCannotEnable }}" onClick="{{ jevFlip }}" style="{{ jevTrack }}"><span style="{{ jevKnob }}"></span></button></div>
+<small style="color:#9aa3ad">Only the question and the listed fields leave this Mac.</small>
+<footer class="row" style="padding-top:8px;border-top:1px solid #22272f"><button type="button" class="btn sm" disabled="{{ jevOff }}" onClick="{{ jevDisconnect }}">Disconnect</button><span style="flex:1"></span><button type="button" class="btn sm" onClick="{{ jevCancel }}">Cancel</button><button type="button" class="btn sm" disabled="{{ jevSaveDisabled }}" onClick="{{ jevSave }}">Review in sidebar</button></footer>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ decisionProposalOn }}" hint-placeholder-val="{{ false }}">
+<aside class="fs-note" aria-label="Conductor sidebar" style="position:absolute;z-index:6;top:14px;right:14px;width:345px;max-width:95%;display:grid;gap:8px;border-color:#6d8cff;background:#161a20">
+<b>Review in the Conductor sidebar</b><span>{{ decisionProposalLabel }}</span><small style="color:#9aa3ad">No change until you confirm. The request expires after one minute.</small>
+<div class="row" style="justify-content:flex-end"><button type="button" class="btn sm" onClick="{{ dismissDecisionProposal }}">Cancel</button><button type="button" class="btn sm" onClick="{{ confirmDecisionProposal }}">Confirm settings change</button></div>
+</aside>
+</sc-if>
 </section>
 </sc-if>
 <sc-if value="{{ ss_gatesOn }}" hint-placeholder-val="{{ false }}">
@@ -1372,7 +1422,7 @@ out[id + "Flip"] = () => {
 return out;
 }
 sections(st) {
-const ids = ["automations","intake","capacity","notifications","archive","gates","decisions","agents","skills"];
+const ids = ["automations","intake","capacity","notifications","archive","gates","decisions","agents","skills","commands","uitest"];
 const cur = st.ss === "workstreams" || st.ss === "teams" ? "intake" : st.ss || "automations";
 const out = {};
 ids.forEach((id) => {
@@ -1380,7 +1430,7 @@ const on = id === cur;
 out["ss_" + id + "On"] = on;
 out["ss_" + id + "Cur"] = on ? "page" : "false";
 out["ss_" + id + "Style"] = "display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;border-radius:7px;border:0;text-align:left;font-size:13px;cursor:pointer;" + (on ? "background:#232831;color:#e6e6e6;font-weight:650;box-shadow:inset 2px 0 0 #6d8cff;" : "background:none;color:#9aa3ad;font-weight:500;");
-out["ss_" + id + "Go"] = () => this.setState({ ss: id });
+out["ss_" + id + "Go"] = () => this.setState({ ss: id, jevModal: false, decisionProposal: null });
 });
 return out;
 }
@@ -1521,6 +1571,7 @@ return (st.extraAct || []).concat([
 ["command", "unit tests passed · exit 0 · 1m 12s", "#36 · Development › Build · run by plan-build after task 4", "4 min ago"],
 ["command", "build and typecheck passed · exit 0 · 48s", "#36 · Development › Build · run by plan-build", "6 min ago"],
 ["automation", "Stall watch nudged bug-fix", "#40 · no output for 15 min after the e2e failure", "9 min ago"],
+...(history ? [["decision", "Jev: switch ui now, don't wait · 0.86", "#52 · asked: limit resets at 15:00, wait or switch? · decided", "10 min ago"]] : []),
 ["conductor", "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", "#52 · usage limit, resets 15:00 · fallback chain", "10 min ago"],
 ["conductor", "Started bug-triage for #43", "worktree bug-43 on this Mac", "12 min ago"],
 ...(history ? [["decision", "Jev routed #43 to Support › Triage · 0.91", "Asked: which workstream? · decided, at or above " + T("route"), "13 min ago"]] : []),
@@ -1577,8 +1628,10 @@ actToday: today, actTodayOn: today.length > 0, actEarlier: earlier, actEarlierOn
 actEmpty: !shown.length, digestOpen: !!st.digestOpen, digestClosed: !st.digestOpen, closeDigest: () => this.setState({ digestOpen: false })
 };
 }
-jevLive(st) { return st.jevOn !== false && st.dm !== "rules"; }
-thr(st, id) { return Number(st.decThr?.[id] ?? ({ dupe: 0.90, plancheck: 0.80 }[id] ?? 0.85)).toFixed(2); }
+jevConnected(st) { return st.jevConnected ?? st.jevOn !== false; }
+defaultModel(st) { return st.dm ?? (this.jevConnected(st) ? "jev-1.14.0" : ""); }
+jevLive(st) { return this.jevConnected(st) && st.jevOn !== false && this.defaultModel(st).startsWith("jev-"); }
+thr(st, id) { return Number(st.decThr?.[id] ?? this.decTable().find((p) => p[0] === id)?.[5] ?? 0.85).toFixed(2); }
 under(st, id, score) { return score < Number(this.thr(st, id)); }
 decisions(st) {
 const live = this.jevLive(st);
@@ -1599,9 +1652,7 @@ const done = [
 ];
 const decActivity = () => this.setState({ tab: "activity", act: "decision", actItem: null, digestOpen: false, decOpen: false, back: { label: this.tabLabel(st.tab), state: { tab: st.tab || "overview", act: st.act } } });
 return {
-stuckFallback: st.decisions?.stuck?.fallback ?? "Escalate to you",
-changeStuckFallback: (e) => this.setState({ decisions: { ...st.decisions, stuck: { fallback: e.currentTarget.value } } }),
-decRows: this.decTable().map((p) => ({ name: p[1], when: p[2], fallback: p[3] })),
+...this.decisionSettings(st, live),
 decLive: live, apJevHistory: history,
 decIconClick: () => this.setState({ decOpen: !st.decOpen }),
 decIconBadge: "39", decSvgStyle: live ? "" : "display:none", decOpen: live && !!st.decOpen,
@@ -1826,24 +1877,98 @@ return [
 }
 decTable() {
 return [
-["route", "Inbox routing", "Which workstream and stage a new item goes to", "Sent to you"],
-["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Sent to you"],
-["exit", "Stage exit", "Whether a stage met its exit condition", "Team lead decides"],
-["cmdcheck", "Command check", "Whether an unclear command result passed", "Sent to you"],
-["uicheck", "UI check", "Whether a UI test passed", "Sent to you"],
-["docscheck", "Docs check", "Whether the docs match the code before the Review gate", "Sent to you"],
-["rolestart", "Role start", "Whether a role's start condition holds", "Team lead decides"]
+["route", "Inbox routing", "Which workstream and stage a new item goes to", "Jev", "decide", 0.85, "You pick in the Inbox"],
+["dupe", "Duplicate check", "Whether a new item repeats an open one", "Jev", "decide", 0.90, "You confirm in the Inbox"],
+["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Jev", "decide", 0.80, "Sent to you"],
+["exit", "Stage exit", "Whether a stage met its exit condition", "Code, then Jev", "decide", 0.90, "Team lead decides"],
+["cmdcheck", "Command check", "Whether an unclear command result passed", "Code, then Jev", "decide", 0.85, "Sent to you"],
+["uicheck", "UI check", "Whether a UI test passed", "Code, then Jev", "decide", 0.85, "Sent to you"],
+["docscheck", "Docs check", "Whether the docs match the code before the Review gate", "Jev", "decide", 0.85, "Sent to you"],
+["rolestart", "Role start", "Whether a role's start condition holds", "Code, then Jev", "decide", 0.85, "Team lead decides"],
+["stuck", "Stuck or out of credits", "Wait for a reset, switch model, or nudge. Below the threshold, Jev asks you.", "Jev first", "decide", 0.80, "Escalate to you"],
+["plan", "Plan advice", "What Jev tells you on the plan gate card: approve or send back", "Jev", "advise", 0.80, "No advice shown"],
+["review", "Review verdict", "Approve or rework after a review round", "Jev", "advise", 0.80, "Team lead decides"]
 ];
 }
+decisionSettings(st, live) {
+const connected = this.jevConnected(st);
+const model = this.defaultModel(st);
+const tested = !!st.jevTested;
+const draftModel = st.jevDraftModel ?? model;
+const draftOn = !!st.jevDraftOn;
+const cannotEnable = !tested || !draftModel.startsWith("jev-");
+const proposal = st.decisionProposal;
+const close = { jevModal: false, jevDraftModel: null, jevTested: false, jevDraftOn: false };
+const propose = (label, patch) => this.setState({ ...close, decisionProposal: { label, patch, expires: Date.now() + 60_000 } });
+const select = (e, before, change) => {
+const next = e.currentTarget.value;
+e.currentTarget.value = before;
+if (next !== before) change(next);
+};
+const stuckFallback = st.decisions?.stuck?.fallback ?? "Escalate to you";
+const rows = this.decTable().map(([id, name, when, by, base, , fallback]) => {
+const mode = st.decMode?.[id] ?? base;
+const thr = this.thr(st, id);
+const adjust = (delta) => {
+const next = Math.max(0, Math.min(1, Number((Number(thr) + delta).toFixed(2))));
+if (Number(thr) !== next) propose(name + " · Sure at " + next.toFixed(2), { decThr: { ...st.decThr, [id]: next } });
+};
+return { name, when, by, mode, fallback, thr, canDecide: base === "decide", adviceOnly: base === "advise", disabled: !live,
+isStuck: id === "stuck", notStuck: id !== "stuck", modeLabel: name + " mode",
+modeChange: (e) => select(e, mode, (next) => propose(name + " · " + ({ off: "Off", advise: "Advise", decide: "Decide when sure" }[next]), { decMode: { ...st.decMode, [id]: next } })),
+downLabel: "Lower threshold for " + name, upLabel: "Raise threshold for " + name,
+down: () => adjust(-0.05), up: () => adjust(0.05)
+};
+});
+return {
+jevConnected: connected, jevOff: !connected, jevModal: !!st.jevModal,
+jevPill: live ? "Connected · on" : connected ? "Connected · off" : "Not connected",
+jevPillStyle: this.settingsPill(live ? "#c084fc" : "#9aa3ad"),
+dmValue: model, dmNote: model === "rules" ? "Code rules only: each question a rule cannot answer goes straight to its fallback." : !model ? "Choose a TypeSafe model before turning on Jev." : "",
+dmChange: (e) => select(e, model, (next) => propose("Default model · " + (next === "rules" ? "Code rules only" : next || "None selected"), { dm: next, jevHistory: live || !!st.jevHistory, ...(next.startsWith("jev-") ? {} : { jevOn: false }) })),
+jevOpen: () => this.setState({ jevModal: true, jevTested: connected, jevDraftOn: live, jevDraftModel: model, decisionProposal: null }),
+jevCancel: () => this.setState(close),
+jevKeyPlaceholder: connected ? "Stored in the macOS keychain" : "Paste your TypeSafe API key in the sidebar",
+jevTest: () => this.setState({ jevTested: true }),
+jevTestStyle: "font-size:11.5px;font-weight:600;color:" + (tested ? "#30a46c" : "#9aa3ad"),
+jevTestNote: tested ? "✓ Connected · Jev answered in 180 ms" : "Not tested yet",
+jevDraftModel: draftModel, jevDraftModelChange: (e) => {
+const next = e.currentTarget.value;
+this.setState({ jevDraftModel: next, jevDraftOn: next.startsWith("jev-") && draftOn });
+},
+jevDraftOn: draftOn, jevCannotEnable: cannotEnable, jevSaveDisabled: !tested,
+jevFlip: () => { if (!cannotEnable) this.setState({ jevDraftOn: !draftOn }); },
+jevTrack: "position:relative;flex:none;width:34px;height:20px;border-radius:999px;border:0;padding:0;background:" + (draftOn ? "#6d8cff" : "#2f3540"),
+jevKnob: "position:absolute;top:2px;left:" + (draftOn ? "16px" : "2px") + ";width:16px;height:16px;border-radius:50%;background:#fff",
+jevSwitchNote: !tested ? "Test the connection first" : cannotEnable ? "Choose a TypeSafe model first" : draftOn ? "On: the points below start asking Jev" : "Off: you and the team leads decide, as today",
+jevSave: () => { if (tested) propose(draftOn && !cannotEnable ? "Connect and use Jev for decisions" : "Save the Jev API connection", { jevConnected: true, jevOn: draftOn && !cannotEnable, dm: draftModel, jevHistory: live || !!st.jevHistory }); },
+jevDisconnect: () => { if (connected) propose("Disconnect the Jev API", { jevConnected: false, jevOn: false, dm: "", jevHistory: live || !!st.jevHistory }); },
+decisionProposalOn: !!proposal, decisionProposalLabel: proposal?.label || "",
+dismissDecisionProposal: () => this.setState({ decisionProposal: null }),
+confirmDecisionProposal: () => {
+const current = (this.state || {}).decisionProposal;
+if (current && current === proposal) this.setState({ decisionProposal: null, ...(Date.now() < current.expires ? current.patch : {}) });
+},
+fbJevRule: live && (st.decMode?.stuck ?? "decide") === "decide" ? "Jev makes this call first and acts when it is sure at " + this.thr(st, "stuck") + " or more; below that it asks you (Decisions › Stuck or out of credits)." : "",
+stuckFallback, changeStuckFallback: (e) => select(e, stuckFallback, (next) => propose("Stuck or out of credits · " + next, { decisions: { ...st.decisions, stuck: { fallback: next } } })),
+decGroups: [
+{ title: "Decides", note: "Jev acts when it is sure at the threshold or more; otherwise the fallback applies.", actor: "Decided by", bar: "Sure at", rows: rows.filter((r) => r.canDecide) },
+{ title: "Advice only", note: "Jev adds a note; you or the team lead still decide. These stay Off or Advise.", actor: "Advised by", bar: "Advise at", rows: rows.filter((r) => !r.canDecide) }
+]
+};
+}
 decPublish(st) {
-const map = {};
-this.decTable().forEach((p) => { map[p[0]] = { label: p[1], fallback: p[3] }; });
-map.stuck = { label: "Stuck or out of credits", fallback: st.decisions?.stuck?.fallback ?? "Escalate to you" };
-const json = JSON.stringify(map);
+const points = {};
+for (const [id, label, , , mode, , fallback] of this.decTable()) {
+points[id] = { label, mode: st.decMode?.[id] ?? mode, threshold: Number(this.thr(st, id)), fallback: st.decisions?.[id]?.fallback ?? fallback };
+}
+const live = this.jevLive(st);
+const json = JSON.stringify([points, live]);
 if (json === this.decJson) return;
 this.decJson = json;
-window.__factoryDecisions = map;
-setTimeout(() => window.dispatchEvent(new CustomEvent("factory:decisions", { detail: map })), 0);
+window.__factoryDecisions = points;
+window.__factoryJevLive = live;
+setTimeout(() => window.dispatchEvent(new CustomEvent("factory:decisions", { detail: points })), 0);
 }
 runList(st) {
 const ap = st.apDone || {};
@@ -1930,7 +2055,7 @@ goTeam(name, from) { this.go({ to: "team", id: name, from: from }); }
 goStage(ws, id, from) { this.go({ to: "stage", ws: ws, id: id, from: from }); }
 nav(st) {
 const b = st.back;
-const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null }, extra || {})));
+const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null, jevModal: false, decisionProposal: null }, extra || {})));
 return {
 goOverview: tabGo("overview"), goInbox: tabGo("inbox"), goApprovals: tabGo("approvals"), goWorkstreams: tabGo("workstreams"), goTeams: tabGo("teams", { tm: null }), goRuns: tabGo("runs"), goArchive: tabGo("archive"), goActivity: tabGo("activity", { actItem: null, digestOpen: false }), goSettings: tabGo("settings"),
 goHaiku: () => this.go({ to: "settings", section: "agents", from: this.tabLabel(st.tab) }),
@@ -2184,7 +2309,7 @@ this.onResize = () => this.fit();
 window.addEventListener("resize", this.onResize);
 this.onGo = (e) => this.go(e && e.detail);
 window.addEventListener("factory:go", this.onGo);
-this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
+this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.jevModal) { this.setState({ jevModal: false }); return; } if (st.decisionProposal) { this.setState({ decisionProposal: null }); return; } if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
 window.addEventListener("keydown", this.onKey);
 this.decPublish(this.state || {});
 this.fit();
