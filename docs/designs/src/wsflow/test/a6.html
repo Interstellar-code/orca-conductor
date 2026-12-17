@@ -8,8 +8,10 @@ const root=document.querySelector('[data-archset-root]');
 const log=[];
 setTimeout(()=>{
   log.push('Open items protected:'+root.textContent.includes('Runs linked to an open item are never removed.'));
-  const boxes=[...root.querySelectorAll('section')];
-  const box=(heading)=>boxes.find(s=>s.querySelector('h4')?.textContent===heading);
+  const box=(heading)=>[...root.querySelectorAll('section')].find(s=>s.querySelector('h4')?.textContent===heading);
+  const runs=root.querySelector('section');
+  log.push('Run policy remains read-only:'+Boolean(runs&&runs.textContent.includes('Keep ended runs 180 days')&&runs.textContent.includes('Always keep at least 200 runs')&&!runs.querySelector('button,input,select')));
+  log.push('Protected and minimum retention counts:'+Boolean(runs?.textContent.includes('2 kept for open items.')&&runs?.textContent.includes('21 kept by the minimum, even though they are older than 180 days.')));
   const button=(section,label)=>[...(section?.querySelectorAll('button')||[])].find(b=>b.textContent===label);
   const storage=box('Where it is kept')?.textContent||'';
   log.push('Local storage and exports on demand:'+['~/.orca-conductor/','Export in Archive gives a Markdown summary, JSON or the screenshots folder on demand.','Nothing is written into the repo.'].every(text=>storage.includes(text)));
@@ -20,16 +22,13 @@ setTimeout(()=>{
   button(evidence,'90 days')?.click();
   setTimeout(()=>{
     log.push('Evidence proposal changes impact:'+impact().includes('36 runs and the evidence of 112 more runs would be removed'));
-    button(box('Keep ended runs'),'30 days')?.click();
-    setTimeout(()=>{
-      log.push('Runs go first:'+root.textContent.includes('Runs go after 30 days, so their evidence goes with them before 90 days.'));
-      log.push('Sidebar confirmation required:'+root.textContent.includes('Proposed changes · Confirm in the sidebar.'));
-      const result=document.createElement('pre');
-      result.id='res';
-      result.hidden=true;
-      result.textContent=JSON.stringify(log)+' err:'+JSON.stringify(errors);
-      document.body.appendChild(result);
-    },300);
+    log.push('Sidebar confirmation required:'+Boolean(box('Evidence')?.textContent.includes('Proposed changes · Confirm in the sidebar.')));
+    log.push('No early deletion warning at 180 days:'+!root.textContent.includes('Runs go after'));
+    const result=document.createElement('pre');
+    result.id='res';
+    result.hidden=true;
+    result.textContent=JSON.stringify(log)+' err:'+JSON.stringify(errors);
+    document.body.appendChild(result);
   },300);
 },900);
 </script></body></html>
