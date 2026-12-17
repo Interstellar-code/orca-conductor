@@ -18,13 +18,22 @@
       }
     }
   },
-  "choiceAnswer": {
-    "type": "choice",
-    "choice": "blue",
-    "confidence": 0.7,
-    "probabilities": {
-      "blue": 0.8,
-      "green": 0.2
+  "response": {
+    "model": "jev-latest",
+    "answers": {
+      "color": {
+        "type": "choice",
+        "choice": "blue",
+        "confidence": 0.7,
+        "probabilities": {
+          "blue": 0.8,
+          "green": 0.2
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 120,
+      "output_tokens": 12
     }
   },
   "error422": {
