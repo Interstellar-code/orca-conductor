@@ -3,6 +3,54 @@ import type { BoardScenario } from "../../dev/board-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS) {
+  for (const [scenario, text, absent] of [
+    ["stage-skill-warned", "Started Build with skills not installed on this Mac: codegraph", "could not check OMP"],
+    ["stage-skill-unchecked", "Started Build; could not check OMP", "skills not installed on this Mac"],
+  ] as const) {
+    test(`${scenario} activity at ${width}px in ${theme}`, async ({ page }) => {
+      const errors = await openBoardPage(page, { tab: "activity", feature: "activity", scenario, width, theme });
+      const activity = page.getByRole("region", { name: "Activity" });
+      await expect(activity.getByText(text, { exact: true })).toBeVisible();
+      await expect(activity).not.toContainText(absent);
+      await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+      await expectNoSideScroll(page);
+      const ref = `f19-${scenario}-${width}-${theme}`;
+      await expect(activity).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+      await expectLook(page, activity, `${ref}.png`);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test("M5 stall-rows targets the run but quiet edges are information only", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "activity", feature: "activity", scenario: "stall-rows", production: true });
+  const activity = page.getByRole("region", { name: "Activity" });
+  const nudge = activity.getByRole("button", { name: /Stall watch nudged bug-fix/ });
+  const edges = ["Quiet hours began: nothing new starts until 07:00", "Quiet hours ended: held work starts"];
+  await expect(nudge).toBeVisible();
+  await expect(activity).toContainText("#40 · no progress for 15 min after the e2e failure");
+  await expect(activity).not.toContainText(/Jev|Daily digest/);
+  await expect(activity).toMatchAriaSnapshot({ name: "stall-rows.aria.yml" });
+  await expectLook(page, activity, ["activity-stall-rows.png"]);
+  for (const width of BOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
+  await activity.getByRole("button", { name: "Conductor", exact: true }).click();
+  for (const edge of edges) {
+    await expect(activity.getByText(edge, { exact: true })).toBeVisible();
+    await expect(activity.getByRole("button", { name: new RegExp(edge) })).toHaveCount(0);
+  }
+  await expect(nudge).toHaveCount(0);
+  await activity.getByRole("button", { name: "Automations", exact: true }).click();
+  for (const edge of edges) await expect(activity.getByText(edge, { exact: true })).toHaveCount(0);
+  await nudge.click();
+  await expect(page.getByRole("navigation", { name: "Factory views" }).getByRole("button", { name: "Runs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: /Fork inventory fields still talk about rebasing/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 for (const width of BOARD_WIDTHS) {
   test(`activity filters and item controls at ${width}px`, async ({ page }) => {
     const errors = await openBoardPage(page, { tab: "activity", scenario: "board" as BoardScenario, width });

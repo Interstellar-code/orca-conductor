@@ -102,8 +102,9 @@ export type LeadLimited = z.infer<typeof leadLimitedSchema>;
 const flowLaunchSchema = z.strictObject({
   effectId: id, visit: id, at: z.string().refine(isTimestamp), successorRunId: id.optional(),
   earlyLeadLimit: leadLimitedSchema.optional(),
+  kickoffAgents: z.array(id).optional(),
   receipt: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional() }),
+    z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional(), skillWarnings: id.optional() }),
     z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
       terminalId: id, token: id, line: id, startedAt: ordinal, timeoutMinutes: z.int().positive(),
     }) }),

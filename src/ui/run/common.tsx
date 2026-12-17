@@ -52,6 +52,11 @@ export function agoText(at: string, now: number): string {
   return t("report.daysAgo", { count: Math.round(seconds / 86400) });
 }
 
+/** Local clock time for an authoritative hold end, without calculating the window. */
+export function holdTime(at: string): string {
+  return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
 /** A date and time short enough for a header: "Nov 16, 18:46". */
 export function timeText(at: string): string {
   const date = new Date(at);

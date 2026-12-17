@@ -14,7 +14,7 @@ export type TaskFacts = readonly Pick<BoardTask, "state">[];
 type EffectResult = { effectId: string; visit: string };
 export type EngineInput = (
   | { type: "enter"; workstream: string; block: string; receiptId: string; at: string }
-  | ({ type: "stage-started"; runId?: string } & EffectResult)
+  | ({ type: "stage-started"; runId?: string; skillWarnings?: string } & EffectResult)
   | ({ type: "stage-closed"; runId: string; outcome: RunOutcome | null; by: "lead" | "plugin" | null; endReason: EndReason | null;
       tasks: TaskFacts; note: string; at: string; actor?: string; planPath?: string | null; files?: readonly string[] } & EffectResult)
   | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string; fallback?: DecisionFallback } & EffectResult)
@@ -90,6 +90,7 @@ export interface FlowSet {
   itemId: string;
   projectId: string | null;
   at: string;
+  holdReason?: "paused" | "quiet-hours";
   paused?: boolean;
   /** Seed fresh entries with the durable item revision to avoid reusing effect IDs after removal. */
   previousSeq?: number;
@@ -97,6 +98,9 @@ export interface FlowSet {
   /** Locked project snapshot, needed before admitting a handoff or a returning item. */
   items?: readonly WorkItem[];
   queued?: readonly { itemId: string; workstream: string; at: string }[];
+  caps?: ReadonlyMap<string, number>;
+  denials?: ReadonlyMap<string, { limit: "items" | "workstream" | "agent" | "settings" }>;
+  waiters?: ReadonlySet<string>;
   /** Exact Release disposition captured in an owner receipt, only for its held approved edge. */
   releaseEndHere?: boolean;
 }
@@ -125,6 +129,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   const at = input.at ?? context.at;
   const result: StepResult = { state, effects: [], events: [], status: itemStatus(state), visit: null };
   const settings = context.settings;
+  const holdReason = context.holdReason ?? (context.paused ? "paused" : undefined);
   let draft: ItemFlow | undefined;
   const nextSeq = (state?.seq ?? context.previousSeq ?? 0) + 1;
 
@@ -302,10 +307,10 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         return;
       }
     }
-    if (context.paused) {
-      current.held = { reason: "paused", since: at, next: target, move: change };
+    if (holdReason) {
+      current.held = { reason: holdReason, since: at, next: target, move: change };
       current.pendingEffect = null;
-      wait({ kind: "held", code: "paused", reason: "Factory paused" });
+      wait({ kind: "held", code: "paused", reason: holdReason === "paused" ? "Factory paused" : "Quiet hours" });
       return;
     }
     if (link?.on === "approved" && current.gateOutcome?.decision === "approved" && current.gateOutcome.visit === current.visit
@@ -334,54 +339,65 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     openBlock(target, block, note, linkId, true, change.spendTry !== false, retry ?? undefined);
   }
 
-  function occupant(workstream: string, exceptItemId?: string): WorkItem | undefined {
-    return context.items?.find((item) => item.projectId === context.projectId && item.id !== exceptItemId && holdsCapacity(item, workstream));
+  function full(workstream: string): boolean {
+    return workstreamBusy(workstream, context.items ?? [], context.itemId, context.caps?.get(workstream), context.projectId);
   }
 
   function earlierWaiter(workstream: string, since: string): boolean {
     const self = { itemId: context.itemId, at: since };
-    return (context.queued?.some((queued) => queued.itemId !== self.itemId && queued.workstream === workstream && compareAdmissions(queued, self) < 0) ?? false)
+    return (context.queued?.some((queued) => queued.itemId !== self.itemId && queued.workstream === workstream
+      && (!context.waiters || context.waiters.has(queued.itemId)) && !context.denials?.has(queued.itemId) && compareAdmissions(queued, self) < 0) ?? false)
       || (context.items?.some((item) => {
         const flow = item.flow;
         const pending = flow?.pendingHandoff;
         return item.projectId === context.projectId && item.id !== self.itemId && flow && !flow.takenOver && !flow.terminal
+          && !flow.held && item.status !== "ended" && item.status !== "shipped" && item.status !== "escalated"
           && flow.awaiting?.kind !== "escalation" && pending?.target.workstream === workstream
+          && (!context.waiters || context.waiters.has(item.id)) && !context.denials?.has(item.id)
           && compareAdmissions({ itemId: item.id, at: pending.at }, self) < 0;
       }) ?? false);
   }
 
   function capacityCycleVictim(handoff: Handoff): string | null {
-    const waiters = [{ itemId: context.itemId, at: handoff.at }];
-    let wait = handoff;
-    for (;;) {
-      const blocker = occupant(wait.target.workstream);
-      const nextId = wait.target.workstream === handoff.source.workstream ? context.itemId : blocker?.id;
-      if (!nextId) return null;
-      const start = waiters.findIndex(({ itemId }) => itemId === nextId);
-      if (start !== -1) {
-        let oldest = waiters[start]!;
-        for (let i = start + 1; i < waiters.length; i++) {
-          if (compareAdmissions(waiters[i]!, oldest) < 0) oldest = waiters[i]!;
-        }
-        return oldest.itemId;
+    const waits = new Map([[context.itemId, handoff]]);
+    const sources = new Map<string, Set<string>>();
+    for (const [id, wait] of waits) {
+      const destination = wait.target.workstream;
+      let used = 0;
+      for (const item of context.items ?? []) {
+        if (item.id === id || item.projectId !== context.projectId || !holdsCapacity(item, destination)) continue;
+        used++;
+        const dependency = item.id === context.itemId ? handoff : item.flow?.pendingHandoff;
+        if (!dependency || item.flow?.held || item.status === "escalated" || item.flow?.awaiting?.kind === "escalation") return null;
+        if (!waits.has(item.id)) waits.set(item.id, dependency);
+        let incoming = sources.get(item.id);
+        if (!incoming) sources.set(item.id, incoming = new Set());
+        incoming.add(id);
       }
-      const dependency = blocker?.flow?.pendingHandoff;
-      if (!dependency) return null;
-      waiters.push({ itemId: nextId, at: dependency.at });
-      wait = dependency;
+      if (!used || used < (context.caps?.get(destination) ?? 1)) return null;
     }
+    // A feeder into a closed loop cannot release a slot in that loop.
+    const loop = new Set(sources.get(context.itemId));
+    let oldest = { itemId: context.itemId, at: handoff.at };
+    for (const id of loop) {
+      for (const predecessor of sources.get(id) ?? []) loop.add(predecessor);
+      const contender = { itemId: id, at: waits.get(id)!.at };
+      if (compareAdmissions(contender, oldest) < 0) oldest = contender;
+    }
+    return loop.has(context.itemId) ? oldest.itemId : null;
   }
 
   function admitHandoff(current: ItemFlow, handoff: Handoff): void {
-    if (input.type !== "handoff-admitted" || !context.items || context.paused || current.awaiting?.kind === "escalation"
+    if (input.type !== "handoff-admitted" || !context.items || holdReason || current.awaiting?.kind === "escalation"
       || input.visit !== current.visit || input.linkId !== handoff.linkId) return;
-    if (occupant(handoff.target.workstream, context.itemId)) {
+    const denial = context.denials?.get(context.itemId);
+    if (denial?.limit === "workstream" || (!denial && full(handoff.target.workstream))) {
       if (capacityCycleVictim(handoff) === context.itemId) {
         escalate("handoff-capacity-cycle", "Workstreams are waiting on each other. Take over this item to release its capacity.");
       }
       return;
     }
-    if (earlierWaiter(handoff.target.workstream, handoff.at)) return;
+    if (denial || earlierWaiter(handoff.target.workstream, handoff.at)) return;
     move({ ...handoff, note: handoff.note ?? "" }, true);
   }
 
@@ -395,18 +411,20 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     if (continuation.kind === "edge" ? qualifiedBlockKey(continuation.source) !== qualifiedBlockKey(source)
       : qualifiedBlockKey(target) !== qualifiedBlockKey(source)) return;
     const command = continuation.kind === "command-retry";
-    if ((!credit && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit"))
-      || (command && findBlock(target)?.kind !== "command") || (credit && (!model || !cause || findBlock(target)?.kind !== "team"))) return;
+    const skill = waiting.code === "skill-missing";
+    if ((!credit && !skill && (command ? waiting.code !== "command-stopped" : waiting.code !== "rework-limit"))
+      || (command && findBlock(target)?.kind !== "command") || (credit && (!model || !cause || findBlock(target)?.kind !== "team"))
+      || (skill && (continuation.kind !== "same-stage" || findBlock(target)?.kind !== "team" || model || cause || replacement))) return;
     const updated = edit();
-    updated.retry = { authorizationId, continuation, authorized: true, startBypass: !credit,
+    updated.retry = { authorizationId, continuation, authorized: true, startBypass: !credit && !skill,
       ...(model && { model }), ...(cause && { cause }), ...(replacement && { replacement }) };
     updated.appliedRetryAuthorizationIds = [...current.appliedRetryAuthorizationIds, authorizationId];
-    if (!command && !credit) {
+    if (!command && !credit && !skill) {
       const key = qualifiedBlockKey(target);
       updated.extraRounds = { ...current.extraRounds, [key]: (current.extraRounds[key] ?? 0) + 1 };
     }
     move({ source, target, linkId: continuation.kind === "edge" ? continuation.linkId : null, note: waiting.reason,
-      ...(command || credit ? { spendTry: false as const } : { rework: "machine" as const }) });
+      ...(command || credit || skill ? { spendTry: false as const } : { rework: "machine" as const }) });
   }
 
   function follow(source: QualifiedBlock, on: FlowLink["on"], note: string): void {
@@ -433,9 +451,9 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
   }
 
   function enter(): void {
-    if (input.type !== "enter" || context.paused || !input.receiptId || state?.workstream != null || state?.entryReceiptId === input.receiptId) return;
+    if (input.type !== "enter" || holdReason || !input.receiptId || state?.workstream != null || state?.entryReceiptId === input.receiptId) return;
     const target = { workstream: input.workstream, block: input.block };
-    if (occupant(target.workstream, context.itemId) || earlierWaiter(target.workstream, input.at)) return;
+    if (context.denials?.has(context.itemId) || full(target.workstream) || earlierWaiter(target.workstream, input.at)) return;
     const current = edit();
     current.entryReceiptId = input.receiptId;
     current.workstream = target.workstream;
@@ -470,7 +488,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const matches = (signal: EffectResult, type: PendingEngineEffect["type"]) => active?.type === type
       && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
     if (current.held) {
-      if (input.type === "resume" && !context.paused && current.held.move) move(current.held.move);
+      if (input.type === "resume" && !holdReason && current.held.move) move(current.held.move);
       return;
     }
     switch (input.type) {
@@ -478,8 +496,11 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         if (block.kind !== "team" || !matches(input, "start-stage") || active?.type !== "start-stage" || active.started) return;
         edit().pendingEffect = { ...active, started: true };
         if (input.runId && current.awaiting) edit().awaiting = { ...current.awaiting, runId: input.runId };
-        event({ kind: "conductor", action: "stage-started", text: `Stage ${block.title} started with team ${block.team}`, actor: "conductor",
-          runId: input.runId ?? null, data: { team: block.team, round: active.round } });
+        event({ kind: "conductor", action: "stage-started", actor: "conductor", runId: input.runId ?? null,
+          text: input.skillWarnings
+            ? `Started ${block.title}${input.skillWarnings.startsWith("with ") ? " " : "; "}${input.skillWarnings}`
+            : `Stage ${block.title} started with team ${block.team}`,
+          data: { team: block.team, round: active.round, ...(input.skillWarnings && { skillWarnings: input.skillWarnings }) } });
         return;
       case "stage-closed": {
         if (block.kind !== "team" || !matches(input, "start-stage")
@@ -568,11 +589,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         const commandReady = (target: QualifiedBlock, candidate: FlowBlock) => candidate.kind !== "command"
           || !!resolveBlockCommand(candidate, target.workstream, (id, ws) => resolveCommand(settings.commands, id, ws));
         if (recovery.kind === "entry") {
-          // The item was admitted before it escalated, so it already holds this workstream's capacity
-          // and a queued entry for the same workstream can never be admitted while it waits. Comparing
-          // queued entries against the reconcile time would deadlock the two, so only occupancy counts.
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source)
-            || context.paused || occupant(recovery.target.workstream, context.itemId)) return;
+          // This item already holds a slot; repairing its entry does not require readmission.
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || holdReason) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
@@ -583,7 +601,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           return;
         }
         if (recovery.kind === "command") {
-          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || context.paused) return;
+          if (qualifiedBlockKey(recovery.target) !== qualifiedBlockKey(source) || holdReason) return;
           const targetBlock = findBlock(recovery.target);
           if (!targetBlock || targetBlock.kind !== "command" || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
           const next = edit();
@@ -594,7 +612,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           return;
         }
         if (recovery.kind === "link") {
-          if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+          if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || holdReason) return;
           const loaded = context.flows[recovery.source.workstream];
           const branch = loaded && "flow" in loaded ? loaded.flow.links.find(({ from, on }) => from === recovery.source.block && on === recovery.on) : undefined;
           if (!branch) return;
@@ -609,7 +627,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
             ...(recovery.on === "changes" ? { rework: "owner" as const } : recovery.on === "no" ? { rework: "machine" as const } : {}) });
           return;
         }
-        if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || context.paused) return;
+        if (qualifiedBlockKey(recovery.source) !== qualifiedBlockKey(source) || holdReason) return;
         const targetBlock = findBlock(recovery.target);
         if (!targetBlock || targetProblem(recovery.target) || !commandReady(recovery.target, targetBlock)) return;
         if (recovery.linkId !== null) {
@@ -640,7 +658,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
     const block = findBlock(source);
     if (input.type === "returned") {
       if (state.takenOver && block && !visitProblem(source) && context.items
-        && !occupant(source.workstream, context.itemId) && !earlierWaiter(source.workstream, input.at)) {
+        && !full(source.workstream) && !earlierWaiter(source.workstream, input.at)) {
         const current = edit();
         current.workspacePath ??= state.takenOver.worktreePath;
         current.takenOver = null;
@@ -661,8 +679,14 @@ function holdsCapacity(item: WorkItem, workstream: string): boolean {
     && item.status !== "shipped" && item.status !== "ended";
 }
 
-export function workstreamBusy(workstream: string, items: readonly WorkItem[], exceptItemId?: string): boolean {
-  return items.some((item) => item.id !== exceptItemId && holdsCapacity(item, workstream));
+export function workstreamBusy(workstream: string, items: readonly WorkItem[], exceptItemId?: string, cap = 1, projectId?: string | null): boolean {
+  if (cap === 0) return true;
+  let used = 0;
+  for (const item of items) {
+    if (item.id !== exceptItemId && (projectId === undefined || item.projectId === projectId)
+      && holdsCapacity(item, workstream) && ++used >= cap) return true;
+  }
+  return false;
 }
 
 /** Entry visits and handoff enqueue timestamps share a stable contention order. */

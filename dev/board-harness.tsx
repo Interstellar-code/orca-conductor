@@ -19,6 +19,7 @@ import type { BoardScenario, OverviewScenario } from "./board-fixtures";
 declare global {
   interface Window {
     __boardFixture: {
+      notifyRoute: BoardRoute | null;
       scenario: BoardScenario | OverviewScenario;
       projects: BoardProjectView[];
       navigate(route: BoardRoute): void;
@@ -89,8 +90,9 @@ function Placeholder({ route, go, viewState, setViewState }: BoardTabProps) {
   </div>;
 }
 
-const registry: BoardTabs = {};
-for (const { id } of BOARD_TABS) {
+const notifyRoute = window.__boardFixture.notifyRoute;
+const registry: BoardTabs = notifyRoute ? boardRegistry(projects) : {};
+if (!notifyRoute) for (const { id } of BOARD_TABS) {
   if (scenario === "no-tabs" || (scenario === "approvals-only" && id !== "approvals")) continue;
   registry[id] = { Component: Placeholder };
 }
@@ -99,10 +101,10 @@ if (scenario === "long-text") {
 }
 
 const params = new URLSearchParams(location.search);
-const tab = BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
-const initialRoute = tab ? { tab } : undefined;
+const tab = notifyRoute?.tab ?? BOARD_TABS.find(({ id }) => id === params.get("tab"))?.id;
+const initialRoute = notifyRoute ?? (tab ? { tab } : undefined);
 const feature = params.get("feature");
-if (tab && tab !== "overview" && (feature === tab || (tab === "workstreams" && scenario.startsWith("edit-"))
+if (!notifyRoute && tab && tab !== "overview" && (feature === tab || (tab === "workstreams" && scenario.startsWith("edit-"))
     || (tab === "activity" && (scenario === "board" || scenario === "older" || scenario.startsWith("activity-"))))) {
   registry[tab] = boardRegistry(projects)[tab];
 }
@@ -144,6 +146,7 @@ function FixtureBoard({ projectId }: { projectId: string }) {
         loading={loading || (selection === null && scopeError === null)} refresh={refresh} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={hasTab("approvals") ? () => go({ tab: "approvals" }) : undefined}
         openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined}
+        openSettings={hasTab("settings") ? () => go({ tab: "settings", section: "automations" }) : undefined}
         extraChips={hasTab("settings") && <LimitChips go={go} from={tab} now={now} />} />
       {bulk.notice}
       {scopeError && <p role="alert">{scopeError}</p>}

@@ -31,11 +31,22 @@ async function prepare(root, name) {
   await build({ entryPoints: [join(root, "src/worker/board-api.ts")], outfile: join(out, "board-api.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
   const { createBoardApi } = await import(pathToFileURL(join(out, "board-api.mjs")).href);
   await build({ entryPoints: [join(repo, "dev/settings-review-host.ts")], outfile: join(out, "settings-review-host.mjs"), bundle: true, platform: "node", format: "esm", logLevel: "warning" });
-  const { settingsReviewHost, seedLimitsSettings } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
+  const { settingsReviewHost, seedLimitsSettings, seedNotificationSettings } = await import(pathToFileURL(join(out, "settings-review-host.mjs")).href);
   const events = [];
   const project = join(out, "project");
-  const settings = settingsReviewHost(project, (event, value, panel) => events.push({ event, value, panel }));
-  let seeded;
+  const reviewHosts = new Map();
+  function reviewFor(scenario) {
+    const notifications = name === "new" && typeof scenario === "string"
+      && (scenario.startsWith("notifications") || scenario.startsWith("digest-row-") || scenario === "digest-time-invalid");
+    const key = notifications ? scenario : "";
+    if (!reviewHosts.has(key)) {
+      const root = key ? join(out, "settings", key.replace(/[^a-z-]/g, "")) : project;
+      mkdirSync(root, { recursive: true });
+      const host = settingsReviewHost(root, (event, value, panel) => events.push({ key, event, value, panel }));
+      reviewHosts.set(key, { key, host, root });
+    }
+    return reviewHosts.get(key);
+  }
   let approvalHost;
   const approvalFixtures = new Map();
   if (name === "new") {
@@ -45,15 +56,23 @@ async function prepare(root, name) {
   }
   const page = (path) => readFileSync(path, "utf8");
   return {
-    createBoardApi, settings, events, project,
-    async readSettings(scenario) {
-      if (name === "new" && typeof scenario === "string" && scenario.startsWith("agents")) {
-        await (seeded ??= seedLimitsSettings(project, scenario));
+    createBoardApi, events, project,
+    reviewEvents(scenario, index) {
+      const { key } = reviewFor(scenario);
+      return events.slice(index).filter((event) => event.key === key);
+    },
+    async settingsRequest(scenario, method, input, surface) {
+      const review = reviewFor(scenario);
+      if (method === "api.factorySettings") {
+        if (review.key) await (review.seeded ??= seedNotificationSettings(review.root, scenario));
+        else if (name === "new" && scenario?.startsWith("agents")) await (review.seeded ??= seedLimitsSettings(project, scenario));
+        return review.host.settings();
       }
-      return settings.settings();
+      if (method === "api.openConductorPanel") return null;
+      return review.host.request(method, input, surface);
     },
     async limitApproval(scenario, method, input) {
-      if (!approvalHost || (scenario !== "out-of-credits" && scenario !== "held-for-you")) throw new Error("Unknown limits approval fixture.");
+      if (!approvalHost || !["out-of-credits", "held-for-you", "escalation-stalled"].includes(scenario)) throw new Error("Unknown limits approval fixture.");
       if (!approvalFixtures.has(scenario)) approvalFixtures.set(scenario, approvalHost(join(out, scenario), scenario));
       return (await approvalFixtures.get(scenario)).request(method, input);
     },
@@ -109,7 +128,7 @@ const server = createServer(async (request, response) => {
     const version = Object.hasOwn(versions, name) ? versions[name] : undefined;
     if (version && file === "settings-events") {
       const index = Number(url.searchParams.get("after"));
-      return send(200, "application/json", JSON.stringify({ events: version.events.slice(index), index: version.events.length }));
+      return send(200, "application/json", JSON.stringify({ events: version.reviewEvents(url.searchParams.get("scenario"), index), index: version.events.length }));
     }
     if (version && file === "settings-request" && request.method === "POST") {
       let body = "";
@@ -117,8 +136,7 @@ const server = createServer(async (request, response) => {
       const { method, input, surface, scenario } = JSON.parse(body);
       try {
         const result = surface === "limits" ? await version.limitApproval(scenario, method, input)
-          : method === "api.factorySettings" ? await version.readSettings(scenario)
-          : method === "api.openConductorPanel" ? null : await version.settings.request(method, input, surface);
+          : await version.settingsRequest(scenario, method, input, surface);
         return send(200, "application/json", JSON.stringify({ result }));
       } catch (error) { return send(200, "application/json", JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
     }

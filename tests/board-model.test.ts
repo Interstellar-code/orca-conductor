@@ -77,6 +77,21 @@ describe("fixture-backed board projections", () => {
     ]);
   });
 
+  it("uses the status hold for quiet and gives pause precedence", () => {
+    const until = "2026-12-09T07:00:00.000Z";
+    const quiet = { ...data, holds: [{ reason: "quiet-hours" as const, until, heldCount: 2 }] };
+    const time = new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+    expect(stripOf(quiet, false, now).automations).toBe(`Quiet until ${time}`);
+    expect(headerOf(quiet, now).status).toBe("Running");
+    expect(stripOf({ ...quiet, statuses: [true] }, false, now).automations).toBe("Paused");
+  });
+
+  it("does not treat a stall nudge as the last sweep check", () => {
+    const automations: FactorySummary["automations"] = [...summary.automations,
+      { name: "Stall watch", enabled: true, lastRunAt: "2026-12-08T17:00:00Z", nextAt: null, reason: null, detail: "1 nudge", state: "ran" }];
+    expect(stripOf({ ...data, summary: { ...summary, automations } }, false, now).automations).toBe("3 automations · last check 1 min ago");
+  });
+
   it("ignores a disabled automation's more recent check", () => {
     const automations = [summary.automations[0], { ...summary.automations[1], enabled: false }];
     const mixed = { ...data, summary: { ...summary, automations } };

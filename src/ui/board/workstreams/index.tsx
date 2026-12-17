@@ -6,7 +6,7 @@ import { call } from "../../orca";
 import type { BoardTabProps } from "../tabs";
 import { WorkstreamCanvas, readWorkstreamDraft } from "./edit-canvas";
 import { newDraft, type Draft } from "./edit-model";
-import { StageSkillWarnings } from "./inspector-shell";
+import { GateNotify, StageSkillWarnings } from "./inspector-shell";
 import { buildFlowModel, waitingRows, type WaitingRow } from "./model";
 import { useWorkstreams } from "./use-workstreams";
 
@@ -224,7 +224,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
             {block.kind === "decision" && <><label>Question<input className="input" readOnly value={block.question} /></label><label>Decision point<input className="input" readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
             {block.kind === "command" && <label>{text("command")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
             {block.kind === "end" && <p>{block.sub}</p>}
-            {block.kind === "gate" && <p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p>}
+            {block.kind === "gate" && <><p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p><GateNotify go={props.go} /></>}
             {block.kind === "command" && <p>{text("whatItDoes")}: {text(block.mode === "run" ? "runThenContinue" : "checkYesNo")}</p>}
             {value?.settingsError && <p role="alert">{text("commandsError", { message: value.settingsError })}</p>}
             <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p>{item.state === "waiting" && handoffs.has(item.itemId) && <p className="wf-wait-reason"><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {handoffs.get(item.itemId)}</p>}</div>)}{props.panelFooter}</aside>} />

@@ -1,14 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { settingsReviewHost } from "../dev/settings-review-host";
 import { defaultFactorySettings, FactorySettingsSchema } from "../src/shared/factory-settings";
 import {
   applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, SETTINGS_TITLES, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
-import { SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
+import { isRegistered, SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 import type { SettingsReview } from "../src/shared/settings-review";
 import type { OrcaWorker } from "../src/worker/adapter";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
@@ -24,6 +25,11 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
   [["capacity", "itemsInFlight"], [[6, "6"], [12, "12"]], "Items in flight"],
   [["capacity", "perWorkstream", "support"], [[undefined, "1"], [0, "0"], [6, "6"]], "support at once"],
   [["skills", "stageCheck"], [[undefined, "Stop the item (recommended)"], ["escalate", "Stop the item (recommended)"], ["warn", "Start anyway and warn"]], "When a stage's skill is missing"],
+  [["quietHours", "enabled"], [[true, "On"], [false, "Off"]], "Quiet hours"],
+  [["quietHours", "from"], [["22:00", "22:00"]], "Quiet hours from"],
+  [["quietHours", "to"], [["07:00", "07:00"]], "Quiet hours to"],
+  [["stallWatch", "enabled"], [[true, "On"], [false, "Off"]], "Stall watch"],
+  [["stallWatch", "silentMinutes"], [[25, "25 min"]], "Stall watch after"],
   [["gates", "planApproval"], [[true, "On"], [false, "Off"]]],
   [["gates", "reworkLimit"], [[2, "2 rounds"]]],
   [["gates", "escalateAfterHours"], [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]]],
@@ -38,7 +44,7 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
 
 it.each(reviewValues)("formats review values for %j", (path, values, label) => {
   const entry = settingsPathEntry(path);
-  expect(entry?.section).toBe(path[0]);
+  expect(entry?.section).toBe(path[0] === "quietHours" || path[0] === "stallWatch" ? "automations" : path[0]);
   if (label) expect(entry?.label(path)).toBe(label);
   for (const [value, expected] of values) expect(entry?.valueText(value, path)).toBe(expected);
 });
@@ -102,6 +108,11 @@ describe("Settings patches", () => {
     [["archive", "keepDays"], 90, 6], [["archive", "keepAtLeast"], 200, 49],
     [["gates", "planApproval"], false, "false"], [["gates", "reworkLimit"], 5, 6],
     [["gates", "escalateAfterHours"], 24, 169],
+    [["quietHours", "enabled"], true, "true"],
+    [["quietHours", "from"], "23:00", "24:00"],
+    [["quietHours", "to"], "06:00", "6:00"],
+    [["stallWatch", "enabled"], false, "false"],
+    [["stallWatch", "silentMinutes"], 25, 4], [["stallWatch", "silentMinutes"], 240, 241],
     [["skills", "stageCheck"], "warn", "ignore"],
     ...["route", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart"].map(id => [["decisions", id, "fallback"], "hold", "invalid"] as [string[], unknown, unknown]),
   ])("validates editable path %s", (path, good, bad) => {
@@ -109,6 +120,21 @@ describe("Settings patches", () => {
     expect(validateSettingsPatch(defaultFactorySettings(), path, bad).ok).toBe(false);
   });
 
+  it("rejects an empty quiet window beside the end field, and validates both new times together", () => {
+    const current = defaultFactorySettings();
+    const path = ["quietHours", "to"];
+    const result = validateSettingsPatch(current, path, current.quietHours.from);
+    expect(result).toEqual({ ok: false, issues: [{ path, code: "not_allowed" }] });
+    if (!result.ok) expect(settingsMessage(result.issues[0]!)).toEqual({ key: "board.settings.automations.quietDifferentTimes" });
+    expect(validateSettingsPatches(current, [
+      { path: ["quietHours", "enabled"], value: true },
+      { path: ["quietHours", "from"], value: current.quietHours.to },
+      { path, value: current.quietHours.from },
+    ])).toMatchObject({ ok: true, settings: { quietHours: { enabled: true, from: "07:00", to: "22:00" } } });
+    expect(validateSettingsPatch(current, ["stallWatch", "maxNudges"], 3)).toEqual({
+      ok: false, issues: [{ path: ["stallWatch", "maxNudges"], code: "unknown_path" }],
+    });
+  });
   it("changes the items limit and adds a workstream cap without losing the saved caps", () => {
     const current = { ...defaultFactorySettings(), capacity: { itemsInFlight: 6, perWorkstream: { development: 3 } } };
     expect(validateSettingsPatch(current, ["capacity", "itemsInFlight"], 12)).toMatchObject({
@@ -168,6 +194,7 @@ describe("Agents settings contract", () => {
       [["agents", agent, "on"], "Claude On", [[undefined, "On"], [true, "On"], [false, "Off"]]],
       [["agents", agent, "models"], "Claude models", [[undefined, "Any model"], [[], "Any model"], [["haiku-5.5", "provider/model.v1"], "haiku-5.5, provider/model.v1"]]],
       [["agents", agent, "defaultEffort"], "Claude default effort", [[undefined, "default"], [null, "default"], ["high", "high"]]],
+      [["agents", agent, "atOnce"], "claude at once", [[undefined, "No cap"], [null, "No cap"], [0, "0"], [6, "6"]]],
       [["agents", agent, "limitPhrases"], "Claude limit phrases", [[undefined, "None"], [[], "None"], [["usage limit", "out of credits"], "usage limit, out of credits"]]],
       [["fallbacks", model], "Haiku 5.5 fallbacks", [[undefined, "None"], [[], "None"], [[slashModel, "claude:sonnet-5.5"], "openrouter · Provider/Model.v1, Sonnet 5.5"]]],
       [["fallbacks", slashModel], "openrouter · Provider/Model.v1 fallbacks", [[[model], "Haiku 5.5"]]],
@@ -215,6 +242,16 @@ describe("Agents settings contract", () => {
     expect(validateSettingsPatch(current, ["agents", agent, "models"], []).ok).toBe(true);
   });
 
+  it.each([0, 6, null])("accepts %s as an agent's At once cap", (atOnce) => {
+    expect(validateSettingsPatch(defaultFactorySettings(), ["agents", agent, "atOnce"], atOnce)).toMatchObject({
+      ok: true, settings: { agents: { [agent]: { atOnce } } },
+    });
+  });
+  it("refuses an agent's At once cap above six", () => {
+    const path = ["agents", agent, "atOnce"];
+    expect(validateSettingsPatch(defaultFactorySettings(), path, 7)).toEqual({ ok: false, issues: [{ path, code: "out_of_range" }] });
+  });
+
   it("reviews and saves every path and a removal through the real registry", async () => {
     const root = await mkdtemp(join(tmpdir(), "board-settings-"));
     const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
@@ -242,11 +279,12 @@ describe("Agents settings contract", () => {
         { path: ["fallbacks", "claude:sonnet-5.5"], remove: true as const },
         { path: ["onLimit", "policy"], value: "ask" },
         { path: ["decisions", "stuck", "fallback"], value: "hold" },
+        { path: ["agents", agent, "atOnce"], value: 6 },
       ];
       let draft: unknown = before.settings;
       for (const patch of patches) draft = applyPatch(draft, patch.path, "remove" in patch ? REMOVE : patch.value);
       expect(draft).toMatchObject({
-        agents: { claude: { on: false, models: ["haiku-5.5", "provider/model.v1"], defaultEffort: "high", limitPhrases: ["usage limit", "out of credits"] } },
+        agents: { claude: { on: false, models: ["haiku-5.5", "provider/model.v1"], defaultEffort: "high", limitPhrases: ["usage limit", "out of credits"], atOnce: 6 } },
         fallbacks: { [model]: [slashModel, "claude:sonnet-5.5"] }, onLimit: { policy: "ask" }, decisions: { stuck: { fallback: "hold" } },
       });
       if (!draft || typeof draft !== "object" || !("fallbacks" in draft) || !draft.fallbacks || typeof draft.fallbacks !== "object") throw new Error("Missing draft fallbacks");
@@ -267,6 +305,11 @@ describe("Agents settings contract", () => {
       );
       stop = review.stop;
       const call = (name: string, input: unknown, context: typeof board) => handlers.get(name)!(input, context as unknown as Context);
+      const file = join(root, ".conductor", "factory.json");
+      const original = await readFile(file, "utf8");
+      await expect(call("api.settingsReview", { ...command, patches: [{ path: ["agents", agent, "atOnce"], value: 7 }] }, board))
+        .rejects.toThrow("The settings changes are invalid.");
+      expect(await readFile(file, "utf8")).toBe(original);
       const proposed = Promise.resolve(call("api.settingsReview", command, board));
       void proposed.catch(() => {});
       await vi.waitFor(() => expect(post).toHaveBeenCalledWith("settings-review-changed", null));
@@ -285,6 +328,7 @@ describe("Agents settings contract", () => {
       expect(card.changes[6]).toEqual({ section: "Agents", label: "Sonnet 5.5 fallbacks", oldValue: "openrouter · Provider/Model.v1", newValue: "None" });
       expect(card.changes[7]).toMatchObject({ section: "Agents", newValue: "Ask me" });
       expect(card.changes[8]).toEqual({ section: "Decisions", label: "Stuck or out of credits", oldValue: "Escalate to you", newValue: "Hold the item for you" });
+      expect(card.changes[9]).toEqual({ section: "Agents", label: "claude at once", oldValue: "No cap", newValue: "6" });
       await call("api.answerSettingsReview", { projectId: "p", token: card.token, approve: true }, sidebar);
       await expect(proposed).resolves.toMatchObject({ ok: true });
       const saved = await readFactorySettings(root);
@@ -300,10 +344,66 @@ describe("Agents settings contract", () => {
   });
 });
 
+it("proposes notification and digest changes as one card and saves only after confirmation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "board-notify-settings-"));
+  const events = vi.fn<(event: string, value: unknown) => void>();
+  const host = settingsReviewHost(root, events);
+  try {
+    const current = await host.settings();
+    if (!current.ok) throw new Error(current.error.message);
+    const patches = [
+      { path: ["notifications", "gateWaits"], value: false },
+      { path: ["notifications", "escalations"], value: false },
+      { path: ["notifications", "escalationIssueComment"], value: true },
+      { path: ["notifications", "limits"], value: false },
+      { path: ["notifications", "duringQuietHours"], value: "send" },
+      { path: ["digest", "enabled"], value: false },
+      { path: ["digest", "at"], value: "20:30" },
+    ];
+    const proposal = { projectId: "web", revision: current.revision, patches };
+    for (const badTime of ["8:00", "24:00", "20:60"]) {
+      const invalid = validateSettingsPatches(current.settings, [{ path: ["digest", "at"], value: badTime }]);
+      expect(invalid).toEqual({ ok: false, issues: [{ path: ["digest", "at"], code: "bad_format" }] });
+      if (!invalid.ok) expect(settingsMessage(invalid.issues[0]!)).toEqual({ key: "board.settings.automations.quietTimeFormat" });
+      await expect(host.request("api.settingsReview", { ...proposal, patches: [{ path: ["digest", "at"], value: badTime }] }, "board"))
+        .rejects.toThrow("The settings changes are invalid.");
+    }
+
+    const proposed = Promise.resolve(host.request("api.settingsReview", proposal, "board"));
+    void proposed.catch(() => {});
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("settings-review-changed", null, undefined));
+    const file = join(root, ".conductor", "factory.json");
+    await expect(readFile(file, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(host.request("api.settingsReview", {}, "sidebar")).resolves.toBe(true);
+    const card = events.mock.calls.findLast(([name]) => name === "settings-review")?.[1] as SettingsReview;
+    expect(card.changes).toEqual([
+      { section: "Notifications", label: "A gate waits for me", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "An item escalates", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "Also comment on the GitHub issue", oldValue: "Off", newValue: "On" },
+      { section: "Notifications", label: "An agent runs out of credits", oldValue: "On", newValue: "Off" },
+      { section: "Notifications", label: "During quiet hours", oldValue: "Hold until the hours end", newValue: "Send at once" },
+      { section: "Notifications", label: "Something ships", oldValue: "On", newValue: "Off" },
+      { section: "Automations", label: "Daily digest at", oldValue: "18:00", newValue: "20:30" },
+    ]);
+    await host.request("api.answerSettingsReview", { projectId: "web", token: card.token, approve: true }, "sidebar");
+    await expect(proposed).resolves.toMatchObject({ ok: true });
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+      notifications: { gateWaits: false, escalations: false, escalationIssueComment: true, limits: false, duringQuietHours: "send" },
+      digest: { enabled: false, at: "20:30" },
+    });
+  } finally {
+    host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 describe("Settings registration and messages", () => {
   it("accounts for each design section exactly once", () => {
     const registered = new Set(SETTINGS_SECTIONS.map(({ id }) => id));
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "notifications")).toMatchObject({ title: "Notifications", group: "factory" });
+    expect(isRegistered("notifications")).toBe(true);
+    expect(isRegistered("commands")).toBe(false);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([

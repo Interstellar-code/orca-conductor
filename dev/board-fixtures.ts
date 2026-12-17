@@ -1,4 +1,4 @@
-import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { activityFilterOf } from "../src/shared/board-activity";
 import type { ActivityPage, ActivityQuery, ActivityRow, BoardOverviewView, BoardProjectView, OverviewEdge, OverviewGroup, OverviewTeam } from "../src/shared/board-views";
@@ -7,8 +7,9 @@ import type { ApprovalCard, ApprovalsView, FactorySettingsView, FactoryStatusRes
 import type { FactoryEvent } from "../src/shared/work-items";
 import { projectDirectRuns, type BoardRunRow } from "../src/worker/board-runs-api";
 import type { TeamsView } from "../src/ui/board/teams";
-import { boardCapacityScenarios } from "./board-capacity-fixtures";
+import { atOnceAgents, boardCapacityScenarios } from "./board-capacity-fixtures";
 import { boardAgentSettings, boardLimitsScenarios, limitsApproval } from "./board-limits-fixtures";
+import { boardNotifyScenarios, setNotifyFixture } from "./board-notify-fixtures";
 import { workstreamEditScenarios } from "./board-workstream-edit-fixtures";
 import { skillMissingApproval } from "../tests/fixtures/approvals-view";
 import { buildSkillsGivenTo, type SkillsScan, type SkillsView } from "../src/shared/skills";
@@ -25,15 +26,35 @@ export const scenarios = [
   "skills-board", "skills-never-scanned", "skills-scanning", "skills-rescan-failed-after-good", "skills-cli-missing", "skills-agent-unreadable", "skills-mcp-off", "skills-filtered-claude", "skills-empty-given-to", "skills-long-given-to", "skills-on-missing-warn", "skills-rescan-timeout", "skills-worker-unavailable",
   "role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan", "ws-block-skill-missing", "ws-block-skill-partial", "stage-skill-warned", "stage-skill-unchecked", "skill-missing",
   "role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error",
+  "agents-at-once",
+  "quiet-hours", "stall-off", "quiet-banner", "quiet-banner-all-projects", "paused-wins", "escalation-stalled", "stall-rows",
+  "automations-quiet-off", "automations-quiet-on", "automations-quiet-invalid",
+  "automations-stall-off", "automations-stall-nudged", "automations-stall-never", "gates-three-limits", "gates-three-limits-quiet",
   ...workstreamEditScenarios,
   ...boardCapacityScenarios,
   ...boardLimitsScenarios,
+  ...boardNotifyScenarios,
 ] as const;
 export type BoardScenario = (typeof scenarios)[number];
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const projectId = "web";
+
+export const quietHold = { reason: "quiet-hours", until: "2026-12-09T07:00:00.000Z", heldCount: 2 } as const;
+
+export const stalledApproval = {
+  id: "escalation:stalled-40", kind: "escalation", revision: ago(5),
+  project: { id: projectId, name: "web", path: null },
+  where: { workstream: "Development", stage: "Test", text: "Development › Test" },
+  item: { id: "W000040", label: "#40", title: "Keep report filters after a refresh" },
+  title: "#40 Keep report filters after a refresh", since: ago(5), waitingSeconds: 300,
+  summary: "No progress for 45 min; 2 nudges got no answer.",
+  escalation: { reason: "stalled", round: 1, retry: null, lastFinding: null },
+  plan: null, brief: null, continuation: null, decision: null, route: null,
+  evidence: null, advice: null, run: null, worktreePath: null, links: [], retryModel: null,
+  actions: [{ name: "take-over", label: "Take over", enabled: true, why: null, needsNote: false }],
+} satisfies ApprovalCard;
 
 export function boardSkillsView(scenario: string): SkillsView {
   const entries: SkillsScan["entries"] = [
@@ -90,7 +111,8 @@ export function boardSkillsView(scenario: string): SkillsView {
 }
 
 export function fixtureFor(scenario: BoardScenario) {
-  const allProjects = scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects";
+  const digestLinks = scenario === "activity-digest-row" || (scenario.startsWith("digest-") && !scenario.startsWith("digest-row-") && scenario !== "digest-time-invalid");
+  const allProjects = digestLinks || scenario === "all-projects" || scenario === "all-paused" || scenario === "bulk-open-error" || scenario === "slots-all-projects" || scenario === "quiet-banner-all-projects";
   const quiet = scenario === "quiet";
   const long = scenario === "long-text";
   const projects: BoardProjectView[] = [
@@ -112,6 +134,11 @@ export function fixtureFor(scenario: BoardScenario) {
     inFlight: quiet || scenario === "capacity-no-workstreams" ? 0 : 6, shippedThisWeek: quiet ? 0 : 1,
     escalations: quiet ? 0 : 1, waitingOnYou: quiet ? 0 : 3, at: ago(2),
   };
+  if (scenario.startsWith("automations-")) {
+    const nudged = scenario === "automations-stall-nudged";
+    summary.automations.push({ name: "Stall watch", enabled: scenario !== "automations-stall-off",
+      lastRunAt: nudged ? ago(6) : null, nextAt: null, state: nudged ? "ran" : "never", reason: null, detail: nudged ? "1 nudge" : "No nudges" });
+  }
   if (scenario === "settings-flow-warning") {
     summary.problems = ["Project web: the engine skips it (invalid-flow): Support is invalid."];
     summary.automations.push({ name: "GitHub label trigger", enabled: true, lastRunAt: null, nextAt: null, state: "never", reason: null, detail: null });
@@ -120,16 +147,18 @@ export function fixtureFor(scenario: BoardScenario) {
   function status(id: string): FactoryStatusResult {
     if (!projects.some((project) => project.projectId === id)) return missing;
     if (scenario === "status-unreadable") return { ok: false, error: { code: "state_unreadable", path: "", message: "The factory state could not be read." } };
-    const paused = scenario === "all-paused" || (id === projectId && (scenario === "paused" || scenario === "all-projects"));
-    return { ok: true, projectId: id, paused, pausedSince: paused ? ago(120) : null, heldCount: 0,
-      sweep: { state: paused ? "off" : "waiting", pausedReason: paused ? "paused" : null } };
+    const paused = scenario === "all-paused" || (id === projectId && ["paused", "all-projects", "paused-wins"].includes(scenario));
+    const quiet = (id === projectId && ["quiet-hours", "quiet-banner"].includes(scenario))
+      || (scenario === "quiet-banner-all-projects" && id !== "docs");
+    const hold = paused ? { reason: "paused" as const, until: null, heldCount: 0 } : quiet ? quietHold : null;
+    return { ok: true, projectId: id, paused, pausedSince: paused ? ago(120) : null, heldCount: hold?.heldCount ?? 0, hold,
+      sweep: { state: paused ? "off" : "waiting", pausedReason: hold?.reason ?? null } };
   }
   function settings(id: string): FactorySettingsView {
-    if (scenario === "settings-error" || scenario === "capacity-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
+    if (scenario === "settings-error" || scenario === "capacity-file-damaged" || scenario === "notifications-file-damaged") return { ok: false, error: { code: "invalid_json", path: `/fixtures/${id}/.conductor/factory.json`, message: "The settings could not be read." } };
     if (!projects.some((project) => project.projectId === id)) return missing;
     const settings = defaultFactorySettings();
     if (scenario === "skills-on-missing-warn") settings.skills.stageCheck = "warn";
-    if (scenario === "slots-not-applied") settings.capacity = { itemsInFlight: 2, perWorkstream: { development: 3 } };
     if (scenario === "capacity" || scenario.startsWith("capacity-")) settings.capacity = {
       itemsInFlight: scenario === "capacity-low" ? 2 : 6,
       perWorkstream: { development: 3, support: scenario === "capacity-low" ? 0 : 3 },
@@ -148,18 +177,31 @@ export function fixtureFor(scenario: BoardScenario) {
     }
     const state = status(id);
     const resolved = boardAgentSettings(scenario, settings);
+    setNotifyFixture(scenario, resolved);
+    if (state.ok && (state.hold?.reason === "quiet-hours" || scenario === "paused-wins")) resolved.quietHours = { enabled: true, from: "22:00", to: "07:00" };
+    if (scenario === "stall-off") resolved.stallWatch = { enabled: false, silentMinutes: 15, maxNudges: 2 };
+    if (["automations-quiet-on", "automations-quiet-invalid", "gates-three-limits-quiet"].includes(scenario)) resolved.quietHours.enabled = true;
+    if (scenario === "automations-stall-off") resolved.stallWatch = { enabled: false, silentMinutes: 25, maxNudges: 2 };
+    if (scenario.startsWith("gates-three-limits")) {
+      resolved.gates.reworkLimit = 3;
+      resolved.gates.escalateAfterHours = 4;
+    }
+    if (scenario === "agents-at-once") resolved.agents = FactorySettingsSchema.shape.agents.parse(Object.fromEntries(
+      atOnceAgents.map(({ agent, on, max }) => [agent, { ...resolved.agents[agent], on, atOnce: max }]),
+    ));
     if (scenario.startsWith("role-fallback") && id === projectId) resolved.agents.codex = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
     const decisions = resolveDecisionPoints(resolved);
     return { ok: true, projectId: id, root: `/fixtures/${id}`, path: `/fixtures/${id}/.conductor/factory.json`,
       memberLimitStrategy: scenario.startsWith("role-fallback") && scenario !== "role-fallback-lead-reassign" ? "replace" : "lead-reassign",
       source: scenario === "settings-defaults" ? "defaults" : "file", revision: "fixture", settings: resolved, paused: state.ok && state.paused,
-      pausedSince: state.ok ? state.pausedSince : null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
+      pausedSince: state.ok ? state.pausedSince : null, hold: state.ok ? state.hold : null, decisions: scenario === "decisions-stuck-hidden" ? decisions.filter(({ id }) => id !== "stuck") : decisions };
   }
   function approvals(input: { allProjects?: boolean; projectId?: string; cardId?: string; runId?: string; limit?: number }): ApprovalsView {
     let cards: ApprovalCard[] = [];
-    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting") && (input.allProjects || input.projectId === projectId)) {
+    const approvalProject = digestLinks ? "api" : projectId;
+    if ((scenario === "approvals-loaded" || scenario === "runs-board" || scenario === "runs-starting" || digestLinks) && (input.allProjects || input.projectId === approvalProject)) {
       const base = {
-        revision: "1", project: { id: projectId, name: "web", path: null }, where: { workstream: null, stage: null, text: "" },
+        revision: "1", project: { id: approvalProject, name: approvalProject, path: null }, where: { workstream: null, stage: null, text: "" },
         item: null, since: ago(5), waitingSeconds: 300, continuation: null, escalation: null, decision: null, route: null,
         evidence: null, advice: null, run: null, worktreePath: null, links: [], retryModel: null,
       };
@@ -201,6 +243,7 @@ export function fixtureFor(scenario: BoardScenario) {
     if (scenario === "skill-missing" && (input.allProjects || input.projectId === projectId)) cards.push({ ...skillMissingApproval(), project: { id: projectId, name: "web", path: null } });
     const limitApproval = limitsApproval(scenario);
     if (limitApproval && (input.allProjects || input.projectId === projectId)) cards.push(limitApproval);
+    if (scenario === "escalation-stalled" && (input.allProjects || input.projectId === projectId)) cards.push(stalledApproval);
     if (input.runId) cards = cards.filter((card) => card.run?.id === input.runId);
     const byKind = { brief: cards.filter(({ kind }) => kind === "brief").length, "plan-gate": cards.filter(({ kind }) => kind === "plan-gate").length,
       "release-gate": 0, "generic-gate": 0, "ui-check": cards.filter(({ kind }) => kind === "ui-check").length, escalation: cards.filter(({ kind }) => kind === "escalation").length, held: cards.filter(({ kind }) => kind === "held").length, decision: 0, route: 0 };
@@ -209,7 +252,7 @@ export function fixtureFor(scenario: BoardScenario) {
       scope: { allProjects: !!input.allProjects, projectId: input.allProjects ? null : input.projectId ?? null, reason: null },
       filter: "all", cards: (input.cardId ? cards.filter(({ id }) => id === input.cardId) : cards).slice(0, input.limit),
       counts: { waitingOnYou: cards.length, byKind, byFilter, actionableByKind: byKind, actionableByFilter: byFilter,
-        escalated: limitApproval ? byKind.escalation : 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
+        escalated: limitApproval || scenario === "escalation-stalled" ? byKind.escalation : 0, waitingOnLeads: 0, oldestSince: cards[0]?.since ?? null, approvedToday: { byYou: 0, byLeads: 0 } },
       last: null, comingUp: { entries: [], total: 0 },
       memberPlans: [], problems: [], at: ago(0),
     };
@@ -328,6 +371,23 @@ export function boardRunDetail(id: string, rows: readonly BoardRunRow[] = boardR
 
 const activityItem = { id: "W000001", label: "#1", title: "Keep report filters after a refresh" };
 
+const quietRows: ActivityRow[] = [
+  { id: "2026-12-000103", at: ago(6), kind: "automation", actor: "conductor", filter: "automation",
+    text: "Stall watch nudged bug-fix", meta: "#40 · no progress for 15 min after the e2e failure",
+    itemId: stalledApproval.item.id, itemLabel: stalledApproval.item.label, runId: "waiting", target: { tab: "runs", run: "waiting" } },
+  { id: "2026-12-000102", at: ago(600), kind: "conductor", actor: "conductor", filter: "conductor",
+    text: "Quiet hours ended: held work starts", meta: "2 held", itemId: null, itemLabel: null, runId: null, target: null },
+  { id: "2026-12-000101", at: ago(1140), kind: "conductor", actor: "conductor", filter: "conductor",
+    text: "Quiet hours began: nothing new starts until 07:00", meta: "2 held", itemId: null, itemLabel: null, runId: null, target: null },
+];
+
+export function quietActivityPage(input: ActivityQuery): ActivityPage {
+  const item = input.itemId === stalledApproval.item.id ? stalledApproval.item : null;
+  const rows = quietRows.filter((row) => (!input.filter || input.filter === "all" || input.filter === row.filter)
+    && (!input.itemId || input.itemId === row.itemId));
+  return { rows: input.before ? [] : rows.slice(0, input.limit), nextBefore: null, count: item ? rows.length : null, item };
+}
+
 export function activityPage(input: ActivityQuery, long: boolean): ActivityPage {
   const events: (Pick<FactoryEvent, "kind" | "actor" | "action" | "text"> & Pick<ActivityRow, "meta" | "target" | "itemId">)[] = [
     { kind: "conductor", actor: "conductor", action: "routed", text: "#1 routed to Development", meta: "Workstream · Development", target: { tab: "workstreams", workstream: "development" }, itemId: activityItem.id },
@@ -437,8 +497,14 @@ const quietTeams = (groups: OverviewGroup[]) => groups.map((g) => ({
   ...g, teams: g.teams.map((t) => ({ ...t, state: "idle" as const, item: null, extra: 0, last: null })),
 }));
 
+const quietAutomation = { ...board.automation, state: "skipped" as const, reason: "quiet-hours", nextAt: null, quietUntil: quietHold.until };
+const stallOffAutomation = { ...board.automation, stallWatchEnabled: false };
+
 export const OVERVIEW_FIXTURES = {
   board,
+  "quiet-hours": { ...board, automation: quietAutomation },
+  "stall-off": { ...board, automation: stallOffAutomation },
+  "paused-wins": { ...board, automation: { ...quietAutomation, paused: true, quietUntil: null } },
   "board-sample": { ...board, groups: sampleGroups },
   "direct-demo": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 2)) },
   "direct-refresh": { ...board, directRuns: projectDirectRuns(directRunsFixture.slice(0, 1)) },

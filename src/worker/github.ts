@@ -283,7 +283,7 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     },
     async addComment(number: number, body: string): Promise<void> {
       const comment = await request<{ id: number; body: string }>(`${base}/issues/${number}/comments`, "POST", [`body=${body}`]);
-      if (!comment?.id || comment.body !== body) throw new GithubError("invalid-response", "GitHub did not confirm the duplicate comment.", true);
+      if (!comment?.id || comment.body !== body) throw new GithubError("invalid-response", "GitHub did not confirm the comment.", true);
     },
     async closeDuplicate(number: number): Promise<void> {
       const closed = await request<RawIssue>(`${base}/issues/${number}`, "PATCH", ["state=closed"]);

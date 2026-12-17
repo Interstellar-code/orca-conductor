@@ -1,5 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
+import type { BoardRoute } from "./board-views";
 import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
@@ -18,6 +19,49 @@ import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
 export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
+export interface DigestCounts {
+  shipped: number;
+  waiting: number;
+  escalated: number;
+}
+
+export interface DigestRow {
+  id: string;
+  label: string;
+  title: string;
+  workstream: string | null;
+  target: BoardRoute | null;
+}
+
+export interface DigestSection {
+  id: string;
+  title: string;
+  lines: readonly string[];
+}
+
+export interface DigestProjectView {
+  projectId: string;
+  name: string;
+  since: string;
+  until: string;
+  counts: DigestCounts;
+  shipped: DigestRow[];
+  waiting: (DigestRow & { why: string; ageMs: number })[];
+  escalated: (DigestRow & { why: string; at: string })[];
+  fallbackMoves: number;
+  stallNudges: number;
+  sections?: readonly DigestSection[];
+}
+
+export interface DigestView {
+  id: string;
+  slot: string;
+  at: string;
+  late: boolean;
+  counts: DigestCounts;
+  projects: DigestProjectView[];
+}
 
 export interface LimitSessionView {
   sessionId: string;
@@ -111,6 +155,7 @@ export interface IntakeStatus {
   };
   paused: boolean;
   pausedReason: string | null;
+  hold?: FactoryStartHold | null;
   sweepMinutes: number;
   lastSweepAt: string | null;
   nextSweepAt: string | null;
@@ -144,7 +189,7 @@ export interface BlockedIntakeRow {
   source: IntakeSource;
   key: string;
   title: string;
-  reason: "source-off" | "paused" | "uncertain-send" | "unverified-claim" | "uncertain-create";
+  reason: "source-off" | "paused" | "quiet-hours" | "uncertain-send" | "unverified-claim" | "uncertain-create";
   since: string;
   resumeRequestId?: string;
 }
@@ -158,11 +203,15 @@ export interface FactoryPendingView {
   githubError: string | null;
 }
 
+type FactoryStartHold = { reason: "paused"; until: null } | { reason: "quiet-hours"; until: string };
+export type FactoryStartHoldView = FactoryStartHold & { heldCount: number };
+
 export interface FactoryStatusView {
   projectId: string;
   paused: boolean;
   pausedSince: string | null;
   heldCount: number;
+  hold: FactoryStartHoldView | null;
   sweep: {
     state: "waiting" | "running" | "off";
     pausedReason: "paused" | "intake-off" | "busy" | "quiet-hours" | null;
@@ -246,6 +295,7 @@ export type FactorySettingsView = {
   memberLimitStrategy: SwapRecord["strategy"];
   paused: boolean;
   pausedSince: string | null;
+  hold: FactoryStartHoldView | null;
   stateError?: FactoryServiceError<"state_unreadable">;
   decisions: ResolvedDecisionPoint[];
 } | { ok: false; error: FactoryServiceError<FactorySettingsViewErrorCode> };
@@ -399,7 +449,7 @@ export interface RunFactory {
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait" | "restart">;
-type RunMemberLimitFields = Pick<RunMember, "limit" | "replacedBy" | "replaces">;
+type RunMemberLaunchFields = Pick<RunMember, "limit" | "replacedBy" | "replaces" | "skills" | "skillsMissing">;
 
 export interface RunView extends RunEndFields, RunLimitFields {
   id: string;
@@ -415,7 +465,7 @@ export interface RunView extends RunEndFields, RunLimitFields {
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; acceptance: string[] } | null;
-  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
+  members: (RunMemberLaunchFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
   tasks: { id: string; title: string; role: string | null; state: "todo" | "doing" | "done" | "dropped"; ownerTitle: string | null; waitingOn: string[]; plan: "pending" | "approved" | "rejected" | null; sentBack: boolean }[];
   posts: { seq: number; round: number; author: string; kind: string; text: string; to: string[]; at: string }[];
   postCount: number;
@@ -513,7 +563,7 @@ export interface RunDetail extends RunEndFields, RunLimitFields {
   plan: NonNullable<Run["plan"]> | null;
   signals: NonNullable<Run["signals"]> | null;
   leadReadSeq: number;
-  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
+  members: (RunMemberLaunchFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
   tasks: { id: string; title: string; detail: string; role: string | null; deps: string[]; waitingOn: string[]; files: string[]; state: "todo" | "doing" | "done" | "dropped"; owner: string | null; ownerTitle: string | null; result: string; plan: { text: string; status: "pending" | "approved" | "rejected"; feedback: string; delivered: boolean } | null; feedback: string; createdBy: string; updatedAt: string }[];
   posts: { seq: number; round: number; author: string; agentId: string; kind: string; text: string; to: string[]; files: string[]; at: string }[];
   claims: { role: string; agentId: string; path: string; at: string }[];

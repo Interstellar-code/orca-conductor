@@ -5,8 +5,10 @@ import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
+import { notifyFixtureRoute } from "./board-notify-fixtures";
+import { fakeBoardNotify } from "./fake-board-notify";
 import { editItems } from "./board-workstream-edit-fixtures";
-import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView } from "./board-fixtures";
+import { scenarios, fixtureFor, fixtureOverviewProject, OVERVIEW_FIXTURES, boardRunsFixture, directRunsFixture, boardRunDetail, boardTeamsFixture, brokenTeamFile, brokenTeamSource, emptyBoardTeams, activityPage, activityRunDetail, boardSkillsView, quietActivityPage } from "./board-fixtures";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { fixtureNow, fixtureTeamFiles, flowFixtures } from "./board-workstreams-fixtures";
 import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
@@ -72,7 +74,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
   const overview = directOverview || (params.get("tab") === "overview" && params.get("feature") === "overview");
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
-  const scenario = (!overview || boardCapacityScenarios.includes(requested) || boardLimitsScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
+  const scenario = (!overview || ["quiet-hours", "stall-off", "paused-wins"].includes(requested) || boardCapacityScenarios.includes(requested) || boardLimitsScenarios.includes(requested)) && scenarios.includes(requested) ? requested : "running";
   const directRows = directOverview
     ? splitOrder([...directRunsFixture.filter(({ id }) => OVERVIEW_FIXTURES[overviewScenario].directRuns.some((run) => run.id === id)), ...boardRunsFixture])
     : null;
@@ -82,15 +84,19 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
   const boardSample = requested === "board" || requested === "direct-demo";
-  const activityScene = boardSample || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
+  const activityScene = boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
+    || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
+  const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
-  const edit = requested?.startsWith("edit-") || requested?.startsWith("ws-block-skill-") ? fakeWorkstreamEdit(requested?.startsWith("ws-block-skill-") ? "edit-clean" : requested, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
+  const editCase = requested?.startsWith("edit-") ? requested
+    : requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
+  const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, fixtureTeamFiles) : null;
   const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
   const requests = [];
@@ -228,7 +234,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
-  let boardRoute = initialRoute ? JSON.parse(initialRoute) : scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null;
+  const notifyRoute = notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
@@ -239,7 +246,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   window.__boardRequests = requests;
   window.__overviewRequests = overviewRequests;
   window.__boardFixture = {
-    scenario, projects: fixture.projects,
+    scenario, projects: fixture.projects, notifyRoute,
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
@@ -277,7 +284,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
-        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)) return window.__settingsWorker(name, input);
+        if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)
+            && !(name === "api.settingsReview" && scenario === "notifications-save-fails")) return window.__settingsWorker(name, input);
         if (edit?.has(name)) {
           const result = await edit.request(name, input);
           if (name === "api.workstreamEditContext" && result.ok && scenario.startsWith("ws-block-skill-")) {
@@ -299,7 +307,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.agentModels": return limits.models(input.agent);
           case "api.installedAgents": return [];
           case "api.fallbackChains": return limits.chains(settingsFor(input.projectId));
-          case "api.settingsReview": return limits.refusal();
+          case "api.notifications": return notify.notifications(input);
+          case "api.digest": return notify.digest(input);
+          case "api.digestRows": return notify.digestRows();
+          case "api.settingsReview": return notify.review(limits.refusal);
+          case "api.cancelSettingsReview":
+            if (scenario === "notifications-saving") return notify.cancel();
+            break;
           case "api.skills":
             if (scenario === "skills-worker-unavailable") throw new Error("Worker unavailable.");
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
@@ -362,7 +376,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (input.runId !== params.get("stop-review")) throw new Error("Run is no longer eligible.");
             return null;
           case "api.openConductorPanel":
-            if (params.get("open-panel") === "error" || scenario === "bulk-open-error") throw new Error("Sidebar unavailable.");
+            if (params.get("open-panel") === "error" || scenario === "bulk-open-error" || scenario === "notifications-saving") throw new Error("Sidebar unavailable.");
             return null;
           case "api.bulkFactoryBusy": return bulkBusy;
           case "api.proposeBulkFactory": {
@@ -390,11 +404,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           case "api.routeTargets": return { ok: true, projectId: input.projectId,
             options: [{ workstream: "development", block: "planning", title: "Development · Planning" }] };
           case "api.intakeStatus": {
+            const factory = fixture.status(input.projectId);
+            const hold = factory.ok ? factory.hold : null;
             const status = {
               manual: { enabled: true },
               github: { enabled: true, repository: inboxRepository, label: "factory", readiness: "ready", error: null },
               paused: false, pausedReason: null, sweepMinutes: 5, sweepResult: "ran", sweepReason: null,
               lastSweepAt: new Date(openedAt - 60_000).toISOString(), nextSweepAt: new Date(openedAt + 240_000).toISOString(),
+              ...(hold?.reason === "quiet-hours" && { hold: { reason: hold.reason, until: hold.until }, pausedReason: hold.reason, sweepResult: "skipped", sweepReason: hold.reason, nextSweepAt: null }),
             };
             return input.allProjects ? [] : status;
           }
@@ -407,7 +424,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               ...row, source: "github", projectId: "web", projectName: "web", labeledAt: row.labeledAt ?? row.createdAt,
             }));
             const count = manual.length + github.length;
-            return { work: count > 0, count, paused: false, pausedReason: null, githubError: null, blocked: [], github, manual: [...manual] };
+            const factory = fixture.status(input.projectId);
+            const quiet = factory.ok && factory.hold?.reason === "quiet-hours";
+            return { work: !quiet && count > 0, count, paused: false, pausedReason: quiet ? "quiet-hours" : null, githubError: null, blocked: [], github, manual: [...manual] };
           }
           case "api.intakeIssues": {
             const rows = inboxRows.filter((row) => (input.filter === "all" ||
@@ -589,6 +608,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            const digestRow = notify.activityRow(input);
+            if (digestRow) {
+              const page = activityPage(input, false);
+              return { ...page, rows: [digestRow, ...page.rows] };
+            }
+            if (scenario === "stall-rows") return quietActivityPage(input);
             const limitActivity = limits.activity(input);
             if (limitActivity) return limitActivity;
             if (activityScene && (!boardSample || input.limit !== 0)) {

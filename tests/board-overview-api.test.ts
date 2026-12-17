@@ -44,12 +44,25 @@ function deps(events: FactoryEvent[] = []): OverviewDeps {
     events: async ({ before, limit }) => { const start = before ? events.findIndex((e) => e.id === before) + 1 : 0; const page = events.slice(start, start + limit!); return { events: page, nextBefore: start + page.length < events.length ? page[page.length - 1].id : null }; },
     history: async () => [],
     items: async () => [],
-    automation: async () => ({ name: "Intake sweep", state: "ran", reason: null, lastRunAt: "2026-12-08T16:59:00.000Z", nextAt: "2026-12-08T17:04:00.000Z", paused: false }),
+    automation: async () => ({ name: "Intake sweep", state: "ran", reason: null, lastRunAt: "2026-12-08T16:59:00.000Z", nextAt: "2026-12-08T17:04:00.000Z", paused: false, hold: null }),
     ownerNeededCodes: new Set(),
   };
 }
 
 describe("board overview projection", () => {
+  it("projects live stall settings and the authoritative hold, with pause taking precedence", async () => {
+    const source = deps();
+    source.settings = async () => ({ ...defaultFactorySettings(), stallWatch: { enabled: false, silentMinutes: 15, maxNudges: 2 } });
+    const sweep = await source.automation({ projectId: "p", projectName: "Project", root: "/root" });
+    source.automation = async () => ({ ...sweep, hold: { reason: "quiet-hours", until: "2026-12-09T07:00:00.000Z", heldCount: 2 } });
+    let view = await createOverviewApi(source).boardOverview({});
+    expect(view.automation).toMatchObject({ stallWatchEnabled: false, quietUntil: "2026-12-09T07:00:00.000Z", nextAt: null });
+    source.settings = async () => ({ ...defaultFactorySettings(), stallWatch: { enabled: true, silentMinutes: 15, maxNudges: 2 } });
+    source.automation = async () => ({ ...sweep, paused: true, hold: { reason: "quiet-hours", until: "2026-12-09T07:00:00.000Z", heldCount: 2 } });
+    view = await createOverviewApi(source).boardOverview({});
+    expect(view.automation).toMatchObject({ stallWatchEnabled: true, paused: true, quietUntil: null, nextAt: null });
+  });
+
   it("retains a real shared workstream alongside the synthetic shared group", async () => {
     const source = deps();
     source.workstreams = async () => ({

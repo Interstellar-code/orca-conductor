@@ -106,6 +106,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
         }}
         data={bulk.data} now={now} loading={loading || readingCatalog} refresh={refreshScope} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={() => go({ tab: "approvals" })} openAutomation={() => go({ tab: "activity", kind: "automations" })}
+        openSettings={() => go({ tab: "settings", section: "automations" })}
         extraChips={<LimitChips go={go} from={tab} now={now} />} />
       {bulk.notice}
       {error && <p role="alert">{error}</p>}

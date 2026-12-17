@@ -1,6 +1,30 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openOverview, setFocus, SIDEBAR_WIDTHS } from "./harness";
 
+test("M5 sidebar quiet-banner and Inbox sweep reason", async ({ page }) => {
+  await openOverview(page, "quiet-banner");
+  const body = page.locator("body");
+  await expect(body.getByText("Quiet hours until 07:00: nothing new starts", { exact: true })).toBeVisible();
+  await expect(body.getByRole("button", { name: /^Resume/ })).toHaveCount(0);
+  await expect(body).toMatchAriaSnapshot({ name: "sidebar-quiet-banner.aria.yml" });
+  await expectLook(page, body, "sidebar-quiet-banner.png");
+  for (const width of SIDEBAR_WIDTHS) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expectNoSideScroll(page);
+  }
+  await page.setViewportSize({ width: 480, height: 1000 });
+  await page.getByRole("tab", { name: /^Inbox/ }).click();
+  const waiting = body.getByRole("region", { name: "Waiting for the next sweep" });
+  await expect(waiting.getByText("Quiet hours until 07:00, so the sweep waits.", { exact: true })).toBeVisible();
+  await expect(body).not.toContainText(/Jev|Daily digest/);
+  await expect(body).toMatchAriaSnapshot({ name: "sidebar-quiet-inbox.aria.yml" });
+  await expectLook(page, waiting, "sidebar-quiet-inbox.png");
+  for (const width of SIDEBAR_WIDTHS) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expectNoSideScroll(page);
+  }
+});
+
 interface Request { name: string; input: Record<string, unknown> }
 interface OverviewHost {
   __overviewRequests: Request[];

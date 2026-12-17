@@ -2,7 +2,10 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { step } from "../src/shared/engine";
 import { isEventMonth, isWorkItemId, WORK_ITEM_ID } from "../src/shared/factory-ids";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import {
   compareTimestamps,
   currentVisit,
@@ -384,6 +387,21 @@ describe("work item storage", () => {
       visits: [{ workstream: "development", stage: "build", via: "start-build" }],
     });
     expect(reloaded?.flow?.pendingHandoff?.target).toEqual({ workstream: "docs", block: "write" });
+  });
+
+  it("persists stage receipt skill warnings across reloads", async () => {
+    const item = await items.create(input, T1);
+    const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
+    const entered = step({ settings: defaultFactorySettings(), flows, itemId: item.id, projectId: "project-a", at: T1 },
+      null, { type: "enter", receiptId: "seed", workstream: "development", block: "build", at: T1 });
+    const effect = entered.state!.pendingEffect!;
+    const launch = {
+      effectId: effect.id, visit: effect.visit, at: T1,
+      receipt: { kind: "stage" as const, leadId: "lead", workspacePath: "/repo/stage", runId: "R11111111",
+        skillWarnings: "Optional skill lint is missing.\nSkill review could not be checked." },
+    };
+    await items.setFlowState(item.id, entered.state!, "working", T1, { expectedRevision: 0, launch });
+    expect((await new WorkItems(dir).routeSnapshot(item.id))?.launch).toEqual(launch);
   });
 
   it("creates an open record and closes the previous visit when staging", async () => {

@@ -1,6 +1,120 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
+import { setup } from "./settings-review-setup";
+
+const quietCases = ["automations-quiet-off", "automations-quiet-on", "automations-quiet-invalid",
+  "automations-stall-off", "automations-stall-nudged", "automations-stall-never",
+  "gates-three-limits", "gates-three-limits-quiet"] as const;
+
+for (const scenario of quietCases) test(`M5 ${scenario}`, async ({ page }) => {
+  const gates = scenario.startsWith("gates-");
+  const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario });
+  if (gates) await sections(page).getByRole("button", { name: "Gates and guardrails", exact: true }).click();
+  const panel = page.getByRole("region", { name: gates ? "Gates and guardrails" : "Automations", exact: true });
+  if (gates) {
+    await expect(panel).toContainText("Three limits can send an item to you, and the first one reached wins: stall watch after 2 nudges, the rework limit after 3 rounds, or 4 h in one stage.");
+    await expect(panel.getByText("Time inside quiet hours does not count toward 4 h.")).toHaveCount(scenario === "gates-three-limits-quiet" ? 1 : 0);
+  } else {
+    const quiet = panel.getByRole("group", { name: "Quiet hours" });
+    await expect(quiet.getByRole("switch")).toHaveAttribute("aria-checked", String(scenario === "automations-quiet-on" || scenario === "automations-quiet-invalid"));
+    await expect(quiet).toContainText("For every automation: nothing new starts. Work in flight goes on, and gates wait for you.");
+    await expect(quiet).toContainText("22:00 to 07:00");
+    const stall = panel.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Stall watch/ }) });
+    await expect(stall).toContainText("Conductor · no agent");
+    await expect(stall.getByRole("switch")).toHaveAttribute("aria-checked", String(scenario !== "automations-stall-off"));
+    await expect(stall.getByRole("combobox")).toHaveValue(scenario === "automations-stall-off" ? "25" : "15");
+    await expect(stall).toContainText(scenario === "automations-stall-off" ? "No nudges" : scenario === "automations-stall-nudged" ? "6 min ago · 1 nudge" : "Never");
+    if (scenario === "automations-quiet-invalid") {
+      const field = quiet.getByRole("textbox", { name: "Quiet hours to" });
+      await field.fill("7:00");
+      await expect(quiet.getByRole("alert")).toHaveText("Use a 24-hour time in HH:MM format.");
+      await field.fill("22:00");
+      await expect(quiet.getByRole("alert")).toHaveText("Choose an end time different from the start time.");
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(page.getByRole("button", { name: "Review changes" })).toBeDisabled();
+      expect((await requests(page)).filter(({ name }) => name === "api.settingsReview")).toEqual([]);
+    }
+  }
+  await expect(panel).not.toContainText(/Jev|conductor chat/i);
+  const surface = scenario === "automations-quiet-invalid" ? page.getByRole("region", { name: "Settings", exact: true }) : panel;
+  await expect(surface).toMatchAriaSnapshot({ name: `${scenario}.aria.yml` });
+  await expectLook(page, surface, `${scenario}.png`);
+  for (const width of BOARD_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const action of ["Confirm save", "Decline", "Expiry"] as const) test(`M5 automation drafts: ${action}`, async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  let fireExpiry: (() => void) | undefined;
+  const env = await setup(page, sidebar, 1400, action === "Expiry" ? { schedule: (callback, delay) => {
+    if (delay === 60_000) fireExpiry = callback;
+    return setTimeout(callback, delay);
+  } } : {});
+  try {
+    const to = page.getByRole("textbox", { name: "Quiet hours to" });
+    await page.getByRole("switch", { name: "Quiet hours", exact: true }).click();
+    await page.getByRole("textbox", { name: "Quiet hours from" }).fill("23:00");
+    await to.fill("06:30");
+    await page.getByRole("switch", { name: "Stall watch", exact: true }).click();
+    await page.getByRole("combobox", { name: "Stall watch after" }).selectOption("30");
+    await expect(page.getByText("Not saved. Now: 07:00")).toBeVisible();
+    const proposals = async () => (await requests(page)).filter(({ name }) => name === "api.settingsReview");
+    expect(await proposals()).toEqual([]);
+    await page.getByRole("button", { name: "Review changes" }).click();
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(card).toBeVisible();
+    expect(await proposals()).toMatchObject([{ input: { projectId: "web", patches: [
+      { path: ["quietHours", "enabled"], value: true }, { path: ["quietHours", "from"], value: "23:00" },
+      { path: ["quietHours", "to"], value: "06:30" }, { path: ["stallWatch", "enabled"], value: false },
+      { path: ["stallWatch", "silentMinutes"], value: 30 },
+    ] } }]);
+    expect(await env.host.settings()).toMatchObject({ source: "defaults" });
+    if (action === "Expiry") {
+      if (!fireExpiry) throw new Error("The worker did not schedule expiry.");
+      fireExpiry();
+    } else await card.getByRole("button", { name: action }).click();
+    await expect(card).toHaveCount(0);
+    if (action === "Confirm save") {
+      await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+      const saved = JSON.parse(await readFile(join(env.root, ".conductor/factory.json"), "utf8"));
+      expect(saved).toMatchObject({ quietHours: { enabled: true, from: "23:00", to: "06:30" },
+        stallWatch: { enabled: false, silentMinutes: 30, maxNudges: 2 } });
+    } else {
+      await expect(page.getByRole("status").filter({ hasText: /declined|expired/ })).toBeVisible();
+      await expect(to).toHaveValue("06:30");
+      expect(await env.host.settings()).toMatchObject({ source: "defaults" });
+    }
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Notification and digest drafts save only after sidebar confirmation", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setup(page, sidebar);
+  try {
+    await env.host.changeLabel("ready");
+    await page.reload();
+    const file = join(env.root, ".conductor/factory.json");
+    const before = await readFile(file, "utf8");
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Notifications", exact: true }).click();
+    await page.getByRole("switch", { name: "Notify on gates" }).click();
+    await page.getByRole("switch", { name: "Notify on releases" }).click();
+    expect(await readFile(file, "utf8")).toBe(before);
+    await page.getByRole("button", { name: "Review changes" }).click();
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(card).toBeVisible();
+    expect(await readFile(file, "utf8")).toBe(before);
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    const saved = JSON.parse(await readFile(join(env.root, ".conductor/factory.json"), "utf8"));
+    expect(saved).toMatchObject({ notifications: { gateWaits: false }, digest: { enabled: false } });
+  } finally { await env.close(); await sidebar.close(); }
+});
 
 const sections = (page: Page) => page.getByRole("navigation", { name: "Settings sections" });
 const requests = (page: Page) => page.evaluate(() => {
@@ -12,11 +126,14 @@ for (const width of BOARD_WIDTHS) test(`Settings shows sections at ${width}px`, 
   const errors = await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "settings", width });
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await expect(settings.getByRole("heading", { name: "Factory settings" })).toBeVisible();
-  for (const section of ["Automations", "Intake", "Archive", "Gates and guardrails", "Decisions"]) {
+  for (const section of ["Automations", "Notifications", "Intake", "Archive", "Gates and guardrails", "Decisions"]) {
     await sections(page).getByRole("button", { name: section, exact: true }).click();
     const panel = settings.getByRole("region", { name: section, exact: true });
     await expect(panel.getByRole("heading", { name: section, exact: true })).toBeVisible();
-    if (section === "Automations") await expect(panel.getByRole("switch").or(panel.getByRole("combobox"))).toHaveCount(0);
+    if (section === "Automations") {
+      await expect(panel.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
+      await expect(panel.getByRole("switch", { name: "Stall watch" })).toBeVisible();
+    }
     await expect(panel.getByRole("button", { name: /Create in Orca|Add rule/ })).toHaveCount(0);
     if (section === "Intake") {
       const row = panel.getByRole("row").filter({ hasText: /files under: src\/deeply-nested-directory/ });
@@ -46,7 +163,7 @@ test("Automations separates configured triggers, detected installs and unavailab
   const sweep = panel.getByRole("row").filter({ hasText: "Intake sweep" });
   await expect(sweep.getByText("Installed", { exact: true })).toBeVisible();
   await expect(sweep.getByText("History unavailable", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Never", { exact: true })).toHaveCount(0);
+  await expect(sweep.getByText("Never", { exact: true })).toHaveCount(0);
   const labelTrigger = panel.getByRole("row").filter({ hasText: "GitHub label trigger" });
   await expect(labelTrigger.getByText(/github.labeled repository=example\/software/)).toBeVisible();
   await expect(labelTrigger.getByText("Status unverified", { exact: true })).toBeVisible();
@@ -190,11 +307,12 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await expect(page.getByText("Last clean-up on this host: Never", { exact: true })).toBeVisible();
 });
 
-test("Skills promises no stage stop until stages really check skills", async ({ page }) => {
+test("Skills explains the stage stop and its default setting", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "skills-board" });
   await sections(page).getByRole("button", { name: "Skills", exact: true }).click();
   const panel = page.getByRole("region", { name: "Skills", exact: true });
-  await expect(panel.getByText(/accessibility-review\. A role starts without it and Activity says so\. Install it, then Rescan\./)).toBeVisible();
-  await expect(panel.getByText(/stage's skill is missing|stops the item|Settings below/)).toHaveCount(0);
-  await expect(panel.getByRole("combobox")).toHaveCount(0);
+  await expect(panel.getByText(/accessibility-review.*a stage where no agent of its team has it stops the item/)).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "When a stage's skill is missing" }).locator("option:checked"))
+    .toHaveText("Stop the item (recommended)");
+  await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
 });

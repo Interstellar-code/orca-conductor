@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { input } from "zod";
 import { LaunchRefused, OrcaAdapter, type OrcaWorker, type WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads, fitState, STATE_BUDGET_BYTES } from "../src/worker/api";
@@ -31,6 +31,7 @@ import { countApprovalsToday, Store, type LeadSession } from "../src/worker/stor
 import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
+import { quietNow } from "../src/worker/start-hold";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { dataDir, workItemFile } from "../src/shared/paths";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
@@ -39,6 +40,7 @@ import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import type { SkillsScan } from "../src/shared/skills";
 import { checkTeam, type Team } from "../src/shared/team";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
@@ -1792,6 +1794,7 @@ describe("member limit fallback", () => {
   let strategy: "replace" | "lead-reassign";
   let shutdown: boolean;
   let badSettings: string | null;
+  let skillsSnapshot: (() => SkillsScan) | undefined;
 
   function connect() {
     initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }),
@@ -1801,7 +1804,7 @@ describe("member limit fallback", () => {
           ? { since: new Date().toISOString(), resetsAt: null } : null,
         appendEvent: (event) => { events.push(event); },
         strategy, shutdown,
-      });
+      }, skillsSnapshot);
   }
 
   beforeEach(() => {
@@ -1813,17 +1816,18 @@ describe("member limit fallback", () => {
     strategy = "replace";
     shutdown = false;
     badSettings = null;
+    skillsSnapshot = undefined;
     connect();
   });
 
-  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId }: {
-    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string;
+  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId, skills }: {
+    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string; skills?: string[];
   } = {}) {
     const session = { ...lead("team"), projectId: projectId ?? null };
     if (formed) session.team = pooled("team");
-    if (roleName !== "writer" || chat || omp) {
+    if (roleName !== "writer" || chat || omp || skills) {
       session.team.roles = session.team.roles.map((role) => role.name === "writer"
-        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }) } : role);
+        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }), ...(skills && { skills: { mode: "add" as const, names: skills } }) } : role);
     }
     await store.setLead(session);
     fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
@@ -1869,6 +1873,12 @@ describe("member limit fallback", () => {
   }
 
   it.each(["replace", "lead-reassign"] as const)("fences claimed work until idle and settles once with %s after restart", async (choice) => {
+    const during = new Date(2026, 11, 10, 23);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.setSystemTime(during);
+    settings.quietHours = { enabled: true, from: "22:00", to: "07:00" };
+    expect((await quietNow({ quietHours: settings.quietHours }, "test-project", new Date())).active).toBe(true);
     strategy = choice;
     connect();
     const { runId, member } = await start({ roleName: "ui", projectId: "test-project" });
@@ -1918,6 +1928,44 @@ describe("member limit fallback", () => {
     expect(events[0]).toMatchObject({ kind: "conductor", action: "member-swapped", projectId: "test-project", runId,
       data: { role: "ui", from: "claude:haiku", fromAgentId: member, to: choice === "replace" ? "codex:gpt-5.5" : null,
         cause: "limit", toAgentId: after.swaps![0].toAgentId, taskIds: "T1", strategy: choice } });
+  });
+
+  it("records fixed-role skills on dispatch and recomputes missing skills for a limit replacement", async () => {
+    const scan: SkillsScan = {
+      scannedAt: "2026-12-10T12:00:00.000Z", scanning: false, cli: "ok",
+      agents: { claude: { skills: "ok", mcp: "ok" }, codex: { skills: "ok", mcp: "ok" } },
+      entries: [
+        { name: "shared", kind: "skill", source: "test", agents: ["claude", "codex"] },
+        { name: "claude-only", kind: "skill", source: "test", agents: ["claude"] },
+        { name: "codex-only", kind: "skill", source: "test", agents: ["codex"] },
+      ],
+      sharedSkillNames: [],
+    };
+    skillsSnapshot = () => scan;
+    connect();
+    const skills = ["shared", "claude-only", "codex-only", "missing"];
+    const { runId, member } = await start({ skills });
+    const first = { agentId: member, skills, skillsMissing: ["codex-only", "missing"] };
+    expect(store.get(runId)!.members).toEqual([expect.objectContaining(first)]);
+    const { api } = factoryApi();
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining(first)] }),
+    ]);
+    expect(await api.runDetail({ runId })).toMatchObject({ members: [first] });
+
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const successor = fake.launched[1]!.terminalId;
+    const replacement = { agentId: successor, skills, skillsMissing: ["claude-only", "missing"] };
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(store.get(runId)!.members).toEqual([
+      expect.objectContaining(first), expect.objectContaining(replacement),
+    ]);
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining(first), expect.objectContaining(replacement)] }),
+    ]);
+    expect(await api.runDetail({ runId })).toMatchObject({ members: [first, replacement] });
   });
 
   it("completes a fenced terminal swap after restart when the old terminal is gone", async () => {
@@ -2649,14 +2697,23 @@ describe("factory read API", () => {
   });
 
   it("loads a legacy run with a null item link and projects the live link both ways", async () => {
-    const run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    let run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "old", title: "writer", task: "" }, at);
     await store.create(run);
-    expect(JSON.parse(readFileSync(join(root, ".data", "runs", `${run.id}.json`), "utf8"))).not.toHaveProperty("itemId");
+    const file = join(root, ".data", "runs", `${run.id}.json`);
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    expect(legacy).not.toHaveProperty("itemId");
+    delete legacy.members[0].skills;
+    delete legacy.members[0].skillsMissing;
+    writeFileSync(file, JSON.stringify(legacy));
     const fresh = new Store(join(root, ".data"));
     await fresh.load();
     const { api } = factoryApi(fresh);
     expect(fresh.get(run.id)?.itemId).toBeNull();
-    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null });
+    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null, members: [{ skills: [], skillsMissing: [] }] });
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining({ skills: [], skillsMissing: [] })] }),
+    ]);
     await fresh.mutate(run.id, (live) => ({ ...live, itemId: "WABCDEF01" }));
     expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: "WABCDEF01" });
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
@@ -3066,8 +3123,8 @@ describe("tabs of a team run", () => {
     expect(store.get(run.id)!.tasks.find((task) => task.id === "T2")!.ownerTitle).toBe("builder");
     await shim(builder.terminalId, "task", { action: "done", id: "T2", result: "documented" });
     // The reviewer opens once its task is ready.
-    await vi.waitFor(() => expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(true));
-    expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]);
+    await vi.waitFor(() => expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]));
+    expect(fake.launched.filter((entry) => entry.agent === "antigravity")).toHaveLength(1);
   });
 
   it("starts a role with ready work only after its configured prerequisite reports done", async () => {
@@ -4741,11 +4798,11 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       },
     },
   };
-  let scheduledTick: (() => void) | undefined;
+  const minuteTicks: (() => void)[] = [];
   const interval = globalThis.setInterval;
   const capture = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
     if (ms === 60_000 && typeof fn === "function") {
-      scheduledTick = () => fn();
+      minuteTicks.push(() => fn());
       return { unref() {} } as unknown as ReturnType<typeof setInterval>;
     }
     return interval(fn, ms, ...args);
@@ -4822,7 +4879,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     }
     const persisted = new WorkItems(namespace);
     if (!enabled) {
-      expect(scheduledTick).toBeUndefined();
+      expect(minuteTicks).toHaveLength(1);
       expect(await confirmed({ projectId, action: "sweep" })).toMatchObject({ skipped: "receipt-unwired" });
       const fields = { title: "Keep report filters", kind: "feature", details: "", goesTo: null, openIssue: false };
       await expect(confirmed({ projectId, action: "add", fields, target: null })).resolves.toMatchObject({
@@ -4834,8 +4891,8 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       expect(await persisted.all()).toEqual([]);
       return;
     }
-    expect(scheduledTick).toBeTypeOf("function");
-    scheduledTick!();
+    expect(minuteTicks).toHaveLength(2);
+    for (const tick of minuteTicks) tick();
     const intake = new IntakeStore(namespace);
     await vi.waitFor(async () => {
       expect(await intake.sweepState(projectId)).toMatchObject({ result: "ran" });

@@ -1,0 +1,8 @@
+.digest-view { overflow-wrap: anywhere; max-inline-size: 72ch; }
+.digest-view :is(h2, h3, h4, p) { margin: 0; }
+.digest-view .card > header { justify-content: space-between; }
+.digest-view .card h4 { border-block-start: 1px solid var(--border); padding-block-start: var(--gap, 8px); }
+.digest-items { margin: 0; padding: 0; list-style: none; }
+.digest-items small { display: block; }
+.digest-items .activity-item-link { display: inline-block; font-weight: 600; text-align: start; }
+.digest-items .activity-item-link:hover { text-decoration: underline; }

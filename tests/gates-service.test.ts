@@ -218,6 +218,35 @@ it.each(["agent-off", "rework-limit"] as const)(
   },
 );
 
+it("retries a missing-skill stage without granting rework and still rejects flow problems", async () => {
+  const stage = "planning";
+  const target = { workstream, block: stage };
+  const item = await items.create({ title: "Missing skill", kind: "bug", source: "manual", projectId }, at);
+  const context = { ...project, itemId: item.id, projectId, at };
+  const seeded = step(context, null, { type: "enter", receiptId: "enter", ...target, at }).state!;
+  const continuation = { kind: "same-stage", target } as const;
+  const waiting = { ...seeded, pendingEffect: null, awaiting: {
+    kind: "escalation" as const, code: "flow-problems" as const, reason: "Repair the flow", at: timeoutAt, continuation,
+  } };
+  await items.setFlowState(item.id, waiting, "escalated", timeoutAt, {
+    expectedRevision: 0, openVisit: { workstream, stage },
+  });
+  const request = { itemId: item.id, ...target, visit: seeded.visit!, visitAt: timeoutAt, escalatedAt: timeoutAt };
+  const retry = { ...authorization, operationId: "skill-retry" };
+  await expect(service().retry(request, retry)).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH" });
+  expect((await items.get(item.id))?.flow).toEqual(waiting);
+
+  await items.setFlowState(item.id, { ...waiting, awaiting: {
+    ...waiting.awaiting, code: "skill-missing", reason: "Skill is not installed",
+  } }, "escalated", timeoutAt);
+  const accepted = await service().retry(request, retry);
+  expect(accepted.flow).toMatchObject({
+    tries: seeded.tries, extraRounds: seeded.extraRounds,
+    retry: null, appliedRetryAuthorizationIds: [retry.operationId],
+    pendingEffect: { type: "start-stage", workstream, block: stage, round: 1 },
+  });
+});
+
 it("hands the exact stopped command to F8 once while paused and fences stale or stage-time retries", async () => {
   const command = "verify";
   const selected = { ...project, flows: { [workstream]: { flow: work } } };

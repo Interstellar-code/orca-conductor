@@ -48,7 +48,7 @@ Preview the save or delete impact, then request the change. In the Conductor sid
 
 In **Settings**, review the selected project's effective configuration. **Open factory.json** opens the existing file in the project-root workspace, including when its contents are invalid; if no file exists, Settings shows the defaults without creating it.
 
-In **Settings › Capacity**, set the project's items-in-flight limit (across all workstreams, excluding one-off runs) and a separate cap for each workstream. A workstream cap of zero will prevent new items starting there when limits are applied. Select **Review changes** and confirm in the Conductor sidebar to save them to the project-root `.conductor/factory.json`. These limits are saved but not applied yet: for now one item runs per workstream at a time. In **Workstreams**, queued items held by that rule appear under **Waiting to start** with the reason; a waiting hand-off shows its reason on its running row. If `factory.json` cannot be read, the factory skips the project, waiting items show that reason, and Settings shows the read error without changing the file.
+In **Settings › Capacity**, set the project's items-in-flight limit (across all workstreams, excluding one-off runs) and a separate cap for each workstream. In **Settings › Agents**, set each agent's **At once** limit. The lowest of these three limits wins; agent sessions are counted across this Mac, and At once is checked when a stage starts. A limit of zero prevents new starts. Select **Review changes** and confirm in the Conductor sidebar to save changes to the project-root `.conductor/factory.json`. The header and Overview show the count as **N of M slots**. Lowering a limit stops nothing already running; new starts wait until capacity is available. In **Workstreams**, queued items held by a limit appear under **Waiting to start** with the reason; a waiting hand-off shows its reason on its running row. If `factory.json` cannot be read, the factory starts nothing in that project, waiting items show that reason, and Settings shows the read error without changing the file.
 
 ### What you get in Orca
 
@@ -113,6 +113,21 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
+
+### Skills scan
+
+Conductor reads installed skills and Orca-registered MCP server names on this Mac. It keeps a machine-wide scan in `~/.orca-conductor/skills-scan.json`, including its scan time; it does not save skill contents, MCP commands, URLs, environment variables, or sign-ins. The worker scans in the background at startup. In **Factory Board › Settings › Skills**, see which agents can use each name and which roles or stages name it. Select **Rescan** after installing or changing a skill or server. A failed scan reports the problem and retains the previous entries rather than treating them as absent.
+
+```sh
+orca-conductor skills [--project <id|path>] [--json]
+orca-conductor skills rescan [--project <id|path>] [--json]
+```
+
+Without `--project`, the commands show the machine scan without project assignments. MCP entries cover only servers registered in Orca: an unlisted server is unknown, not necessarily missing.
+
+Before a stage with skills starts, Conductor refreshes a missing or older-than-30-minute scan, waiting up to 15 seconds. With `skills.stageCheck` set to `"escalate"` (the default), a trusted scan that shows a stage skill missing for every agent in the team stops the item with a `skill-missing` card in sidebar **Approvals**. Install the skill, **Rescan**, then choose **Retry** on the card; Rescan alone does not restart the item. **Take over** is also available. In **Settings › Skills**, choose **Start anyway and warn** to set `skills.stageCheck` to `"warn"`; select **Review changes** and confirm in the sidebar to save it.
+
+A partially missing skill, an unreadable or stale scan, or a replacement launch warns instead of stopping. Activity says **could not check** when an agent or name cannot be checked. A role's own missing skills or MCP servers never stop a stage: the role warns, and the names remain in the member's instructions. The run report shows skills recorded when each member started and marks those known to be missing.
 
 ### Model usage limits
 
@@ -212,7 +227,7 @@ orca-conductor factory pending [--project <id|path>]
 | `1` | Error (`gh` missing or unauthenticated, no repository, network/rate-limit failure, damaged state, busy lock, invalid input, or partial sweep/send error). |
 | `2` | Orca with the Conductor plugin is not running. |
 | `3` | The plugin stopped answering during the command. The outcome of an `intake add` or `intake send` is then unknown: the command prints the original `attemptId` or `sendId` and a read-only `--outcome` command to look it up, in the same project and socket. Do not resubmit — a second `add` would create a second issue. |
-| `4` | No work or skipped: nothing waiting, valid factory pause, intake off, or another sweep is already running. |
+| `4` | No work or skipped: nothing waiting, valid factory pause, quiet hours, intake off, or another sweep is already running. |
 
 **GitHub CLI (`gh`) requirement.** GitHub intake calls `gh` with argument arrays (never through a shell), locating it via `ORCA_CONDUCTOR_GH`, then `PATH`, then `/opt/homebrew/bin` and `/usr/local/bin`. `gh` must be installed and logged in (`gh auth login`). Missing `gh`, missing authentication, missing repository configuration, network/rate-limit errors, and rejected labels stay distinct failures and are never reported as "no work" (exit 4): `intake issues`, `intake send` and `intake add --open-issue` exit `1` with the cause named, and `intake pending` / `factory pending` exit `1` when a GitHub failure leaves no actionable work of their own. When known actionable local work still waits, the pending commands exit `0` and report the GitHub error alongside it.
 
@@ -237,7 +252,7 @@ The following sections have defaults even when absent. Sections at their default
 - `notifications` (default `{ "gateWaits": true, "escalations": true, "limits": true, "escalationIssueComment": false, "duringQuietHours": "hold" }`).
 - `skills` (default `{ "stageCheck": "escalate" }`).
 
-Capacity, quiet hours, stall watch, digest, notifications and skills settings are reserved for later features; their presence does not enable those features in this build.
+See [Notifications and daily digest](#notifications-and-daily-digest), [Skills scan](#skills-scan), and [Quiet hours and stall watch](#quiet-hours-and-stall-watch) for these settings.
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. A valid pause stops claims and background audit replay. `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."). Explicit Add and Send still work and can record their own confirmed effects. Corrupt or unreadable pause or settings state fails closed with exit `1`; a precheck may record an operational error without replaying intake audits.
 
@@ -264,9 +279,9 @@ A gate that waits past its `timeoutHours` escalates: it never approves on its ow
 
 Approving a **release**-purpose gate ships the item only when its approved target is a team stage and `gates.runReleaseStage` is `false`. Any other approved target follows its own edge: Support's Release gate goes on to `End`, and a custom Release edge to a command runs that command. With `gates.runReleaseStage` set to `true`, the Release team stage runs first. Only the engine emits `shipped`, and only after the work actually shipped.
 
-**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, and **Held for you**; a limit or agent-off retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
+**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, `skill-missing`, and **Held for you**; a limit, agent-off or skill-missing retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
 
-**Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. The stall watch and its "after 2 nudges" limit belong to a later milestone (F17) and are not part of this build.
+**Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. [Stall watch](#quiet-hours-and-stall-watch) is a separate limit for a silent team.
 
 **Pause and Resume.** The sidebar header pauses or resumes the focused project directly, including when All projects is selected; it does not pause all projects. The paused banner appears across tabs and shows held work. `orca-conductor factory pause [--project <id|path>]` can also pause one project, and `factory status` shows its state and held count. Activity records plain CLI pauses as unverified socket requests. To record a verified CLI pause, run `orca-conductor factory pause --owner [--project <id|path>]` from an interactive owner terminal and enter the one-time code shown in the panel. Resume is an owner action from the panel or `factory resume` with the one-time code. While paused, no new stage, command, decision, or intake sweep starts, and running teams finish their current stage. A labelled issue or manual request is not lost: the first sweep after Resume takes it. The production sidebar Inbox is read-only: opening its Add form or editing a local draft does not authorize Add, Send, intake Resume, or Sweep. The CLI intake commands have their own permissions.
 
@@ -280,6 +295,30 @@ For a batch, select **All projects** on the Factory Board and choose **Pause all
 - `gates.runReleaseStage` (default `false`): when `false`, an approved release gate whose target is a team stage ships directly instead of running that stage.
 
 Merge and release, and one item per worktree, are always on.
+
+### Quiet hours and stall watch
+
+In **Factory Board › Settings › Automations**, configure each project's quiet hours and stall watch. Changes are drafts until **Review changes** proposes them and you confirm in the Conductor sidebar. The settings are stored in the project root's `.conductor/factory.json`.
+
+**Quiet hours** are off by default, with `22:00` to `07:00` prefilled. Times are local to the Mac, in `HH:MM`; a window can cross midnight, and equal times make it empty. During the window, new stages, rework, retries, decision blocks, commands, queued starts and intake sweep claims and routes wait. Manual requests and owner routing decisions can still be recorded. A sweep already admitted finishes its claim. Held work starts automatically after the window, in queue order; no Resume is needed. Pause takes precedence if both apply.
+
+Running teams and commands continue, as do PR checks, staffing and limit recovery. Gates still wait for you: your decision can be recorded, but its continuation waits. The gate-timeout and stage escalate-after clocks do not run in quiet hours; after the window, unfinished items get a fresh clock from its end. Stall watch continues during quiet hours. Notifications are held until quiet hours end by default.
+
+`orca-conductor intake pending` and `orca-conductor factory pending` exit `4` during quiet hours, reporting `paused: false` and `pausedReason: "quiet-hours"`; a paused project reports pause instead. `factory status` shows the hold and its end. The Board and sidebar show a quiet-hours banner, and Activity records the beginning and end of each window.
+
+**Stall watch** runs as **Conductor · no agent** for factory teams, not ad hoc runs. It is on by default: after 15 minutes without progress it nudges the lead, again after 30 minutes, and escalates as `stalled` after 45 minutes. The silence window and number of nudges are project settings; a busy lead is not interrupted and an unsent nudge is retried. Progress includes board posts, task and member changes, file claims and meaningful screen or chat changes; a moving spinner or timer alone does not count. Progress resets the silence episode. Time paused, waiting for the owner or a model reset, or with the worker stopped does not count as watched silence.
+
+A stalled escalation leaves the team running and offers **Take over**, not Retry. Each delivered nudge appears in Activity. The lead decides how to respond; stall watch does not restart or reassign the team.
+
+### Notifications and daily digest
+
+In **Factory Board › Settings › Notifications**, choose whether gate waits, escalations and credit limits send Orca notifications. Changes are drafts until you review them and confirm in the Conductor sidebar. By default, notifications wait until quiet hours end; turn off **Hold until the hours end** to send them during quiet hours. A paused factory outside quiet hours still sends notifications. Several due notifications can be combined into one summary.
+
+The escalation row also offers **Also comment on the GitHub issue**. It is off by default because the comment is public; when enabled, an escalated GitHub item gets a fixed comment explaining why it needs a decision. Manual items do not get a comment. A comment failure does not block the Orca notification, and a comment still waiting for a retry is dropped when you turn the option off.
+
+The daily digest includes shipped work and items waiting for you, grouped by project. Set its time and switch in **Settings › Automations**; the default is 18:00 local time. **Something ships** in Notifications controls the same digest switch. Open its Activity row to see the digest. `orca-conductor digest` prints the latest digest; `orca-conductor digest --send` builds and sends one now. The notification outbox and saved digests are machine state in this Conductor install's data directory under `~/.orca-conductor/`, not in a repository. The latest 14 digests are kept.
+
+Notifications are nudges; Approvals and Activity are the records. A notification may be lost while Orca is closed, and neither a click target nor a sound is promised.
 
 ### Routing rules
 
@@ -516,7 +555,7 @@ Workstream files live in `.conductor/workstreams/<id>.flow.json` in the project'
 - **Exit checks:** when a `team` stage run closes, the engine evaluates `exit.by`: `checks` (lead closed with outcome `done` and every non-dropped task `done`), `lead` (the lead's close outcome), `checks-then-jev` (definite pass progresses, definite fail reworks, unclear uses the `exit` fallback), `command` (runs the named project command), or `pr-checks` (requires CI checks reported on the branch's pull request). If there is no pull request or no checks yet, `pr-checks` waits up to two minutes from stage close, then uses the configured `exit` fallback. Checks already running stay pending under the existing stage deadline.
 - **Decisions and fallbacks:** a `decision` block evaluates its `rule` (or the real plan importer for `plancheck`); an undecided rule or a block without a rule uses `decisions.<point>.fallback` (or the point's default): `send-to-owner` (parks a decision card), `escalate`, or `hold`. `team-lead` applies to Stage exit checks only; a decision block with `by: "lead"` or a `team-lead` fallback resolves to `send-to-owner`.
 - **Rework limit:** counters and extra rounds are qualified per `<workstream>/<block>`. The base limit is the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop past the limit escalates instead of looping; an owner Retry adds one extra round and one start bypass without raising the base limit. Owner gate `changes` is counted and never blocked. See [Gates, limits, and pause](#gates-limits-and-pause) for the owner's view.
-- **Queue, concurrency, and pause:** at most one item is in flight per workstream at a time. Routed items queue by entry-visit time then item ID; waiting cross-workstream handoffs compete by enqueue time when destination capacity frees. While a project is paused, no new stages or commands start; Resume durably reconciles held transitions and time floors before admitting new work.
+- **Queue, concurrency, and pause:** the default cap is one item in flight per workstream. Routed items queue by entry-visit time then item ID; waiting cross-workstream handoffs compete by enqueue time when destination capacity frees. While a project is paused, no new stages or commands start; Resume durably reconciles held transitions and time floors before admitting new work.
 - **Release gate:** approving the Release gate means the owner merged or released the work themselves. The item ships directly only when the approved target is a team stage and `gates.runReleaseStage` is `false`; otherwise the approved edge is followed (Support's Release gate goes on to `End`, a custom edge to a command runs that command), and with `gates.runReleaseStage` set to `true` the Release team stage runs first. The factory never merges, pushes, or releases. See [Gates, limits, and pause](#gates-limits-and-pause) for the owner's view.
 - **Commands:** command blocks and `command` exit checks resolve named command IDs from the project root's `.conductor/factory.json` `commands` (never from a worktree-local file) or run an inline `oneOff` line in the item's worktree in a new Orca terminal.
   - **Modes:** `check` (exit `0` follows `yes`, non-zero follows `no`) and `run` (exit `0` continues).

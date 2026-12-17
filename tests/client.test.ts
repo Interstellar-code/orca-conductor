@@ -325,10 +325,12 @@ it("attributes intake exit codes to the pending and sweep commands, not automati
   const section = (command: string) => reply.text.split(`  orca-conductor ${command} `)[1]?.split("\n  orca-conductor ")[0];
   const pending = /exit(?:s)? 4\b.*no actionable work.*no overriding error/i;
   expect(section("factory pending")).toMatch(pending);
-  const intake = section("intake pending|sweep");
-  expect(intake).toMatch(pending);
-  expect(intake).toMatch(/sweep.*exits 1.*errors.*even.*skipped/i);
-  expect(intake).toMatch(/otherwise.*exits 4.*skipped.*0.*completed.*zero items/i);
+  expect(section("factory pending")).not.toContain("--all-projects");
+  expect(section("intake pending")).toContain("--all-projects");
+  expect(section("intake pending")).toMatch(pending);
+  const sweep = section("intake sweep");
+  expect(sweep).toMatch(/sweep.*exits 1.*errors.*even.*skipped/i);
+  expect(sweep).toMatch(/otherwise.*exits 4.*skipped.*0.*completed.*zero items/i);
   expect(section("intake automations")).not.toMatch(/exit/i);
 });
 

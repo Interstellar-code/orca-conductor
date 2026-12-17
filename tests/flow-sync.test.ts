@@ -6,10 +6,12 @@ import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import { createEngine, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
+import { createCapacityAdmission } from "../src/worker/capacity";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createFlowSync, reconcileFlows } from "../src/worker/flow-sync";
+import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
@@ -401,6 +403,55 @@ describe("flow-sync reconciliation", () => {
     expect(resumed.state?.tries["cmd/verify"]).toBe(1);
     expect(resumed.visit).toBeNull();
     expect(resumed.effects).toEqual([expect.objectContaining({ type: "run-command", command: "unit" })]);
+  });
+
+  it.each([2, 1, 0])("repairs both admitted entries without reacquiring a slot at cap %i", async (cap) => {
+    const projectId = "proj-a";
+    const settings = defaultFactorySettings();
+    settings.capacity.perWorkstream.alpha = 2;
+    const project: EngineProject = {
+      root,
+      settings,
+      flows: { alpha: { flow: alphaFlow, problems: [{ blockId: "tri", code: "PICK_TEAM", text: "Triage: pick a team" }] } },
+    };
+    const capacity = createCapacityAdmission({
+      project: async () => ({ root, workstreams: ["alpha"] }),
+      readSettings: async () => ({ ok: true, path: join(root, ".conductor/factory.json"), source: "file", revision: "fixture", settings }),
+      items, store: new Store(namespace), log: () => {},
+    });
+    const sync = createFlowSync({ items, state, clock: () => now, load: async () => project });
+    const reconcile = () => items.withFlowLock((save) => sync.reconcileFlows(projectId, save));
+    const launches: string[] = [];
+    const engine = createEngine({
+      items, state, writer, clock: () => now, project: async () => project, capacity,
+      start: async ({ item }) => {
+        launches.push(item.id);
+        return launched(launches.length === 1 ? "R00000001" : "R00000002");
+      },
+    });
+    const first = await route(projectId, "alpha", "First broken entry", "tri");
+    const second = await route(projectId, "alpha", "Second broken entry", "tri");
+    await engine.tick();
+    for (const { id } of [first, second]) {
+      expect(await items.get(id)).toMatchObject({
+        status: "escalated", flow: { workstream: "alpha", awaiting: { code: "flow-problems", recovery: { kind: "entry" } } },
+      });
+    }
+    const admitted = [first.id, second.id].sort();
+    expect((await reconcile()).parked.sort()).toEqual(admitted);
+
+    now = later;
+    settings.capacity.perWorkstream.alpha = cap;
+    project.flows = { alpha: { flow: alphaFlow } };
+    const queued = await route(projectId, "alpha", "New entry", "tri");
+    await state.setPaused(projectId, true, now);
+    expect((await reconcile()).parked.sort()).toEqual(admitted);
+    await state.setPaused(projectId, false, now);
+
+    expect((await reconcile()).resumed.sort()).toEqual(admitted);
+    await engine.tick();
+    expect(launches.sort()).toEqual(admitted);
+    expect((await items.get(queued.id))?.flow).toBeNull();
   });
 
   it("drives a real persisted escalation through a restart under production default reconciliation (no injected resolver)", async () => {

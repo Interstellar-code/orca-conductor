@@ -18,7 +18,7 @@ import { teamFileName, TEAM_SUFFIX, TEAMS_DIR, KNOWN_AGENTS, PROJECT_DIR } from 
 import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset, type Team } from "../shared/team";
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
-import type { FactoryStatusResult, WorkItemFlowView } from "../shared/views";
+import type { FactoryStartHoldView, FactoryStatusResult, WorkItemFlowView } from "../shared/views";
 import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import type { ClearLimitResult, LimitsView, RunFactory, SkillsScan, SkillsView } from "../shared/views";
@@ -49,6 +49,7 @@ import { InvalidPlanTeamFileError, readPlanDigest, resolvePlanTeamFromFiles } fr
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { editRoutingRules, readFactorySettings, saveFactorySettings, type FactorySettingsSaveResult, type RoutingEdit, type SettingsWriteOptions } from "./factory-settings";
 import { FactoryState, factoryHeldCount, type ReviewedFactoryControl } from "./factory-state";
+import { startHold } from "./start-hold";
 import { SWAP_STRATEGY } from "./fallback";
 import type { ProjectProblems } from "./project-problems";
 import { buildFactorySummary, type FactorySummaryDeps } from "./factory-summary";
@@ -69,9 +70,10 @@ import { createBoardArchiveApi } from "./board-archive-api";
 import { reopenArchivedItem } from "./archive-reopen";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
 import { createOverviewApi } from "./board-overview";
-import { createCapacityApi } from "./capacity";
+import { createCapacityApi, type ResolveStageTeam } from "./capacity";
 import { createOverviewHistory, overviewSweep } from "./board-overview-history";
 import { createBoardRunsApi } from "./board-runs-api";
+import { createDigestReader } from "./digest";
 
 export interface ApiDeps {
   /** An agent's state, events first, then a probe of its terminal. */
@@ -95,6 +97,7 @@ export interface ApiDeps {
   intakeSweepRunning?: (projectId: string) => boolean;
   routing?: RoutingService;
   approvalReads?: ApprovalReads;
+  resolveStageTeam?: ResolveStageTeam;
   installedHandoffs?: FactorySummaryDeps["installedHandoffs"];
   /** Why the factory engine cannot load a project; shown in the factory summary. */
   projectProblems?: Pick<ProjectProblems, "list">;
@@ -153,7 +156,8 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
     members: run.members.map((member) => {
       const record = memberOf(member.agentId);
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 280), retired: member.retired && !member.closedAt, agent: record?.agent ?? null, model: record?.model ?? null,
-        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
+        skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
@@ -197,7 +201,8 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
     members: run.members.map((member) => {
       const record = deps.store.member(member.agentId);
       return { role: member.role, agentId: member.agentId, title: member.title, state: member.state, task: excerpt(member.task, 6000), result: member.result, collected: member.collected, readSeq: member.readSeq, inboxSeq: member.inboxSeq, retired: member.retired && !member.closedAt, dispatchedAt: member.dispatchedAt, agent: record?.agent ?? null, model: record?.model ?? null, live: deps.adapter.stateOf(member.agentId),
-        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces };
+        limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
+        skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
     tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
@@ -484,6 +489,7 @@ export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pi
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
+  const digestReader = createDigestReader(store.dir);
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
@@ -524,6 +530,15 @@ export function createApi(deps: ApiDeps) {
     });
   }
 
+  async function factoryStatusHold(projectId: string, state: Awaited<ReturnType<FactoryState["isPaused"]>>,
+    settings: FactorySettings, heldCount: number): Promise<FactoryStartHoldView | null> {
+    if (!state.ok) return null;
+    const hold = await startHold({ state: { isPaused: async () => state }, quietHours: settings.quietHours }, projectId, new Date());
+    if (!hold.held) return null;
+    return hold.reason === "paused" ? { reason: "paused", until: null, heldCount }
+      : { reason: "quiet-hours", until: hold.until, heldCount };
+  }
+
   async function factoryControl(selector: ProjectSelector, pause = false, source: "panel" | "cli" | "socket" = "socket",
     reviewed?: ReviewedFactoryControl): Promise<FactoryStatusResult> {
     if (!factorySelectorSchema.safeParse(selector).success) {
@@ -561,17 +576,19 @@ export function createApi(deps: ApiDeps) {
     if (!state.ok) return { ok: false, error: state.error };
     const enabled = config.settings.intake.manual.enabled || config.settings.intake.github.enabled;
     const running = deps.intakeSweepRunning?.(projectId) ?? false;
-    return { ok: true, projectId, paused: state.paused, pausedSince: state.since,
-      heldCount: factoryHeldCount(await workItems.all(), projectId), ...change,
+    const heldCount = factoryHeldCount(await workItems.all(), projectId);
+    const hold = await factoryStatusHold(projectId, state, config.settings, heldCount);
+    return { ok: true, projectId, paused: state.paused, pausedSince: state.since, heldCount, hold, ...change,
       sweep: { state: running ? "running" : enabled ? "waiting" : "off",
-        pausedReason: state.paused ? "paused" : running ? "busy" : enabled ? null : "intake-off" } };
+        pausedReason: hold?.reason === "paused" ? "paused" : running ? "busy" : hold?.reason ?? (enabled ? null : "intake-off") } };
   }
 
   async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
     if (!result.ok) return result;
     const state = await factoryState.isPaused(project.projectId);
+    const hold = await factoryStatusHold(project.projectId, state, result.settings, factoryHeldCount(await workItems.all(), project.projectId));
     return {
-      ...result, ...project, paused: state.paused, pausedSince: state.since,
+      ...result, ...project, paused: state.paused, pausedSince: state.since, hold,
       ...(!state.ok && { stateError: state.error }),
       decisions: resolveDecisionPoints(result.settings), memberLimitStrategy: SWAP_STRATEGY,
     };
@@ -1125,6 +1142,30 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
+    async notifications(input: { projectId: string }) {
+      const parsed = z.strictObject({ projectId: z.string().min(1) }).safeParse(input);
+      if (!parsed.success) return { ok: false as const, error: "Select one Orca project by id." };
+      const project = await factoryRoot(adapter, parsed.data);
+      if (!project.ok) return { ok: false as const, error: project.error.message };
+      const config = await readFactorySettings(project.root);
+      if (!config.ok) return { ok: false as const, error: config.error.message };
+      const { notifications, digest, quietHours } = config.settings;
+      return { ok: true as const, notifications, digest, quietHours };
+    },
+    async digest(input: { id: string }) {
+      const parsed = z.strictObject({ id: z.string().regex(/^\d{4}-\d{2}-\d{2}-\d{4}(?:-manual)?$/) }).safeParse(input);
+      if (!parsed.success) return { ok: false as const, error: "Invalid digest id." };
+      try {
+        const digest = await digestReader.read(parsed.data.id);
+        return digest ? { ok: true as const, digest } : { ok: false as const, error: "gone" };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    async digestRows(input: { projectId?: string } = {}) {
+      const { projectId } = z.strictObject({ projectId: z.string().min(1).optional() }).parse(input);
+      return digestReader.rows(projectId);
+    },
     async fallbackChains({ projectId }: { projectId?: string } = {}) {
       const project = await factoryRoot(adapter, { projectId });
       if (!project.ok) return project;
@@ -1658,11 +1699,12 @@ export function createApi(deps: ApiDeps) {
         ]);
         if (!config.ok) throw new Error(config.error.message);
         if (!status.ok) throw new Error(status.error.message);
-        return overviewSweep(events, projectId, config.settings, status.paused);
+        return { ...overviewSweep(events, projectId, config.settings, status.paused), hold: status.hold };
       },
       ownerNeededCodes: new Set(["gate-timeout", "rework-limit"]),
     }),
-    ...createCapacityApi({ adapter, store, items: workItems, state: factoryState, readSettings: readFactorySettings, log: (message) => orca.log(message) }),
+    ...createCapacityApi({ adapter, store, items: workItems, state: factoryState, readSettings: readFactorySettings,
+      resolveTeam: deps.resolveStageTeam, log: (message) => orca.log(message) }),
     boardTeams,
     async boardTeamDelete(input: { projectId: string; file: string; baseDigest?: string }) {
       const { projectId, ...remove } = z.strictObject({ projectId: z.string().min(1), file: z.string().min(1),

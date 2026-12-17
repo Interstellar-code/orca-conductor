@@ -1,7 +1,9 @@
 import type { FactorySettings } from "../../../shared/factory-settings";
 import type { IntakeAutomationRow, IntakeAutomationsResult } from "../../../shared/intake";
-import type { FactorySummary } from "../../../shared/views";
+import type { DigestView, FactorySummary } from "../../../shared/views";
+import { t } from "../../i18n";
 import { agoText } from "../../run/common";
+import { stallLastRun } from "./worker-rows";
 
 // M2F6 supplies the probe and commands; its failure reason belongs to the result.
 type IntakeAutomations = Pick<IntakeAutomationsResult, "reason"> & { automations: readonly IntakeAutomationRow[] };
@@ -60,12 +62,33 @@ function lastRun(run: AutomationRun, now: number): LastRun {
   return { state: run.state, age: run.lastRunAt ? agoText(run.lastRunAt, now) : null, reason: run.reason, detail: run.detail };
 }
 
+type DigestRun = Pick<DigestView, "id" | "slot" | "counts">;
+
+function digestLastRun(rows: readonly DigestRun[] | null | undefined, enabled: boolean, now: number): string {
+  if (!enabled) return t("board.settings.notifications.off");
+  if (rows == null) return lastRunText({ state: rows === null ? "unavailable" : "loading" });
+  const latest = rows[0];
+  if (!latest) return lastRunText({ state: "never" });
+  const today = new Date(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  // The slot id uses the local calendar date, including for a digest sent after midnight.
+  const day = new Date(`${latest.id.slice(0, 10)}T12:00:00`);
+  const date = day.toDateString();
+  const label = date === today.toDateString() ? t("board.settings.automations.digestToday")
+    : date === yesterday.toDateString() ? t("board.settings.automations.digestYesterday")
+    : day.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return t("board.settings.automations.digestLastRun", { day: label, slot: latest.slot, count: latest.counts.shipped });
+}
+
 export function buildAutomationRows(
   intake: IntakeSettings,
   probe: IntakeAutomations | undefined,
   summary: AutomationSummary | null | undefined,
   now: number,
-): { rows: AutomationRow[]; reason: string | null } {
+  stallEnabled = true,
+  digest?: { enabled: boolean; rows: readonly DigestRun[] | null | undefined },
+): { rows: AutomationRow[]; reason: string | null; stallHistory: string; digestHistory: string | null } {
   const runs = new Map(summary?.automations.map((run) => [run.name, run]));
   const rows: AutomationRow[] = [];
   const missingHistory: LastRun = { state: summary === null || summary?.problems?.length ? "unavailable" : summary ? "never" : "loading" };
@@ -84,5 +107,7 @@ export function buildAutomationRows(
     rows.push({ name: "Stage hand-off", trigger: "ci_passed, pr_merged", runs: null, command: null, precheck: null,
       chip: "installed", needs: null, lastRun: lastRun(handoff, now) });
   }
-  return { rows, reason: probe?.reason ?? null };
+  return { rows, reason: probe?.reason ?? null,
+    stallHistory: stallLastRun(runs.get("Stall watch"), stallEnabled, lastRunText(missingHistory), now),
+    digestHistory: digest ? digestLastRun(digest.rows, digest.enabled, now) : null };
 }

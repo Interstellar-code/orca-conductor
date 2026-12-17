@@ -420,6 +420,10 @@ export function chatNote(bin: string): string {
   ].join("\n");
 }
 
+export function stallNudgePrompt(silentMinutes: number, nudge: number, maxNudges: number): string {
+  return `${PLUGIN_MESSAGE_PREFIX} Stall watch: no team progress for ${silentMinutes} min (nudge ${nudge} of ${maxNudges}). Check the board, unblock or reassign work as needed, and post a status update.`;
+}
+
 /** A member's first message: who it is, then its first piece of work. */
 export function memberStartPrompt(team: Team, role: RoleNote, work: string): string {
   return `${memberSystemPrompt(team, role)}\n\n${work}`;

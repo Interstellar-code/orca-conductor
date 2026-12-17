@@ -7,7 +7,7 @@ import { FactorySettingsSchema } from "../src/shared/factory-settings";
 import type { ItemFlow } from "../src/shared/item-flow";
 import { TeamSchema } from "../src/shared/team";
 import type { WorkItem } from "../src/shared/work-items";
-import { agentUsage, createCapacityAdmission, kickoffAgents, readCapacity, slotReason, slotUsage } from "../src/worker/capacity";
+import { agentUsage, checkLimits, createCapacityAdmission, kickoffAgents, readCapacity, slotReason, slotUsage } from "../src/worker/capacity";
 import { readFactorySettings } from "../src/worker/factory-settings";
 
 const at = "2026-12-08T17:00:00.000Z";
@@ -71,6 +71,19 @@ it("counts non-retired chat and terminal sessions in an open one-off and logs un
   expect(log.mock.calls).toEqual([["Capacity: no session record for missing (missing) in R00000001."]]);
 });
 
+it("counts a stopping member until it closes, and reserves initial staffing", () => {
+  const store = sessionData();
+  const base = store.allRuns()[0];
+  const stopping = updateMember(base, "terminal-retired", {
+    limit: { at, resetsAt: null, modelKey: "claude/model", outcome: "stopping" },
+  }, at);
+  expect(agentUsage([stopping], store, vi.fn())).toEqual(new Map([["claude", 3]]));
+  const closed = updateMember(stopping, "terminal-retired", { closedAt: at }, at);
+  expect(agentUsage([closed], store, vi.fn())).toEqual(new Map([["claude", 2]]));
+  expect(agentUsage([{ ...closed, initialStaffing: ["Builder", "Reviewer"] }], store, vi.fn()))
+    .toEqual(new Map([["claude", 3], ["codex", 1]]));
+});
+
 it("checks slots before agents, excludes delayed roles, and uses the admitting project's cap on Mac-wide usage", async () => {
   const store = sessionData();
   const items = [item("in-flight")];
@@ -92,6 +105,7 @@ it("checks slots before agents, excludes delayed roles, and uses the admitting p
       agents: { claude: { atOnce: 3 }, codex: { atOnce: 0 } } }));
     await expect(canAdmit("repo", "delivery", { agents })).resolves.toEqual({ ok: false, limit: "items", used: usage.items, max: 1 });
     await expect(canAdmit("repo", "delivery", { agents, handoff: true })).resolves.toEqual({ ok: false, limit: "workstream", used: usage.perWorkstream.get("delivery"), max: 1 });
+    await expect(canAdmit("repo", "delivery", { handoff: true, itemId: "in-flight" })).resolves.toEqual({ ok: true });
     await expect(canAdmit("repo", "support", { handoff: true })).resolves.toEqual({ ok: false, limit: "workstream", used: 0, max: 0 });
     await expect(canAdmit("repo", "docs", { agents, handoff: true })).resolves.toEqual({ ok: false, limit: "agent", used: 2, max: 3, agent: "claude" });
     await expect(canAdmit("repo", "docs", { agents: ["claude"], handoff: true })).resolves.toEqual({ ok: true });
@@ -100,10 +114,30 @@ it("checks slots before agents, excludes delayed roles, and uses the admitting p
     await expect(canAdmit("other", "docs", { agents: [...agents, "codex", "omp"] })).resolves.toEqual({ ok: true });
     await writeFile(path, "{damaged");
     await expect(canAdmit("repo", "docs")).resolves.toEqual({ ok: false, limit: "settings", used: 0, max: 0 });
+    await expect(canAdmit("repo", "docs", { stage: true, agents })).resolves.toEqual({ ok: false, limit: "settings", used: 0, max: 0 });
     expect(await readFile(path, "utf8")).toBe("{damaged");
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+it("admits an oversized stage only when the agent is idle and its cap is positive", () => {
+  const limits = { inFlight: 6, caps: new Map([["delivery", 1]]), atOnce: new Map([["claude", 2]]) };
+  const agents = ["claude", "claude", "claude"];
+  const usage = { items: 0, perWorkstream: new Map<string, number>(), agents: new Map<string, number>() };
+  expect(checkLimits(limits, usage, "delivery", { agents })).toEqual({ ok: true });
+  expect(checkLimits(limits, { ...usage, agents: new Map([["claude", 1]]) }, "delivery", { agents }))
+    .toEqual({ ok: false, limit: "agent", used: 1, max: 2, agent: "claude" });
+  expect(checkLimits({ ...limits, atOnce: new Map([["claude", 0]]) }, usage, "delivery", { agents }))
+    .toEqual({ ok: false, limit: "agent", used: 0, max: 0, agent: "claude" });
+});
+
+it("checks only agents at a stage launch, even when item and workstream caps are full", () => {
+  const limits = { inFlight: 1, caps: new Map([["delivery", 1]]), atOnce: new Map([["claude", 1]]) };
+  const usage = { items: 1, perWorkstream: new Map([["delivery", 1]]), agents: new Map<string, number>() };
+  expect(checkLimits(limits, usage, "delivery", { stage: true, agents: ["claude"] })).toEqual({ ok: true });
+  expect(checkLimits(limits, { ...usage, agents: new Map([["claude", 1]]) }, "delivery", { stage: true, agents: ["claude"] }))
+    .toEqual({ ok: false, limit: "agent", used: 1, max: 1, agent: "claude" });
 });
 
 it("describes each capacity denial without leaking settings paths", () => {

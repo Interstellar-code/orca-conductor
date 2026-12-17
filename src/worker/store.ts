@@ -39,6 +39,7 @@ export interface FactoryLaunch {
   blockId: string;
   briefDigest: string;
   visitAt?: string;
+  stageSkills?: string[];
   authority?: { kind: "approved"; approvalId: string } | { kind: "skip" }
     | { kind: "retry"; authorizationId: string; priorRunId: string }
     | { kind: "replacement"; authorizationId: string; priorRunId: string; successorRunId: string };
@@ -72,6 +73,8 @@ export interface LeadSession {
   incarnationId?: string;
   stoppedRunId?: string;
   runtime?: ModelRef;
+  skills?: string[];
+  skillsMissing?: string[];
   closePending?: true;
   createdAt: string;
   endedAt: string | null;
@@ -102,6 +105,8 @@ export interface MemberSession {
   orcaRunId?: string;
   /** The Orca task its dispatch is for: its `worker_done` names it. */
   orcaTaskId?: string;
+  skills?: string[];
+  skillsMissing?: string[];
   title: string;
   createdAt: string;
 }

@@ -4,6 +4,8 @@ import type { Flow } from "../shared/workstream-flow";
 import type { FlowProblem } from "../shared/workstream-validate";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
+import { noteGateWait } from "./gate-wait";
+import { startHold } from "./start-hold";
 import { FlowRevisionMismatchError, type FlowSave, type WorkItems } from "./work-items";
 
 export type LoadedFlowEntry = { flow: Flow; problems?: readonly FlowProblem[] } | { error: string };
@@ -63,7 +65,7 @@ async function applyLockedTransition(
   project: EngineProject,
   input: EngineInput,
   at: string,
-  paused: boolean,
+  holdReason: FlowSet["holdReason"],
   allItems: readonly WorkItem[],
   queued: readonly { itemId: string; workstream: string; at: string }[],
   legacyRoot?: string,
@@ -80,7 +82,7 @@ async function applyLockedTransition(
     itemId: latest.id,
     projectId,
     at,
-    paused,
+    holdReason,
     previousSeq: revision,
     workspacePath: flow.workspacePath ?? latest.workspacePath,
     items: allItems,
@@ -88,6 +90,7 @@ async function applyLockedTransition(
   };
   const outcome = step(context, flow, input);
   if (outcome.state === flow && !outcome.events.length && !outcome.visit) return null;
+  noteGateWait(context, latest, outcome);
   const events = outcome.events.map(({ operationId, at: eventAt, ...event }) => ({ operationId, at: eventAt, event }));
   try {
     return await save(latest.id, outcome.state, outcome.status, at, { expectedRevision: revision, ...outcome.visit, events });
@@ -140,7 +143,9 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
   }
   result.flows = effectiveFlows;
 
-  const pause = deps.state ? await deps.state.isPaused(projectId) : { paused: false };
+  const at = deps.clock();
+  const hold = await startHold({ state: deps.state, quietHours: loaded.settings.quietHours }, projectId, new Date(at));
+  const holdReason = hold.held ? hold.reason : undefined;
   const allItems = await deps.items.all();
   const queued = deps.queued
     ? await deps.queued(projectId)
@@ -149,8 +154,6 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
         workstream: entry.target.workstream,
         at: entry.item.visits[entry.identity.ordinal]!.at,
       }));
-  const at = deps.clock();
-
   const replaceItem = (updated: WorkItem) => {
     const idx = allItems.findIndex(({ id }) => id === updated.id);
     if (idx >= 0) allItems[idx] = updated;
@@ -193,7 +196,7 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
       && !blockExists(loaded.flows, flow.workstream, flow.block)) {
       const updated = await applyLockedTransition(
         deps.items, save, latest.id, projectId, loaded,
-        { type: "block-removed", block: flow.block }, at, pause.paused, allItems, queued, legacyRoot,
+        { type: "block-removed", block: flow.block }, at, holdReason, allItems, queued, legacyRoot,
       );
       if (updated) {
         replaceItem(updated);
@@ -218,7 +221,7 @@ export async function reconcileFlows(projectId: string, save: FlowSave, deps: Re
 
     const updated = await applyLockedTransition(
       deps.items, save, latest.id, projectId, loaded,
-      { type: "flow-resolved", recovery }, at, pause.paused, allItems, queued,
+      { type: "flow-resolved", recovery }, at, holdReason, allItems, queued,
     );
     if (updated) {
       replaceItem(updated);

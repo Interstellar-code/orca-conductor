@@ -98,7 +98,7 @@ function createHarness(e2eExitCodes: number[]) {
   const commandTerminals = new Map<string, { token: string; exitCode: number; closed: boolean }>();
 
   vi.spyOn(adapter, "send").mockResolvedValue(true);
-  vi.spyOn(adapter, "notify").mockResolvedValue(undefined);
+  vi.spyOn(adapter, "notify").mockResolvedValue({ ok: true });
   vi.spyOn(adapter, "listWorkspaces").mockImplementation(async () =>
     worktreeCreated
       ? [{ id: "repo::support-wt", path: worktreePath, projectId, branch: "factory/support", hostId: "local", kind: "worktree", name: "Support WT" }]

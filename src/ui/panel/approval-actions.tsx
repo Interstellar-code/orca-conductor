@@ -18,9 +18,10 @@ type OwnerApprovalActionsProps = {
 };
 
 export function ApprovalActions(props: ({ ownerControls: "owner" } & OwnerApprovalActionsProps)
-  | { ownerControls: "view"; openPanel(): void; opening: boolean; open: ReactNode }) {
+  | { ownerControls: "view"; openPanel(): void; opening: boolean; open: ReactNode; takeOver?: boolean }) {
   if (props.ownerControls === "view") return <div className="row wrap">
-    <Button size="sm" icon="external" onClick={props.openPanel} disabled={props.opening}>{t("board.approvals.openPanel")}</Button>
+    <Button size="sm" icon="external" onClick={props.openPanel} disabled={props.opening}>{t(props.takeOver ? "approvals.actions.take-over" : "board.approvals.openPanel")}</Button>
+    {props.takeOver && <span className="small muted">{t("board.approvals.stalledHandoff")}</span>}
     {props.open}
   </div>;
   return <OwnerApprovalActions {...props} />;

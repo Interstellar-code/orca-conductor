@@ -1,0 +1,161 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Settings":
+    - heading "Factory settings" [level=2]
+    - paragraph:
+      - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+      - code: .conductor/factory.json
+      - text: in this project. You confirm every change in the Conductor sidebar.
+    - button "Open factory.json"
+    - navigation "Settings sections":
+      - heading "Factory" [level=3]
+      - button "Automations"
+      - button "Intake"
+      - button "Archive"
+      - button "Capacity"
+      - heading "Agents and tools" [level=3]
+      - button "Agents Unsaved changes"
+      - button "Skills"
+      - heading "Safety" [level=3]
+      - button "Gates and guardrails"
+      - button "Decisions"
+    - region "Agents":
+      - heading "Agents" [level=3]
+      - paragraph: Which coding agents and models the factory may start, and what takes over when one hits its limit. Roles and their models live in each team file.
+      - table:
+        - rowgroup:
+          - row "Agent Models it may use Default effort At once On":
+            - columnheader "Agent"
+            - columnheader "Models it may use"
+            - columnheader "Default effort"
+            - columnheader "At once"
+            - columnheader "On"
+        - rowgroup:
+          - 'row "Claude claude · Orca agent id claude Fable 5.2 Opus 5.5 Sonnet 5.5 Haiku 5.5 default Decrease Claude at once 5 Increase Claude at once No cap Not saved. Now: No cap Claude on"':
+            - rowheader "Claude claude · Orca agent id claude"
+            - cell "Fable 5.2 Opus 5.5 Sonnet 5.5 Haiku 5.5":
+              - button "Fable 5.2" [pressed]
+              - button "Opus 5.5" [pressed]
+              - button "Sonnet 5.5" [pressed]
+              - button "Haiku 5.5" [pressed]
+            - cell "default":
+              - combobox "Default effort for Claude":
+                - option "default" [selected]
+                - option "low"
+                - option "medium"
+                - option "high"
+                - option "xhigh"
+                - option "max"
+            - 'cell "Decrease Claude at once 5 Increase Claude at once No cap Not saved. Now: No cap"':
+              - button "Decrease Claude at once": −
+              - text: ""
+              - button "Increase Claude at once": +
+              - button "No cap"
+              - text: ""
+            - cell "Claude on":
+              - switch "Claude on" [checked]
+          - row "Codex codex · reasoning effort flag gpt-5.5-codex gpt-5.5 default Decrease Codex at once 6 Increase Codex at once No cap Codex on":
+            - rowheader "Codex codex · reasoning effort flag"
+            - cell "gpt-5.5-codex gpt-5.5":
+              - button "gpt-5.5-codex" [pressed]
+              - button "gpt-5.5" [pressed]
+            - cell "default":
+              - combobox "Default effort for Codex":
+                - option "default" [selected]
+                - option "low"
+                - option "medium"
+                - option "high"
+                - option "xhigh"
+                - option "max"
+            - cell "Decrease Codex at once 6 Increase Codex at once No cap":
+              - button "Decrease Codex at once": −
+              - text: ""
+              - button "Increase Codex at once" [disabled]: +
+              - button "No cap" [pressed]
+            - cell "Codex on":
+              - switch "Codex on" [checked]
+          - row "Gemini gemini · via Orca gemini-2.5-pro default Decrease Gemini at once 6 Increase Gemini at once No cap Gemini on":
+            - rowheader "Gemini gemini · via Orca"
+            - cell "gemini-2.5-pro":
+              - button "gemini-2.5-pro" [disabled] [pressed]
+            - cell "default":
+              - combobox "Default effort for Gemini":
+                - option "default" [selected]
+            - cell "Decrease Gemini at once 6 Increase Gemini at once No cap":
+              - button "Decrease Gemini at once": −
+              - text: ""
+              - button "Increase Gemini at once" [disabled]: +
+              - button "No cap" [pressed]
+            - cell "Gemini on":
+              - switch "Gemini on" [checked]
+          - row "OpenCode opencode · GLM and others GLM 5.3 default Decrease OpenCode at once 6 Increase OpenCode at once No cap OpenCode on":
+            - rowheader "OpenCode opencode · GLM and others"
+            - cell "GLM 5.3":
+              - button "GLM 5.3" [disabled] [pressed]
+            - cell "default":
+              - combobox "Default effort for OpenCode":
+                - option "default" [selected]
+            - cell "Decrease OpenCode at once 6 Increase OpenCode at once No cap":
+              - button "Decrease OpenCode at once": −
+              - text: ""
+              - button "Increase OpenCode at once" [disabled]: +
+              - button "No cap" [pressed]
+            - cell "OpenCode on":
+              - switch "OpenCode on" [checked]
+          - row "OMP omp · Kimi and GLM models Kimi K3 default Decrease OMP at once 6 Increase OMP at once No cap OMP on":
+            - rowheader "OMP omp · Kimi and GLM models"
+            - cell "Kimi K3":
+              - button "Kimi K3" [disabled] [pressed]
+            - cell "default":
+              - combobox "Default effort for OMP":
+                - option "default" [selected]
+            - cell "Decrease OMP at once 6 Increase OMP at once No cap":
+              - button "Decrease OMP at once": −
+              - text: ""
+              - button "Increase OMP at once" [disabled]: +
+              - button "No cap" [pressed]
+            - cell "OMP on":
+              - switch "OMP on" [checked]
+      - heading "Fallback chains" [level=4]
+      - text: When a model runs out of credits or hits its limit, its roles move to the next one. Click a fallback to remove it.
+      - paragraph: No fallback chains yet. Without one, a limited member's tasks stay open and the lead is told.
+      - combobox "Add a chain":
+        - option "Add a chain" [selected]
+        - option "Fable 5.2"
+        - option "Opus 5.5"
+        - option "Sonnet 5.5"
+        - option "Haiku 5.5"
+        - option "Codex · gpt-5.5-codex"
+        - option "Codex · gpt-5.5"
+        - option "Gemini · gemini-2.5-pro"
+        - option "OpenCode · zai/glm-5.3"
+        - option "OMP · kimi/k3"
+      - text: When a member runs out Short waits keep the same model; longer ones move the role on.
+      - group "When a member runs out":
+        - tablist:
+          - tab "Switch now"
+          - tab /Wait if reset ≤ \d+ min, else switch/ [selected]
+          - tab "Ask me"
+      - button "Limit messages"
+      - text: "This rule applies: Decisions › Stuck or out of credits is Escalate to you"
+      - button "Settings › Decisions →"
+    - status: 1 change not saved. You declined in the sidebar. Nothing was saved.
+    - button "Discard"
+    - button "Review changes"

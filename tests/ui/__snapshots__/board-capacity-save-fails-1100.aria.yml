@@ -59,7 +59,6 @@
         - button "Decrease Support at once": −
         - text: "1"
         - button "Increase Support at once": +
-      - paragraph: Saved here, but not applied yet. For now one item runs per workstream at a time.
     - status: 2 changes not saved. Factory settings changed. Read the latest revision and retry.
     - button "Discard"
     - button "Review changes"

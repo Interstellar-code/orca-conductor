@@ -25,7 +25,8 @@ export function activityKindsFor(filter: ActivityFilter): FactoryEventKind[] {
   return filter === "conductor" ? ["conductor", "decision"] : [filter];
 }
 
-export function targetOrderFor(event: Pick<FactoryEvent, "kind" | "action">): "run" | "item" {
+export function targetOrderFor(event: Pick<FactoryEvent, "kind" | "action">): "run" | "item" | "digest" {
+  if (event.kind === "automation" && event.action === "digest-built") return "digest";
   return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
 }
 

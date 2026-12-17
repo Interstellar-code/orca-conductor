@@ -1,0 +1,116 @@
+- main:
+  - heading "Software factory" [level=1]
+  - status: Updated 2 min ago
+  - button "Waiting on you · 3"
+  - button "Refresh"
+  - text: web Running 6 in flight
+  - tablist:
+    - tab "This project" [selected]
+    - tab "All projects"
+  - navigation "Factory views":
+    - button "Overview"
+    - button "Inbox"
+    - button "Approvals"
+    - button "Workstreams"
+    - button "Teams"
+    - button "Runs"
+    - button "Archive"
+    - button "Activity"
+    - button "Settings"
+  - region "Settings":
+    - heading "Factory settings" [level=2]
+    - paragraph:
+      - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+      - code: .conductor/factory.json
+      - text: in this project. You confirm every change in the Conductor sidebar.
+    - button "Open factory.json"
+    - navigation "Settings sections":
+      - heading "Factory" [level=3]
+      - button "Automations"
+      - button "Intake"
+      - button "Archive"
+      - button "Capacity"
+      - button "Notifications"
+      - heading "Agents and tools" [level=3]
+      - button "Agents"
+      - button "Skills"
+      - heading "Safety" [level=3]
+      - button "Gates and guardrails"
+      - button "Decisions"
+    - region "Automations":
+      - heading "Automations" [level=3]
+      - paragraph:
+        - text: The sweep's precheck is
+        - code: orca-conductor factory pending
+        - text: .
+      - group "Quiet hours":
+        - strong: Quiet hours
+        - text: /\d+:\d+ to \d+:\d+/
+        - switch "Quiet hours" [checked]
+        - paragraph: "For every automation: nothing new starts. Work in flight goes on, and gates wait for you."
+        - text: Quiet hours from
+        - textbox "Quiet hours from":
+          - /placeholder: HH:MM
+          - text: /\d+:\d+/
+        - text: Quiet hours to
+        - textbox "Quiet hours to":
+          - /placeholder: HH:MM
+          - text: /\d+:\d+/
+      - table:
+        - rowgroup:
+          - row "Automation Configured trigger Runs as configured Last run Status":
+            - columnheader "Automation"
+            - columnheader "Configured trigger"
+            - columnheader "Runs as configured"
+            - columnheader "Last run"
+            - columnheader "Status"
+        - rowgroup:
+          - row "Intake sweep Claims new work and routes it. Every 5 min Conductor command 1 min ago Installed":
+            - rowheader "Intake sweep Claims new work and routes it."
+            - cell "Every 5 min"
+            - cell "Conductor command"
+            - cell "1 min ago"
+            - cell "Installed"
+          - row "GitHub label trigger Starts the sweep when an issue gets the label. Needs GitHub intake · Intake → No GitHub repository Conductor command Never No GitHub repository configured":
+            - rowheader "GitHub label trigger Starts the sweep when an issue gets the label. Needs GitHub intake · Intake →":
+              - text: ""
+              - button "Intake →"
+            - cell "No GitHub repository"
+            - cell "Conductor command"
+            - cell "Never"
+            - cell "No GitHub repository configured"
+          - row "Stage hand-off Moves an item on after a stage event. ci_passed, pr_merged Conductor 4 min ago Installed":
+            - rowheader "Stage hand-off Moves an item on after a stage event."
+            - cell "ci_passed, pr_merged"
+            - cell "Conductor"
+            - cell "4 min ago"
+            - cell "Installed"
+          - row /Stall watch Nudges a team with no progress; after 2 nudges it escalates to you\. After \d+ min with no progress Conductor · no agent Never Stall watch/:
+            - rowheader "Stall watch Nudges a team with no progress; after 2 nudges it escalates to you."
+            - cell /After \d+ min with no progress/:
+              - text: ""
+              - combobox "Stall watch after":
+                - option "5 min"
+                - option /\d+ min/
+                - option /\d+ min/ [selected]
+                - option /\d+ min/
+                - option /\d+ min/
+              - text: ""
+            - cell "Conductor · no agent"
+            - cell "Never"
+            - cell "Stall watch":
+              - switch "Stall watch" [checked]
+          - row /Daily digest What shipped and what waits for you Every day at \d+:\d+ Conductor · no agent Yesterday, \d+:\d+ · 3 shipped Daily digest/:
+            - rowheader "Daily digest What shipped and what waits for you"
+            - cell /Every day at \d+:\d+/:
+              - text: ""
+              - textbox "Daily digest at":
+                - /placeholder: HH:MM
+                - text: /\d+:\d+/
+            - cell "Conductor · no agent"
+            - cell /Yesterday, \d+:\d+ · 3 shipped/
+            - cell "Daily digest":
+              - switch "Daily digest" [checked]
+    - status: No changes.
+    - button "Discard" [disabled]
+    - button "Review changes" [disabled]

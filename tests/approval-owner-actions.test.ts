@@ -210,6 +210,23 @@ describe("scoped owner mutations", () => {
     } } } });
   });
 
+  it("takes over a stage blocked by a missing required skill", async () => {
+    const workstream = "development";
+    const block = "qa";
+    const item = await seed(workstream, block, { kind: "escalation", code: "skill-missing",
+      reason: "Required skill review is missing.", at,
+      continuation: { kind: "same-stage", target: { workstream, block } } }, "escalated");
+    const { actions, queue } = services();
+    const [card] = (await queue.read(context)).cards;
+    const prepared = prepareOwnerAction(await queue.resolve(context, card.id),
+      { cardId: card.id, revision: card.revision }, { name: "take-over" });
+    expect(await actions.perform(prepared, owner("skill-take-over"))).toMatchObject({ ok: true, worktreePath: worktree });
+    expect(await items.get(item.id)).toMatchObject({
+      status: "needs", flow: { takenOver: { worktreePath: worktree, cleanup: { finished: true } } },
+    });
+    expect((await queue.read(context)).cards).toEqual([]);
+  });
+
   it("does not allow Take over on a decision held at another point", async () => {
     const workstream = "development";
     const block = "qa";

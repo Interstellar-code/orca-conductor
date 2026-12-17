@@ -59,7 +59,6 @@ export function Capacity({ projectId, settings: { capacity }, draft, disabled, g
     </dl>
     {streamsError && <ReadError retry={streamsRead.retry}>{t("board.workstreams.error", { message: streamsError })}</ReadError>}
     {empty ? <p className="bs-note">{t("board.settings.capacity.noWorkstreams")}</p>
-      : max === null ? <p className="bs-note-box">{t("board.settings.capacity.notApplied")}</p>
       : live && applied && <p className="bs-note-box">
         {t("board.settings.capacity.lowestLimit", { items: max, agents: live.agents.reduce((total, agent) => total + (agent.on ? agent.max ?? 0 : 0), 0) })}
         {!("agents" in HIDDEN_SECTIONS) && <button type="button" className="btn sm bs-link" onClick={() => go({ tab: "settings", section: "agents" })}>{t("board.settings.capacity.agents")}</button>}

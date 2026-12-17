@@ -84,6 +84,43 @@ describe("board activity", () => {
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
+  it("opens a digest from automation Activity without falling back to a run for a missing digest id", async () => {
+    const digestId = "2026-12-08-1800";
+    const row = { kind: "automation", action: "digest-built", runId: "live", text: "Daily digest: 3 shipped, 1 waiting" } as const;
+    const read = fixture([event(1, { ...row, data: { digestId } }), event(2, { ...row, data: null })], {}, { live: "active" });
+    expect((await read({ filter: "automation", tabs: ["activity", "runs"] })).rows.map(({ text, target }) => ({ text, target }))).toEqual([
+      { text: row.text, target: null },
+      { text: row.text, target: { tab: "activity", digest: digestId } },
+    ]);
+    expect((await read({ filter: "automation", tabs: ["runs"] })).rows.every(({ target }) => target === null)).toBe(true);
+  });
+
+  it("projects stall nudges and quiet edges with only their intended targets", async () => {
+    const nudge = (n: number, after?: string) => event(n, {
+      kind: "automation", action: "stall-nudged", actor: "conductor", itemId, runId: "live",
+      text: "Stall watch nudged bug-fix",
+      meta: `#52 · no progress for 15 min${after ? ` after ${after}` : ""}`,
+      data: { runId: "live", team: "bug-fix", nudge: n, silentMinutes: 15, ...(after && { after }) },
+    });
+    const quiet = (n: number, action: "quiet-started" | "quiet-ended") => event(n, {
+      kind: "conductor", action, actor: "conductor", itemId, runId: "live",
+      text: action === "quiet-started" ? "Quiet hours began: nothing new starts until 07:00" : "Quiet hours ended: held work starts",
+      meta: "", data: { heldCount: 2 },
+    });
+    const read = fixture([nudge(1, "the e2e failure"), nudge(2), quiet(3, "quiet-started"), quiet(4, "quiet-ended")],
+      { [itemId]: item("open") }, { live: "active" });
+    const rows = (await read()).rows;
+    expect(rows.map(({ filter, text, meta, target }) => ({ filter, text, meta, target }))).toEqual([
+      { filter: "conductor", text: "Quiet hours ended: held work starts", meta: "", target: null },
+      { filter: "conductor", text: "Quiet hours began: nothing new starts until 07:00", meta: "", target: null },
+      { filter: "automation", text: "Stall watch nudged bug-fix", meta: "#52 · no progress for 15 min", target: { tab: "runs", run: "live" } },
+      { filter: "automation", text: "Stall watch nudged bug-fix", meta: "#52 · no progress for 15 min after the e2e failure", target: { tab: "runs", run: "live" } },
+    ]);
+    expect((await read({ filter: "automation", tabs: ["inbox"] })).rows.every((row) => row.target === null)).toBe(true);
+    const unavailable = fixture([nudge(1)], { [itemId]: item("open") });
+    expect((await unavailable()).rows[0].target).toBeNull();
+    expect((await read({ filter: "conductor" })).rows).toHaveLength(2);
+  });
   it("projects member swap events with their actual causes and destinations", async () => {
     const resetsAt = new Date(2026, 0, 1, 15, 0).toISOString();
     const swap: LimitEventData["member-swapped"] = {

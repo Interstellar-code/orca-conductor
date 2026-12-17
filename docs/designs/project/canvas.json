@@ -30,11 +30,27 @@
       "y": 6200
     },
     "FactoryCapacityStates.dc.html": {
-      "h": 2500,
+"h": 3000,
       "page": "factory",
       "title": "Factory · Capacity states",
       "w": 1400,
       "x": 1480,
+      "y": 6200
+    },
+    "FactoryQuietStallStates.dc.html": {
+      "h": 2060,
+      "page": "factory",
+      "title": "Factory · Quiet hours and stall watch states",
+      "w": 1400,
+      "x": 2960,
+      "y": 6200
+    },
+    "FactoryNotifyStates.dc.html": {
+      "h": 2200,
+      "page": "factory",
+      "title": "Factory · Notifications and daily digest states",
+      "w": 1400,
+      "x": 4440,
       "y": 6200
     },
     "FactorySkillsStates.dc.html": {
@@ -204,6 +220,7 @@
     "panelNote",
     "factoryNote",
     "capacityDelta",
+    "notifyDelta",
     "boardHidden",
     "sfTitle",
     "sfWidth",
@@ -224,10 +241,18 @@
     "capacityDelta": {
       "fill": "blue",
       "page": "factory",
-      "text": "F17.1 Capacity: workstream rows come from the project; the Workstreams rail shows queued waits and hand-off reasons. Limits are saved but not applied until F17.1b; the present engine admits one item per workstream. Header and strip show slot totals only when an applied limit is available. F17.1b adds the Agents At once column below this board.",
+      "text": "Capacity: workstream rows come from the project; the Workstreams rail shows queued waits and hand-off reasons. Items in flight, each workstream cap and each agent's At once limit apply. The Agents states show the At once column and its sidebar confirmation.",
       "w": 340,
       "x": 1480,
-      "y": 8800
+      "y": 9300
+    },
+    "notifyDelta": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "Notifications and daily digest: switches draft changes for sidebar confirmation; quiet hours can hold alerts. The daily digest groups shipped and waiting work by project and opens from Activity. GitHub escalation comments are optional and off by default.",
+      "w": 340,
+      "x": 4440,
+      "y": 8500
     },
     "boardHidden": {
       "fill": "blue",
@@ -313,6 +338,8 @@
     "Factory.dc.html",
     "FactoryLimitsStates.dc.html",
     "FactoryCapacityStates.dc.html",
+    "FactoryQuietStallStates.dc.html",
+    "FactoryNotifyStates.dc.html",
     "FactorySkillsStates.dc.html",
     "FactoryWorkstreamsStates.dc.html",
     "FactoryWorkstreamsEditStates.dc.html",

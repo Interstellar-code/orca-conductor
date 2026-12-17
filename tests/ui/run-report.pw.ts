@@ -12,6 +12,40 @@ declare global {
 // Structure is checked with ARIA snapshots and the look with screenshots; both live in tests/ui/__snapshots__ and are
 // refreshed with npm run test:ui -- --update-snapshots=changed after a reviewed UI change; a missing reference fails. They do not prove live Orca behaviour.
 
+for (const scene of ["run-skills", "run-skills-missing", "run-skills-none", "run-skills-replacement"] as const) {
+  for (const width of [1400, 1100, 800]) for (const theme of ["dark", "light"] as const) test(`${scene} member skills at ${width} in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await openRun(page, scene, theme);
+    const section = page.locator(".r-members");
+    const members = section.locator(".r-member");
+    const skills = members.locator(".r-member-skills");
+    if (scene === "run-skills-none") {
+      await expect(skills).toHaveCount(0);
+      await expect(members.first()).not.toHaveAttribute("title", /Skills:/);
+    } else {
+      await expect(skills).toHaveCount(scene === "run-skills-replacement" ? 2 : 1);
+      await expect(skills.first()).toContainText("Skills: impeccable, codegraph");
+      await expect(members.first()).toHaveAttribute("title", /Skills: impeccable, codegraph/);
+      if (scene === "run-skills-missing") {
+        await expect(skills.first()).toContainText("codegraph (not installed)");
+        await expect(skills.first().locator(".warn")).toHaveText("codegraph (not installed)");
+        await expect(members.first()).toHaveAttribute("title", /codegraph \(not installed\)/);
+      } else {
+        await expect(skills.locator(".warn")).toHaveCount(0);
+      }
+      if (scene === "run-skills-replacement") {
+        await expect(members.filter({ hasText: "Replacement" }).locator(".r-member-skills")).toContainText("impeccable, codegraph");
+        await expect(section.locator(".r-member.retired .r-member-skills")).toContainText("impeccable, codegraph");
+      }
+    }
+    await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
+    await expectNoSideScroll(page);
+    const ref = `f19-${scene}-${width}-${theme}`;
+    await expect(section).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+    await expectLook(page, section, `${ref}.png`);
+  });
+}
+
 test.describe("F16.3 report member limits", () => {
   const scenes = ["limit-replaced", "limit-waiting", "limit-unknown-reset", "limit-two-replaced", "limit-lead-reassign", "limit-stopping", "retired-no-record"] as const;
   for (const scene of scenes) {

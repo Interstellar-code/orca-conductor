@@ -25,10 +25,12 @@ import type { Api } from "./api";
 import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
 import { intakeError } from "./intake";
 import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
+import type { DigestService } from "./digest";
 
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
   api: Api;
+  digest?: Pick<DigestService, "command">;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
   state(terminalId: string): string | null;
@@ -464,13 +466,13 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
   if (action === "route") return fail(`Route overrides require a verified owner. Run ${CLIENT_BIN} intake route in an interactive owner terminal.`);
   const allowed: Record<string, readonly string[]> = {
     add: ["kind", "details", "goes-to", "open-issue", "outcome"], resume: [], abandon: [], issues: ["filter", "search", "limit"],
-    send: ["outcome"], pending: [], sweep: [], automations: ["create"],
+    send: ["outcome"], pending: factory ? [] : ["all-projects"], sweep: [], automations: ["create"],
   };
   try {
     if (!action || !Object.hasOwn(allowed, action)) throw new Error("Usage: orca-conductor intake add|resume|abandon|issues|send|pending|sweep|automations.");
     for (const [name, value] of Object.entries(flags)) {
       if (name !== "project" && !allowed[action]!.includes(name)) throw new Error(`Unknown flag --${name} for intake ${action}.`);
-      if (name === "open-issue" || name === "create") {
+      if (name === "open-issue" || name === "create" || name === "all-projects") {
         if (value !== true) throw new Error(`--${name} does not take a value.`);
       } else if (value === true || (name !== "details" && name !== "search" && isBlankFlag(value))) {
         throw new Error(`--${name} needs a value.`);
@@ -539,7 +541,8 @@ async function handleIntake(request: ShimRequest, api: Api, { words, flags }: Ar
       }
       case "pending": {
         if (args.length) throw new Error("pending does not take positional arguments.");
-        const rows = factory ? null : await api.intakePending(project);
+        if (flags["all-projects"] && flags.project !== undefined) throw new Error("Use --project or --all-projects, not both.");
+        const rows = factory ? null : await api.intakePending(flags["all-projects"] ? { allProjects: true } : project);
         const result = rows ?? await api.factoryPending(project);
         const error = !result.work && !result.paused ? result.githubError : null;
         return intakeReply([
@@ -614,6 +617,33 @@ async function handleRouting(api: Api, cwd: string, { words, flags }: Args): Pro
   return ok([`${summary}: ${outcome.reason}`], result);
 }
 
+async function handleDigest(digest: ClientDeps["digest"], { words, flags }: Args): Promise<ShimResponse> {
+  if (words.length || Object.entries(flags).some(([name, value]) => !["send", "json"].includes(name) || value !== true)) {
+    return fail(`Usage: ${CLIENT_BIN} digest [--send] [--json]`);
+  }
+  if (!digest) return fail("Digest is not available in this worker.");
+  try {
+    const view = await digest.command(flags.send === true);
+    if (!view) return ok([flags.send ? "Nothing to report." : "No digest yet."], { digest: null });
+    const lines = [
+      `Daily digest · ${view.at}${view.late ? " · late" : ""}`,
+      `${view.counts.shipped} shipped, ${view.counts.waiting} waiting, ${view.counts.escalated} escalated`,
+      ...view.projects.flatMap((project) => [
+        "", project.name,
+        ...project.shipped.map((row) => `  Shipped: ${row.label} ${row.title}`),
+        ...project.waiting.map((row) => `  Waiting: ${row.label} ${row.title} · ${row.why}`),
+        ...project.escalated.map((row) => `  Escalated: ${row.label} ${row.title} · ${row.why}`),
+        ...(project.fallbackMoves ? [`  Fallback moves: ${project.fallbackMoves}`] : []),
+        ...(project.stallNudges ? [`  Stall nudges: ${project.stallNudges}`] : []),
+        ...(project.sections ?? []).flatMap((section) => [ `  ${section.title}`, ...section.lines.map((line) => `    ${line}`) ]),
+      ]),
+    ];
+    return ok(lines, { digest: view });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Runs one `orca-conductor` command. */
 export async function handleClient(request: ShimRequest, deps: ClientDeps): Promise<ShimResponse> {
   const { api } = deps;
@@ -685,6 +715,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   };
 
   switch (command) {
+    case "digest": return handleDigest(deps.digest, parsed);
     case "approval-records": {
       const project = text(flags.project);
       if (words.length || Object.keys(flags).some((flag) => flag !== "project") || (flags.project !== undefined && !project)) {
@@ -1005,6 +1036,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         if (!status.ok) return factoryFailure(status);
         return ok([
           status.paused ? `Factory paused${status.pausedSince ? ` since ${status.pausedSince}` : ""}.` : "Factory running.",
+          status.hold?.reason === "quiet-hours" ? `Quiet hours until ${new Date(status.hold.until).toTimeString().slice(0, 5)}` : null,
           `${status.heldCount} held · intake sweep ${status.sweep.state}`,
         ], status);
       }

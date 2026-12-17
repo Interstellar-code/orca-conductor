@@ -1,0 +1,74 @@
+- region "Skills":
+  - heading "Skills" [level=3]
+  - paragraph:
+    - text: What each agent can use, as Orca finds it on this Mac with
+    - code: orca skills installed
+    - text: . Give one to a role with its Skills switch in
+    - button "Teams › role"
+    - text: ", or to a stage on the"
+    - button "Workstreams canvas"
+    - text: .
+  - status: Mac 2 min ago
+  - button "Rescan"
+  - group "Agent":
+    - text: ""
+    - button "All"
+    - button "Claude" [pressed]
+    - button "Codex"
+    - button "Gemini"
+    - button "OpenCode"
+    - button "OMP"
+    - status: /7 of \d+ usable by Claude/
+  - table "Skills":
+    - rowgroup:
+      - row "Skill or tool Kind Agents that can use it Given to":
+        - columnheader "Skill or tool"
+        - columnheader "Kind"
+        - columnheader "Agents that can use it"
+        - columnheader "Given to"
+    - rowgroup:
+      - row "egm-draft EGM plugin for Claude Code Plugin skill Claude Not given to anyone":
+        - rowheader "egm-draft EGM plugin for Claude Code"
+        - cell "Plugin skill"
+        - cell "Claude"
+        - cell "Not given to anyone"
+      - row "egm-review EGM plugin for Claude Code Plugin skill Claude Not given to anyone":
+        - rowheader "egm-review EGM plugin for Claude Code"
+        - cell "Plugin skill"
+        - cell "Claude"
+        - cell "Not given to anyone"
+      - row "test-driven-development superpowers plugin for Claude Code Plugin skill Claude Not given to anyone":
+        - rowheader "test-driven-development superpowers plugin for Claude Code"
+        - cell "Plugin skill"
+        - cell "Claude"
+        - cell "Not given to anyone"
+      - row "archify Personal skills Skill Claude Not given to anyone":
+        - rowheader "archify Personal skills"
+        - cell "Skill"
+        - cell "Claude"
+        - cell "Not given to anyone"
+      - row "orca-cli Orca, bundled Skill Claude Codex Not given to anyone":
+        - rowheader "orca-cli Orca, bundled"
+        - cell "Skill"
+        - cell "Claude Codex"
+        - cell "Not given to anyone"
+      - row "orchestration Orca, bundled Skill Claude Codex plan-review · planner":
+        - rowheader "orchestration Orca, bundled"
+        - cell "Skill"
+        - cell "Claude Codex"
+        - cell "plan-review · planner":
+          - button "plan-review · planner"
+      - row "orca-conductor orca-skills repo Skill Claude Codex Not given to anyone":
+        - rowheader "orca-conductor orca-skills repo"
+        - cell "Skill"
+        - cell "Claude Codex"
+        - cell "Not given to anyone"
+  - status: "1 skill is given to a role or stage but not installed on this Mac: accessibility-review. A role starts without it and Activity says so; a stage where no agent of its team has it stops the item (Settings below). Install it, then Rescan."
+  - term: When a stage's skill is missing Stop only when no agent in the team can use it and the scan is trusted.
+  - definition:
+    - combobox "When a stage's skill is missing":
+      - option "Stop the item (recommended)" [selected]
+      - option "Start anyway and warn"
+  - paragraph:
+    - strong: "How a member gets its skills:"
+    - text: The names are included in its brief. Each agent uses the skills and tools available to it; Conductor does not install or enforce them.

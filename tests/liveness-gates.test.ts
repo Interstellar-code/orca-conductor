@@ -66,9 +66,9 @@ function driver(pass: Partial<GatePassDeps> = {}, engineDeps: Partial<EngineDeps
   return engine;
 }
 
-async function enter(block = "review") {
-  const item = await items.create({ title: block, projectId, kind: "bug", source: "manual" }, initial);
-  const entered = step({ ...project, itemId: item.id, projectId, at: initial }, null,
+async function enter(block = "review", owner = projectId) {
+  const item = await items.create({ title: block, projectId: owner, kind: "bug", source: "manual" }, initial);
+  const entered = step({ ...project, itemId: item.id, projectId: owner, at: initial }, null,
     { type: "enter", receiptId: `entry-${item.id}`, block, workstream, at: initial });
   return items.setFlowState(item.id, entered.state, entered.status, initial, { expectedRevision: 0, openVisit: { workstream, stage: block } });
 }
@@ -91,17 +91,17 @@ async function escalations(id: string) {
 
 it("runs the registered pass once per startup and tick and escalates the exact unresolved visit once", async () => {
   const item = await enter();
-  const clock = vi.fn(() => now);
-  const engine = driver({ clock });
+  const engine = driver();
   now = hour;
   await engine.tick(); // activate uses this same initial tick after recovery.
   const persisted = await items.get(item.id);
   expect(persisted).toMatchObject({ status: "escalated", flow: { visit: item.flow!.visit, awaiting: { code: "gate-timeout", at: hour } } });
   expect(currentVisit(persisted!)).toEqual(currentVisit(item));
-  expect(clock).toHaveBeenCalledTimes(1);
+  const next = await enter();
   await engine.tick();
-  expect(clock).toHaveBeenCalledTimes(2);
+  expect(await items.get(next.id)).toMatchObject({ status: "escalated", flow: { visit: next.flow!.visit, awaiting: { code: "gate-timeout", at: hour } } });
   expect(await escalations(item.id)).toMatchObject([{ projectId, itemId: item.id, data: { code: "gate-timeout" } }]);
+  expect(await escalations(next.id)).toMatchObject([{ projectId, itemId: next.id, data: { code: "gate-timeout" } }]);
 });
 
 it("reports one failed timeout check without losing the next item's escalation or audit", async () => {
@@ -128,14 +128,14 @@ it("runs the same pass immediately after Resume without timing out an approved h
   const item = await enter();
   await state.setPaused(projectId, true, initial);
   expect(await approve(item)).toMatchObject({ status: "open", flow: { held: { next: { block: "build" } } } });
-  const clock = vi.fn(() => now);
-  const engine = driver({ clock });
+  const other = await enter("review", "project-b");
+  const engine = driver();
   now = later;
   await engine.resume(projectId, (await state.prepareResumeId(projectId, "resume"))!);
-  expect(clock).toHaveBeenCalledTimes(1);
+  expect(await items.get(other.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "gate-timeout", at: later } } });
+  expect(await escalations(other.id)).toMatchObject([{ projectId: "project-b", data: { code: "gate-timeout" } }]);
   expect(await items.get(item.id)).toMatchObject({ status: "open", flow: { clockFrom: later, held: { next: { block: "build" } } } });
   await engine.tick();
-  expect(clock).toHaveBeenCalledTimes(2);
   expect(await items.get(item.id)).toMatchObject({ flow: { block: "build", gateOutcome: { decision: "approved" } } });
   expect(await escalations(item.id)).toEqual([]);
 });

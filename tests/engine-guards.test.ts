@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGateService } from "../src/worker/gates";
+import { createQuietReconciler } from "../src/worker/start-hold";
 import { StageRefused } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -120,6 +121,39 @@ async function limitedStage() {
     from, to, hold: false, reason: "Lead hit its limit", at: initial } as const;
   return { item, runs, busy, closeLead, replacement, input };
 }
+
+it.each([
+  ["recover", "roots"], ["tick", "roots"], ["recover", "checkpoint"], ["tick", "checkpoint"],
+] as const)("%s restores a parked run's fence even when quiet %s fails", async (entry, failure) => {
+  const { item, runs, replacement, input } = await limitedStage();
+  vi.spyOn(runs, "mutate").mockRejectedValueOnce(new Error("Interrupted before recording the run fence"));
+  await expect(driver({ replacement }).handle(item.id, { ...input, hold: true, to: null }))
+    .rejects.toThrow("Interrupted before recording the run fence");
+  expect(await items.get(item.id)).toMatchObject({ status: "waiting", flow: { awaiting: { code: "decision-held", runId: input.runId } } });
+
+  const reopened = new Store(namespace);
+  await reopened.load();
+  expect(reopened.get(input.runId)?.restarting).toBeFalsy();
+  const queued = await enter("team");
+  const start = vi.fn();
+  const checkpoint = join(namespace, "quiet-hours.json");
+  if (failure === "checkpoint") await writeFile(checkpoint, "{", { mode: 0o600 });
+  const rootError = new Error("Cannot list local factory projects");
+  const engine = driver({ replacement: { ...replacement, runs: reopened }, start, quiet: {
+    roots: async () => {
+      if (failure === "roots") throw rootError;
+      return [{ projectId, root }];
+    },
+    read: async () => current.settings.quietHours,
+    reconcile: createQuietReconciler({ dir: namespace, items, events: log }),
+  } });
+
+  await expect(engine[entry]()).rejects.toThrow(failure === "roots" ? rootError.message : SyntaxError);
+  expect(reopened.get(input.runId)).toMatchObject({ status: "active", restarting: true });
+  expect(start).not.toHaveBeenCalled();
+  expect((await items.get(queued.id))?.flow?.pendingEffect?.started).toBeFalsy();
+  if (failure === "checkpoint") expect(await readFile(checkpoint, "utf8")).toBe("{");
+});
 
 it("keeps a busy replacement pending and fences the predecessor's close from the observer", async () => {
   const { item, runs, busy, replacement, input } = await limitedStage();

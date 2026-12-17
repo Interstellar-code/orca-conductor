@@ -17,7 +17,7 @@ import { handleClient, type ClientDeps } from "../src/worker/client";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import { startAllowed } from "../src/worker/gates-settings";
+import { startAllowed } from "../src/worker/start-hold";
 import { createGithubClient, type GhRunner } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
@@ -189,7 +189,7 @@ it("claims nothing while the factory is paused, exits the precheck non-zero, and
   expect(await intakeService.pending({ projectId })).toMatchObject({ work: true, count: 2, paused: false });
 
   expect(await factoryState.setPaused(projectId, true, at)).toMatchObject({ ok: true, changed: true });
-  expect(await startAllowed(factoryState, projectId, at)).toBe(false);
+  expect(await startAllowed({ state: factoryState }, projectId, new Date(at))).toBe(false);
 
   // The paused sweep waits: it claims no issue and no request, and routes nothing.
   const paused = await run("sweep");
@@ -210,13 +210,13 @@ it("claims nothing while the factory is paused, exits the precheck non-zero, and
   // A pending Resume keeps the fence closed: the sweep still waits.
   const resumeId = (await factoryState.prepareResumeId(projectId, "resume-1"))!;
   expect(await factoryState.beginResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
-  expect(await startAllowed(factoryState, projectId, later)).toBe(false);
+  expect(await startAllowed({ state: factoryState }, projectId, new Date(later))).toBe(false);
   expect(await run("sweep")).toMatchObject({ exitCode: 4 });
   expect(receipt.route).not.toHaveBeenCalled();
   expect(await workItems.all()).toEqual([]);
 
   expect(await factoryState.finishResume(projectId, resumeId, later)).toMatchObject({ ok: true, changed: true });
-  expect(await startAllowed(factoryState, projectId, later)).toBe(true);
+  expect(await startAllowed({ state: factoryState }, projectId, new Date(later))).toBe(true);
 
   // The first sweep after Resume takes the work that waited.
   const resumed = await run("sweep");

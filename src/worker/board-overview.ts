@@ -2,14 +2,14 @@ import type { BoardOverviewView, OverviewGroup, OverviewTeam, OverviewTeamState 
 import type { FactorySettings } from "../shared/factory-settings";
 import { defaultFactorySettings } from "../shared/factory-settings";
 import { classifyEdges } from "../shared/overview-edges";
-import type { ApprovalCounts, EventsQuery, FactoryEventPage, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
+import type { ApprovalCounts, EventsQuery, FactoryEventPage, FactoryStartHoldView, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { projectDirectRuns, type BoardRunRow } from "./board-runs-api";
 
 interface Scope { projectId: string | null; projectName: string | null; root: string | null; allProjects: boolean; reason: "no-focused-project" | null }
 type Project = { projectId: string; projectName: string; root: string };
 type Run = Pick<RunListEntry, "id" | "projectId" | "tasks" | "limitWait">;
-type Automation = Omit<BoardOverviewView["automation"], "everyMinutes">;
+type Automation = Omit<BoardOverviewView["automation"], "everyMinutes" | "quietUntil" | "stallWatchEnabled"> & { hold: FactoryStartHoldView | null };
 
 /** Read-only ports: the caller resolves a root checkout and supplies the existing project readers. */
 export interface OverviewDeps {
@@ -142,7 +142,11 @@ export function createOverviewApi(deps: OverviewDeps) {
     base.intake.manual.enabled = settings.intake.manual.enabled;
     base.conductor.reworkLimit = settings.gates.reworkLimit;
     base.you = { waiting: approvals.waitingOnYou, approvedToday: approvals.approvedToday.byYou };
-    base.automation = { ...automation, everyMinutes: settings.intake.sweepMinutes, nextAt: automation.paused ? null : automation.nextAt };
+    const { hold, ...sweep } = automation;
+    const quietUntil = !sweep.paused && hold?.reason === "quiet-hours" ? hold.until : null;
+    base.automation = { ...sweep, everyMinutes: settings.intake.sweepMinutes,
+      stallWatchEnabled: settings.stallWatch?.enabled ?? true, quietUntil,
+      nextAt: sweep.paused || quietUntil ? null : sweep.nextAt };
     base.directRuns = direct.value;
     base.errors = { events: events.error, teams: teams.error, directRuns: direct.error };
     if (teams.value) {

@@ -14,8 +14,11 @@ export function Unsaved({ draft, path, saved }: Pick<FieldProps, "draft" | "path
 export function Switch({ draft, path, label, disabled }: FieldProps) {
   return <button type="button" className="bs-switch" role="switch" aria-label={label} aria-checked={Boolean(draft.read(path))} disabled={disabled} onClick={() => draft.change(path, !draft.read(path))} />;
 }
-export function TextField({ draft, path, label, disabled }: FieldProps) {
-  return <input className="bs-input" aria-label={label} aria-invalid={!!draft.error(path)} value={String(draft.read(path) ?? "")} disabled={disabled} onChange={event => draft.change(path, event.target.value)} />;
+export function TextField({ draft, path, label, disabled, size, placeholder }: FieldProps & { size?: number; placeholder?: string }) {
+  return <input className="bs-input" aria-label={label} aria-invalid={!!draft.error(path)} value={String(draft.read(path) ?? "")} disabled={disabled} size={size} placeholder={placeholder} onChange={event => draft.change(path, event.target.value)} />;
+}
+export function TimeField(props: FieldProps) {
+  return <TextField {...props} size={5} placeholder="HH:MM" />;
 }
 export function SelectField({ draft, path, label, disabled, choices }: FieldProps & { choices: readonly { value: string | number | null; label: string }[] }) {
   const value = draft.read(path) as string | number | null;

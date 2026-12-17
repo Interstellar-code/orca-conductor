@@ -27,8 +27,7 @@ export const boardRouteSchema = z.discriminatedUnion("tab", [
   z.strictObject({ tab: z.literal("teams"), team: id, step: z.int().nonnegative().optional(), projectId: id }),
   z.strictObject({ tab: z.literal("runs"), run: id, start: flag }),
   z.strictObject({ tab: z.literal("archive"), run: id }),
-  // M5 F18 adds digest navigation and its decoding.
-  z.strictObject({ tab: z.literal("activity"), item: id, run: id, kind: id }),
+  z.strictObject({ tab: z.literal("activity"), item: id, run: id, kind: id, digest: z.string().min(1).optional() }),
   z.strictObject({ tab: z.literal("settings"), section: id, command: id, new: flag }),
 ]);
 
@@ -155,7 +154,7 @@ export interface BoardOverviewView {
   intake: { github: { enabled: boolean; label: string | null; today: number }; manual: { enabled: boolean; today: number } };
   conductor: { routedToday: number; handoffsToday: number; reworkLimit: number };
   you: { waiting: number; approvedToday: number };
-  automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean };
+  automation: { name: string; everyMinutes: number; state: "ran" | "skipped" | "error" | "never"; reason: string | null; lastRunAt: string | null; nextAt: string | null; paused: boolean; quietUntil?: string | null; stallWatchEnabled?: boolean };
   groups: OverviewGroup[];
   directRuns: OverviewDirectRun[];
   edges: OverviewEdge[];

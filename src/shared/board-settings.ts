@@ -13,7 +13,7 @@ const text = (value: unknown): string => Array.isArray(value) ? (value.length ? 
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
 const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 const agentId = FactorySettingsSchema.shape.agents.unwrap().keyType;
 const agentSegment = (segment: string) => agentId.safeParse(segment).success;
@@ -37,6 +37,8 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     path: ["agents", agentSegment, field], section: "agents",
     label: ([, agent]: SettingsPath) => `${Object.hasOwn(agentNames, agent!) ? agentNames[agent!] : agent} ${label}`, valueText,
   })),
+  { path: ["agents", agentSegment, "atOnce"], section: "agents",
+    label: ([, agent]) => `${agent} at once`, valueText: (value) => value == null ? "No cap" : String(value) },
   { path: ["fallbacks", (segment) => fallbackModelKey.safeParse(segment).success], section: "agents",
     label: (path) => `${modelLabel(path[1]!)} fallbacks`,
     valueText: (value) => Array.isArray(value) && value.length ? value.map(modelLabel).join(", ") : text(value) },
@@ -53,6 +55,18 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
     [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value: unknown) => value === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
+    [["quietHours", "enabled"], "automations", "Quiet hours", text],
+    [["quietHours", "from"], "automations", "Quiet hours from", text],
+    [["quietHours", "to"], "automations", "Quiet hours to", text],
+    [["stallWatch", "enabled"], "automations", "Stall watch", text],
+    [["stallWatch", "silentMinutes"], "automations", "Stall watch after", (value: unknown) => `${value} min`],
+    [["notifications", "gateWaits"], "notifications", "A gate waits for me", text],
+    [["notifications", "escalations"], "notifications", "An item escalates", text],
+    [["notifications", "escalationIssueComment"], "notifications", "Also comment on the GitHub issue", text],
+    [["notifications", "limits"], "notifications", "An agent runs out of credits", text],
+    [["notifications", "duringQuietHours"], "notifications", "During quiet hours", (value: unknown) => value === "send" ? "Send at once" : "Hold until the hours end"],
+    [["digest", "enabled"], "notifications", "Something ships", text],
+    [["digest", "at"], "automations", "Daily digest at", text],
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
@@ -70,7 +84,6 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
-  notifications: "F18",
   commands: "F20",
   uitest: "F21",
 } as const;
@@ -163,10 +176,15 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
 type LimitMessage = "phrase_length" | "phrase_count" | "phrase_duplicate" | "chain_count" | "chain_duplicate";
 
 export function settingsMessage({ path, code }: SettingsIssue): {
-  key: `board.settings.err.${SettingsIssue["code"] | LimitMessage}`;
+  key: `board.settings.err.${SettingsIssue["code"] | LimitMessage}` | `board.settings.automations.quiet${"TimeFormat" | "DifferentTimes"}`;
   params?: Record<string, string | number>;
 } {
   const key = `board.settings.err.${code}` as const;
+  if (path[0] === "quietHours" && (path[1] === "from" || path[1] === "to")) {
+    if (code === "bad_format") return { key: "board.settings.automations.quietTimeFormat" };
+    if (code === "not_allowed") return { key: "board.settings.automations.quietDifferentTimes" };
+  }
+  if (path[0] === "digest" && path[1] === "at" && code === "bad_format") return { key: "board.settings.automations.quietTimeFormat" };
   if (samePath(path, labelPath) && (code === "too_short" || code === "too_long")) return { key, params: { min: 1, max: 50 } };
   if (samePath(path, repositoryPath) && code === "bad_format") return { key, params: { example: "Interstellar-code/orca-conductor" } };
   if (path[0] === "agents" && path[2] === "limitPhrases") {

@@ -64,6 +64,26 @@ function launched(kind: "start-stage" | "run-command"): LaunchReceipt {
     : { kind: "command", handle: { terminalId: "terminal-1", token: "token-1", line: "printf done", startedAt: Date.parse(initial), timeoutMinutes: 10 } };
 }
 
+it.each([
+  [undefined, "Stage Build started with team builder"],
+  ["with skills not installed on this Mac: qa; could not check OMP", "Started Build with skills not installed on this Mac: qa; could not check OMP"],
+  ["could not check OMP", "Started Build; could not check OMP"],
+] as const)("records exactly one stage start with receipt warnings %s", async (skillWarnings, text) => {
+  const { item } = await route("Stage warnings");
+  const receipt: LaunchReceipt = { kind: "stage", leadId: "lead-1", workspacePath: root, ...(skillWarnings && { skillWarnings }) };
+  const start = vi.fn<NonNullable<EngineDeps["start"]>>().mockRejectedValueOnce(new Error("worker interrupted after launch"));
+  await expect(createEngine(deps({ start })).tick()).rejects.toThrow("worker interrupted");
+  const restarted = createEngine(deps({ start, lookup: async () => ({ status: "accepted", receipt }) }));
+  await restarted.tick();
+  await restarted.tick();
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(await actions(item.id, "stage-started")).toEqual([expect.objectContaining({
+    text,
+    data: { team: "builder", round: 1, ...(skillWarnings && { skillWarnings }) },
+  })]);
+  expect((await items.routeSnapshot(item.id))?.launch?.receipt).toEqual(receipt);
+});
+
 function effectOf(id: string) {
   return items.get(id).then((item) => {
     const effect = item?.flow?.pendingEffect;

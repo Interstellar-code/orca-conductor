@@ -24,6 +24,7 @@ import type { ShimRequest, ShimResponse } from "../shared/ipc";
 import { TEMPLATE_V1 } from "../shared/plan-template";
 import { cutText } from "../shared/text";
 import { closableMembers, openRole, roleGate, waitingOnRole } from "../shared/role-start";
+import { skillStatus, type SkillsScan } from "../shared/skills";
 import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { defaultFactorySettings, type FactorySettings } from "../shared/factory-settings";
@@ -123,18 +124,21 @@ export interface MemberLimitsDeps {
 }
 
 let memberLimits: MemberLimitsDeps | undefined;
+let skillsSnapshot: (() => SkillsScan) | undefined;
 const LIMIT_CLAIMS_HELD = "Your usage limit is still pending. Your tasks and claims stay with you until this turn settles or the wait ends.";
 const limitRecovery = new Set<string>();
 const chatMisses = new Map<string, number>();
 const scopedChatMisses = new Map<string, number>();
 const closingLeads = new Set<string>();
 
-export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team", approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps): void {
+export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team",
+  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan): void {
   adapterRef = adapter;
   store = runs;
   readTeamRef = readTeam;
   approvalKickoff = approvals;
   memberLimits = limits;
+  skillsSnapshot = snapshot;
   chatMisses.clear();
   scopedChatMisses.clear();
   roleChecks = commands && createRoleStartCheck({ store: runs, commands, settings: readFactorySettings,
@@ -394,7 +398,8 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
  * Orca's own launch takes the model; where it refuses one for an agent (pi before 1.4.261), the agent is started in a
  * terminal and the launch hook adds the CLI's own model flags, after resolving the model against the agent's list.
  */
-async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<{ agentId: string; title: string; continued: boolean; surface: Surface; note: string | null }> {
+async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<
+  Pick<RunMember, "agentId" | "title" | "skills" | "skillsMissing"> & { continued: boolean; surface: Surface; note: string | null }> {
   const leadId = run.leadAgentId;
   const valid = () => admitsAgentWork(run, ctx.lead);
   if (!valid()) throw new Error("The run is no longer admitting members.");
@@ -406,7 +411,9 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     const sent = await sendMember(existing, prompt, valid);
     if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
-    return { agentId: existing, title: store.member(existing)?.title ?? spec.name, continued: true, surface: store.member(existing)?.surface ?? "terminal", note: null };
+    const record = store.member(existing);
+    return { agentId: existing, title: record?.title ?? spec.name, continued: true, surface: record?.surface ?? "terminal", note: null,
+      skills: record?.skills, skillsMissing: record?.skillsMissing };
   }
   // Named after its role; a lead's second member of a role (a retired one's successor) gets a number.
   const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === leadId).map((entry) => entry.title));
@@ -416,7 +423,11 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   const strictModel = !!run.roleRuntime?.[key(spec.name)];
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const launchedFor = { runId: run.id, runCreatedAt: run.createdAt, leadCreatedAt: ctx.lead.createdAt, launchId };
-  const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort, surface: wanted, title, launchedFor };
+  const skills = spec.skills?.names ?? [];
+  const scan = skills.length ? skillsSnapshot?.() ?? null : null;
+  const skillsMissing = skills.filter((name) => skillStatus(scan, spec.agent, name) === "missing");
+  const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort,
+    surface: wanted, title, launchedFor, skills, skillsMissing };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   if (!valid() || !await store.admitAgentEffect(run, { kind: "launch", id: launchId, name: `${title} launch` })) {
     throw new Error("The run is no longer admitting members.");
@@ -454,6 +465,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     }
   }
   if (started.note) notes.push(launchNoteText(spec.agent, started.note));
+  if (skillsMissing.length) notes.push(`${title}: skills not installed on this Mac: ${skillsMissing.join(", ")}.`);
   const { terminalId } = started;
   const ran = started.surface;
   const prior = store.member(terminalId);
@@ -468,7 +480,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   if (!valid()) throw new Error("The member launch belongs to a run that is no longer active.");
   void orca().rename(terminalId, title);
   seenWorking.delete(terminalId);
-  return { agentId: terminalId, title, continued: false, surface: ran, note: notes.join(" ") || null };
+  return { agentId: terminalId, title, continued: false, surface: ran, note: notes.join(" ") || null, skills, skillsMissing };
 }
 
 /** What a retried launch gave up (the model, or the terminal), for the lead and the run's report. */
@@ -1060,6 +1072,9 @@ async function staff(runId: string): Promise<void> {
       const title = memberTitle(spec.name, store.members().filter((entry) => entry.leadTerminalId === ready.leadAgentId).map((entry) => entry.title));
       if (replacement && ready.pendingAgentEffects?.some((effect) => effect.name === `${title} launch`)) continue;
       launchingFallback = !!replacement;
+      const swap = replacement && ready.swaps?.findLast((entry) => entry.outcome === "swapped" && entry.role && key(entry.role) === key(roleName));
+      const priorSkills = swap && !swap.toAgentId && swap.fromAgentId ? memberOf(ready, swap.fromAgentId)?.skills : undefined;
+      if (priorSkills) spec = { ...spec, skills: priorSkills.length ? { ...spec.skills, mode: spec.skills?.mode ?? "add", names: priorSkills } : undefined };
       const started = await dispatchForRun(ctx, ready, spec, P.teamKickoffPrompt(ready, ready.brief, rosterOf(ctx, ready, [spec]), spec, headerFor(spec)));
       launchingFallback = false;
       if (!started) continue;
@@ -1068,10 +1083,13 @@ async function staff(runId: string): Promise<void> {
         // New work after the lead was told the run finished opens a new round, so the lead hears back again.
         const reopened = roundComplete(latest) && latest.notifiedRound >= latest.round ? { ...latest, round: latest.round + 1, rounds: Math.max(latest.rounds, latest.round + 1) } : latest;
         const at = now();
-        const member = upsertMember(staffedInitialRole(reopened, roleName), { role: roleName, agentId: started.agentId, title: started.title, task: "" }, at);
+        const member = upsertMember(staffedInitialRole(reopened, roleName), { role: roleName, agentId: started.agentId, title: started.title,
+          task: "", skills: started.skills, skillsMissing: started.skillsMissing }, at);
         const next = replacement && replacement === latest.roleRuntime?.[key(roleName)] ? linkSwapSuccessor(member, roleName, started.agentId, at) : member;
         if (next !== member) linked = next.swaps?.findLast((swap) => swap.toAgentId === started.agentId);
-        return addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note", text: `${memberName({ title: started.title, role: roleName })} joined the run for its open tasks.`, to: [], files: [] }, at).run;
+        const note = `${memberName({ title: started.title, role: roleName })} joined the run for its open tasks.`;
+        return addPost(next, { author: "lead", agentId: run.leadAgentId, kind: "note",
+          text: started.note ? `${note} ${started.note}` : note, to: [], files: [] }, at).run;
       });
       if (!started.continued) await attachWorker(ctx, joined, started, spec);
       if (linked) await emitSwap(joined, linked, spec.fallback && modelKey(spec.fallback) === modelKey(spec) ? "role" : "project");
@@ -2497,7 +2515,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         const header = headerFor(spec);
         try {
           const started = await dispatch(ctx, run, spec, P.delegationTaskPrompt(run, header ? `${header}\n\n${task}` : task, spec.name));
-          run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title, task }, now()), spec.name, started.agentId, started.title, task));
+          run = await store.mutate(run.id, (current) => mirrorTask(upsertMember(current, { role: spec.name, agentId: started.agentId, title: started.title,
+            task, skills: started.skills, skillsMissing: started.skillsMissing }, now()), spec.name, started.agentId, started.title, task));
           run = await store.log(run.id, [contextEvent(started.agentId, spec, started.continued)]);
           lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
           if (started.note) lines.push(`  ${started.note}`);
@@ -2818,7 +2837,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
                 lines.push(`- ${spec.name}: staffing held until the factory can start members`);
                 continue;
               }
-              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title, task: "" }, now()));
+              run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title,
+                task: "", skills: started.skills, skillsMissing: started.skillsMissing }, now()));
               lines.push(`- ${memberLine(started.title, spec)}: ${started.continued ? "continued" : "started"}`);
               if (started.note) lines.push(`  ${started.note}`);
               const attached = started.continued ? null : await attachWorker(ctx, run, started, spec);
