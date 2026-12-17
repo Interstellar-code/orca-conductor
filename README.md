@@ -114,6 +114,21 @@ orca-conductor sessions | status <lead> | mode <lead> <mode> | end <lead>
 `runs` lists every run on this machine, whichever lead started it, live and archived: newest first, one line per run, ending with the `--cursor` to pass for the next page. `--scope` picks live (the default), archived or all; `--status`, `--outcome`, `--lead` and `--project` filter it; `--limit` sets the page size (1 to 200, default 50). An archived run needs no file read: the list comes from the live runs in memory and the archive's index.
 `items` lists the factory's work items, newest first: one line with the item's label, status, title, current stage, project and run count; it takes `--status`, `--kind`, `--project <path>` and `--limit <n>`. `events` lists the factory's event log, newest first: one line with the kind, text, detail line, item and run; it takes `--limit`, `--item <id>`, `--run <id>`, `--kind <kind>` and `--before <id>`, and a page with more events ends with a `More: orca-conductor events …` line you can run to get the next page. Neither command writes.
 
+### Skills scan
+
+Conductor reads installed skills and Orca-registered MCP server names on this Mac. It keeps a machine-wide scan in `~/.orca-conductor/skills-scan.json`, including its scan time; it does not save skill contents, MCP commands, URLs, environment variables, or sign-ins. The worker scans in the background at startup. In **Factory Board › Settings › Skills**, see which agents can use each name and which roles or stages name it. Select **Rescan** after installing or changing a skill or server. A failed scan reports the problem and retains the previous entries rather than treating them as absent.
+
+```sh
+orca-conductor skills [--project <id|path>] [--json]
+orca-conductor skills rescan [--project <id|path>] [--json]
+```
+
+Without `--project`, the commands show the machine scan without project assignments. MCP entries cover only servers registered in Orca: an unlisted server is unknown, not necessarily missing.
+
+Before a stage with skills starts, Conductor refreshes a missing or older-than-30-minute scan, waiting up to 15 seconds. With `skills.stageCheck` set to `"escalate"` (the default), a trusted scan that shows a stage skill missing for every agent in the team stops the item with a `skill-missing` card in sidebar **Approvals**. Install the skill, **Rescan**, then choose **Retry** on the card; Rescan alone does not restart the item. **Take over** is also available. In **Settings › Skills**, choose **Start anyway and warn** to set `skills.stageCheck` to `"warn"`; select **Review changes** and confirm in the sidebar to save it.
+
+A partially missing skill, an unreadable or stale scan, or a replacement launch warns instead of stopping. Activity says **could not check** when an agent or name cannot be checked. A role's own missing skills or MCP servers never stop a stage: the role warns, and the names remain in the member's instructions. The run report shows skills recorded when each member started and marks those known to be missing.
+
 ### Model usage limits
 
 Conductor watches the visible terminal screen or latest assistant message when a lead or member stops working. The built-in phrases for Claude, Codex, Gemini, OpenCode and OMP come from [captured or documented CLI messages](https://github.com/Interstellar-code/orca-conductor/blob/main/docs/plans/M5S2-LimitsSpike.findings.md). Claude and Codex also need a failed turn for a phrase to count; a successful turn never counts. Two member start failures on the same model within 30 minutes can also flag a limit. That is a guess, not proof of exhausted credits.
@@ -237,7 +252,7 @@ The following sections have defaults even when absent. Sections at their default
 - `notifications` (default `{ "gateWaits": true, "escalations": true, "limits": true, "escalationIssueComment": false, "duringQuietHours": "hold" }`).
 - `skills` (default `{ "stageCheck": "escalate" }`).
 
-Digest, notifications and skills settings are reserved for later features; their presence does not enable those features in this build. See [Quiet hours and stall watch](#quiet-hours-and-stall-watch) for the active automation settings.
+Digest and notifications settings are reserved for later features; their presence does not enable those features in this build. See [Skills scan](#skills-scan) and [Quiet hours and stall watch](#quiet-hours-and-stall-watch) for active settings.
 
 Pause state is stored separately per project in `~/.orca-conductor/factory-state.json`. A valid pause stops claims and background audit replay. `intake pending`, `factory pending`, and `intake sweep` exit `4` ("The factory is paused, so the sweep waits."). Explicit Add and Send still work and can record their own confirmed effects. Corrupt or unreadable pause or settings state fails closed with exit `1`; a precheck may record an operational error without replaying intake audits.
 
@@ -264,7 +279,7 @@ A gate that waits past its `timeoutHours` escalates: it never approves on its ow
 
 Approving a **release**-purpose gate ships the item only when its approved target is a team stage and `gates.runReleaseStage` is `false`. Any other approved target follows its own edge: Support's Release gate goes on to `End`, and a custom Release edge to a command runs that command. With `gates.runReleaseStage` set to `true`, the Release team stage runs first. Only the engine emits `shipped`, and only after the work actually shipped.
 
-**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, and **Held for you**; a limit or agent-off retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
+**Rework limit and Retry.** The rework limit counts the rounds for one workstream and block together: the entering link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default `2`). A machine-driven loop that fails past the limit escalates the item instead of looping. On a `rework-limit` escalation, **Retry** adds exactly one extra round (shown as `extra`) on top of the base limit and says which round it starts ("Round 3, one past the limit"). Retry is also available for `command-stopped`, `out-of-credits`, `agent-off`, `skill-missing`, and **Held for you**; a limit, agent-off or skill-missing retry does not add a round. A Retry needs the owner's verified authority; a stale or direct Retry is refused without changing anything.
 
 **Escalate after.** `gates.escalateAfterHours` (default `4`, range `1`–`168`) is how long an item may sit in one stage before the engine tick escalates it once (`stage-time`). The team is not stopped, and the escalation waits for you. [Stall watch](#quiet-hours-and-stall-watch) is a separate limit for a silent team.
 
