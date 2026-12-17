@@ -136,7 +136,7 @@ function FixtureBoard({ projectId }: { projectId: string }) {
     selection === "all" ? { allProjects: true } : selection === "project" && project ? { projectId } : null,
   [selection, project, projectId]);
   const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects);
-  const bulk = useBulkFactory(selection === "all", projects, data, loading, refreshKey, refresh);
+  const bulk = useBulkFactory(scope, projects, data, loading, refreshKey, refresh);
   const now = useNow();
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation}
     scope={scope ?? { projectId }} refreshKey={refreshKey}

@@ -53,7 +53,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     }
     refresh();
   };
-  const bulk = useBulkFactory(selection === "all", projects ?? noProjects, data, loading || readingCatalog, refreshKey, refreshScope);
+  const bulk = useBulkFactory(scope, projects ?? noProjects, data, loading || readingCatalog, refreshKey, refreshScope);
   const now = useNow();
   useEffect(() => {
     if (projects || error) return;

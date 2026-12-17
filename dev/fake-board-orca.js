@@ -377,14 +377,20 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return null;
           case "api.openConductorPanel":
             if (params.get("open-panel") === "error" || scenario === "bulk-open-error" || scenario === "notifications-saving") throw new Error("Sidebar unavailable.");
-            return null;
+            return window.__openFactoryReviewPanel?.() ?? null;
+          case "api.boardOverviewTip":
+            if (params.get("tip") === "read-error" || (params.get("tip") === "save-error" && input.dismissed)) throw new Error("Could not access tip preference.");
+            if (input.dismissed === true) localStorage.setItem("fake.board.overviewTipDismissed", "true");
+            return localStorage.getItem("fake.board.overviewTipDismissed") === "true";
           case "api.bulkFactoryBusy": return bulkBusy;
           case "api.proposeBulkFactory": {
-            if (bulkBusy || Object.keys(input).length !== 1 || !["pause", "resume"].includes(input.action) || !allProjects) throw new Error("Invalid bulk factory proposal.");
+            const validScope = input.projectId === undefined ? allProjects && Object.keys(input).length === 1
+              : fixture.projects.some(({ projectId }) => projectId === input.projectId) && Object.keys(input).length === 2;
+            if (bulkBusy || !validScope || !["pause", "resume"].includes(input.action)) throw new Error("Invalid bulk factory proposal.");
             bulkBusy = true;
             emit("bulk-factory-review-changed", null);
             try {
-              const result = await window.__requestBulkFactory(input);
+              const result = await window.__requestBulkFactory(input, allProjects);
               for (const { projectId, paused } of result?.projects ?? []) {
                 if (paused !== null) bulkStatuses.set(projectId, paused);
               }

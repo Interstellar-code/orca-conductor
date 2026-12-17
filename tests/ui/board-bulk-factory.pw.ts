@@ -94,7 +94,7 @@ for (const width of BOARD_WIDTHS) {
     expect((await requests(page)).filter(({ name }) => name === "api.proposeBulkFactory")).toHaveLength(2);
     await page.getByRole("tab", { name: "This project" }).click();
     await expect(toggle(page)).toHaveCount(0);
-    await expect(root(page)).toContainText("Resume is unavailable here.");
+    await expect(page.getByRole("button", { name: "Resume factory", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 

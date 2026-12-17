@@ -1291,7 +1291,8 @@ export const STRINGS = {
     "pauseAll": "Pause all projects",
     "resumeAll": "Resume all projects",
     "mixed": "Paused {{paused}} of {{total}}",
-    "resumeUnavailable": "Resume is unavailable here.",
+    "declined": "You declined in the sidebar. Nothing was changed.",
+    "focusProject": "Focus this project or select All projects to approve.",
     "review": "Review factory changes",
     "reviewSidebar": "Review this action in the Conductor sidebar.",
     "approve": "Approve",
@@ -1822,6 +1823,10 @@ export const STRINGS = {
     }
    },
    "overview": {
+    "tip": "The conductor takes in issues and ideas, routes each one to a workstream, starts the team for each stage and stops at the gates that need you. Open Workstreams to see every work item stage by stage.",
+    "hideTip": "Hide this tip",
+    "tipReadError": "Could not load the overview tip preference.",
+    "tipSaveError": "Could not save the overview tip preference.",
     "flow": "Factory flow",
     "description": "Who hands what to whom. Arrows show the direction; a moving dot is a hand-off in the last 30 seconds. Select a node to open it: intake opens the Inbox, You opens Approvals, a team opens its run.",
     "numbers": "Factory flow in numbers",
