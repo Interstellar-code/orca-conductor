@@ -64,6 +64,7 @@ import { IntakeSweep, intakeRoutingReceipt } from "./intake-sweep";
 import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
+import { createGithubClient } from "./github";
 import { createNotifier } from "./notify";
 import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
@@ -415,7 +416,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
 
     const notifier = createNotifier({
-      adapter, eventLog, store: workItems, stateDir: store.dir, now: () => new Date(),
+      adapter, eventLog, store: workItems, stateDir: store.dir, now: () => new Date(), log,
+      github: ({ repository, cwd }) => createGithubClient({ repository, cwd }),
+      projectPath: async (projectId) => {
+        const selected = await factoryRoot(adapter, { projectId });
+        return selected.ok ? selected.root : undefined;
+      },
       readSettings: async (projectId) => {
         const selected = await factoryRoot(adapter, { projectId });
         if (!selected.ok) return undefined;

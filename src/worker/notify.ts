@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { FactorySettings } from "../shared/factory-settings";
-import { defaultNotifications, notifyAction, notifyText, summaryText, type OutboxEntry } from "../shared/notify";
+import { defaultNotifications, notifyAction, notifyText, summaryText, whyText, type OutboxEntry } from "../shared/notify";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
-import { compareTimestamps, EVENT_ID, type FactoryEvent } from "../shared/work-items";
+import { compareTimestamps, EVENT_ID, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
 import type { EventLog } from "./event-log";
+import type { GithubClient, GithubClientOptions } from "./github";
 import type { WorkItems } from "./work-items";
 
 const minute = 60_000;
@@ -22,11 +23,20 @@ const outboxEntrySchema = z.object({
 });
 type Entry = z.output<typeof outboxEntrySchema> & OutboxEntry;
 type AlertEntry = Entry & { kind: "gate" | "escalation" | "limit" };
+const commentSchema = z.object({
+  state: z.enum(["pending", "done", "failed"]), repository: z.string().nullable(), number: z.number().nullable(),
+  body: z.string(), projectId: z.string().nullable(), itemId: z.string(), due: z.number(),
+  tries: z.int().nonnegative(), finishedAt: z.number().optional(),
+});
+type Comment = z.output<typeof commentSchema>;
 const stateSchema = z.object({
   lastEventId: z.string().regex(EVENT_ID).nullable(),
   outbox: z.array(outboxEntrySchema),
+  comments: z.record(z.string().regex(EVENT_ID), commentSchema).default({}),
 });
 type State = z.output<typeof stateSchema>;
+
+type CommentClient = Pick<GithubClient, "listComments" | "addComment">;
 
 export interface NotifierDeps {
   adapter: { notify(title: string, body: string): Promise<{ ok: true } | { ok: false; error: string }> };
@@ -34,9 +44,27 @@ export interface NotifierDeps {
   store: Pick<WorkItems, "get">;
   readSettings(projectId: string): Promise<FactorySettings | undefined>;
   quietNow(projectId: string, now: Date): Promise<{ active: boolean; until: string | null }>;
+  github?: (options: Pick<GithubClientOptions, "repository" | "cwd">) => CommentClient;
+  projectPath?(projectId: string): Promise<string | undefined>;
+  log?(message: string): void;
   now(): Date;
   stateDir: string;
   writeState?(file: string, text: string): Promise<void>;
+}
+
+const commentMarker = (eventId: string) => `<!-- conductor:escalated:${eventId} -->`;
+
+function escalationComment(event: FactoryEvent, item: WorkItem | undefined, settings: FactorySettings, at: number): Comment | null {
+  const ref = item?.sourceRef;
+  if (!item || ref?.kind !== "github") return null;
+  const repository = (ref.url && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(ref.url)?.[1])
+    || settings.intake.github?.repository || null;
+  const why = whyText(event).replace(/\.$/, "");
+  const number = Number(ref.id);
+  return { state: "pending", repository, number: Number.isSafeInteger(number) && number > 0 ? number : null,
+    projectId: event.projectId, itemId: item.id,
+    body: `Conductor escalated this item to its owner: ${why}. It waits for a decision in the Conductor board.\n\n${commentMarker(event.id)}`,
+    due: at, tries: 0 };
 }
 
 // Id order is physical month/slot order, not timestamp order within a month.
@@ -52,6 +80,9 @@ export function createNotifier(deps: NotifierDeps) {
   let stopped = false;
   let eventPass: Promise<void> | undefined;
   let eventDirty = false;
+  let commentPass: Promise<void> | undefined;
+  let commentDirty = false;
+  const clients = new Map<string, CommentClient>();
 
   function queue(work: () => Promise<void>): Promise<void> {
     const result = tail.then(() => stopped ? undefined : work());
@@ -100,8 +131,15 @@ export function createNotifier(deps: NotifierDeps) {
       const action = notifyAction(event);
       if (!action || queued.has(event.id)) continue;
       const settings = event.projectId ? await deps.readSettings(event.projectId) : undefined;
-      if (!(settings?.notifications ?? defaults)[action.switch]) continue;
-      const item = event.itemId ? await deps.store.get(event.itemId) ?? undefined : undefined;
+      const enabled = (settings?.notifications ?? defaults)[action.switch];
+      const commentEnabled = !!(deps.github && action.kind === "escalation" && settings?.notifications.escalationIssueComment);
+      if (!enabled && !commentEnabled) continue;
+      const item = event.itemId ? await deps.store.get(event.itemId) : undefined;
+      if (commentEnabled && settings && !Object.hasOwn(state.comments, event.id)) {
+        const comment = escalationComment(event, item, settings, now.getTime());
+        if (comment) state.comments[event.id] = comment;
+      }
+      if (!enabled) continue;
       const content = notifyText(action.kind, event, item, now);
       if (!content) continue;
       if (action.kind === "escalation" && event.data?.code === "out-of-credits" && event.itemId) {
@@ -209,13 +247,89 @@ export function createNotifier(deps: NotifierDeps) {
     }
   }
 
+  async function postComment(id: string, entry: Comment): Promise<{ ok: true } | { ok: false; error: string; permanent?: boolean }> {
+    if (!entry.repository) return { ok: false, error: "No GitHub repository is configured for this issue.", permanent: true };
+    if (entry.number === null) return { ok: false, error: "Invalid GitHub issue number.", permanent: true };
+    try {
+      let client = clients.get(entry.repository);
+      if (!client) {
+        const cwd = entry.projectId && await deps.projectPath?.(entry.projectId);
+        if (!cwd) return { ok: false, error: "The issue's project checkout is unavailable." };
+        client = deps.github!({ repository: entry.repository, cwd });
+        clients.set(entry.repository, client);
+      }
+      // A retry or restart may follow a POST that reached GitHub but never returned a confirmation.
+      const existing = await client.listComments(entry.number);
+      const marker = commentMarker(id);
+      if (stopped || existing.some(({ body }) => body.includes(marker))) return { ok: true };
+      await client.addComment(entry.number, entry.body);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  function drainComments(): Promise<void> {
+    if (!deps.github || stopped) return Promise.resolve();
+    commentDirty = true;
+    return commentPass ??= (async () => {
+      do {
+        commentDirty = false;
+        let due: [string, Comment][] = [];
+        await queue(async () => {
+          const state = await load();
+          if (!state) return;
+          const at = deps.now().getTime();
+          due = Object.entries(state.comments).filter(([, entry]) => entry.state === "pending" && entry.due <= at);
+          let pruned = false;
+          for (const [id, entry] of Object.entries(state.comments)) {
+            if (entry.finishedAt !== undefined && at - entry.finishedAt >= 7 * day) {
+              delete state.comments[id];
+              pruned = true;
+            }
+          }
+          if (pruned) await save(state);
+        });
+        for (const [id, entry] of due) {
+          if (stopped) return;
+          const result = await postComment(id, entry);
+          // Keep the GitHub request outside the alert queue; only serialize the state update.
+          await queue(async () => {
+            const state = await load();
+            const current = state?.comments[id];
+            if (!state || !current) return;
+            const now = deps.now();
+            current.tries++;
+            if (result.ok) {
+              current.state = "done";
+              current.finishedAt = now.getTime();
+            } else if (result.permanent || current.tries >= 3) {
+              await deps.eventLog.appendOnce(`comment-failed:${id}`, {
+                kind: "github", action: "comment-failed", actor: "conductor", text: "GitHub escalation comment could not be posted.",
+                meta: result.error, projectId: current.projectId, itemId: current.itemId, data: { escalationEventId: id },
+              }, now.toISOString());
+              current.state = "failed";
+              current.finishedAt = now.getTime();
+            } else current.due = now.getTime() + 5 * minute;
+            await save(state);
+          });
+        }
+      } while (commentDirty && !stopped);
+    })().finally(() => { commentPass = undefined; });
+  }
+
+  function scheduleComments(): void {
+    void drainComments().catch((error: unknown) => deps.log?.(`Factory escalation comments: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
   async function pass(now: Date): Promise<void> {
     const state = await load();
     if (!state) {
-      await save({ lastEventId: await latest(), outbox: [] });
+      await save({ lastEventId: await latest(), outbox: [], comments: {} });
       return;
     }
     await ingest(state, now);
+    if (Object.keys(state.comments).length) scheduleComments();
     await deliver(state, now);
   }
 
@@ -232,6 +346,7 @@ export function createNotifier(deps: NotifierDeps) {
   return {
     onEvents,
     drain: (now?: Date) => queue(() => pass(now ?? deps.now())),
+    drainComments,
     stop: () => { stopped = true; },
   };
 }
