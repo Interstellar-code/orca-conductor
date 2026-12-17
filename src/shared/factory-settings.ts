@@ -64,10 +64,25 @@ const fallbackSchema = z.enum(["send-to-owner", "team-lead", "escalate", "hold"]
 export type DecisionFallback = z.infer<typeof fallbackSchema>;
 export interface ResolvedDecisionPoint { id: DecisionPointId; name: string; fallback: DecisionFallback | null }
 
-const decisionsSchema = z.partialRecord(z.enum(DECISION_POINT_IDS), z.strictObject({ fallback: fallbackSchema.optional() }))
+export const THRESHOLD_MIN = 0;
+export const THRESHOLD_MAX = 1;
+export const THRESHOLD_STEP = 0.05;
+
+const decisionsSchema = z.partialRecord(z.enum(DECISION_POINT_IDS), z.strictObject({
+  fallback: fallbackSchema.optional(),
+  mode: z.enum(["off", "advise", "decide"]).optional(),
+  threshold: z.number().min(THRESHOLD_MIN).max(THRESHOLD_MAX).optional(),
+}))
   .superRefine((overrides, ctx) => {
     for (const id of DECISION_POINT_IDS) {
-      const fallback = overrides[id]?.fallback;
+      const override = overrides[id];
+      if (!override) continue;
+      if (id === "inject" || id === "order") {
+        for (const key of ["mode", "threshold"] as const) {
+          if (key in override) ctx.addIssue({ code: "custom", path: [id, key], message: "Not available for this decision point." });
+        }
+      }
+      const { fallback } = override;
       if (fallback === undefined) continue;
       if (decisionPoints[id].fallback === null || (id === "rolestart" && fallback !== "team-lead" && fallback !== "hold")
         || (fallback === "team-lead" && id !== "exit" && id !== "rolestart")) {
@@ -77,14 +92,51 @@ const decisionsSchema = z.partialRecord(z.enum(DECISION_POINT_IDS), z.strictObje
   });
 
 export const commandLineSchema = z.string().max(2000).refine((value) => value.trim().length > 0, "Command must not be blank.");
-const commandSchema = z.strictObject({
+export const commandSchema = z.strictObject({
   id: slug,
   name: z.string().trim().min(1).max(60),
   line: commandLineSchema,
   timeoutMinutes: z.int().min(1).max(120).default(10),
   scope: workstreamIdSchema.nullable().default(null),
+  judge: z.enum(["exit", "exit-then-jev", "jev"]).optional(),
+  resultFile: z.boolean().optional(),
 });
 export type FactoryCommand = z.infer<typeof commandSchema>;
+
+export function resolveCommandOptions(command: FactoryCommand) {
+  return { judge: command.judge ?? "exit", resultFile: command.resultFile ?? false } as const;
+}
+
+const tester = z.strictObject({
+  id: z.string().regex(/\S/),
+  kind: z.enum(["orca", "skill", "mcp", "command"]),
+  on: z.boolean(),
+}).refine(({ kind, id }) => kind !== "command" || slug.safeParse(id).success,
+  { path: ["id"], message: "Expected a command id." });
+
+const uitest = z.strictObject({
+  app: z.strictObject({
+    address: z.string().max(200).refine(value =>
+      value === "" || (/^https?:\/\/[^/\\\s?#][^\s\\]*$/i.test(value) && URL.canParse(value)),
+    "Expected an HTTP or HTTPS address.").optional(),
+    start: z.union([z.literal(""), slug]).optional(),
+    waitSeconds: z.int().min(10).max(300).optional(),
+  }).optional(),
+  testers: z.array(tester).max(8).optional(),
+  evidence: z.strictObject({
+    screenshots: z.enum(["steps", "failures", "end"]).optional(),
+    recording: z.boolean().optional(),
+    onApproval: z.boolean().optional(),
+    jevReads: z.literal(false).optional(),
+  }).optional(),
+});
+
+const jev = z.strictObject({
+  enabled: z.boolean().optional(),
+  model: z.string().refine(value => value.trim() !== "" && value.trim() !== "typesafe",
+    "Expected a model name.").optional(),
+}).refine(({ enabled, model }) => !enabled || model !== undefined,
+  { path: ["model"], message: "Select a model before enabling decisions." });
 
 function uniqueIds(rows: readonly { id: string }[]): boolean {
   const seen = new Set<string>();
@@ -155,6 +207,7 @@ export const FactorySettingsSchema = z.strictObject({
   archive: z.strictObject({
     keepDays: z.int().min(KEEP_DAYS_MIN).max(KEEP_DAYS_MAX).nullable().default(null),
     keepAtLeast: z.int().min(KEEP_AT_LEAST_MIN).max(KEEP_AT_LEAST_MAX).default(KEEP_AT_LEAST_DEFAULT),
+    evidence: z.enum(["30", "90", "keep"]).optional(),
   }).prefault({}),
   decisions: decisionsSchema.default(() => ({})),
   commands: z.array(commandSchema).refine(uniqueIds, "Command ids must be unique.").default(() => []),
@@ -192,8 +245,46 @@ export const FactorySettingsSchema = z.strictObject({
   skills: z.strictObject({
     stageCheck: z.enum(["warn", "escalate"]).default("escalate"),
   }).prefault({}),
+  uitest: uitest.optional(),
+  jev: jev.optional(),
 });
 export type FactorySettings = z.infer<typeof FactorySettingsSchema>;
+
+/** Read projection only: the document keeps absent and explicit defaults distinct. */
+export function resolveM6Settings(settings: FactorySettings) {
+  const { app, testers, evidence } = settings.uitest ?? {};
+  const { enabled, model } = settings.jev ?? {};
+  return {
+    uitest: {
+      app: { address: app?.address ?? "", start: app?.start ?? "", waitSeconds: app?.waitSeconds ?? 60 },
+      testers: testers ?? [],
+      evidence: {
+        screenshots: evidence?.screenshots ?? "steps",
+        recording: evidence?.recording ?? false,
+        onApproval: evidence?.onApproval ?? true,
+        jevReads: false,
+      },
+    },
+    jev: { enabled: enabled === true && model?.trim() !== "rules", model },
+    archive: { evidence: settings.archive.evidence ?? "keep" },
+  } as const;
+}
+
+type FactoryRefIssue = { code: "unknown_command" | "out_of_scope"; path: string[]; id: string };
+
+export function checkFactoryRefs(settings: FactorySettings): FactoryRefIssue[] {
+  const issues: FactoryRefIssue[] = [];
+  function check(id: string, path: string[]) {
+    const command = settings.commands.find(command => command.id === id);
+    if (command?.scope !== null) issues.push({ code: command ? "out_of_scope" : "unknown_command", path, id });
+  }
+  const start = settings.uitest?.app?.start;
+  if (start) check(start, ["uitest", "app", "start"]);
+  settings.uitest?.testers?.forEach(({ kind, id }, index) => {
+    if (kind === "command") check(id, ["uitest", "testers", String(index), "id"]);
+  });
+  return issues;
+}
 
 export function defaultFactorySettings(): FactorySettings {
   return FactorySettingsSchema.parse({ version: 1 });

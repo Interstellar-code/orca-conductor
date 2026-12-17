@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { checkFactoryRefs, defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { validateStateFile } from "../shared/paths";
 import { PROJECT_DIR } from "../shared/team";
 import { isTimestamp } from "../shared/work-items";
@@ -169,6 +169,16 @@ async function saveAt(
   const settings = validateSettings(changed);
   if (typeof settings === "string") return failure(settings, path);
   if (isDeepStrictEqual(previous, settings)) return { ok: true, path, source, settings: previous, revision };
+  // Match each existing issue once, ignoring tester order but not app vs tester use.
+  const issues = checkFactoryRefs(settings);
+  if (issues.length) {
+    const existing = checkFactoryRefs(previous);
+    for (const { code, id, path: field } of issues) {
+      const match = existing.findIndex(issue => issue.code === code && issue.id === id && issue.path[1] === field[1]);
+      if (match < 0) return failure("invalid_settings", path);
+      existing.splice(match, 1);
+    }
+  }
   const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
   const conditionCounts = new Map<string, number>();
   for (const { when } of settings.routing.rules) {
