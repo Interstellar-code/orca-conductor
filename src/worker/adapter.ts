@@ -424,6 +424,20 @@ export class OrcaAdapter {
     }
   }
 
+  /**
+   * Whether Orca no longer knows this terminal handle. On its own this does not prove that the terminal closed, so
+   * terminalAlive still says yes; the caller needs its own evidence, such as a removed workspace.
+   */
+  async terminalStale(terminalId: string): Promise<boolean> {
+    if (isChatHandle(terminalId)) return false;
+    try {
+      await this.runCli(["terminal", "show", "--terminal", terminalId], 15_000);
+      return false;
+    } catch (error) {
+      return (error as { code?: string } | null)?.code === "terminal_handle_stale";
+    }
+  }
+
   /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
   async sendIfIdle(terminalId: string, text: string): Promise<boolean> {
     if (!this.isIdle(terminalId)) return false;

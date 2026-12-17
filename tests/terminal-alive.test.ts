@@ -61,3 +61,17 @@ describe("terminalAlive", () => {
     expect(await adapter.terminalAlive("term_1")).toBe(present);
   });
 });
+
+describe("terminalStale", () => {
+  it.each([["terminal_handle_stale", true], ["terminal_not_found", false], ["ENOENT", false], [undefined, false]] as const)(
+    "reads a failure with code %s as stale=%s", async (code, stale) => {
+      const adapter = new OrcaAdapter(worker);
+      vi.spyOn(adapter, "runCli").mockRejectedValue(Object.assign(new Error("failed"), { code }));
+      expect(await adapter.terminalStale("term_1")).toBe(stale);
+    });
+  it("is false for a terminal Orca can show", async () => {
+    const adapter = new OrcaAdapter(worker);
+    vi.spyOn(adapter, "runCli").mockResolvedValue({ terminal: { status: "running" } } as never);
+    expect(await adapter.terminalStale("term_1")).toBe(false);
+  });
+});

@@ -4056,6 +4056,68 @@ describe("run outcomes, end paths and archived views", () => {
     expect(runFile(busyRun.id).status).toBe("active");
   });
 
+  describe("a dead lead's run with a member still recorded as working", () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    const row = (path: string, fields: Partial<WorkspaceRow> = {}): WorkspaceRow =>
+      ({ id: path, kind: "worktree", name: "x", projectId: "p", path, branch: null, hostId: "local", ...fields });
+    async function orphan(path: string, ended = true) {
+      await store.setLead({ ...lead("team"), terminalId: "lead_dead", projectId: "p", workspaceId: "ws-dead", path, endedAt: ended ? at : null });
+      const run = createRun({ id: "R00000205", leadAgentId: "lead_dead", workspaceId: "ws-dead", mode: "team", title: "Dead", now: at });
+      await store.create(upsertMember(run, { role: "writer", agentId: "term_dead", title: "writer", task: "Working" }, at));
+      vi.spyOn(fake, "terminalStale").mockResolvedValue(true);
+      return run.id;
+    }
+
+    it("closes once the workspace is gone from Orca and the disk", async () => {
+      const id = await orphan(join(root, "removed"));
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row(root)]);
+      await endOrphanedRuns();
+      expect(runFile(id)).toMatchObject({ status: "closed", endReason: "lead-gone", outcomeBy: "plugin", members: [{ state: "failed" }] });
+    });
+
+    it.each(["live lead", "known handle", "listed by path", "listed by id", "on disk", "project not listed", "only remote rows", "also remote rows", "unreadable list"])(
+      "stays active without full proof (%s)", async (gap) => {
+        const path = gap === "on disk" ? root : join(root, "removed");
+        const id = await orphan(path, gap !== "live lead");
+        if (gap === "known handle") vi.spyOn(fake, "terminalStale").mockResolvedValue(false);
+        const other = row("/other");
+        const list = vi.spyOn(fake, "listWorkspaces").mockResolvedValue(
+          gap === "listed by path" ? [other, row(path)] : gap === "listed by id" ? [other, row("/moved", { id: "ws-dead" })]
+            : gap === "project not listed" ? [row("/other", { projectId: "q" })] : gap === "only remote rows" ? [row("/other", { hostId: "ssh:x" })]
+              : gap === "also remote rows" ? [other, row("/remote", { hostId: "ssh:x" })] : [other]);
+        if (gap === "unreadable list") list.mockRejectedValue(new Error("offline"));
+        await endOrphanedRuns();
+        expect(store.get(id)).toMatchObject({ status: "active", members: [{ state: "working" }] });
+      });
+
+    it.each(["before the check", "during the check"])("leaves a run alone that is being replaced (%s)", async (when) => {
+      const id = await orphan(join(root, "removed"));
+      const restart = () => store.mutate(id, (run) => ({ ...run, restarting: true }));
+      if (when === "before the check") await restart();
+      else vi.spyOn(fake, "terminalStale").mockImplementation(async () => { await restart(); return true; });
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row(root)]);
+      await endOrphanedRuns();
+      expect(store.get(id)).toMatchObject({ status: "active", members: [{ state: "working" }] });
+    });
+
+    it("leaves a member alone whose usage limit is still being handled", async () => {
+      const id = await orphan(join(root, "removed"));
+      await store.mutate(id, (run) => ({ ...run, members: run.members.map((member) => ({ ...member, limit: { at, resetsAt: null, modelKey: "claude:opus", outcome: "waiting" as const } })) }));
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row(root)]);
+      await endOrphanedRuns();
+      expect(store.get(id)).toMatchObject({ status: "active", members: [{ state: "working" }] });
+    });
+
+    it("keeps the run open while another member's terminal is still known", async () => {
+      const id = await orphan(join(root, "removed"));
+      await store.mutate(id, (run) => upsertMember(run, { role: "writer", agentId: "term_known", title: "writer 2", task: "Working" }, at));
+      vi.spyOn(fake, "terminalStale").mockImplementation(async (terminalId) => terminalId === "term_dead");
+      vi.spyOn(fake, "listWorkspaces").mockResolvedValue([row(root)]);
+      await endOrphanedRuns();
+      expect(store.get(id)).toMatchObject({ status: "active", members: [{ state: "failed" }, { state: "working" }] });
+    });
+  });
+
   it("reads archived runs through runDetail with archived: true and rejects openReport when the workspace is gone", async () => {
     const workspaceDir = join(root, "gone-workspace");
     mkdirSync(workspaceDir, { recursive: true });

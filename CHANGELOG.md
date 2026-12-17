@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.14.1] - 2026-12-17
+### Fixed
+- Runs whose lead has ended and whose worktree was removed now close by themselves, instead of staying "working" because Orca no longer knows their members' terminals.
+
+See the [0.14.1 release notes](docs/releases/0.14.1.md).
+
 ## [0.14.0] - 2026-12-17
 ### Added
 - Factory Board Overview: Pause and Resume for a single project with a review in the sidebar, a closable intro tip and a status legend ([#266](https://github.com/Interstellar-code/orca-conductor/pull/266)).
