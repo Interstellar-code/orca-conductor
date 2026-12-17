@@ -53,6 +53,13 @@ const run = (id: string, fields: Partial<BoardRunRow> = {}): BoardRunRow => ({
 });
 
 describe("Overview projection", () => {
+  it("merges scheduled sweeps of a project with intake off, but keeps other skipped sweeps", async () => {
+    const off = (n: number) => sweep(n, "a", { data: { result: "skipped", reason: "intake-off", claimed: 0 } });
+    const unwired = sweep(5, "a", { data: { result: "skipped", reason: "receipt-unwired", claimed: 0 } });
+    const { rows } = activity([off(1), off(2), off(3), sweep(4), unwired, event(6, "factory-paused", "owner")]);
+    expect((await rows).map(({ id }) => id)).toEqual(["2026-01-1", "2026-01-5", "2026-01-6"]);
+  });
+
   it("groups by distinct workstream, keeps idle stages, and isolates identical IDs in different projects", () => {
     const view: WorkstreamsView = {
       workstreams: [

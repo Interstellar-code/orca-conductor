@@ -65,8 +65,8 @@ async function pollEvents() {
     const frame = $("sidebar").contentWindow;
     for (const { event, value } of events) {
       if (event === "changed") $("board").contentWindow?.__boardFixture?.changed();
-      if (event === "settings-review" && frame) {
-        value.projectId = "project";
+      if ((event === "settings-review" || event === "bulk-factory-review") && frame) {
+        if (value.projectId !== undefined) value.projectId = "project";
         value.expiresAt += frame.Date.now() - Date.now();
       }
       frame?.__settingsEvent?.(event, value);

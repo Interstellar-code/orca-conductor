@@ -1,3 +1,20 @@
+.overview-tip { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--info) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--info) 10%, transparent); font-size: 12.5px; }
+.overview-tip > svg { flex: none; color: var(--info); }
+.overview-tip > span { flex: 1; min-width: 0; }
+.overview-tip > button { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted-fg); cursor: pointer; }
+.overview-tip > button:hover { background: var(--pop); color: var(--fg); }
+.overview-tip > button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.overview-tip > button:disabled { cursor: wait; opacity: .5; }
+.overview-item-states { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.overview-item-states > div { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted-fg); font-size: 11.5px; }
+.overview-item-states > div > span { display: inline-flex; align-items: center; gap: 5px; }
+.overview-item-states i { width: 8px; height: 8px; border-radius: 50%; }
+.overview-item-states [data-state="working"] { background: var(--c-split); }
+.overview-item-states [data-state="waiting"] { background: var(--info); }
+.overview-item-states [data-state="needs"] { background: var(--warn); }
+.overview-item-states [data-state="escalated"] { background: var(--bad); }
+.overview-item-states [data-state="shipped"] { background: var(--ok); }
+
 .overview-diagram-scroll { width: 100%; overflow-x: auto; overflow-y: hidden; }
 .overview-diagram-scaled { overflow: clip; margin-inline: auto; }
 .overview-legend { flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }

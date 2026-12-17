@@ -129,6 +129,38 @@ it("serializes recurring engine and intake work, coalesces ticks and recovers af
 });
 const audit = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
 
+it("finishes a bound receipt after scheduled shutdown without recording sweep completion", async () => {
+  const intake = new IntakeService(deps);
+  await intake.add(manual);
+  const started = gate();
+  const released = gate();
+  const route = vi.fn<IntakeReceiptPort["route"]>(async () => {
+    started.open();
+    await released.promise;
+    return "routed";
+  });
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
+  let settled: Promise<void> = Promise.resolve();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {},
+    (run) => (settled = run()));
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await started.promise;
+    stop();
+    released.open();
+    await settled;
+    expect(route).toHaveBeenCalledOnce();
+    expect(await items.all()).toHaveLength(1);
+    expect(await store.listClaims(projectId)).toEqual([]);
+    expect(await audit("sweep-ran")).toEqual([]);
+  } finally {
+    released.open();
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 it("a real sweep with nothing to claim or route writes a quiet event compatible with existing logs", async () => {
   const intake = new IntakeService(deps);
   const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
@@ -175,6 +207,7 @@ it("resumes after the item write and after appendOnce, including original audit 
   const route = routed();
   const crashAfterItem = new IntakeSweep({ intake, items, receipt: { route }, writer: {
     recordOnce: writer.recordOnce.bind(writer),
+    recordUnlessStopped: writer.recordUnlessStopped.bind(writer),
     createItemOnce: async (...args) => { await writer.createItemOnce(...args); throw new Error("crash before item agreement"); },
   } });
   expect(await crashAfterItem.run(scope)).toMatchObject({ errors: [{ message: "crash before item agreement" }] });
@@ -182,6 +215,7 @@ it("resumes after the item write and after appendOnce, including original audit 
   expect(await store.listClaims(projectId)).toEqual([expect.objectContaining({ itemId: null })]);
   const crashAfterAudit = new IntakeSweep({ intake: new IntakeService({ ...deps, store: new IntakeStore(worker) }), items, receipt: { route }, writer: {
     createItemOnce: writer.createItemOnce.bind(writer),
+    recordUnlessStopped: writer.recordUnlessStopped.bind(writer),
     recordOnce: async (...args) => {
       const event = await writer.recordOnce(...args);
       if (event.action === "labeled") throw new Error("crash after audit append");
@@ -283,13 +317,8 @@ it.each([true, false])("runs scheduled intake without a repository (manual enabl
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const sweep = new IntakeSweep({ intake, items, writer, receipt: { route } });
   const finished = gate();
-  const recordOnce = writer.recordOnce.bind(writer);
-  const record = vi.spyOn(writer, "recordOnce").mockImplementation(async (...args) => {
-    const event = await recordOnce(...args);
-    if (args[1].action === "sweep-ran") finished.open();
-    return event;
-  });
-  const off = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {});
+  const off = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {},
+    async (run) => { try { await run(); } finally { finished.open(); } });
   try {
     await vi.advanceTimersByTimeAsync(60_000);
     await finished.promise;
@@ -303,7 +332,6 @@ it.each([true, false])("runs scheduled intake without a repository (manual enabl
     expect(github).not.toHaveBeenCalled();
   } finally {
     off();
-    record.mockRestore();
     vi.useRealTimers();
   }
 });
@@ -343,6 +371,7 @@ it.each(["manual", "github"] as const)("reconciles %s audit after item creation 
   const route = routed();
   const sweep = new IntakeSweep({ intake, items, receipt: { route }, writer: {
     recordOnce: writer.recordOnce.bind(writer),
+    recordUnlessStopped: writer.recordUnlessStopped.bind(writer),
     createItemOnce: async (...args) => {
       const saved = await writer.createItemOnce(...args);
       await settings(source !== "manual", source !== "github");

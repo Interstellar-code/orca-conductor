@@ -4,9 +4,9 @@ import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
 const scenes = {
-  running: ["Running", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
+  running: ["Running", "Pause factory", "6 in flight", "Updated 2 min ago", "Waiting on you · 3", "GitHub label · Manual", "2 automations · last check 1 min ago", "6 items", "1 item", "1 open"],
   quiet: ["Waiting on you · 0", "Intake off", "Automations off", "0 open"],
-  paused: ["Paused", "6 in flight"],
+  paused: ["Paused", "Resume factory", "6 in flight"],
   "all-projects": ["Paused 1 of 3", "9 in flight", "Waiting on you · 5", "1 of 3 projects paused.", "Pause all projects"],
   "all-paused": ["Paused", "9 in flight", "Nothing new starts; running teams finish their stage.", "Resume all projects"],
   "summary-error": ["Running", "Could not read the factory: The summary could not be read."],
@@ -130,7 +130,7 @@ for (const width of [1400, 800, 360]) {
 
 async function checkSurface(page: Page, errors: string[]) {
   await expectNoSideScroll(page);
-  await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory|Pause factory|Resume factory)\b/i);
+  await expect(root(page)).not.toContainText(/\b(slots|limited|Jev|Open factory)\b/i);
   expect(errors, "console and uncaught page errors").toEqual([]);
 }
 
@@ -175,7 +175,10 @@ for (const width of BOARD_WIDTHS) {
         ]);
         expect(reads.some(({ name }) => name === "api.factorySettings")).toBe(false);
       }
-      if (scenario === "status-unreadable") await expect(root(page)).not.toContainText("Running");
+      if (scenario === "status-unreadable") {
+        await expect(root(page)).not.toContainText("Running");
+        await expect(action(page, "Pause factory")).toHaveCount(0);
+      }
       if (scenario === "summary-error" || scenario === "loading") {
         await expect(root(page)).not.toContainText(/\d+ in flight|Waiting on you · \d+/);
         await expect(strip(page).getByText("In flight", { exact: true })).toHaveCount(0);

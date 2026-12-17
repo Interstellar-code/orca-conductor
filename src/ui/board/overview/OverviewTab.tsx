@@ -1,8 +1,8 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import type { BoardOverviewView, BoardProjectView, BoardTab } from "../../../shared/board-views";
+import { ITEM_STATE_ICONS, type BoardOverviewView, type BoardProjectView, type BoardTab } from "../../../shared/board-views";
 import { t } from "../../i18n";
-import { Button, Spinner } from "../../kit";
-import { call } from "../../orca";
+import { Button, Icon, Spinner } from "../../kit";
+import { call, orca } from "../../orca";
 import { projectForAll } from "../board-model";
 import type { BoardTabProps } from "../tabs";
 import { FlowDiagram } from "./FlowDiagram";
@@ -25,6 +25,7 @@ export function OverviewTab(props: OverviewProps) {
   const all = "allProjects" in scope;
   const projectId = all ? projectForAll(projects, props.defaultProjectId, state.picked) : scope.projectId;
   return <section className="stack">
+    <OverviewTip workstreamsAvailable={props.hasTab("workstreams")} />
     <div className="ov-flow">
     <header className="ov-flow-head">
       <h2>{t("board.overview.flow")}</h2>
@@ -38,7 +39,54 @@ export function OverviewTab(props: OverviewProps) {
     </label>}
     <ProjectFlow key={projectId} projectId={projectId} state={state} {...props} />
     </div>
+    <div className="overview-item-states" role="group" aria-label={t("board.settings.notifications.legend")}>
+      <strong>{t("board.settings.notifications.legend")}</strong>
+      <div>{Object.entries(ITEM_STATE_ICONS).map(([state, icon]) => <span key={state}>
+        <i aria-hidden="true" data-state={state} />
+        <span aria-hidden="true">{icon}</span> {t(`board.settings.notifications.${state}`)}
+      </span>)}</div>
+    </div>
   </section>;
+}
+
+function OverviewTip({ workstreamsAvailable }: { workstreamsAvailable: boolean }) {
+  const [dismissed, setDismissed] = useState<boolean | null>(null);
+  const [error, setError] = useState<"read" | "save" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError(null);
+    void orca().plugin.request<boolean>("api.boardOverviewTip", {}).then(
+      (value) => { if (active) setDismissed(value); },
+      () => { if (active) setError("read"); },
+    );
+    return () => { active = false; };
+  }, [attempt]);
+  const dismiss = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await orca().plugin.request<boolean>("api.boardOverviewTip", { dismissed: true });
+      if (saved) setDismissed(true);
+      else setError("save");
+    } catch {
+      setError("save");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    {error && <div className="row fb-error" role="alert">
+      {t(error === "read" ? "board.overview.tipReadError" : "board.overview.tipSaveError")}
+      {error === "read" && <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>{t("board.overview.retry")}</Button>}
+    </div>}
+    {dismissed === false && <div className="overview-tip">
+      <Icon name="info" />
+      <span>{t("board.overview.tip")}{workstreamsAvailable && ` ${t("board.overview.tipWorkstreams")}`}</span>
+      <button type="button" aria-label={t("board.overview.hideTip")} disabled={busy} onClick={() => void dismiss()}><Icon name="x" /></button>
+    </div>}
+  </>;
 }
 
 function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, setViewState }: OverviewProps & { projectId: string | null; state: OverviewState }) {

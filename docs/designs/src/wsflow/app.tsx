@@ -1234,7 +1234,7 @@ function ArchiveApp() {
     <div className="ar-main">
       <div className="ar-side">
         <div className="ar-list" role="list">{!list.length ? empty : group ? items.map((it) => { const rs = list.filter((x) => x.item === it); const f = rs[0]; return <div key={it} className="ar-grp"><div className="ar-grp-h"><span className="ar-item">{it}</span><b>{f.itemTitle}</b><span style={{ flex: 1 }} /><small>{plural(rs.length, "run")}</small></div>{rs.map((x) => row(x, true))}</div>; }) : list.map((x) => row(x))}</div>
-        <div className="ar-count"><small>Showing {list.length} of {ArStore.runs} ended runs</small>{!more && <button className="st-link" onClick={() => setMore(true)}>Load older runs</button>}</div>
+        <div className="ar-count"><small>Showing {list.length} of {ARUNS.length} ended runs</small>{!more && <button className="st-link" onClick={() => setMore(true)}>Load older runs</button>}</div>
       </div>
       {detail}
     </div>

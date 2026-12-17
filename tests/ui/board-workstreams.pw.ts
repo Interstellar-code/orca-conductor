@@ -1,7 +1,18 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { flowFixtures } from "../../dev/board-workstreams-fixtures";
+import { flowFixtures, longStageModel } from "../../dev/board-workstreams-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
+
+test("a failed preset read is visible without hiding the flow and Retry clears the warning", async ({ page }) => {
+  await openBoardPage(page, { tab: "workstreams", production: true, params: { failTeamPresets: "yes" } });
+  const warning = page.getByRole("alert").filter({ hasText: "Could not load team presets: Preset storage unavailable." });
+  const flow = page.getByRole("group", { name: "Workstream flow" });
+  await expect(warning).toBeVisible();
+  await expect(flow.getByRole("button", { name: /Build$/ })).toBeVisible();
+  await warning.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(flow.getByRole("button", { name: /Build$/ })).toBeVisible();
+});
 
 for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as const) {
   for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
@@ -24,6 +35,66 @@ for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as c
       expect(errors).toEqual([]);
     });
   }
+}
+
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
+  test(`team setup and layout in view and draft at ${width}px ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors = await openBoardPage(page, { scenario: "edit-clean", tab: "workstreams", production: true, width, theme, params: { longStageModel: "yes" } });
+    const canvas = page.getByRole("group", { name: "Workstream flow" });
+    const build = canvas.getByRole("button", { name: /^(Stage 2 · )?Build$/ });
+    const setup = build.locator(".wf-node-setup");
+    const runtime = setup.locator(".wf-node-detail");
+    const fullRuntime = `claude/${longStageModel}`;
+
+    const checkLayout = async (hasProblem: boolean) => {
+      await expect(build.getByText("1 item · working", { exact: true })).toBeVisible();
+      await expect(build.locator(".wf-node-tags")).toContainText("codegraph");
+      await expect(setup).toHaveAttribute("title", `${fullRuntime} · high · 1 role`);
+      await expect(runtime).toHaveCSS("text-overflow", "ellipsis");
+      expect(await runtime.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+      await expect(build.locator(".wf-node-problem")).toHaveCount(hasProblem ? 1 : 0);
+      const issues = await build.evaluate(node => {
+        const card = node.getBoundingClientRect();
+        const selectors = [
+          ".wf-node-head", ".wf-node-team-name", ".wf-node-setup", ".wf-node-tags", ".wf-node-foot",
+        ];
+        const rect = (el: Element) => el.getBoundingClientRect();
+        const rows = selectors.map(selector => node.querySelector(selector)!);
+        return rows.flatMap((row, i) => {
+          const box = rect(row);
+          const parts = Array.from(row.children, rect);
+          return [
+            ...(box.top < card.top || box.bottom > card.bottom || box.left < card.left || box.right > card.right ? [`${selectors[i]} outside card`] : []),
+            ...(i > 0 && rect(rows[i - 1]).bottom > box.top ? [`${selectors[i]} overlaps previous row`] : []),
+            ...(parts.some((part, j) => part.left < card.left || part.right > card.right || (j > 0 && parts[j - 1].right > part.left)) ? [`${selectors[i]} has overlapping or clipped elements`] : []),
+          ];
+        });
+      });
+      expect(issues).toEqual([]);
+      await expectNoSideScroll(page);
+    };
+
+    await checkLayout(false);
+    await expect(build.locator(".wf-node-foot")).not.toContainText("reworks max");
+    await expect(canvas.getByText("rework · up to 2 rounds", { exact: true })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: /Stage 1 · Planning/ }).locator(".wf-node-foot")).toContainText("2 reworks max");
+    await expectLook(page, build.locator(".wf-node"), `board-stage-setup-view-${theme}-${width}.png`);
+
+    await page.getByRole("button", { name: "Edit flow" }).click();
+    await expect(page.getByRole("complementary", { name: "Blocks" })).toBeVisible();
+    await build.click();
+    const inspector = page.getByRole("complementary", { name: "Build", exact: true });
+    const team = inspector.getByRole("combobox", { name: "Team", exact: true });
+    await expect(team.getByRole("option", { name: "plan-review" })).toBeAttached();
+    await checkLayout(false);
+    await inspector.getByRole("combobox", { name: "Done when", exact: true }).selectOption("command");
+    await checkLayout(true);
+    await expectLook(page, build.locator(".wf-node"), `board-stage-setup-edit-${theme}-${width}.png`);
+    await team.selectOption("plan-review");
+    await expect(setup).toHaveAttribute("title", "claude/sonnet · high · 1 role");
+    expect(errors).toEqual([]);
+  });
 }
 
 async function openWideFlow(page: Page, width = 800) {

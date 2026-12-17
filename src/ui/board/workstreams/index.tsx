@@ -104,10 +104,11 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   const baseProblems = entry?.id === baseId ? entry?.problems : undefined;
   const baseStages = entry?.id === baseId ? entry?.stageNumbers : undefined;
   const settings = value?.settings;
+  const teams = value?.stageTeams;
   const view = useMemo(() => baseId && baseFlow ? {
     flow: baseFlow, id: baseId, live: canvasLive, problems: baseProblems, stages: baseStages,
-    settings, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
-  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, skills, state.showRuns, allFlows]);
+    settings, teams, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
+  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, teams, skills, state.showRuns, allFlows]);
   const model = useMemo(() => view && buildFlowModel(view), [view]);
   const waiting = waitingRows(capacity);
   const handoffs = new Map((capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
@@ -144,6 +145,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
       setRecoveryAttempt(count => count + 1);
     }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
+    {value?.presetsError && <div className="fb-error" role="alert">{text("presetsError", { message: value.presetsError })} <button className="btn sm" type="button" onClick={retry}>{t("board.error.retry")}</button></div>}
     {!value && projectPicker}
     {!model && waitingRail}
     {error && (!value || !model) && <WaitingRail title={t("board.waiting.handoffs")} rows={waitingRows(capacity, "handoff")} />}

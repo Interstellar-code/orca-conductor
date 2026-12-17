@@ -35,7 +35,7 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
   const [confirmClose, setConfirmClose] = useState<{ target: InboxTarget; number: number; original: number } | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const { actions, session, view, source, browse, state, staleQuery, loading, retry } = useInboxImport(projectId, status, target, onStatus, true);
+  const { actions, session, view, source, browse, state, staleQuery, loading } = useInboxImport(projectId, status, target, onStatus, true);
   const issues = state?.result;
   const shown = !staleQuery || state?.error ? issues?.issues ?? [] : [];
   const activeConfirm = confirmClose && target && sameInboxTarget(confirmClose.target, target)
@@ -92,7 +92,7 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
         <Field label={t("inbox.search")}><input className="input" type="search" placeholder={t("board.inbox.searchPlaceholder")} value={view.search} disabled={!browse}
           onChange={(event) => session.preferences({ search: event.target.value })} /></Field>
       </div>
-      {discoveryError ? <Banner tone="error" action={<Button onClick={() => { refresh(); retry(); }}>{t("inbox.retry")}</Button>}>{discoveryError}</Banner> : null}
+      {discoveryError ? <Banner tone="error" action={<Button onClick={refresh}>{t("inbox.retry")}</Button>}>{discoveryError}</Banner> : null}
       {reviewError ? <Banner tone="error">{reviewError}</Banner> : null}
       {loading ? <p className="row tiny muted" role="status"><Spinner />{t("inbox.loading")}</p> : null}
       {browse && issues && shown.length > 0 ? <ul className="stack inbox-issues">
@@ -130,7 +130,7 @@ export function InboxImport({ projectId, status, target, settingsError, onStatus
       {!discoveryError && !staleQuery && !view.search.trim() && issues && shown.length < issues.counts[filterCopy[view.filter]]
         ? <p className="tiny muted">{t("inbox.showingIssues", { shown: shown.length, count: issues.counts[filterCopy[view.filter]] })}</p> : null}
       {reason ? <p className="tiny muted">{reason}</p> : null}
-      {view.error ? <Banner tone="error" action={<Button onClick={() => { refresh(); retry(); void session.check(); }}>{t("inbox.retry")}</Button>}>{view.error}</Banner> : null}
+      {view.error ? <Banner tone="error" action={<Button onClick={() => { refresh(); void session.check(); }}>{t("inbox.retry")}</Button>}>{view.error}</Banner> : null}
       {summary ? <div className="stack">
         <h3 className="h2">{t("inbox.sendSummary")}</h3>
         {summary.error ? <Banner tone="error">{summary.error}</Banner> : null}

@@ -287,7 +287,11 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
     const size = { width: view.w, height: view.h };
     const selected = activeBlock === view.id;
     const stage = !editable && view.stage ? t("board.workstreams.stage", { stage: view.stage }) : "";
-    const details = [...view.lines, ...view.tags, view.live && liveText(view.live), view.problem?.text].filter(Boolean).join(" · ");
+    const lines = view.kind === "team" ? [
+      view.lines[0], view.setup?.runtime, view.setup?.details, ...view.tags, view.lines[1],
+      view.reworkLimit !== undefined && t("board.workstreams.reworksMax", { count: view.reworkLimit }),
+    ] : view.lines;
+    const details = [...lines, view.live && liveText(view.live), view.problem?.text].filter(Boolean).join(" · ");
     return { id: view.id, type: "flowBlock", position: { x: view.x, y: view.y }, style: size, measured: size,
       data: { view, branches: branches.get(view.id) ?? [], editable, problems: problemCounts.get(view.id) ?? 0 },
       ariaLabel: stage ? `${stage} · ${view.title}` : view.title, ariaRole: "button", selected,

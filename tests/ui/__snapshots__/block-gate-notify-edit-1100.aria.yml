@@ -1,6 +1,7 @@
 - main:
   - heading "Software factory" [level=1]
   - status: Updated 2 min ago
+  - button "Pause factory"
   - button "Waiting on you · 3"
   - button "Refresh"
   - text: web Running 6 in flight
@@ -99,7 +100,7 @@
           - text: features and ideas
         - button "Planning":
           - strong: Planning
-          - text: Stage 1 plan-review Team lead decides 1 item · working
+          - text: Stage 1 plan-review 1 item · working claude/sonnet · high · 1 role Team lead decides · 2 reworks max
         - button "Plan check":
           - strong: Plan check
           - text: Is the plan complete? Sent to you
@@ -108,19 +109,19 @@
           - text: You · 1 day 1 item · needs you
         - button "Build":
           - strong: Build
-          - text: Stage 2 plan-build codegraph Team lead decides 1 item · working
+          - text: Stage 2 plan-build 1 item · working claude/sonnet · high · 1 role codegraph Team lead decides
         - button "Tests pass?":
           - strong: Tests pass?
           - text: unit
         - button "QA":
           - strong: QA
-          - text: Stage 3 qa-live orca-cli Team lead decides
+          - text: Stage 3 qa-live claude/sonnet · high · 1 role orca-cli Team lead decides · 2 reworks max
         - button "Release gate":
           - strong: Release gate
           - text: You · 1 day
         - button "Release":
           - strong: Release
-          - text: Stage 4 release Command
+          - text: Stage 4 release claude/sonnet · high · 1 role Command · 2 reworks max
         - button "Shipped":
           - strong: Shipped
           - text: tag and release

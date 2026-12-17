@@ -6,14 +6,17 @@ import { Banner, Button, useNow } from "../kit";
 import { orca } from "../orca";
 import type { PanelScope } from "./tabs";
 
-function ReviewCard({ review, scope, busy, answer }: { review: BulkFactoryReview; scope: PanelScope; busy: boolean; answer(approve: boolean): void }) {
+function ReviewCard({ review, canApprove, busy, answer }: { review: BulkFactoryReview; canApprove: boolean; busy: boolean; answer(approve: boolean): void }) {
   const card = useRef<HTMLElement>(null);
   const seconds = Math.max(0, Math.ceil((review.expiresAt - useNow(1000)) / 1000));
   useEffect(() => { card.current?.scrollIntoView({ block: "nearest" }); }, []);
   if (!busy && !seconds) return null;
+  const heading = review.projectId === undefined
+    ? (review.action === "pause" ? "board.pause.pauseAll" : "board.pause.resumeAll")
+    : (review.action === "pause" ? "board.pause.pause" : "board.pause.resume");
   return <section ref={card} className="card stack bulk-factory-review" aria-label={t("board.pause.review")} aria-busy={busy}>
     <header className="row wrap between">
-      <strong>{t(review.action === "pause" ? "board.pause.pauseAll" : "board.pause.resumeAll")}</strong>
+      <strong>{t(heading)}</strong>
       {!busy && <span className="tiny muted">{t("board.inbox.expires", { seconds })}</span>}
     </header>
     <ul className="stack bulk-factory-projects">
@@ -22,9 +25,10 @@ function ReviewCard({ review, scope, busy, answer }: { review: BulkFactoryReview
         <div className="small muted">{root}</div>
       </li>)}
     </ul>
+    {!busy && !canApprove && review.projectId !== undefined && <p className="small muted">{t("board.pause.focusProject")}</p>}
     {busy ? <div role="status">{t("board.pause.applying")}</div> : <div className="row wrap">
       <Button onClick={() => answer(false)}>{t("board.pause.decline")}</Button>
-      <Button variant="primary" disabled={!scope.ready || !scope.allProjects} onClick={() => answer(true)}>{t("board.pause.approve")}</Button>
+      <Button variant="primary" disabled={!canApprove} onClick={() => answer(true)}>{t("board.pause.approve")}</Button>
     </div>}
   </section>;
 }
@@ -54,8 +58,9 @@ export function BulkFactoryReviewPanel({ scope }: { scope: PanelScope }) {
     return () => { ++generation; delivery.dispose(); wake.dispose(); clearInterval(timer); };
   }, []);
 
+  const canApprove = scope.ready && (scope.allProjects || (review?.projectId !== undefined && review.projectId === scope.projectId));
   const answer = async (approve: boolean) => {
-    if (!review || answering.current || (approve && (!scope.ready || !scope.allProjects))) return;
+    if (!review || answering.current || (approve && !canApprove)) return;
     answering.current = true;
     setBusy(true);
     try {
@@ -69,7 +74,7 @@ export function BulkFactoryReviewPanel({ scope }: { scope: PanelScope }) {
     }
   };
   return <>
-    {review && <ReviewCard key={review.token} review={review} scope={scope} busy={busy} answer={answer} />}
+    {review && <ReviewCard key={review.token} review={review} canApprove={canApprove} busy={busy} answer={answer} />}
     {error && <Banner tone="error">{error}</Banner>}
     {result && <BulkFactoryProblems result={result} catalogChanged={!result.matchingCatalog} />}
   </>;

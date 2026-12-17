@@ -32,7 +32,7 @@ The **Conductor sidebar** is live:
 - **Inbox** shows pending manual requests and GitHub intake. Prepare actions in **Factory Board → Inbox** and confirm them in the Conductor sidebar.
 - **Approvals** gathers briefs, gates, decisions, routes and escalations that need an owner action.
 - **Runs** starts or adopts an ad hoc team, pins the run in this workspace, and lists scoped runs. Open a row for its run report, or use `orca-conductor report <lead|run> [--open]`.
-- **More** opens Teams and History.
+- **Open factory**, **Open Teams**, and **Open Archive** open the corresponding factory pages.
 
 See the [CLI reference](#drive-it-from-other-agents-orca-conductor) for worker-backed commands. To wait for an ad hoc team from the CLI, add `--wait [seconds]` to `orca-conductor start`, or use `orca-conductor wait <lead> [--timeout seconds]` for an existing session. Both launchers print general help offline (`help`, `--help`, `-h`, or no arguments); `agent-team help <command>` still needs Orca. `orca-conductor version` (or `--version`) reports this CLI bundle's version offline. The external CLI accepts `--json` for help and version too.
 

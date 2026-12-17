@@ -28,6 +28,7 @@
 .fb-error { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; max-width: 100%; min-height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--bad) 50%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--bad) 12%, transparent); color: color-mix(in srgb, var(--bad) 72%, var(--fg)); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
 .fb-error[type="button"] { cursor: pointer; }
 .fb-error .btn { height: 20px; font-size: inherit; }
+.fb-pause[aria-pressed="true"] { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .fb-waiting-active .btn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .fb-waiting-label { color: var(--muted-fg); }
 .fb-waiting-label.fb-waiting-active { color: var(--warn); }

@@ -38,7 +38,8 @@ function FactoryBoard({ projectId }: { projectId: string }) {
   const scope = useMemo<BoardScope | null>(() => selection === "all" ? { allProjects: true } : selection && project ? { projectId } : null,
     [selection, project, projectId]);
   const registry = useMemo(() => projects && boardRegistry(projects, projectId), [projects, projectId]);
-  const { data, loading, refresh, refreshKey } = useBoardData(reads, scope, projects ?? noProjects);
+  const board = useBoardData(reads, scope, projects ?? noProjects);
+  const { loading, refresh, refreshKey } = board;
   const [readingCatalog, setReadingCatalog] = useState(false);
   const refreshScope = async () => {
     if (selection === "all") {
@@ -53,7 +54,7 @@ function FactoryBoard({ projectId }: { projectId: string }) {
     }
     refresh();
   };
-  const bulk = useBulkFactory(selection === "all", projects ?? noProjects, data, loading || readingCatalog, refreshKey, refreshScope);
+  const bulk = useBulkFactory(scope, projects ?? noProjects, board, loading || readingCatalog, refreshScope);
   const now = useNow();
   useEffect(() => {
     if (projects || error) return;

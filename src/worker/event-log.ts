@@ -1,3 +1,4 @@
+import { closeSync, fsyncSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -108,6 +109,10 @@ export class EventLog {
     return this.appendRow(input, at, operationId, lease);
   }
 
+  appendUnlessStopped(input: AppendFactoryEventInput, at: string, stopped: () => boolean): Promise<FactoryEvent | null> {
+    return this.appendRow(input, at, undefined, undefined, stopped);
+  }
+
   private async months(): Promise<string[]> {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
     return (await readdir(join(this.dir, "events")))
@@ -131,11 +136,14 @@ export class EventLog {
     return null;
   }
 
-  private async appendRow(input: AppendFactoryEventInput, now: string, operationId?: string, lease?: FlowLease): Promise<FactoryEvent> {
+  private appendRow(input: AppendFactoryEventInput, now: string, operationId?: string, lease?: FlowLease): Promise<FactoryEvent>;
+  private appendRow(input: AppendFactoryEventInput, now: string, operationId: undefined, lease: undefined, stopped: () => boolean): Promise<FactoryEvent | null>;
+  private async appendRow(input: AppendFactoryEventInput, now: string, operationId?: string, lease?: FlowLease, stopped?: () => boolean): Promise<FactoryEvent | null> {
     if (!isTimestamp(now)) throw new Error("Invalid now timestamp.");
     const fields = normalizeEventInput(input);
     if (!fields.ok) throw new Error(fields.error);
     const month = eventFileName(now);
+    if (stopped?.()) return null;
     const lock = lease ? undefined : await acquireWorkLock(this.dir, this.lockOptions);
     let event: FactoryEvent;
     try {
@@ -144,21 +152,34 @@ export class EventLog {
         if (original) return original;
       }
       const { stateRoot } = this.lockOptions;
-      if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        await mkdir(join(this.dir, "events"), { recursive: true, mode: 0o700 });
-        if (lease) await syncDirectory(this.dir);
-      }
       const { lines, separator } = await this.lines(month);
+      if (stopped?.()) return null;
+      if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
+        if (stopped) mkdirSync(join(this.dir, "events"), { recursive: true, mode: 0o700 });
+        else {
+          await mkdir(join(this.dir, "events"), { recursive: true, mode: 0o700 });
+          if (lease) await syncDirectory(this.dir);
+        }
+      }
       if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
       event = { id: slotId(month, lines.length + 1), at: now, ...fields.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
-      const file = await open(eventMonthFile(this.dir, month), "a", 0o600);
-      try {
-        const row = operationId === undefined ? event : { ...event, dedupKey: operationId };
-        await file.writeFile(`${separator}${JSON.stringify(row)}\n`, "utf8");
-        if (operationId !== undefined) await file.sync();
-      } finally {
-        await file.close();
+      const row = operationId === undefined ? event : { ...event, dedupKey: operationId };
+      const text = `${separator}${JSON.stringify(row)}\n`;
+      const path = eventMonthFile(this.dir, month);
+      if (stopped) {
+        // No shutdown callback can run between the guard and the append.
+        const fd = openSync(path, "a", 0o600);
+        try {
+          writeFileSync(fd, text, "utf8");
+          fsyncSync(fd);
+        } finally { closeSync(fd); }
+      } else {
+        const file = await open(path, "a", 0o600);
+        try {
+          await file.writeFile(text, "utf8");
+          if (operationId !== undefined) await file.sync();
+        } finally { await file.close(); }
       }
       if (lease) await syncDirectory(join(this.dir, "events"));
     } finally {

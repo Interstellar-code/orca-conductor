@@ -278,6 +278,30 @@ describe("notification outbox", () => {
     expect(notify.mock.calls[0][1]).toContain("Recovered gate");
   });
 
+  it("does not overwrite newer state when stopped during delivery", async () => {
+    const notifier = await initialize();
+    await append(gate("Stopped delivery"));
+    let started!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    notify.mockImplementationOnce(async () => { started(); await blocked; return { ok: true }; });
+    const pass = notifier.onEvents();
+    try {
+      await entered;
+      notifier.stop();
+      const file = join(dir, "notify-state.json");
+      const newer = JSON.stringify({ lastEventId: null, outbox: [], comments: {}, digests: { cutoffs: { newer: "value" }, finishedSlots: {} } });
+      await writeFile(file, newer);
+      release();
+      await pass;
+      expect(await readFile(file, "utf8")).toBe(newer);
+    } finally {
+      release();
+      await pass;
+    }
+  });
+
   it("accepts the documented duplicate window after delivery but before its state write", async () => {
     const first = await initialize();
     first.stop();

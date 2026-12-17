@@ -2,7 +2,7 @@
 //   npm run demo                      the code in this checkout
 //   npm run demo -- --compare main    adds an Old/New switch against a Git ref
 //   --skip-build uses the pages npm run test:ui just built. --port <n> (default 47831, 0 picks a free one). Page options: ?scenario=, ?sidebar=, ?theme=dark|light
-// Open Board, Settings reviews and limit approvals run real handlers against stand-in workspaces.
+// Open Board, factory and Settings reviews and limit approvals run real handlers against stand-in workspaces.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
@@ -48,11 +48,16 @@ async function prepare(root, name) {
     return reviewHosts.get(key);
   }
   let approvalHost;
+  let factoryHost;
   const approvalFixtures = new Map();
+  const factoryFixtures = new Map();
   if (name === "new") {
     const bundle = join(out, "limits-approval-host.mjs");
     await build({ entryPoints: [join(repo, "dev/limits-approval-host.ts")], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
     approvalHost = (await import(pathToFileURL(bundle).href)).limitsApprovalHost;
+    const factoryBundle = join(out, "factory-review-host.mjs");
+    await build({ entryPoints: [join(repo, "dev/factory-review-host.ts")], outfile: factoryBundle, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
+    factoryHost = (await import(pathToFileURL(factoryBundle).href)).factoryReviewHost;
   }
   const page = (path) => readFileSync(path, "utf8");
   return {
@@ -70,6 +75,18 @@ async function prepare(root, name) {
       }
       if (method === "api.openConductorPanel") return null;
       return review.host.request(method, input, surface);
+    },
+    async factoryReview(scenario, method, { input, allProjects, focused }, surface) {
+      if (!factoryHost) throw new Error("Factory review fixture unavailable.");
+      const { key } = reviewFor(scenario);
+      const factoryScenario = ["paused", "all-paused", "all-projects", "paused-wins"].includes(scenario) ? scenario : "running";
+      if (!factoryFixtures.has(factoryScenario)) {
+        factoryFixtures.set(factoryScenario, factoryHost(join(out, "factory", factoryScenario), factoryScenario,
+          (event, value, target) => events.push({ key, event, value, panel: target?.panel })));
+      }
+      const fixture = await factoryFixtures.get(factoryScenario);
+      if (method !== "api.bulkFactoryReview") fixture.scope(allProjects, focused);
+      return fixture.request(method, input, surface);
     },
     async limitApproval(scenario, method, input) {
       if (!approvalHost || !["out-of-credits", "held-for-you", "escalation-stalled"].includes(scenario)) throw new Error("Unknown limits approval fixture.");
@@ -136,7 +153,9 @@ const server = createServer(async (request, response) => {
       const { method, input, surface, scenario } = JSON.parse(body);
       try {
         const result = surface === "limits" ? await version.limitApproval(scenario, method, input)
-          : await version.settingsRequest(scenario, method, input, surface);
+          : method.endsWith("BulkFactory") || method === "api.bulkFactoryReview"
+            ? await version.factoryReview(scenario, method, input, surface)
+            : await version.settingsRequest(scenario, method, input, surface);
         return send(200, "application/json", JSON.stringify({ result }));
       } catch (error) { return send(200, "application/json", JSON.stringify({ error: error instanceof Error ? error.message : String(error) })); }
     }
@@ -161,6 +180,10 @@ const server = createServer(async (request, response) => {
         return request(name,input,surface,new URLSearchParams(location.search).get("scenario"));
       };
       if(${JSON.stringify(name === "new" && file === "panel")}) window.__limitsWorker=(name,input,scenario)=>request(name,input,"limits",scenario);
+      if(${JSON.stringify(name === "new" && file === "board")}) window.__requestBulkFactory=(input,allProjects)=>
+        request("api.proposeBulkFactory",{input,allProjects,focused:"web"},"board",new URLSearchParams(location.search).get("scenario"));
+      if(${JSON.stringify(name === "new" && file === "panel")}) window.__factoryReviewWorker=(name,input,focused)=>
+        request(name,{input,allProjects:localStorage.getItem("fake.panelScope")==="true",focused},"sidebar",null);
     }<\/script>`;
     return file.endsWith(".js") ? send(200, "text/javascript", text) : send(200, "text/html", text.replace("<head>", () => `<head>${clock}${bridge}`));
   } catch (error) {

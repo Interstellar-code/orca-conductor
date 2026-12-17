@@ -5,7 +5,7 @@ import { buildFlowModel, itemMeta } from "../src/ui/board/workstreams/model";
 import { defaultFactorySettings, resolveDecisionPoints } from "../src/shared/factory-settings";
 import type { WorkstreamRunningItem } from "../src/shared/views";
 import { deriveHandles } from "../src/ui/board/workstreams/edge-layout";
-import { flowFixtures } from "../dev/board-workstreams-fixtures";
+import { fixtureTeamFiles, flowFixtures } from "../dev/board-workstreams-fixtures";
 
 describe("workstream flow model", () => {
   it("keeps preset positions and stage numbers", () => {
@@ -21,7 +21,51 @@ describe("workstream flow model", () => {
       for (const block of preset.flow.blocks) {
         expect(model.nodes.find((node) => node.id === block.id)).toMatchObject({ x: block.x, y: block.y });
       }
+      const overlaps = model.nodes.flatMap((a, i) => model.nodes.slice(i + 1)
+        .filter(b => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y)
+        .map(b => `${a.id} overlaps ${b.id}`));
+      expect(overlaps).toEqual([]);
     }
+  });
+
+  it("shows setup for file and preset teams, omitting unavailable model, effort or team data", () => {
+    const input = flowFixtures.development;
+    const planning = input.flow.blocks.find(block => block.id === "plan");
+    if (planning?.kind !== "team") throw new Error("Missing planning stage in fixture");
+    const [{ file, team }] = fixtureTeamFiles;
+    const preset = { source: "preset" as const, id: "scratch", name: "Scratch", lead: { agent: "codex", model: undefined, effort: undefined }, roles: [team.roles[0], { ...team.roles[0], name: "reviewer" }] };
+    const teams = [
+      { source: "file" as const, file, name: team.name, lead: team.lead, roles: team.roles },
+      preset,
+      { source: "file" as const, file: "broken.team.json", name: "broken" },
+    ];
+    const blocks = [file, "preset:scratch", "missing", "broken"].map((reference, i) => ({ ...planning, id: `stage${i}`, team: reference }));
+    const model = buildFlowModel({ ...input, flow: { ...input.flow, blocks, links: [] }, teams });
+    expect(model.nodes.map(node => node.setup)).toEqual([
+      { runtime: "claude/sonnet", details: "high · 1 role" }, { runtime: "codex", details: "2 roles" }, undefined, undefined,
+    ]);
+    const draft = { ...input.flow, blocks: [{ ...planning, team: "preset:scratch" }], links: [] };
+    const edited = buildFlowModel({ ...input, flow: draft, teams, draftTeams: [{ ...preset, lead: { agent: "gemini", model: "gemini-3.1-pro", effort: undefined } }] });
+    expect(edited.nodes[0].setup).toEqual({ runtime: "gemini/gemini-3.1-pro", details: "2 roles" });
+  });
+
+  it("keeps the stage or settings limit on the block and the incoming override only on its link", () => {
+    const input = flowFixtures.development;
+    const planning = input.flow.blocks.find(block => block.id === "plan");
+    if (planning?.kind !== "team") throw new Error("Missing planning stage in fixture");
+    const flow = { ...input.flow, blocks: input.flow.blocks.map(block => block.id === "plan" ? { ...planning, reworkMax: 1 } : block) };
+    const nodeLimit = (model: ReturnType<typeof buildFlowModel>, id: string) => model.nodes.find(node => node.id === id)?.reworkLimit;
+    const settings = { decisions: [], settings: { commands: [], gates: { reworkLimit: 4 } } };
+    expect(nodeLimit(buildFlowModel({ ...input, settings }), "plan")).toBe(4);
+    expect(nodeLimit(buildFlowModel({ ...input, flow, settings }), "plan")).toBe(1);
+    expect(nodeLimit(buildFlowModel({ ...input, flow, settings: null }), "plan")).toBe(1);
+    expect(nodeLimit(buildFlowModel({ ...input, settings: null }), "plan")).toBeUndefined();
+    const overridden = { ...flow, links: flow.links.map(link => link.id === "e5b" ? { ...link, max: 3 } : link) };
+    const model = buildFlowModel({ ...input, flow: overridden, settings });
+    expect(nodeLimit(model, "plan")).toBeUndefined();
+    expect(model.edges.find(edge => edge.id === "e5b")?.label).toBe("changes · up to 3 rounds");
+    expect(nodeLimit(model, "build")).toBeUndefined();
+    expect(model.edges.find(edge => edge.id === "e8")?.label).toBe("rework · up to 2 rounds");
   });
 
   it("matches all prototype edge handles", () => {

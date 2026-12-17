@@ -30,7 +30,7 @@ async function boardFile(root: string, projectId: string): Promise<void> {
 
 export type BoardProjectRoot = BoardProjectView & { path: string; ambiguous: boolean };
 
-export async function boardProjectRoots(orca: OrcaAdapter["orca"]): Promise<BoardProjectRoot[]> {
+export async function boardProjectRoots(orca: Pick<OrcaAdapter["orca"], "host">): Promise<BoardProjectRoot[]> {
   const { projects } = await orca.host.call<{ projects: { id: string; name?: string; path?: string | null; hostId: string; hidden?: boolean }[] }>("project.list", {});
   const seen = new Set<string>();
   const duplicates = new Set<string>();

@@ -5,7 +5,7 @@ import type { FactorySettings } from "../shared/factory-settings";
 import { defaultNotifications, notifyAction, notifyText, publicWhyText, summaryText, type OutboxEntry } from "../shared/notify";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { compareTimestamps, EVENT_ID, type FactoryEvent, type WorkItem } from "../shared/work-items";
-import { writeAtomic } from "./atomic-write";
+import { writeAtomicSync } from "./atomic-write";
 import type { EventLog } from "./event-log";
 import type { GithubClient, GithubClientOptions } from "./github";
 import type { WorkItems } from "./work-items";
@@ -115,10 +115,11 @@ export function createNotifier(deps: NotifierDeps) {
   }
 
   async function save(state: State): Promise<void> {
+    if (stopped) return;
     validateStateFile(file);
     const text = JSON.stringify(state);
     if (deps.writeState) await deps.writeState(file, text);
-    else await writeAtomic(file, text, async (staged) => { validateStateFile(staged); }, true);
+    else writeAtomicSync(file, text, true);
   }
 
   async function latest(): Promise<string | null> {

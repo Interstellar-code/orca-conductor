@@ -47,10 +47,11 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
           : <span className="fb-error">{automation}</span>)}
         {data.statusError && <span className="fb-note" role="status">{data.statusError}</span>}
         {data.settingsError && <span className="fb-note" role="status">{data.settingsError}</span>}
+        {scope === "project" && bulkAction}
         {waiting && (openApprovals
           ? <span className={view.waiting ? "fb-waiting fb-waiting-active" : "fb-waiting"}><Button onClick={openApprovals}>{waiting}</Button></span>
           : <span className={view.waiting ? "fb-waiting-label fb-waiting-active" : "fb-waiting-label"}>{waiting}</span>)}
-        {bulkAction}
+        {scope === "all" && bulkAction}
         {!projectMissing && <button className="btn fb-refresh" type="button" onClick={refresh} disabled={loading || bulkBusy} aria-busy={loading}>
           {loading ? <Spinner /> : <Icon name="refresh" />}{t("board.header.refresh")}
         </button>}
@@ -71,7 +72,6 @@ export function BoardHeader({ projectName, projectMissing, scope, selectScope, d
       {view.status && paused > 0 && <p className="fb-note" role="status">
         {view.paused ? t("board.banner.paused") : t("board.banner.mixed", { paused, total: data.statuses.length })}{" "}
         {t("board.banner.note")}
-        {scope !== "all" && <> {t("board.pause.resumeUnavailable")}</>}
       </p>}
     </div>
   </header>;

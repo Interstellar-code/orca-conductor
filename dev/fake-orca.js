@@ -869,6 +869,9 @@
         }
         if (name === "api.answerWorkstream" && workstreamReview) return window.__answerWorkstreamReview(input);
         if (boardProject && input?.projectId === "web") input = { ...input, projectId: "project" };
+        if (window.__factoryReviewWorker && (name === "api.bulkFactoryReview" || name === "api.answerBulkFactory")) {
+          return window.__factoryReviewWorker(name, input, focus === "other" || focus === "none" ? null : "web");
+        }
         if (name === "api.bulkFactoryReview") {
           if (params.get("review") !== "factory") return false;
           const review = await window.__readBulkFactory();
