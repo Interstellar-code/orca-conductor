@@ -2,6 +2,7 @@ import { compareAdmissions, step, workstreamBusy } from "../shared/engine";
 import { checkWaiter, prepareWaiters, readCapacity, waitingCandidates, type CapacityAdmission, type CapacityDenial, type ResolveStageTeam } from "./capacity";
 import type { EngineProject } from "./engine";
 import type { FactoryWriter } from "./factory-writer";
+import { noteGateWait } from "./gate-wait";
 import type { WorkItems } from "./work-items";
 
 /** Invoke only after the caller has verified owner authority. */
@@ -68,6 +69,7 @@ export function createReturnToFactory({ items, writer, clock, project, capacity,
       const waiters = new Set(candidates.map(({ itemId }) => itemId));
       const outcome = step({ ...selected, itemId, projectId, at, items: related, queued, caps, denials, waiters }, flow, { type: "returned", at });
       if (outcome.state === flow) return { ok: false, reason: "workstream-busy" } as const;
+      noteGateWait({ flows: selected.flows, settings: selected.settings, at }, item, outcome);
       await save(itemId, outcome.state, outcome.status, at, { expectedRevision: revision, ...outcome.visit,
         events: [...outcome.events.map(({ operationId, at, ...event }) => ({ operationId, at, event })), event] });
       return { ok: true, lands: "block" } as const;

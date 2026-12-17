@@ -11,6 +11,7 @@ import type { ApprovalService } from "./approvals";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriter, FactoryWriteEvent } from "./factory-writer";
+import { noteGateWait } from "./gate-wait";
 import { eligibleModels, leadRuntime, modelKey, parseModelKey, resolveFallback, type LimitLookup } from "./fallback";
 import { startHold } from "./start-hold";
 import type { ModelChoice } from "./model-choices";
@@ -184,6 +185,7 @@ export function skipOpenPlanGate(context: FlowSet, item: WorkItem): StepResult |
   result.events.unshift({ kind: "conductor", action: "gate-skipped", actor: "conductor", itemId: item.id, projectId: item.projectId,
     at: context.at, operationId, text: `Plan approval is off, ${itemLabel(item)} went on`, meta: "factory.json gates.planApproval",
   });
+  noteGateWait(context, item, result);
   return result;
 }
 
@@ -470,14 +472,7 @@ export function createGateService({ items, state, writer, approvals, project, cl
       if (result.state?.gateOutcome?.operationId !== operationId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       action.next = { ...target, linkId: edge.id, visit: result.state.visit!, effectId: result.state.pendingEffect?.id,
         ...(ship && { endHere: true }) };
-      // A gate that opens straight after this one needs its own wait event, or F18 sends no notification for it.
-      if (result.state.visit !== flow.visit && result.status === "needs" && result.state.awaiting?.code === "gate-waiting"
-        && targetBlock.kind === "gate" && gateRequiresApproval(targetBlock, effective.gates)) {
-        const loaded = current.flows[target.workstream];
-        const name = loaded && "flow" in loaded ? loaded.flow.name : target.workstream;
-        result.events.push({ kind: "conductor", action: "gate-waiting", actor: "conductor", operationId: `gate-waiting:${result.state.visit}`, at,
-          text: `${itemLabel(item)} waits at ${targetBlock.title}`, meta: `${name} › ${targetBlock.title}` });
-      }
+      noteGateWait({ flows: current.flows, settings: effective, at }, item, result);
       const outcome = outcomeFor(item, result, action, {
         kind: "you", action: kind === "approved" ? "gate-approved" : "gate-sent-back", actor: "user",
         text: kind === "approved" ? `You approved ${itemLabel(item)} at ${gate.title}` : `You sent ${itemLabel(item)} back to ${targetBlock.title}`,
@@ -581,6 +576,7 @@ export function createGateService({ items, state, writer, approvals, project, cl
       }
       const result = step({ ...current, itemId, projectId, at, holdReason }, flow, { type: "retry", authorizationId: operationId, model, cause, replacement });
       if (!result.state?.appliedRetryAuthorizationIds.includes(operationId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      noteGateWait({ flows: current.flows, settings: current.settings, at }, item, result);
       const { round, limit } = awaiting;
       const label = !credit && round !== undefined && limit !== undefined
         ? `runs ${roundLabel(round + 1, limit).toLowerCase()}${round >= limit ? ` of ${limit}` : ""}`

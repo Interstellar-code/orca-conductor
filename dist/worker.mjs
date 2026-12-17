@@ -26757,6 +26757,25 @@ function compareAdmissions(a, b) {
   return compareTimestamps(a.at, b.at) || (a.itemId < b.itemId ? -1 : a.itemId === b.itemId ? 0 : 1);
 }
 
+// src/worker/gate-wait.ts
+function noteGateWait(context, item2, result2) {
+  const next = result2.state;
+  if (!next?.visit || !next.workstream || next.visit === item2.flow?.visit || result2.status !== "needs" || next.awaiting?.code !== "gate-waiting") return;
+  const loaded = context.flows[next.workstream];
+  if (!loaded || !("flow" in loaded)) return;
+  const gate2 = loaded.flow.blocks.find(({ id: id9 }) => id9 === next.block);
+  if (gate2?.kind !== "gate" || !gateRequiresApproval(gate2, context.settings.gates)) return;
+  result2.events.push({
+    kind: "conductor",
+    action: "gate-waiting",
+    actor: "conductor",
+    operationId: `gate-waiting:${next.visit}`,
+    at: context.at,
+    text: `${itemLabel(item2)} waits at ${gate2.title}`,
+    meta: `${loaded.flow.name} › ${gate2.title}`
+  });
+}
+
 // src/worker/start-hold.ts
 import { readFile as readFile6 } from "node:fs/promises";
 import { join as join9 } from "node:path";
@@ -27719,11 +27738,11 @@ var EventLog = class {
     }
     return count2;
   }
-  async scan({ before, through, limit, budget, include }) {
+  async scan({ before, through, month: only, limit, budget, include }) {
     if (before !== void 0 && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
     if (through !== void 0 && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
     const throughMonth = through?.slice(0, 7);
-    const months = await this.months();
+    const months = (await this.months()).filter((month) => only === void 0 || month === only);
     const events = [];
     let remaining = budget;
     let pastCursor = before === void 0;
@@ -31184,6 +31203,7 @@ function skipOpenPlanGate(context, item2) {
     text: `Plan approval is off, ${itemLabel(item2)} went on`,
     meta: "factory.json gates.planApproval"
   });
+  noteGateWait(context, item2, result2);
   return result2;
 }
 function outcomeFor(item2, result2, action2, audit, visitAt = action2.at) {
@@ -31482,19 +31502,7 @@ function createGateService({ items, state, writer, approvals, project: project4,
         effectId: result2.state.pendingEffect?.id,
         ...ship && { endHere: true }
       };
-      if (result2.state.visit !== flow.visit && result2.status === "needs" && result2.state.awaiting?.code === "gate-waiting" && targetBlock.kind === "gate" && gateRequiresApproval(targetBlock, effective.gates)) {
-        const loaded = current.flows[target4.workstream];
-        const name3 = loaded && "flow" in loaded ? loaded.flow.name : target4.workstream;
-        result2.events.push({
-          kind: "conductor",
-          action: "gate-waiting",
-          actor: "conductor",
-          operationId: `gate-waiting:${result2.state.visit}`,
-          at: at3,
-          text: `${itemLabel(item2)} waits at ${targetBlock.title}`,
-          meta: `${name3} › ${targetBlock.title}`
-        });
-      }
+      noteGateWait({ flows: current.flows, settings: effective, at: at3 }, item2, result2);
       const outcome = outcomeFor(item2, result2, action2, {
         kind: "you",
         action: kind2 === "approved" ? "gate-approved" : "gate-sent-back",
@@ -31617,6 +31625,7 @@ function createGateService({ items, state, writer, approvals, project: project4,
       }
       const result2 = step({ ...current, itemId, projectId: projectId2, at: at3, holdReason }, flow, { type: "retry", authorizationId: operationId, model, cause, replacement });
       if (!result2.state?.appliedRetryAuthorizationIds.includes(operationId)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      noteGateWait({ flows: current.flows, settings: current.settings, at: at3 }, item2, result2);
       const { round, limit } = awaiting;
       const label = !credit && round !== void 0 && limit !== void 0 ? `runs ${roundLabel(round + 1, limit).toLowerCase()}${round >= limit ? ` of ${limit}` : ""}` : `continues ${awaiting.continuation.target.block}`;
       const updated = await saveOutcome(save, itemId, revision, outcomeFor(item2, result2, { operationId, at: at3 }, {
@@ -42356,6 +42365,16 @@ function whyText(event) {
       return typeof event.data?.reason === "string" && event.data.reason ? event.data.reason : event.meta;
   }
 }
+function publicWhyText(event) {
+  switch (event.data?.code) {
+    case "lead-never-started":
+      return "The stage's lead agent did not start.";
+    case "out-of-credits":
+      return "The stage could not continue on another agent or model.";
+    default:
+      return whyText(event);
+  }
+}
 function notice(message3, instruction) {
   const max = 1e3 - instruction.length;
   const sentence = /[.!?…]$/.test(message3) ? message3 : `${message3}.`;
@@ -44559,6 +44578,7 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
       const waiters = new Set(candidates.map(({ itemId: itemId2 }) => itemId2));
       const outcome = step({ ...selected, itemId, projectId: projectId2, at: at3, items: related, queued, caps, denials, waiters }, flow, { type: "returned", at: at3 });
       if (outcome.state === flow) return { ok: false, reason: "workstream-busy" };
+      noteGateWait({ flows: selected.flows, settings: selected.settings, at: at3 }, item2, outcome);
       await save(itemId, outcome.state, outcome.status, at3, {
         expectedRevision: revision,
         ...outcome.visit,
@@ -47827,19 +47847,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const nextFlow = result2.state;
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : void 0;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
-      if (nextFlow?.workstream && candidate?.kind === "gate" && !skip) {
-        const loaded = context.flows[nextFlow.workstream];
-        const name3 = loaded && "flow" in loaded ? loaded.flow.name : nextFlow.workstream;
-        result2.events.push({
-          kind: "conductor",
-          action: "gate-waiting",
-          actor: "conductor",
-          operationId: `gate-waiting:${nextFlow.visit}`,
-          at: at3,
-          text: `${itemLabel(item2)} waits at ${candidate.title}`,
-          meta: `${name3} › ${candidate.title}`
-        });
-      }
+      noteGateWait(context, item2, result2);
       const updated2 = await commitStep(save, item2, revision, at3, result2, input3.type === "stage-closed" ? { attachRunId: input3.runId } : void 0);
       const skipped = skip && skipOpenPlanGate(context, updated2);
       return skipped ? commitStep(save, updated2, revision + 1, at3, skipped) : updated2;
@@ -48814,6 +48822,7 @@ async function applyLockedTransition(items, save, itemId, projectId2, project4, 
   };
   const outcome = step(context, flow, input3);
   if (outcome.state === flow && !outcome.events.length && !outcome.visit) return null;
+  noteGateWait(context, latest, outcome);
   const events = outcome.events.map(({ operationId, at: eventAt, ...event }) => ({ operationId, at: eventAt, event }));
   try {
     return await save(latest.id, outcome.state, outcome.status, at3, { expectedRevision: revision, ...outcome.visit, events });
@@ -50222,6 +50231,8 @@ var digestCheckpointSchema = external_exports.object({
 });
 var stateSchema3 = external_exports.object({
   lastEventId: external_exports.string().regex(EVENT_ID).nullable(),
+  /** Cursor in the month before `lastEventId`'s: an event written late keeps its own month, so it lands behind the newer cursor. */
+  priorEventId: external_exports.string().regex(EVENT_ID).optional(),
   outbox: external_exports.array(outboxEntrySchema),
   comments: external_exports.record(external_exports.string().regex(EVENT_ID), commentSchema).default({}),
   digests: digestCheckpointSchema.default(() => ({ cutoffs: {}, finishedSlots: {} }))
@@ -50231,7 +50242,7 @@ function escalationComment(event, item2, settings, at3) {
   const ref = item2?.sourceRef;
   if (!item2 || ref?.kind !== "github") return null;
   const repository = ref.url && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(ref.url)?.[1] || settings.intake.github?.repository || null;
-  const why = whyText(event).replace(/\.$/, "");
+  const why = publicWhyText(event).replace(/\.$/, "");
   const number4 = Number(ref.id);
   return {
     state: "pending",
@@ -50246,6 +50257,7 @@ ${commentMarker(event.id)}`,
     tries: 0
   };
 }
+var monthOf = (id9) => id9.slice(0, 7);
 function newerThan(id9, cursor) {
   const month = id9.slice(0, 7), previousMonth = cursor.slice(0, 7);
   return month === previousMonth ? Number(id9.slice(8)) > Number(cursor.slice(8)) : month > previousMonth;
@@ -50285,13 +50297,14 @@ function createNotifier(deps) {
       before = page.nextBefore;
     }
   }
-  async function eventsAfter(last2) {
+  async function eventsAfter(last2, month) {
     const events = [];
     let before;
     for (; ; ) {
       const page = await deps.eventLog.scan({
         before,
         through: last2 ?? void 0,
+        month,
         limit: 256,
         budget: 512,
         include: (event) => last2 === null || newerThan(event.id, last2)
@@ -50302,7 +50315,8 @@ function createNotifier(deps) {
     }
   }
   async function ingest(state, now2) {
-    const events = await eventsAfter(state.lastEventId);
+    const late = state.priorEventId ? await eventsAfter(state.priorEventId, monthOf(state.priorEventId)) : [];
+    const events = [...late, ...await eventsAfter(state.lastEventId)];
     if (!events.length) return;
     const queued = new Set(state.outbox.map(({ id: id9 }) => id9));
     for (const event of events) {
@@ -50336,7 +50350,15 @@ function createNotifier(deps) {
       });
       queued.add(event.id);
     }
-    state.lastEventId = events.at(-1).id;
+    for (const { id: id9 } of events) {
+      const last2 = state.lastEventId;
+      if (last2 && monthOf(id9) < monthOf(last2)) {
+        state.priorEventId = id9;
+        continue;
+      }
+      if (last2 && monthOf(id9) > monthOf(last2)) state.priorEventId = last2;
+      state.lastEventId = id9;
+    }
     await save(state);
   }
   async function expire(entry, now2) {
@@ -50435,6 +50457,9 @@ function createNotifier(deps) {
     if (!entry.repository) return { ok: false, error: "No GitHub repository is configured for this issue.", permanent: true };
     if (entry.number === null) return { ok: false, error: "Invalid GitHub issue number.", permanent: true };
     try {
+      const settings = entry.projectId ? await deps.readSettings(entry.projectId) : void 0;
+      if (!settings) return { ok: false, error: "The project's notification settings could not be read." };
+      if (!settings.notifications.escalationIssueComment) return { ok: true };
       let client = clients.get(entry.repository);
       if (!client) {
         const cwd = entry.projectId && await deps.projectPath?.(entry.projectId);

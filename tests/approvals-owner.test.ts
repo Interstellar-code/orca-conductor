@@ -166,7 +166,7 @@ describe("approvals owner boundary on the activated worker", () => {
     expect(await pending()).toEqual([]);
     const { events } = await new EventLog(namespace).list({ limit: 200 });
     expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "approval-refused" })]));
-  });
+  }, 15_000); // Dozens of audited socket calls; a loaded full run can pass the 5 s default.
 
   it("returns the card-specific refusal for an invalid queue request", async () => {
     await expect(panel("confirmBriefCard", { projectId })).resolves.toMatchObject({

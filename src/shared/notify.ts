@@ -51,6 +51,15 @@ export function whyText(event: Pick<FactoryEvent, "data" | "meta">): string {
   }
 }
 
+/** The why text for a public issue comment: a failed launch's reason can hold raw Orca error text, such as a local path. */
+export function publicWhyText(event: Pick<FactoryEvent, "data" | "meta">): string {
+  switch (event.data?.code) {
+    case "lead-never-started": return "The stage's lead agent did not start.";
+    case "out-of-credits": return "The stage could not continue on another agent or model.";
+    default: return whyText(event);
+  }
+}
+
 function notice(message: string, instruction: string): Notice {
   const max = 1000 - instruction.length;
   const sentence = /[.!?…]$/.test(message) ? message : `${message}.`;

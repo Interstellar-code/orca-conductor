@@ -90,6 +90,28 @@ describe("notification outbox", () => {
     expect(notify.mock.calls[0][1]).toContain("New gate");
   });
 
+  it("notifies once for an event written late into the previous month, also after a restart", async () => {
+    await append(gate("Old gate"));
+    const first = await initialize();
+    clock = Date.parse("2027-01-01T00:00:01.000Z");
+    await append({ ...gate(), action: "stage-moved" });
+    await first.onEvents();
+    await events.appendOnce("late", gate("Late gate"), "2026-12-31T23:59:59.000Z");
+    await first.onEvents();
+    first.stop();
+    const second = make();
+    await second.drain();
+    expect(notify.mock.calls.map(([, body]) => body)).toEqual([expect.stringContaining("Late gate")]);
+    await append(gate("January gate"));
+    await second.onEvents();
+    await events.appendOnce("later", gate("Second late gate"), "2026-12-31T23:59:59.500Z");
+    await second.onEvents();
+    await second.drain();
+    expect(notify.mock.calls.map(([, body]) => body)).toEqual([
+      expect.stringContaining("Late gate"), expect.stringContaining("January gate"), expect.stringContaining("Second late gate"),
+    ]);
+  });
+
   it("reads switches per project and ignores held and limit-hit events", async () => {
     const notifier = await initialize();
     settings.notifications.gateWaits = false;

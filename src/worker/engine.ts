@@ -12,6 +12,7 @@ import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { StartHoldError, readPause, startAllowed, startHold, type ReconcileQuiet } from "./start-hold";
 import { readFactorySettings } from "./factory-settings";
 import { modelKey } from "./fallback";
+import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
 import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
@@ -432,13 +433,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const nextFlow = result.state;
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : undefined;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
-      if (nextFlow?.workstream && candidate?.kind === "gate" && !skip) {
-        const loaded = context.flows[nextFlow.workstream];
-        const name = loaded && "flow" in loaded ? loaded.flow.name : nextFlow.workstream;
-        result.events.push({ kind: "conductor", action: "gate-waiting", actor: "conductor",
-          operationId: `gate-waiting:${nextFlow.visit}`, at, text: `${itemLabel(item)} waits at ${candidate.title}`,
-          meta: `${name} › ${candidate.title}` });
-      }
+      noteGateWait(context, item, result);
       const updated = await commitStep(save, item, revision, at, result, input.type === "stage-closed" ? { attachRunId: input.runId } : undefined);
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;

@@ -224,6 +224,35 @@ describe("GitHub escalation comments", () => {
     expect(github.mock.calls.every(([options]) => options.repository === "acme/original" && options.cwd === dir)).toBe(true);
   });
 
+  it("does not post a waiting comment after the owner opts out", async () => {
+    settings.notifications.escalationIssueComment = true;
+    addComment.mockRejectedValueOnce(new Error("offline"));
+    const notifier = await initialize();
+    await escalate();
+    await process(notifier);
+    settings.notifications.escalationIssueComment = false;
+    for (let i = 0; i < 2; i++) {
+      clock += 5 * 60_000;
+      await notifier.drain();
+      await notifier.drainComments();
+    }
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(comments).toHaveLength(0);
+    const page = await events.scan({ limit: 100, budget: 100, include: () => true });
+    expect(page.events.some(({ action }) => action === "comment-failed")).toBe(false);
+  });
+
+  it.each(["lead-never-started", "out-of-credits"])("keeps raw launch errors out of the public comment for %s", async (code) => {
+    settings.notifications.escalationIssueComment = true;
+    const notifier = await initialize();
+    await events.append({ kind: "conductor", action: "escalated", actor: "conductor", projectId: "p", itemId: item.id,
+      text: "Escalated", data: { code, reason: "spawn /Users/someone/bin/orca ENOENT --prompt private brief" } }, new Date(clock).toISOString());
+    await process(notifier);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(addComment.mock.calls[0][1]).toMatch(/^Conductor escalated this item to its owner: The stage/);
+    expect(addComment.mock.calls[0][1]).not.toMatch(/Users|ENOENT|private brief/);
+  });
+
   it("rechecks the marker after an uncertain post before retrying", async () => {
     settings.notifications.escalationIssueComment = true;
     addComment.mockImplementationOnce(async (_number, body) => {

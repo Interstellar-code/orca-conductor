@@ -183,9 +183,11 @@ export class EventLog {
     return count;
   }
 
-  async scan({ before, through, limit, budget, include }: {
+  async scan({ before, through, month: only, limit, budget, include }: {
     before?: string;
     through?: string;
+    /** Reads this month's file alone. */
+    month?: string;
     limit: number;
     budget: number;
     include: (event: FactoryEvent) => boolean;
@@ -193,7 +195,7 @@ export class EventLog {
     if (before !== undefined && !EVENT_ID.test(before)) throw new Error("Invalid before cursor.");
     if (through !== undefined && !EVENT_ID.test(through)) throw new Error("Invalid through cursor.");
     const throughMonth = through?.slice(0, 7);
-    const months = await this.months();
+    const months = (await this.months()).filter((month) => only === undefined || month === only);
     const events: FactoryEvent[] = [];
     let remaining = budget;
     let pastCursor = before === undefined;

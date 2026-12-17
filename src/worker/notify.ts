@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { FactorySettings } from "../shared/factory-settings";
-import { defaultNotifications, notifyAction, notifyText, summaryText, whyText, type OutboxEntry } from "../shared/notify";
+import { defaultNotifications, notifyAction, notifyText, publicWhyText, summaryText, type OutboxEntry } from "../shared/notify";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { compareTimestamps, EVENT_ID, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
@@ -40,6 +40,8 @@ export interface DigestCheckpoint {
 
 const stateSchema = z.object({
   lastEventId: z.string().regex(EVENT_ID).nullable(),
+  /** Cursor in the month before `lastEventId`'s: an event written late keeps its own month, so it lands behind the newer cursor. */
+  priorEventId: z.string().regex(EVENT_ID).optional(),
   outbox: z.array(outboxEntrySchema),
   comments: z.record(z.string().regex(EVENT_ID), commentSchema).default({}),
   digests: digestCheckpointSchema.default(() => ({ cutoffs: {}, finishedSlots: {} })),
@@ -69,13 +71,15 @@ function escalationComment(event: FactoryEvent, item: WorkItem | undefined, sett
   if (!item || ref?.kind !== "github") return null;
   const repository = (ref.url && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(ref.url)?.[1])
     || settings.intake.github?.repository || null;
-  const why = whyText(event).replace(/\.$/, "");
+  const why = publicWhyText(event).replace(/\.$/, "");
   const number = Number(ref.id);
   return { state: "pending", repository, number: Number.isSafeInteger(number) && number > 0 ? number : null,
     projectId: event.projectId, itemId: item.id,
     body: `Conductor escalated this item to its owner: ${why}. It waits for a decision in the Conductor board.\n\n${commentMarker(event.id)}`,
     due: at, tries: 0 };
 }
+
+const monthOf = (id: string) => id.slice(0, 7);
 
 // Id order is physical month/slot order, not timestamp order within a month.
 function newerThan(id: string, cursor: string): boolean {
@@ -126,11 +130,11 @@ export function createNotifier(deps: NotifierDeps) {
     }
   }
 
-  async function eventsAfter(last: string | null): Promise<FactoryEvent[]> {
+  async function eventsAfter(last: string | null, month?: string): Promise<FactoryEvent[]> {
     const events: FactoryEvent[] = [];
     let before: string | undefined;
     for (;;) {
-      const page = await deps.eventLog.scan({ before, through: last ?? undefined, limit: 256, budget: 512,
+      const page = await deps.eventLog.scan({ before, through: last ?? undefined, month, limit: 256, budget: 512,
         include: (event) => last === null || newerThan(event.id, last) });
       for (const event of page.events) events.push(event);
       if (!page.nextBefore || (last && !newerThan(page.nextBefore, last))) return events.reverse();
@@ -139,7 +143,8 @@ export function createNotifier(deps: NotifierDeps) {
   }
 
   async function ingest(state: State, now: Date): Promise<void> {
-    const events = await eventsAfter(state.lastEventId);
+    const late = state.priorEventId ? await eventsAfter(state.priorEventId, monthOf(state.priorEventId)) : [];
+    const events = [...late, ...await eventsAfter(state.lastEventId)];
     if (!events.length) return;
     const queued = new Set(state.outbox.map(({ id }) => id));
     for (const event of events) {
@@ -166,7 +171,15 @@ export function createNotifier(deps: NotifierDeps) {
         createdAt: Date.parse(event.at), due: now.getTime(), state: "pending", tries: 0 });
       queued.add(event.id);
     }
-    state.lastEventId = events.at(-1)!.id;
+    for (const { id } of events) {
+      const last = state.lastEventId;
+      if (last && monthOf(id) < monthOf(last)) {
+        state.priorEventId = id;
+        continue;
+      }
+      if (last && monthOf(id) > monthOf(last)) state.priorEventId = last;
+      state.lastEventId = id;
+    }
     await save(state);
   }
 
@@ -266,6 +279,10 @@ export function createNotifier(deps: NotifierDeps) {
     if (!entry.repository) return { ok: false, error: "No GitHub repository is configured for this issue.", permanent: true };
     if (entry.number === null) return { ok: false, error: "Invalid GitHub issue number.", permanent: true };
     try {
+      // The owner can opt out while a comment waits for a retry. Unreadable settings never permit a public post.
+      const settings = entry.projectId ? await deps.readSettings(entry.projectId) : undefined;
+      if (!settings) return { ok: false, error: "The project's notification settings could not be read." };
+      if (!settings.notifications.escalationIssueComment) return { ok: true };
       let client = clients.get(entry.repository);
       if (!client) {
         const cwd = entry.projectId && await deps.projectPath?.(entry.projectId);

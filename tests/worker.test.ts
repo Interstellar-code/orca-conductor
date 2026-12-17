@@ -3123,8 +3123,8 @@ describe("tabs of a team run", () => {
     expect(store.get(run.id)!.tasks.find((task) => task.id === "T2")!.ownerTitle).toBe("builder");
     await shim(builder.terminalId, "task", { action: "done", id: "T2", result: "documented" });
     // The reviewer opens once its task is ready.
-    await vi.waitFor(() => expect(fake.launched.some((entry) => entry.agent === "antigravity")).toBe(true));
-    expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]);
+    await vi.waitFor(() => expect(store.get(run.id)!.members.map((member) => member.role)).toEqual(["builder", "reviewer"]));
+    expect(fake.launched.filter((entry) => entry.agent === "antigravity")).toHaveLength(1);
   });
 
   it("starts a role with ready work only after its configured prerequisite reports done", async () => {

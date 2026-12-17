@@ -4,6 +4,7 @@ import type { Flow } from "../shared/workstream-flow";
 import type { FlowProblem } from "../shared/workstream-validate";
 import type { EngineProject } from "./engine";
 import type { FactoryState } from "./factory-state";
+import { noteGateWait } from "./gate-wait";
 import { startHold } from "./start-hold";
 import { FlowRevisionMismatchError, type FlowSave, type WorkItems } from "./work-items";
 
@@ -89,6 +90,7 @@ async function applyLockedTransition(
   };
   const outcome = step(context, flow, input);
   if (outcome.state === flow && !outcome.events.length && !outcome.visit) return null;
+  noteGateWait(context, latest, outcome);
   const events = outcome.events.map(({ operationId, at: eventAt, ...event }) => ({ operationId, at: eventAt, event }));
   try {
     return await save(latest.id, outcome.state, outcome.status, at, { expectedRevision: revision, ...outcome.visit, events });
