@@ -794,13 +794,13 @@ function Stepper({ value, step, min, max, fmt, onChange, label }: { value: numbe
 
 
 // ----- Commands: the factory's own list (Settings › Commands). Command blocks, role start conditions and stage exit checks pick from it.
-type CmdT = { id: string; name: string; cmd: string; scope: string; judge: "exit" | "exit+model" | "model"; timeout: number; resultFile: boolean; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string } };
+type CmdT = { id: string; name: string; cmd: string; scope: string; judge: "exit" | "exit+model" | "model"; timeout: number; resultFile: boolean; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string; jevText?: string } };
 const cmdSeed = (id: string, name: string, cmd: string, scope: string, judge: CmdT["judge"], timeout: number, o: Partial<CmdT> = {}): CmdT => ({ id, name, cmd, scope, judge, timeout, resultFile: false, onFail: "stop", ...o });
 const Cmds = { list: [
   cmdSeed("unit", "unit tests", "npm test -- --changed", "Factory", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 1m 12s", at: "4 min ago" } }),
   cmdSeed("build", "build and typecheck", "npm run build && npm run typecheck", "Development", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 48s", at: "6 min ago" } }),
   cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit+model", 30, { resultFile: true, last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
-  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "model", 5, { onFail: "warn", last: { ok: null, text: "timed out · Jev: pass · 0.88", at: "Dec 6" } }),
+  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "model", 5, { onFail: "warn", last: { ok: false, text: "timed out · failed", jevText: "timed out · Jev: pass · 0.88", at: "Dec 6" } }),
   cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20, { resultFile: true }),
   cmdSeed("devsrv", "dev server", "npm run dev", "Factory", "exit", 2),
 ] as CmdT[] };
@@ -817,7 +817,9 @@ function goToCommands(from: string, id?: string) { return factoryGo({ to: "setti
 function ResultChip({ last }: { last?: CmdT["last"] }) {
   useDecisions();
   if (!last) return <span className="cmd-res none">not run yet</span>;
-  return <span className={"cmd-res " + (last.ok === true ? "ok" : last.ok === false ? "bad" : "mid")} title={last.at}>{last.ok === true ? "✓" : last.ok === false ? "✕" : "?"} {jevLive() ? last.text : last.text.replace(" · Jev: pass · 0.88", " · failed")}</span>;
+  const jevText = jevLive() && last.jevText;
+  const ok = jevText ? null : last.ok;
+  return <span className={"cmd-res " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} title={last.at}>{ok === true ? "✓" : ok === false ? "✕" : "?"} {jevText || last.text}</span>;
 }
 /** Factory-wide commands and commands in the current workstream. */
 function CmdPick({ value, onChange, scope, from }: { value: string; onChange(id: string): void; scope?: string; from: string }) {
@@ -1063,7 +1065,10 @@ function Canvas() {
     <div className="wf-body">
       {editing ? <nav className="wf-pal" aria-label="Blocks">
         <span className="wf-cap">Blocks</span>
-        {PALETTE.map((p) => <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: p.tone }} /><span><b>{p.label}</b><small>{p.kind === "decision" && jevLive() ? "Yes or no: Jev (the decision model) or rules pick" : p.hint}</small></span></button>)}
+        {PALETTE.map((p) => {
+          const jev = p.kind === "decision" && jevLive();
+          return <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: jev ? C.jev : p.tone }} /><span><b>{p.label}</b><small>{jev ? "Yes or no: Jev (the decision model) or rules pick" : p.hint}</small></span></button>;
+        })}
         <small className="wf-note">Drag a block onto the canvas, or tap to add it. Link blocks by dragging from a dot, or with "Leads to" in the block's panel. A diamond's green dot (✓) is yes and its amber dot (✕) is no; a no branch can point back to an earlier stage. Select a link and press Delete to remove it.</small>
         <span style={{ flex: 1 }} />
         <div className="wf-legend"><span className="wf-cap">{cur.name}</span><span>{plural(nodes.filter((n) => n.type === "team").length, "stage")} · {plural(nodes.filter((n) => n.type === "decision").length, "decision")}{nodes.some((n) => n.type === "command") ? " · " + plural(nodes.filter((n) => n.type === "command").length, "command") : ""} · {plural(nodes.filter((n) => n.type === "gate").length, "gate")}</span></div>
