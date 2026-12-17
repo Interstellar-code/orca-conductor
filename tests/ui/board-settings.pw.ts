@@ -284,11 +284,11 @@ test("Missing settings are shown as defaults without a file-creation action", as
   await expect(page.getByText("Last clean-up on this host: Never", { exact: true })).toBeVisible();
 });
 
-test("Skills promises no stage stop until stages really check skills", async ({ page }) => {
+test("Skills explains the stage stop and its default setting", async ({ page }) => {
   await openBoardPage(page, { tab: "settings", feature: "settings", scenario: "skills-board" });
   await sections(page).getByRole("button", { name: "Skills", exact: true }).click();
   const panel = page.getByRole("region", { name: "Skills", exact: true });
-  await expect(panel.getByText(/accessibility-review\. A role starts without it and Activity says so\. Install it, then Rescan\./)).toBeVisible();
-  await expect(panel.getByText(/stage's skill is missing|stops the item|Settings below/)).toHaveCount(0);
-  await expect(panel.getByRole("combobox")).toHaveCount(0);
+  await expect(panel.getByText(/accessibility-review.*a stage where no agent of its team has it stops the item/)).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "When a stage's skill is missing" }).locator("option:checked"))
+    .toHaveText("Stop the item (recommended)");
 });

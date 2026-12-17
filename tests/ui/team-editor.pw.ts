@@ -15,6 +15,58 @@ const lastTeam = (page: Page) => page.evaluate(() => {
   throw new Error("Missing team editor document harness");
 });
 
+for (const scene of ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"] as const) {
+  for (const width of [1400, 1100, 800]) for (const theme of ["dark", "light"] as const) test(`${scene} role warning and save at ${width} ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await openEditor(page, `scenario=${scene}&theme=${theme}`);
+    await page.getByRole("button", { name: "Edit team" }).click();
+    for (let i = 0; i < 3; i++) await page.getByRole("button", { name: /Next/ }).click();
+    if (scene === "role-skill-missing") {
+      await page.getByRole("button", { name: "Edit the lead" }).click();
+      const lead = page.getByRole("dialog", { name: "Edit lead" });
+      await expect(lead).toContainText("The lead uses whatever Claude has installed on this Mac. Stage skills reach it through its brief.");
+      const name = `f19-editor-lead-${width}-${theme}`;
+      await expect(lead).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+      await expectLook(page, lead, `${name}.png`);
+      await page.keyboard.press("Escape");
+    }
+    await page.getByRole("button", { name: /Next/ }).click();
+    await page.getByRole("button", { name: "Edit frontend" }).click();
+    const panel = page.getByRole("dialog", { name: "Edit role" });
+    const field = panel.locator(".tz-field").filter({ has: page.getByRole("switch", { name: scene === "role-mcp-missing" ? "Assign MCP servers" : "Assign skills" }) });
+    const warning = field.locator(".tz-hint-warn");
+    if (scene === "role-agent-changed-missing") {
+      await expect(warning).toHaveCount(0);
+      await panel.getByRole("combobox", { name: "Agent" }).fill("claude");
+    }
+    if (scene === "role-unknown-scan") {
+      await expect(panel.locator(".tz-field .tz-hint-warn")).toHaveCount(0);
+    } else {
+      await expect(warning).toContainText(scene === "role-mcp-missing" ? "codegraph is turned off for Claude" : "impeccable is not installed on this Mac");
+      await expect(warning).toContainText("runs without it");
+    }
+    await panel.getByRole("textbox", { name: "Instructions" }).fill("Build the edited interface.");
+    await expect(panel.getByRole("button", { name: "Apply" })).toBeEnabled();
+    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expectNoSideScroll(page);
+    const name = `f19-editor-${scene}-${width}-${theme}`;
+    await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+    await expectLook(page, panel, `${name}.png`);
+    await panel.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("button", { name: /Next/ }).click();
+    await page.getByRole("button", { name: /Next/ }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(() => lastTeam(page)).toMatchObject({
+      roles: expect.arrayContaining([expect.objectContaining({
+        name: "frontend",
+        instructions: "Build the edited interface.",
+        ...(scene === "role-agent-changed-missing" ? { agent: "claude" } : {}),
+        ...(scene === "role-mcp-missing" ? { mcp: { mode: "add", names: ["codegraph"] } } : { skills: { mode: "add", names: ["impeccable"] } }),
+      })]),
+    });
+  });
+}
+
 test.describe("F16.3 role fallback", () => {
   const scenes = ["role-fallback", "role-fallback-none", "role-fallback-invalid", "role-fallback-lead-reassign", "role-fallback-settings-error"] as const;
   for (const scene of scenes) {

@@ -1,0 +1,15 @@
+- complementary "Build":
+  - button "Close": ×
+  - text: Team stage 2
+  - heading "Build" [level=3]
+  - button "See this team…"
+  - text: Team
+  - textbox "Team": plan-build
+  - paragraph: impeccable is not installed on this Mac for Claude.
+  - text: Done when
+  - textbox "Done when": Team lead decides
+  - heading "Items here now" [level=4]
+  - strong: /#\d+ Build feature/
+  - paragraph:
+    - text: /working · \d+ min ·/
+    - button "open run →"

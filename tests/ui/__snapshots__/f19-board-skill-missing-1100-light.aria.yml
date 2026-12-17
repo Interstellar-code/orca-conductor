@@ -1,0 +1,6 @@
+- article /#\d+ Improve the settings page/:
+  - strong: Escalation
+  - text: /· Development › Build waiting \d+ min/
+  - strong: /#\d+ Improve the settings page/
+  - text: "Stage Build: skill impeccable is not installed on this Mac for any agent in team web-app. Install it and Rescan, then retry."
+  - button "Open in the Conductor panel"

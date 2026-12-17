@@ -25,6 +25,21 @@ const requests = (page: Page) => page.evaluate(() => {
 const workerCalls = async (page: Page, name: string) => (await requests(page)).filter((row) => row.name === `api.${name}`).map(({ input }) => input);
 const approvalAria = (name: string) => readFileSync(`tests/ui/__snapshots__/approvals/${name}.aria.yml`, "utf8");
 
+for (const width of [1400, 1100, 800]) for (const theme of ["dark", "light"] as const) {
+  test(`skill-missing sidebar at ${width}px in ${theme}`, async ({ page }) => {
+    await openSidebar(page, { tab: "Approvals", width, theme, params: { approvals: "worker:skill-missing" } });
+    const card = panel(page).getByRole("article").filter({ hasText: "skill impeccable is not installed" });
+    await expect(card).toContainText("Install it and Rescan, then retry.");
+    await expect(card.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
+    await expect(card.getByRole("button", { name: "Take over", exact: true })).toBeEnabled();
+    await expect(page.locator("body")).not.toContainText("Ubuntu");
+    await expectNoSideScroll(page);
+    const ref = `f19-sidebar-skill-missing-${width}-${theme}`;
+    await expect(card).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+    await expectLook(page, card, `${ref}.png`);
+  });
+}
+
 test("M5 escalation-stalled sidebar card", async ({ page }) => {
   await open(page, "worker:escalation-stalled");
   const card = panel(page).getByRole("article").filter({ hasText: "No progress for 45 min" });
@@ -78,7 +93,7 @@ test.describe("F16.3 limits approvals", () => {
     }
   }
 
-  for (const [scenario, action] of [["out-of-credits", "retry"], ["held-for-you", "retry"], ["held-for-you", "take-over"], ["escalation-stalled", "take-over"]] as const) {
+  for (const [scenario, action] of [["out-of-credits", "retry"], ["held-for-you", "retry"], ["held-for-you", "take-over"], ["escalation-stalled", "take-over"], ["skill-missing", "retry"], ["skill-missing", "take-over"]] as const) {
     test(`${scenario} ${action} reaches the real worker`, async ({ page }) => {
       const root = await mkdtemp(join(tmpdir(), "limits-approval-ui-"));
       try {
@@ -88,11 +103,16 @@ test.describe("F16.3 limits approvals", () => {
         const { limitsApprovalHost } = await import(pathToFileURL(bundle).href) as { limitsApprovalHost: typeof LimitsApprovalHost };
         const host = await limitsApprovalHost(join(root, "project"), scenario);
         await page.exposeFunction("__limitsWorker", (name: string, input: unknown) => host.request(name, input));
-        await open(page, `worker:${scenario}`);
+        // Reuse the real-worker bridge without changing its existing fixture routing.
+        await open(page, `worker:${scenario === "skill-missing" ? "held-for-you" : scenario}`);
         const article = panel(page).getByRole("article").first();
         await expect(article).toBeVisible();
+        if (scenario === "skill-missing") {
+          await expect(article).toContainText("skill impeccable is not installed");
+          await expectNoSideScroll(page);
+        }
         if (action === "retry") {
-          await article.getByRole("button", { name: "Retry on Opus 5.5", exact: true }).click();
+          await article.getByRole("button", { name: scenario === "skill-missing" ? "Retry" : "Retry on Opus 5.5", exact: true }).click();
         } else {
           await article.getByRole("button", { name: "Take over", exact: true }).click();
           await article.getByRole("group", { name: /^Take over .*leave the worktree/ }).getByRole("button", { name: "Take over", exact: true }).click();
@@ -106,12 +126,18 @@ test.describe("F16.3 limits approvals", () => {
         });
         expect(calls).toHaveLength(1);
         expect(calls[0]).toMatchObject({ name: action === "retry" ? "api.retryCard" : "api.takeOverCard",
-          input: { projectId: "project", ...(action === "retry" && { model: "claude:claude-opus-5-5" }) } });
+          input: { projectId: "project", ...(action === "retry" && scenario !== "skill-missing" && { model: "claude:claude-opus-5-5" }) } });
         if (action === "retry") {
           expect(host.launches).toHaveLength(1);
-          expect(host.launches[0]).toMatchObject({ item: { id: host.itemId }, model: { agent: "claude", model: "claude-opus-5-5" }, cause: "limit" });
-          expect(host.run()).toMatchObject({ status: "closed", endReason: "replaced" });
+          expect(host.launches[0]).toMatchObject({ item: { id: host.itemId } });
+          if (scenario === "skill-missing") {
+            expect(calls[0].input).not.toHaveProperty("model");
+          } else {
+            expect(host.launches[0]).toMatchObject({ model: { agent: "claude", model: "claude-opus-5-5" }, cause: "limit" });
+            expect(host.run()).toMatchObject({ status: "closed", endReason: "replaced" });
+          }
         } else {
+          expect(host.launches).toHaveLength(0);
           expect(host.closed).toContain("old-lead");
           expect(host.run()).toMatchObject({ status: "closed", endReason: "taken-over" });
           expect(await host.item()).toMatchObject({ status: "needs", flow: { takenOver: { cleanup: { finished: true } } } });

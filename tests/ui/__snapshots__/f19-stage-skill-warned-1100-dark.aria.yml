@@ -1,0 +1,94 @@
+- region "Activity":
+  - heading "Activity" [level=2]
+  - paragraph: "What happened in the factory: the conductor, its automations, GitHub and you on the left; every hand-off inside a run on the right."
+  - heading "Factory events" [level=3]
+  - button "All" [pressed]
+  - button "Conductor"
+  - button "Commands"
+  - button "Automations"
+  - button "GitHub"
+  - button "Team"
+  - button "You"
+  - heading "Today" [level=4]
+  - text: Conductor
+  - strong: "Started Build with skills not installed on this Mac: codegraph"
+  - text: Development · Build
+  - time: just now
+  - 'button "Show only #1"'
+  - 'button "Conductor #1 routed to Development Workstream · Development"':
+    - text: ""
+    - strong: "#1 routed to Development"
+    - text: ""
+  - time: 4 min ago
+  - 'button "Show only #1"'
+  - text: You
+  - strong: Factory paused
+  - text: Nothing new starts
+  - time: /\d+ min ago/
+  - button "Team Build started Team · Build":
+    - text: ""
+    - strong: Build started
+    - text: ""
+  - time: /\d+ min ago/
+  - 'button "Show only #1"'
+  - button "Automation GitHub sweep completed 3 results":
+    - text: ""
+    - strong: GitHub sweep completed
+    - text: ""
+  - time: /\d+ min ago/
+  - text: Command
+  - strong: Factory command started
+  - text: Command · Review
+  - time: /\d+ min ago/
+  - heading "Earlier" [level=4]
+  - 'button "GitHub #4 labeled factory Repository · orca-conductor"':
+    - text: ""
+    - strong: "#4 labeled factory"
+    - text: ""
+  - time: /Dec 7, \d+:\d+/
+  - heading "Hand-offs in a run" [level=3]
+  - text: plan-build
+  - button /#\d+ Rebrand Ensemble to Conductor →/
+  - button "Pick a run ▾"
+  - text: "Every hand-off in this run: briefs, tasks, plans, posts and file claims."
+  - button /All \d+/
+  - button /Brief \d+/
+  - button /Task board \d+/
+  - button /Plan approval \d+/
+  - button /Team board \d+/
+  - button /File claims \d+/
+  - text: Who uses this part → wrote into it · ← received from it
+  - table:
+    - rowgroup:
+      - row "Brief Task board Plan approval Team board File claims Total":
+        - columnheader
+        - columnheader "Brief":
+          - button "Brief"
+        - columnheader "Task board":
+          - button "Task board"
+        - columnheader "Plan approval":
+          - button "Plan approval"
+        - columnheader "Team board":
+          - button "Team board"
+        - columnheader "File claims":
+          - button "File claims"
+        - columnheader "Total"
+    - rowgroup:
+      - row /Orchestrator →7 →7 →7 →7 →6 →\d+ ←0/:
+        - rowheader "Orchestrator"
+        - cell "→7"
+        - cell "→7"
+        - cell "→7"
+        - cell "→7"
+        - cell "→6"
+        - cell /→\d+ ←0/
+      - row /Plugin ←7 ←7 ←7 ←6 ←7 →0 ←\d+/:
+        - rowheader "Plugin"
+        - cell "←7"
+        - cell "←7"
+        - cell "←7"
+        - cell "←6"
+        - cell "←7"
+        - cell /→0 ←\d+/
+  - text: "/All data flow \\d+ Plan approval · Orchestrator approved the plan of #\\d+ 1 min ago Task board · #\\d+ handed to Plugin 2 min ago Brief · Orchestrator confirmed the brief 3 min ago File claims · Orchestrator claimed #\\d+ 4 min ago Team board · Orchestrator posted #\\d+ 5 min ago Plan approval · Orchestrator approved the plan of #\\d+ 6 min ago Task board · #\\d+ handed to Orchestrator 7 min ago Brief · Orchestrator confirmed the brief 8 min ago File claims · Orchestrator claimed #\\d+ 9 min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Plugin \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Orchestrator \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Plugin \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Orchestrator \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Plugin \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Orchestrator \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Plugin \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Orchestrator \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Plugin \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #\\d+ \\d+ min ago Plan approval · Orchestrator approved the plan of #\\d+ \\d+ min ago Task board · #\\d+ handed to Orchestrator \\d+ min ago Brief · Orchestrator confirmed the brief \\d+ min ago File claims · Orchestrator claimed #\\d+ \\d+ min ago Team board · Orchestrator posted #9 1 h ago/"
+  - button /All flows \(\d+\)/

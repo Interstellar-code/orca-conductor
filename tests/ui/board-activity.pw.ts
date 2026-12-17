@@ -3,6 +3,26 @@ import type { BoardScenario } from "../../dev/board-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS) {
+  for (const [scenario, text, absent] of [
+    ["stage-skill-warned", "Started Build with skills not installed on this Mac: codegraph", "could not check OMP"],
+    ["stage-skill-unchecked", "Started Build; could not check OMP", "skills not installed on this Mac"],
+  ] as const) {
+    test(`${scenario} activity at ${width}px in ${theme}`, async ({ page }) => {
+      const errors = await openBoardPage(page, { tab: "activity", feature: "activity", scenario, width, theme });
+      const activity = page.getByRole("region", { name: "Activity" });
+      await expect(activity.getByText(text, { exact: true })).toBeVisible();
+      await expect(activity).not.toContainText(absent);
+      await expect(page.locator("body")).not.toContainText("Ubuntu");
+      await expectNoSideScroll(page);
+      const ref = `f19-${scenario}-${width}-${theme}`;
+      await expect(activity).toMatchAriaSnapshot({ name: `${ref}.aria.yml` });
+      await expectLook(page, activity, `${ref}.png`);
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 test("M5 stall-rows targets the run but quiet edges are information only", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "activity", feature: "activity", scenario: "stall-rows", production: true });
   const activity = page.getByRole("region", { name: "Activity" });

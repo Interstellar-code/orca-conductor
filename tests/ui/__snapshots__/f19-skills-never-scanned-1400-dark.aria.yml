@@ -1,0 +1,21 @@
+- region "Skills":
+  - heading "Skills" [level=3]
+  - paragraph:
+    - text: What each agent can use, as Orca finds it on this Mac with
+    - code: orca skills installed
+    - text: . Give one to a role with its Skills switch in
+    - button "Teams › role"
+    - text: ", or to a stage on the"
+    - button "Workstreams canvas"
+    - text: .
+  - status: Not scanned yet
+  - button "Rescan"
+  - paragraph: Skills have not been scanned on this Mac.
+  - term: When a stage's skill is missing Stop only when no agent in the team can use it and the scan is trusted.
+  - definition:
+    - combobox "When a stage's skill is missing":
+      - option "Stop the item (recommended)" [selected]
+      - option "Start anyway and warn"
+  - paragraph:
+    - strong: "How a member gets its skills:"
+    - text: The names are included in its brief. Each agent uses the skills and tools available to it; Conductor does not install or enforce them.

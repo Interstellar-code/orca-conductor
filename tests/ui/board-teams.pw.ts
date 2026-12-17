@@ -10,6 +10,64 @@ async function control(page: Page, action: "failTeamOperation" | "restoreTeamUsa
   }, action);
 }
 
+for (const scene of ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"] as const) {
+  for (const width of [1400, 1100, 800]) for (const theme of ["dark", "light"] as const) {
+    test(`${scene} role warning at ${width} ${theme}`, async ({ page }) => {
+      const errors = await openBoardPage(page, { tab: "teams", scenario: scene, production: true, width, theme });
+      await page.getByRole("button", { name: /plan-build.*Build/ }).click();
+      await page.getByRole("button", { name: "Edit team" }).click();
+      for (let i = 0; i < 3; i++) await page.getByRole("button", { name: /Next/ }).click();
+      if (scene === "role-skill-missing") {
+        await page.getByRole("button", { name: "Edit the lead" }).click();
+        const lead = page.getByRole("dialog", { name: "Edit lead" });
+        await expect(lead).toContainText("The lead uses whatever Claude has installed on this Mac. Stage skills reach it through its brief.");
+        const name = `f19-board-lead-${width}-${theme}`;
+        await expect(lead).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+        await expectLook(page, lead, `${name}.png`);
+        await page.keyboard.press("Escape");
+      }
+      await page.getByRole("button", { name: /Next/ }).click();
+      await page.getByRole("button", { name: "Edit builder" }).click();
+      const panel = page.getByRole("dialog", { name: "Edit role" });
+      const field = panel.locator(".tz-field").filter({ has: page.getByRole("switch", { name: scene === "role-mcp-missing" ? "Assign MCP servers" : "Assign skills" }) });
+      const warning = field.locator(".tz-hint-warn");
+      if (scene === "role-agent-changed-missing") {
+        await expect(warning).toHaveCount(0);
+        await panel.getByRole("combobox", { name: "Agent" }).fill("claude");
+      }
+      if (scene === "role-unknown-scan") await expect(panel.locator(".tz-field .tz-hint-warn")).toHaveCount(0);
+      else {
+        await expect(warning).toContainText(scene === "role-mcp-missing" ? "codegraph is turned off for Claude" : "impeccable is not installed on this Mac");
+        await expect(warning).toContainText("runs without it");
+      }
+      await panel.getByRole("textbox", { name: "Instructions" }).fill("Build the edited change.");
+      await expect(panel.getByRole("button", { name: "Apply" })).toBeEnabled();
+      await expect(page.locator("body")).not.toContainText("Ubuntu");
+      await expectNoSideScroll(page);
+      const name = `f19-board-${scene}-${width}-${theme}`;
+      await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+      await expectLook(page, panel, `${name}.png`);
+      await panel.getByRole("button", { name: "Apply" }).click();
+      await page.getByRole("button", { name: /Next/ }).click();
+      await page.getByRole("button", { name: /Next/ }).click();
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByRole("combobox", { name: "Team" })).toBeVisible();
+      const saved = await page.evaluate(async () => window.orca.plugin.request("api.boardTeamRead", {
+        projectId: "web", file: ".conductor/teams/plan-build.team.json",
+      })) as { ok: boolean; text: string };
+      expect(saved.ok).toBe(true);
+      expect(JSON.parse(saved.text).roles[0]).toMatchObject({
+        instructions: "Build the edited change.",
+        ...(scene === "role-agent-changed-missing" ? { agent: "claude" } : {}),
+        ...(scene === "role-mcp-missing"
+          ? { mcp: { mode: "only", names: ["codegraph"] } }
+          : { skills: { mode: "only", names: ["impeccable"] } }),
+      });
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 test("lists used and unused teams and opens the exact workstream stage", async ({ page }) => {
   await openBoardPage(page, { tab: "teams", production: true });
   const build = page.getByRole("button", { name: /plan-build.*Build/ });
