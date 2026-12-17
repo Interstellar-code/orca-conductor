@@ -32,7 +32,8 @@ export function useWorkstreams(projectId: string | null, refreshKey: number) {
         : { source: "file" as const, file, name: title }),
       ...(presets.status === "fulfilled" ? presets.value.map(({ id, team }) => ({ source: "preset" as const, id, name: teamTitle(team), lead: team.lead, roles: team.roles })) : []),
     ];
-    return { flows: flows.value, live: live.value, settings: settingsValue, settingsError, teams: teams.value, teamsError: teams.error, stageTeams };
+    const presetsError = presets.status === "rejected" ? message(presets.reason) : null;
+    return { flows: flows.value, live: live.value, settings: settingsValue, settingsError, teams: teams.value, teamsError: teams.error, presetsError, stageTeams };
   }, 15_000);
   // A canvas error keeps its last good data without freezing the independently read waiting reasons.
   const capacityRead = usePolled(projectId, () => call("capacity", { projectId: projectId! }), 15_000);

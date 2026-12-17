@@ -1634,6 +1634,7 @@ export const STRINGS = {
     "noFiles": "No workstreams in this project yet.",
     "error": "Could not load workstreams: {{message}}",
     "commandsError": "Could not read the commands: {{message}}",
+    "presetsError": "Could not load team presets: {{message}}",
     "problems_one": "{{name}} has {{count}} problem, so live items are not shown",
     "problems_other": "{{name}} has {{count}} problems, so live items are not shown",
     "missingBlock": "This block no longer exists in {{name}}.",

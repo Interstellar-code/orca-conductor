@@ -145,6 +145,7 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
       setRecoveryAttempt(count => count + 1);
     }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
+    {value?.presetsError && <div className="fb-error" role="alert">{text("presetsError", { message: value.presetsError })} <button className="btn sm" type="button" onClick={retry}>{t("board.error.retry")}</button></div>}
     {!value && projectPicker}
     {!model && waitingRail}
     {error && (!value || !model) && <WaitingRail title={t("board.waiting.handoffs")} rows={waitingRows(capacity, "handoff")} />}

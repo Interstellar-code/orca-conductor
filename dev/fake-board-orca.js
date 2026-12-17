@@ -94,6 +94,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
   const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
+  let failTeamPresets = params.has("failTeamPresets");
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const editCase = requested?.startsWith("edit-") ? requested
     : requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
@@ -499,7 +500,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               ? capacityWorkstreams(workstreams().live) : { workstreams: [], teams: [] };
           case "api.teamFiles":
             return input.root === `/fixtures/${workstreamProject.projectId}` ? teamFiles : [];
-          case "api.presets": return PRESET_TEAMS;
+          case "api.presets":
+            if (failTeamPresets) {
+              failTeamPresets = false;
+              throw new Error("Preset storage unavailable.");
+            }
+            return PRESET_TEAMS;
           case "api.boardRuns": {
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-loading") return new Promise(() => {});

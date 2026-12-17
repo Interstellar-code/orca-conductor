@@ -3,6 +3,17 @@ import { flowFixtures, longStageModel } from "../../dev/board-workstreams-fixtur
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+test("a failed preset read is visible without hiding the flow and Retry clears the warning", async ({ page }) => {
+  await openBoardPage(page, { tab: "workstreams", production: true, params: { failTeamPresets: "yes" } });
+  const warning = page.getByRole("alert").filter({ hasText: "Could not load team presets: Preset storage unavailable." });
+  const flow = page.getByRole("group", { name: "Workstream flow" });
+  await expect(warning).toBeVisible();
+  await expect(flow.getByRole("button", { name: /Build$/ })).toBeVisible();
+  await warning.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(flow.getByRole("button", { name: /Build$/ })).toBeVisible();
+});
+
 for (const scenario of ["ws-block-skill-missing", "ws-block-skill-partial"] as const) {
   for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
     test(`${scenario} stage warning at ${width} ${theme}`, async ({ page }) => {
