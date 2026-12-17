@@ -52872,6 +52872,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "openTeamFile",
     "deletePreset",
     "panelScope",
+    "presets",
     "routeTargets",
     "routing",
     "runDetail",
