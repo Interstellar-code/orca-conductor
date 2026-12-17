@@ -240,11 +240,13 @@ export class StageRunner {
       }
       else throw new StageRefused("Build requires the exact approval from the Plan visit.", "approval-missing");
     }
+    const releaseGoal = "Verify and report only. Do not tag, publish, merge, or push. The factory runs the configured release exit command after this run closes.";
+    const team = release ? { ...namedTeam, goal: releaseGoal, roles: [], candidates: [] } : namedTeam;
     let skillWarnings: string | undefined;
     if (block.skills.length) {
       const scan = await this.deps.skillsScan?.ensureFresh(SKILLS_MAX_AGE_MS, SKILLS_REFRESH_BUDGET_MS) ?? null;
       const stale = !!scan?.scannedAt && Date.parse(clock()) - Date.parse(scan.scannedAt) > SKILLS_MAX_AGE_MS;
-      const problems = stageSkillProblems(scan, block, namedTeam, { stageCheck: settings.skills?.stageCheck, replacement: !!successorRunId, stale });
+      const problems = stageSkillProblems(scan, block, team, { stageCheck: settings.skills?.stageCheck, replacement: !!successorRunId, stale });
       if (problems.stop) throw new StageRefused(problems.stop, "skill-missing");
       skillWarnings = problems.warnings.join("; ") || undefined;
     }
@@ -252,7 +254,7 @@ export class StageRunner {
     const { brief: full } = buildStageBrief(item, flow, block, item.flow.lastResult, effect.round, { planning, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
     if (successorRunId) brief.requirements.unshift("An earlier lead stopped at a usage limit. Check git status, git log, and finished work first; continue what remains without repeating completed work.");
-    if (release) brief.requirements.unshift("Verify and report only. Do not tag, publish, merge, or push. The factory runs the configured release exit command after this run closes.");
+    if (release) brief.requirements.unshift(releaseGoal);
     const runLink: FactoryRunLink = { itemId: item.id, workstream: effect.workstream, block: block.id, reworkRound: effect.round,
       projectId: item.projectId, workstreamName: flow.name, blockTitle: block.title };
     const pending: PendingBrief = { brief, roles: plan ? [...new Set(plan.tasks.flatMap(({ role }) => role && role !== "lead" ? [role] : []))]
@@ -282,8 +284,7 @@ export class StageRunner {
       ?? (readHead ? await readHead(path) : (await git("git", ["rev-parse", "--verify", "HEAD"], { cwd: path, timeout: 5000 })).stdout.trim());
     const key = await secret(store.dir, true);
     if (!key) throw new StageRefused("The factory stage signing key is not available.");
-    const delegation = release && resolved.team.mode === "delegation";
-    const team = release ? { ...namedTeam, goal: brief.requirements[0]!, roles: [], candidates: [] } : namedTeam;
+    const delegation = release && team.mode === "delegation";
     const source: TeamSource = release ? { kind: "inline" } : resolved.source;
     const stageSkills = [...block.skills];
     const fields: Omit<StageBinding, "signature"> = { itemId: item.id, blockId: block.id, briefDigest: digestBrief(brief), visitAt: visit.at,

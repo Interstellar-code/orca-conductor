@@ -125,11 +125,11 @@ function skillFixture(scan: SkillsScan) {
   return { runner, launch, ensureFresh, prompts };
 }
 
-async function skillRequest(skills = ["impeccable"]) {
-  const input = await request("plan");
+async function skillRequest(skills = ["impeccable"], stage = "plan") {
+  const input = await request(stage);
   const stageFlow = structuredClone(flow);
-  const block = stageFlow.blocks.find((candidate) => candidate.id === "plan");
-  if (block?.kind !== "team") throw new Error("Missing Plan stage");
+  const block = stageFlow.blocks.find((candidate) => candidate.id === stage);
+  if (block?.kind !== "team") throw new Error(`Missing team stage: ${stage}`);
   block.skills = skills;
   const project = { ...input.project, flows: { ...input.project.flows, development: { flow: stageFlow } } };
   const preset = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
@@ -417,6 +417,41 @@ it("retries a stage whose worktree creation failed once, without an escalation (
   await engine.tick();
   expect(launch).toHaveBeenCalledTimes(1);
   expect(await workItems.get(input.item.id)).toMatchObject({ status: expect.not.stringMatching(/escalated/), flow: { pendingEffect: { started: true } } });
+});
+
+it.each(["codex", "omp"] as const)("refuses Release when the lead lacks the skill even with a configured %s role", async (agent) => {
+  const scan = skillScan();
+  scan.entries.push({ name: "impeccable", kind: "skill", source: "home", agents: ["codex"] });
+  const { runner, launch } = skillFixture(scan);
+  const { input, block, team } = await skillRequest(["impeccable"], "rel");
+  team.roles = [{ ...team.roles[0]!, agent }];
+
+  await expect(runner.start(input)).rejects.toMatchObject({
+    code: "skill-missing",
+    message: `Stage ${block.title}: skill impeccable is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`,
+  });
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it("warns but starts a Release replacement on its override lead without checking unlaunched roles", async () => {
+  const scan = skillScan();
+  scan.entries.push({ name: "impeccable", kind: "skill", source: "home", agents: ["claude"] });
+  const { runner, launch } = skillFixture(scan);
+  const { input, team } = await skillRequest(["impeccable"], "rel");
+  team.roles = [{ ...team.roles[0]!, agent: "omp" }];
+  const first = await runner.start(input);
+  if (first.kind !== "stage") throw new Error("Expected stage receipt");
+  const successorRunId = "R00000002";
+  const model = { agent: "codex", model: null, effort: null };
+  input.item.flow!.replacement = { id: "release-retry", visit: input.effect.visit, predecessorLeadId: first.leadId,
+    predecessorRunId: first.runId ?? null, successorRunId, cause: "limit", origin: "auto", to: model, state: "pending", at };
+  launch.mockResolvedValueOnce({ terminalId: "terminal-replacement", surface: "terminal", note: null });
+
+  await expect(runner.start({ ...input, model, cause: "limit", successorRunId })).resolves.toMatchObject({
+    kind: "stage", leadId: "terminal-replacement", skillWarnings: "with skills not installed on this Mac: impeccable",
+  });
+  expect(launch).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "codex" }));
+  expect(store.lead("terminal-replacement")?.team.roles).toEqual([]);
 });
 
 it("registers the actual Release delegation as a linked verify-only run without team kickoff", async () => {
