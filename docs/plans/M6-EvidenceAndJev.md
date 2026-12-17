@@ -22,7 +22,7 @@ M6 makes the factory **show its work and take the routine calls**: Rohit can run
 3.  **Jev off.** With no API key, Settings › Decisions says "Decisions are off", every point shows its fallback, the factory behaves as in M5, and no Jev word appears elsewhere.
 4.  **Jev on.** After "Set up the API", "Test connection" and "Use Jev for decisions", a routed item shows "Routed by Jev · 0.91"; a stage exit decided by Jev appears in "Decided by Jev" with Undo; a plan gate card carries "Jev advises: approve · 0.82" and still waits for Rohit; an answer below "Sure at" goes to the point's fallback and says so. Undo puts the item back at that point, waiting on Rohit. Activity's Decisions pill lists every question, answer, score and who acted.
 
-Step 4 needs the TypeSafe API; if unavailable by Dec 24, the exit records it against the contract-tested fake and leaves the live check to Rohit (decision 7).
+Step 4 needs a TypeSafe key; without one, the exit records it against the contract-tested fake and leaves the live check to Rohit (decision 7).
 
 ## 2. What M2 to M5 hand to M6
 
@@ -278,7 +278,7 @@ Three lanes meet at the M6 exit. Commands: F20.1 (needs M2 F8 slice, M4 F15.1, F
 
 ## 6. Risks
 
-1.  **The Jev API (new).** The TypeSafe spec, key and limits are not in the repo. If unavailable by Dec 24, F22 ships against the fake provider, off by default, and exit step 4 waits for the key (decision 7).
+1.  **The Jev API (new).** The spec is public (decision 7); the key is not here yet. Without it, F22 ships off by default and exit step 4 waits for the key.
 2.  **Capture is unproven (new).** Whether a member can save Orca browser screenshots and recordings as files is unchecked. S3 decides; the fallback is Playwright screenshots only, with recording hidden.
 3.  **R1.** Orca has no plugin API for quick commands; the M2 slice's own list and new terminal stay the answer, and Settings says so.
 4.  **Jev and untrusted text.** Issue and PR text reaches Jev for `route` and `dupe`. Answers are bounded to the point's choices, so a hostile issue can at most mis-route an item or mark a duplicate for the owner to confirm; closing an issue is always an owner click, and Undo covers the rest. `inject` stays later (decision 9).
@@ -295,12 +295,14 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"). "Amended" notes an
 4.  **App under test with several worktrees:** one UI-testing session per project at a time, the app started once per stage from Settings › UI testing. *Recommended:* yes. Amended (U6): the app starts in the lock holder's run worktree and restarts when the lock passes; the lock is keyed per project and always taken (F21.2, section 4); the "one tester per window" switch and `uitest.oneAtATime` are dropped for fixed text.
 5.  **Recording:** drawn and built only when S3 shows the Orca browser or Playwright can record on the Mac (`RECORDING_AVAILABLE`); otherwise the switch and "▶ recording" stay hidden. *Recommended:* yes.
 6.  **Commands scope:** drop the "Ask an agent" command kind for v1; keep "Exit code, then Jev" and "Jev reads the output" as F22 judges; keep "Script writes a result file", last in the slip order; last results are worker state, not `factory.json`. *Recommended:* yes.
-7.  **Jev without the API:** build behind a `DecisionModel` interface with a contract-tested fake; the TypeSafe client lands when the spec arrives; Jev ships off. *Recommended:* yes. Amended (S3-f): no spec by Dec 17 closes S3 J1 to J5 as not tested; F22.1's client stays open to Dec 24.
-8.  **Where Jev settings live:** mode, threshold and on/off per project in `factory.json`, the API key machine-wide in the macOS keychain. *Recommended:* yes.
+7.  **Jev without the API:** build behind a `DecisionModel` interface with a contract-tested fake; the TypeSafe client lands when the spec arrives; Jev ships off. *Recommended:* yes. Amended (S3-f, 2026-12-17): TypeSafe publishes its API (`https://api.typesafe.ai/openapi.json`), so S3 records J1, J2, J3 and J5 from it and F22.1's client is built against it; only latency, real error bodies and exit step 4 wait for the owner's key.
+8.  **Where Jev settings live:** mode, threshold and on/off per project in `factory.json`, the API key machine-wide in the macOS keychain. *Recommended:* yes. Amended (Rohit, 2026-12-17): S3 J6 also tests Orca's encrypted secret store; the keychain stands until Rohit chooses from that finding.
 9.  **Which points Jev serves in M6:** decide points `route`, `dupe`, `plancheck`, `exit`, `cmdcheck`, `uicheck`, `docscheck`, `rolestart`, `stuck`; advice points `plan` and `review`. Not `inject` and "Local model" (none planned), not `order` (Approvals stays oldest first). *Recommended:* yes. Amended (U7): Jev is asked first for `stuck` at `onMemberLimit`; a sure answer applies; below the threshold goes to `decisions.stuck.fallback`; the Agents policy applies only when the point is off or advice only.
 10. **Undo of a Jev decision:** for 24 h as drawn; it puts the item back at that point waiting on you and stops any run the decision started (the Take over cleanup); refused once the item has passed one of your gates or shipped. *Recommended:* yes. Amended: Undo is offered by the projected `undo.state` and called as `undoJevDecision({ decisionId, expectedRevision, operationId })` (F22.3), not by remaining time.
 11. **Duplicate check:** in M6; "Same as #33, close it" closes the issue with a comment only on your click. *Recommended:* yes, first to slip after the recording.
-12. **Date:** Dec 26 stays, with the start-now work of 5.1, the slip order of risk 5, and the 5.3 additions asked for in the EGM rounds. *Recommended:* yes.
+12. **Date:** no deadline (Rohit, 2026-12-17, as M5 decision 10; replaces "Dec 26 stays"). Quality decides when a feature is done; due dates in this plan and the M6 feature plans are void, and nothing is cut to meet one.
+13. **Opening evidence on the Mac:** the worker may use macOS `open` (and `open -R` to reveal the folder) for `api.evidenceOpen` and `api.evidenceReveal`, only for a real path inside the evidence folder, if S3 I3 shows it works (Rohit, 2026-12-17).
+14. **Images to Jev:** text only in M6 (Rohit, 2026-12-17). F22.2 sends labels and flags, and F22.4a's "Jev reads the same screenshots" is not drawn, whatever S3 J2 finds.
 
 ### Amendment ids
 
