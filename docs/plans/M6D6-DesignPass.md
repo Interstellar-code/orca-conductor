@@ -120,7 +120,7 @@ Two plans share a row: the UI check Jev line (R21.3a, read by F22.4b) and "Check
 
 ### Order of work (applies to: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
-Board tabs first (Approvals, Inbox, Overview, Runs, Activity), then Settings, then `app.tsx` (Commands, Workstreams, Teams, Archive), then rebuild and `canvas.json`, then a verifier pass against the pre-D4 commit, D4's board and D5's. Each commit restores or ports whole blocks with their script values.
+Follow task dependencies. Commit whole blocks with their script values. Compare against pre-D4, D4 and D5.
 
 ## Constraints
 
@@ -178,7 +178,7 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Files: docs/designs/project/Factory.dc.html
 - Done when: rows R22.1a, R22.2a, R22.3a, R22.4a and R20.1c are drawn; the section list has Commands and UI testing under "Agents and tools" with `data-commands-root` and `data-uitest-root` hosts; the Decisions table has the nine points of Decision 4 and the two advice rows; `rg -n "Set up the API|Use Jev for decisions|Sure at|Never decides alone|Every answer is logged|You can undo|Jev makes this call first" ...` finds each string; `rg -n "Local model|inject|order" ` in the Decisions block finds no row named so; no "Injection screening" text, and key storage, model selection, privacy and `stuck` follow Decisions 4 and 5; changes require sidebar confirmation; current Agents, Capacity, Notifications, Skills and Gates text is preserved; `node --check` passes.
 - Screens: states Settings with Decisions not connected and connected, the API sheet (untested, tested, connected), Agents with the Jev line, the section list; narrow window; board Factory.dc.html
-- Detail: Take `thr()`, `under()`, `dm*`, `jevPill` and the sheet's Esc branch from the pre-D4 commit (K3). Keep D4's "Decisions are off" card for not connected; connected restores the pre-D4 intro. Keep the current `uicheck` wording "Whether a UI test passed" (text-only Jev). The `stuck` row keeps D5's picker and gains the Jev line.
+- Detail: Keep D4's "Decisions are off" card until connected, then show the pre-D4 intro. Retain `uicheck` "Whether a UI test passed" and D5's `stuck` picker with the Jev line.
 
 ### 5. app.tsx: Commands and the command panel
 - Role: builder-ui
