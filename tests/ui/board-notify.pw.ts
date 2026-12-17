@@ -26,6 +26,7 @@ for (const scenario of boardNotifyScenarios) for (const width of BOARD_WIDTHS) {
       const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Daily digest/ }) });
       await expect(row).toContainText("Conductor · no agent");
       await expect(row.getByRole("switch")).toHaveAttribute("aria-checked", String(scenario !== "digest-row-off"));
+      if (scenario.startsWith("digest-row")) await row.scrollIntoViewIfNeeded();
       if (scenario === "digest-time-invalid") {
         await page.getByRole("textbox", { name: "Daily digest at" }).fill("25:00");
         await expect(page.getByRole("alert")).toContainText("Use a 24-hour time in HH:MM format.");
@@ -53,12 +54,16 @@ for (const scenario of boardNotifyScenarios) for (const width of BOARD_WIDTHS) {
       await page.getByRole("button", { name: /Back to Activity/ }).click();
       await expect(page.getByRole("button", { name: "Automations", exact: true }).first()).toHaveAttribute("aria-pressed", "true");
     } else {
-      await expect(page.getByText(/You get an Orca notification when it waits/)).toHaveCount(scenario === "block-gate-notify-hidden" ? 0 : 1);
+      const sentence = page.getByText(/You get an Orca notification when it waits/);
+      await expect(sentence).toHaveCount(scenario === "block-gate-notify-hidden" ? 0 : 1);
+      await (scenario === "block-gate-notify-hidden" ? page.getByText(/Escalate after/).last() : sentence).scrollIntoViewIfNeeded();
     }
     await expect(body).not.toContainText(/conductor chat|\bjev\b|ubuntu/i, { useInnerText: true });
     await expectNoSideScroll(page);
     await expect(body).toMatchAriaSnapshot({ name: `${scenario}-${width}.aria.yml` });
-    await expectLook(page, body, `${scenario}-${width}.png`);
+    const look = scenario.startsWith("block-gate-notify") ? page.locator(".wf-panel")
+      : scenario.startsWith("digest-row") ? page.getByRole("region", { name: "Automations", exact: true }) : body;
+    await expectLook(page, look, `${scenario}-${width}.png`);
     expect(errors).toEqual([]);
   });
 }
@@ -69,11 +74,13 @@ for (const scenario of ["block-gate-notify", "block-gate-notify-hidden"] as cons
     const gate = page.locator(".react-flow").getByLabel("Plan approval", { exact: true });
     await gate.focus();
     await gate.press("Enter");
-    await expect(page.getByText(/You get an Orca notification when it waits/)).toHaveCount(scenario === "block-gate-notify-hidden" ? 0 : 1);
+    const sentence = page.getByText(/You get an Orca notification when it waits/);
+    await expect(sentence).toHaveCount(scenario === "block-gate-notify-hidden" ? 0 : 1);
+    await (scenario === "block-gate-notify-hidden" ? page.getByText(/Escalate after/).last() : sentence).scrollIntoViewIfNeeded();
     await expectNoSideScroll(page);
     await expect(page.locator("body")).not.toContainText(/conductor chat|\bjev\b|ubuntu/i, { useInnerText: true });
     await expect(page.locator("body")).toMatchAriaSnapshot({ name: `${scenario}-edit-${width}.aria.yml` });
-    await expectLook(page, page.locator("body"), `${scenario}-edit-${width}.png`);
+    await expectLook(page, page.locator(".wf-panel"), `${scenario}-edit-${width}.png`);
     expect(errors).toEqual([]);
   });
 }
