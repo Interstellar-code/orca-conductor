@@ -769,7 +769,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
-  });
+  }, skillsScan.snapshot);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;

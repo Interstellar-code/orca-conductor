@@ -118,10 +118,11 @@ it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and 
 });
 
 function skillFixture(scan: SkillsScan) {
-  const { adapter, launch } = setup();
+  const { adapter, launch, prompts } = setup();
   const ensureFresh = vi.fn(async (_maxAgeMs: number, _budgetMs: number) => scan);
-  const runner = new StageRunner({ adapter, store, clock: () => at, readHead: async () => "a".repeat(40), skillsScan: { ensureFresh } });
-  return { runner, launch, ensureFresh };
+  const runner = new StageRunner({ adapter, store, clock: () => at, readHead: async () => "a".repeat(40),
+    skillsScan: { ensureFresh, snapshot: () => scan } });
+  return { runner, launch, ensureFresh, prompts };
 }
 
 async function skillRequest(skills = ["impeccable"]) {
@@ -142,6 +143,32 @@ function skillScan(): SkillsScan {
     claude: { skills: "ok", mcp: "ok" }, codex: { skills: "ok", mcp: "ok" }, omp: { skills: "unreadable", mcp: "ok" },
   }, entries: [], sharedSkillNames: [] };
 }
+
+it("persists signed stage skills and lead skill availability at the initial launch", async () => {
+  const scan = skillScan();
+  scan.entries.push({ name: "stage-present", kind: "skill", source: "home", agents: ["claude", "codex"] });
+  const { input, block } = await skillRequest(["stage-present", "stage-missing"]);
+  input.project.settings.skills.stageCheck = "warn";
+  input.resolvedTeam.team.roles[0]!.skills = { mode: "only", names: ["role-missing", "stage-present"] };
+  const { runner, prompts } = skillFixture(scan);
+
+  await runner.start(input);
+
+  const restarted = new Store(dir);
+  await restarted.load();
+  const lead = restarted.lead("terminal-stage")!;
+  expect((await verifyStageBinding(dir, lead))?.stageSkills).toEqual(["stage-present", "stage-missing"]);
+  expect(lead.skills).toEqual(expect.arrayContaining(["stage-present", "stage-missing", "role-missing"]));
+  expect(lead.skillsMissing).toEqual(expect.arrayContaining(["stage-missing", "role-missing"]));
+  expect(lead.skillsMissing).not.toContain("stage-present");
+  expect(await verifyStageBinding(dir, { ...lead, factory: { ...lead.factory!, stageSkills: ["changed"] } })).toBeNull();
+  block.skills.push("later-change");
+  expect((await verifyStageBinding(dir, lead))?.stageSkills).toEqual(["stage-present", "stage-missing"]);
+  expect(prompts[0]).toContain("stage-present");
+  expect(prompts[0]).toContain("stage-missing");
+  expect(prompts[0]).toContain("role-missing");
+  expect(prompts[0]).toMatch(/missing|not installed/i);
+});
 
 it("refuses a stage missing its skill for every readable team agent before launching", async () => {
   const { runner, launch, ensureFresh } = skillFixture(skillScan());

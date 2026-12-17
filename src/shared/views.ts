@@ -405,7 +405,7 @@ export interface RunFactory {
 
 type RunEndFields = Pick<Run, "endedAt" | "endReason" | "outcome" | "outcomeBy" | "derivedOutcome" | "outcomeNote" | "supersededBy">;
 type RunLimitFields = Pick<Run, "swaps" | "roleRuntime" | "limitWait" | "restart">;
-type RunMemberLimitFields = Pick<RunMember, "limit" | "replacedBy" | "replaces">;
+type RunMemberLaunchFields = Pick<RunMember, "limit" | "replacedBy" | "replaces" | "skills" | "skillsMissing">;
 
 export interface RunView extends RunEndFields, RunLimitFields {
   id: string;
@@ -421,7 +421,7 @@ export interface RunView extends RunEndFields, RunLimitFields {
   createdAt: string;
   updatedAt: string;
   brief: { title: string; goal: string; acceptance: string[] } | null;
-  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
+  members: (RunMemberLaunchFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; retired: boolean; agent: string | null; model: string | null })[];
   tasks: { id: string; title: string; role: string | null; state: "todo" | "doing" | "done" | "dropped"; ownerTitle: string | null; waitingOn: string[]; plan: "pending" | "approved" | "rejected" | null; sentBack: boolean }[];
   posts: { seq: number; round: number; author: string; kind: string; text: string; to: string[]; at: string }[];
   postCount: number;
@@ -519,7 +519,7 @@ export interface RunDetail extends RunEndFields, RunLimitFields {
   plan: NonNullable<Run["plan"]> | null;
   signals: NonNullable<Run["signals"]> | null;
   leadReadSeq: number;
-  members: (RunMemberLimitFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
+  members: (RunMemberLaunchFields & { role: string; agentId: string; title: string; state: RunMember["state"]; task: string; result: string | null; collected: boolean; readSeq: number; inboxSeq: number; retired: boolean; dispatchedAt: string; agent: string | null; model: string | null; live: string | null })[];
   tasks: { id: string; title: string; detail: string; role: string | null; deps: string[]; waitingOn: string[]; files: string[]; state: "todo" | "doing" | "done" | "dropped"; owner: string | null; ownerTitle: string | null; result: string; plan: { text: string; status: "pending" | "approved" | "rejected"; feedback: string; delivered: boolean } | null; feedback: string; createdBy: string; updatedAt: string }[];
   posts: { seq: number; round: number; author: string; agentId: string; kind: string; text: string; to: string[]; files: string[]; at: string }[];
   claims: { role: string; agentId: string; path: string; at: string }[];

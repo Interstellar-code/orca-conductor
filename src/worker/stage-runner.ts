@@ -10,7 +10,7 @@ import type { FactorySettings } from "../shared/factory-settings";
 import { checksPass } from "../shared/exit-checks";
 import { baseName, validateStateFile } from "../shared/paths";
 import * as P from "../shared/prompt";
-import { stageSkillProblems, type SkillsScan } from "../shared/skills";
+import { skillStatus, stageSkillProblems, type SkillsScan } from "../shared/skills";
 import { buildStageBrief, type StageBriefContext } from "../shared/stage-brief";
 import { teamTitle, type Team } from "../shared/team";
 import { currentVisit } from "../shared/work-items";
@@ -108,7 +108,7 @@ export class StageRunner {
   constructor(private readonly deps: { adapter: OrcaAdapter; store: Store; clock: () => string;
     readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string>;
     readSettings?: typeof readFactorySettings;
-    skillsScan?: { ensureFresh(maxAgeMs: number, budgetMs: number): Promise<SkillsScan> };
+    skillsScan?: { snapshot(): SkillsScan; ensureFresh(maxAgeMs: number, budgetMs: number): Promise<SkillsScan> };
     modelBlockReason?: (model: ModelRef, settings: FactorySettings) => string | undefined }) {}
 
   async team(root: string, ref: string): Promise<ResolvedStageTeam> {
@@ -285,20 +285,25 @@ export class StageRunner {
     const delegation = release && resolved.team.mode === "delegation";
     const team = release ? { ...namedTeam, goal: brief.requirements[0]!, roles: [], candidates: [] } : namedTeam;
     const source: TeamSource = release ? { kind: "inline" } : resolved.source;
-    const lead = { workspaceId, path, projectId: item.projectId, projectName: baseName(project.root), source, team, mode: null,
-      locked: delegation ? "delegation" as const : null, roles: [], brief: pending, runLink,
-      ...(override && { runtime: override }) };
+    const stageSkills = [...block.skills];
     const fields: Omit<StageBinding, "signature"> = { itemId: item.id, blockId: block.id, briefDigest: digestBrief(brief), visitAt: visit.at,
-      effectId: effect.id, visit: effect.visit, workstream: effect.workstream, baseline, ...(authority && { authority }),
+      effectId: effect.id, visit: effect.visit, workstream: effect.workstream, baseline, stageSkills, ...(authority && { authority }),
       ...(gate && { planVisit: gate.visit }), ...(approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } }),
       ...(successorRunId && { successorRunId }), ...(restart && { restart }),
       ...(skillWarnings && { skillWarnings }),
       ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
+    const skills = [...new Set([...stageSkills, ...team.roles.flatMap((role) => role.skills?.names ?? [])])];
+    const scan = skills.length ? this.deps.skillsScan?.snapshot() ?? null : null;
+    const skillsMissing = skills.filter((name) => skillStatus(scan, team.lead.agent, name) === "missing");
+    const lead = { workspaceId, path, projectId: item.projectId, projectName: baseName(project.root), source, team, mode: null,
+      locked: delegation ? "delegation" as const : null, roles: [], brief: pending, runLink, skills, skillsMissing,
+      ...(override && { runtime: override }) };
     const factory: StageBinding = { ...fields, signature: sign(key, lead, fields).toString("hex") };
     const launchId = newLaunchId();
     const sourceLabel = resolved.source.kind === "file" ? resolved.source.file : teamTitle(resolved.team);
-    const prompt = delegation ? `${briefText(full)}\n\n${brief.requirements[0]}\nWait until the worker registers the Release run, then verify and close it with your result.`
+    let prompt = delegation ? `${briefText(full)}\n\n${brief.requirements[0]}\nWait until the worker registers the Release run, then verify and close it with your result.`
       : `${P.leadStartPrompt(team, sourceLabel, brief.title)}\n\nThis factory stage has a worker-held brief. Do not record a new brief or wait for an owner quote. Run agent-team kickoff with no arguments to start the stage. No person accepts a stage result: when the round is integrated and checked, run agent-team close yourself with the honest outcome.\n\n${briefText(full)}`;
+    if (skillsMissing.length) prompt += `\n\nSkills not installed on this Mac: ${skillsMissing.join(", ")}.`;
     const systemPrompt = delegation ? brief.requirements[0]! : P.orchestratorPrompt(team, sourceLabel);
     await store.addLaunch({ id: launchId, kind: "lead", lead: { ...lead, factory }, factory, prompt, systemPrompt, createdAt: clock() });
     const terminalPrompt = `[conductor:${launchId}]\n${prompt}`;
@@ -314,7 +319,8 @@ export class StageRunner {
     const bound = store.updateIndex((index) => {
       delete index.launches[launchId];
       const existing = index.leads[started.terminalId];
-      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, runtime: session.runtime, launchId, incarnationId: undefined } : session;
+      index.leads[started.terminalId] = existing ? { ...session, ...existing, factory: session.factory, runtime: session.runtime,
+        skills, skillsMissing, launchId, incarnationId: undefined } : session;
     });
     recordStopIncarnation(adapter, store, started.terminalId, path, launchId, bound);
     await bound;

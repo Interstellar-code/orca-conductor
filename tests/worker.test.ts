@@ -40,6 +40,7 @@ import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import type { SkillsScan } from "../src/shared/skills";
 import { checkTeam, type Team } from "../src/shared/team";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import type { WorkstreamReview } from "../src/shared/workstream-review";
@@ -1793,6 +1794,7 @@ describe("member limit fallback", () => {
   let strategy: "replace" | "lead-reassign";
   let shutdown: boolean;
   let badSettings: string | null;
+  let skillsSnapshot: (() => SkillsScan) | undefined;
 
   function connect() {
     initCollaboration(fake, store, async (session) => ({ team: session.team, source: "the test team" }),
@@ -1802,7 +1804,7 @@ describe("member limit fallback", () => {
           ? { since: new Date().toISOString(), resetsAt: null } : null,
         appendEvent: (event) => { events.push(event); },
         strategy, shutdown,
-      });
+      }, skillsSnapshot);
   }
 
   beforeEach(() => {
@@ -1814,17 +1816,18 @@ describe("member limit fallback", () => {
     strategy = "replace";
     shutdown = false;
     badSettings = null;
+    skillsSnapshot = undefined;
     connect();
   });
 
-  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId }: {
-    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string;
+  async function start({ chat = false, omp = false, formed = false, roleName = "writer", projectId, skills }: {
+    chat?: boolean; omp?: boolean; formed?: boolean; roleName?: string; projectId?: string; skills?: string[];
   } = {}) {
     const session = { ...lead("team"), projectId: projectId ?? null };
     if (formed) session.team = pooled("team");
-    if (roleName !== "writer" || chat || omp) {
+    if (roleName !== "writer" || chat || omp || skills) {
       session.team.roles = session.team.roles.map((role) => role.name === "writer"
-        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }) } : role);
+        ? { ...role, name: roleName, ...(chat && { surface: "chat" as const }), ...(omp && { agent: "omp", model: "fast" }), ...(skills && { skills: { mode: "add" as const, names: skills } }) } : role);
     }
     await store.setLead(session);
     fake.agents.set("lead1", { terminalId: "lead1", title: null, agent: "claude", state: "done", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
@@ -1925,6 +1928,44 @@ describe("member limit fallback", () => {
     expect(events[0]).toMatchObject({ kind: "conductor", action: "member-swapped", projectId: "test-project", runId,
       data: { role: "ui", from: "claude:haiku", fromAgentId: member, to: choice === "replace" ? "codex:gpt-5.5" : null,
         cause: "limit", toAgentId: after.swaps![0].toAgentId, taskIds: "T1", strategy: choice } });
+  });
+
+  it("records fixed-role skills on dispatch and recomputes missing skills for a limit replacement", async () => {
+    const scan: SkillsScan = {
+      scannedAt: "2026-12-10T12:00:00.000Z", scanning: false, cli: "ok",
+      agents: { claude: { skills: "ok", mcp: "ok" }, codex: { skills: "ok", mcp: "ok" } },
+      entries: [
+        { name: "shared", kind: "skill", source: "test", agents: ["claude", "codex"] },
+        { name: "claude-only", kind: "skill", source: "test", agents: ["claude"] },
+        { name: "codex-only", kind: "skill", source: "test", agents: ["codex"] },
+      ],
+      sharedSkillNames: [],
+    };
+    skillsSnapshot = () => scan;
+    connect();
+    const skills = ["shared", "claude-only", "codex-only", "missing"];
+    const { runId, member } = await start({ skills });
+    const first = { agentId: member, skills, skillsMissing: ["codex-only", "missing"] };
+    expect(store.get(runId)!.members).toEqual([expect.objectContaining(first)]);
+    const { api } = factoryApi();
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining(first)] }),
+    ]);
+    expect(await api.runDetail({ runId })).toMatchObject({ members: [first] });
+
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await reconcileMemberLimits();
+    const successor = fake.launched[1]!.terminalId;
+    const replacement = { agentId: successor, skills, skillsMissing: ["claude-only", "missing"] };
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect(store.get(runId)!.members).toEqual([
+      expect.objectContaining(first), expect.objectContaining(replacement),
+    ]);
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining(first), expect.objectContaining(replacement)] }),
+    ]);
+    expect(await api.runDetail({ runId })).toMatchObject({ members: [first, replacement] });
   });
 
   it("completes a fenced terminal swap after restart when the old terminal is gone", async () => {
@@ -2656,14 +2697,23 @@ describe("factory read API", () => {
   });
 
   it("loads a legacy run with a null item link and projects the live link both ways", async () => {
-    const run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    let run = createRun({ id: "R0000CAFE", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Legacy", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "old", title: "writer", task: "" }, at);
     await store.create(run);
-    expect(JSON.parse(readFileSync(join(root, ".data", "runs", `${run.id}.json`), "utf8"))).not.toHaveProperty("itemId");
+    const file = join(root, ".data", "runs", `${run.id}.json`);
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    expect(legacy).not.toHaveProperty("itemId");
+    delete legacy.members[0].skills;
+    delete legacy.members[0].skillsMissing;
+    writeFileSync(file, JSON.stringify(legacy));
     const fresh = new Store(join(root, ".data"));
     await fresh.load();
     const { api } = factoryApi(fresh);
     expect(fresh.get(run.id)?.itemId).toBeNull();
-    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null });
+    expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: null, members: [{ skills: [], skillsMissing: [] }] });
+    expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([
+      expect.objectContaining({ members: [expect.objectContaining({ skills: [], skillsMissing: [] })] }),
+    ]);
     await fresh.mutate(run.id, (live) => ({ ...live, itemId: "WABCDEF01" }));
     expect(await api.runDetail({ runId: run.id })).toMatchObject({ itemId: "WABCDEF01" });
     expect(await api.leadRuns({ terminalId: "lead1" })).toEqual([expect.objectContaining({ itemId: "WABCDEF01" })]);
