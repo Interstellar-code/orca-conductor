@@ -291,14 +291,21 @@ function factoryGo(detail: GoDetail): boolean {
   window.dispatchEvent(new CustomEvent("factory:go", { detail }));
   return !!(window as any).__factoryDecisions;
 }
+// The board queues and later dispatches the same object. Remember mount deliveries across root changes.
+const openedOnMount = new WeakSet<GoDetail>();
 /** Handles a board "factory:open" request, and one left in window.__factoryNav before this root mounted. fn returns true when it handled it. */
 function useFactoryOpen(fn: (d: GoDetail) => boolean) {
   const ref = useRef(fn); ref.current = fn;
   useEffect(() => {
     const w = window as any;
-    const take = (d?: GoDetail) => { if (d && ref.current(d) && (w.__factoryNav === d || (w.__factoryNav && w.__factoryNav.to === d.to && w.__factoryNav.id === d.id))) w.__factoryNav = undefined; };
-    const t = setTimeout(() => take(w.__factoryNav), 0);
-    const on = (e: Event) => take((e as CustomEvent).detail);
+    const take = (d?: GoDetail, mounting = false) => {
+      if (!d || (!mounting && d !== w.__factoryNav && openedOnMount.has(d))) return;
+      if (!ref.current(d)) return;
+      if (mounting) openedOnMount.add(d);
+      if (w.__factoryNav === d) w.__factoryNav = undefined;
+    };
+    const t = setTimeout(() => take(w.__factoryNav, true), 0);
+    const on = (e: Event) => take((e as CustomEvent<GoDetail>).detail);
     window.addEventListener("factory:open", on);
     return () => { clearTimeout(t); window.removeEventListener("factory:open", on); };
   }, []);
@@ -1529,15 +1536,27 @@ function ArchiveSettings() {
 }
 // Mounts into any <div data-wf-root> on the page (the Factory board's Workstreams tab), and again if the board re-renders it.
 type Host = HTMLElement & { __wf?: ReturnType<typeof createRoot>; __wfReady?: boolean };
+const mountedHosts = new Set<Host>();
 const mount = (el: Host) => {
   if (el.__wf && el.__wfReady && el.childElementCount === 0) { el.__wf.unmount(); el.__wf = undefined; }
   if (el.__wf) return;
   el.classList.add("wf-host");
   el.__wf = createRoot(el);
+  mountedHosts.add(el);
   el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-uitest-root") ? <UiTestApp /> : el.hasAttribute("data-commands-root") ? <CommandsApp /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
   setTimeout(() => { el.__wfReady = true; }, 800);
 };
 const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-commands-root], [data-uitest-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
 let queued = 0;
-new MutationObserver(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => {
+  // A detached tab must not consume the next navigation before its replacement mounts.
+  for (const host of mountedHosts) {
+    if (host.isConnected) continue;
+    mountedHosts.delete(host);
+    host.__wf?.unmount();
+    host.__wf = undefined;
+    host.__wfReady = false;
+  }
+  if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50);
+}).observe(document.documentElement, { childList: true, subtree: true });
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
