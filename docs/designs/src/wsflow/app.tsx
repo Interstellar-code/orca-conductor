@@ -1305,7 +1305,7 @@ const tk = (id: string, title: string, owner: string, state: ArTask["state"], re
 const ARUNS: ArRun[] = [
   { id: "R8C2A4F1", item: "#52", itemTitle: "Dark mode for the settings page", ws: "No workstream", stage: "Round 1", team: "one-off team", lead: "claude/opus-5.5", mode: "Team", start: "10:05", end: "12:50", day: "Dec 7", mins: 165, rounds: "2 of 2", outcome: "cancelled",
     close: "Stopped by you after the second UI check: dark users still saw a white flash on reload. Round 2, live in Runs, adds task T4 for it.", summary: "A one-off run with a team picked for it, outside any workstream. api added the theme setting and ui moved the colors to CSS variables. The tester's UI check found a white flash on hard reload; Jev was unsure (0.62), so it came to you. You sent it back at 12:10. The second try still flashed at 12:41, so you stopped the run at 12:50.",
-    acc: [["Switching the theme recolors the app without a reload", true, "UI check · 9 screenshots"], ["The choice survives a reload and a new login", true, "unit tests · preferences"], ["No flash of the light theme on load", false, "UI check twice: white flash on reload"], ["Text contrast meets WCAG AA in both themes", null, "Not checked: the run was stopped"]],
+    acc: [["Switching the theme recolors the app without a reload", true, "UI check · 9 screenshots"], ["The choice survives a reload and a new login", true, "lead verified"], ["No flash of the light theme on load", false, "lead verified"], ["Text contrast meets WCAG AA in both themes", null, "No verdict recorded"]],
     members: [m("lead", "claude/opus-5.5", "Wrote the brief and the board; sent both UI checks to you."), m("api", "codex/gpt-5.5-codex", "Theme setting in the preferences API (T1)."), m("ui", "claude/haiku-5.5", "Toggle (T2) and CSS variables (T3); two tries at the reload flash (T4)."), m("tester", "gemini/gemini-2.5-pro", "Two UI checks in the Orca browser.")],
     tasks: [tk("T1", "Theme setting in the preferences API", "api", "done", "6 unit tests pass"), tk("T2", "Toggle in Settings › Appearance", "ui", "done", "Segmented control"), tk("T3", "Move colors to CSS variables", "ui", "done", "38 files"), tk("T4", "No white flash on reload", "ui", "dropped", "Run stopped; round 2 has it as T4", 1)],
     decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check · try 1", who: "Jev", res: "unsure", sure: 0.62, shots: ["Settings opens", "Dark theme on", "White flash on reload"] }, { kind: "gate", text: "UI check sent back to ui", who: "you", res: "sent back" }, { kind: "ui", text: "UI check · try 2", who: "Jev", res: "unsure", sure: 0.58, shots: ["Settings opens", "Dark theme on", "Flash still there"] }, { kind: "gate", text: "Run stopped", who: "you", res: "cancelled" }],
@@ -1345,7 +1345,7 @@ const ARUNS: ArRun[] = [
     files: [["playwright.config.ts", 2, 1]], events: [["18:30", "Stage Fix started with team bug-fix"], ["19:05", "Round 1 rejected by the reviewer"], ["19:38", "Round 2 rejected"], ["19:42", "Escalated to you; run closed"]] },
   { id: "R87E5B20", item: "#29", itemTitle: "Copy a team from a preset", ws: "Development", stage: "Build", team: "plan-build", lead: "claude/opus-5.5", mode: "Team", start: "13:10", end: "15:02", day: "Nov 20", mins: 112, rounds: "1 of 2", outcome: "done", pr: "#30", prState: "merged",
     close: "PR #30 merged: the wizard can start from any preset.", summary: "The builder added a preset step to the wizard and the tester checked it in the harness. The UI check passed and you approved the Review gate.",
-    acc: [["Pick a preset as the start of a new team", true, "UI check · 3 screenshots"], ["The copy keeps roles and models", true, "unit tests · wizard"]],
+    acc: [["Pick a preset as the start of a new team", true, "lead verified"], ["The copy keeps roles and models", true, "lead verified"]],
     members: [m("lead", "claude/opus-5.5", "Split the work and opened PR #30."), m("builder", "codex/gpt-5.5-codex", "Preset step in the wizard."), m("tester", "gemini/gemini-2.5-pro", "UI check in the harness.")],
     tasks: [tk("T1", "Preset step in the wizard", "builder", "done", "src/ui/team/wizard.tsx"), tk("T2", "UI check", "tester", "done", "3 screenshots")],
     decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check", who: "Jev", res: "pass", sure: 0.91, shots: ["Wizard opens", "Preset picked", "Roles copied"] }, { kind: "gate", text: "Review gate", who: "you", res: "approved" }],
@@ -1353,7 +1353,7 @@ const ARUNS: ArRun[] = [
     events: [["13:10", "Stage Build started with team plan-build"], ["14:20", "PR #30 opened"], ["14:41", "UI check passed (Jev 0.91)"], ["14:58", "You approved the Review gate"], ["15:02", "PR #30 merged; run closed by the team lead"]] },
   { id: "R85B1D07", item: "#31", itemTitle: "Show the cost per member in the run report", ws: "Development", stage: "QA", team: "qa-live", lead: "claude/sonnet-5.5", mode: "Team", start: "11:15", end: "12:05", day: "Oct 29", mins: 50, rounds: "1 of 2", outcome: "done", pr: "#32", prState: "merged",
     close: "QA passed; PR #32 merged.", summary: "The tester ran the e2e suite and a UI check of the run report. Both passed, so the team lead closed the stage.",
-    acc: [["Each member's cost shows in the report", true, "UI check · 2 screenshots"], ["The costs add up to the run total", true, "e2e suite"]],
+    acc: [["Each member's cost shows in the report", true, "lead verified"], ["The costs add up to the run total", true, "lead verified"]],
     members: [m("lead", "claude/sonnet-5.5", "Ran QA and closed the stage."), m("tester", "gemini/gemini-2.5-pro", "e2e suite and UI check.")],
     tasks: [tk("T1", "e2e suite", "tester", "done", "All passed"), tk("T2", "UI check of the run report", "tester", "done", "2 screenshots")],
     decs: [{ kind: "cmd", text: "e2e suite", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check", who: "Jev", res: "pass", sure: 0.93, shots: ["Report opens", "Cost per member"] }, { kind: "jev", text: "Stage exit: checks pass", who: "Jev", res: "pass", sure: 0.95 }],
@@ -1466,7 +1466,7 @@ function ArchiveApp() {
       <div className="ar-det-body">
         <section className="ar-sec"><h4>What happened</h4><blockquote className="ar-close">“{r.close}”<small>closing note by the team lead</small></blockquote><p className="ar-sum">{r.summary}<small> · summary written when the run closed</small></p></section>
         {journey.length > 1 && <section className="ar-sec"><h4>Journey of {r.item}</h4><div className="ar-jour">{journey.map((x, k) => <span key={x.id} className="ar-jstep">{k > 0 && <span className="ar-arrow">→</span>}<button className={"ar-jbtn" + (x.id === r.id ? " on" : "")} aria-current={x.id === r.id ? "true" : undefined} onClick={() => showRun(x.id)} style={{ borderColor: x.id === r.id ? OUT[x.outcome][1] : undefined }}><i style={{ background: OUT[x.outcome][1] }} />{x.stage}<small>{x.day}</small></button></span>)}{now && <span className="ar-jstep"><span className="ar-arrow">→</span><span className="ar-jnext">Now: {now[0].replace(r.item + " ", "")}</span></span>}</div></section>}
-        <section className="ar-sec"><h4>Brief against result</h4>{r.acc.map(([t, ok, ev], k) => <div key={k} className="ar-acc"><span className={"ar-tick " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} role="img" aria-label={ok === true ? "Met" : ok === false ? "Not met" : "No verdict recorded"}>{ok === true ? "✓" : ok === false ? "✕" : "·"}</span><span className="ar-acc-t">{t}</span><small>{ev}</small></div>)}</section>
+        <section className="ar-sec"><h4>Brief against result</h4>{r.acc.map(([t, ok, ev], k) => <div key={k} className="ar-acc"><span className={"ar-tick " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} role="img" aria-label={ok === true ? "Met" : ok === false ? "Not met" : "No verdict recorded"}>{ok === true ? "✓" : ok === false ? "✕" : "·"}</span><span className="ar-acc-t">{t}</span><small>{ok === null ? "No verdict recorded" : ev.startsWith("UI check · ") ? ev : "lead verified"}</small></div>)}</section>
         <nav className="ar-tabs" role="tablist" aria-label="Run details" onKeyDown={tabKey}>{TABS.map(([k, l, n]) => <button key={k} id={"ar-tab-" + k} ref={(el) => { tabRefs.current[k] = el; }} role="tab" aria-selected={tab === k} aria-controls="ar-panel" tabIndex={tab === k ? 0 : -1} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}<span>{n}</span></button>)}</nav>
         <div id="ar-panel" role="tabpanel" aria-labelledby={"ar-tab-" + tab}>
           {tab === "members" && <div className="ar-tbl">{r.members.map((x) => <div key={x.role} className="ar-mrow"><Avatar agent={x.rt.split("/")[0]} /><span className="ar-mmain"><span className="ar-mtop"><b>{x.role}</b><span className="wf-mono">{x.rt}</span><span className={"ar-st " + x.state}>{x.state}</span></span><small>{x.result}</small>{x.fb && <small className="cap-warn">{x.fb}</small>}</span></div>)}</div>}
@@ -1519,19 +1519,21 @@ function archiveImpact(policy: typeof ArSet) {
 }
 function ArchiveSettings() {
   useFactoryOpen((g) => g.to === "settings" && g.section === "archive");
-  const [policy, propose] = useState(ArSet);
-  const im = archiveImpact(policy);
+  const [rec, propose] = useState(ArSet.rec);
+  const im = archiveImpact({ ...ArSet, rec });
   return <div className="cmd-app ui-app"><header className="cmd-head"><span className="wf-icon" style={{ color: "#a78bfa", background: "#a78bfa22", width: 30, height: 30 }}>▤</span><span className="tm-head-t"><b>Archive</b><small>How long ended runs stay in the Archive tab.</small></span></header>
-    <div className="ui-scroll"><section className="ui-box"><h4>Keep ended runs</h4><Seg value={policy.keep} options={[["30", "30 days"], ["90", "90 days"], ["180", "180 days"], ["forever", "Forever"]]} onChange={(v) => propose({ ...policy, keep: v })} />
-      <div className="tm-f">Always keep at least<Stepper value={policy.min} step={50} min={50} max={2000} fmt={(v) => v + " runs"} onChange={(v) => propose({ ...policy, min: v })} /><small>The newest runs stay even when they are older than the limit.</small></div>
+    <div className="ui-scroll"><section className="ui-box">
+      <div className="tm-f">Keep ended runs <b>{ArSet.keep} days</b></div>
+      <div className="tm-f">Always keep at least <b>{ArSet.min} runs</b><small>The newest runs stay even when they are older than the limit.</small></div>
       <small>Runs linked to an open item are never removed.</small>
-      {policy !== ArSet && <small className="wf-note">Proposed changes · Confirm in the sidebar.</small>}
       <div className="ar-impact" role="status">{im.gone || im.evGone ? <>Now: <b>{plural(im.gone, "run")}</b> and the evidence of <b>{plural(im.evGone, "more run")}</b> would be removed, about <b>{im.gb.toFixed(1)} GB</b>. Confirmed changes apply at the next nightly clean-up.</> : <>Now: nothing would be removed. {ArStore.runs} ended runs are kept.</>}</div>
       <small>2 kept for open items.</small>
+      {im.past > im.gone && <small className="cap-warn">{im.past - im.gone} kept by the minimum, even though they are older than {ArSet.keep} days.</small>}
       <small>Last clean-up on this host: Never</small>
-      {im.past > im.gone ? <small className="cap-warn">⚠ "At least {policy.min} runs" wins: {plural(im.past - im.gone, "run")} older than {policy.keep} days stay.</small> : null}</section>
-    <section className="ui-box"><h4>Evidence</h4><div className="tm-f">Delete screenshots and recordings after<Seg value={policy.rec} options={[["30", "30 days"], ["90", "90 days"], ["keep", "Keep with the run"]]} onChange={(v) => propose({ ...policy, rec: v })} /><small>They are the bulk of the space; the run itself is small.</small></div>
-      {im.evDays !== Infinity && im.keep !== Infinity && im.evDays > im.keep ? <small className="cap-warn">⚠ Runs go after {policy.keep} days, so their evidence goes with them before {policy.rec} days.</small> : null}</section>
+    </section>
+    <section className="ui-box"><h4>Evidence</h4><div className="tm-f">Delete screenshots and recordings after<Seg value={rec} options={[["30", "30 days"], ["90", "90 days"], ["keep", "Keep with the run"]]} onChange={propose} /><small>They are the bulk of the space; the run itself is small.</small></div>
+      {rec !== ArSet.rec && <small className="wf-note">Proposed changes · Confirm in the sidebar.</small>}
+      {im.evDays !== Infinity && im.evDays > im.keep && <small className="cap-warn">⚠ Runs go after {ArSet.keep} days, so their evidence goes with them before {rec} days.</small>}</section>
     <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code>. Export in Archive gives a Markdown summary, JSON or the screenshots folder on demand. Nothing is written into the repo.</small></section></div></div>;
 }
 // Mounts into any <div data-wf-root> on the page (the Factory board's Workstreams tab), and again if the board re-renders it.
