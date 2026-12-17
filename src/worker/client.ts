@@ -25,10 +25,12 @@ import type { Api } from "./api";
 import { OWNER_PANEL_NAMES, type OwnerRegistry } from "./approval-grants";
 import { intakeError } from "./intake";
 import { formatPlanErrors, importPlan, resolvePlanTeam } from "./plan-import";
+import type { DigestService } from "./digest";
 
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
   api: Api;
+  digest?: Pick<DigestService, "command">;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
   state(terminalId: string): string | null;
@@ -615,6 +617,33 @@ async function handleRouting(api: Api, cwd: string, { words, flags }: Args): Pro
   return ok([`${summary}: ${outcome.reason}`], result);
 }
 
+async function handleDigest(digest: ClientDeps["digest"], { words, flags }: Args): Promise<ShimResponse> {
+  if (words.length || Object.entries(flags).some(([name, value]) => !["send", "json"].includes(name) || value !== true)) {
+    return fail(`Usage: ${CLIENT_BIN} digest [--send] [--json]`);
+  }
+  if (!digest) return fail("Digest is not available in this worker.");
+  try {
+    const view = await digest.command(flags.send === true);
+    if (!view) return ok([flags.send ? "Nothing to report." : "No digest yet."], { digest: null });
+    const lines = [
+      `Daily digest · ${view.at}${view.late ? " · late" : ""}`,
+      `${view.counts.shipped} shipped, ${view.counts.waiting} waiting, ${view.counts.escalated} escalated`,
+      ...view.projects.flatMap((project) => [
+        "", project.name,
+        ...project.shipped.map((row) => `  Shipped: ${row.label} ${row.title}`),
+        ...project.waiting.map((row) => `  Waiting: ${row.label} ${row.title} · ${row.why}`),
+        ...project.escalated.map((row) => `  Escalated: ${row.label} ${row.title} · ${row.why}`),
+        ...(project.fallbackMoves ? [`  Fallback moves: ${project.fallbackMoves}`] : []),
+        ...(project.stallNudges ? [`  Stall nudges: ${project.stallNudges}`] : []),
+        ...(project.sections ?? []).flatMap((section) => [ `  ${section.title}`, ...section.lines.map((line) => `    ${line}`) ]),
+      ]),
+    ];
+    return ok(lines, { digest: view });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Runs one `orca-conductor` command. */
 export async function handleClient(request: ShimRequest, deps: ClientDeps): Promise<ShimResponse> {
   const { api } = deps;
@@ -686,6 +715,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   };
 
   switch (command) {
+    case "digest": return handleDigest(deps.digest, parsed);
     case "approval-records": {
       const project = text(flags.project);
       if (words.length || Object.keys(flags).some((flag) => flag !== "project") || (flags.project !== undefined && !project)) {

@@ -29,10 +29,20 @@ const commentSchema = z.object({
   tries: z.int().nonnegative(), finishedAt: z.number().optional(),
 });
 type Comment = z.output<typeof commentSchema>;
+const digestCheckpointSchema = z.object({
+  cutoffs: z.record(z.string(), z.string()),
+  finishedSlots: z.record(z.string(), z.string()),
+});
+export interface DigestCheckpoint {
+  cutoffs: Record<string, string>;
+  finishedSlots: Record<string, string>;
+}
+
 const stateSchema = z.object({
   lastEventId: z.string().regex(EVENT_ID).nullable(),
   outbox: z.array(outboxEntrySchema),
   comments: z.record(z.string().regex(EVENT_ID), commentSchema).default({}),
+  digests: digestCheckpointSchema.default(() => ({ cutoffs: {}, finishedSlots: {} })),
 });
 type State = z.output<typeof stateSchema>;
 
@@ -73,6 +83,11 @@ function newerThan(id: string, cursor: string): boolean {
   return month === previousMonth ? Number(id.slice(8)) > Number(cursor.slice(8)) : month > previousMonth;
 }
 
+export interface DigestOutbox {
+  updateDigest<T>(work: (checkpoint: DigestCheckpoint, record: (entry?: OutboxEntry) => Promise<void>) => Promise<T>): Promise<T | undefined>;
+  drain(now?: Date): Promise<void>;
+}
+
 export function createNotifier(deps: NotifierDeps) {
   const file = join(deps.stateDir, "notify-state.json");
   const defaults = defaultNotifications();
@@ -84,9 +99,9 @@ export function createNotifier(deps: NotifierDeps) {
   let commentDirty = false;
   const clients = new Map<string, CommentClient>();
 
-  function queue(work: () => Promise<void>): Promise<void> {
+  function queue<T>(work: () => Promise<T>): Promise<T | undefined> {
     const result = tail.then(() => stopped ? undefined : work());
-    tail = result.catch(() => undefined);
+    tail = result.then(() => undefined, () => undefined);
     return result;
   }
 
@@ -322,10 +337,14 @@ export function createNotifier(deps: NotifierDeps) {
     void drainComments().catch((error: unknown) => deps.log?.(`Factory escalation comments: ${error instanceof Error ? error.message : String(error)}`));
   }
 
+  async function freshState(): Promise<State> {
+    return { lastEventId: await latest(), outbox: [], comments: {}, digests: { cutoffs: {}, finishedSlots: {} } };
+  }
+
   async function pass(now: Date): Promise<void> {
     const state = await load();
     if (!state) {
-      await save({ lastEventId: await latest(), outbox: [], comments: {} });
+      await save(await freshState());
       return;
     }
     await ingest(state, now);
@@ -343,8 +362,21 @@ export function createNotifier(deps: NotifierDeps) {
     }).finally(() => { eventPass = undefined; });
   }
 
+  function updateDigest<T>(work: (checkpoint: DigestCheckpoint, record: (entry?: OutboxEntry) => Promise<void>) => Promise<T>) {
+    return queue(async () => {
+      const current = await load();
+      const state = current ?? await freshState();
+      if (!current) await save(state);
+      return work(state.digests, async (entry) => {
+        if (entry && !state.outbox.some(({ id }) => id === entry.id)) state.outbox.push(entry);
+        await save(state);
+      });
+    });
+  }
+
   return {
     onEvents,
+    updateDigest,
     drain: (now?: Date) => queue(() => pass(now ?? deps.now())),
     drainComments,
     stop: () => { stopped = true; },
