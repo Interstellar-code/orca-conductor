@@ -365,7 +365,10 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 .r-member-replaced { border-style: dashed; }
 .r-party.retired.r-member-replaced, .r-party-chip.r-member-replaced { opacity: 1; color: var(--muted-fg); }
 .r-member-replaced .r-party-avatar { opacity: .55; }
-.r-member-note { font-size: 11px; color: var(--muted-fg); overflow-wrap: anywhere; }
+.r-member-note, .r-member-skills { font-size: 11px; overflow-wrap: anywhere; }
+.r-member-note { color: var(--muted-fg); }
+.r-member-skills { color: color-mix(in srgb, var(--c-board) var(--c-ink), var(--fg)); }
+html.light .r-member-skills { color: color-mix(in srgb, var(--c-board), var(--fg)); }
 .r-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--muted-fg); font-size: 11px; }
 .r-legend > span { display: inline-flex; align-items: center; gap: 5px; }
 .r-legend-working { --tone: var(--warn); }
