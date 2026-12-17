@@ -4,6 +4,7 @@ import { DEFAULT_REWORK_LIMIT } from "../../../shared/item-flow";
 import { t } from "../../i18n";
 import type { call } from "../../orca";
 import { skillAgentName } from "../../team/validate";
+import { isRegistered } from "../settings/sections";
 import type { StageSkillWarning } from "./model";
 
 export type EditContext = Extract<Awaited<ReturnType<typeof call<"workstreamEditContext">>>, { ok: true }>;
@@ -11,6 +12,15 @@ const text = (key: string, vars?: Record<string, string | number>) => t(`board.w
 
 export function scopedCommands(context: EditContext, id: string) {
   return context.commands.filter(command => !command.scope || command.scope === id);
+}
+
+export function GateNotify({ go }: { go: BoardGo }) {
+  if (!isRegistered("notifications")) return null;
+  return <p className="wf-note"><span>{t("board.workstreams.gateNotify")}</span>{" "}
+    <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "notifications" }, { from: "workstreams" })}>
+      {t("board.workstreams.gateNotifyLink")}
+    </button>
+  </p>;
 }
 
 const agentList = new Intl.ListFormat("en");
@@ -109,7 +119,7 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
         const timeoutHours = Number.isInteger(value) ? Math.min(168, Math.max(1, value)) : block.timeoutHours;
         event.target.value = String(timeoutHours);
         if (timeoutHours !== block.timeoutHours) change({ ...block, timeoutHours });
-      }} /></label>}<p className="muted">{text("escalateHint")}</p></>;
+      }} /></label>}<p className="muted">{text("escalateHint")}</p><GateNotify go={go} /></>;
     case "start": return <><label>{text("intakeSource")}<input className="input" value={block.sub} readOnly /></label>{settings("settingsIntake", "intake")}</>;
     case "end": return <>{title}<label>{text("detail")}<input className="input" value={block.sub} onChange={event => change({ ...block, sub: event.target.value })} /></label></>;
   }
