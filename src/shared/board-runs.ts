@@ -1,5 +1,5 @@
 import { ITEM_STATE_ICONS } from "./board-views";
-import type { RunDetail } from "./views";
+import type { RunDetail, RunListEntry } from "./views";
 import type { WorkItemStatus } from "./work-items";
 
 export type BoardRunStatus = "needs" | "working" | "waiting" | "escalated" | "shipped" | "ended";
@@ -17,6 +17,30 @@ export function boardRunStatus(input: { itemStatus: WorkItemStatus | null; atten
   if (!input.closed && (input.attention || input.briefWaiting)) return "needs";
   if (input.waitingOnChecks) return "waiting";
   return input.closed ? "ended" : "working";
+}
+
+export function indexedBoardRunStatus(row: RunListEntry): BoardRunStatus {
+  return boardRunStatus({
+    itemStatus: row.factory?.itemStatus ?? null, waitingOnChecks: row.factory?.waitingOn === "checks",
+    attention: row.members.attention > 0, briefWaiting: false, closed: row.status === "closed",
+  });
+}
+
+type DirectRunCandidate = {
+  status: BoardRunStatus;
+  factory?: RunListEntry["factory"] | null;
+  factoryStarted?: true;
+  startedAt: string;
+  endedAt: string | null;
+  archived: boolean;
+};
+
+export function selectDirectRuns<T extends DirectRunCandidate>(rows: readonly T[]) {
+  return rows.filter((row): row is T & { status: "needs" | "working" | "waiting" } =>
+    row.factory == null && !row.factoryStarted && !row.endedAt && !row.archived
+      && (row.status === "needs" || row.status === "working" || row.status === "waiting"))
+    .sort((a, b) => Number(b.status === "needs") - Number(a.status === "needs")
+      || Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }
 
 export function filterRows<T extends { status: BoardRunStatus }>(rows: readonly T[], filter: BoardRunFilter): T[] {

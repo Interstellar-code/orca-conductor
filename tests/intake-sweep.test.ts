@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { isQuietSweep } from "../src/ui/panel/overview-model";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { initCollaboration } from "../src/worker/collab";
 import { EventLog } from "../src/worker/event-log";
@@ -127,6 +128,16 @@ it("serializes recurring engine and intake work, coalesces ticks and recovers af
   }
 });
 const audit = async (action: string) => (await events.list()).events.filter((event) => event.action === action);
+
+it("a real sweep with nothing to claim or route writes a quiet event compatible with existing logs", async () => {
+  const intake = new IntakeService(deps);
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
+  expect(await sweep.run(scope)).toMatchObject({ ran: true, skipped: null, claimed: [], routed: 0, errors: [] });
+  const emitted = await audit("sweep-ran");
+  expect(emitted).toHaveLength(1);
+  expect(emitted[0].meta).toBe("Nothing new to route");
+  expect(isQuietSweep(emitted[0])).toBe(true);
+});
 
 it("does not claim work without an explicitly injected receipt implementation", async () => {
   const intake = new IntakeService(deps);

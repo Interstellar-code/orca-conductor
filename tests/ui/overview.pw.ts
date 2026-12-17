@@ -101,7 +101,8 @@ test("opens Factory Board Activity for the focused project and surfaces navigati
 
 const scenes = ["board", "quiet", "long-text", "no-project", "all-projects", "paused", "pause-fails", "resume-fails", "status-unreadable",
   "project-switch", "section-errors", "loading", "hung-section", "activity-pages", "incomplete", "targets", "actionable-cap", "card-variants",
-  "duplicate-project-teams", "pending-brief", "combined-header", "shortcuts"] as const;
+  "duplicate-project-teams", "pending-brief", "combined-header", "shortcuts",
+  "activity-sweeps", "direct-only", "direct-many", "direct-error"] as const;
 
 for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
   test(`${scene} at ${width}px`, async ({ page }) => {
@@ -172,7 +173,7 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
         await expect(panel(page).getByText("Oldest 3 h ago")).toBeVisible();
         await expect(exportCard(page)).toBeVisible();
         await expect(panel(page).getByText("#142 Started Build", { exact: scene !== "long-text" })).toBeVisible();
-        await expect(panel(page).getByRole("heading", { name: "Shared", exact: true })).toBeVisible();
+        if (scene !== "direct-only") await expect(panel(page).getByRole("heading", { name: "Shared", exact: true })).toBeVisible();
         if (scene === "board") {
           await expect(panel(page).locator("dl dd")).toHaveText(["4", "3", "12", "1"]);
           const tiles = await panel(page).locator("dl dt").evaluateAll((labels) => labels.map((label) => {
@@ -205,6 +206,26 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
         }
         if (scene === "targets" || scene === "actionable-cap") await expect(panel(page).getByText(/Older read-only card/)).toHaveCount(0);
         if (scene === "activity-pages") await expect(panel(page).getByText("Hidden factory event")).toHaveCount(0);
+        if (scene === "activity-sweeps") {
+          const rows = panel(page).locator("[title]").filter({ hasText: /Shipped the export fix|Intake sweep ran|Started Build|Waiting for a UI check/ });
+          await expect(rows).toHaveText(["#128 Shipped the export fix", "Intake sweep ran · nothing new", "#142 Started Build", "#138 Waiting for a UI check"]);
+        }
+        if (scene === "direct-only" || scene === "direct-many") {
+          const overview = panel(page);
+          await expect(overview.getByRole("heading", { name: "Direct runs", exact: true })).toBeVisible();
+          await expect(overview.getByRole("link", { name: /Keyboard shortcuts help/ })).toHaveText(/Keyboard shortcuts help.*web.*needs you.*3 h/i);
+          await expect(overview.getByText("No teams are in use yet.")).toHaveCount(0);
+          if (scene === "direct-many") {
+            await expect(overview.getByRole("link", { name: /plan-build/ })).toBeVisible();
+            await expect(overview.getByRole("link", { name: /Review draft/ })).toHaveCount(4);
+            await expect(overview.getByText("1 more direct run", { exact: false })).toBeVisible();
+          }
+        }
+        if (scene === "direct-error") {
+          await expect(panel(page).getByRole("alert")).toContainText("Could not load Direct runs: Active runs did not answer.");
+          await expect(panel(page).getByRole("link", { name: /plan-build/ })).toBeVisible();
+          await expect(panel(page).getByText("No teams are in use yet.")).toHaveCount(0);
+        }
     }
     if (selected === "Overview") await expect(panel(page).getByRole("link", { name: /^(Workstreams|Activity|Open factory)$/i })).toHaveCount(0);
     await expect(page.getByText(/\bJev\b/)).toHaveCount(0);
@@ -219,6 +240,20 @@ for (const width of SIDEBAR_WIDTHS) for (const scene of scenes) {
     const height = await page.locator(".staged-sidebar").evaluate((sidebar) => sidebar.scrollHeight);
     await page.setViewportSize({ width, height });
     await expectLook(page, page.locator("body"), ["overview", `${scene}-${width}.png`]);
+    if (scene === "direct-only") {
+      await panel(page).getByRole("link", { name: /Keyboard shortcuts help/ }).click();
+      await expect(page).toHaveURL(/run-harness\.html\?run=outcome-active&theme=dark$/);
+      await expect.poll(() => page.evaluate(() => (window as unknown as OverviewHost).__runDetailRequests)).toContainEqual({ runId: "outcome-active" });
+    }
+    if (scene === "direct-many") {
+      await panel(page).getByRole("button", { name: "Runs", exact: true }).click();
+      await expect(tab(page, "Runs")).toHaveAttribute("aria-selected", "true");
+    }
+    if (scene === "direct-error") {
+      await panel(page).getByRole("alert").getByRole("button", { name: "Retry" }).click();
+      await expect(panel(page).getByRole("link", { name: /Keyboard shortcuts help/ })).toBeVisible();
+      await expect(panel(page).getByRole("link", { name: /plan-build/ })).toBeVisible();
+    }
   });
 }
 
@@ -331,6 +366,16 @@ test("Activity drains sparse history using exact cursors without queuing a scan"
     ...[1981, 1781, 1581, 1381, 1181].map((id) => ({ scope: { projectId: "project" }, limit: 200, before: `2026-12-${id}` }))]);
   expect(await panel(page).locator("[title^='#']").filter({ hasText: /Shipped the export fix|Started Build|Waiting for a UI check|Routed to Support/ }).allTextContents())
     .toEqual(["#128 Shipped the export fix", "#142 Started Build", "#138 Waiting for a UI check", "#57 Routed to Support"]);
+});
+
+test("All projects groups direct runs by project and caps the combined list", async ({ page }) => {
+  await openOverview(page, "direct-many");
+  await page.getByRole("checkbox", { name: "All projects" }).check();
+  await expect(panel(page).getByRole("heading", { name: "web · Direct runs" })).toBeVisible();
+  await expect(panel(page).getByRole("heading", { name: "support · Direct runs" })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /Triage login reports/ })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /Review draft/ })).toHaveCount(3);
+  await expect(panel(page).getByText("2 more direct runs", { exact: false })).toBeVisible();
 });
 
 test("Activity exhaustion includes legacy events only in aggregate, even with no focused workspace", async ({ page }) => {

@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
-import type { WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
+import { describe, expect, it, vi } from "vitest";
+import type { RunListEntry, WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
-import { groupLiveByTeam, pickActivity } from "../src/ui/panel/overview-model";
+import { collectRecentActivity, groupDirectRuns, groupLiveByTeam } from "../src/ui/panel/overview-model";
+import { runWaitingOnChecks } from "./fixtures/factory-run-view";
 
 const alpha = "/teams/alpha.team.json";
 const beta = "preset:beta";
@@ -30,6 +31,26 @@ function usage(projectId: string, teamKey: string, refs: [string, string, string
 function event(n: number, action: string, actor = "conductor"): FactoryEvent {
   return { id: `2026-01-${n}`, at, kind: "conductor", action, text: action, meta: "", itemId: null, runId: null, projectId: null, data: null, actor };
 }
+
+function sweep(n: number, projectId = "a", fields: Partial<FactoryEvent> = {}): FactoryEvent {
+  return { ...event(n, "sweep-ran", "automation"), kind: "automation", projectId, meta: "Nothing new to route",
+    data: { result: "ran", claimed: 0 }, ...fields };
+}
+
+const activity = (...pages: FactoryEvent[][]) => {
+  const read = vi.fn(async (cursor: string | undefined) => {
+    const index = Number(cursor ?? 0);
+    return { events: pages[index], nextBefore: index + 1 < pages.length ? String(index + 1) : null };
+  });
+  return { read, rows: collectRecentActivity(read, new AbortController().signal) };
+};
+
+const run = (id: string, fields: Partial<RunListEntry> = {}): RunListEntry => ({
+  id, title: id, projectId: "a", projectName: "A", projectPath: "/a", leadAgentId: "lead",
+  mode: "team", status: "active", archived: false, outcome: null, outcomeBy: null, endReason: null, endedAt: null,
+  createdAt: at, updatedAt: at, team: "Alpha", tasks: { done: 0, total: 0 },
+  members: { total: 1, working: 1, attention: 0, failed: 0 }, ...fields,
+});
 
 describe("Overview projection", () => {
   it("groups by distinct workstream, keeps idle stages, and isolates identical IDs in different projects", () => {
@@ -79,11 +100,52 @@ describe("Overview projection", () => {
     expect(() => groupLiveByTeam(view)).toThrow();
   });
 
-  it("filters all bookkeeping and Jev before taking the first eligible events in worker order", () => {
+  it("reports direct runs using Board urgency, omitting factory, archived and closed runs before the five-row cap", () => {
+    const { groups, remaining } = groupDirectRuns([
+      run("factory", { factory: runWaitingOnChecks }),
+      run("archived", { archived: true }),
+      run("closed", { status: "closed" }),
+      run("ended", { endedAt: at }),
+      run("recent-a"), run("recent-b", { projectId: "b", projectName: "B" }), run("third"), run("fourth"),
+      run("fifth"), run("sixth"),
+      run("old-needs", { createdAt: before, members: { total: 1, attention: 1, working: 0, failed: 0 } }),
+    ]);
+    expect([...groups].map(([id, group]) => [id, group.projectName, group.rows.map(({ title, status }) => [title, status])]))
+      .toEqual([["a", "A", [["old-needs", "needs"], ["recent-a", "working"], ["third", "working"], ["fourth", "working"]]],
+        ["b", "B", [["recent-b", "working"]]]]);
+    expect(remaining).toBe(2);
+  });
+
+  it("filters bookkeeping and Jev before taking four eligible events in worker order", async () => {
     const hidden = ["approval-requested", "approval-granted", "approval-undone", "approval-revoked", "approval-used", "approval-refused", "approval-expired", "held"];
-    const events = [event(13, "shipped"), ...hidden.map((action, i) => event(12 - i, action)), event(4, "stage-started", "jev"),
-      event(3, "future-worker-action"), event(2, "routed"), event(1, "resumed")];
-    expect(pickActivity(events, 3).map(({ id }) => id)).toEqual(["2026-01-13", "2026-01-3", "2026-01-2"]);
-    expect(pickActivity(events, 0)).toEqual([]);
+    const visible = [event(13, "shipped"), event(3, "future-worker-action"), event(2, "routed"), event(1, "resumed")];
+    expect(await activity([visible[0], ...hidden.map((action, i) => event(12 - i, action)), event(4, "stage-started", "jev")],
+      [...visible.slice(1), event(0, "shipped")]).rows).toEqual(visible);
+  });
+
+  it("keeps the newest quiet sweep in its place across pages, separately for each project", async () => {
+    const shipped = event(8, "shipped");
+    const routed = event(4, "routed");
+    const a = sweep(7, "a");
+    const b = sweep(5, "b");
+    expect(await activity([shipped, a, sweep(6)], [b, sweep(4), sweep(3, "b"), routed]).rows)
+      .toEqual([shipped, a, b, routed]);
+  });
+
+  it("keeps failures, holds, claims and route-only work as separate events", async () => {
+    const noteworthy = [
+      sweep(9, "a", { data: { result: "error", reason: "github-cli", claimed: 0 } }),
+      sweep(8, "a", { data: { result: "skipped", reason: "paused", claimed: 0 } }),
+      sweep(7, "a", { data: { result: "ran", claimed: 1 }, meta: "1 new · 1 routed" }),
+      sweep(6, "a", { meta: "0 new · 1 routed" }),
+    ];
+    expect(await activity(noteworthy).rows).toEqual(noteworthy);
+  });
+
+  it("keeps one quiet sweep and stops after six pages even if more history exists", async () => {
+    const latest = sweep(10);
+    const { rows, read } = activity([latest], ...Array.from({ length: 5 }, (_, i) => [sweep(9 - i)]), [event(1, "shipped")]);
+    expect(await rows).toEqual([latest]);
+    expect(read.mock.calls).toEqual([[undefined, 20], ...["1", "2", "3", "4", "5"].map((cursor) => [cursor, 200])]);
   });
 });

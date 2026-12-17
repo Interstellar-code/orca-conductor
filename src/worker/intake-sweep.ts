@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { InboxSweepBinding } from "../shared/inbox-actions";
-import type { IntakeSweepResult } from "../shared/intake";
-import { sourceKeyOf } from "../shared/intake";
+import { QUIET_SWEEP_META, sourceKeyOf, type IntakeSweepResult } from "../shared/intake";
 import { quietWindow } from "../shared/quiet-hours";
 import type { ProjectSelector } from "../shared/views";
 import type { CreateWorkItemInput, WorkItem } from "../shared/work-items";
@@ -331,7 +330,7 @@ export class IntakeSweep {
     try {
       await this.deps.writer.recordOnce(`intake-sweep:${randomUUID()}`, {
         kind: "automation", action: "sweep-ran", text: "Intake sweep ran", projectId, actor: "automation",
-        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : "Nothing new to route"),
+        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : QUIET_SWEEP_META),
         data: { result: outcome, reason, claimed: result.claimed.length, automation: "Intake sweep" },
       }, result.at);
     } catch (error) {

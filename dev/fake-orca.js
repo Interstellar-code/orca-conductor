@@ -103,6 +103,15 @@
   if (sidebar === "runs-other-only") {
     window.__startFactoryFixtureRun = () => sidebarRows.push(firstFactoryRow);
   }
+  if (overview?.startsWith("direct-")) {
+    sidebarRows.push(primaryRow, firstFactoryRow);
+    if (overview === "direct-many") {
+      sidebarRows.push({ ...otherRow, createdAt: "2026-12-08T16:00:00Z" }, ...Array.from({ length: 5 }, (_, i) => ({
+        ...siblingRow, id: `direct-example-${i}`, title: `Review draft ${i + 1}`,
+        createdAt: new Date(Date.parse(primaryRow.createdAt) - (i + 1) * 60_000).toISOString(),
+      })));
+    }
+  }
   if (sidebar === "runs-multi-lead") sidebarRows.push(secondRow);
   if (sidebar === "runs-factory") {
     sidebarRows.push(...Array.from({ length: 51 }, (_, index) => ({
@@ -587,9 +596,12 @@
   const teamOpens = [];
   if (teamsScene === "board") window.__teamOpens = teamOpens;
   const sidebarPage = async (input) => {
-    sidebarRequests.push({ ...input });
     const kind = input.waitingOn === "checks" ? "checks" : input.endedAfter === undefined ? "active" : "ended";
     const badge = kind === "active" && input.limit === 1;
+    // Overview and Runs issue identical active-list queries; isolate Runs-tab fixture state.
+    const overviewList = kind === "active" && !badge
+      && document.getElementById("sidebar-panel-overview")?.getAttribute("aria-selected") === "true";
+    if (!overviewList) sidebarRequests.push({ ...input });
     if (sidebar === "runs-loading" && !badge) return new Promise(() => {});
     if (kind === "checks") {
       if (input.scope !== "live" || input.status !== "closed") throw new Error("fake orca: invalid checks selector");
@@ -599,9 +611,9 @@
         throw new Error("Checks runs did not answer.");
       }
     }
-    const fault = badge ? "active-badge" : kind;
+    const fault = badge ? "active-badge" : overviewList ? "overview-active" : kind;
     if (((sidebar === "runs-error" && kind !== "checks") ||
-      (sidebar === "runs-other-only" && params.get("activeRead") === "error" && kind === "active" && !badge)) && !sidebarFaults.has(fault)) {
+      ((overview === "direct-error" || (sidebar === "runs-other-only" && params.get("activeRead") === "error")) && kind === "active" && !badge)) && !sidebarFaults.has(fault)) {
       sidebarFaults.add(fault);
       throw new Error(kind === "active" ? "Active runs did not answer." : "Ended runs did not answer.");
     }
@@ -629,7 +641,7 @@
     // Simulate a row repeated across two different active-list cursors.
     const start = sidebar === "runs-factory" && kind === "active" && !badge && offset === 50 ? offset - 1 : offset;
     const page = { entries: entries.slice(start, next), total: entries.length, nextCursor: next < entries.length ? String(next) : null };
-    if (factoryLine && factoryCase === "transition" && kind === "active" && !badge && page.nextCursor === null) {
+    if (factoryLine && factoryCase === "transition" && kind === "active" && !badge && !overviewList && page.nextCursor === null) {
       const index = sidebarRows.findIndex((entry) => entry.id === checksId && entry.status === "active");
       if (index >= 0) sidebarRows[index] = sidebarFixtures.factoryLineRows.find((entry) => entry.id === checksId);
     }
@@ -757,6 +769,14 @@
     ...Array.from({ length: 1000 }, (_, index) => ({ ...overviewEvents[0], id: `2026-12-${2000 - index}`,
       text: "Hidden factory event", actor: index % 2 ? "jev" : "conductor", action: index % 2 ? "shipped" : "held" })),
     ...overviewEvents,
+  ] : overview === "activity-sweeps" ? [
+    overviewEvents[0],
+    ...Array.from({ length: 60 }, (_, index) => ({
+      ...overviewEvents[0], id: `sweep-${index}`, at: new Date(Date.parse(overviewEvents[0].at) - (index + 1) * 6000).toISOString(),
+      kind: "automation", action: "sweep-ran", actor: "automation", text: "Intake sweep ran", meta: "Nothing new to route",
+      data: { result: "ran", claimed: 0 },
+    })),
+    ...overviewEvents.slice(1),
   ] : params.get("activity") === "sparse" ? [overviewEvents[0], overviewEvents[4]].filter(Boolean) : overviewEvents;
   const overviewRequest = async (method, input) => {
     const { projectId } = input;
@@ -790,7 +810,7 @@
     const scope = scopeOf(input);
     if (method === "factorySummary") return overviewRead(method, input, { ...overviewFixtures.summary, scope,
       ...(overviewQuiet ? { intake: 0, inFlight: 0, shippedThisWeek: 0, escalations: 0, waitingOnYou: 0 } : {}) });
-    const flows = overviewQuiet ? { workstreams: [], teams: [] } : structuredClone(overviewFixtures.flows);
+    const flows = overviewQuiet || overview === "direct-only" ? { workstreams: [], teams: [] } : structuredClone(overviewFixtures.flows);
     if (overview === "incomplete") flows.workstreams[0].blocks[0].live = null;
     if (overview === "long-text") {
       const long = "longandunbroken".repeat(18);
@@ -1027,7 +1047,9 @@
           if (name === "api.openReport" && !input.runId.startsWith("RARC")) {
             if (overview) {
               overviewRequests.push({ name, input });
-              if (input.runId !== checksId || params.get("report") === "fail") return { ok: false, error: "Orca refused to open the run report." };
+              if (params.get("report") === "fail" || (input.runId !== checksId && !sidebarRows.some((row) => row.id === input.runId))) {
+                return { ok: false, error: "Orca refused to open the run report." };
+              }
               const report = new URL("run-harness.html", location.href);
               report.searchParams.set("run", input.runId);
               report.searchParams.set("theme", theme);
