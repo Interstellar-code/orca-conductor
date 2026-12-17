@@ -1,5 +1,6 @@
 // What the panel, the team editor and the run report get from the worker.
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
+import type { BoardRoute } from "./board-views";
 import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
@@ -18,6 +19,49 @@ import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
 export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
+export interface DigestCounts {
+  shipped: number;
+  waiting: number;
+  escalated: number;
+}
+
+export interface DigestRow {
+  id: string;
+  label: string;
+  title: string;
+  workstream: string | null;
+  target: BoardRoute | null;
+}
+
+export interface DigestSection {
+  id: string;
+  title: string;
+  lines: readonly string[];
+}
+
+export interface DigestProjectView {
+  projectId: string;
+  name: string;
+  since: string;
+  until: string;
+  counts: DigestCounts;
+  shipped: DigestRow[];
+  waiting: (DigestRow & { why: string; ageMs: number })[];
+  escalated: (DigestRow & { why: string; at: string })[];
+  fallbackMoves: number;
+  stallNudges: number;
+  sections?: readonly DigestSection[];
+}
+
+export interface DigestView {
+  id: string;
+  slot: string;
+  at: string;
+  late: boolean;
+  counts: DigestCounts;
+  projects: DigestProjectView[];
+}
 
 export interface LimitSessionView {
   sessionId: string;
