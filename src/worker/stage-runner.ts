@@ -293,9 +293,18 @@ export class StageRunner {
       ...(successorRunId && { successorRunId }), ...(restart && { restart }),
       ...(skillWarnings && { skillWarnings }),
       ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
-    const skills = [...new Set([...stageSkills, ...team.roles.flatMap((role) => role.skills?.names ?? [])])];
-    const scan = skills.length ? this.deps.skillsScan?.snapshot() ?? null : null;
-    const skillsMissing = skills.filter((name) => skillStatus(scan, team.lead.agent, name) === "missing");
+    const scan = this.deps.skillsScan?.snapshot() ?? null;
+    const skillNames = new Set(stageSkills);
+    const missingNames = new Set(stageSkills.filter((name) => skillStatus(scan, team.lead.agent, name) === "missing"));
+    for (const role of team.roles) {
+      if (!role.skills) continue;
+      for (const name of role.skills.names) {
+        skillNames.add(name);
+        if (skillStatus(scan, role.agent, name) === "missing") missingNames.add(name);
+      }
+    }
+    const skills = [...skillNames];
+    const skillsMissing = [...missingNames];
     const lead = { workspaceId, path, projectId: item.projectId, projectName: baseName(project.root), source, team, mode: null,
       locked: delegation ? "delegation" as const : null, roles: [], brief: pending, runLink, skills, skillsMissing,
       ...(override && { runtime: override }) };

@@ -144,12 +144,19 @@ function skillScan(): SkillsScan {
   }, entries: [], sharedSkillNames: [] };
 }
 
-it("persists signed stage skills and lead skill availability at the initial launch", async () => {
+it("persists signed stage skills and checks each skill against its launch agent", async () => {
   const scan = skillScan();
-  scan.entries.push({ name: "stage-present", kind: "skill", source: "home", agents: ["claude", "codex"] });
-  const { input, block } = await skillRequest(["stage-present", "stage-missing"]);
+  scan.entries.push(
+    { name: "stage-present", kind: "skill", source: "home", agents: ["claude", "codex"] },
+    { name: "stage-missing", kind: "skill", source: "home", agents: ["codex"] },
+    { name: "impeccable", kind: "skill", source: "home", agents: ["codex"] },
+    { name: "role-missing", kind: "skill", source: "home", agents: ["claude"] },
+  );
+  const { input, block, team } = await skillRequest(["stage-present", "stage-missing"]);
   input.project.settings.skills.stageCheck = "warn";
-  input.resolvedTeam.team.roles[0]!.skills = { mode: "only", names: ["role-missing", "stage-present"] };
+  const role = team.roles[0]!;
+  role.skills = { mode: "only", names: ["role-missing", "stage-present", "impeccable"] };
+  team.roles.push({ ...role, name: "unreadable", agent: "omp", skills: { mode: "add", names: ["unchecked"] } });
   const { runner, prompts } = skillFixture(scan);
 
   await runner.start(input);
@@ -158,16 +165,15 @@ it("persists signed stage skills and lead skill availability at the initial laun
   await restarted.load();
   const lead = restarted.lead("terminal-stage")!;
   expect((await verifyStageBinding(dir, lead))?.stageSkills).toEqual(["stage-present", "stage-missing"]);
-  expect(lead.skills).toEqual(expect.arrayContaining(["stage-present", "stage-missing", "role-missing"]));
-  expect(lead.skillsMissing).toEqual(expect.arrayContaining(["stage-missing", "role-missing"]));
-  expect(lead.skillsMissing).not.toContain("stage-present");
+  expect(lead.skills).toEqual(["stage-present", "stage-missing", "role-missing", "impeccable", "unchecked"]);
+  expect(lead.skillsMissing).toEqual(["stage-missing", "role-missing"]);
   expect(await verifyStageBinding(dir, { ...lead, factory: { ...lead.factory!, stageSkills: ["changed"] } })).toBeNull();
   block.skills.push("later-change");
   expect((await verifyStageBinding(dir, lead))?.stageSkills).toEqual(["stage-present", "stage-missing"]);
   expect(prompts[0]).toContain("stage-present");
   expect(prompts[0]).toContain("stage-missing");
   expect(prompts[0]).toContain("role-missing");
-  expect(prompts[0]).toMatch(/missing|not installed/i);
+  expect(prompts[0]?.match(/Skills not installed on this Mac: ([^.\n]+)\./)?.[1]).toBe("stage-missing, role-missing");
 });
 
 it("refuses a stage missing its skill for every readable team agent before launching", async () => {
