@@ -5,6 +5,7 @@ import { buildAutomationRows, lastRunText } from "../automations-model";
 import { FieldError, SelectField, Switch, TimeField, Unsaved } from "../controls";
 import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
+import "./automations-digest.css";
 
 const automationStatus = {
   installed: "Installed",
@@ -21,6 +22,8 @@ const automationDescription = {
 const quietEnabled = ["quietHours", "enabled"];
 const stallEnabled = ["stallWatch", "enabled"];
 const stallMinutes = ["stallWatch", "silentMinutes"];
+const digestEnabled = ["digest", "enabled"];
+const digestAt = ["digest", "at"];
 const minutes = (count: number) => t("board.settings.automations.stallMinutes", { count });
 const minuteChoices = [5, 10, 15, 30, 60].map(value => ({ value, label: minutes(value) }));
 
@@ -52,15 +55,19 @@ function QuietHours({ settings: { quietHours }, draft, disabled }: Pick<Settings
 export function Automations({ projectId, settings, go, draft, disabled }: SettingsSectionProps) {
   const probe = useSettingsRead(projectId, () => call("intakeAutomations", { projectId }));
   const summary = useSettingsRead(projectId, () => call("factorySummary", { projectId }));
+  const digestRuns = useSettingsRead(projectId, () => call("digestRows", { projectId }));
   const history = summary.error ? null : summary.value ?? undefined;
-  const { stallWatch } = settings;
-  const { rows, reason, stallHistory } = buildAutomationRows(settings.intake, probe.value ?? undefined, history, Date.now(), stallWatch.enabled);
+  const { stallWatch, digest } = settings;
+  const { rows, reason, stallHistory, digestHistory } = buildAutomationRows(settings.intake, probe.value ?? undefined, history, Date.now(), stallWatch.enabled,
+    { enabled: draft.read(digestEnabled) === true, rows: digestRuns.error ? null : digestRuns.value ?? undefined });
   const stallTitle = t("board.settings.automations.stallTitle");
+  const digestTitle = t("board.settings.automations.digestTitle");
   return <section aria-label="Automations">
     <div className="bs-section-head" data-icon="automations"><span aria-hidden="true">↻</span><div><h3>Automations</h3><p>The sweep's precheck is <code>orca-conductor factory pending</code>.</p></div></div>
     <QuietHours settings={settings} draft={draft} disabled={disabled} />
     {probe.error && <ReadError retry={probe.retry}>Could not load automations: {probe.error}</ReadError>}
     {summary.error && <ReadError retry={summary.retry}>Could not load automation history: {summary.error}</ReadError>}
+    {digestRuns.error && <ReadError retry={digestRuns.retry}>{t("board.settings.automations.digestRunError", { error: digestRuns.error })}</ReadError>}
     {summary.value?.problems?.map((problem) => <p className="bs-note" key={problem}>{problem}</p>)}
     {reason && <p className="bs-note">{reason}</p>}
     {!probe.value && !probe.error && <p className="bs-note" role="status">Loading automation status…</p>}
@@ -84,6 +91,21 @@ export function Automations({ projectId, settings, go, draft, disabled }: Settin
         <td>{stallHistory}</td>
         <td><Switch draft={draft} path={stallEnabled} label={stallTitle} saved={stallWatch.enabled} disabled={disabled} />
           <Unsaved draft={draft} path={stallEnabled} saved={stallWatch.enabled} />
+        </td>
+      </tr>
+      <tr className="bs-digest-schedule">
+        <th scope="row">{digestTitle}<small>{t("board.activity.digest.description")}</small></th>
+        <td><label className="row wrap">
+          <span>{t("board.settings.automations.digestTrigger")}</span>
+          <TimeField draft={draft} path={digestAt} label={t("board.settings.automations.digestTime")} saved={digest.at} disabled={disabled} />
+        </label>
+          <Unsaved draft={draft} path={digestAt} saved={digest.at} />
+          <FieldError draft={draft} path={digestAt} />
+        </td>
+        <td>{t("board.settings.automations.stallRunner")}</td>
+        <td>{digestHistory}</td>
+        <td><Switch draft={draft} path={digestEnabled} label={digestTitle} saved={digest.enabled} disabled={disabled} />
+          <Unsaved draft={draft} path={digestEnabled} saved={digest.enabled} />
         </td>
       </tr></tbody>
     </table>
