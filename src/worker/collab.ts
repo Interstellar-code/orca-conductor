@@ -927,9 +927,17 @@ export async function materializeApprovalKickoff(runs: Store, intent: ApprovalKi
 
 /** Whether a lead's workspace is gone from both Orca and the disk. An unreadable or partial list proves nothing. */
 async function workspaceRemoved(lead: LeadSession, workspaces: readonly WorkspaceRow[] | null): Promise<boolean> {
-  if (!workspaces?.some((row) => row.hostId === "local" && row.projectId && row.projectId === lead.projectId)) return false;
-  if (workspaces.some((row) => row.id === lead.workspaceId || row.path === lead.path)) return false;
+  const project = workspaces?.filter((row) => row.projectId && row.projectId === lead.projectId) ?? [];
+  // A workspace on another host can be missing from the list, and its path never exists on this disk.
+  if (!project.length || project.some((row) => row.hostId !== "local")) return false;
+  if (workspaces!.some((row) => row.id === lead.workspaceId || row.path === lead.path)) return false;
   return stat(lead.path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+}
+
+/** Members still recorded as working that may be given up: never in a run that is being stopped, replaced or staffed. */
+function abandonable(run: Run | undefined): RunMember[] {
+  if (!run || run.status !== "active" || run.stop || run.restarting || factoryStaffingInFlight(run)) return [];
+  return workingMembers(run).filter((member) => !memberLimitPending(member));
 }
 
 /** End runs whose leads are gone, once their members stop working. Leave the members' terminals alone. */
@@ -939,12 +947,13 @@ export async function endOrphanedRuns(): Promise<void> {
     const lead = store.lead(run.leadAgentId);
     if (lead && !lead.endedAt) continue;
     // Orca forgets the handles of a removed workspace, so reconcile never learns that these members stopped.
-    if (lead && !run.stop && workingMembers(run).length) {
+    if (lead && abandonable(run).length) {
       workspaces ??= orca().listWorkspaces().catch(() => null);
       if (await workspaceRemoved(lead, await workspaces)) {
-        for (const member of workingMembers(run)) {
-          if (!(await orca().terminalStale(member.agentId))) continue;
-          await finishIfCurrent(run.id, member, Date.now(), "failed", "(the member's terminal is gone with its workspace)");
+        for (const { agentId } of abandonable(store.get(run.id))) {
+          if (!(await orca().terminalStale(agentId))) continue;
+          const member = abandonable(store.get(run.id)).find((entry) => entry.agentId === agentId);
+          if (member) await finishIfCurrent(run.id, member, Date.now(), "failed", "(the member's terminal is gone with its workspace)");
         }
       }
     }

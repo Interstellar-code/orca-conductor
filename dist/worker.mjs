@@ -23020,16 +23020,16 @@ function stateStat(path2) {
   }
 }
 function stateDirectory(path2) {
-  const stat4 = stateStat(path2);
-  if (stat4 && !stat4.isDirectory()) throw unsafeStatePath(path2);
-  return stat4;
+  const stat5 = stateStat(path2);
+  if (stat5 && !stat5.isDirectory()) throw unsafeStatePath(path2);
+  return stat5;
 }
 function conductorStateRoot(home2 = homedir()) {
   const root = join(home2, STATE_FOLDER);
-  const stat4 = stateDirectory(root);
-  if (stat4) {
+  const stat5 = stateDirectory(root);
+  if (stat5) {
     const uid = process.getuid?.();
-    if (uid !== void 0 && (stat4.uid !== uid || (stat4.mode & 63) !== 0)) throw unsafeStatePath(root);
+    if (uid !== void 0 && (stat5.uid !== uid || (stat5.mode & 63) !== 0)) throw unsafeStatePath(root);
     try {
       accessSync(root, constants.R_OK | constants.X_OK);
     } catch {
@@ -23039,9 +23039,9 @@ function conductorStateRoot(home2 = homedir()) {
   return root;
 }
 function validateStateFile(file2) {
-  const stat4 = stateStat(file2);
-  if (stat4 && (!stat4.isFile() || stat4.nlink !== 1)) throw unsafeStatePath(file2);
-  return stat4 !== void 0;
+  const stat5 = stateStat(file2);
+  if (stat5 && (!stat5.isFile() || stat5.nlink !== 1)) throw unsafeStatePath(file2);
+  return stat5 !== void 0;
 }
 function validateStorePaths(dir) {
   if (!stateDirectory(dir)) return [];
@@ -23123,8 +23123,8 @@ function holdsState(dir) {
   }
 }
 function keep(source) {
-  const stat4 = lstatSync2(source, { throwIfNoEntry: false });
-  if (!stat4 || stat4.isSymbolicLink()) return false;
+  const stat5 = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat5 || stat5.isSymbolicLink()) return false;
   const name3 = basename(source);
   return !name3.endsWith(".tmp") && !name3.endsWith(".lock") && name3 !== "index.json";
 }
@@ -23511,6 +23511,19 @@ var OrcaAdapter = class _OrcaAdapter {
       if (/^(?:terminal(?: handle)? (?:not found|(?:has )?exited)|no such terminal|unknown terminal)(?:[.!:]|$)/i.test(message3)) return false;
       const named = /^terminal(?: handle)? (\S+) (?:not found|(?:has )?exited)(?:[.!:]|$)/i.exec(message3);
       return named?.[1] !== terminalId;
+    }
+  }
+  /**
+   * Whether Orca no longer knows this terminal handle. On its own this does not prove that the terminal closed, so
+   * terminalAlive still says yes; the caller needs its own evidence, such as a removed workspace.
+   */
+  async terminalStale(terminalId) {
+    if (isChatHandle(terminalId)) return false;
+    try {
+      await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      return false;
+    } catch (error62) {
+      return error62?.code === "terminal_handle_stale";
     }
   }
   /** Types text into an agent and submits it, when it is idle; returns whether it went in. */
@@ -28477,8 +28490,8 @@ async function saveAt(path2, edit, options, beforeReplace) {
 }
 async function fileIdentity(path2) {
   try {
-    const stat4 = await lstat2(path2, { bigint: true });
-    if (stat4.isFile()) return { dev: String(stat4.dev), ino: String(stat4.ino), birth: String(stat4.birthtimeNs) };
+    const stat5 = await lstat2(path2, { bigint: true });
+    if (stat5.isFile()) return { dev: String(stat5.dev), ino: String(stat5.ino), birth: String(stat5.birthtimeNs) };
   } catch (error62) {
     if (error62.code !== "ENOENT") throw error62;
   }
@@ -33491,7 +33504,7 @@ function createOwnerRegistry(deps) {
 
 // src/worker/collab.ts
 import { randomUUID as randomUUID6 } from "node:crypto";
-import { readFile as readFile12 } from "node:fs/promises";
+import { readFile as readFile12, stat as stat2 } from "node:fs/promises";
 import { isAbsolute as isAbsolute4, join as join16 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
@@ -34831,10 +34844,33 @@ async function materializeApprovalKickoff(runs, intent, deps) {
   }
   return persisted;
 }
+async function workspaceRemoved(lead, workspaces) {
+  const project4 = workspaces?.filter((row3) => row3.projectId && row3.projectId === lead.projectId) ?? [];
+  if (!project4.length || project4.some((row3) => row3.hostId !== "local")) return false;
+  if (workspaces.some((row3) => row3.id === lead.workspaceId || row3.path === lead.path)) return false;
+  return stat2(lead.path).then(() => false, (error62) => error62.code === "ENOENT");
+}
+function abandonable(run) {
+  if (!run || run.status !== "active" || run.stop || run.restarting || factoryStaffingInFlight(run)) return [];
+  return workingMembers(run).filter((member) => !memberLimitPending(member));
+}
 async function endOrphanedRuns() {
+  let workspaces;
   for (const run of store.activeRuns()) {
     const lead = store.lead(run.leadAgentId);
-    if (lead && !lead.endedAt || !canEndRun(run)) continue;
+    if (lead && !lead.endedAt) continue;
+    if (lead && abandonable(run).length) {
+      workspaces ??= orca().listWorkspaces().catch(() => null);
+      if (await workspaceRemoved(lead, await workspaces)) {
+        for (const { agentId: agentId3 } of abandonable(store.get(run.id))) {
+          if (!await orca().terminalStale(agentId3)) continue;
+          const member = abandonable(store.get(run.id)).find((entry) => entry.agentId === agentId3);
+          if (member) await finishIfCurrent(run.id, member, Date.now(), "failed", "(the member's terminal is gone with its workspace)");
+        }
+      }
+    }
+    const latest = store.get(run.id);
+    if (!latest || !canEndRun(latest)) continue;
     await store.mutate(run.id, (current) => canEndRun(current) ? endRun(current, { endReason: "lead-gone", now: now() }) : current);
   }
 }
@@ -37816,7 +37852,7 @@ function stallStep(previous, input3) {
 // src/worker/github.ts
 import { execFile as execFile4 } from "node:child_process";
 import { accessSync as accessSync2, constants as constants3 } from "node:fs";
-import { stat as stat2 } from "node:fs/promises";
+import { stat as stat3 } from "node:fs/promises";
 import { delimiter as delimiter2, join as join17 } from "node:path";
 import { promisify as promisify3 } from "node:util";
 var GithubError = class extends Error {
@@ -37834,7 +37870,7 @@ var execRunner = async (binary, args, options) => {
     return stdout;
   } catch (error62) {
     if (error62.code === "ENOENT") {
-      const cwd = await stat2(options.cwd).catch((failure6) => {
+      const cwd = await stat3(options.cwd).catch((failure6) => {
         if (failure6.code !== "ENOENT" && failure6.code !== "ENOTDIR") throw failure6;
       });
       if (!cwd?.isDirectory()) throw new GithubError("cwd-missing", "The project working directory is missing.");
@@ -39980,17 +40016,17 @@ async function flowDirectory(root, create = false) {
   const parent = join19(await realpath3(root), PROJECT_DIR);
   const path2 = join19(parent, WORKSTREAMS_DIR);
   for (const dir of [parent, path2]) {
-    let stat4 = await lstatIfPresent2(dir);
-    if (!stat4 && create) {
+    let stat5 = await lstatIfPresent2(dir);
+    if (!stat5 && create) {
       try {
         await mkdir7(dir);
       } catch (error62) {
         if (error62.code !== "EEXIST") throw error62;
       }
-      stat4 = await lstat5(dir);
+      stat5 = await lstat5(dir);
     }
-    if (!stat4) return { path: path2, present: false };
-    if (!stat4.isDirectory()) throw new Error("Unsafe workstream directory.");
+    if (!stat5) return { path: path2, present: false };
+    if (!stat5.isDirectory()) throw new Error("Unsafe workstream directory.");
   }
   return { path: path2, present: true };
 }
@@ -39999,23 +40035,23 @@ function unreadable(id9, path2, code = "read_failed", message3 = "Cannot read th
 }
 async function readFlow(path2, id9, onSource) {
   try {
-    const stat4 = await lstatIfPresent2(path2);
-    if (!stat4) return null;
-    if (!stat4.isFile()) return unreadable(id9, path2);
-    if (stat4.size > MAX_FLOW_BYTES) return unreadable(id9, path2, "invalid_flow", "Flow exceeds 256 KB.");
+    const stat5 = await lstatIfPresent2(path2);
+    if (!stat5) return null;
+    if (!stat5.isFile()) return unreadable(id9, path2);
+    if (stat5.size > MAX_FLOW_BYTES) return unreadable(id9, path2, "invalid_flow", "Flow exceeds 256 KB.");
     const file2 = await open6(path2, constants4.O_RDONLY | constants4.O_NOFOLLOW);
     let bytes;
     try {
       const checked2 = await file2.stat();
-      if (!checked2.isFile() || checked2.dev !== stat4.dev || checked2.ino !== stat4.ino || checked2.size !== stat4.size) return unreadable(id9, path2);
-      const buffer = Buffer.allocUnsafe(stat4.size + 1);
+      if (!checked2.isFile() || checked2.dev !== stat5.dev || checked2.ino !== stat5.ino || checked2.size !== stat5.size) return unreadable(id9, path2);
+      const buffer = Buffer.allocUnsafe(stat5.size + 1);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file2.read(buffer, size, buffer.length - size, null);
         if (bytesRead === 0) break;
         size += bytesRead;
       }
-      if (size !== stat4.size) return unreadable(id9, path2);
+      if (size !== stat5.size) return unreadable(id9, path2);
       bytes = buffer.subarray(0, size);
     } finally {
       await file2.close();
@@ -40029,7 +40065,7 @@ async function readFlow(path2, id9, onSource) {
     const result2 = parseFlow(text3);
     if (!result2.ok) return { id: id9, path: path2, code: result2.code, message: result2.message, ...result2.path && { issuePath: result2.path } };
     onSource?.(text3);
-    return { id: id9, path: path2, flow: result2.flow, digest: createHash8("sha256").update(bytes).digest("hex"), modifiedAt: stat4.mtime.toISOString() };
+    return { id: id9, path: path2, flow: result2.flow, digest: createHash8("sha256").update(bytes).digest("hex"), modifiedAt: stat5.mtime.toISOString() };
   } catch {
     return unreadable(id9, path2);
   }
@@ -40543,9 +40579,9 @@ async function directory(root, create) {
       if (create) await mkdir9(path2).catch((error62) => {
         if (error62.code !== "EEXIST") throw error62;
       });
-      const stat4 = await lstat6(path2);
-      if (!stat4.isDirectory()) throw new Error("Unsafe team directory.");
-      identities.push(stat4);
+      const stat5 = await lstat6(path2);
+      if (!stat5.isDirectory()) throw new Error("Unsafe team directory.");
+      identities.push(stat5);
     } catch (error62) {
       if (error62.code === "ENOENT" && !create) return null;
       throw error62;
@@ -40553,8 +40589,8 @@ async function directory(root, create) {
   }
   return { dir, check: async () => {
     for (const [index, path2] of paths.entries()) {
-      const stat4 = await lstat6(path2);
-      if (!stat4.isDirectory() || stat4.dev !== identities[index].dev || stat4.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
+      const stat5 = await lstat6(path2);
+      if (!stat5.isDirectory() || stat5.dev !== identities[index].dev || stat5.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
     }
   } };
 }
@@ -44811,16 +44847,16 @@ async function checked(operation2) {
     throw new ApprovalError("APPROVAL_UNREADABLE");
   }
 }
-function checkPrivate(stat4, mode) {
+function checkPrivate(stat5, mode) {
   const uid = process.getuid?.();
-  if (uid !== void 0 && (stat4.uid !== uid || (stat4.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
+  if (uid !== void 0 && (stat5.uid !== uid || (stat5.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
 }
 async function readPrivateFile(path2) {
   const handle = await open8(path2, constants6.O_RDONLY | constants6.O_NOFOLLOW | constants6.O_NONBLOCK);
   try {
-    const stat4 = await handle.stat();
-    if (!stat4.isFile() || stat4.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat4, 384);
+    const stat5 = await handle.stat();
+    if (!stat5.isFile() || stat5.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat5, 384);
     return await handle.readFile("utf8");
   } finally {
     await handle.close();
@@ -44884,9 +44920,9 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat4 = await lstat8(this.folder);
-    if (!stat4.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat4, 448);
+    const stat5 = await lstat8(this.folder);
+    if (!stat5.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat5, 448);
     const names = await readdir9(this.folder);
     for (const name3 of names) if (!recordName.test(name3)) this.skip(name3, "is not an approval record");
     return names.filter((name3) => recordName.test(name3));
@@ -45474,13 +45510,13 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat4 = await lstat9(this.folder).catch((error62) => {
+    const stat5 = await lstat9(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
-    if (!stat4) return false;
+    if (!stat5) return false;
     const uid = process.getuid?.();
-    if (!stat4.isDirectory() || uid !== void 0 && (stat4.uid !== uid || (stat4.mode & 511) !== 448)) {
+    if (!stat5.isDirectory() || uid !== void 0 && (stat5.uid !== uid || (stat5.mode & 511) !== 448)) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
     return true;
@@ -50924,10 +50960,10 @@ function privateSocketFolder(path2, uid = process.getuid?.(), home2 = homedir4()
   const dir = dirname8(path2);
   try {
     mkdirSync6(dir, { recursive: true, mode: 448 });
-    const stat4 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
-    if (!stat4.isDirectory()) return `${dir} is not a folder`;
-    if (uid !== void 0 && stat4.uid !== uid) return `${dir} belongs to another user`;
-    if ((stat4.mode & 63) !== 0) chmodSync(dir, 448);
+    const stat5 = dir.startsWith(home2 + sep5) ? statSync(dir) : lstatSync4(dir);
+    if (!stat5.isDirectory()) return `${dir} is not a folder`;
+    if (uid !== void 0 && stat5.uid !== uid) return `${dir} belongs to another user`;
+    if ((stat5.mode & 63) !== 0) chmodSync(dir, 448);
     return null;
   } catch (error62) {
     return String(error62);
@@ -50965,17 +51001,17 @@ function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, option
   const attempt = () => {
     if (closed) return;
     if (path2.startsWith("\\\\")) return void server.listen(path2);
-    let stat4;
+    let stat5;
     try {
-      stat4 = lstatSync4(path2, { throwIfNoEntry: false });
+      stat5 = lstatSync4(path2, { throwIfNoEntry: false });
     } catch (error62) {
       return fail3(error62);
     }
-    if (!stat4) return void server.listen(path2);
-    if (!stat4.isSocket()) return fail3(new Error("not a socket; not serving it"));
+    if (!stat5) return void server.listen(path2);
+    if (!stat5.isSocket()) return fail3(new Error("not a socket; not serving it"));
     const uid = process.getuid?.();
-    if (uid !== void 0 && stat4.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
-    const stale6 = stat4;
+    if (uid !== void 0 && stat5.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
+    const stale6 = stat5;
     const pending = probe = connect(path2);
     pending.once("connect", () => {
       pending.destroy();
@@ -51146,7 +51182,7 @@ async function pollPrChecks(port, item2, now2 = Date.now()) {
 }
 
 // src/worker/retention.ts
-import { readdir as readdir11, readFile as readFile20, stat as stat3 } from "node:fs/promises";
+import { readdir as readdir11, readFile as readFile20, stat as stat4 } from "node:fs/promises";
 import { join as join35 } from "node:path";
 var isItemsError = (error62) => typeof error62 === "object" && error62 !== null && "code" in error62 && error62.code === "items_unreadable";
 function createRetention(deps) {
@@ -51241,7 +51277,7 @@ function createRetention(deps) {
     for (const row3 of result2.remove) {
       const path2 = join35(deps.stateDir, "archive", `${row3.id}.json`);
       if (!validateStateFile(path2)) throw new Error(`Archived run ${row3.id} is missing.`);
-      bytes += (await stat3(path2)).size;
+      bytes += (await stat4(path2)).size;
     }
     return { ...result2, bytes, ended: rows.length + closed.length, settings: settings.settings.archive };
   }
@@ -51301,7 +51337,7 @@ function createRetention(deps) {
             try {
               const fresh = await plan(project4, Date.parse(now2));
               if (stopped || !fresh.remove.some((candidate) => candidate.id === row3.id)) continue;
-              const size = (await stat3(join35(deps.stateDir, "archive", `${row3.id}.json`))).size;
+              const size = (await stat4(join35(deps.stateDir, "archive", `${row3.id}.json`))).size;
               await deps.store.removeArchived(row3.id);
               current.removed++;
               current.bytes += size;
