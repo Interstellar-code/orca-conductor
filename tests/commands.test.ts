@@ -197,6 +197,14 @@ describe.skipIf(process.platform === "win32")("actual CLI launch failure classif
     await expect(realpath(invoked)).resolves.toBe(invoked);
   });
 
+  it.each([126, 127])("keeps a durable guard when the started Bash shim exits %i", async exitCode => {
+    const cli = join(projectRoot, "readable-not-executable");
+    const invoked = join(projectRoot, "shim-invoked");
+    await writeFile(cli, `touch '${invoked}'\nexit ${exitCode}`, { mode: 0o600 });
+    await launch(cli, false);
+    await expect(realpath(invoked)).resolves.toBe(invoked);
+  });
+
   it("does not turn a post-spawn timeout into a definitive refusal", async () => {
     const cli = join(projectRoot, "orca-shim");
     await writeFile(cli, "# readable shim\n");
