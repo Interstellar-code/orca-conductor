@@ -199,7 +199,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
     const storage = commandStorage(commandResults, factoryWriter);
     closers.push(() => manualCommands.stop());
-    const recoverCommands = () => commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
+    const recoverCommands = async () => {
+      await commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
+      await workItems.replayCommandAcks((ack) => commandResults.acknowledge(ack));
+    };
     await recoverCommands().catch(() => log("Automated command state unavailable; unresolved commands remain blocked."));
     try {
       await manualCommands.recover();

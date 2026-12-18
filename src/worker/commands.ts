@@ -50,7 +50,7 @@ interface Hooks {
   accepted?(context: CommandContext, handle: CommandHandle): Promise<void>;
   startFailed?(context: CommandContext, cancelled: boolean, uncertain: boolean): Promise<void>;
   cleanup?(handle: CommandHandle, terminated: boolean): Promise<void>;
-  observation?(context: CommandContext): Promise<CommandResult | undefined>;
+  observation?(context: CommandContext, handle: CommandHandle): Promise<CommandResult | { terminated: CommandResult } | undefined>;
   observeFinal?(context: CommandContext, result: CommandResult): Promise<void>;
   onFinished?(context: CommandContext, result: CommandResult): Promise<void>;
 }
@@ -122,7 +122,8 @@ export class CommandRunner {
     const { context } = handle;
     const known = this.completed.get(handle);
     if (known) return known;
-    const saved = context && (this.pending.get(context.invocationId) ?? await this.hooks.observation?.(context));
+    const saved = context && (this.pending.get(context.invocationId) ?? await this.hooks.observation?.(context, handle));
+    if (saved && "terminated" in saved) return saved.terminated;
     const result = saved ?? await this.observe(handle);
     if (!result) return null;
     if (context && this.hooks.onFinished) {

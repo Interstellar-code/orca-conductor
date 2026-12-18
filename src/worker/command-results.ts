@@ -9,7 +9,7 @@ import { writeAtomic } from "./atomic-write";
 import { commandClaimSchema, commandContextSchema, commandHandleSchema, CommandRefused,
   type CommandClaim, type CommandContext, type CommandHandle, type CommandRunner } from "./commands";
 import type { Store } from "./store";
-import type { WorkItems } from "./work-items";
+import type { CommandAcknowledgment, WorkItems } from "./work-items";
 import { acquireWorkLock } from "./work-lock";
 
 const id = z.string().min(1);
@@ -19,15 +19,16 @@ const lastSchema = z.strictObject({
   exitCode: z.int().nullable(), durationMs: z.number().nonnegative(), at: timestamp,
   ...commandContextSchema.pick({ trigger: true, actor: true, runId: true, from: true }).shape,
 }).refine((value) => value.ok === (value.outcome === "passed"));
+const observationSchema = z.strictObject({
+  exitCode: z.int().nullable(), timedOut: z.boolean(), durationMs: z.number().nonnegative(), completedAt: timestamp,
+  fileVerdict: z.enum(["pass", "fail", "unclear"]).optional(), summary: z.string().max(2000).optional(),
+});
 const activeSchema = z.strictObject({
   context: commandContextSchema, owner: z.int().positive(), since: timestamp, dispatching: z.boolean(), handle: commandHandleSchema.optional(),
   // Absent on legacy rows: their dispatching:false was never a fence.
   phase: z.enum(["prepared", "dispatching", "accepted", "orphan", "closing"]).optional(),
   claim: commandClaimSchema.optional(),
-  observation: z.strictObject({
-    exitCode: z.int().nullable(), timedOut: z.boolean(), durationMs: z.number().nonnegative(), completedAt: timestamp,
-    fileVerdict: z.enum(["pass", "fail", "unclear"]).optional(), summary: z.string().max(2000).optional(),
-  }).optional(),
+  observation: observationSchema.optional(), acknowledged: z.boolean().optional(),
   result: lastSchema.optional(), uncertain: z.boolean().optional(), started: z.boolean().optional(), ended: z.boolean().optional(),
 }).refine(({ context, handle, uncertain, result }) => (!handle || handle.context?.invocationId === context.invocationId)
   && (!uncertain || result?.outcome === "interrupted"));
@@ -37,6 +38,8 @@ const stateSchema = z.strictObject({
   version: z.literal(1), active: z.array(activeSchema), removals: z.array(z.strictObject({
     ...key, revision: id, operationId: z.uuid().optional(), owner: z.int().positive().optional(),
   })),
+  // Terminated engine receipts are no longer executions. Only their owning transition can retire them.
+  terminated: z.array(z.strictObject({ claim: commandClaimSchema, handle: commandHandleSchema, observation: observationSchema })).optional(),
   latest: z.array(z.strictObject({ ...key, invocationId: id, result: lastSchema, absentSince: timestamp.optional() })),
 });
 type State = z.infer<typeof stateSchema>;
@@ -59,7 +62,7 @@ function dead(pid: number): boolean {
   return false;
 }
 
-type Ownership = "unknown" | "unreceipted" | CommandHandle;
+type Ownership = "unknown" | "unreceipted" | "completed-role" | CommandHandle;
 
 /** Missing or corrupt owner files are NOT evidence of a launch without a receipt. */
 async function ownership({ context, claim, handle }: CommandExecution, { items, store }: Recovery): Promise<Ownership> {
@@ -76,7 +79,10 @@ async function ownership({ context, claim, handle }: CommandExecution, { items, 
       if (!token || !Array.isArray(token.done)) continue;
       if (claim && !Object.hasOwn(token, "handle") && check.state === "running") return "unreceipted";
       const parsed = commandHandleSchema.safeParse(token.handle);
-      if (parsed.success && match(parsed.data)) return parsed.data;
+      if (parsed.success && match(parsed.data)) {
+        if (check.state === "running") return parsed.data;
+        if (claim && handle && ["pass", "fail", "unclear"].includes(check.state)) return "completed-role";
+      }
     }
   } else if (context.trigger === "block" || context.trigger === "exit") {
     if (claim && claim.kind !== "engine") return "unknown";
@@ -228,12 +234,17 @@ export class CommandResults {
 
   async cleanup(handle: CommandHandle, terminated: boolean): Promise<void> {
     const id = handle.context!.invocationId;
-    await this.persist(id, () => this.update(({ active }) => {
+    await this.persist(id, () => this.update((state) => {
+      const { active } = state;
       const index = active.findIndex(({ context }) => context.invocationId === id);
       const entry = active[index];
       if (!entry?.result || entry.uncertain || (entry.handle && !isDeepStrictEqual(entry.handle, handle))) return false;
-      if (terminated) active.splice(index, 1);
-      else {
+      if (terminated) {
+        if (entry.claim?.kind === "engine" && !entry.acknowledged && entry.observation) {
+          (state.terminated ??= []).push({ claim: entry.claim, handle, observation: entry.observation });
+        }
+        active.splice(index, 1);
+      } else {
         entry.phase = "closing";
         entry.handle = handle;
         entry.owner = process.pid;
@@ -252,8 +263,33 @@ export class CommandResults {
     });
   }
 
-  async observation(context: CommandContext): Promise<CommandResult | undefined> {
-    const { active, latest } = await this.read();
+  async acknowledge(ack: CommandAcknowledgment): Promise<void> {
+    await this.update((state) => {
+      const match = (context?: CommandContext, claim?: CommandClaim) => context?.projectId === ack.projectId
+        && context.invocationId === ack.invocationId && context.commandId === ack.commandId && claim?.kind === "engine"
+        && claim.itemId === ack.itemId && claim.effectId === ack.effectId && claim.visit === ack.visit;
+      const index = state.terminated?.findIndex(({ handle, claim }) => match(handle.context, claim)) ?? -1;
+      if (state.terminated && index >= 0) {
+        state.terminated.splice(index, 1);
+        if (!state.terminated.length) delete state.terminated;
+        return true;
+      }
+      const entry = state.active.find(({ context, claim }) => match(context, claim));
+      if (!entry || entry.acknowledged) return false;
+      if (!entry.result || !entry.handle || !entry.observation) throw new Error("Command completion is not durable.");
+      entry.acknowledged = true;
+      entry.phase = "closing";
+      return true;
+    });
+  }
+
+  async observation(context: CommandContext, handle?: CommandHandle): Promise<CommandResult | { terminated: CommandResult } | undefined> {
+    const { active, latest, terminated } = await this.read();
+    const saved = terminated?.find((row) => row.handle.context?.invocationId === context.invocationId);
+    if (saved) {
+      if (!isDeepStrictEqual(handle, saved.handle)) throw new Error("Command receipt mismatch.");
+      return { terminated: saved.observation };
+    }
     const row = active.find((entry) => entry.context.invocationId === context.invocationId);
     if (row) return row.observation;
     const value = latest.find((entry) => entry.invocationId === context.invocationId)?.result;
@@ -314,6 +350,17 @@ export class CommandResults {
     if (observation && !entry.result) await this.onFinished(context, observation);
     if (!cleanup) {
       const receipt = await ownership(entry, deps);
+      if (receipt === "completed-role") {
+        if (!handle || (!entry.result && !observation)) return;
+        await this.revise(id, (row) => {
+          if (row.owner !== owner || !row.result || row.uncertain || !isDeepStrictEqual(row.claim, entry.claim)
+            || !isDeepStrictEqual(row.handle, handle)) throw new Error("Role command ownership changed.");
+          row.owner = process.pid;
+          row.phase = "closing";
+        });
+        await deps.runner.close(handle);
+        return;
+      }
       if (typeof receipt !== "string") {
         // The engine or role owns this poll. Repair publication, never observe or close it here.
         if (!handle) await this.revise(id, (row) => { row.handle = receipt; row.phase = "accepted"; });
@@ -340,6 +387,7 @@ export class CommandResults {
         }
         row.owner = process.pid;
         row.phase = "orphan";
+        row.acknowledged = true;
       });
     } else if (owner !== process.pid && !await this.own(id)) return;
     if (!handle) return;
