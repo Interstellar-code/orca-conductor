@@ -7,6 +7,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { blankTeam, serializeTeam } from "../src/shared/team";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { EventLog } from "../src/worker/event-log";
+import { CommandResults } from "../src/worker/command-results";
 import { createWorkstreamEditApi } from "../src/worker/workstream-edit";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -14,6 +15,7 @@ let dir: string;
 let root: string;
 let workspace: string;
 let workItems: WorkItems;
+let commandResults: CommandResults;
 let api: ReturnType<typeof createWorkstreamEditApi>;
 const folder = () => join(root, ".conductor", "workstreams");
 const valid = {
@@ -39,8 +41,10 @@ beforeEach(async () => {
     },
     listWorkspaces: async () => [{ path: workspace, projectId: "p" }],
   } as unknown as OrcaAdapter;
-  workItems = new WorkItems(join(dir, "worker"));
-  api = createWorkstreamEditApi({ adapter, workItems, flowTeamResolver: () => async () => false });
+  const namespace = join(dir, "worker");
+  workItems = new WorkItems(namespace);
+  commandResults = new CommandResults(namespace, () => Date.parse("2026-03-01T10:00:00Z"), dir);
+  api = createWorkstreamEditApi({ adapter, workItems, flowTeamResolver: () => async () => false, commandResults });
 });
 
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
@@ -62,6 +66,32 @@ it("reads the root flow catalog, team choices and validation settings, keeping d
     commands: [{ id: "check", name: "Check", line: "npm test", scope: "development" }],
     gates: { planApproval: false, reworkLimit: 3, escalateAfterHours: 6 },
     decisionPoints: expect.arrayContaining([{ id: "route", label: "Inbox routing", fallback: "hold" }]),
+  });
+});
+
+it("projects the latest completion for a saved command used by a Workstream, but not a command that never ran", async () => {
+  const block = { id: "test", kind: "command", title: "Run tests", x: 1, y: 0, mode: "run", command: "unit" };
+  await writeFile(join(folder(), "support.flow.json"), JSON.stringify({
+    ...valid, blocks: [valid.blocks[0], block, valid.blocks[1]],
+    links: [{ id: "start", from: "in", to: "test", on: "next" }, { id: "finish", from: "test", to: "done", on: "next" }],
+  }));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: [
+    { id: "unit", name: "Unit tests", line: "npm test" }, { id: "lint", name: "Lint", line: "npm run lint" },
+  ] }));
+  const command = { commandId: "unit", projectId: "p", trigger: "exit", actor: "conductor", resultPolicy: "exit-only" } as const;
+  const completion = { exitCode: 0, timedOut: false, durationMs: 42, completedAt: "2026-03-01T10:00:01.000Z" };
+  const newer = { ...command, invocationId: "newer" };
+  const older = { ...command, invocationId: "older" };
+  await commandResults.reserve(newer);
+  await commandResults.onFinished(newer, completion);
+  await commandResults.reserve(older);
+  await commandResults.onFinished(older, { ...completion, exitCode: 1, completedAt: "2026-03-01T10:00:00.000Z" });
+  expect(await api.workstreamEditContext({ workspacePath: workspace })).toMatchObject({
+    ok: true, projectId: "p", commands: [
+      { id: "unit", last: { at: completion.completedAt, outcome: "passed", exitCode: 0, trigger: "exit" },
+        usedBy: [{ kind: "block", label: "Support › Run tests", flowId: "support", route: { tab: "workstreams", workstream: "support", block: "test" } }] },
+      { id: "lint", last: null, usedBy: [] },
+    ],
   });
 });
 
