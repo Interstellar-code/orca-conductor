@@ -93,6 +93,14 @@
       "x": 0,
       "y": 986
     },
+    "FactoryCommandsStates.dc.html": {
+      "h": 5700,
+      "page": "factory",
+      "title": "Factory · Commands states",
+      "w": 1400,
+      "x": 0,
+      "y": 9900
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -345,6 +353,7 @@
     "FactoryWorkstreamsEditStates.dc.html",
     "FactoryActivityStates.dc.html",
     "FactoryArchiveStates.dc.html",
+    "FactoryCommandsStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",
