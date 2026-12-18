@@ -1,7 +1,8 @@
 // Teams: files in the project (`.conductor/teams/*.team.json`) and presets in the plugin's storage.
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { toJson } from "../shared/json";
 import { PRESET_TEAMS, PRESET_TEAM_IDS } from "../shared/preset-teams";
@@ -10,6 +11,8 @@ import { checkTeam, matchPreset, parseTeam, PresetSchema, PROJECT_DIR, serialize
 import type { OrcaWorker } from "./adapter";
 import type { LeadSession, TeamSource } from "./store";
 import { readFactorySettings } from "./factory-settings";
+import { writeAtomic } from "./atomic-write";
+import { withCommandReferences } from "./command-reference-lock";
 
 export interface TeamFile {
   /** Relative to the workspace root, such as `.conductor/teams/web.team.json`. */
@@ -27,10 +30,17 @@ export class TeamDirectoryReadError extends Error {}
 /** The team files in a checkout. Only a missing directory means there are no teams. */
 export async function teamFiles(root: string): Promise<TeamFile[]> {
   const dir = join(root, TEAMS_DIR);
-  const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+  let entries;
+  try {
+    for (const path of [join(root, PROJECT_DIR), dir]) {
+      if ((await lstat(path)).isSymbolicLink()) throw new Error("Unsafe team directory.");
+    }
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (reason) {
+    const error = reason as NodeJS.ErrnoException;
     if (error.code === "ENOENT") return [];
     throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error.code ?? error.message}).`);
-  });
+  }
   const files: TeamFile[] = [];
   for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
     const { name } = entry;
@@ -67,37 +77,98 @@ async function ensureIgnored(root: string): Promise<void> {
   await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => undefined);
 }
 
-export async function projectStartProblems(root: string, team: Team): Promise<string[]> {
-  const problems = startProblems(team).map((problem) => problem.message);
-  if (team.mode === "none" || !team.roles.some((role) => role.start?.kind === "condition" && role.start.check === "command" && role.start.command)) return problems;
+export async function inspectTeamStarts(root: string, team: Team, previous?: Team): Promise<{ problems: string[]; revision?: string }> {
+  const problems = startProblems(team).map(problem => problem.message);
+  const uses = team.roles.filter(({ start }) => start?.kind === "condition" && start.check === "command" && start.command);
+  if (!uses.length) return { problems };
   const settings = await readFactorySettings(root);
-  if (!settings.ok) return [...problems, settings.error.message];
-  return startProblems(team, { commandIds: settings.settings.commands.map((command) => command.id) }).map((problem) => problem.message);
+  if (!settings.ok) return { problems: [...problems, settings.error.message] };
+  for (const { name, start } of uses) {
+    if (start?.kind !== "condition") continue;
+    if (settings.settings.commands.some(command => command.id === start.command && command.scope === null)) continue;
+    if (previous?.roles.some(role => role.name === name && role.start?.kind === "condition"
+      && role.start.check === "command" && role.start.command === start.command)) continue;
+    problems.push(`${name}'s start check uses ${start.command}, which is not a command in this project with Factory scope.`);
+  }
+  return { problems, revision: settings.revision };
+}
+
+export async function projectStartProblems(root: string, team: Team): Promise<string[]> {
+  return (await inspectTeamStarts(root, team)).problems;
+}
+
+export async function recheckTeamStarts(root: string, revision?: string) {
+  if (!revision) return;
+  const latest = await readFactorySettings(root);
+  if (!latest.ok || latest.revision !== revision) throw new Error("Command settings changed while saving the team.");
 }
 
 /** Edits an explicit file or creates a new file without overwriting an existing team. */
-export async function saveTeamFile(root: string, team: Team, { file, slug, projectRoot = root }: { file?: string; slug?: string; projectRoot?: string } = {}): Promise<string> {
+export async function saveTeamFile(root: string, team: Team, { file, slug, projectRoot = root, checkSelection }: {
+  file?: string; slug?: string; projectRoot?: string; checkSelection?: CheckTeamSelection;
+} = {}): Promise<string> {
   const checked = checkTeam(team);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
-  const problems = await projectStartProblems(projectRoot, checked.team);
-  if (problems.length) throw new Error(problems.join("\n"));
-  await mkdir(join(root, TEAMS_DIR), { recursive: true });
-  await ensureIgnored(root);
-  const text = serializeTeam(checked.team);
-  if (file) {
-    await writeFile(join(root, file), text);
-    return file;
-  }
-  const stem = slug ?? teamFileName(teamTitle(checked.team)).slice(0, -TEAM_SUFFIX.length);
-  for (let index = 1; ; index += 1) {
-    const relative = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
-    try {
-      await writeFile(join(root, relative), text, { flag: "wx" });
-      return relative;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  return withCommandReferences(projectRoot, async recheckRoot => {
+    if (file && (file !== `${TEAMS_DIR}/${basename(file)}` || !file.endsWith(TEAM_SUFFIX))) throw new Error("Invalid team file.");
+    const checkout = await realpath(root);
+    const paths = [checkout, join(checkout, PROJECT_DIR), join(checkout, TEAMS_DIR)];
+    const identities: { dev: number; ino: number }[] = [];
+    for (const path of paths) {
+      if (path !== checkout) await mkdir(path).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+      const stat = await lstat(path);
+      if (!stat.isDirectory()) throw new Error("Unsafe team directory.");
+      identities.push(stat);
     }
-  }
+    const path = file && join(checkout, file);
+    const identity = path ? await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    }) : undefined;
+    if (identity && !identity.isFile()) throw new Error("Unsafe team file.");
+    const before = path && identity ? await readFile(path) : undefined;
+    const parsed = before && parseTeam(before.toString("utf8"));
+    const { problems, revision } = await inspectTeamStarts(projectRoot, checked.team, parsed?.ok ? parsed.team : undefined);
+    if (problems.length) throw new Error(problems.join("\n"));
+    await ensureIgnored(checkout);
+    const text = serializeTeam(checked.team);
+    const recheck = async (relative: string) => {
+      await checkSelection?.(checkout, relative, checked.team);
+      await recheckRoot();
+      await recheckTeamStarts(projectRoot, revision);
+      if (await realpath(root) !== checkout) throw new Error("Team checkout changed while saving.");
+      for (const [index, path] of paths.entries()) {
+        const stat = await lstat(path);
+        if (!stat.isDirectory() || stat.dev !== identities[index].dev || stat.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
+      }
+    };
+    if (file && path) {
+      if (!identity || !before) {
+        await recheck(file);
+        await writeFile(path, text, { flag: "wx" });
+        return file;
+      }
+      await writeAtomic(path, text, async staged => {
+        await chmod(staged, Number(identity.mode & 0o777n));
+        await recheck(file);
+        const latest = await lstat(path, { bigint: true });
+        if (latest.dev !== identity.dev || latest.ino !== identity.ino || !before.equals(await readFile(path))) {
+          throw new Error("Team file changed while saving.");
+        }
+      });
+      return file;
+    }
+    const stem = slug ?? teamFileName(teamTitle(checked.team)).slice(0, -TEAM_SUFFIX.length);
+    for (let index = 1; ; index += 1) {
+      const relative = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+      await recheck(relative);
+      try {
+        await writeFile(join(checkout, relative), text, { flag: "wx" });
+        return relative;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  });
 }
 
 // ----- Presets
@@ -109,7 +180,27 @@ const StoredPresets = z.strictObject({
   presets: z.array(z.unknown()),
   seeded: z.array(z.string().min(1)),
 });
+export type CheckTeamSelection = (root: string, file: string, team: Team | null) => Promise<void>;
+export type GuardPresetWrite = (orca: OrcaWorker, before: readonly Preset[], after: readonly Preset[], commit: () => Promise<void>) => Promise<void>;
+
 const presetWrites = new WeakMap<OrcaWorker["storage"], Promise<unknown>>();
+const selections = new WeakMap<OrcaWorker["storage"], Set<Promise<unknown>>>();
+
+/** Selection writes run concurrently but cannot overlap a machine preset mutation.
+ * Register before awaiting the previous writer; the next writer snapshots all prior readers. */
+export async function withPresetSelection<T>(orca: OrcaWorker, work: () => Promise<T>): Promise<T> {
+  const { storage } = orca;
+  const active = selections.get(storage) ?? new Set<Promise<unknown>>();
+  selections.set(storage, active);
+  const previous = presetWrites.get(storage) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  active.add(next);
+  try {
+    return await next;
+  } finally {
+    active.delete(next);
+  }
+}
 
 export class PresetStoreError extends Error {}
 
@@ -148,6 +239,7 @@ export function mutatePresets<T>(
   transform: (presets: readonly Preset[], seeded: readonly string[], damagedIds: ReadonlySet<string>) => {
     result: T; presets?: readonly Preset[]; deleteId?: string;
   },
+  guard?: GuardPresetWrite,
 ): Promise<T> {
   const { storage } = orca;
   const change = async () => {
@@ -193,12 +285,19 @@ export function mutatePresets<T>(
         }
       }
       for (const preset of next) push(preset);
-      await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+      const commit = async () => {
+        if (!isDeepStrictEqual(stored, unpackPresets(await storage.get(PRESETS_KEY)))) {
+          throw new PresetStoreError("Presets changed while saving. Reload and retry.");
+        }
+        await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+      };
+      if (guard) await guard(orca, presets, remaining, commit);
+      else await commit();
     }
     return update.result;
   };
-  const previous = presetWrites.get(storage) ?? Promise.resolve();
-  const next = previous.then(change, change);
+  const previous = Promise.allSettled([presetWrites.get(storage), ...(selections.get(storage) ?? [])]);
+  const next = previous.then(change);
   presetWrites.set(storage, next);
   const clear = () => {
     if (presetWrites.get(storage) === next) presetWrites.delete(storage);
@@ -243,15 +342,19 @@ export async function teamOfLead(orca: OrcaWorker, lead: LeadSession): Promise<{
 
 export class AmbiguousPresetError extends Error {}
 
+export function namedTeamFile(files: readonly TeamFile[], wanted: string) {
+  const folded = wanted.toLowerCase();
+  const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
+  return files.find(entry => entry.file === wanted || entry.file.toLowerCase() === wantedFile)
+    ?? files.find(entry => entry.title.toLowerCase() === folded);
+}
+
 /** The team a native `@team` start names: a project file, a preset ID or title, else the only or default one. */
 export async function resolveNamedTeam(orca: OrcaWorker, root: string, name: string, defaultTeam: string): Promise<{ team: Team; source: TeamSource } | null> {
   const files = (await teamFiles(root)).filter((entry) => entry.team);
   const wanted = (name || defaultTeam).trim();
   if (wanted) {
-    const folded = wanted.toLowerCase();
-    const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
-    const file = files.find((entry) => entry.file === wanted || entry.file.toLowerCase() === wantedFile)
-      ?? files.find((entry) => entry.title.toLowerCase() === folded);
+    const file = namedTeamFile(files, wanted);
     if (file) return { team: file.team!, source: { kind: "file", file: file.file } };
   }
   if (!wanted && files.length === 1) return { team: files[0]!.team!, source: { kind: "file", file: files[0]!.file } };
