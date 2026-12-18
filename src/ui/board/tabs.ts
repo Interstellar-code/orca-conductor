@@ -1,9 +1,18 @@
 import type { ComponentType } from "react";
 import { BOARD_TABS, type BoardRoute, type BoardTab } from "../../shared/board-views";
+import type { TeamReturn } from "./teams";
 import { t } from "../i18n";
 
 export type BoardScope = { projectId: string } | { allProjects: true };
-export type BoardGo = (route: BoardRoute, options?: { from: BoardTab; resetView?: true }) => void;
+export function isTeamReturn(value: unknown): value is TeamReturn {
+  return !!value && typeof value === "object" && "kind" in value && value.kind === "team-command";
+}
+export type BoardGo = (route: BoardRoute, options?: {
+  from: BoardTab;
+  resetView?: true;
+  block?: string;
+  snapshot?: unknown;
+}) => void;
 
 export interface BoardTabProps {
   scope: BoardScope;

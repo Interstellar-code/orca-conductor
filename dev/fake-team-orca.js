@@ -55,7 +55,7 @@
     if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
   }
   if (picker) {
-    roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "" };
+    roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (roleScenario) {
     const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
     roleTeam.roles[0].agent = roleAgent;

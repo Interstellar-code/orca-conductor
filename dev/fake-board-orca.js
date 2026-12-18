@@ -105,6 +105,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     : commandsRoute || requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
   const teamFiles = params.has("longStageModel") ? fixtureTeamFiles.map(entry => entry.title === "plan-build"
     ? { ...entry, team: { ...entry.team, lead: { ...entry.team.lead, model: longStageModel } } } : entry) : fixtureTeamFiles;
+  const withTeamExit = flow => requested === "picker-links-team-stage"
+    ? { ...flow, blocks: flow.blocks.map(block => block.id === "build" ? { ...block, exit: { by: "command", command: "unit" } } : block) }
+    : flow;
   const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, teamFiles) : null;
   const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
@@ -227,13 +230,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
-  const roleAssignment = scenario.startsWith("role-fallback") ? {
+  const pickerRole = requested === "picker-links-role-start";
+  const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
+  const skillsTeams = pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -314,10 +318,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           const result = await edit.request(name, input);
           if (name === "api.workstreamEditContext" && result.ok && commandHost) {
             result.commands = commandHost.rows().map(row => ({ ...row, kind: "terminal" }));
-            if (requested === "picker-links-team-stage") {
-              const stage = result.flows.development.flow.blocks.find(block => block.id === "build");
-              stage.exit = { by: "command", command: "unit" };
-            }
+            const development = result.flows.development;
+            if (development) development.flow = withTeamExit(development.flow);
           }
           if (name === "api.workstreamEditContext" && result.ok && scenario.startsWith("ws-block-skill-")) {
             const development = result.flows.development;
@@ -517,7 +519,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
             if (installed && edit?.unavailable) return edit.unavailable();
-            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows().map((row) => row.id === "development" ? { ...row, flow: withSkillBlock(row.flow) } : row) ?? workstreams().flows) : [],
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows().map((row) => row.id === "development" ? { ...row, flow: withTeamExit(withSkillBlock(row.flow)) } : row) ?? workstreams().flows) : [],
               bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":

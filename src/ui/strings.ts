@@ -1383,6 +1383,8 @@ export const STRINGS = {
      "manage": "Manage in Settings →",
      "project": "Project: {{root}}",
      "unavailable": "Select a local project to manage commands.",
+     "projectChanged": "The project changed. Check the destination and try again.",
+     "discardTeam": "Discard your changes to this team?",
      "empty": "No commands yet. Add a script or check to use in this project.",
      "loading": "Loading commands…",
      "error": "Could not read the commands. {{message}}",
