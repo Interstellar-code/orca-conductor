@@ -1,10 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 import { buildSync } from "esbuild";
 import type { settingsReviewHost as SettingsReviewHost } from "../../dev/settings-review-host";
+import { commandNow } from "../../dev/board-commands-fixtures";
+import type { commandsWorkerFixture } from "./commands-worker-fixture";
 import { openBoardPage } from "./board-harness";
 import { openSidebar } from "./harness";
 
@@ -45,4 +47,47 @@ export async function setup(board: Page, sidebar: Page, width = 1400, { scenario
   await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
   await openBoardPage(board, { tab: "settings", feature: "settings", scenario, width });
   return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
+}
+
+export async function setupCommands(board: Page, sidebar: Page, { width = 1400, sidebarWidth = 480,
+  theme = "dark", used, fileRuntime }: { width?: number; sidebarWidth?: number; theme?: "dark" | "light"; used?: boolean; fileRuntime?: boolean } = {}) {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), "board-commands-ui-")));
+  const bundle = join(temp, "commands-host.mjs");
+  let host: Awaited<ReturnType<typeof commandsWorkerFixture>> | undefined;
+  try {
+    buildSync({ entryPoints: ["tests/ui/commands-worker-fixture.ts"], outfile: bundle, bundle: true, platform: "node",
+      format: "esm", logLevel: "silent", define: { "Date.now": "__conductorCommandFixtureNow" },
+      banner: { js: `let __conductorCommandFixtureTime = ${Date.parse(commandNow)}; const __conductorCommandFixtureNow = () => __conductorCommandFixtureTime; export function setWorkerTime(next) { __conductorCommandFixtureTime = next; }` },
+    });
+    const module = await import(pathToFileURL(bundle).href) as {
+      commandsWorkerFixture: typeof commandsWorkerFixture; setWorkerTime(time: number): void;
+    };
+    const sidebarErrors: string[] = [];
+    sidebar.on("pageerror", error => sidebarErrors.push(error.message));
+    sidebar.on("console", message => { if (message.type() === "error") sidebarErrors.push(message.text()); });
+    host = await module.commandsWorkerFixture(temp, (event, value, panel) => {
+      if (event === "changed") void board.evaluate(() => {
+        (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
+      }).catch(() => {});
+      if (!panel || panel === "sidebar") void sidebar.evaluate(({ event, value }) => {
+        (window as unknown as { __settingsEvent?: (event: string, value: unknown) => void }).__settingsEvent?.(event, value);
+        if (event === "changed") window.dispatchEvent(new Event("focus"));
+      }, { event, value }).catch(() => {});
+    }, { used, fileRuntime });
+    const bind = (page: Page, surface: "board" | "sidebar") =>
+      page.exposeFunction("__settingsWorker", (name: string, input: unknown) => host!.request(name, input, surface));
+    await bind(board, "board");
+    await bind(sidebar, "sidebar");
+    // Command proposals are a typed branch of the settings review; launch handlers still have a distinct authority.
+    await sidebar.exposeFunction("__commandsWorker", (name: string, input: unknown) => host!.request(name, input, "sidebar"));
+    await openSidebar(sidebar, { params: { review: "settings" }, width: sidebarWidth, theme });
+    const errors = await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "commands-open", width, theme, production: true });
+    const fixture = host;
+    return { host: fixture, errors, sidebarErrors, setTime(seconds: number) { module.setWorkerTime(Date.parse(commandNow) + seconds * 1000); },
+      async close() { fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
+  } catch (error) {
+    host?.stop();
+    await rm(temp, { recursive: true, force: true });
+    throw error;
+  }
 }

@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openBoardPage, BOARD_WIDTHS } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
-import { setup } from "./settings-review-setup";
+import { multiline } from "../../dev/board-commands-fixtures";
+import { wrapLine } from "../../src/shared/command-block";
+import { setup, setupCommands } from "./settings-review-setup";
 
 const section = (page: Page, name: string) => page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: new RegExp(`^${name}(?: Unsaved changes)?$`) });
 
@@ -41,6 +43,300 @@ for (const action of ["Confirm save", "Decline", "Cancel"] as const) test(`Setti
       const saved = await env.host.settings();
       expect(saved.ok && saved.source).toBe("defaults");
     }
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+const commandEditor = (page: Page) => page.getByRole("complementary", { name: "Command editor" });
+const reviewCommand = (page: Page) => page.getByRole("region", { name: "Run this command?" });
+const savedCommands = async (file: string) => JSON.parse(await readFile(file, "utf8")).commands;
+
+async function openUnit(page: Page) {
+  await section(page, "Commands").click();
+  await page.getByRole("button", { name: /^Unit tests Terminal/ }).click();
+}
+
+test("Commands settings mutations only persist after real sidebar confirmation", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const editor = commandEditor(page);
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    const line = editor.getByRole("textbox", { name: "Command", exact: true });
+    const edited = "  printf '%s\\n' \"edited 'two'\"\n  npm run edit  \n";
+    const original = await readFile(host.file, "utf8");
+    await line.fill(edited);
+    await save.click();
+    await expect(card).toBeVisible();
+    const reviewedLine = card.locator(".stack").filter({ has: sidebar.getByText("Commands › Command", { exact: true }) });
+    expect(await card.innerText()).not.toContain("Jev");
+    await expect(reviewedLine.locator(".mono .muted")).toHaveJSProperty("textContent", multiline);
+    await expect(reviewedLine.locator(".mono strong")).toHaveJSProperty("textContent", edited);
+    await expect(card).toMatchAriaSnapshot({ name: "f20-owner-settings-review.aria.yml" });
+    await expectLook(sidebar, card, "f20-owner-settings-review-dark.png");
+    await expectNoSideScroll(sidebar);
+    expect(await readFile(host.file, "utf8")).toBe(original);
+    await page.getByRole("button", { name: "Open Conductor sidebar" }).click();
+    expect(host.opened).toBe(1);
+    await card.getByRole("button", { name: "Decline" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByRole("alert").filter({ hasText: /declined/i })).toBeVisible();
+    await expect(line).toHaveValue(edited);
+    expect(await readFile(host.file, "utf8")).toBe(original);
+
+    await save.click();
+    await expect(card).toBeVisible();
+    await page.getByRole("button", { name: "Cancel request" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByRole("alert").filter({ hasText: /cancelled/i })).toBeVisible();
+    expect(await readFile(host.file, "utf8")).toBe(original);
+
+    await save.click();
+    await expect(card).toBeVisible();
+    await host.updateLine("exit 91");
+    const external = await readFile(host.file, "utf8");
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+    await expect(line).toHaveValue(edited);
+    expect(await readFile(host.file, "utf8")).toBe(external);
+    await page.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect(line).toHaveValue("exit 91");
+
+    await line.fill(edited);
+    await save.click();
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(await savedCommands(host.file)).toContainEqual({ id: "unit", name: "Unit tests", line: edited,
+      timeoutMinutes: 10, scope: null, judge: "exit-then-jev" });
+
+    await page.getByRole("button", { name: "+ New command" }).click();
+    await editor.getByRole("textbox", { name: "Name", exact: true }).fill("  Build quick  ");
+    await line.fill("exit 0");
+    await save.click();
+    await expect(card).toContainText("Build quick");
+    expect((await savedCommands(host.file)).map((row: { id: string }) => row.id)).not.toContain("build-quick");
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("button", { name: /^Build quick Terminal/ })).toHaveAttribute("aria-current", "true");
+    expect(await savedCommands(host.file)).toContainEqual({ id: "build-quick", name: "Build quick", line: "exit 0", timeoutMinutes: 10, scope: null });
+
+    await editor.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(card).toContainText("Build quick");
+    expect((await savedCommands(host.file)).map((row: { id: string }) => row.id)).toContain("build-quick");
+    await card.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByRole("button", { name: /^Build quick Terminal/ })).toHaveCount(0);
+    expect((await savedCommands(host.file)).map((row: { id: string }) => row.id)).toEqual(["unit", "file-check"]);
+    expect(host.terminal).toEqual([]);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands Run now presents the exact authorized command and reports only the measured outcome", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar, { width: 800, sidebarWidth: 400, theme: "light" });
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const run = commandEditor(page).getByRole("button", { name: /Run now/ });
+    await run.click();
+    const card = reviewCommand(sidebar);
+    await expect(page.getByText("Waiting for confirmation in the Conductor sidebar.", { exact: true })).toBeVisible();
+    await expect(card.locator("pre")).toHaveJSProperty("textContent", multiline);
+    await expect(card).toContainText("Project: web");
+    await expect(card).toContainText("Scope: Factory · 10 min");
+    await expect(card).toContainText("Exit code decides");
+    const cwd = card.getByText(host.root, { exact: true });
+    await expect(cwd).toBeVisible();
+    await expect(card).not.toContainText("Jev");
+    await expectNoSideScroll(sidebar);
+    await expectNoSideScroll(page);
+    if (process.platform === "darwin") await expect(card).toHaveScreenshot("f20-owner-launch-preview-light.png", { mask: [cwd, card.locator("header span")] });
+    expect(host.terminal).toEqual([]);
+    const preview = host.preview;
+    if (!preview) throw new Error("Missing worker preview.");
+    expect(preview).toMatchObject({ cwd: host.root, line: multiline, resultPath: null });
+    await expect(host.request("api.commandRunNow", {
+      projectId: preview.projectId, requestId: preview.requestId, token: preview.token, approve: true,
+    }, "board")).resolves.toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+    await card.getByRole("button", { name: "Run command" }).click();
+    await expect(sidebar.getByText("Command accepted. Check the Board for the result.")).toBeVisible();
+    await expect(commandEditor(page).getByText("running…", { exact: true })).toBeVisible();
+    expect(host.terminal).toHaveLength(1);
+    await expect(host.request("api.commandRunNow", {
+      projectId: preview.projectId, requestId: preview.requestId, token: preview.token, approve: true,
+    }, "sidebar")).resolves.toMatchObject({ ok: false });
+    expect(host.terminal).toHaveLength(1);
+    await commandEditor(page).getByRole("button", { name: "Close the command" }).click();
+    env.setTime(9);
+    const handle = await host.complete(0);
+    expect(host.terminal).toEqual([{ path: host.root, line: wrapLine(multiline, handle.token), title: "Unit tests" }]);
+    await expect(page.getByRole("status").filter({ hasText: "passed · exit 0 · 9s" })).toBeVisible();
+    await page.getByRole("button", { name: /^Unit tests Terminal/ }).click();
+    await expect(commandEditor(page)).toContainText("passed · exit 0 · 9s");
+    expect((await host.events()).filter(row => row.kind === "command").map(row => row.action).sort()).toEqual(["finished", "started"]);
+    expect(host.requests.filter(entry => entry.name === "api.commandRunNow" && entry.via === "sidebar")).toHaveLength(2);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands Run now distinguishes decline, stale confirmation and a host that cannot start", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const run = commandEditor(page).getByRole("button", { name: /Run now/ });
+    const card = reviewCommand(sidebar);
+    await run.click();
+    await card.getByRole("button", { name: "Decline" }).click();
+    await expect(sidebar.getByText("Command declined.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Command not started: declined." })).toBeVisible();
+    expect(host.terminal).toEqual([]);
+
+    await run.click();
+    await expect(card).toBeVisible();
+    await host.updateLine("exit 47");
+    await card.getByRole("button", { name: "Run command" }).click();
+    await expect(sidebar.getByRole("alert").filter({ hasText: /settings changed/i })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Command not started: stale." })).toBeVisible();
+    await expect(commandEditor(page).getByRole("textbox", { name: "Command", exact: true })).toHaveValue("exit 47");
+    expect(host.terminal).toEqual([]);
+
+    host.refuseNextLaunch();
+    await run.click();
+    await expect(card.locator("pre")).toHaveText("exit 47");
+    await card.getByRole("button", { name: "Run command" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "could not start" })).toContainText("The Orca CLI could not start the command terminal.");
+    expect(host.terminal).toHaveLength(1);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands prevents a real named workstream dependency from being stranded", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar, { width: 1100, used: true });
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const editor = commandEditor(page);
+    const remove = editor.getByRole("button", { name: "Remove", exact: true });
+    const original = await readFile(host.file, "utf8");
+    await expect(editor.getByRole("button", { name: "Development › Tests pass?" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Unit tests Terminal/ })).toContainText("Used by 1");
+    await expect(remove).toBeDisabled();
+    await expect(editor).toContainText("In use in 1 place, so it cannot be removed. Change that first.");
+    await expect(host.request("api.settingsReview", await host.removalProposal("unit"), "board"))
+      .resolves.toMatchObject({ ok: false, error: { code: "in_use" } });
+    await expect(sidebar.getByRole("region", { name: "Review settings change" })).toHaveCount(0);
+    expect(await readFile(host.file, "utf8")).toBe(original);
+    expect(host.terminal).toEqual([]);
+    await expectNoSideScroll(page);
+    expect(env.errors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+for (const reason of ["expired", "unauthorized"] as const) test(`Commands cannot confirm or replay a preview after ${reason}`, async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const run = commandEditor(page).getByRole("button", { name: /Run now/ });
+    await run.click();
+    const card = reviewCommand(sidebar);
+    await expect(card).toBeVisible();
+    const preview = host.preview;
+    if (!preview) throw new Error("Missing worker preview.");
+    const answer = { projectId: preview.projectId, requestId: preview.requestId, token: preview.token, approve: true };
+    if (reason === "expired") {
+      env.setTime(61);
+      await card.getByRole("button", { name: "Run command" }).click();
+      await expect(sidebar.getByRole("alert").filter({ hasText: /expired/i })).toBeVisible();
+    } else {
+      host.trust(false);
+      await sidebar.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(card).toHaveCount(0);
+    }
+    await expect(page.getByRole("status").filter({ hasText: `Command not started: ${reason}.` })).toBeVisible();
+    await expect(host.request("api.commandRunNow", answer, "sidebar")).resolves.toMatchObject({ ok: false });
+    expect(host.terminal).toEqual([]);
+    expect((await host.events()).filter(row => row.kind === "command")).toEqual([]);
+    if (reason === "unauthorized") {
+      await expect(run).toBeDisabled();
+      await expect(commandEditor(page)).toContainText("Run now is unavailable because Orca cannot verify launch authority on this installation.");
+    }
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands report an already-pending review without replacing either kind of proposal", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const editor = commandEditor(page);
+    const line = editor.getByRole("textbox", { name: "Command", exact: true });
+    const save = editor.getByRole("button", { name: "Save", exact: true });
+    const original = await readFile(host.file, "utf8");
+    const proposal = await host.runProposal("unit");
+    await expect(host.request("api.requestCommandRun", proposal, "another-board")).resolves.toMatchObject({ requestId: expect.any(String) });
+    await expect(reviewCommand(sidebar)).toBeVisible();
+    await line.fill("exit 66");
+    await save.click();
+    await expect(page.getByRole("alert")).toHaveText("Review the pending change in the Conductor sidebar first.");
+    await expect(reviewCommand(sidebar)).toBeVisible();
+    expect(await readFile(host.file, "utf8")).toBe(original);
+    await reviewCommand(sidebar).getByRole("button", { name: "Decline" }).click();
+    await expect(reviewCommand(sidebar)).toHaveCount(0);
+
+    const change = sidebar.getByRole("region", { name: "Review settings change" });
+    await save.click();
+    await expect(change).toContainText("exit 66");
+    await expect(host.request("api.requestCommandRun", proposal, "another-board"))
+      .resolves.toMatchObject({ ok: false, error: { code: "already-pending" } });
+    await expect(change).toBeVisible();
+    await page.getByRole("button", { name: "Cancel request" }).click();
+    await expect(change).toHaveCount(0);
+    expect(host.terminal).toEqual([]);
+    expect(await readFile(host.file, "utf8")).toBe(original);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands sidebar shows the worker-resolved private file before launch", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar, { fileRuntime: true, sidebarWidth: 400 });
+  const { host } = env;
+  try {
+    await section(page, "Commands").click();
+    await page.getByRole("button", { name: /^File check Terminal/ }).click();
+    await commandEditor(page).getByRole("button", { name: /Run now/ }).click();
+    const card = reviewCommand(sidebar);
+    await expect(card).toContainText("The result file decides");
+    await expect(card).toContainText("CONDUCTOR_RESULT_FILE");
+    const preview = host.preview;
+    if (!preview?.resultPath) throw new Error("Missing worker-selected result path.");
+    expect(preview.resultPath.startsWith(host.namespace + "/")).toBe(true);
+    expect(preview.resultPath.startsWith(host.root + "/")).toBe(false);
+    expect(preview.resultPath.endsWith("/result.json")).toBe(true);
+    const path = card.getByText(preview.resultPath, { exact: true });
+    await expect(path).toBeVisible();
+    await expectNoSideScroll(sidebar);
+    if (process.platform === "darwin") await expect(card).toHaveScreenshot("f20-owner-file-preview-dark.png", {
+      mask: [path, card.getByText(host.root, { exact: true }), card.locator("header span")],
+    });
+    await card.getByRole("button", { name: "Decline" }).click();
+    await expect(sidebar.getByText("Command declined.", { exact: true })).toBeVisible();
+    expect(host.terminal).toEqual([]);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
   } finally { await env.close(); await sidebar.close(); }
 });
 

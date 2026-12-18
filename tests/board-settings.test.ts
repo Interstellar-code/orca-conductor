@@ -69,6 +69,9 @@ describe("Settings patches", () => {
     [["intake", "manual", "enabled"], 0, "bad_format"],
     [["intake", "sweepMinutes"], 10, "unknown_path"],
     [["routing", "rules"], [], "unknown_path"],
+    [["commands"], [], "unknown_path"],
+    [["commands", "0", "line"], "exit 0", "unknown_path"],
+    [["uitest", "evidence", "jevReads"], true, "unknown_path"],
     [["gates", "reworkLimit"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 13, "out_of_range"],
@@ -403,7 +406,9 @@ describe("Settings registration and messages", () => {
     expect(registered.size).toBe(SETTINGS_SECTIONS.length);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "notifications")).toMatchObject({ title: "Notifications", group: "factory" });
     expect(isRegistered("notifications")).toBe(true);
-    expect(isRegistered("commands")).toBe(false);
+    expect(isRegistered("commands")).toBe(true);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "commands")).toMatchObject({ title: "Commands", group: "agents-tools" });
+    expect(isRegistered("uitest")).toBe(false);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([
