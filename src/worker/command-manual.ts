@@ -13,8 +13,18 @@ interface Snapshot {
   beforeLaunch: (verifyTarget?: () => Promise<void>) => Promise<boolean>;
 }
 
-type Status = { state: "running" } | { state: "finished"; result: LastResult; reason?: string };
+type Status = { state: "running" } | { state: "finished"; result: LastResult; reason?: string; summary?: string };
 const inFlight = new Set<string>();
+
+function requestStatus({ context, handle, observation, result, uncertain }: CommandExecution): Status {
+  if (!result) return { state: "running" };
+  const display = context.trigger === "manual" && context.from === "settings" && context.resultPolicy === "configured"
+    && handle?.resultLocator && ((result.outcome === "passed" && observation?.fileVerdict === "pass")
+      || (result.outcome === "failed" && observation?.fileVerdict === "fail"));
+  return { state: "finished", result,
+    ...(display && observation.summary && { summary: observation.summary }),
+    ...(uncertain && { reason: "Launch outcome unknown. The command may still be running." }) };
+}
 
 /** No owner token or project path is needed after dispatch. Only the worker holds this port. */
 export class ManualCommands {
@@ -33,7 +43,7 @@ export class ManualCommands {
     if (known) return known;
     const entry = (await this.results.executions()).find(({ context }) => context.invocationId === requestId);
     if (!entry || entry.context.from !== "settings") return null;
-    return entry.result ? { state: "finished", result: entry.result } : { state: "running" };
+    return requestStatus(entry);
   }
 
   async runCommandManual(snapshot: Snapshot): Promise<{ invocationId: string }> {
@@ -128,8 +138,7 @@ export class ManualCommands {
     }
     const final = (await this.results.executions()).find((row) => row.context.invocationId === id);
     if (!final?.result) return;
-    if (!this.completed.has(id)) this.completed.set(id, { state: "finished", result: final.result,
-      ...(final.uncertain && { reason: "Launch outcome unknown. The command may still be running." }) });
+    if (!this.completed.has(id)) this.completed.set(id, requestStatus(final));
     if (handle) {
       await this.runner.tryClose(handle);
       if (!startRecorded) return;
