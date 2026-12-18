@@ -29,7 +29,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   const resultFile = scenario !== "commands-file-runtime-unavailable";
   const uses = id => commandUses(id, { ...dependencies, settings });
   const rows = () => settings.commands.map(command => ({ ...command, options: resolveCommandOptions(command),
-    running: reserved(command.id) ? { since: commandNow } : null, ...(command.id === guarded && { guarded: true }),
+    running: command.id === running ? { since: commandNow } : null, ...(command.id === guarded && { guarded: true }),
     last: results.get(command.id) ?? null, usedBy: uses(command.id) }));
   const pending = () => save || run?.status.state === "pending" || scenario === "commands-already-pending";
   function answerSave(approve) {
