@@ -1,0 +1,16 @@
+- region "Review settings change":
+  - strong: Review settings change
+  - text: /Expires in \d+ s web · \.conductor\/factory\.json Commands › Command id unit →/
+  - strong: unit
+  - text: Commands › Name Unit tests →
+  - strong: Unit tests
+  - text: Commands › Command printf '%s\n' "build 'one'" npm run unit →
+  - strong: printf '%s\n' "edited 'two'" npm run edit
+  - text: Commands › Scope Factory →
+  - strong: Factory
+  - text: /Commands › Timeout \d+ min →/
+  - strong: /\d+ min/
+  - text: Commands › Result Exit code decides →
+  - strong: Exit code decides
+  - button "Decline"
+  - button "Confirm save"

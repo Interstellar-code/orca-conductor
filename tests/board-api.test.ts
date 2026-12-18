@@ -34,7 +34,7 @@ async function setup() {
     },
   } as unknown as OrcaAdapter;
   const api = createBoardApi({ adapter, changed: () => { notifications++; } });
-  return { root, api, opened, shown, failOpen: () => { rejectOpen = true; }, notifications: () => notifications };
+  return { root, api, opened, shown, workspaces, failOpen: () => { rejectOpen = true; }, notifications: () => notifications };
 }
 
 describe("factory board opener", () => {
@@ -72,6 +72,20 @@ describe("factory board opener", () => {
     expect(await api.boardRoute({ projectId: "local" })).toEqual(route);
     expect(await api.boardRoute({ projectId: "local" })).toBeNull();
     expect(await api.openBoard({ route: { tab: "runs", run: 4 } } as never)).toMatchObject({ ok: false, error: { code: "invalid_selector" } });
+  });
+
+  it.each([{ command: "unit" }, { new: true as const }])("opens a standalone Commands link (%j) in the root workspace without an origin route", async selection => {
+    const { api, root, workspaces, opened, shown } = await setup();
+    workspaces.unshift({ ...workspaces[0]!, id: "stage-worktree", path: join(root, "stage") });
+    const route = { tab: "settings", section: "commands", ...selection } as const;
+    expect(await api.openBoard({ projectId: "local", route })).toEqual({ ok: true });
+    expect(shown).toEqual(["workspace"]);
+    expect(opened).toEqual([{ workspaceId: "workspace", path: ".conductor/runs/factory.factory-board.json" }]);
+    expect(await api.boardRoute({ projectId: "local" })).toEqual(route);
+    expect(await api.boardRoute({ projectId: "local" })).toBeNull();
+    expect(await api.openBoard({ projectId: "local", route: { ...route, from: "teams" } } as never))
+      .toMatchObject({ ok: false, error: { code: "invalid_selector" } });
+    expect(opened).toHaveLength(1);
   });
 
   it("exposes the route only after the editor confirms it opened", async () => {

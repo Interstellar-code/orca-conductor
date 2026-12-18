@@ -1,0 +1,185 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { commandNow, multiline } from "../../dev/board-commands-fixtures";
+import { PATCHABLE_PATHS, validateSettingsPatches } from "../../src/shared/board-settings";
+import type { CommandRunPreview } from "../../src/shared/board-views";
+import { FactorySettingsSchema, resolveDecisionPoints } from "../../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../../src/shared/flow-presets";
+import { blankTeam } from "../../src/shared/team";
+import { CommandLaunchRejected, OrcaAdapter, type OrcaWorker } from "../../src/worker/adapter";
+import { createOwnerRegistry } from "../../src/worker/approval-grants";
+import { ApprovalService } from "../../src/worker/approvals";
+import { ManualCommands } from "../../src/worker/command-manual";
+import { createCommandResultFiles } from "../../src/worker/command-result-file";
+import { CommandResults } from "../../src/worker/command-results";
+import { commandReader, commandReviews, commandStorage, registerCommandRuns } from "../../src/worker/commands-api";
+import { CommandRunner } from "../../src/worker/commands";
+import { EventLog } from "../../src/worker/event-log";
+import { SWAP_STRATEGY } from "../../src/worker/fallback";
+import { factoryRoot } from "../../src/worker/factory-root";
+import { readFactorySettings, updateFactorySettings } from "../../src/worker/factory-settings";
+import { FactoryWriter } from "../../src/worker/factory-writer";
+import { registerSettingsReview, settingsReviewChanges } from "../../src/worker/settings-review";
+import { Store } from "../../src/worker/store";
+import { WorkItems } from "../../src/worker/work-items";
+
+type Surface = "board" | "sidebar" | "another-board";
+
+/** An in-process fake Orca transport; review, journal, storage and terminal admission are real. */
+export async function commandsWorkerFixture(home: string, emit: (name: string, value: unknown, panel?: string) => void,
+  { used = false, fileRuntime = false }: { used?: boolean; fileRuntime?: boolean } = {}) {
+  const root = join(home, "workspace 'quoted'");
+  const namespace = join(home, "data");
+  await mkdir(join(root, ".conductor"), { recursive: true });
+  await mkdir(namespace, { mode: 0o700 });
+  const file = join(root, ".conductor", "factory.json");
+  await writeFile(file, JSON.stringify({ version: 1, commands: [
+    { id: "unit", name: "Unit tests", line: multiline, timeoutMinutes: 10, scope: null, judge: "exit-then-jev" },
+    { id: "file-check", name: "File check", line: "exit 0", timeoutMinutes: 5, scope: null, resultFile: true },
+  ] }, null, 2));
+  if (used) {
+    await mkdir(join(root, ".conductor", "workstreams"));
+    const development = FLOW_PRESETS.find(preset => preset.id === "development")!;
+    await writeFile(join(root, ".conductor", "workstreams", "development.flow.json"), JSON.stringify(development.flow));
+    await mkdir(join(root, ".conductor", "teams"));
+    const selected = new Set(development.flow.blocks.flatMap(block => block.kind === "team" ? [block.team] : []));
+    for (const name of selected) {
+      await writeFile(join(root, ".conductor", "teams", `${name}.team.json`), JSON.stringify({ ...blankTeam(), name }));
+    }
+  }
+  const projectId = "web";
+  const panels = {
+    board: { id: "board", surface: "editor", contributionId: "factory-board" },
+    sidebar: { id: "sidebar", surface: "panel", contributionId: "dashboard" },
+    "another-board": { id: "unrelated-board", surface: "editor", contributionId: "factory-board" },
+  };
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  const handlers = new Map<string, Handler>();
+  const worker: OrcaWorker = {
+    api: { major: 1, minor: 9 },
+    host: { has: () => true, call: async <T,>(name: string) => {
+      if (name !== "project.list") throw new Error(`Unexpected host request ${name}`);
+      return { projects: [{ id: projectId, name: "web", path: root, hostId: "local" }] } as T;
+    } },
+    storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
+    panels: {
+      post(name, value, target) { emit(name, value, target?.panel); },
+      handle(name, handler) {
+        if (handlers.has(name)) throw new Error(`Duplicate handler ${name}.`);
+        handlers.set(name, handler);
+        return { dispose() { handlers.delete(name); } };
+      },
+    },
+    hooks: { on: () => ({ dispose() {} }) }, events: { on: () => ({ dispose() {} }) },
+    commands: { register: () => ({ dispose() {} }) }, log() {},
+  };
+  let trusted = true;
+  let terminalAlive = false;
+  let failLaunch = false;
+  let output: string[] = [];
+  const terminal: { path: string; line: string; title: string }[] = [];
+  const adapter = Object.assign(new OrcaAdapter(worker), {
+    focusedWorkspace: async () => ({ workspaceId: "root-workspace" }),
+    listWorkspaces: async () => [{ id: "root-workspace", path: root, projectId, hostId: "local" }],
+    trustedCommandOwner: () => trusted,
+    async runInTerminal(path: string, line: string, title: string) {
+      terminal.push({ path, line, title });
+      if (failLaunch) throw new CommandLaunchRejected("The Orca CLI could not start the command terminal.");
+      terminalAlive = true;
+      output = [];
+      return "test-terminal";
+    },
+    readTerminal: async () => output,
+    terminalAlive: async () => terminalAlive,
+    closeTerminal: async () => { terminalAlive = false; },
+  });
+  const log = new EventLog(namespace, { stateRoot: home });
+  const items = new WorkItems(namespace, { stateRoot: home });
+  const writer = new FactoryWriter(items, log, () => commandNow);
+  const files = fileRuntime ? await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
+    checkouts: async () => [root], verifyRun: async () => false }) : undefined;
+  if (fileRuntime && !files) throw new Error("Verified test child was not available.");
+  const results = new CommandResults(namespace, Date.now, home, files);
+  const runner = new CommandRunner(adapter, Date.now, results);
+  const changed = () => emit("changed", { runs: [] });
+  const manual = new ManualCommands(results, runner, writer, changed);
+  const storage = commandStorage(results, writer);
+  const reserved = new Set<string>();
+  const fromBoard = (panel: unknown) => panel === panels.board || panel === panels["another-board"];
+  const allProjects = async () => false;
+  const runs = registerCommandRuns(adapter, results, manual, storage, reserved, fromBoard, allProjects, changed);
+  const read = commandReader(adapter, results, runs.invalidate);
+  const review = registerSettingsReview(worker.panels, fromBoard, async command => {
+    const current = await readFactorySettings(root);
+    if (!current.ok) throw new Error(current.error.message);
+    if (command.revision !== current.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
+    return { command, projectId, projectName: "web", root, file: ".conductor/factory.json",
+      changes: settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema) };
+  }, async snapshot => snapshot.projectId === projectId && snapshot.root === root, async ({ command }, recheck) => {
+    return updateFactorySettings(root, current => {
+      const validation = validateSettingsPatches(current, command.patches);
+      return validation.ok ? validation.settings : "invalid_settings";
+    }, { expectedRevision: command.revision, recheck });
+  }, commandReviews(adapter, results, storage, reserved, async () => "web", changed));
+  const owners = createOwnerRegistry({
+    approvals: new ApprovalService(namespace, { stateRoot: home, writer, clock: () => commandNow, openVisit: async () => null }),
+    store: new Store(namespace),
+    async workspace(selector) {
+      const project = await factoryRoot(adapter, selector);
+      if (!project.ok) throw new Error(project.error.message);
+      return project;
+    },
+    resolveTeam: async () => null, notify: async () => true, changed, commandRunNow: runs.owner,
+  });
+  owners.registerPanels(worker.panels);
+  const requests: { name: string; input: unknown; via: Surface }[] = [];
+  let opened = 0;
+  let currentPreview: CommandRunPreview | null = null;
+  async function request(name: string, input: unknown, via: Surface) {
+    requests.push({ name, input, via });
+    if (name === "api.factorySettings") {
+      const current = await readFactorySettings(root);
+      return current.ok ? { ...current, projectId, root, decisions: resolveDecisionPoints(current.settings), memberLimitStrategy: SWAP_STRATEGY } : current;
+    }
+    if (name === "api.commands") return read(input as Parameters<typeof read>[0]);
+    if (name === "api.openConductorPanel") { opened++; return null; }
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`Unexpected review handler ${name}.`);
+    const reply = await handler(input, { panel: panels[via] } as unknown as Parameters<Handler>[1]);
+    if (name === "api.pendingCommandRun" && via === "sidebar") currentPreview = reply as CommandRunPreview | null;
+    return reply;
+  }
+  return {
+    file, root, namespace, terminal, requests, get opened() { return opened; }, request,
+    get preview() { return currentPreview; },
+    async runProposal(id: string) {
+      const current = await read({ projectId });
+      if (!current.ok) throw new Error(current.error.message);
+      return { projectId, id, revision: current.revision };
+    },
+    async removalProposal(id: string) {
+      const current = await read({ projectId });
+      if (!current.ok) throw new Error(current.error.message);
+      const row = current.commands.find(command => command.id === id);
+      if (!row) throw new Error(`Unknown command ${id}.`);
+      const { last, options, running, usedBy, ...expect } = row;
+      return { projectId, revision: current.revision, command: { kind: "remove", id, expect } };
+    },
+    async updateLine(line: string) {
+      const result = await updateFactorySettings(root, current => ({ ...current,
+        commands: current.commands.map(command => command.id === "unit" ? { ...command, line } : command) }));
+      if (!result.ok) throw new Error(result.error.message);
+    },
+    trust(value: boolean) { trusted = value; },
+    refuseNextLaunch() { failLaunch = true; },
+    async complete(exitCode: number) {
+      const handle = (await results.executions()).find(({ context }) => context.trigger === "manual")?.handle;
+      if (!handle) throw new Error("Missing accepted terminal handle.");
+      output = [`[conductor:cmd:${handle.token}] exit ${exitCode}`];
+      await manual.recover();
+      return handle;
+    },
+    async events() { return (await log.list()).events; },
+    stop() { review.stop(); runs.stop(); manual.stop(); owners.dispose(); },
+  };
+}
