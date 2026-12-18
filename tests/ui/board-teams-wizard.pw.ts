@@ -19,12 +19,18 @@ async function boardPicker(page: Page, width = 1400, theme: "dark" | "light" = "
 for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) test(`F20 picker Board wizard round trip ${width} ${theme}`, async ({ page }) => {
   const { panel, errors } = await boardPicker(page, width, theme);
   await panel.getByLabel("Name", { exact: true }).fill("builder draft");
-  await expect(panel).toContainText("Last run: passed · exit 0 · 9s");
+  const last = panel.getByText("Last run: passed · exit 0 · 9s", { exact: true });
+  const create = panel.getByRole("link", { name: /New command in Settings/ });
   const link = panel.getByRole("link", { name: "Manage in Settings →" });
-  await expect(link).toBeVisible();
+  // The dialog body scrolls independently; capture the controls without clipping them.
+  const picker = last.locator("..");
+  await picker.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(create).toBeInViewport({ ratio: 1 });
+  await expect(link).toBeInViewport({ ratio: 1 });
   const name = `f20-picker-board-${width}-${theme}`;
   await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
-  await expectLook(page, panel, `${name}.png`);
+  await expectLook(page, picker, `${name}.png`);
   await expectNoSideScroll(page);
   await link.click();
   await expect(page.getByRole("button", { name: "Back to Teams" })).toBeVisible();

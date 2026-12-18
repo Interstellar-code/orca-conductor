@@ -3,7 +3,7 @@
   - paragraph: Run scripts as workstream steps, stage checks or role start conditions.
   - button "+ New command"
   - paragraph: "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them."
-  - status:
+  - alert:
     - strong: Unit tests
     - text: "Command not started: stale."
   - button /Unit tests Terminal Factory npm run unit passed · exit 0 · \d+[hmsp]+ Exit code decides · \d+ min · Used by 1/:
