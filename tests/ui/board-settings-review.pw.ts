@@ -193,7 +193,7 @@ test("Commands Run now distinguishes decline, stale confirmation and a host that
     await run.click();
     await card.getByRole("button", { name: "Decline" }).click();
     await expect(sidebar.getByText("Command declined.", { exact: true })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Command not started: declined." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Command not started: declined." })).toBeVisible();
     expect(host.terminal).toEqual([]);
 
     await run.click();
@@ -201,7 +201,7 @@ test("Commands Run now distinguishes decline, stale confirmation and a host that
     await host.updateLine("exit 47");
     await card.getByRole("button", { name: "Run command" }).click();
     await expect(sidebar.getByRole("alert").filter({ hasText: /settings changed/i })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Command not started: stale." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Command not started: stale." })).toBeVisible();
     await expect(commandEditor(page).getByRole("textbox", { name: "Command", exact: true })).toHaveValue("exit 47");
     expect(host.terminal).toEqual([]);
 
@@ -261,7 +261,7 @@ for (const reason of ["expired", "unauthorized"] as const) test(`Commands cannot
       await sidebar.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(card).toHaveCount(0);
     }
-    await expect(page.getByRole("status").filter({ hasText: `Command not started: ${reason}.` })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: `Command not started: ${reason}.` })).toBeVisible();
     await expect(host.request("api.commandRunNow", answer, "sidebar")).resolves.toMatchObject({ ok: false });
     expect(host.terminal).toEqual([]);
     expect((await host.events()).filter(row => row.kind === "command")).toEqual([]);
