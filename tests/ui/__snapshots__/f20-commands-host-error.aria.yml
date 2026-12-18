@@ -1,0 +1,45 @@
+- region "Commands":
+  - heading "Commands" [level=3]
+  - paragraph: Run scripts as workstream steps, stage checks or role start conditions.
+  - button "+ New command"
+  - paragraph: "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them."
+  - button /Unit tests Terminal Factory npm run unit could not start Exit code decides · \d+ min · Used by 1/:
+    - strong: Unit tests
+    - text: ""
+  - button /Release check Terminal Development \.\/scripts\/release-check[\d,.]+[hmsp]+ failed · exit 1 · \d+[hmsp]+ Exit code decides · 5 min · Used by 1/:
+    - strong: Release check
+    - text: ""
+  - button /End-to-end tests Terminal Factory npm run e2e timed out · \d+ min Exit code decides · \d+ min · Used by 1/:
+    - strong: End-to-end tests
+    - text: ""
+  - button "Check links Terminal Factory npm run links not run yet Exit code decides · 3 min · Used by 1":
+    - strong: Check links
+    - text: ""
+  - button "Lint Terminal Factory npm run lint not run yet Exit code decides · 5 min · Not used yet":
+    - strong: Lint
+    - text: ""
+  - complementary "Command editor":
+    - strong: Unit tests
+    - button "Close the command"
+    - text: Name
+    - textbox "Name": Unit tests
+    - text: ""
+    - textbox "Command": npm run unit
+    - text: /\d+ \/ \d+ characters · Runs in a new terminal on this Mac using POSIX sh\. Run now uses the project root\. Automated runs use the item’s worktree\. Scope/
+    - combobox "Scope":
+      - option "Factory" [selected]
+      - option "Development"
+      - option "Docs" [disabled]
+      - option "Support" [disabled]
+    - text: Timeout (minutes)
+    - spinbutton "Timeout (minutes)": /\d+/
+    - text: Pass or fail by ·
+    - strong: Exit code decides
+    - text: Script writes a result file
+    - switch "Script writes a result file"
+    - text: Last run could not start 2 h ago Used by
+    - button "Development › Tests pass?"
+    - paragraph: In use in 1 place, so it cannot be removed. Change that first.
+    - button "Remove" [disabled]
+    - button "▷ Run now"
+    - button "Save" [disabled]

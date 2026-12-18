@@ -95,6 +95,26 @@ async function stallEvents() {
     (row.action === "escalated" && row.data?.code === "stalled"));
 }
 
+it("does not reset the running stage's silence clock when a separate Settings command completes", async () => {
+  const tick = watch();
+  await tick();
+  await advance(tick, 4);
+  const before = await items.get(itemId);
+  for (const action of ["started", "finished"] as const) {
+    await events.append({ kind: "command", action, actor: "user", projectId, text: "Manual command", data: {
+      trigger: "manual", commandId: "verify", from: "settings", invocationId: "manual-a",
+      ...(action === "finished" && { outcome: "passed", exitCode: 0, durationMs: 25 }),
+    } }, now);
+  }
+  expect(sendIfIdle).not.toHaveBeenCalled();
+  await advance(tick, 1);
+  const rows = await stallEvents();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ action: "stall-nudged", at: new Date(base + 5 * 60_000).toISOString(), runId });
+  expect(sendIfIdle).toHaveBeenCalledTimes(1);
+  expect(await items.get(itemId)).toEqual(before);
+});
+
 it("nudges at each silent window and escalates once at the third, without counting its own activity", async () => {
   const tick = watch();
   await tick();

@@ -33,12 +33,16 @@ import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
+import { CommandResults } from "./command-results";
+import { ManualCommands } from "./command-manual";
+import { commandReader, commandReviews, commandStorage, registerCommandRuns } from "./commands-api";
 import { Decider } from "./decisions";
 import { createDigester, type DigestService } from "./digest";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
 import { EventLog } from "./event-log";
 import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
+import { createCommandResultFiles } from "./command-result-file";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
 import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
@@ -102,9 +106,10 @@ type ActivateOptions = {
   cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
   /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
   stopCleanup?: StopCleanupPort | null;
+  resultRuntime?: Parameters<typeof createCommandResultFiles>[0]["runtime"];
 };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -187,7 +192,48 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       reconcile: createQuietReconciler({ dir: store.dir, items: workItems, events: eventLog,
         changed: () => { if (!eventLog.onChange) changed(); } }),
     };
-    const commands = new CommandRunner(adapter);
+    const files = await createCommandResultFiles({
+      dir: namespace, runtime: resultRuntime,
+      async checkouts() {
+        const [projects, workspaces] = await Promise.all([factoryProjectRows(orca), adapter.listWorkspaces()]);
+        if (!projects.length || !workspaces.length) throw new Error("Checkout inventory is unavailable.");
+        return [...projects, ...workspaces].flatMap(row => {
+          if (row.hostId && row.hostId !== "local") return [];
+          if (!row.path || !isAbsolute(row.path)) throw new Error("Checkout inventory is incomplete.");
+          return [row.path];
+        });
+      },
+      async verifyRun({ runId, projectId }, cwd) {
+        const run = runId && store.get(runId);
+        if (!run || run.id !== runId || (run.projectId && run.projectId !== projectId)) return false;
+        const lead = store.lead(run.leadAgentId);
+        if (!lead || lead.path !== cwd || lead.projectId && lead.projectId !== projectId) return false;
+        const project = await factoryRoot(adapter, { workspacePath: cwd });
+        if (!project.ok || project.projectId !== projectId) return false;
+        const matches = (await adapter.listWorkspaces()).filter(row => row.id === run.workspaceId);
+        return matches.length === 1 && matches[0].kind === "worktree" && matches[0].path === cwd
+          && matches[0].projectId === projectId && matches[0].hostId === "local";
+      },
+    });
+    const commandResults = new CommandResults(namespace, Date.now, root, files);
+    const commands = new CommandRunner(adapter, Date.now, commandResults, async (workspacePath, expectedRoot) => {
+      const project = await factoryRoot(adapter, { workspacePath });
+      if (!project.ok || project.root !== expectedRoot) throw new Error("Role project changed before command launch.");
+      return project.projectId;
+    });
+    const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
+    const storage = commandStorage(commandResults, factoryWriter);
+    closers.push(() => manualCommands.stop());
+    const recoverCommands = async () => {
+      await commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
+      await workItems.replayCommandAcks((ack) => commandResults.acknowledge(ack));
+    };
+    await recoverCommands().catch(() => log("Automated command state unavailable; unresolved commands remain blocked."));
+    try {
+      await manualCommands.recover();
+      await storage.activate(adapter, log);
+    } catch { log("Command state unavailable. Unreconciled commands remain blocked."); }
+    if (cancelled) throw cancelledError;
     const prChecks = createPrChecks();
     const decider = new Decider({
       dir: namespace, resolveTeam: (projectRoot, name) => resolvePlanTeam(projectRoot, name, () => readPresets(orca)),
@@ -296,8 +342,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
         if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
         const scope = { path, projectRoot: project.root };
+        if (!item.projectId) throw new CommandRefused("unknown-command", commandId, "Project unavailable.");
+        const runId = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item)?.runId;
         const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
-          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream,
+          claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit }, context: {
+            invocationId: randomUUID(), projectId: item.projectId, commandId, ...(runId && { runId }),
+            trigger: effect.type === "run-command" ? "block" : "exit", actor: "conductor", resultPolicy: "configured",
+          } });
         return { kind: "command", handle };
       },
       lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),
@@ -306,6 +358,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
     if (stop) closers.push(engine.onTick("stop-cleanup", stop.recover));
+    closers.push(engine.onTick("command-cleanup", recoverCommands));
     closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log,
       reconcileQuiet: quiet.reconcile },
       recoverFactoryAudit));
@@ -448,7 +501,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
+    }, commands, { commandResults, manualCommands, storage }, stop, workstreamEdits,
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     const previousEventChange = eventLog.onChange;
@@ -628,7 +682,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle">,
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
-  checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
+  checkActive: () => void, commands: CommandRunner,
+  { commandResults, manualCommands, storage }: { commandResults: CommandResults; manualCommands: ManualCommands; storage: ReturnType<typeof commandStorage> },
+  stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
@@ -836,7 +892,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan,
     approvalReads: approvalQueue.reads, resolveStageTeam,
-    retention,
+    retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
@@ -845,7 +901,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const boardMethods = new Set<string>([
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
-    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
+    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands",
     "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
@@ -880,6 +936,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (result.ok) postChanged();
     return toJson(result);
   });
+  const reserved = new Set<string>();
+  const commandRuns = registerCommandRuns(adapter, commandResults, manualCommands, storage, reserved, fromBoard,
+    () => api.panelScope({}), postChanged);
   const settingsReviews = registerSettingsReview(orca.panels, fromBoard, async (command) => {
     const project = await factoryRoot(adapter, { projectId: command.projectId });
     if (!project.ok) throw new Error(project.error.message);
@@ -896,15 +955,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const saved = await updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
-    }, { expectedRevision: command.revision, recheck, audit: {
-      namespace: store.dir, projectId: command.projectId,
-      append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
-        kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
-      }, at),
-    } });
+    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId) });
     if (saved.ok) postChanged();
     return toJson(saved);
-  });
+  }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged));
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
@@ -1070,7 +1124,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     });
   }
   const owner = createOwnerRegistry({
-    approvals, store,
+    approvals, store, commandRunNow: commandRuns.owner,
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: (root, name) => resolvePlanTeam(root, name, () => readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
@@ -1212,11 +1266,12 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
 
   // ----- The agents' `agent-team` command
+  const readCommands = commandReader(adapter, commandResults, "cli");
   const serve: ShimHandler = (request, caller) => {
     const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
@@ -1269,6 +1324,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       readStopReview.dispose();
       workstreamReviews.stop();
       settingsReviews.stop();
+      commandRuns.stop();
       workstreamDrafts.dispose();
       bulkFactoryReview.stop();
       overviewTip.dispose();

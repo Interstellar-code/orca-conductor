@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { checkFactoryRefs, defaultFactorySettings, resolveM6Settings } from "../src/shared/factory-settings";
 import { describeRule, routeItem, type FlowIndex } from "../src/shared/routing";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
@@ -12,7 +12,7 @@ import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
-import { editRoutingRules, readFactorySettings, saveFactorySettings as writeFactorySettings } from "../src/worker/factory-settings";
+import { editRoutingRules, readFactorySettings, saveFactorySettings as writeFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
 
 const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
 const intake = {
@@ -127,6 +127,128 @@ describe("factory settings", () => {
     expect(await saveFactorySettings(root, edited)).toEqual({ ok: true, path: file, settings: edited, source: "file", revision: expect.any(String) });
     expect(await fs.readFile(file, "utf8")).toBe(canonical);
     expect(await fs.readFile(legacy, "utf8")).toBe(malformed);
+  });
+
+  it.each([
+    {
+      label: "legacy",
+      stored: { commands: [{ id: "unit", name: "Unit tests", line: "npm test" }] },
+      raw: { commands: [{ id: "unit", name: "Unit tests", line: "npm test", scope: null, timeoutMinutes: 10 }] },
+    },
+    {
+      label: "M6 with mixed explicit and absent defaults",
+      stored: {
+        commands: [
+          { id: "unit", name: "Unit tests", line: "npm test", scope: null, timeoutMinutes: 10, judge: "exit", resultFile: false },
+          { id: "lint", name: "Lint", line: "npm run lint", scope: null, timeoutMinutes: 10 },
+        ],
+        archive: { keepDays: null, keepAtLeast: 200, evidence: "keep" },
+        uitest: { app: { start: "", waitSeconds: 60 }, testers: [], evidence: { screenshots: "steps", onApproval: true, jevReads: false } },
+        jev: { enabled: false },
+        decisions: { route: { mode: "off", threshold: 0 }, exit: {} },
+      },
+    },
+    {
+      label: "partial M6",
+      stored: {
+        archive: { keepDays: null, keepAtLeast: 200 },
+        uitest: { app: {}, evidence: { recording: false } },
+        jev: { model: "rules", enabled: true },
+      },
+    },
+  ])("preserves $label bytes on a no-op and presence on unrelated edits", async ({ stored, raw }) => {
+    const bytes = Buffer.from(` {\r\n  "version": 1,\r\n  ${JSON.stringify(stored).slice(1, -1)}\r\n}\r\n`);
+    await writeExisting(bytes);
+    const before = await readFactorySettings(root);
+    if (!before.ok) throw new Error(before.error.message);
+    const expected = { ...settings, ...stored, ...raw };
+    expect(before.settings).toStrictEqual(expected);
+    expect(await saveFactorySettings(root, before.settings, before.revision)).toStrictEqual(before);
+    expect(await fs.readFile(file)).toEqual(bytes);
+
+    const after = await updateFactorySettings(root, current => ({ ...current, gates: edited.gates }), { expectedRevision: before.revision });
+    if (!after.ok) throw new Error(after.error.message);
+    const reloaded = await readFactorySettings(root);
+    expect(reloaded).toStrictEqual({ ...after, settings: { ...expected, gates: edited.gates } });
+    const document = JSON.parse(await fs.readFile(file, "utf8"));
+    for (const key of ["commands", "archive", "uitest", "jev", "decisions"] as const) {
+      if (key in expected) expect(document[key]).toStrictEqual(expected[key]);
+      else expect(document).not.toHaveProperty(key);
+    }
+    expect(resolveM6Settings(after.settings)).toStrictEqual(resolveM6Settings(before.settings));
+
+    if (after.settings.commands.length) {
+      const line = "  printf 'done\\n'  ";
+      const revised = await updateFactorySettings(root, current => ({
+        ...current, commands: current.commands.map((command, index) => index === 0 ? { ...command, line } : command),
+      }), { expectedRevision: after.revision });
+      expect(revised).toMatchObject({ ok: true });
+      const { commands } = JSON.parse(await fs.readFile(file, "utf8"));
+      expect(commands).toStrictEqual([{ ...expected.commands[0], line }, ...expected.commands.slice(1)]);
+    }
+  });
+
+  it("keeps damaged app and disabled tester references editable across tester reorder and repair", async () => {
+    const missing = { kind: "command", id: "missing", on: false } as const;
+    const scoped = { kind: "command", id: "scoped", on: true } as const;
+    const skill = { kind: "skill", id: "missing", on: true } as const;
+    const commands = [{ id: "scoped", scope: "docs", name: "Docs", line: "npm run docs" }];
+    await writeExisting(JSON.stringify({ version: 1, commands, uitest: { app: { start: "missing" }, testers: [missing, scoped, skill] } }));
+
+    const reordered = await updateFactorySettings(root, current => ({
+      ...current, gates: edited.gates, uitest: { ...current.uitest, testers: [skill, scoped, missing] },
+    }));
+    expect(reordered).toMatchObject({ ok: true, settings: { gates: edited.gates, uitest: { testers: [skill, scoped, missing] } } });
+    const snapshot = await readFactorySettings(root);
+    if (!snapshot.ok) throw new Error(snapshot.error.message);
+    expect(checkFactoryRefs(snapshot.settings)).toEqual([
+      { code: "unknown_command", id: "missing", path: ["uitest", "app", "start"] },
+      { code: "out_of_scope", id: "scoped", path: ["uitest", "testers", "1", "id"] },
+      { code: "unknown_command", id: "missing", path: ["uitest", "testers", "2", "id"] },
+    ]);
+    const repaired = await updateFactorySettings(root, current => ({
+      ...current, commands: current.commands.map(command => ({ ...command, scope: null })),
+      uitest: { app: { start: "scoped" }, testers: [skill, scoped] },
+    }));
+    if (!repaired.ok) throw new Error(repaired.error.message);
+    expect(await readFactorySettings(root)).toStrictEqual(repaired);
+    expect(checkFactoryRefs(repaired.settings)).toEqual([]);
+  });
+
+  it.each([
+    { label: "moving app damage to a tester", next: { testers: [{ kind: "command" as const, id: "missing", on: false }] } },
+    { label: "moving tester damage to the app", next: { app: { start: "scoped" } } },
+    { label: "replacing a damaged reference with a different id", next: { app: { start: "different" } } },
+    {
+      label: "adding a duplicate disabled tester reference",
+      next: { testers: [{ kind: "command" as const, id: "scoped", on: false }, { kind: "command" as const, id: "scoped", on: false }] },
+    },
+    { label: "changing scoped damage into missing damage" },
+  ])("rejects new damage by $label and preserves bytes", async ({ next }) => {
+    const bytes = JSON.stringify({
+      version: 1,
+      commands: [{ id: "scoped", scope: "docs", name: "Docs", line: "npm run docs" }],
+      uitest: { app: { start: "missing" }, testers: [{ kind: "command", id: "scoped", on: true }] },
+    });
+    await writeExisting(bytes);
+    const result = await updateFactorySettings(root, current => next
+      ? { ...current, uitest: next }
+      : { ...current, commands: [] });
+    expect(result).toEqual(failure("invalid_settings", file));
+    expect(await fs.readFile(file, "utf8")).toBe(bytes);
+  });
+
+  it.each(["remove", "narrow"] as const)("refuses to %s a Factory command referenced by UI testing", async operation => {
+    const bytes = JSON.stringify({
+      version: 1, commands: [{ id: "unit", name: "Unit", line: "npm test" }],
+      uitest: { app: { start: "unit" }, testers: [{ kind: "command", id: "unit", on: false }] },
+    });
+    await writeExisting(bytes);
+    const result = await updateFactorySettings(root, current => ({
+      ...current, commands: operation === "remove" ? [] : current.commands.map(command => ({ ...command, scope: "docs" })),
+    }));
+    expect(result).toEqual(failure("invalid_settings", file));
+    expect(await fs.readFile(file, "utf8")).toBe(bytes);
   });
 
   it("reads the current file, not a cached value", async () => {

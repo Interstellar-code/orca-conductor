@@ -1,4 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { BoardRoute, CommandsView } from "../../shared/board-views";
+import { resultChipText } from "../../shared/command-result";
+import { isRegistered } from "../board/settings/sections";
+import { t } from "../i18n";
+import { call, onChanged } from "../orca";
 import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../shared/capabilities";
 import type { Start } from "../../shared/team";
 import { FieldIssues, Slot } from "./controls";
@@ -50,7 +55,78 @@ export function RoleCapabilities({ role, facts, field, warnings, onChange }: { r
 
 export { agentChangeNote };
 
-export function StartsWhenField({ role, roles, field, onChange }: { role: RoleDraft; roles: RoleDraft[]; field: string; onChange(start: Start | undefined): void }) {
+export type CommandRoute = Extract<BoardRoute, { tab: "settings" }>;
+export type OpenCommands = (route: CommandRoute, projectId: string) => void | Promise<void>;
+
+export function RoleCommands({ id, projectId, open, focus }: { id?: string; projectId?: string; open: OpenCommands; focus?: "new" | "manage" }) {
+  const [view, setView] = useState<Extract<CommandsView, { ok: true }>>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const restore = useRef(focus);
+  const registered = isRegistered("commands");
+  useEffect(() => {
+    if (!registered) return;
+    const refresh = () => {
+      const current = ++generation.current;
+      void call("commands", { projectId }).then(result => {
+        if (generation.current !== current) return;
+        setView(result.ok ? result : undefined);
+        setError(result.ok ? "" : result.error.message);
+      }, reason => {
+        if (generation.current !== current) return;
+        setView(undefined);
+        setError(String(reason));
+      });
+    };
+    refresh();
+    const off = onChanged(refresh);
+    window.addEventListener("focus", refresh);
+    return () => { ++generation.current; off(); window.removeEventListener("focus", refresh); };
+  }, [registered, projectId]);
+  if (!registered) return null;
+  if (!view || projectId && projectId !== view.projectId) return <p className="tz-hint" role="status">{error || t("board.settings.commands.loading")}</p>;
+  const command = view.commands.find(row => row.id === id);
+  const navigate = async (route: CommandRoute) => {
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      if (!projectId) {
+        const current = generation.current;
+        const fresh = await call("commands", {});
+        if (generation.current !== current) return;
+        if (!fresh.ok || fresh.projectId !== view.projectId || fresh.root !== view.root) {
+          setView(fresh.ok ? fresh : undefined);
+          setError(fresh.ok ? t("board.settings.commands.projectChanged") : fresh.error.message);
+          return;
+        }
+      }
+      await open(route, view.projectId);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setBusy(false); }
+  };
+  // Standalone team files put their read-only fields in a disabled fieldset. Navigation remains available.
+  const link = (create: boolean) => <a className="btn sm ghost" href="#commands" aria-disabled={busy}
+    ref={node => {
+      if (node && restore.current === (create ? "new" : "manage")) {
+        restore.current = undefined;
+        node.focus();
+      }
+    }}
+    onClick={event => {
+      event.preventDefault();
+      void navigate({ tab: "settings", section: "commands", ...(create ? { new: true } : { command: command?.id }) });
+    }}>{t(create ? "board.settings.commands.pickerNew" : "board.settings.commands.manage")}</a>;
+  return <div className="tz-field">
+    {command?.last && <span className="tz-hint">{t("board.settings.commands.last")}: {resultChipText(command.last)}</span>}
+    {!projectId && <span className="tz-hint" title={view.root} style={{ overflowWrap: "anywhere" }}>{t("board.settings.commands.project", { root: view.root })}</span>}
+    <div className="row wrap">{link(true)}{link(false)}</div>
+    {error && <span className="tz-hint tz-hint-warn" role="alert">{error}</span>}
+  </div>;
+}
+
+export function StartsWhenField({ role, roles, field, onChange, openCommands }: { role: RoleDraft; roles: RoleDraft[]; field: string; onChange(start: Start | undefined): void; openCommands: OpenCommands }) {
   const start = role.start ?? { kind: "lead" as const };
   const others = roles.filter((entry) => entry !== role);
   return <Slot field={field} label="Starts when">
@@ -68,6 +144,7 @@ export function StartsWhenField({ role, roles, field, onChange }: { role: RoleDr
       <label>Condition <textarea value={start.text} onChange={(event) => onChange({ ...start, text: event.target.value })} /></label>
       <label>Checked by <select value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></label>
       {start.check === "command" ? <label>Command <input value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></label> : null}
+      {start.check === "command" && <RoleCommands id={start.command} open={openCommands} />}
     </> : null}
   </Slot>;
 }

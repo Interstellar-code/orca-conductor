@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { checkFactoryRefs, defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, routingConditionKey, RoutingRuleSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { validateStateFile } from "../shared/paths";
 import { PROJECT_DIR } from "../shared/team";
 import { isTimestamp } from "../shared/work-items";
@@ -53,6 +53,8 @@ export type RoutingEdit = { action: "add"; rule: unknown } | { action: "remove";
 interface SettingsSaveAudit {
   namespace: string;
   projectId: string;
+  removal?: { commandId: string; operationId: string };
+  settleRemoval?(projectId: string, commandId: string, committed: boolean, operationId: string): Promise<void>;
   section?: "intake";
   append(intent: Pick<SettingsSaveIntent, "operationId" | "at" | "projectId" | "section">): Promise<unknown>;
 }
@@ -61,6 +63,8 @@ const settingsIntentSchema = z.strictObject({
   version: z.literal(1),
   operationId: z.uuid(),
   projectId: z.string().min(1),
+  removalId: z.string().min(1).optional(),
+  priorRevision: z.string().min(1).optional(),
   section: z.literal("intake").optional(),
   at: z.string().refine(isTimestamp),
   file: z.strictObject({ dev: z.string(), ino: z.string(), birth: z.string() }),
@@ -69,7 +73,7 @@ const settingsIntentSchema = z.strictObject({
 type SettingsSaveIntent = z.infer<typeof settingsIntentSchema>;
 
 type SettingsSaveStep = { result: FactorySettingsSaveResult; intent?: undefined }
-  | { result?: FactorySettingsSaveResult; intent: SettingsSaveIntent };
+  | { result?: FactorySettingsSaveResult; intent: SettingsSaveIntent; aborted?: boolean };
 
 type Location = { ok: true; path: string; directory: BigIntStats } | Failure<"read_failed">;
 type Inspection = { ok: true; settings: FactorySettings; revision: string } | { ok: true; projectDirMissing: boolean } | Failure<ReadErrorCode>;
@@ -169,6 +173,16 @@ async function saveAt(
   const settings = validateSettings(changed);
   if (typeof settings === "string") return failure(settings, path);
   if (isDeepStrictEqual(previous, settings)) return { ok: true, path, source, settings: previous, revision };
+  // Match each existing issue once, ignoring tester order but not app vs tester use.
+  const issues = checkFactoryRefs(settings);
+  if (issues.length) {
+    const existing = checkFactoryRefs(previous);
+    for (const { code, id, path: field } of issues) {
+      const match = existing.findIndex(issue => issue.code === code && issue.id === id && issue.path[1] === field[1]);
+      if (match < 0) return failure("invalid_settings", path);
+      existing.splice(match, 1);
+    }
+  }
   const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
   const conditionCounts = new Map<string, number>();
   for (const { when } of settings.routing.rules) {
@@ -182,8 +196,12 @@ async function saveAt(
   }
   await options.recheck?.();
   let writtenRevision = "";
+  let checking = false;
+  let refused: Failure | undefined;
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir(dirname(path));
+    const directory = await lstat(dirname(path), { bigint: true });
+    if (!directory.isDirectory()) return failure("read_failed", path);
     const document: Partial<FactorySettings> = { ...settings };
     for (const key of M5_SETTINGS_KEYS) {
       if (isDeepStrictEqual(settings[key], FactorySettingsSchema.shape[key].parse(undefined))) delete document[key];
@@ -192,9 +210,25 @@ async function saveAt(
     await writeAtomic(path, json, async (stagedFile) => {
       writtenRevision = revisionOf(json, await lstat(stagedFile, { bigint: true }));
       await beforeReplace?.(stagedFile);
-    });
-  } catch {
-    return failure("write_failed", path);
+      checking = true;
+      await options.recheck?.();
+      checking = false;
+      const [latest, parent, staged] = await Promise.all([
+        inspect(path), lstat(dirname(path), { bigint: true }), inspect(stagedFile),
+      ]);
+      if (!latest.ok) refused = latest;
+      else if (("revision" in latest ? latest.revision : "defaults") !== revision
+        || directory.dev !== parent.dev || directory.ino !== parent.ino || directory.birthtimeNs !== parent.birthtimeNs
+        || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure("stale_revision", path);
+      if (refused) throw new Error(refused.error.message);
+    }, !!options.audit?.removal);
+  } catch (error) {
+    if (checking) throw error;
+    if (options.audit?.removal && writtenRevision && !refused) {
+      const after = await inspect(path);
+      if (!after.ok || ("revision" in after && after.revision === writtenRevision)) return failure("event_failed", path);
+    }
+    return refused ?? failure("write_failed", path);
   }
   return { ok: true, path, settings, source: "file", revision: writtenRevision };
 }
@@ -221,8 +255,28 @@ async function withAuditLock<T>(namespace: string, work: () => Promise<T>): Prom
   }
 }
 
+const auditPath = (namespace: string, path: string) => join(namespace, `settings-save-${createHash("sha256").update(path).digest("hex")}.json`);
+
+export async function removalAuditProjects(namespace: string) {
+  const projects = new Set<string>();
+  for (const name of await readdir(namespace)) if (/^settings-save-[a-f0-9]{64}\.json$/.test(name)) {
+    const intent = await readIntent(join(namespace, name));
+    if (intent?.removalId) projects.add(intent.projectId);
+  }
+  return projects;
+}
+
+export async function recoverRemovalAudit(root: string, audit: SettingsSaveAudit) {
+  const location = await locate(root);
+  if (!location.ok) throw new Error(location.error.message);
+  const intent = await readIntent(auditPath(audit.namespace, location.path));
+  if (!intent?.removalId) return;
+  const replay = await updateFactorySettings(root, current => current, { audit });
+  if (!replay.ok) throw new Error("Command removal recovery could not verify the settings save.");
+}
+
 async function saveWithAudit(path: string, edit: SettingsEdit, options: SettingsWriteOptions, audit: SettingsSaveAudit): Promise<FactorySettingsSaveResult> {
-  const journal = join(audit.namespace, `settings-save-${createHash("sha256").update(path).digest("hex")}.json`);
+  const journal = auditPath(audit.namespace, path);
   for (;;) {
     const step = await withAuditLock(audit.namespace, async (): Promise<SettingsSaveStep> => {
       let pending: SettingsSaveIntent | undefined;
@@ -230,6 +284,11 @@ async function saveWithAudit(path: string, edit: SettingsEdit, options: Settings
         pending = await readIntent(journal);
         if (pending && !pending.committed && !isDeepStrictEqual(pending.file, await fileIdentity(path))) {
           // A byte-for-byte identical edit is not evidence that our staged file landed.
+          if (pending.removalId) {
+            const current = await inspect(path);
+            if (current.ok && "revision" in current && current.revision === pending.priorRevision) return { intent: pending, aborted: true };
+            return { result: failure("read_failed", path) };
+          }
           await unlink(journal);
           pending = undefined;
         }
@@ -240,23 +299,30 @@ async function saveWithAudit(path: string, edit: SettingsEdit, options: Settings
       const prepared: { intent?: SettingsSaveIntent } = {};
       let result: FactorySettingsSaveResult | undefined;
       if (!pending) {
-        result = await saveAt(path, edit, options, async (stagedFile) => {
-          const file = await fileIdentity(stagedFile);
-          if (!file) throw new Error("Missing staged settings file.");
-          const intent: SettingsSaveIntent = {
-            version: 1, operationId: randomUUID(), at: new Date().toISOString(),
-            projectId: audit.projectId, section: audit.section, file, committed: false,
-          };
-          await writeAtomic(journal, `${JSON.stringify(intent)}\n`);
-          prepared.intent = intent;
-        });
+        try {
+          result = await saveAt(path, edit, options, async (stagedFile) => {
+            const file = await fileIdentity(stagedFile);
+            if (!file) throw new Error("Missing staged settings file.");
+            const intent: SettingsSaveIntent = {
+              version: 1, operationId: audit.removal?.operationId ?? randomUUID(), at: new Date().toISOString(),
+              projectId: audit.projectId, section: audit.section, file, committed: false,
+              ...(audit.removal && { removalId: audit.removal.commandId, priorRevision: options.expectedRevision }),
+            };
+            await writeAtomic(journal, `${JSON.stringify(intent)}\n`, undefined, !!audit.removal);
+            prepared.intent = intent;
+          });
+        } finally {
+          // A lost rename acknowledgement is not proof of failure. Keep the landed file's intent for replay.
+          if (!result?.ok && result?.error.code !== "event_failed" && prepared.intent
+            && !isDeepStrictEqual(prepared.intent.file, await fileIdentity(path))) await unlink(journal);
+        }
         if (!result.ok || !prepared.intent) return { result };
         pending = prepared.intent;
       }
       if (!pending.committed) {
         pending.committed = true;
         try {
-          await writeAtomic(journal, `${JSON.stringify(pending)}\n`);
+          await writeAtomic(journal, `${JSON.stringify(pending)}\n`, undefined, !!pending.removalId);
         } catch {
           return { result: failure("event_failed", path) };
         }
@@ -268,7 +334,11 @@ async function saveWithAudit(path: string, edit: SettingsEdit, options: Settings
     const intent = step.intent;
     try {
       // appendOnce acquires the same namespace lock; never call it while holding that lock.
-      await audit.append(intent);
+      if (intent.removalId) {
+        if (!audit.settleRemoval || intent.projectId !== audit.projectId) return failure("event_failed", path);
+        await audit.settleRemoval(intent.projectId, intent.removalId, !step.aborted, intent.operationId);
+      }
+      if (!step.aborted) await audit.append(intent);
       await withAuditLock(audit.namespace, async () => {
         if ((await readIntent(journal))?.operationId === intent.operationId) await unlink(journal);
       });

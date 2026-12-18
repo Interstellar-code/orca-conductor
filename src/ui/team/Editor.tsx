@@ -13,7 +13,7 @@ import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, RuntimeEdi
 import type { DocSession } from "./doc";
 import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, type CandidateDraft, type Draft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { useHistory } from "./history";
-import { agentChangeNote, RoleCapabilities, StartsWhenField } from "./RoleFields";
+import { agentChangeNote, RoleCapabilities, StartsWhenField, type OpenCommands } from "./RoleFields";
 import { StartModal } from "./StartModal";
 import { Wizard } from "./Wizard";
 import { checkDraft, issuePlace, roleWarningLines, skillAgentName, type Check, type Issue } from "./validate";
@@ -214,6 +214,11 @@ function ModeCards({ value, onChange }: { value: TeamMode; onChange(mode: TeamMo
 }
 
 
+const openCommands: OpenCommands = async (route, projectId) => {
+  const result = await call("openBoard", { projectId, route });
+  if (!result.ok) throw new Error(result.error.message);
+};
+
 function RoleCard({ role, roles, facts, scan, index, onChange, onDuplicate, onRemove }: { role: RoleDraft; roles: RoleDraft[]; facts: CapabilityFacts; scan: SkillsScan | null; index: number; onChange(role: RoleDraft, group: string): void; onDuplicate(): void; onRemove(): void }) {
   const [agentNote, setAgentNote] = useState<string | null>(null);
   const field = `roles.${index}`;
@@ -242,7 +247,7 @@ function RoleCard({ role, roles, facts, scan, index, onChange, onDuplicate, onRe
       <Slot field={`${field}.folders`} label={t("editor.role.folders")} hint={t("editor.role.foldersHint")}>
         <FolderChips folders={role.folders} invalid={hasError(folderIssues)} onChange={(folders) => onChange({ ...role, folders }, `${field}.folders`)} />
       </Slot>
-      <StartsWhenField role={role} roles={roles} field={`${field}.start`} onChange={(start) => onChange({ ...role, start }, `${field}.start`)} />
+      <StartsWhenField role={role} roles={roles} field={`${field}.start`} openCommands={openCommands} onChange={(start) => onChange({ ...role, start }, `${field}.start`)} />
       <Slot field={`${field}.instructions`} label={t("editor.role.instructions")}>
         <GrowText value={role.instructions} rows={3} placeholder={t("editor.role.instructionsPlaceholder")} onChange={(instructions) => onChange({ ...role, instructions }, `${field}.instructions`)} />
       </Slot>
@@ -414,7 +419,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   }, 30);
 
   if (wizard && !isPreset) {
-    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} scan={scan} outside={outside} back={false}
+    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} scan={scan} outside={outside} back={false} openCommands={openCommands}
       onReload={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onCancel={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onSave={async (next) => {

@@ -11,6 +11,7 @@ import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../ki
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
 import { cleanRuntime, withRoleFallback, withRoleRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
 import { RoleFallback } from "./role/fallback";
+import { RoleCommands, type OpenCommands } from "./RoleFields";
 import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
@@ -23,6 +24,8 @@ export interface PanelProps {
   facts: CapabilityFacts;
   scan: SkillsScan | null;
   projectId?: string;
+  openCommands: OpenCommands;
+  focusPicker?: "new" | "manage";
   /** The team's other roles, for "Starts when". */
   others: readonly RoleDraft[];
   /** The draft differs from the member as it is in the team. */
@@ -89,7 +92,7 @@ function CapabilityRow({ kind, role, facts, warnings, onChange }: {
 }
 
 /** Starts when: three pill choices, then the fields of the chosen kind. Stores the same Start the select used to. */
-function StartsWhen({ role, others, onChange }: { role: RoleDraft; others: readonly RoleDraft[]; onChange(start: Start | undefined): void }) {
+function StartsWhen({ role, others, onChange, projectId, openCommands, focusPicker }: Pick<PanelProps, "projectId" | "openCommands" | "others" | "focusPicker"> & { role: RoleDraft; onChange(start: Start | undefined): void }) {
   const start = role.start ?? { kind: "lead" as const };
   const peers = others.filter((entry) => entry !== role);
   const pick = (kind: Start["kind"]) => onChange(kind === "after" ? { kind: "after", roles: [], result: "done" } : kind === "condition" ? { kind: "condition", text: "", check: "command", command: undefined } : undefined);
@@ -113,6 +116,7 @@ function StartsWhen({ role, others, onChange }: { role: RoleDraft; others: reado
       <Field label="Condition"><GrowText value={start.text} onChange={(text) => onChange({ ...start, text })} placeholder="For example: the fixer has pushed a change, and the unit tests pass." /></Field>
       <Field label="Checked by"><select className="tz-select" value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></Field>
       {start.check === "command" ? <Field label="Command"><input className="tz-input" value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></Field> : null}
+      {start.check === "command" && <RoleCommands id={start.command} projectId={projectId} open={openCommands} focus={focusPicker} />}
     </> : <p className="tz-hint">{peers.length ? "No prerequisite: the lead starts this role whenever a request needs it." : "After another role needs a second role in the team."}</p>}
   </div>;
 }
@@ -174,7 +178,7 @@ export function RolePanel(props: PanelProps) {
           <FolderChips folders={panel.draft.folders} onChange={(folders) => onChange({ ...panel.draft, folders })} />
           <p className="tz-hint">Where it works. Empty: the whole project.</p>
         </div>
-        <StartsWhen role={panel.draft} others={others} onChange={(start) => onChange({ ...panel.draft, start })} />
+        <StartsWhen role={panel.draft} others={others} projectId={projectId} openCommands={props.openCommands} focusPicker={props.focusPicker} onChange={(start) => onChange({ ...panel.draft, start })} />
         <Field label="Instructions"><GrowText value={panel.draft.instructions} onChange={(instructions) => onChange({ ...panel.draft, instructions })} placeholder={t("editor.role.instructionsPlaceholder")} /></Field>
       </> : null}
       {panel.kind === "cand" ? <>

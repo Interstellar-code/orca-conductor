@@ -1,12 +1,13 @@
 import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, type StepResult } from "../shared/engine";
 import { endRun, type ModelRef, type Run } from "../shared/collab";
+import { commandDetail, commandVerdict, type CommandResult } from "../shared/command-block";
 import { evaluateStageExit } from "../shared/exit-checks";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { checkWaiter, prepareWaiters, readCapacity, resolveDemand, slotReason, stageTeamRef, waitingCandidates,
   type CapacityAdmission, type CapacityDenial, type ResolveStageTeam } from "./capacity";
-import { CommandRefused, type CommandRunner } from "./commands";
+import { CommandRefused, CommandStartDeferred, type CommandRunner } from "./commands";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { StartHoldError, readPause, startAllowed, startHold, type ReconcileQuiet } from "./start-hold";
@@ -16,7 +17,9 @@ import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
 import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
-import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowLease, FlowSave, LeadLimited, WorkItems } from "./work-items";
+import { FlowRevisionMismatchError, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
+  type FlowSave, type LeadLimited, type WorkItems } from "./work-items";
+import { WorkLockBusyError } from "./work-lock";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
@@ -36,7 +39,7 @@ type EngineObservation = EngineInput
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
   | ({ type: "orphaned-stage"; detail: string; leadId?: string } & EffectIdentity)
   | ({ type: "plan-approval-refused"; detail: string } & EffectIdentity)
-  | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
+  | ({ type: "exit-command-result"; command: string } & CommandResult & EffectIdentity)
   | { type: "rejected-plan"; effectId: string; detail: string; at?: string }
   | { type: "skip-plan-gate"; at?: string };
 export type EngineProject = Pick<FlowSet, "flows" | "settings"> & {
@@ -138,6 +141,7 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
       }
     }
     if (effect.started && receipt?.kind === "command" && commands) {
+      if (receipt.handle.context?.trigger === "manual") return null;
       const result = await commands.poll(receipt.handle);
       if (!result) return null;
       if (effect.type === "run-command") return { ...key, ...result, type: "command-result" };
@@ -191,6 +195,17 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
   const inFlight = new Set<string>();
+  const pendingCancellations = new Map<string, () => Promise<void>>();
+
+  async function cancelUnstarted(id: string, cancel: () => Promise<void>) {
+    try {
+      await cancel();
+      pendingCancellations.delete(id);
+    } catch (error) {
+      pendingCancellations.set(id, cancel);
+      if (!(error instanceof WorkLockBusyError)) throw error;
+    }
+  }
 
   function mirror() {
     return mirroring ??= items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at)).finally(() => { mirroring = undefined; });
@@ -392,8 +407,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (command && (!effect?.started || effect.type !== "evaluate-exit" || effect.how !== "command"
         || effect.id !== command.effectId || effect.visit !== command.visit || flow?.visit !== command.visit || flow.takenOver)) return item;
       const signal: EngineInput = input.type === "exit-command-result" ? {
-        ...input, type: "exit-result", result: input.timedOut || input.exitCode === null ? "unclear" : input.exitCode === 0 ? "pass" : "fail",
-        detail: input.exitCode === null ? `${input.command} did not return an exit code` : `${input.command} exited ${input.exitCode}`,
+        ...input, type: "exit-result", result: commandVerdict(input), detail: commandDetail(input.command, input),
       } : input;
       const result = step(context, observed, signal);
       if (owner) {
@@ -402,10 +416,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         decided.operationId = `owner-decision:${owner.operationId}`;
         decided.data = { ...decided.data, operationId: owner.operationId };
       }
-      if (command && result.state !== observed) result.events.unshift({ operationId: `${command.effectId}:exit-command:finished`, at,
+      if (command && signal.type === "exit-result" && result.state !== observed) result.events.unshift({
+        operationId: `${command.effectId}:exit-command:finished`, at,
         kind: "command", action: command.timedOut ? "timed-out" : "finished", actor: "conductor",
-        text: signal.type === "exit-result" ? signal.detail : command.command, runId: flow?.awaiting?.runId,
-        data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs } });
+        text: signal.detail, runId: flow?.awaiting?.runId,
+        data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs,
+          ...(command.fileVerdict && { fileVerdict: signal.result }) } });
       if (input.type === "resume" && result.state?.pendingHandoff && flow?.held) {
         result.state = { ...result.state, pendingHandoff: { ...result.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
       }
@@ -568,7 +584,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
-    if (!start || inFlight.has(id)) return;
+    if (!start || inFlight.has(id) || pendingCancellations.has(id)) return;
     inFlight.add(id);
     try {
       let deferred: LeadLimited | undefined;
@@ -636,7 +652,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         const launched = effect.type === "start-stage" && !intent ? { ...flow, clockFrom: at } : flow;
         await save(id, launched, item.status, at, { expectedRevision: revision,
           launch: { effectId: effect.id, visit: effect.visit, at, successorRunId, kickoffAgents: demand?.agents } });
-        return { item: { ...item, flow: launched }, effect, project: current, admittedAt: at, recovering, canStart, invalidSettings,
+        return { item: { ...item, flow: launched }, effect, project: current, admittedAt: at, launchRevision: revision + 1, recovering, canStart, invalidSettings,
           intent, resolvedTeam: demand?.resolvedTeam, ...options };
       });
       if (!reservation) {
@@ -682,6 +698,18 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           try {
             receipt = await start(reservation);
           } catch (error) {
+            if (error instanceof CommandStartDeferred && "launchRevision" in reservation && effect.type !== "start-stage") {
+              const { item, admittedAt, launchRevision } = reservation;
+              await cancelUnstarted(id, () => error.cancel(async () => {
+                try {
+                  await items.setFlowState(id, item.flow, item.status, clock(), { expectedRevision: launchRevision,
+                    cancelCommandLaunch: { effectId: effect.id, visit: effect.visit, at: admittedAt } });
+                } catch (stale) {
+                  if (!(stale instanceof FlowRevisionMismatchError)) throw stale;
+                }
+              }));
+              return;
+            }
             if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
             refusal = error.message;
             if (error instanceof StageRefused) stageRefusal = error.code;
@@ -861,6 +889,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         const fence = recoverOwnerFence(item);
         if (fence) await attempt(() => fence);
       }
+    }
+    for (const [id, cancel] of pendingCancellations) {
+      await attempt(() => cancelUnstarted(id, cancel));
     }
     if (!await attempt(recoverQuiet)) {
       if (replacement) await restoreOwnerFences(await items.all());

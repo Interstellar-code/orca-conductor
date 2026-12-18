@@ -2,6 +2,10 @@ export interface CommandResult {
   exitCode: number | null;
   timedOut: boolean;
   durationMs: number;
+  /** First final observation, not the time of a later persistence retry. */
+  completedAt?: string;
+  fileVerdict?: "pass" | "fail" | "unclear";
+  summary?: string;
 }
 
 export interface CommandOutcome {
@@ -9,8 +13,20 @@ export interface CommandOutcome {
   next: "yes" | "no" | "next" | "stop" | "warn" | "fallback";
 }
 
+export function commandVerdict(result: CommandResult): CommandOutcome["result"] {
+  if (result.timedOut || result.exitCode === null) return "unclear";
+  return result.fileVerdict ?? (result.exitCode === 0 ? "pass" : "fail");
+}
+
+export function commandDetail(name: string, result: CommandResult): string {
+  if (result.timedOut) return `${name} timed out`;
+  if (result.exitCode === null) return `${name} did not return an exit code`;
+  if (result.fileVerdict) return `${name} result file: ${commandVerdict(result)} (exit ${result.exitCode})`;
+  return `${name} exited ${result.exitCode}`;
+}
+
 export function commandOutcome(mode: "check" | "run", onFail: "stop" | "warn", result: CommandResult): CommandOutcome {
-  const verdict = result.timedOut || result.exitCode === null ? "unclear" : result.exitCode === 0 ? "pass" : "fail";
+  const verdict = commandVerdict(result);
   if (mode === "run") return { result: verdict, next: verdict === "pass" ? "next" : onFail };
   return { result: verdict, next: verdict === "pass" ? "yes" : verdict === "fail" ? "no" : "fallback" };
 }
@@ -20,10 +36,11 @@ const captureExit = `if sh -c "$1"; then status=0; else status=$?; fi
 printf '\\n[conductor:cmd:%s] exit %s\\n' "$2" "$status"`;
 
 /** Pass the text as data to the outer POSIX shell; only the isolated inner shell interprets it. */
-export function wrapLine(line: string, token: string): string {
+export function wrapLine(line: string, token: string, resultPath?: string): string {
   if (!markerToken.test(token)) throw new Error("Invalid command marker token.");
   const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
-  return `sh -c ${quote(captureExit)} conductor-command ${quote(line)} ${quote(token)}`;
+  const wrapper = resultPath ? `export CONDUCTOR_RESULT_FILE="$3"\n${captureExit}` : `unset CONDUCTOR_RESULT_FILE\n${captureExit}`;
+  return `sh -c ${quote(wrapper)} conductor-command ${quote(line)} ${quote(token)}${resultPath ? ` ${quote(resultPath)}` : ""}`;
 }
 
 /** Chunks are raw output, not lines; a final newline proves the exit code has arrived in full. */

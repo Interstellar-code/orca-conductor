@@ -627,7 +627,14 @@ for (const width of BOARD_WIDTHS) {
       }
       if (scenario === "edit-start-panel-no-link") await expect(inspector.getByRole("button", { name: /Settings › Intake/ })).toHaveCount(0);
       if (scenario === "edit-start-panel") await expect(inspector.getByRole("button", { name: /Settings › Intake/ })).toBeVisible();
-      await expect(page.locator("body")).not.toContainText(/Jev|Remind you after|Manage in Settings/);
+      await expect(page.locator("body")).not.toContainText(/Jev|Remind you after/);
+      if (scenario === "edit-command-check" || scenario === "edit-command-run") {
+        await expect(inspector.getByRole("button", { name: "+ New command in Settings…" })).toBeEnabled();
+        await expect(inspector.getByRole("button", { name: "Manage in Settings →" })).toBeEnabled();
+        await expect(inspector).not.toContainText("Last run:");
+      } else {
+        await expect(inspector.getByRole("button", { name: "Manage in Settings →" })).toHaveCount(0);
+      }
       await expectNoSideScroll(page);
       await expectLook(page, inspector, `board-workstreams-${scenario}-${width}.png`);
       expect(errors).toEqual([]);

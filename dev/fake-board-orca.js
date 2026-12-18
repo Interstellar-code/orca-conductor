@@ -14,6 +14,8 @@ import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { fixtureNow, fixtureTeamFiles, flowFixtures, longStageModel } from "./board-workstreams-fixtures";
 import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacity";
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
+import { commandRoute, commandNow } from "./board-commands-fixtures";
+import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const root = `/fixtures/${projectId}`;
@@ -72,6 +74,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   }
   const openedAt = Date.now();
   const requested = params.get("scenario");
+  const commandsRoute = commandRoute(requested ?? "");
+  if (commandsRoute) Date.now = () => Date.parse(commandNow);
+  const commandRequests = window.__commandRequests = [];
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
   const overview = directOverview || (params.get("tab") === "overview" && params.get("feature") === "overview");
   const overviewScenario = overview && Object.hasOwn(OVERVIEW_FIXTURES, requested) ? requested : "board";
@@ -97,9 +102,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let failTeamPresets = params.has("failTeamPresets");
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const editCase = requested?.startsWith("edit-") ? requested
-    : requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
+    : commandsRoute || requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
   const teamFiles = params.has("longStageModel") ? fixtureTeamFiles.map(entry => entry.title === "plan-build"
     ? { ...entry, team: { ...entry.team, lead: { ...entry.team.lead, model: longStageModel } } } : entry) : fixtureTeamFiles;
+  const withTeamExit = flow => requested === "picker-links-team-stage"
+    ? { ...flow, blocks: flow.blocks.map(block => block.id === "build" ? { ...block, exit: { by: "command", command: "unit" } } : block) }
+    : flow;
   const edit = editCase ? fakeWorkstreamEdit(editCase, workstreamProject, workstreams().flows, teamFiles) : null;
   const withSkillBlock = (flow) => scenario.startsWith("ws-block-skill-") ? { ...flow, blocks: flow.blocks.map((block) => block.id === "build" && block.kind === "team" ? { ...block, skills: [scenario === "ws-block-skill-missing" ? "missing-stage-skill" : "impeccable"] } : block) } : flow;
   const listeners = new Map();
@@ -222,13 +230,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const skillsGood = scenario === "skills-rescan-timeout" ? boardSkillsView("skills-board") : skillsView;
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
-  const roleAssignment = scenario.startsWith("role-fallback") ? {
+  const pickerRole = requested === "picker-links-role-start";
+  const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
+  const skillsTeams = pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -238,9 +247,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
-  const notifyRoute = notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  const commandHost = commandsRoute ? fakeBoardCommands(requested, settingsFor(workstreamProject.projectId), {
+    flows: requested === "commands-unreadable-flow" ? [{ id: "broken", flow: null }] : workstreams().flows,
+    teams: teamFiles,
+  }, () => emit("changed", { runs: [] })) : null;
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
   let bulkBusy = false;
@@ -250,7 +263,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   window.__boardRequests = requests;
   window.__overviewRequests = overviewRequests;
   window.__boardFixture = {
-    scenario, projects: fixture.projects, notifyRoute,
+    scenario, projects: fixture.projects, notifyRoute: commandsRoute ? boardRoute : notifyRoute,
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
@@ -289,10 +302,25 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
+        const commandCall = commandMethods.has(name);
+        if (commandCall || input?.command) commandRequests.push({ name, input });
+        if (commandCall && window.__commandsWorker) return window.__commandsWorker(name, input);
+        if (commandCall && commandsRoute && window.__settingsWorker) return window.__settingsWorker(name, input);
         if (window.__settingsWorker && ["api.factorySettings", "api.settingsReview", "api.cancelSettingsReview", "api.openConductorPanel"].includes(name)
             && !(name === "api.settingsReview" && scenario === "notifications-save-fails")) return window.__settingsWorker(name, input);
+        if (commandHost) {
+          if (name === "api.factorySettings" && input.projectId === workstreamProject.projectId) return commandHost.settings();
+          if (commandCall || name === "api.settingsReview" && input.command || name === "api.cancelSettingsReview" || name === "api.openConductorPanel") return commandHost.request(name, input);
+        }
+        if (name === "api.commands") return { ok: true, projectId: workstreamProject.projectId, root: `/fixtures/${workstreamProject.projectId}`,
+          revision: "fixture", live: false, capabilities: { runNow: false, runNowReason: "unauthorized", resultFile: false }, commands: [] };
         if (edit?.has(name)) {
           const result = await edit.request(name, input);
+          if (name === "api.workstreamEditContext" && result.ok && commandHost) {
+            result.commands = commandHost.rows().map(row => ({ ...row, kind: "terminal" }));
+            const development = result.flows.development;
+            if (development) development.flow = withTeamExit(development.flow);
+          }
           if (name === "api.workstreamEditContext" && result.ok && scenario.startsWith("ws-block-skill-")) {
             const development = result.flows.development;
             if (development) development.flow = withSkillBlock(development.flow);
@@ -491,7 +519,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (!config.ok) return config;
             const installed = input.projectId === workstreamProject.projectId;
             if (installed && edit?.unavailable) return edit.unavailable();
-            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows().map((row) => row.id === "development" ? { ...row, flow: withSkillBlock(row.flow) } : row) ?? workstreams().flows) : [],
+            return { ok: true, projectId: config.projectId, root: config.root, flows: installed ? (edit?.rows().map((row) => row.id === "development" ? { ...row, flow: withTeamExit(withSkillBlock(row.flow)) } : row) ?? workstreams().flows) : [],
               bad: installed ? edit?.bad ?? [] : [], presets: FLOW_PRESETS.map(({ flow: _flow, ...preset }) => ({ ...preset, installed })) };
           }
           case "api.workstreams":

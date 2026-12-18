@@ -5,6 +5,7 @@ import type { FactorySettings } from "../shared/factory-settings";
 import { defaultNotifications, notifyAction, notifyText, publicWhyText, summaryText, type OutboxEntry } from "../shared/notify";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { compareTimestamps, EVENT_ID, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import { isManualCommandEvent } from "../shared/run-command";
 import { writeAtomicSync } from "./atomic-write";
 import type { EventLog } from "./event-log";
 import type { GithubClient, GithubClientOptions } from "./github";
@@ -149,6 +150,7 @@ export function createNotifier(deps: NotifierDeps) {
     if (!events.length) return;
     const queued = new Set(state.outbox.map(({ id }) => id));
     for (const event of events) {
+      if (isManualCommandEvent(event)) continue;
       const action = notifyAction(event);
       if (!action || queued.has(event.id)) continue;
       const settings = event.projectId ? await deps.readSettings(event.projectId) : undefined;

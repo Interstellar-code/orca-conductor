@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { settingsMessage, settingsPathEntry, validateSettingsPatches, type SettingsPatch, type SettingsPath } from "../../../shared/board-settings";
 import { toJson } from "../../../shared/json";
 import type { SettingsDraft } from "../../../shared/settings-review";
-import type { BoardTab } from "../../../shared/board-views";
+import type { BoardTab, CommandsView } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { call, orca } from "../../orca";
 import { RefreshEpoch } from "../../panel/use-polled";
@@ -22,10 +22,15 @@ export function SettingsTab({ scope, route, go, refreshKey, hasTab }: BoardTabPr
   const projectId = "projectId" in scope ? scope.projectId : null;
   const requested = route.tab === "settings" ? route.section : undefined;
   const section = SETTINGS_SECTIONS.find(({ id }) => id === requested)?.id ?? SETTINGS_SECTIONS[0]!.id;
-  return <section className="stack bs-settings">{!projectId ? <><SettingsHeader /><p>Settings belong to one project. Pick a project in the header.</p></> : <RefreshEpoch.Provider value={refreshKey}><ProjectSettings key={projectId} projectId={projectId} section={section} go={go} hasWorkstreams={hasTab("workstreams")} /></RefreshEpoch.Provider>}</section>;
+  return <section className="stack bs-settings">{!projectId ? <><SettingsHeader /><p>Settings belong to one project. Pick a project in the header.</p></> : <RefreshEpoch.Provider value={refreshKey}><ProjectSettings key={projectId} projectId={projectId} route={route} section={section} go={go} hasWorkstreams={hasTab("workstreams")} /></RefreshEpoch.Provider>}</section>;
 }
-function ProjectSettings({ projectId, section, go, hasWorkstreams }: { projectId: string; section: string; go: BoardGo; hasWorkstreams: boolean }) {
+function ProjectSettings({ projectId, route, section, go, hasWorkstreams }: { projectId: string; route: BoardTabProps["route"]; section: string; go: BoardGo; hasWorkstreams: boolean }) {
   const { value, error, retry } = useSettingsRead(projectId, () => call("factorySettings", { projectId }));
+  const [lastGood, setLastGood] = useState<Extract<NonNullable<typeof value>, { ok: true }> | null>(null);
+  useEffect(() => { if (value?.ok) setLastGood(value); }, [value]);
+  const commands = section === "commands";
+  const commandCache = useRef<Extract<CommandsView, { ok: true }> | null>(null);
+  const display = value?.ok ? value : lastGood;
   const storageKey = `board-settings-draft:${projectId}`;
   const [patches, setPatches] = useState<SettingsPatch[]>(() => { try { const stored = sessionStorage.getItem(storageKey); return stored ? JSON.parse(stored) as SettingsPatch[] : []; } catch { return []; } });
   const [waiting, setWaiting] = useState(false);
@@ -65,6 +70,35 @@ function ProjectSettings({ projectId, section, go, hasWorkstreams }: { projectId
   }
   return <><SettingsHeader>{canOpen && <button type="button" className="btn sm" onClick={() => { setOpenError(null); void call("settingsOpenFile", { projectId }).then(result => { if (!result.ok) setOpenError(result.error ?? "Could not open factory.json."); }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason))); }}>Open factory.json</button>}</SettingsHeader>
     {openError && <p className="bs-alert" role="alert">{openError}</p>}{failure && <ReadError retry={retry}>{failure.message}{failure.path && <div><code>{failure.path}</code></div>}</ReadError>}{error && <ReadError retry={retry}>Could not load settings: {error}</ReadError>}{!value && !error && <p className="small muted" role="status">Loading settings…</p>}
-    {value?.ok && <>{value.source === "defaults" && <p className="bs-note">No factory.json yet. These are the defaults.</p>}<div className="bs-layout"><nav className="bs-nav" aria-label="Settings sections">{SETTINGS_GROUPS.map(group => { const items = SETTINGS_SECTIONS.filter(item => item.group === group.id); return items.length > 0 && <div className="bs-nav-group" key={group.id}><h3>{group.title}</h3>{items.map(item => <button key={item.id} type="button" className="bs-nav-item" aria-current={section === item.id ? "page" : undefined} onClick={() => go({ tab: "settings", section: item.id })}>{item.title}{patches.some(patch => settingsPathEntry(patch.path)?.section === item.id) && <span className="bs-dot" aria-label="Unsaved changes" />}</button>)}</div>; })}</nav><div className="bs-panel"><div className="bs-panel-content">{SETTINGS_SECTIONS.map(({ id, Component }) => id === section && <Component key={id} projectId={projectId} settings={value.settings} decisions={value.decisions} go={go} hasWorkstreams={hasWorkstreams} draft={draft} disabled={waiting} />)}</div><div className="bs-bar"><span role="status">{waiting ? "Waiting for your confirmation in the Conductor sidebar." : `${patches.length ? `${patches.length} ${patches.length === 1 ? "change" : "changes"} not saved. ` : ""}${message || (!patches.length ? "No changes." : "")}`}</span>{waiting ? <><button className="btn sm" type="button" onClick={() => void orca().plugin.request("api.openConductorPanel", {}).catch(() => setMessage("Could not open the Conductor sidebar."))}>Open Conductor sidebar</button><button className="btn sm" type="button" onClick={() => void orca().plugin.request("api.cancelSettingsReview", { projectId }).catch((reason: unknown) => setMessage(String(reason)))}>Cancel</button></> : <><button className="btn sm" type="button" disabled={!patches.length} onClick={() => void discard()}>Discard</button><button className="btn sm primary" type="button" disabled={!patches.length || !validation?.ok} onClick={() => void propose()}>Review changes</button></>}</div></div></div></>}
+    {display && <>{display.source === "defaults" && <p className="bs-note">No factory.json yet. These are the defaults.</p>}
+      <div className="bs-layout">
+        <nav className="bs-nav" aria-label="Settings sections">{SETTINGS_GROUPS.map(group => {
+          const items = SETTINGS_SECTIONS.filter(item => item.group === group.id);
+          return items.length > 0 && <div className="bs-nav-group" key={group.id}><h3>{group.title}</h3>
+            {items.map(item => <button key={item.id} type="button" className="bs-nav-item" aria-current={section === item.id ? "page" : undefined}
+              onClick={() => go({ tab: "settings", section: item.id })}>{item.title}
+              {patches.some(patch => settingsPathEntry(patch.path)?.section === item.id) && <span className="bs-dot" aria-label="Unsaved changes" />}
+            </button>)}
+          </div>;
+        })}</nav>
+        <div className="bs-panel">
+          <div className="bs-panel-content">{(commands || value?.ok) && SETTINGS_SECTIONS.map(({ id, Component }) => id === section &&
+            <Component key={id} projectId={projectId} settings={display.settings} decisions={display.decisions} go={go}
+              hasWorkstreams={hasWorkstreams} draft={draft} disabled={waiting || commands && !!patches.length}
+              route={route} commandCache={commandCache} readOnly={!!failure || !!error} refreshSettings={retry} />)}
+          </div>
+          {(!commands || patches.length > 0) && <div className="bs-bar">
+            <span role="status">{waiting ? "Waiting for your confirmation in the Conductor sidebar." : `${patches.length ? `${patches.length} ${patches.length === 1 ? "change" : "changes"} not saved. ` : ""}${message || (!patches.length ? "No changes." : "")}`}</span>
+            {waiting ? <>
+              <button className="btn sm" type="button" onClick={() => void orca().plugin.request("api.openConductorPanel", {}).catch(() => setMessage("Could not open the Conductor sidebar."))}>Open Conductor sidebar</button>
+              <button className="btn sm" type="button" onClick={() => void orca().plugin.request("api.cancelSettingsReview", { projectId }).catch((reason: unknown) => setMessage(String(reason)))}>Cancel</button>
+            </> : <>
+              <button className="btn sm" type="button" disabled={!patches.length} onClick={() => void discard()}>Discard</button>
+              <button className="btn sm primary" type="button" disabled={!patches.length || !validation?.ok} onClick={() => void propose()}>Review changes</button>
+            </>}
+          </div>}
+        </div>
+      </div>
+    </>}
   </>;
 }

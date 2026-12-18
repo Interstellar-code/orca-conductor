@@ -8,6 +8,7 @@ import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
+import { commandHandleSchema } from "./commands";
 import type { FactoryWriteEvent } from "./factory-writer";
 import { acquireWorkLock, assertWorkstreamWriteAdmitted, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
 
@@ -105,9 +106,7 @@ const flowLaunchSchema = z.strictObject({
   kickoffAgents: z.array(id).optional(),
   receipt: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional(), skillWarnings: id.optional() }),
-    z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
-      terminalId: id, token: id, line: id, startedAt: ordinal, timeoutMinutes: z.int().positive(),
-    }) }),
+    z.strictObject({ kind: z.literal("command"), handle: commandHandleSchema }),
   ]).optional(),
 });
 export type FlowLaunch = z.infer<typeof flowLaunchSchema>;
@@ -119,6 +118,7 @@ export interface FlowCommit {
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
+  cancelCommandLaunch?: Pick<FlowLaunch, "effectId" | "visit" | "at">;
   attachRunId?: string | null;
   gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
@@ -138,10 +138,14 @@ class PendingGateActionError extends Error {
   }
 }
 
+const commandAckSchema = z.strictObject({ projectId: id, itemId: id, effectId: id, visit: id, commandId: id, invocationId: id });
+export type CommandAcknowledgment = z.infer<typeof commandAckSchema>;
+
 const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
+  commandAcks: z.array(commandAckSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
   gateIntent: gateIntentSchema.optional(),
   gateActions: z.record(id, gateActionSchema).optional(),
@@ -707,10 +711,40 @@ export class WorkItems {
         visit.runId = runId;
       }
       const pending = normalized?.pendingEffect;
+      if (commit?.cancelCommandLaunch) {
+        const { effectId, visit, at } = commit.cancelCommandLaunch;
+        const prior = record.flowLaunch;
+        const effect = item.flow?.pendingEffect;
+        if (!prior || prior.receipt || prior.effectId !== effectId || prior.visit !== visit || prior.at !== at
+          || item.flow?.visit !== visit || !effect || effect.id !== effectId || effect.visit !== visit || effect.started
+          || !(effect.type === "run-command" ? effect.source !== "inline" : effect.type === "evaluate-exit" && effect.how === "command")) {
+          throw new FlowRevisionMismatchError();
+        }
+        delete record.flowLaunch;
+        return true;
+      }
       const launch = commit?.launch ?? record.flowLaunch;
       const matches = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
       if (commit?.launch && !matches) throw new Error("The launch does not belong to the current effect and visit.");
       const nextLaunch = matches ? flowLaunchSchema.parse(launch) : undefined;
+      // The exact receipt and its completion leave the item in the same atomic replacement.
+      const prior = record.flowLaunch;
+      const effect = item.flow?.pendingEffect;
+      const context = prior?.receipt?.kind === "command" ? prior.receipt.handle.context : undefined;
+      if (context && prior && effect?.started && !matches && prior.effectId === effect.id && prior.visit === effect.visit
+        && item.flow?.visit === effect.visit && item.projectId === context.projectId && commit?.events) {
+        const block = context.trigger === "block" && effect.type === "run-command" && effect.source !== "inline"
+          && effect.command === context.commandId;
+        const exit = context.trigger === "exit" && effect.type === "evaluate-exit" && effect.how === "command"
+          && effect.runId === context.runId;
+        if ((block || exit) && commit.events.some(({ event, operationId }) =>
+          event.kind === "command" && event.actor === "conductor" && (event.action === "finished" || event.action === "timed-out")
+          && event.data?.command === context.commandId && operationId === (block
+            ? `engine:${id}:${item.flow!.seq + 1}:0` : `${effect.id}:exit-command:finished`))) {
+          (record.commandAcks ??= []).push({ itemId: id, projectId: context.projectId, commandId: context.commandId,
+            invocationId: context.invocationId, effectId: effect.id, visit: effect.visit });
+        }
+      }
       if (commit && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
         && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
       if (nextLaunch) record.flowLaunch = nextLaunch;
@@ -734,6 +768,27 @@ export class WorkItems {
       }
       return true;
     });
+  }
+
+  async replayCommandAcks(settle: (ack: CommandAcknowledgment) => Promise<void>): Promise<void> {
+    for await (const { item, commandAcks } of this.records()) {
+      if (!commandAcks?.length) continue;
+      for (const ack of commandAcks) {
+        if (ack.itemId !== item.id || ack.projectId !== item.projectId) throw new Error("Command acknowledgment owner mismatch.");
+        await settle(ack); // Takes work.lock itself. Replaying a settled acknowledgment is harmless.
+      }
+      const lock = await acquireWorkLock(this.dir, this.lockOptions);
+      try {
+        const record = await this.requireRecord(item.id);
+        const pending = record.commandAcks;
+        if (!pending) continue;
+        const remaining = pending.filter((ack) => !commandAcks.some((prior) => isDeepStrictEqual(ack, prior)));
+        if (remaining.length === pending.length) continue;
+        if (remaining.length) record.commandAcks = remaining;
+        else delete record.commandAcks;
+        await this.write(record, true);
+      } finally { await lock.release(); }
+    }
   }
 
   async *pendingFlowEvents(): AsyncGenerator<{ itemId: string; entry: PendingFlowEvent }> {
@@ -814,7 +869,7 @@ export class WorkItems {
     }
     item.updatedAt = now;
     existing.revision++;
-    await this.write(existing, durable);
+    await this.write(existing, durable || !!existing.commandAcks?.length);
     return { item, changed: true };
   }
 }

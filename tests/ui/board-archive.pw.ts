@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type {} from "../../dev/board-harness";
 import type { ArchiveDetail } from "../../src/shared/board-views";
-import { openBoardPage } from "./board-harness";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectNoSideScroll } from "./harness";
 
 type HarnessRequests = { __boardRequests: { name: string; input: { q?: string; cursor?: string; endedAfter?: string } }[] };
@@ -245,6 +245,50 @@ test("Archive keeps readable detail when item, journey and events are unavailabl
     await expect(panel.getByText(/^No .* recorded$/)).toHaveCount(0);
   }
 });
+
+const verdictAt = "2026-12-08T10:12:00Z";
+const commandDecisions: ArchiveDetail["decisions"] = [
+  { at: verdictAt, text: "Unit result file: fail (exit 0)", result: "fail", by: "result file" },
+  { at: verdictAt, text: "Smoke result file: pass (exit 7)", result: "pass", by: "result file" },
+  { at: verdictAt, text: "Deploy result file: unclear (exit 0)", result: "unclear", by: "result file" },
+  { at: verdictAt, text: "Lint exited 0", result: "pass", by: "exit code" },
+];
+
+for (const theme of ["dark", "light"] as const) {
+  test(`Archive attributes command verdicts to their actual source (${theme})`, async ({ page }, testInfo) => {
+    await page.addInitScript(decisions => {
+      Object.defineProperty(window, "orca", {
+        configurable: true,
+        set(frame: Window["orca"]) {
+          const request = frame.plugin.request.bind(frame.plugin);
+          frame.plugin.request = async <T>(name: string, input?: unknown, options?: { timeoutMs?: number }): Promise<T> => {
+            const result = await request<T>(name, input, options);
+            return name === "api.archiveDetail" && result ? { ...result, decisions } : result;
+          };
+          Object.defineProperty(window, "orca", { value: frame });
+        },
+      });
+    }, commandDecisions);
+    const errors = await openBoardPage(page, { tab: "archive", production: true, theme });
+    await page.evaluate(() => window.__boardFixture.routeTo({ tab: "archive", run: "R41" }));
+    const tab = page.getByRole("tab", { name: "Decisions and checks" });
+    await tab.click();
+    const panel = page.getByRole("tabpanel", { name: "Decisions and checks" });
+    for (const width of [...BOARD_WIDTHS, 720]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      for (const { text, result, by } of commandDecisions) {
+        const row = panel.locator(".ba-entry").filter({ has: page.getByText(text, { exact: true }) });
+        await expect(row.getByText(result, { exact: true })).toBeVisible();
+        await expect(row.getByText(new RegExp(`^by ${by} · `))).toBeVisible();
+      }
+      await expect(panel.getByText("pass", { exact: true })).toHaveCount(2);
+      await expectNoSideScroll(page);
+      await panel.screenshot({ path: testInfo.outputPath(`archive-command-verdicts-${theme}-${width}.png`), animations: "disabled" });
+    }
+    expect(errors).toEqual([]);
+  });
+}
 
 test("Archive formats the note and expands or collapses a long preview", async ({ page }) => {
   const note = "# Intake through Orca automations\n\n**Checks passed**\n\n"

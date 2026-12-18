@@ -7,6 +7,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { ApprovalError } from "../shared/approvals";
 import { CLIENT_BIN, CLIENT_HELP } from "../shared/client-help";
+import { resultChipText } from "../shared/command-result";
 import { formatFlowCounts } from "../shared/flow-presets";
 import type { IntakeRequestResult } from "../shared/intake";
 import { INTAKE_EXIT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, intakeSendNumbersSchema, type IntakeAddResult, type IntakeExitCode } from "../shared/intake";
@@ -30,6 +31,8 @@ import type { DigestService } from "./digest";
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
   api: Api;
+  /** Unlike frame refresh, listing must never maintain history or invalidate approvals. */
+  readCommands?: Api["commands"];
   digest?: Pick<DigestService, "command">;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
@@ -716,6 +719,29 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
 
   switch (command) {
     case "digest": return handleDigest(deps.digest, parsed);
+    case "commands": {
+      const input = request.input;
+      if (!input || typeof input !== "object" || !("args" in input) || Object.keys(input).length !== 1 ||
+        !Array.isArray(input.args) || input.args.some(arg => typeof arg !== "string") ||
+        words.length !== 1 || words[0] !== "list" || isBlankFlag(flags.project) ||
+        (flags.json !== undefined && flags.json !== true) || Object.keys(flags).some(flag => flag !== "project" && flag !== "json") ||
+        input.args.filter(arg => /^--project(?:=|$)/.test(arg)).length > 1) {
+        return fail(`Use ${CLIENT_BIN} commands list [--project <id|path>] [--json].`);
+      }
+      if (!deps.readCommands) return fail("The command list is unavailable.");
+      const view = await deps.readCommands(factorySelector(request.cwd, text(flags.project)));
+      if (!view.ok) {
+        const { code, message } = view.error;
+        const reason = code === "error" ? "Could not read command history." : message;
+        return { isError: true, text: reason, data: { ok: false, error: { code, message: reason } } };
+      }
+      const commands = view.commands.map(({ id, name, scope, last, usedBy }) => ({
+        id, name, scope, last, usedBy: usedBy.some(use => use.kind === "unreadable") ? null : usedBy.length,
+      }));
+      return ok(commands.length ? commands.map(({ id, name, scope, last, usedBy }) =>
+        `${id} · ${name} · ${scope ?? "Factory"} · ${resultChipText(last)} · ${usedBy === null ? "Used by could not be checked" : `Used by ${usedBy}`}`)
+        : ["No commands."], { ok: true, projectId: view.projectId, commands });
+    }
     case "approval-records": {
       const project = text(flags.project);
       if (words.length || Object.keys(flags).some((flag) => flag !== "project") || (flags.project !== undefined && !project)) {

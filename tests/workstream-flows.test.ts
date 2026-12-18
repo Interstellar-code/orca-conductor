@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -167,7 +167,14 @@ describe("project workstreams", () => {
     const bytes = await readFile(custom, "utf8");
     expect(await api.installFlowPreset({ ...selector, preset: "development", id: "chosen" })).toMatchObject({ ok: false, error: { code: "exists" } });
     expect(await api.saveFlow({ ...selector, id: "chosen", flow: draft })).toMatchObject({ ok: false, error: { code: "owner_unverified" } });
+    const config = join(root, ".conductor", "factory.json");
+    expect(await api.installFlowPreset({ ...selector, preset: "support" })).toMatchObject({ ok: false, error: { code: "invalid_flow" } });
+    expect(await readdir(folder(root))).toEqual(["chosen.flow.json"]);
     expect(await readFile(custom, "utf8")).toBe(bytes);
+    await expect(readFile(config)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const commands = [{ id: "e2e", name: "End-to-end tests", line: "npm run e2e", timeoutMinutes: 10, scope: null }];
+    await writeFile(config, JSON.stringify({ ...defaultFactorySettings(), commands }));
     const contenders = await Promise.all([api.installFlowPreset({ ...selector, preset: "support" }), api.installFlowPreset({ ...selector, preset: "support" })]);
     expect(contenders.filter((result) => result.ok)).toHaveLength(1);
     expect(contenders.filter((result) => !result.ok)).toEqual([expect.objectContaining({ error: expect.objectContaining({ code: "exists" }) })]);

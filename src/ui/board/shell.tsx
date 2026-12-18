@@ -5,7 +5,7 @@ import { Button, Empty } from "../kit";
 import { LeaveGuardContext, requestMove, type LeaveChoice, type LeaveGuard } from "./leave-guard";
 import { reduce, type BoardAction, type BoardState } from "./router";
 import { BoardTabBar } from "./tab-bar";
-import { readyTabs, type BoardGo, type BoardScope, type BoardTabs } from "./tabs";
+import { isTeamReturn, readyTabs, type BoardGo, type BoardScope, type BoardTabs } from "./tabs";
 import { BoardLimitsContext, useBoardLimits } from "./use-limits";
 
 function LeaveDialog({ message, choose }: { message: string; choose(choice: LeaveChoice): void }) {
@@ -59,17 +59,23 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
   useEffect(() => () => { resolveChoice.current?.("keep-editing"); }, []);
 
   const { route, back } = navigation;
-  const guarded = (action: () => void) => {
+  const suspended = back?.from === "teams" && isTeamReturn(back.snapshot) ? back.snapshot : null;
+  const guarded = (action: () => void, restoring = false) => {
     if (moving.current) return;
-    if (!guard.current?.dirty) { action(); return; }
+    let active = guard.current;
+    if (!restoring && suspended && (suspended.resume.dirty || suspended.resume.panelDirty)) {
+      const team = t("board.settings.commands.discardTeam");
+      active = { ...active, dirty: true, message: active?.dirty ? `${active.message} ${team}` : team };
+    }
+    if (!active?.dirty) { action(); return; }
     moving.current = true;
-    void requestMove(guard.current, (message) => new Promise<LeaveChoice>((resolve) => {
+    void requestMove(active, (message) => new Promise<LeaveChoice>((resolve) => {
       resolveChoice.current = resolve;
       setPrompt(message);
     }), action).finally(() => { moving.current = false; });
   };
   const changeScope = (change: () => void, projectId?: string) => guarded(() => {
-    if (projectId && "projectId" in route && route.projectId && route.projectId !== projectId) {
+    if (suspended || (projectId && "projectId" in route && route.projectId && route.projectId !== projectId)) {
       setNavigation({ route: { tab: route.tab }, back: null });
       setViews((previous) => ({ ...previous, [route.tab]: undefined }));
     }
@@ -93,11 +99,18 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
         }
       }
     };
-    if (action.type === "go" && route.tab === "settings" && action.route.tab === "settings") navigate();
-    else guarded(navigate);
+    if (action.type === "go" && action.from === "teams" && route.tab === "teams"
+      && action.route.tab === "settings" && action.route.section === "commands" && isTeamReturn(action.snapshot)) {
+      if (!moving.current && "projectId" in scope && scope.projectId === action.snapshot.wizard.projectId) navigate();
+      return;
+    }
+    // Ordinary settings share a patch draft. Commands use a separate, revision-bound proposal.
+    if (action.type === "go" && route.tab === "settings" && action.route.tab === "settings"
+      && route.section !== "commands" && action.route.section !== "commands") navigate();
+    else guarded(navigate, action.type === "back");
   };
   const go: BoardGo = (target, options) => move(options
-    ? { type: "go", route: target, from: options.from, snapshot: views[options.from] }
+    ? { type: "go", route: target, from: options.from, snapshot: options.snapshot ?? views[options.from] }
     : { type: "go", route: target }, options?.resetView);
   const inbound = useRef({ go, changeScope });
   useLayoutEffect(() => { inbound.current = { go, changeScope }; });

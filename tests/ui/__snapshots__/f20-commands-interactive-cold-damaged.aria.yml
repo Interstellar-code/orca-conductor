@@ -1,0 +1,10 @@
+- heading "Factory settings" [level=2]
+- paragraph:
+  - text: What runs on a schedule, where work comes from, and where it stops for you. Saved in
+  - code: .conductor/factory.json
+  - text: in this project. You confirm every change in the Conductor sidebar.
+- button "Open factory.json"
+- alert:
+  - text: The settings could not be read.
+  - code: /fixtures/web/.conductor/factory.json
+  - button "Retry"

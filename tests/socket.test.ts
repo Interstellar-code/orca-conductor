@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { currentFile, rootKey, socketOwner, socketPath } from "../src/shared/paths";
 import type { ShimRequest } from "../src/shared/ipc";
-import type { OrcaAdapter } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi, type Api } from "../src/worker/api";
 import { handleClient } from "../src/worker/client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "../src/worker/client-install";
@@ -20,6 +20,8 @@ import type { GrantRequestView } from "../src/shared/views";
 import { CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
 import { handleOwnerAction } from "../src/worker/client";
+import { CommandResults } from "../src/worker/command-results";
+import { commandReader } from "../src/worker/commands-api";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -159,6 +161,43 @@ describe.skipIf(uid === undefined)("the commands", () => {
       limits.stop();
       server.close();
     }
+  });
+
+  it("lists saved commands over the CLI socket in text and JSON, but cannot run them", async () => {
+    const home = join(base, "home");
+    const root = join(base, "checkout");
+    const namespace = join(home, "state");
+    mkdirSync(home, { mode: 0o700 });
+    mkdirSync(namespace, { mode: 0o700 });
+    mkdirSync(join(root, ".conductor"), { recursive: true });
+    writeFileSync(join(root, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, commands: [{ id: "unit", name: "Unit tests", line: "echo 'not part of the list'" }],
+    }));
+    const adapter = new OrcaAdapter({
+      host: { call: async () => ({ projects: [{ id: "p", path: root, hostId: "local" }] }) },
+    } as unknown as OrcaWorker);
+    const results = new CommandResults(namespace, Date.now, home);
+    const api = createApi({ adapter, store: new Store(namespace), workItems: new WorkItems(namespace), eventLog: new EventLog(namespace),
+      settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
+    const run = await command("orca-conductor", join(base, "plugin"));
+    const socket = join(base, "commands.sock");
+    const server = await serve(socket, async (line) => JSON.stringify(await handleClient(JSON.parse(line) as ShimRequest, {
+      api, readCommands: commandReader(adapter, results, "cli"), lastReply: async () => null, send: async () => false,
+      state: () => null, workspaces: async () => [],
+    })));
+    const env = { HOME: home, ORCA_CONDUCTOR_SOCKET: socket };
+    try {
+      expect(await run(["commands", "list", "--project", "p"], env, 15_000, undefined, root))
+        .toEqual({ code: 0, out: "unit · Unit tests · Factory · not run yet · Used by 0\n", err: "" });
+      const json = await run(["commands", "list", "--project", "p", "--json"], env, 15_000, undefined, root);
+      expect(json).toMatchObject({ code: 0, err: "" });
+      expect(JSON.parse(json.out)).toEqual({ ok: true, projectId: "p",
+        commands: [{ id: "unit", name: "Unit tests", scope: null, usedBy: 0, last: null }],
+      });
+      const denied = await run(["commands", "run", "unit"], env, 15_000, undefined, root);
+      expect(denied).toMatchObject({ code: 1, out: "", err: expect.stringContaining("commands list") });
+      expect(await results.executions()).toEqual([]);
+    } finally { server.close(); }
   });
 
   it("agent-team honors explicit response exit codes without changing output streams", async () => {

@@ -9,7 +9,10 @@ import { validateFlow, type FlowProblem } from "../shared/workstream-validate";
 import type { OrcaAdapter } from "./adapter";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
-import { readPresets, teamFiles } from "./teams";
+import { commandUses } from "../shared/command-uses";
+import { checkFlowSelection, projectCommandDependencies, withCommandReferences } from "./command-references";
+import type { CommandResults } from "./command-results";
+import { readPresets, teamFiles, withPresetSelection } from "./teams";
 import type { EventLog } from "./event-log";
 import type { ConfirmedFlowReconcile, ReconcileResult } from "./flow-sync";
 import type { FlowSave, WorkItems } from "./work-items";
@@ -52,6 +55,7 @@ const publicImpact = <T,>({ root: _root, name: _name, draft: _draft, ...impact }
 
 type WorkstreamEditDeps = {
   adapter: OrcaAdapter;
+  commandResults?: Pick<CommandResults, "snapshot">;
   workItems: Pick<WorkItems, "all" | "engineRouteEntries">;
   writes?: {
     items: Pick<WorkItems, "withFlowLock">;
@@ -87,7 +91,7 @@ function dependentProblems(id: string, old: Flow, next: Flow, siblings: readonly
   return problems;
 }
 
-export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes }: WorkstreamEditDeps) {
+export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes, commandResults }: WorkstreamEditDeps) {
   async function preview(project: Extract<Awaited<ReturnType<typeof factoryRoot>>, { ok: true }>, op: z.infer<typeof impactSchema>["op"], baseDigest?: string | null) {
       const { projectId, root } = project;
       const scope = { projectId, projectPath: root };
@@ -155,7 +159,7 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
       if (review && root !== review.root) return stale();
       const admit = review?.admit;
       try {
-        return await writes.items.withFlowLock(async (save, lease) => {
+        return await withPresetSelection(adapter.orca, () => withCommandReferences(root, recheck => writes.items.withFlowLock(async (save, lease) => {
           if (!lease) throw new Error("Workstream saving needs the live namespace lock.");
           await assertWorkstreamWriteAdmitted(writes.namespace, writes.stateRoot, { projectId, workstream: id });
           const op = { kind: "save" as const, id, flow };
@@ -173,7 +177,8 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
             return latest.ok ? { ok: false as const, code: "damaged" as const, message: "The workstream changed or cannot be read. Review it again." } : latest;
           }
           if (review) await review.recheck();
-          const view = await saveWorkstreamFlow(project, id, flow, flowTeamResolver(root), { baseDigest, admit });
+          const view = await saveWorkstreamFlow(project, id, flow, flowTeamResolver(root), { baseDigest, admit },
+            { recheck, checkSelection: checkFlowSelection.bind(null, adapter.orca) });
           if (!view.ok) {
             admit?.();
             const latest = await preview(project, op, baseDigest);
@@ -203,7 +208,7 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
             eventError = eventError ? `${eventError} ${message}` : message;
           }
           return { ok: true as const, view, returned, eventError };
-        });
+        })));
       } catch (error) {
         return {
           ok: false as const,
@@ -259,9 +264,10 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
       const settings = await readFactorySettings(root);
       if (!settings.ok) return settings;
       try {
-        const [catalog, files, presets] = await Promise.all([
-          readWorkstreamCatalog(root), teamFiles(root), readPresets(adapter.orca),
+        const [catalog, files, presets, results] = await Promise.all([
+          readWorkstreamCatalog(root), teamFiles(root), readPresets(adapter.orca), commandResults?.snapshot(project.projectId),
         ]);
+        const refs = { ...projectCommandDependencies(catalog, files, presets), settings: settings.settings };
         const teams = [
           ...files.flatMap(({ file, title, team }) => team ? [{ name: title, source: "file" as const, file, lead: team.lead, roles: team.roles }] : []),
           ...presets.map(({ id, team }) => ({ name: teamTitle(team), source: "preset" as const, id, lead: team.lead, roles: team.roles })),
@@ -271,7 +277,8 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
           flows: Object.fromEntries(catalog.files.map(({ id, flow, digest, modifiedAt }) => [id, { flow, digest, modifiedAt }])),
           bad: catalog.bad,
           teams,
-          commands: settings.settings.commands.map((command) => ({ ...command, kind: "terminal" as const, last: null })),
+          commands: settings.settings.commands.map(command => ({ ...command, kind: "terminal" as const,
+            last: results?.get(command.id)?.last ?? null, usedBy: commandUses(command.id, refs) })),
           decisionPoints: resolveDecisionPoints(settings.settings).map(({ id, name, fallback }) => ({ id, label: name, fallback })),
           gates: settings.settings.gates,
           links: { intake: true, decisions: true },

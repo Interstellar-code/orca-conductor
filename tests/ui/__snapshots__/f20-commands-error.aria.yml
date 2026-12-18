@@ -1,0 +1,3 @@
+- alert:
+  - text: Could not read the commands.
+  - button "Retry"

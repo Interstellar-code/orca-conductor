@@ -64,6 +64,28 @@ describe("board team files", () => {
     await expect(readFile(join(root, file))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("allows unrelated edits to existing role references, but refuses newly scoped role commands", async () => {
+    const base = PRESET_TEAMS[0]!.team;
+    const starts = (command: string) => ({ ...base, roles: base.roles.map((role, index) => index ? role : {
+      ...role, start: { kind: "condition", text: "ready", check: "command", command },
+    }) });
+    await mkdir(join(root, ".conductor", "teams"), { recursive: true });
+    const path = join(root, file);
+    await writeFile(path, JSON.stringify(starts("existing")));
+    await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: [
+      { id: "scoped", name: "Scoped check", line: "npm test", scope: "support" },
+    ] }));
+    const current = await readBoardTeamFile(project(), file);
+    if (!current.ok) throw new Error("read failed");
+    const unrelated = current.text + "\n";
+    const saved = await saveBoardTeamFile(options(), { file, text: unrelated, baseDigest: current.digest });
+    if (!saved.ok) throw new Error(JSON.stringify(saved));
+    const replacement = JSON.stringify(starts("scoped"));
+    expect(await saveBoardTeamFile(options(), { file, text: replacement, baseDigest: saved.digest }))
+      .toMatchObject({ ok: false, error: "invalid", errors: [expect.stringContaining("Factory scope")] });
+    expect(await readFile(path, "utf8")).toBe(unrelated);
+  });
+
   it("rejects noncanonical and unsafe create names", async () => {
     for (const name of ["example:stream", "Example", "has space", "con", "aux", "bad.", "-bad"]) {
       expect(await saveBoardTeamFile(options(), { file: `.conductor/teams/${name}.team.json`, text, create: true }))

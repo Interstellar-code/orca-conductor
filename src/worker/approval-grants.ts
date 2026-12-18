@@ -3,6 +3,7 @@ import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { userInfo } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
+import type { CommandRunAnswer, CommandRunDecision } from "../shared/board-views";
 import { ApprovalError, canonicalJson, digestBrief, type ApprovalErrorCode, type ApprovalPrincipal, type ApprovalRecord, type ApprovalState } from "../shared/approvals";
 import type { PendingBrief, PlanProvenance } from "../shared/collab";
 import { toJson } from "../shared/json";
@@ -98,21 +99,26 @@ const schemas = {
   retry: z.strictObject({ ...factoryVisit, escalatedAt: visit.visitAt }),
   reopen: z.strictObject({ ...factoryVisit, actionId: id }),
 };
-export type OwnerActionName = keyof typeof schemas;
-export const OWNER_ACTION_NAMES = Object.freeze(Object.keys(schemas) as OwnerActionName[]);
+type PreparedActionName = keyof typeof schemas;
+export type OwnerActionName = PreparedActionName | "commandRunNow";
+// Panel-only command approvals use a separate, single-use token, never a CLI challenge.
+const challengeActions = Object.keys(schemas) as PreparedActionName[];
+export const OWNER_ACTION_NAMES = Object.freeze([...challengeActions, "commandRunNow"] as const);
+const commandAnswer = z.strictObject({ projectId: id, requestId: z.uuid(), token: z.uuid(), approve: z.boolean() });
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
-type OwnerInput<K extends OwnerActionName> = z.output<(typeof schemas)[K]>;
+type OwnerInput<K extends PreparedActionName> = z.output<(typeof schemas)[K]>;
 type FactoryEffectName = "pauseAsOwner" | "resume" | "gateDecide" | "retry" | "reopen" | "returnToFactory";
 type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "takeOverCard" | "answerDecision" | "routeCard" | FactoryEffectName;
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 type QueuePanelResult = ApprovalResult & ({ ok: true } | { code: ApprovalErrorCode });
 export type OwnerApi = {
-  [K in OwnerActionName]: K extends QueueActionName
+  [K in PreparedActionName]: K extends QueueActionName
     ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<QueuePanelResult>
     : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
       : K extends "returnToFactory" ? { lands: "block" | "inbox" } : Record<string, unknown>>>;
 } & {
+  commandRunNow(input: CommandRunAnswer): Promise<CommandRunDecision>;
   pendingGrants(input?: Record<never, never>): Promise<GrantRequestView[]>;
   denyGrantRequest(input: { requestId: string }): Promise<OwnerResult>;
   boardGrantStatus(input: { projectId: string }): Promise<{ expiresAt: string } | null>;
@@ -141,6 +147,10 @@ export interface ApprovalQueueRegistry {
 }
 
 interface RegistryDeps {
+  commandRunNow?: {
+    panelOnly: true;
+    claim(answer: CommandRunAnswer, panel: string): (() => Promise<CommandRunDecision>) | null;
+  };
   approvals: ApprovalService;
   store: Pick<Store, "lead" | "leadRun" | "updateIndex">;
   queue?: ApprovalQueueRegistry;
@@ -164,7 +174,7 @@ interface RegistryDeps {
 }
 
 interface PreparedAction {
-  action: OwnerActionName;
+  action: PreparedActionName;
   target: string;
   detail: string;
   projectId: string;
@@ -182,13 +192,17 @@ interface Challenge {
   timer: ReturnType<typeof setTimeout>;
 }
 
-export type OwnerRequestResult = OwnerResult<{ requestId: string; action: OwnerActionName; target: string; expiresAt: string; digest?: string }>;
+export type OwnerRequestResult = OwnerResult<{ requestId: string; action: PreparedActionName; target: string; expiresAt: string; digest?: string }>;
 type RegistryResult<T extends object = Record<string, unknown>> = OwnerResult<T> & { approvalResult?: ApprovalResult };
 const redeemInput = z.strictObject({ requestId: id, code: z.string().max(64) });
-const requestInput = z.strictObject({ action: z.enum(OWNER_ACTION_NAMES), input: z.unknown() });
+const requestInput = z.strictObject({ action: z.enum(challengeActions), input: z.unknown() });
 const denyInput = z.strictObject({ requestId: id });
 const boardInput = z.strictObject({ projectId: id });
 const invalidOwnerRequest = "Review the action and submit a valid owner request.";
+
+export function panelId(panel: unknown): string | undefined {
+  return panel && typeof panel === "object" && "id" in panel && typeof panel.id === "string" && panel.id ? panel.id : undefined;
+}
 
 export function fromPanel(context: unknown): boolean {
   if (!context || typeof context !== "object" || !("panel" in context)) return false;
@@ -279,7 +293,15 @@ export class OwnerRegistry {
     const handle = (name: keyof OwnerApi, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
       this.subscriptions.push(panels.handle(`api.${name}`, async (input: unknown, context: unknown) => toJson(await handler(input ?? {}, context))));
     };
-    for (const action of OWNER_ACTION_NAMES) {
+    handle("commandRunNow", async (input, context) => {
+      const panel = context && typeof context === "object" && "panel" in context ? panelId(context.panel) : undefined;
+      if (!panel || !this.allowPanel("commandRunNow", context)) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"));
+      const answer = commandAnswer.safeParse(input);
+      const dispatch = !this.disposed && answer.success && this.deps.commandRunNow?.claim(answer.data, panel);
+      if (!dispatch) return { ok: false, code: "unauthorized", error: "This command approval is not available." };
+      return dispatch();
+    });
+    for (const action of challengeActions) {
       if (this.deps.queue && rawGateAction(action)) continue;
       handle(action, async (input, context) => {
         const card = this.deps.queue && isQueueAction(action);
@@ -485,7 +507,7 @@ export class OwnerRegistry {
     }
   }
 
-  private async prepare<K extends OwnerActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"], reviewed?: ReviewedFactoryControl): Promise<PreparedAction> {
+  private async prepare<K extends PreparedActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"], reviewed?: ReviewedFactoryControl): Promise<PreparedAction> {
     if (this.deps.queue && isQueueAction(action)) {
       if (action === "routeCard") {
         const command = via === "cli" ? routeCommand.safeParse(raw) : null;
@@ -522,7 +544,7 @@ export class OwnerRegistry {
     if (!parsed.success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest);
     const operationId = randomUUID();
     if (action === "grantApproval") return this.preparePlan(parsed.data as OwnerInput<"grantApproval">, via, operationId);
-    const input = parsed.data as OwnerInput<Exclude<OwnerActionName, "grantApproval">>;
+    const input = parsed.data as OwnerInput<Exclude<PreparedActionName, "grantApproval">>;
     const lead = "terminalId" in input ? this.currentBrief(input) : undefined;
     const { projectId, root } = resolved ?? await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
     if (reviewed && root !== reviewed.path) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The project root changed after review.");

@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectLook, expectNoSideScroll } from "./harness";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { OrcaAdapter } from "../../src/worker/adapter";
+import { createBoardApi } from "../../src/worker/board-api";
 
 async function openEditor(page: Page, query = "file=rich") {
   const url = pathToFileURL(resolve("dev/team-harness.html"));
@@ -334,6 +339,82 @@ test("a removed role's stale dependency can be cleared", async ({ page }) => {
   await expect.poll(() => lastTeam(page)).toMatchObject({ roles: expect.arrayContaining([
     expect.objectContaining({ name: "frontend", start: { kind: "after", roles: ["reviewer"], result: "done" } }),
   ]) });
+});
+
+async function pickerWorker(page: Page, options: { refuse?: boolean; unavailable?: boolean } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "conductor-picker-"));
+  const opened: { workspaceId: string; path?: string }[] = [];
+  const adapter = {
+    orca: { host: { call: async (method: string, input: { workspaceId: string }) => {
+      if (method === "project.list") return { projects: options.unavailable ? [] : [{ id: "p1", name: "proj", path: root, hostId: "local" }] };
+      if (method !== "workspace.open") throw new Error(`Unexpected host call: ${method}`);
+      if (options.refuse) throw new Error("Workspace refused");
+      opened.push({ workspaceId: input.workspaceId });
+      return { opened: true };
+    } } },
+    focusedWorkspace: async () => ({ workspaceId: "feature" }),
+    listWorkspaces: async () => [
+      { id: "root", projectId: "p1", path: root, hostId: "local" },
+      { id: "feature", projectId: "p1", path: join(root, "worktree"), hostId: "local" },
+    ],
+    openFile: async (workspaceId: string, path: string) => { opened.push({ workspaceId, path }); },
+  } as unknown as OrcaAdapter;
+  const api = createBoardApi({ adapter, changed: () => undefined });
+  await page.exposeFunction("__openBoardWorker", (input: Parameters<typeof api.openBoard>[0]) => api.openBoard(input));
+  return { root, opened, api };
+}
+
+async function standalonePicker(page: Page, scenario = "picker-links-role-start") {
+  await openEditor(page, `scenario=${scenario}`);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Edit frontend" }).click();
+  return page.getByRole("dialog", { name: "Edit role" });
+}
+
+test("F20 picker standalone opens the root board and keeps unapplied wizard edits", async ({ page }) => {
+  const worker = await pickerWorker(page);
+  try {
+    const panel = await standalonePicker(page);
+    await panel.getByLabel("Name", { exact: true }).fill("frontend draft");
+    await expect(panel).toContainText("Last run: passed · exit 0 · 9s");
+    await panel.getByRole("link", { name: "Manage in Settings →" }).click();
+    await expect.poll(() => worker.opened).toEqual([
+      { workspaceId: "root" }, { workspaceId: "root", path: ".conductor/runs/factory.factory-board.json" },
+    ]);
+    expect(await worker.api.boardRoute({ projectId: "p1" })).toEqual({ tab: "settings", section: "commands", command: "unit" });
+    await expect(panel.getByLabel("Name", { exact: true })).toHaveValue("frontend draft");
+    await expect(page.getByRole("button", { name: /Back to (Teams|Workstreams)/ })).toHaveCount(0);
+    expect(await lastTeam(page)).toBeNull();
+  } finally { await rm(worker.root, { recursive: true, force: true }); }
+});
+
+for (const kind of ["failure", "unavailable"] as const) test(`F20 picker standalone reports ${kind} without losing edits`, async ({ page }) => {
+  const worker = await pickerWorker(page, { refuse: kind === "failure", unavailable: kind === "unavailable" });
+  try {
+    const panel = await standalonePicker(page);
+    await panel.getByLabel("Name", { exact: true }).fill("pending role");
+    await panel.getByRole("link", { name: "+ New command in Settings…" }).click();
+    await expect(panel.getByRole("alert")).toContainText(kind === "failure" ? "Workspace refused" : "No Orca project");
+    await expect(panel.getByLabel("Name", { exact: true })).toHaveValue("pending role");
+    expect(worker.opened).toEqual([]);
+    expect(await worker.api.boardRoute({ projectId: "p1" })).toBeNull();
+  } finally { await rm(worker.root, { recursive: true, force: true }); }
+});
+
+for (const width of [800, 480]) for (const theme of ["dark", "light"] as const) test(`F20 picker standalone role at ${width} ${theme}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 1000 });
+  await openEditor(page, `scenario=picker-links-role-start&theme=${theme}`);
+  await page.getByRole("button", { name: "Edit team" }).click();
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Edit frontend" }).click();
+  const panel = page.getByRole("dialog", { name: "Edit role" });
+  await expect(panel).toContainText("Last run: passed · exit 0 · 9s");
+  await expect(panel.getByRole("link", { name: "+ New command in Settings…" })).toBeVisible();
+  const name = `f20-picker-standalone-${width}-${theme}`;
+  await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+  await expectLook(page, panel, `${name}.png`);
+  await expectNoSideScroll(page);
 });
 
 test("read-only files cannot open the wizard", async ({ page }) => {

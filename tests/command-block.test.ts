@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { commandOutcome, commandTimedOut, parseMarker, wrapLine } from "../src/shared/command-block";
+import { commandDetail, commandOutcome, commandTimedOut, parseMarker, wrapLine } from "../src/shared/command-block";
+import { resultChipText, type LastResult } from "../src/shared/command-result";
 
 const token = "job-42";
 
@@ -32,6 +33,33 @@ it.each([
 ] as const)("%s/%s exit %s (timed out %s) gives %s and %s", (mode, onFail, exitCode, timedOut, result, next) => {
   expect(commandOutcome(mode, onFail, { exitCode, timedOut, durationMs: 42 })).toEqual({ result, next });
 });
+
+it.each([
+  [0, false, "fail", "fail", "no", "Verify result file: fail (exit 0)"],
+  [1, false, "pass", "pass", "yes", "Verify result file: pass (exit 1)"],
+  [0, true, "pass", "unclear", "fallback", "Verify timed out"],
+  [null, false, "pass", "unclear", "fallback", "Verify did not return an exit code"],
+] as const)("applies file verdict with exit %s and timeout %s", (exitCode, timedOut, fileVerdict, result, next, detail) => {
+  const observation = { exitCode, timedOut, fileVerdict, durationMs: 42 };
+  expect(commandOutcome("check", "stop", observation)).toEqual({ result, next });
+  expect(commandDetail("Verify", observation)).toBe(detail);
+});
+
+it.each([
+  ["passed", 0, "passed · exit 0 · 9s"],
+  ["failed", 1, "failed · exit 1 · 9s"],
+  ["timed-out", null, "timed out · 9s"],
+  ["unclear", null, "unclear"],
+  ["cancelled", null, "cancelled"],
+  ["interrupted", null, "interrupted"],
+  ["error", null, "could not start"],
+] as const)("formats %s result chips", (outcome, exitCode, text) => {
+  const last: LastResult = { outcome, exitCode, ok: outcome === "passed", durationMs: 9000,
+    at: "2026-03-01T10:00:00.000Z", trigger: "block", actor: "conductor" };
+  expect(resultChipText(last)).toBe(text);
+});
+
+it("formats an absent result", () => expect(resultChipText(null)).toBe("not run yet"));
 
 it("uses an inclusive time limit", () => {
   expect(commandTimedOut(119_999, 2)).toBe(false);

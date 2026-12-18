@@ -39,7 +39,7 @@ import { describeRun, waitsForChecks } from "./run-factory";
 import { archivedEntry, listRuns, projectsByPath, runEntry } from "./runs-list";
 import { archiveSummary, newLaunchId, type LeadSession, type Store, type TeamSource } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
-import { AmbiguousPresetError, findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead } from "./teams";
+import { AmbiguousPresetError, findTeamFile, mutatePresets, PresetStoreError, projectStartProblems, readPresets, resolveNamedTeam, saveTeamFile, TeamDirectoryReadError, teamFiles, teamOfLead, withPresetSelection } from "./teams";
 import { modelChoices } from "./model-choices";
 import { capabilityCatalog, skillsView } from "./capability-catalog";
 import { baseName, isWslPath } from "../shared/paths";
@@ -60,6 +60,9 @@ import type { WorkItems } from "./work-items";
 import { assertWorkstreamWriteAdmitted } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
+import { checkFlowSelection, checkTeamSelection, guardPresetWrite, withCommandReferences } from "./command-references";
+import { CommandResults } from "./command-results";
+import { commandReader } from "./commands-api";
 import { createBoardApi } from "./board-api";
 import { deleteBoardTeamFile, readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
@@ -92,6 +95,8 @@ export interface ApiDeps {
   /** Optional so a caller that never serves intake need not stub it; handlers then reject. */
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
+  commandResults?: CommandResults;
+  onCommandTrustLost?: () => void;
   stateRoot?: string;
   factoryState?: FactoryState;
   intakeSweepRunning?: (projectId: string) => boolean;
@@ -482,18 +487,20 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
 const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
 
 export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
-  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"]) {
-  return createWorkstreamEditApi({ adapter, workItems, writes, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: CommandResults) {
+  return createWorkstreamEditApi({ adapter, workItems, writes, commandResults, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
 }
 
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
-  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems);
+  const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
+  const checkSelection = checkTeamSelection.bind(null, orca);
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => new Date().toISOString());
   const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir, { writer: factoryWriter, items: workItems });
@@ -612,6 +619,7 @@ export function createApi(deps: ApiDeps) {
       validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
       audit: {
         namespace: store.dir, projectId: project.projectId, section: action === "saveFactorySettings" ? undefined : "intake",
+        settleRemoval: commandResults.settleRemoval.bind(commandResults),
         append: ({ operationId, projectId, at, section }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
           kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
           ...(section && { data: { section } }),
@@ -1040,6 +1048,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   const api = {
+    commands: commandReader(adapter, commandResults, deps.onCommandTrustLost),
     state,
     approvals: approvalReads.read,
     openApprovalLink,
@@ -1083,7 +1092,8 @@ export function createApi(deps: ApiDeps) {
       if (presetId !== undefined && !preset) throw new Error(`Preset ${JSON.stringify(presetId)} was not found. Choose an existing preset.`);
       const team: Team = preset ? { ...structuredClone(preset.team), name: name.trim() || teamTitle(preset.team), preset: { id: preset.id, name: teamTitle(preset.team) } } : blankTeam(name.trim());
       const slug = preset && PRESET_TEAM_IDS.includes(preset.id) ? preset.id : undefined;
-      const file = await saveTeamFile(root, team, { slug, projectRoot: await teamSettingsRoot(root, team) });
+      const projectRoot = await teamSettingsRoot(root, team);
+      const file = await withPresetSelection(orca, () => saveTeamFile(root, team, { slug, projectRoot, checkSelection }));
       const opened = await openFileAt(root, file);
       return { file, opened: opened.ok, error: opened.error };
     },
@@ -1280,19 +1290,21 @@ export function createApi(deps: ApiDeps) {
       if (ownerContext === undefined || !await deps.authorizeFactoryWrite?.({ ...project, action: "saveFlow", payload: { id, flow } }, ownerContext)) {
         return { ok: false, error: { code: "owner_unverified", path: project.root, message: "Only the verified owner can save a workstream." } };
       }
-      return workItems.withFlowLock(async () => {
+      return withPresetSelection(orca, () => withCommandReferences(project.root, recheck => workItems.withFlowLock(async () => {
         await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream: id });
-        return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root)));
-      });
+        return changedFlow(await saveWorkstreamFlow(project, id, flow, flowTeamResolver(project.root), undefined,
+          { recheck, checkSelection: checkFlowSelection.bind(null, orca) }));
+      })));
     },
     installFlowPreset: async (input: ProjectSelector & { preset: string; id?: string }): Promise<FlowWriteView> => {
       const project = await factoryRoot(adapter, input);
       if (!project.ok) return project;
-      return workItems.withFlowLock(async () => {
+      return withPresetSelection(orca, () => withCommandReferences(project.root, recheck => workItems.withFlowLock(async () => {
         const workstream = input.id ?? (typeof input.preset === "string" ? input.preset.trim().toLowerCase() : undefined);
         await assertWorkstreamWriteAdmitted(store.dir, deps.stateRoot, { projectId: project.projectId, workstream });
-        return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root)));
-      });
+        return changedFlow(await installFlowPreset(project, input.preset, input.id, flowTeamResolver(project.root),
+          { recheck, checkSelection: checkFlowSelection.bind(null, orca) }));
+      })));
     },
     ...(deps.intake ?? unavailableIntake),
     items: async ({ status, kind, projectPath, projectId, limit = 50 }: ItemsQuery = {}): Promise<WorkItemSummary[]> => {
@@ -1394,7 +1406,8 @@ export function createApi(deps: ApiDeps) {
     saveTeam: async ({ root, team, file }: { root: string; team: Team; file?: string }) => {
       const checked = checkTeam(team);
       if (!checked.ok) throw new Error(checked.errors.join("\n"));
-      return { file: await saveTeamFile(root, checked.team, { file, projectRoot: await teamSettingsRoot(root, checked.team) }) };
+      const projectRoot = await teamSettingsRoot(root, checked.team);
+      return { file: await withPresetSelection(orca, () => saveTeamFile(root, checked.team, { file, projectRoot, checkSelection })) };
     },
     teamFiles: async ({ root }: { root: string }) => teamFiles(root),
     presets: async () => readPresets(orca),
@@ -1417,7 +1430,7 @@ export function createApi(deps: ApiDeps) {
         const entry: Preset = { id, team: checked.team, updatedAt: new Date().toISOString() };
         const presets = list.some((item) => item.id === id) ? list.map((item) => (item.id === id ? entry : item)) : [...list, entry];
         return { result: { ok: true as const, id }, presets };
-      });
+      }, guardPresetWrite);
     },
     /** Save by ID without forcing existing same-name presets to be renamed. */
     updatePreset: async ({ id, team }: { id: string; team: unknown }) => {
@@ -1435,7 +1448,7 @@ export function createApi(deps: ApiDeps) {
         }
         const entry: Preset = { ...preset, team: { ...checked.team, preset: undefined }, updatedAt: new Date().toISOString() };
         return { result: { ok: true, preset: entry }, presets: list.map((item) => (item.id === id ? entry : item)) };
-      });
+      }, guardPresetWrite);
     },
     renamePreset: async ({ id, name }: { id: string; name: string }) => {
       const title = name.trim();
@@ -1448,10 +1461,10 @@ export function createApi(deps: ApiDeps) {
         const updatedAt = new Date().toISOString();
         const presets = list.map((item) => (item.id === id ? { ...item, team: { ...item.team, name: title }, updatedAt } : item));
         return { result: { ok: true }, presets };
-      });
+      }, guardPresetWrite);
     },
     deletePreset: async ({ id }: { id: string }) =>
-      mutatePresets(orca, () => ({ result: { ok: true }, deleteId: id })),
+      mutatePresets(orca, () => ({ result: { ok: true }, deleteId: id }), guardPresetWrite),
   };
   const requireProject = async (selector: ProjectSelector) => {
     const project = await factoryRoot(adapter, selector);
@@ -1714,15 +1727,15 @@ export function createApi(deps: ApiDeps) {
       const project = await requireProject({ projectId });
       const lockDir = join(stateRoot, `team-files-${await projectKey(project.root)}`);
       // Flow writers hold this lock while changing team references; keep it through the usage scan and unlink.
-      const result = await workItems.withFlowLock(() => deleteBoardTeamFile(
-        { project, lockDir, lockOptions: { stateRoot } }, remove,
+      const result = await withPresetSelection(orca, () => withCommandReferences(project.root, recheck => workItems.withFlowLock(() => deleteBoardTeamFile(
+        { project, lockDir, lockOptions: { stateRoot }, checkSelection: async (...args) => { await checkSelection(...args); await recheck(); } }, remove,
         async () => {
           try {
             const { usage } = await boardTeams({ projectId });
             return usage?.[remove.file] ?? (usage ? [] : null);
           } catch { return null; }
         },
-      ));
+      ))));
       if (result.ok) {
         try { orca.panels.post("changed", { runs: [] }); } catch { /* No frame open. */ }
       }
@@ -1742,7 +1755,8 @@ export function createApi(deps: ApiDeps) {
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project = await requireProject({ projectId });
-      const result = await saveBoardTeamFile({ project, lockDir: join(stateRoot, `team-files-${await projectKey(project.root)}`), lockOptions: { stateRoot } }, save);
+      const lockDir = join(stateRoot, `team-files-${await projectKey(project.root)}`);
+      const result = await withPresetSelection(orca, () => saveBoardTeamFile({ project, lockDir, lockOptions: { stateRoot }, checkSelection }, save));
       if (result.ok) {
         try { orca.panels.post("changed", { runs: [] }); } catch { /* No frame open. */ }
       }

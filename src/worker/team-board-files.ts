@@ -7,10 +7,11 @@ import { parseTeam, PROJECT_DIR, teamFileName, teamTitle, TEAM_SUFFIX, TEAMS_DIR
 import { writeAtomic } from "./atomic-write";
 import type { FactoryProject } from "./factory-root";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
-import { projectStartProblems, type TeamFile } from "./teams";
+import { inspectTeamStarts, recheckTeamStarts, type CheckTeamSelection, type TeamFile } from "./teams";
+import { withCommandReferences, type RecheckRoot } from "./command-reference-lock";
 
 // The caller resolves the project through factoryRoot and serializes deletion with workstream writes.
-export type BoardTeamFileContext = { project: FactoryProject; lockDir: string; lockOptions?: WorkLockOptions };
+export type BoardTeamFileContext = { project: FactoryProject; lockDir: string; lockOptions?: WorkLockOptions; checkSelection?: CheckTeamSelection };
 type Failure = { ok: false; error: "outside-teams-dir" | "missing" | "exists" | "changed-outside" | "invalid" | "team-in-use" | "usage-unavailable"; digest?: string; errors?: string[]; usedBy?: unknown[] };
 type ReadResult = { ok: true; text: string; digest: string } | Failure;
 /** A new team file's mode, matching what saveTeamFile's writeFile gives under the usual umask. */
@@ -68,7 +69,13 @@ export async function readBoardTeamFile(project: FactoryProject, file: string): 
   return dir ? readFileAt(join(dir.dir, baseName(file))) : { ok: false, error: "missing" };
 }
 
-export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { file: string; text: string; create?: boolean; baseDigest?: string }): Promise<{ ok: true; file: string; digest: string; entry: TeamFile } | Failure> {
+type TeamSave = { file: string; text: string; create?: boolean; baseDigest?: string };
+
+export function saveBoardTeamFile(context: BoardTeamFileContext, input: TeamSave) {
+  return withCommandReferences(context.project.root, check => saveTeamUnderLock(context, input, check));
+}
+
+async function saveTeamUnderLock(context: BoardTeamFileContext, input: TeamSave, recheckRoot: RecheckRoot): Promise<{ ok: true; file: string; digest: string; entry: TeamFile } | Failure> {
   const { project } = context;
   if (!validFile(input.file)) return { ok: false, error: "outside-teams-dir" };
   const name = baseName(input.file);
@@ -77,14 +84,25 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
   if (Buffer.from(input.text, "utf8").toString("utf8") !== input.text) return { ok: false, error: "invalid", errors: ["Team text is not lossless UTF-8."] };
   const parsed = parseTeam(input.text);
   if (!parsed.ok) return { ok: false, error: "invalid", errors: parsed.errors };
-  const problems = await projectStartProblems(project.root, parsed.team);
-  if (problems.length) return { ok: false, error: "invalid", errors: problems };
   const lock = await acquireWorkLock(context.lockDir, context.lockOptions);
   try {
     const dir = await directory(project.root, !!input.create);
     if (!dir) return { ok: false, error: "missing" };
     const path = join(dir.dir, name);
-    if (input.create) {
+    const current = input.create ? undefined : await readFileAt(path);
+    if (current && !current.ok) return current;
+    if (current && (!input.baseDigest || current.digest !== input.baseDigest)) return { ok: false, error: "changed-outside", digest: current.digest };
+    const previous = current && parseTeam(current.text);
+    const identity = current && await lstat(path);
+    const { problems, revision } = await inspectTeamStarts(project.root, parsed.team, previous?.ok ? previous.team : undefined);
+    if (problems.length) return { ok: false, error: "invalid", errors: problems };
+    const recheck = async () => {
+      await context.checkSelection?.(project.root, input.file, parsed.team);
+      await recheckRoot();
+      await recheckTeamStarts(project.root, revision);
+      await dir.check();
+    };
+    if (!identity) {
       await dir.check();
       await writeFile(join(dir.dir, "..", ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
       const temp = join(dir.dir, `.${randomUUID()}.tmp`);
@@ -98,7 +116,7 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
         } finally {
           await handle.close();
         }
-        await dir.check();
+        await recheck();
         try {
           await link(temp, path);
         } catch (error) {
@@ -109,20 +127,17 @@ export async function saveBoardTeamFile(context: BoardTeamFileContext, input: { 
         await unlink(temp).catch(() => undefined);
       }
     } else {
-      const current = await readFileAt(path);
-      if (!current.ok) return current;
-      if (!input.baseDigest || current.digest !== input.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
       const state: { conflict?: ReadResult } = {};
       await dir.check();
       await writeAtomic(path, input.text, async (staged) => {
-        await dir.check();
+        await chmod(staged, identity.mode & 0o777);
+        await recheck();
         const latest = await readFileAt(path);
-        if (!latest.ok || latest.digest !== input.baseDigest) {
+        const actual = latest.ok && await lstat(path);
+        if (!latest.ok || latest.digest !== input.baseDigest || !actual || actual.dev !== identity.dev || actual.ino !== identity.ino) {
           state.conflict = latest;
           throw new Error("Team file changed while saving.");
         }
-        // writeAtomic stages at 0o600; keep the replaced file's mode instead.
-        await chmod(staged, (await lstat(path)).mode & 0o777);
       }).catch((error: unknown) => { if (!state.conflict) throw error; });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
@@ -152,6 +167,7 @@ export async function deleteBoardTeamFile<T>(context: BoardTeamFileContext, inpu
     const usedBy = await usageOf(context.project, file);
     if (usedBy === null) return { ok: false, error: "usage-unavailable" };
     if (usedBy.length) return { ok: false, error: "team-in-use", usedBy };
+    await context.checkSelection?.(context.project.root, file, null);
     await dir.check();
     const latest = await readFileAt(path);
     if (!latest.ok) return latest;
