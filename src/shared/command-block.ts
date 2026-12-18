@@ -36,10 +36,11 @@ const captureExit = `if sh -c "$1"; then status=0; else status=$?; fi
 printf '\\n[conductor:cmd:%s] exit %s\\n' "$2" "$status"`;
 
 /** Pass the text as data to the outer POSIX shell; only the isolated inner shell interprets it. */
-export function wrapLine(line: string, token: string): string {
+export function wrapLine(line: string, token: string, resultPath?: string): string {
   if (!markerToken.test(token)) throw new Error("Invalid command marker token.");
   const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
-  return `sh -c ${quote(captureExit)} conductor-command ${quote(line)} ${quote(token)}`;
+  const wrapper = resultPath ? `export CONDUCTOR_RESULT_FILE="$3"\n${captureExit}` : `unset CONDUCTOR_RESULT_FILE\n${captureExit}`;
+  return `sh -c ${quote(wrapper)} conductor-command ${quote(line)} ${quote(token)}${resultPath ? ` ${quote(resultPath)}` : ""}`;
 }
 
 /** Chunks are raw output, not lines; a final newline proves the exit code has arrived in full. */

@@ -42,6 +42,7 @@ import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, t
 import { EventLog } from "./event-log";
 import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
+import { createCommandResultFiles } from "./command-result-file";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
 import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
@@ -105,9 +106,10 @@ type ActivateOptions = {
   cliPath?: string; intakePorts?: Pick<IntakeServiceDeps, "github" | "sendEvidence">; scheduledIntake?: boolean;
   /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
   stopCleanup?: StopCleanupPort | null;
+  resultRuntime?: Parameters<typeof createCommandResultFiles>[0]["runtime"];
 };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -190,7 +192,30 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       reconcile: createQuietReconciler({ dir: store.dir, items: workItems, events: eventLog,
         changed: () => { if (!eventLog.onChange) changed(); } }),
     };
-    const commandResults = new CommandResults(namespace, Date.now, root);
+    const files = await createCommandResultFiles({
+      dir: namespace, runtime: resultRuntime,
+      async checkouts() {
+        const [projects, workspaces] = await Promise.all([factoryProjectRows(orca), adapter.listWorkspaces()]);
+        if (!projects.length || !workspaces.length) throw new Error("Checkout inventory is unavailable.");
+        return [...projects, ...workspaces].flatMap(row => {
+          if (row.hostId && row.hostId !== "local") return [];
+          if (!row.path || !isAbsolute(row.path)) throw new Error("Checkout inventory is incomplete.");
+          return [row.path];
+        });
+      },
+      async verifyRun({ runId, projectId }, cwd) {
+        const run = runId && store.get(runId);
+        if (!run || run.id !== runId || (run.projectId && run.projectId !== projectId)) return false;
+        const lead = store.lead(run.leadAgentId);
+        if (!lead || lead.path !== cwd || lead.projectId && lead.projectId !== projectId) return false;
+        const project = await factoryRoot(adapter, { workspacePath: cwd });
+        if (!project.ok || project.projectId !== projectId) return false;
+        const matches = (await adapter.listWorkspaces()).filter(row => row.id === run.workspaceId);
+        return matches.length === 1 && matches[0].kind === "worktree" && matches[0].path === cwd
+          && matches[0].projectId === projectId && matches[0].hostId === "local";
+      },
+    });
+    const commandResults = new CommandResults(namespace, Date.now, root, files);
     const commands = new CommandRunner(adapter, Date.now, commandResults, async (workspacePath, expectedRoot) => {
       const project = await factoryRoot(adapter, { workspacePath });
       if (!project.ok || project.root !== expectedRoot) throw new Error("Role project changed before command launch.");
