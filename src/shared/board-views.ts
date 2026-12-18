@@ -10,6 +10,8 @@ export type CommandView = FactoryCommand & {
   options: ReturnType<typeof resolveCommandOptions>;
   last: LastResult | null;
   running: { since: string } | null;
+  /** The reservation still blocks launch and removal, but the terminal outcome is unknown. */
+  guarded?: true;
   usedBy: UsedBy[];
 };
 export type CommandFailure = { ok: false; error: { code: string; message: string } };
