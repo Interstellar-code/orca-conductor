@@ -117,6 +117,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
           const stop = current.stop;
           if (!stop) return next;
           const id = `${role}:${check.at}:${check.tries}`;
+          if (deferred && !stop.targets.some(target => target.kind === "role-check" && target.id === id && !target.receipt)) return current;
           return { ...next, stop: { ...stop, targets: stop.targets.map((target) =>
             target.kind === "role-check" && target.id === id ? token ? { ...target, token } : { ...target, receipt: "gone", failure: undefined } : target) } };
         };
