@@ -12,6 +12,7 @@ import { AgentAvatar, Button, Field, Icon } from "../kit";
 import { RuntimeEditor } from "./controls";
 import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type CandidateDraft, type RoleDraft, type TeamDraft } from "./draft";
 import { RolePanel, type PanelState } from "./Panel";
+import type { CommandRoute } from "./RoleFields";
 import { TeamBlocks, modeLabel, runtimeMono } from "./TeamBlocks";
 import { roleScanIssues } from "./validate";
 import { blankDraft, changedSteps, fileStem, fileNameProblem, fromPreset, problemsOf, startCards, stepProblem, stepsFor, teamForSave, type WizardStep } from "./wizard-model";
@@ -27,6 +28,19 @@ const MODE_CARDS: Record<TeamMode, { icon: string; text: string; chips: readonly
 };
 
 type StartCard = ReturnType<typeof startCards>[number];
+
+export interface WizardResume {
+  team: TeamDraft;
+  fileName: string;
+  fileEdited: boolean;
+  step: WizardStep;
+  visited: WizardStep[];
+  panel: PanelState;
+  source: string;
+  dirty: boolean;
+  panelDirty: boolean;
+  focus: "new" | "manage";
+}
 
 /** The host owns persistence, navigation and its leave guard; this component never writes a file. */
 export interface WizardProps {
@@ -47,6 +61,8 @@ export interface WizardProps {
   onReload?(): void;
   onOverwrite?(team: TeamDraft, fileName: string): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
+  resume?: WizardResume;
+  openCommands(route: CommandRoute, projectId: string, snapshot: WizardResume): void | Promise<void>;
   onCancel(): void;
   onSave(team: TeamDraft, fileName: string): Promise<void>;
 }
@@ -63,14 +79,15 @@ function StartDescription({ card }: { card: StartCard }) {
 
 export function Wizard({
   initial, fileName: initialFile, saved, taken = [], presets = [], copy, presetId, initialStep = "start", facts, scan, projectId, outside,
-  back = true, onReload, onOverwrite, onDirtyChange, onCancel, onSave,
+  back = true, onReload, onOverwrite, onDirtyChange, onCancel, onSave, resume, openCommands,
 }: WizardProps) {
-  const [team, setTeam] = useState(initial);
-  const [fileName, setFileName] = useState(initialFile);
-  const [fileEdited, setFileEdited] = useState(!!initialFile);
-  const [step, setStep] = useState<WizardStep>(initialStep);
-  const [visited, setVisited] = useState<WizardStep[]>([initialStep]);
-  const [panel, setPanel] = useState<PanelState | null>(null);
+  const [team, setTeam] = useState(resume?.team ?? initial);
+  const [fileName, setFileName] = useState(resume?.fileName ?? initialFile);
+  const [fileEdited, setFileEdited] = useState(resume?.fileEdited ?? !!initialFile);
+  const [step, setStep] = useState<WizardStep>(resume?.step ?? initialStep);
+  const [visited, setVisited] = useState<WizardStep[]>(resume?.visited ?? [initialStep]);
+  const [panel, setPanel] = useState<PanelState | null>(resume?.panel ?? null);
+  const focusPicker = useRef(resume?.focus);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmReload, setConfirmReload] = useState(false);
   const [confirmPanel, setConfirmPanel] = useState(false);
@@ -82,7 +99,7 @@ export function Wizard({
   const focusStep = useRef(false);
   const goalId = useId();
   const [swap, setSwap] = useState<StartCard | null>(null);
-  const [source, setSource] = useState(copy ? "copy" : presetId ? `preset:${presetId}` : "blank");
+  const [source, setSource] = useState(resume?.source ?? (copy ? "copy" : presetId ? `preset:${presetId}` : "blank"));
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,13 +111,13 @@ export function Wizard({
   const solo = team.mode === "none" && !team.roles.length && !team.candidates.length;
   const panelOriginal = panel && (panel.kind === "role" ? team.roles[panel.index] : panel.kind === "cand" ? team.candidates[panel.index] : team.lead);
   const panelDirty = !!panel && JSON.stringify(panel.draft) !== JSON.stringify(panelOriginal);
+  useLayoutEffect(() => { onDirtyChange?.(dirty || panelDirty); }, [dirty, panelDirty, onDirtyChange]);
   const update = (next: TeamDraft, file = fileName) => {
     setTeam(next);
     setFileName(file);
-    onDirtyChange?.(JSON.stringify(next) !== JSON.stringify(saved ?? initial) || file !== initialFile);
   };
   const navigate = (next: WizardStep) => { setStep(next); setVisited((old) => old.includes(next) ? old : [...old, next]); };
-  const dismissPanel = () => { setConfirmPanel(false); setPanel(null); };
+  const dismissPanel = () => { focusPicker.current = undefined; setConfirmPanel(false); setPanel(null); };
   const closePanel = () => { if (panelDirty) setConfirmPanel(true); else dismissPanel(); };
   const escapePanel = () => { if (confirmPanel) setConfirmPanel(false); else closePanel(); };
   const choose = (card: StartCard) => {
@@ -363,6 +380,8 @@ export function Wizard({
       onCancel={(event) => { event.preventDefault(); escapePanel(); }}
       onClose={(event) => { if (!event.currentTarget.open) dismissPanel(); }}>
       <RolePanel panel={panel} facts={facts} scan={scan} projectId={projectId} others={team.roles.filter((_, at) => !(panel.kind === "role" && at === panel.index))} dirty={panelDirty}
+        focusPicker={focusPicker.current}
+        openCommands={(route, id) => openCommands(route, id, { team, fileName, fileEdited, step, visited, panel, source, dirty, panelDirty, focus: route.new ? "new" : "manage" })}
         onChange={(draft) => setPanel({ ...panel, draft } as PanelState)} onClose={closePanel} onApply={applyPanel} onDuplicate={duplicatePanel} onRemove={removePanel} />
       {confirmPanel ? <div className="tz-leave tz-leave-panel" role="alert"><span>Discard panel changes?</span><span className="tz-bar-spacer" /><button className="btn" type="button" ref={keepPanel} onClick={() => setConfirmPanel(false)}>Keep editing</button><Button onClick={dismissPanel}>Discard draft</Button></div> : null}
     </dialog> : null}

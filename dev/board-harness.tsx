@@ -141,9 +141,11 @@ function FixtureBoard({ projectId }: { projectId: string }) {
   const now = useNow();
   return <BoardShell registry={registry} initialRoute={initialRoute} subscribeNavigation={subscribeNavigation}
     scope={scope ?? { projectId }} refreshKey={refreshKey}
-    renderHeader={({ go, hasTab, tab }) => <>
+    renderHeader={({ go, hasTab, tab, changeScope }) => <>
       <BoardHeader projectName={project?.name} projectMissing={selection === "project" && !project}
-        scope={selection} selectScope={setSelection} data={bulk.data} now={now}
+        scope={selection} selectScope={choice => {
+          if (choice !== selection) changeScope(() => setSelection(choice), choice === "project" ? projectId : undefined);
+        }} data={bulk.data} now={now}
         loading={loading || (selection === null && scopeError === null)} refresh={refresh} bulkAction={bulk.action} bulkBusy={bulk.busy}
         openApprovals={hasTab("approvals") ? () => go({ tab: "approvals" }) : undefined}
         openAutomation={hasTab("activity") ? () => go({ tab: "activity", kind: "automations" }) : undefined}

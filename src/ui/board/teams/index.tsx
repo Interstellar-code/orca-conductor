@@ -10,14 +10,14 @@ import { AgentAvatar, Button, Icon, Spinner } from "../../kit";
 import { call } from "../../orca";
 import { decodeTeam, encodeTeam, toDraft, type TeamDraft } from "../../team/draft";
 import { TeamBlocks, modeLabel, runtimeMono } from "../../team/TeamBlocks";
-import { Wizard } from "../../team/Wizard";
+import { Wizard, type WizardResume } from "../../team/Wizard";
 import { StartModal } from "../../team/StartModal";
 import type { WizardStep } from "../../team/wizard-model";
 import { blankDraft, fromPreset, problemsOf, usedLine, usedText } from "../../team/wizard-model";
 import { projectForAll } from "../board-model";
 import { useLeaveGuard } from "../leave-guard";
 import { usePolled } from "../../panel/use-polled";
-import type { BoardTabProps } from "../tabs";
+import { isTeamReturn, type BoardTabProps } from "../tabs";
 import "./teams.css";
 
 export interface TeamUsage { workstreamId: string; blockId: string; label: string }
@@ -99,7 +99,16 @@ function TeamDetail({ entry, files, usage, source, readOnly, onBack, onOpen, onC
   </div>;
 }
 
-export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjectId, read, openTeam, hasWorkstreams }: TeamsTabProps) {
+type TeamWizard = { projectId: string; initial: TeamDraft; fileName: string; presetId?: string; copy?: { stem: string; team: TeamDraft }; file?: string; digest?: string; step?: WizardStep; resume?: WizardResume };
+export interface TeamReturn {
+  kind: "team-command";
+  wizard: TeamWizard;
+  selected?: string;
+  conflict: string | null;
+  resume: WizardResume;
+}
+
+export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjectId, read, openTeam, hasWorkstreams, viewState, setViewState }: TeamsTabProps) {
   const targetProject = route.tab === "teams" ? route.projectId : undefined;
   const projectId = "projectId" in scope
     ? targetProject && targetProject !== scope.projectId ? null : scope.projectId
@@ -107,7 +116,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const previousRefresh = useRef(refreshKey);
   const [openError, setOpenError] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
-  const [wizard, setWizard] = useState<{ projectId: string; initial: TeamDraft; fileName: string; presetId?: string; copy?: { stem: string; team: TeamDraft }; file?: string; digest?: string; step?: WizardStep } | null>(null);
+  const [wizard, setWizard] = useState<TeamWizard | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [wizardKey, setWizardKey] = useState(0);
   const [wizardDirty, setWizardDirty] = useState(false);
@@ -134,7 +143,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const operation = useRef(0);
   const closeWizard = () => { ++operation.current; setWizard(null); setWizardDirty(false); setConflict(null); };
   const closeWizardAndRestore = () => { closeWizard(); setFocusEdit(true); };
-  useLeaveGuard(!!wizard && wizardDirty, "Discard your changes to this team?", closeWizardAndRestore);
+  useLeaveGuard(!!wizard && wizardDirty, t("board.settings.commands.discardTeam"), closeWizardAndRestore);
   // A committed save starts a new poll so a read started before the write cannot replace the receipt.
   const key = projectId ? JSON.stringify([projectId, created?.projectId === projectId ? created.revision : 0]) : null;
   const { value, error, retry } = usePolled(key, (signal) => read(projectId!, signal), 10_000);
@@ -150,6 +159,19 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
     setNotice((old) => !selected && noticeProject.current === projectId && old === t("board.teams.deleted") ? old : "");
     return () => { ++operation.current; };
   }, [projectId, selected, allProjects]);
+  useLayoutEffect(() => {
+    if (!isTeamReturn(viewState)) return;
+    setViewState(undefined);
+    if (allProjects || viewState.wizard.projectId !== projectId || selected !== viewState.selected) return;
+    setWizard({ ...viewState.wizard, resume: viewState.resume });
+    setWizardDirty(viewState.resume.dirty || viewState.resume.panelDirty);
+    setConflict(viewState.conflict);
+  }, [viewState, setViewState, projectId, selected, allProjects]);
+  useEffect(() => {
+    if (!wizard?.resume || !wizard.file || !value) return;
+    const digest = value.files.find(row => row.file === wizard.file)?.digest;
+    if (digest && digest !== wizard.digest) setConflict(digest);
+  }, [wizard, value]);
   useEffect(() => {
     let current = true;
     void call("capabilityCatalog").then(({ skills, mcp, unknownAgents }) => {
@@ -299,6 +321,11 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
       {!value && !entry && !error && <div role="status" className="row"><Spinner /> Loading teams…</div>}
       {!wizard && value?.usage === null && <p className="tm-usage-note" role="status">Workstream usage is unavailable. <Button size="sm" onClick={retry}>{t("board.teams.retryUsage")}</Button></p>}
       {value && wizard && wizard.projectId === projectId ? <Wizard key={wizardKey} projectId={projectId} initial={wizard.initial} saved={wizard.file ? wizard.initial : undefined} initialStep={wizard.step} fileName={wizard.fileName} presets={value.presets}
+        resume={wizard.resume} openCommands={(route, id, resume) => {
+          if (allProjects || projectId !== id) throw new Error(t("board.settings.commands.unavailable"));
+          const snapshot: TeamReturn = { kind: "team-command", wizard, selected, conflict, resume };
+          go(route, { from: "teams", snapshot });
+        }}
         copy={wizard.copy} presetId={wizard.presetId} taken={value.files.map((file) => stem(file.file))} facts={facts} scan={scan} outside={!!conflict} onReload={() => wizard.file && startEdit(wizard.file, wizard.step ?? "start")} onOverwrite={(team, fileName) => save(team, fileName, conflict ?? undefined)} onDirtyChange={setWizardDirty} onCancel={closeWizardAndRestore} onSave={save} />
         : selected ? entry ? <TeamDetail key={entry.file} entry={entry} files={value?.files ?? [entry]} readOnly={!!preset} usage={preset || !value?.usage ? null : value.usage[entry.file] ?? []}
           source={source} onBack={() => go({ tab: "teams", projectId })} onOpen={() => open(entry)} onCopy={() => startCopy(entry.file)} onPick={(file) => { setCreated(null); go({ tab: "teams", projectId, team: file }); }}

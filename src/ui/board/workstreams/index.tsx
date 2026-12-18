@@ -13,7 +13,7 @@ import { useWorkstreams } from "./use-workstreams";
 type Props = BoardTabProps & {
   projects: readonly BoardProjectView[]; defaultProjectId?: string; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode;
 };
-type ViewState = { projectId?: string; workstream?: string; block?: string; showRuns?: boolean };
+type ViewState = { projectId?: string; workstream?: string; block?: string; showRuns?: boolean; reopen?: boolean };
 type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: boolean; initialDirty?: boolean };
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
@@ -122,6 +122,12 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
       setRecovery({});
       return;
     }
+    if (state.reopen && value) {
+      update({ reopen: false });
+      routeDraft.current = routeKey;
+      if (entry) openDraft(entry.id, entry.flow, entry.digest);
+      return;
+    }
     if (!routeKey) { routeDraft.current = ""; return; }
     if (!entry || entry.id !== route?.workstream || routeDraft.current === routeKey) return;
     routeDraft.current = routeKey;
@@ -178,7 +184,11 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
           path={value?.flows.flows.find(flow => flow.id === view.id)?.path ?? `.conductor/workstreams/${view.id}.flow.json`}
           selectedId={block?.id ?? null} onSelect={id => update({ block: id ?? "" })}
           onCross={target => update({ workstream: target.workstream, block: target.block })}
-          go={props.go} fork={next => startNew(next, true)} close={closeDraft} applied={(result, warning) => {
+          go={(target, options) => {
+            if (options?.from === "workstreams" && options.block && target.tab === "settings" && target.section === "commands") {
+              props.go(target, { from: "workstreams", snapshot: { ...state, projectId, workstream: entry?.id, block: options.block, reopen: !!entry } });
+            } else props.go(target, options);
+          }} fork={next => startNew(next, true)} close={closeDraft} applied={(result, warning) => {
             const count = result.returned.length;
             const moved = count ? text("edit.savedMoved", { count }) : "";
             if ("view" in result) {

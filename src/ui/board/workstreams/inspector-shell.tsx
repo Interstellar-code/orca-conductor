@@ -5,6 +5,8 @@ import { t } from "../../i18n";
 import type { call } from "../../orca";
 import { skillAgentName } from "../../team/validate";
 import { isRegistered } from "../settings/sections";
+import { CommandJudge } from "../settings/sections/commands";
+import { resultChipText } from "../../../shared/command-result";
 import type { StageSkillWarning } from "./model";
 
 export type EditContext = Extract<Awaited<ReturnType<typeof call<"workstreamEditContext">>>, { ok: true }>;
@@ -41,6 +43,18 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
   function commandOptions(current?: string) {
     return <><option value="">{text("pickCommand")}</option>{options}{current && !commands.some(command => command.id === current) && <option value={current}>{current}</option>}</>;
   }
+  function commandDetails(current?: string) {
+    const command = commands.find(row => row.id === current);
+    const origin = { from: "workstreams" as const, block: block.id };
+    return <>
+      {command && <CommandJudge resultFile={!!command.resultFile} />}
+      {command?.last && <p className="wf-note">{t("board.settings.commands.last")}: {resultChipText(command.last)}</p>}
+      {isRegistered("commands") && <div className="row wrap">
+        <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", new: true }, origin)}>{t("board.settings.commands.pickerNew")}</button>
+        <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", command: command?.id }, origin)}>{t("board.settings.commands.manage")}</button>
+      </div>}
+    </>;
+  }
   const settings = (key: string, section: "decisions" | "intake") => context?.links[section]
     ? <button className="btn sm" type="button" onClick={() => go({ tab: "settings", section }, { from: "workstreams" })}>{text(key)}</button>
     : <p>{text(key)}</p>;
@@ -75,6 +89,7 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
           {block.exit.by === "pr-checks" && <option disabled value={block.exit.by}>{text("storedPrChecks")}</option>}
         </select></label>
         {block.exit.by === "command" && <label>{text("command")}<select className="select" value={block.exit.command ?? ""} onChange={event => change({ ...block, exit: { by: "command", command: event.target.value || undefined } })}>{commandOptions(block.exit.command)}</select></label>}
+        {block.exit.by === "command" && commandDetails(block.exit.command)}
         <label>{text("reworkLimit")}<select className="select" value={block.reworkMax ?? ""} onChange={event => change({ ...block, reworkMax: event.target.value ? Number(event.target.value) : undefined })}>
           <option value="">{text("usesSettingsLimit", { count: context?.gates.reworkLimit ?? DEFAULT_REWORK_LIMIT })}</option>{[1, 2, 3, 4, 5].map(value => <option key={value}>{value}</option>)}
         </select></label>
@@ -103,6 +118,7 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
         const value = event.target.value;
         change({ ...block, command: value === ":inline" ? undefined : value || undefined, oneOff: value === ":inline" ? "" : undefined });
       }}>{commandOptions(block.command)}<option value=":inline">{text("oneOff")}</option></select></label>
+      {commandDetails(block.oneOff === undefined ? block.command : undefined)}
       {block.oneOff !== undefined && <label>{text("commandLine")}<textarea className="input" maxLength={2000} value={block.oneOff} onChange={event => change({ ...block, oneOff: event.target.value })} /></label>}
       {block.mode === "check" ? <>{branchLabels}<label>{text("reworkLimit")}<select className="select" disabled={!no} value={no?.max ?? ""} onChange={event => {
         if (no) changeLink({ ...no, max: event.target.value ? Number(event.target.value) : undefined });
