@@ -677,7 +677,31 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 <path d="M600,318 L596,325 L604,325 Z" fill="#22d3ee"/>
 <text x="608" y="340" style="font-size:11px;font-weight:700;fill:#e6e6e6;paint-order:stroke;stroke:#0f1115;stroke-width:3px">tick</text>
 </g>
+<g aria-label="Decision round trips" style="{{ decSvgStyle }}">
+<path d="M436,64 C436,112 452,128 479,128" fill="none" stroke="#c084fc" stroke-width="1.6" opacity="0.9"/>
+<path d="M485,128 L478,124 L478,132 Z" fill="#c084fc"/>
+<circle r="3.6" fill="#e9d5ff" style="filter:drop-shadow(0 0 4px #c084fc)"><animateMotion dur="3.2s" repeatCount="indefinite" path="M436,64 C436,112 452,128 479,128 L485,142 C420,142 404,112 404,70 L436,64"/></circle>
+<path d="M485,142 C420,142 404,112 404,70" fill="none" stroke="#c084fc" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.9"/>
+<path d="M404,64 L400,71 L408,71 Z" fill="#c084fc"/>
+<text x="446" y="96" style="font-size:11px;font-weight:700;fill:#e6e6e6;paint-order:stroke;stroke:#0f1115;stroke-width:3px">ask</text>
+<text x="398" y="86" text-anchor="end" style="font-size:11px;font-weight:700;fill:#e6e6e6;paint-order:stroke;stroke:#0f1115;stroke-width:3px">answer + how sure</text>
+</g>
 </svg>
+<sc-if value="{{ decLive }}" hint-placeholder-val="{{ true }}">
+<button type="button" aria-label="Jev, the decision model: 39 calls today. Show recent decisions" onClick="{{ decIconClick }}" style="position:absolute;left:390px;top:6px;width:58px;height:58px;display:grid;place-items:center;padding:0;border-radius:12px;cursor:pointer;color:#c084fc;border:1px solid color-mix(in srgb, #c084fc 65%, #2a2f37);background:color-mix(in srgb, #c084fc 14%, #161a20);box-shadow:0 0 0 4px color-mix(in srgb, #c084fc 12%, transparent)"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18V5"/></svg><span style="position:absolute;right:-7px;top:-7px;min-width:20px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:700;display:grid;place-items:center;border:2px solid #0f1115;background:#c084fc;color:#1a1022">{{ decIconBadge }}</span></button>
+</sc-if>
+<sc-if value="{{ decOpen }}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="Recent decisions" style="position:absolute;left:262px;top:72px;width:470px;z-index:5;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:10px;border:1px solid color-mix(in srgb, #c084fc 55%, #2a2f37);background:#14171d;box-shadow:0 12px 32px rgba(0,0,0,0.55)">
+<div class="row"><strong class="grow">Conductor ⇄ Jev · last round trips</strong><button type="button" aria-label="Close" class="btn sm ghost" onClick="{{ decToggle }}">✕</button></div>
+<sc-for list="{{ decTrips }}" as="d" hint-placeholder-count="5">
+<div style="display:flex;flex-direction:column;gap:4px;padding:7px 9px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:12px">
+<div class="row"><span style="color:#6d8cff;font-weight:650">Conductor</span><span class="grow">{{ d.q }}</span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap">{{ d.at }}</span></div>
+<div class="row"><span style="color:#c084fc;font-weight:650">Jev</span><strong class="grow">{{ d.a }}</strong><span style="{{ d.outStyle }}">{{ d.out }}</span></div>
+</div>
+</sc-for>
+<div class="row wrap"><span style="font-size:11px;color:#9aa3ad;flex:1">Today: 29 decided · 7 advice only · 3 sent to you</span><button type="button" class="fs-link" onClick="{{ goDecisions }}">Decision settings →</button><button type="button" class="fs-link" onClick="{{ goDecActivity }}">All in Activity →</button></div>
+</div>
+</sc-if>
 <button type="button" onClick="{{ ovGh }}" aria-label="GitHub intake: open the Inbox" style="position:absolute;left:0px;top:70px;width:230px;height:54px;display:flex;align-items:center;gap:8px;text-align:left;padding:7px 9px;border-radius:8px;border:1px solid #2a2f37;background:#161a20;cursor:pointer">
 <span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #9aa3ad 16%, transparent);color:#9aa3ad"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></svg></span>
 <span style="display:flex;flex-direction:column;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:650">GitHub intake</span><span style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:5px"><span style="width:6px;height:6px;border-radius:50%;background:#9aa3ad"></span>label: factory · 3 today</span></span>
@@ -762,7 +786,20 @@ html.light .r-matrix td { background: color-mix(in srgb, var(--c) calc(var(--w, 
 </aside>
 <div aria-label="Run report" class="rr-pane" style="flex:1;min-width:0;overflow-y:auto;border:1px solid #2a2f37;border-radius:10px;background:#0f1115">
 <div class="r-root"><header class="r-head"><div class="r-head-main"><span class="r-head-icon" style="--c: var(--c-tasks);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span><div class="grow" style="min-width: 0px;"><h1 class="r-title" title="{{ rrTitle }}">{{ rrTitle }}</h1><div class="r-head-badges"><span class="badge" style="--tone: var(--c-tasks);">{{ rrMode }}</span><span style="{{ rrStatusStyle }}"><span aria-hidden="true">{{ rrIcon }}</span>{{ rrStatus }}</span><sc-if value="{{ rrNeedsOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrAnswerToggle }}" aria-expanded="{{ rrAnswerOpen }}" style="display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;border:1px solid #f5a524;background:color-mix(in srgb, #f5a524 14%, transparent);color:#e6e6e6;font-size:11.5px;font-weight:600;cursor:pointer">Answer ui 2 →</button></sc-if><span class="badge" title="Each stage may try twice; the retry limit is set per stage">{{ rrRound }}</span><sc-if value="{{ rrArchOn }}" hint-placeholder-val="{{ false }}"><span class="badge" style="color:#9aa3ad">{{ rrArchLabel }}</span></sc-if><sc-if value="{{ rrPlansOn }}" hint-placeholder-val="{{ true }}"><span class="badge" style="--tone: var(--c-plans);"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M9 2h6v4H9z"></path><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M9 14l2 2 4-4"></path></svg>plans need approval</span></sc-if></div></div><div class="r-head-actions"><span class="tiny muted" title="8:08:27 AM">Updated just now</span><button type="button" class="btn sm"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path><path d="M3 21v-5h5"></path></svg>Refresh</button></div></div><dl class="r-head-facts"><div><dt>Run</dt><dd class="mono">{{ rrId }}</dd></div><div><dt>Work item</dt><dd>{{ rrItem }}</dd></div><div><dt>Where</dt><dd><sc-if value="{{ rrHasStage }}" hint-placeholder-val="{{ false }}"><button type="button" class="r-link" onClick="{{ rrStageGo }}">{{ rrWhere }} →</button></sc-if><sc-if value="{{ rrNoStage }}" hint-placeholder-val="{{ true }}">{{ rrWhere }}</sc-if></dd></div><div><dt>Team</dt><dd><sc-if value="{{ rrHasTeam }}" hint-placeholder-val="{{ false }}"><button type="button" class="r-link mono" onClick="{{ rrTeamGo }}">{{ rrTeam }} →</button></sc-if><sc-if value="{{ rrNoTeam }}" hint-placeholder-val="{{ true }}"><span class="mono">{{ rrTeam }}</span></sc-if></dd></div><div><dt>Team lead</dt><dd><button type="button" class="r-party-tag click" title="Show its terminal in Orca"><span class="dot" style="--tone: var(--lead);"></span><span class="ellipsis">Team lead</span></button></dd></div><div><dt>Created</dt><dd>{{ rrCreated }}</dd></div><div><dt>Running for</dt><dd>{{ rrAge }}</dd></div></dl><div class="r-reason"><span class="r-field-label">Why this mode</span> <span>{{ rrWhy }}</span></div></header>
-<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><button type="button" onClick="{{ rrWt }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Open worktree</button><sc-if value="{{ rrLive }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrStop }}" style="{{ rrStopStyle }}">{{ rrStopLabel }}</button></sc-if><span style="flex:1"></span><sc-if value="{{ rrApOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrApGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>{{ rrApLabel }}</button></sc-if><sc-if value="{{ rrActOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrActGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>{{ rrActLabel }}</button></sc-if></div><sc-if value="{{ rrNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#c3cad3">{{ rrNote }}</span></sc-if><sc-if value="{{ rrAnswerOpen }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 6%, #161a20)"><span style="font-size:12px"><b>ui 2 asks:</b> Which dark-mode tokens should the toggle label use, the new ones in src/ui/tokens.ts or the old theme.css values?</span><textarea ref="{{ answerRef }}" aria-label="Your answer to ui 2" rows="2" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;resize:none">Use the new tokens in src/ui/tokens.ts.</textarea><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" onClick="{{ rrAnswerToggle }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Cancel</button><button type="button" onClick="{{ rrAnswerSend }}" style="display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12px;font-weight:600;cursor:pointer">Send to ui 2</button></div></div></sc-if><sc-if value="{{ rrFull }}" hint-placeholder-val="{{ true }}"><nav class="r-tabs" aria-label="Run report parts" style="margin:4px 0 0"><button type="button" aria-pressed="{{ rtFsel }}" class="{{ rtFcls }}" onClick="{{ rtFgo }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="12" r="3"></circle><path d="M9 6h3a3 3 0 0 1 3 3v0M9 18h3a3 3 0 0 0 3-3"></path></svg><span>Data flow</span></button><button type="button" aria-pressed="{{ rt0sel }}" class="{{ rt0cls }}" onClick="{{ rt0go }}" style="--c: var(--c-brief);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg><span>Brief</span><span class="r-tab-count" title="6 events in the Brief history">6</span></button><button type="button" aria-pressed="{{ rt1sel }}" class="{{ rt1cls }}" onClick="{{ rt1go }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 3h18v18H3z"></path><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg><span>Task board</span><span class="r-tab-count" title="18 events in the Task board history">18</span></button><button type="button" aria-pressed="{{ rt3sel }}" class="{{ rt3cls }}" onClick="{{ rt3go }}" style="--c: var(--c-board);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span>Team board</span><span class="r-tab-count" title="14 events in the Team board history">14</span></button><button type="button" aria-pressed="{{ rt4sel }}" class="{{ rt4cls }}" onClick="{{ rt4go }}" style="--c: var(--c-claims);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M4 22V4a2 2 0 0 1 2-2h8l6 6v4"></path><path d="M14 2v6h6"></path><path d="M12 17h8v5h-8z"></path><path d="M14 17v-2a2 2 0 0 1 4 0v2"></path></svg><span>File claims</span><span class="r-tab-count" title="12 events in the File claims history">12</span></button></nav>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+<span style="position:relative">
+<button type="button" class="btn sm" onClick="{{ rcToggle }}" aria-haspopup="menu" aria-expanded="{{ rcOpen }}" disabled="{{ rcDisabled }}" style="{{ rcBtnStyle }}"><span aria-hidden="true" style="color:#fb923c">▷</span>Run command</button>
+<sc-if value="{{ rcOpen }}" hint-placeholder-val="{{ false }}">
+<div onClick="{{ rcClose }}" style="position:fixed;inset:0;z-index:29"></div>
+<div role="menu" aria-label="Run a command in this run" style="position:absolute;left:0;top:32px;z-index:30;width:340px;padding:6px;border-radius:8px;border:1px solid #2a2f37;background:#1b2028;box-shadow:0 10px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:3px">
+<span style="font-size:11px;color:#9aa3ad;padding:3px 6px">From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.</span>
+<sc-for list="{{ rcRows }}" as="c" hint-placeholder-count="3"><button type="button" role="menuitem" class="btn ghost" onClick="{{ c.run }}" style="height:auto;min-width:0;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;white-space:normal;text-align:left"><span>{{ c.name }}</span><span class="mono" style="font-size:11px;color:#9aa3ad;overflow-wrap:anywhere">{{ c.line }}</span></button></sc-for>
+<button type="button" role="menuitem" class="fs-link" onClick="{{ rcManage }}" style="padding:6px 8px;text-align:left">Manage commands in Settings →</button>
+</div></sc-if></span>
+<button type="button" onClick="{{ rrWt }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Open worktree</button><sc-if value="{{ rrLive }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrStop }}" style="{{ rrStopStyle }}">{{ rrStopLabel }}</button></sc-if><span style="flex:1"></span><sc-if value="{{ rrApOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrApGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>{{ rrApLabel }}</button></sc-if><sc-if value="{{ rrActOn }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ rrActGo }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>{{ rrActLabel }}</button></sc-if></div>
+<sc-if value="{{ rrEnded }}" hint-placeholder-val="{{ false }}"><span style="font-size:11.5px;color:#9aa3ad">{{ rcReason }}</span></sc-if>
+<sc-if value="{{ rcNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" class="row wrap" style="font-size:12px;color:#fdba74">{{ rcNote }}<sc-if value="{{ rcDoneOn }}" hint-placeholder-val="{{ false }}"><button type="button" class="fs-link" onClick="{{ rcSeeAct }}">See it in Activity →</button></sc-if></span></sc-if>
+<sc-if value="{{ rrNoteOn }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#c3cad3">{{ rrNote }}</span></sc-if><sc-if value="{{ rrAnswerOpen }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-radius:8px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 6%, #161a20)"><span style="font-size:12px"><b>ui 2 asks:</b> Which dark-mode tokens should the toggle label use, the new ones in src/ui/tokens.ts or the old theme.css values?</span><textarea ref="{{ answerRef }}" aria-label="Your answer to ui 2" rows="2" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;resize:none">Use the new tokens in src/ui/tokens.ts.</textarea><div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" onClick="{{ rrAnswerToggle }}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#232831;color:#e6e6e6;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap">Cancel</button><button type="button" onClick="{{ rrAnswerSend }}" style="display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:6px;border:1px solid #6d8cff;background:#6d8cff;color:#fff;font-size:12px;font-weight:600;cursor:pointer">Send to ui 2</button></div></div></sc-if><sc-if value="{{ rrFull }}" hint-placeholder-val="{{ true }}"><nav class="r-tabs" aria-label="Run report parts" style="margin:4px 0 0"><button type="button" aria-pressed="{{ rtFsel }}" class="{{ rtFcls }}" onClick="{{ rtFgo }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="12" r="3"></circle><path d="M9 6h3a3 3 0 0 1 3 3v0M9 18h3a3 3 0 0 0 3-3"></path></svg><span>Data flow</span></button><button type="button" aria-pressed="{{ rt0sel }}" class="{{ rt0cls }}" onClick="{{ rt0go }}" style="--c: var(--c-brief);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg><span>Brief</span><span class="r-tab-count" title="6 events in the Brief history">6</span></button><button type="button" aria-pressed="{{ rt1sel }}" class="{{ rt1cls }}" onClick="{{ rt1go }}" style="--c: var(--c-tasks);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M3 3h18v18H3z"></path><path d="M8 7v7"></path><path d="M12 7v4"></path><path d="M16 7v9"></path></svg><span>Task board</span><span class="r-tab-count" title="18 events in the Task board history">18</span></button><button type="button" aria-pressed="{{ rt3sel }}" class="{{ rt3cls }}" onClick="{{ rt3go }}" style="--c: var(--c-board);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"></path><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"></path></svg><span>Team board</span><span class="r-tab-count" title="14 events in the Team board history">14</span></button><button type="button" aria-pressed="{{ rt4sel }}" class="{{ rt4cls }}" onClick="{{ rt4go }}" style="--c: var(--c-claims);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: 0 0 auto;"><path d="M4 22V4a2 2 0 0 1 2-2h8l6 6v4"></path><path d="M14 2v6h6"></path><path d="M12 17h8v5h-8z"></path><path d="M14 17v-2a2 2 0 0 1 4 0v2"></path></svg><span>File claims</span><span class="r-tab-count" title="12 events in the File claims history">12</span></button></nav>
 <style>
 .rr-plan-sample { padding:12px; }
 .rr-plan-sample dl { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 142px),1fr));gap:8px;margin:8px 0 0; }
@@ -875,9 +912,9 @@ Acceptance:
 <header style="display:flex;align-items:center;gap:9px"><span style="width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;background:color-mix(in srgb, #fb923c 16%, transparent);color:#fb923c"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span style="display:flex;flex-direction:column"><h3 style="margin:0;font-size:13.5px;font-weight:700">Add a request</h3><span style="font-size:11px;color:#9aa3ad">Manual intake: an idea, a feature or a bug you noticed</span></span></header>
 <label style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Title</span><input type="text" ref="{{ reqTitleRef }}" placeholder="Copy a run's brief as Markdown" style="width:100%;height:32px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px"></label>
 <label style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Details</span><textarea rows="4" placeholder="What should happen, and how you will know it works." style="width:100%;height:32px;padding:0 10px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12.5px;height:84px;padding:8px 10px;resize:none"></textarea></label>
-<div style="display:flex;gap:12px">
+<div style="display:flex;flex-wrap:wrap;gap:12px">
 <div style="display:flex;flex-direction:column;gap:5px"><span style="font-size:11.5px;font-weight:600;color:#c3cad3">Kind</span><div role="group" aria-label="Kind" style="display:inline-flex;padding:2px;border-radius:7px;background:#0f1115;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ kindFeaturePressed }}" onClick="{{ kindFeature }}" style="{{ kindFeatureStyle }}">Feature</button><button type="button" aria-pressed="{{ kindBugPressed }}" onClick="{{ kindBug }}" style="{{ kindBugStyle }}">Bug</button><button type="button" aria-pressed="{{ kindChorePressed }}" onClick="{{ kindChore }}" style="{{ kindChoreStyle }}">Chore</button></div></div>
-<div style="display:flex;flex-direction:column;gap:5px;flex:1"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Goes to</label><select id="fx-route" ref="{{ reqRouteRef }}" style="height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>Auto · intake rules decide</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
+<div style="display:flex;flex-direction:column;gap:5px;flex:1 1 232px;min-width:0"><label for="fx-route" style="font-size:11.5px;font-weight:600;color:#c3cad3">Goes to</label><select id="fx-route" ref="{{ reqRouteRef }}" style="width:100%;height:28px;padding:0 8px;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;color:#e6e6e6;font:inherit;font-size:12px"><option>{{ routeAuto }}</option><option hidden="{{ routeJevHidden }}" disabled="{{ routeJevHidden }}">{{ routeJev }}</option><option>Development › Planning</option><option>Support › Triage</option><option>Docs › Write</option></select><span style="font-size:11px;color:#9aa3ad">{{ routeHelp }}</span></div>
 </div>
 <div style="display:flex;align-items:center;gap:10px;padding:7px 0;"><span style="display:flex;flex-direction:column;gap:1px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600">Also open a GitHub issue</span><span style="font-size:11px;color:#9aa3ad">{{ issueHelp }}</span></span><button type="button" role="switch" aria-checked="{{ tgFileIssueOn }}" aria-label="Also open a GitHub issue" onClick="{{ tgFileIssueFlip }}" style="{{ tgFileIssueTrack }}"><span style="{{ tgFileIssueKnob }}"></span></button></div>
 <sc-if value="{{ addUnrecorded }}" hint-placeholder-val="{{ false }}">
@@ -900,22 +937,23 @@ Acceptance:
 <div style="{{ it.rowStyle }}">
 <button type="button" role="checkbox" aria-checked="{{ it.checked }}" aria-label="{{ it.selLabel }}" onClick="{{ it.toggle }}" style="{{ it.boxStyle }}">{{ it.mark }}</button>
 <span class="mono" style="font-size:12px;color:#9aa3ad;width:34px;flex:none">#{{ it.num }}</span>
-<span style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ it.title }}</span><span style="font-size:11px;color:#9aa3ad">{{ it.meta }}</span></span>
-
+<span style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1"><span style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ it.title }}</span><span style="font-size:11px;color:#9aa3ad">{{ it.meta }}</span><span style="{{ it.whyStyle }}">{{ it.why }}</span></span>
+<span style="{{ it.decStyle }}">{{ it.dec }}</span>
 <span style="{{ it.labelStyle }}">{{ it.label }}</span>
 <span style="{{ it.stateStyle }}">{{ it.state }}</span>
 </div>
 <sc-if value="{{ it.duplicate }}" hint-placeholder-val="{{ false }}">
 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;color:#e5b455;border:1px solid #80662e;border-radius:8px;font-size:12px">
-<span>Possible duplicate of #33 · Team editor: model picker should list every agent model</span>
+<span style="{{ it.dupStyle }}">Is this the same as <button type="button" class="fs-link" onClick="{{ it.dupGo33 }}">#33</button>? Both ask the model picker to list every agent's models.</span>
+<span style="{{ it.dupFallbackStyle }}">Possible duplicate of #33 · Team editor: model picker should list every agent model</span>
 <sc-if value="{{ it.confirming }}" hint-placeholder-val="{{ false }}">
 <span>Close issue #47 as a duplicate of #33 on GitHub?</span>
 <button type="button" class="btn" onClick="{{ it.cancel }}">Cancel</button>
 <button type="button" class="btn" onClick="{{ it.close }}">Close issue #47 as duplicate</button>
 </sc-if>
 <sc-if value="{{ it.showReview }}" hint-placeholder-val="{{ true }}">
-<button type="button" class="btn" onClick="{{ it.dismiss }}">Not a duplicate</button>
-<button type="button" class="btn" onClick="{{ it.confirm }}">Close as duplicate</button>
+<button type="button" class="btn" onClick="{{ it.dupNot }}">Not a duplicate</button>
+<button type="button" class="btn" onClick="{{ it.dupSame }}">{{ it.dupLabel }}</button>
 </sc-if></div></sc-if>
 </sc-for>
 <sc-if value="{{ issuesEmpty }}" hint-placeholder-val="{{ false }}"><span style="padding:18px 12px;border:1px dashed #2a2f37;border-radius:8px;font-size:12px;color:#9aa3ad;text-align:center">{{ issuesEmptyText }}</span></sc-if>
@@ -940,6 +978,11 @@ Acceptance:
 <section aria-label="Waiting on you" style="width:470px;flex:none;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px">
 <div style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;font-weight:650;letter-spacing:0.04em;text-transform:uppercase;color:#9aa3ad">Waiting on you</span><span style="flex:1"></span><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#f5a524;background:color-mix(in srgb, #f5a524 15%, transparent)">{{ waitN }}</span></div>
 <sc-if value="{{ apPanelHint }}" hint-placeholder-val="{{ false }}"><div role="status" style="font-size:12px;color:#9aa3ad">In Orca, this opens the Conductor sidebar panel.</div></sc-if>
+<sc-for list="{{ decPending }}" as="d" hint-placeholder-count="0">
+<article aria-label="{{ d.title }}" class="fs-note" style="display:grid;gap:6px;border-color:#f5a524">
+<strong>{{ d.title }}</strong><span style="font-size:12px">{{ d.question }}</span><small style="color:#9aa3ad">Decision reopened · Waiting on you</small><button type="button" class="fs-link" style="justify-self:start" onClick="{{ apOpenPanel }}">Open sidebar to decide →</button>
+</article>
+</sc-for>
 <sc-if value="{{ waitNone }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 14px;border:1px dashed #2a2f37;border-radius:10px;text-align:center"><span style="font-size:12px;color:#9aa3ad">New approvals show up here, oldest first.</span></div></sc-if>
 <sc-if value="{{ apBriefOn }}" hint-placeholder-val="{{ true }}">
 <article aria-label="Confirm the migration brief" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid #2a2f37;background:#161a20">
@@ -953,10 +996,13 @@ Acceptance:
 <article aria-label="UI check" style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:10px;border:1px solid color-mix(in srgb, #f5a524 45%, #2a2f37);background:color-mix(in srgb, #f5a524 5%, #161a20)">
 <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#6d8cff;background:color-mix(in srgb, #6d8cff 15%, transparent)">UI check</span><span style="font-size:11.5px;color:#9aa3ad">One-off run · tester</span><span style="flex:1"></span><span style="font-size:11px;color:#9aa3ad">waiting 3 min</span></div>
 <span style="font-size:13.5px;font-weight:650">#52 Dark mode: Settings › Appearance after T3</span>
+<sc-if value="{{ apUiReopened }}" hint-placeholder-val="{{ false }}"><small style="color:#f5a524">Decision reopened · Waiting on you</small></sc-if>
 <span style="font-size:12px;color:#c3cad3">T3 put the dark palette in. The tester walked Settings › Appearance in the Orca browser and found the toggle label cut off at 1280 px. Evidence: 12 screenshots and a 12 s recording from the Orca browser.</span>
 <div style="display:flex;gap:8px"><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:22px;width:60%;height:6px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;left:8px;top:34px;width:40%;height:6px;border-radius:3px;background:#2a2f37"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">1 · Settings opens</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #2a2f37;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;inset:14px 0 0 0;background:#0b0d10"></span><span style="position:absolute;left:8px;top:24px;width:50%;height:6px;border-radius:3px;background:#3a414c"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">2 · Dark theme on</span></span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="height:58px;border-radius:6px;border:1px solid #e5484d;background:linear-gradient(180deg,#1d222a 0 14px,#0f1115 14px);position:relative;overflow:hidden"><span style="position:absolute;left:8px;top:26px;width:70%;height:10px;border-radius:3px;background:#2a2f37"></span><span style="position:absolute;right:6px;top:22px;width:26px;height:18px;border:2px solid #e5484d;border-radius:4px"></span></span><span style="font-size:11px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">3 · Label cut off ⚠</span></span><span style="display:flex;flex-direction:column;gap:4px;flex:none;width:108px;height:58px"><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">+ 9 screenshots</span><span style="flex:1;display:grid;place-items:center;border-radius:6px;border:1px solid #2a2f37;background:#0f1115;font-size:11px;color:#c3cad3;white-space:nowrap">▶ 12 s recording</span></span></div>
 
-<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenUiRun }}">Open run report</button></div>
+<span style="font-size:11px;color:#9aa3ad">Shown only when this Mac can record</span>
+<sc-if value="{{ decLive }}" hint-placeholder-val="{{ true }}"><div class="callout" style="--tone:#c084fc;padding:5px 9px;font-size:12px"><strong>{{ uiJevHead }}</strong><div style="font-size:11px;color:#9aa3ad">Decision point: UI check.</div></div></sc-if>
+<div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenUiRun }}">Open run report</button><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Send back to the team</button><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Pass it</button></div>
 </article>
 </sc-if>
 <sc-if value="{{ apPlanOn }}" hint-placeholder-val="{{ true }}">
@@ -964,7 +1010,7 @@ Acceptance:
 <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#f5a524;background:color-mix(in srgb, #f5a524 15%, transparent)">Plan gate</span><span style="font-size:11.5px;color:#9aa3ad">Development › Plan approval</span><span style="flex:1"></span><span style="font-size:11px;color:#9aa3ad">waiting 2 h</span></div>
 <span style="font-size:13.5px;font-weight:650">#53 Start team runs from an approved plan, without chat confirmation</span>
 <span style="font-size:12px;color:#c3cad3">You added this request by hand. EGM review accepted the plan after 3 rounds. Approving it sends it to Build; plan-build starts it after #36.</span>
-
+<sc-if value="{{ decLive }}" hint-placeholder-val="{{ true }}"><div class="callout" style="--tone:#c084fc;padding:5px 9px;font-size:12px"><strong>Jev advises: approve · 0.82</strong><div style="font-size:11px;color:#9aa3ad">Advice only: plan gates stay yours.</div></div></sc-if>
 <div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenPlanRun }}">Open plan</button></div>
 </article>
 </sc-if>
@@ -973,7 +1019,7 @@ Acceptance:
 <div style="display:flex;align-items:center;gap:8px"><span style="display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#e5484d;background:color-mix(in srgb, #e5484d 15%, transparent)">Escalation</span><span style="font-size:11.5px;color:#9aa3ad">Support › QA</span><span style="flex:1"></span><span style="font-size:11px;color:#9aa3ad">waiting 3 h</span></div>
 <span style="font-size:13.5px;font-weight:650">#46 Reviewer effort not passed to the OMP agent</span>
 <span style="font-size:12px;color:#c3cad3">From GitHub issue #46. qa-live failed 2 rounds, the retry limit for QA. Last finding: the OMP launch drops the effort flag.</span>
-
+<sc-if value="{{ decLive }}" hint-placeholder-val="{{ true }}"><div class="callout" style="--tone:#c084fc;padding:5px 9px;font-size:12px"><strong>Jev advises: one more round on Claude · Opus 5.5 · 0.64</strong><div style="font-size:11px;color:#9aa3ad">{{ escJevNote }}</div></div></sc-if>
 <span style="font-size:11.5px;color:#9aa3ad;line-height:1.45">Retry limit: 2 rounds, both used. Retry on Opus adds a third round. Take over stops the run and gives you its worktree.</span>
 <div class="row wrap"><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Open in the Conductor panel</button><button type="button" class="btn sm" onClick="{{ apOpenEscRun }}">Open run</button><button type="button" class="btn sm" onClick="{{ apOpenPanel }}">Retry on Opus 5.5</button></div>
 </article>
@@ -1000,7 +1046,32 @@ Acceptance:
 </article>
 </section>
 </sc-if>
-<div style="display:flex;align-items:center;gap:8px;margin-top:2px"><span style="font-size:11px;color:#9aa3ad">Coming up · 1</span><span style="flex:1"></span><button type="button" onClick="{{ goActivity }}" style="border:0;background:none;color:#9fb2ff;cursor:pointer">See all</button></div>
+<div class="row wrap" style="margin-top:2px">
+<sc-if value="{{ apJevHistory }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn sm" aria-pressed="{{ apDecidedPressed }}" onClick="{{ apDecided }}">Decided by Jev · showing 2 of 29</button></sc-if>
+<button type="button" class="btn sm" aria-pressed="{{ apComingPressed }}" onClick="{{ apComing }}">Coming up · 1</button>
+<span class="grow"></span><button type="button" class="fs-link" onClick="{{ apSeeAll }}">See all</button>
+</div>
+<sc-if value="{{ apDecidedOn }}" hint-placeholder-val="{{ true }}">
+<div class="row wrap" style="gap:6px">
+<span style="font-size:11.5px;color:#9aa3ad">Preview</span>
+<select class="fs-pick" style="width:144px;max-width:100%" aria-label="Preview decision point" value="{{ decPreviewPoint }}" onChange="{{ decChoosePoint }}" disabled="{{ decUndoRequested }}"><option value="">Newest decisions</option><sc-for list="{{ decPointOptions }}" as="p"><option value="{{ p.id }}">{{ p.label }}</option></sc-for></select>
+<select class="fs-pick" style="width:144px;max-width:100%" aria-label="Preview Undo state" value="{{ decPreviewStatus }}" onChange="{{ decChooseStatus }}" disabled="{{ decStatusDisabled }}"><option value="">Undo available</option><sc-for list="{{ decStatusOptions }}" as="o"><option value="{{ o.id }}">{{ o.label }}</option></sc-for></select>
+<button type="button" class="btn sm" onClick="{{ decResetPreview }}" disabled="{{ decResetDisabled }}">Reset preview</button>
+</div>
+<sc-for list="{{ decDone }}" as="d" hint-placeholder-count="2">
+<div role="group" aria-label="{{ d.text }}" class="row" style="padding:6px 11px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115"><span class="grow" style="display:flex;flex-direction:column;gap:1px;min-width:0"><strong style="font-size:12px">{{ d.text }}</strong><span style="font-size:11px;color:#9aa3ad">{{ d.meta }}</span></span>
+<sc-if value="{{ d.available }}" hint-placeholder-val="{{ true }}"><button type="button" class="btn sm" disabled="{{ decUndoRequested }}" onClick="{{ d.undo }}">{{ d.undoLabel }}</button></sc-if>
+<sc-if value="{{ d.returnToInbox }}" hint-placeholder-val="{{ false }}"><button type="button" class="fs-link" onClick="{{ d.openInbox }}">Open in Inbox →</button></sc-if>
+</div>
+</sc-for>
+<sc-if value="{{ decUndoRequested }}" hint-placeholder-val="{{ false }}">
+<aside aria-label="Conductor sidebar" class="fs-note" style="display:grid;gap:6px;border-color:#6d8cff">
+<b>Review Undo in the Conductor sidebar</b><span>{{ decUndoSummary }}</span>
+<div class="row" style="justify-content:flex-end"><button type="button" class="btn sm" onClick="{{ decUndoCancel }}">Cancel</button><button type="button" class="btn sm" onClick="{{ decUndoConfirm }}">Confirm Undo</button></div>
+</aside>
+</sc-if>
+<sc-if value="{{ decUndoRefused }}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size:12px;color:#f5a524">{{ decUndoRefusal }}</span></sc-if>
+</sc-if>
 <sc-if value="{{ apComingOn }}" hint-placeholder-val="{{ false }}"><div style="display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px;border:1px dashed #2a2f37;background:#0f1115"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa3ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span style="display:flex;flex-direction:column;gap:1px;flex:1"><span style="font-size:12.5px;font-weight:600">Merge and release: #36 Rebrand Ensemble to Conductor</span><span style="font-size:11px;color:#9aa3ad">Reaches you after QA · plan-build is at 4 of 11 tasks</span></span></div></sc-if>
 
 </section>
@@ -1068,6 +1139,8 @@ Acceptance:
 <span style="padding:12px 10px 4px;color:#9aa3ad">Agents and tools</span>
 <button type="button" aria-current="{{ ss_agentsCur }}" onClick="{{ ss_agentsGo }}" style="{{ ss_agentsStyle }}">Agents</button>
 <button type="button" aria-current="{{ ss_skillsCur }}" onClick="{{ ss_skillsGo }}" style="{{ ss_skillsStyle }}">Skills</button>
+<button type="button" aria-current="{{ ss_commandsCur }}" onClick="{{ ss_commandsGo }}" style="{{ ss_commandsStyle }}">Commands</button>
+<button type="button" aria-current="{{ ss_uitestCur }}" onClick="{{ ss_uitestGo }}" style="{{ ss_uitestStyle }}">UI testing</button>
 <span style="padding:12px 10px 4px;color:#9aa3ad">Safety</span>
 <button type="button" aria-current="{{ ss_gatesCur }}" onClick="{{ ss_gatesGo }}" style="{{ ss_gatesStyle }}">Gates and guardrails</button>
 <button type="button" aria-current="{{ ss_decisionsCur }}" onClick="{{ ss_decisionsGo }}" style="{{ ss_decisionsStyle }}">Decisions</button>
@@ -1117,7 +1190,7 @@ Acceptance:
 </div>
 </sc-for></div>
 <div class="fs-note" style="display:flex;align-items:center;gap:12px"><span style="width:170px;flex:none"><b>When a member runs out</b><br><small style="color:#9aa3ad">{{ fbNote }}</small></span><div role="group" aria-label="When a member runs out" style="display:flex;flex:1;padding:2px;border-radius:7px;background:#161a20;border:1px solid #2a2f37"><button type="button" aria-pressed="{{ fbSwitchPressed }}" onClick="{{ fbSwitch }}" style="{{ fbSwitchStyle }}">Switch now</button><button type="button" aria-pressed="{{ fbWaitPressed }}" onClick="{{ fbWait }}" style="{{ fbWaitStyle }}">Wait if reset ≤ 30 min, else switch</button><button type="button" aria-pressed="{{ fbAskPressed }}" onClick="{{ fbAsk }}" style="{{ fbAskStyle }}">Ask me</button></div><button type="button" class="btn sm" onClick="{{ fbPatToggle }}">Limit messages</button></div>
-<div style="display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">This rule applies: Decisions are off</span><button type="button" class="fs-link" onClick="{{ ss_decisionsGo }}">Settings › Decisions →</button></div>
+<div style="display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11.5px;color:#9aa3ad"><span style="flex:1">{{ fbJevRule }}</span><button type="button" class="fs-link" onClick="{{ ss_decisionsGo }}">Settings › Decisions →</button></div>
 </div>
 <sc-if value="{{ fbPatOpen }}" hint-placeholder-val="{{ false }}">
 <div role="dialog" aria-label="Limit messages" class="fs-drawer">
@@ -1184,26 +1257,74 @@ Acceptance:
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;border:1px solid #2a2f37;background:#0f1115;font-size:11.5px;color:#9aa3ad;line-height:1.45"><span style="flex:1;min-width:0">Hand-offs between workstreams, such as Triage sending a bug that is too big to Development › Planning, are drawn on the Workstreams canvas with each stage's team and exit check.</span><button type="button" onClick="{{ goWsSetup }}" style="height:auto;padding:0;border:0;background:none;color:#9fb2ff;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap">Open the Workstreams canvas →</button></div>
 </section>
 </sc-if>
+<sc-if value="{{ ss_commandsOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Commands" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
+<div data-commands-root aria-label="Commands list" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</section>
+</sc-if>
+<sc-if value="{{ ss_uitestOn }}" hint-placeholder-val="{{ false }}">
+<section aria-label="UI testing" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
+<div data-uitest-root aria-label="UI testing" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</section>
+</sc-if>
 <sc-if value="{{ ss_archiveOn }}" hint-placeholder-val="{{ false }}">
 <section aria-label="Archive settings" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:14px 18px;display:flex;flex-direction:column;gap:9px;overflow:hidden">
 <div data-archset-root aria-label="Archive settings" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
 </section>
 </sc-if>
 <sc-if value="{{ ss_decisionsOn }}" hint-placeholder-val="{{ false }}">
-<section aria-label="Decisions" style="flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-<h3 style="margin:0;font-size:15px;font-weight:700">Decisions</h3>
-<div style="padding:10px 12px;border:1px dashed #3a414c;border-radius:8px;background:#0f1115;font-size:12px">Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked.</div>
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Decision point</span><span>Asked when</span><span>Otherwise</span></div>
-<sc-for list="{{ decRows }}" as="r" hint-placeholder-count="7">
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
-<span style="font-weight:650">{{ r.name }}</span><span style="font-size:11px;color:#9aa3ad">{{ r.when }}</span>
-<span class="fs-badge" style="justify-self:start">{{ r.fallback }}</span>
+<section aria-label="Decisions" style="position:relative;flex:1;min-width:0;border:1px solid #2a2f37;border-radius:10px;background:#161a20;padding:16px 18px;display:flex;flex-direction:column;gap:10px;overflow:auto">
+<header class="row wrap" style="justify-content:space-between"><h3 style="margin:0;font-size:15px;font-weight:700">Decisions</h3><span class="row"><span style="{{ jevPillStyle }}">{{ jevPill }}</span><button type="button" class="btn sm" onClick="{{ jevOpen }}">Set up the API</button></span></header>
+<sc-if value="{{ jevConnected }}" hint-placeholder-val="{{ true }}"><span style="font-size:12px;color:#9aa3ad">Jev, a small and fast decision model from TypeSafe, answers the factory's routine questions: where an item goes, whether a stage is done, what to do when a member runs out. It returns an answer and how sure it is. Below a point's threshold, the question goes to that point's fallback.</span></sc-if>
+<sc-if value="{{ jevOff }}" hint-placeholder-val="{{ false }}"><div style="padding:10px 12px;border:1px dashed #3a414c;border-radius:8px;background:#0f1115;font-size:12px">Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked.</div></sc-if>
+<div class="fs-note row wrap" style="gap:12px"><label for="decision-model"><b>Default model</b><br><small style="color:#9aa3ad">A point may override it</small></label><select id="decision-model" class="fs-pick" value="{{ dmValue }}" onChange="{{ dmChange }}"><option value="">Select a model</option><option value="jev-1.14.0">jev-1.14.0 · TypeSafe</option><option value="rules">Code rules only</option></select><small style="color:#9aa3ad">{{ dmNote }}</small></div>
+<div aria-label="Decision points" style="overflow-x:auto;flex:none">
+<div style="min-width:760px;display:grid;gap:6px">
+<sc-for list="{{ decGroups }}" as="g" hint-placeholder-count="2">
+<div style="display:flex;align-items:baseline;gap:8px;padding:4px 2px 0;color:#9aa3ad;font-size:11px"><b style="text-transform:uppercase;letter-spacing:0.04em">{{ g.title }}</b><span>{{ g.note }}</span></div>
+<div style="display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,.8fr) minmax(0,1fr) 78px minmax(0,1.25fr);gap:12px;padding:0 12px;font-size:11px;color:#9aa3ad"><span>Decision point</span><span>{{ g.actor }}</span><span>Mode</span><span>{{ g.bar }}</span><span>Otherwise</span></div>
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="4">
+<div class="fs-note" style="display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,.8fr) minmax(0,1fr) 78px minmax(0,1.25fr);gap:12px;align-items:center">
+<span><b>{{ r.name }}</b><br><small style="color:#9aa3ad">{{ r.when }}</small></span><span>{{ r.by }}</span>
+<span>
+<sc-if value="{{ r.canDecide }}"><select class="fs-pick" style="width:100%" aria-label="{{ r.modeLabel }}" value="{{ r.mode }}" disabled="{{ r.disabled }}" onChange="{{ r.modeChange }}"><option value="off">Off</option><option value="advise">Advise</option><option value="decide">Decide when sure</option></select></sc-if>
+<sc-if value="{{ r.adviceOnly }}"><select class="fs-pick" style="width:100%" aria-label="{{ r.modeLabel }}" value="{{ r.mode }}" disabled="{{ r.disabled }}" onChange="{{ r.modeChange }}"><option value="off">Off</option><option value="advise">Advise</option></select></sc-if>
+</span>
+<fieldset disabled="{{ r.disabled }}" style="display:flex;align-items:center;gap:2px;min-width:0;margin:0;padding:0;border:0"><button type="button" class="btn sm ghost" aria-label="{{ r.downLabel }}" onClick="{{ r.down }}">−</button><b>{{ r.thr }}</b><button type="button" class="btn sm ghost" aria-label="{{ r.upLabel }}" onClick="{{ r.up }}">+</button></fieldset>
+<sc-if value="{{ r.isStuck }}"><select class="fs-pick" aria-label="Stuck or out of credits fallback" value="{{ stuckFallback }}" onChange="{{ changeStuckFallback }}" style="width:100%;min-width:0"><option>Escalate to you</option><option>Hold the item for you</option></select></sc-if>
+<sc-if value="{{ r.notStuck }}"><span class="fs-badge" style="justify-self:start;white-space:normal">{{ r.fallback }}</span></sc-if>
 </div>
 </sc-for>
-<div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;align-items:center;padding:9px 12px;border:1px solid #2a2f37;border-radius:8px;background:#0f1115">
-<span style="font-weight:650">Stuck or out of credits</span><span style="font-size:11px;color:#9aa3ad">After the Agents rule asks you or runs out of fallbacks.</span>
-<select class="fs-pick" aria-label="Stuck or out of credits fallback" value="{{ stuckFallback }}" onChange="{{ changeStuckFallback }}" style="justify-self:start"><option>Escalate to you</option><option>Hold the item for you</option></select>
+</sc-for>
 </div>
+</div>
+<sc-if value="{{ jevConnected }}" hint-placeholder-val="{{ true }}">
+<div style="font-size:11px;color:#9aa3ad"><b>Later</b> · Model routing per task · Test and CI failure triage · PR risk tier · Off until version 1 has a track record</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+<div class="fs-note"><b>Never decides alone</b><br><small style="color:#9aa3ad">Merge, release, deleting anything, and plan gates stay yours.</small></div>
+<div class="fs-note"><b>Every answer is logged</b><br><small style="color:#9aa3ad">Question, answer, how sure, who acted: in Activity › Decisions.</small></div>
+<div class="fs-note"><b>You can undo</b><br><small style="color:#9aa3ad">When Undo is available in Approvals, it reopens the item at the decision point within 24 h, including Plan check, Docs check and Command check.</small></div>
+</div>
+</sc-if>
+<sc-if value="{{ jevModal }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;z-index:6;background:rgba(8,10,13,0.62);display:grid;place-items:center">
+<div role="dialog" aria-modal="true" aria-label="Jev API connection" style="width:470px;max-width:95%;display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:12px;border:1px solid color-mix(in srgb, #c084fc 50%, #2a2f37);background:#14171d;box-shadow:0 16px 40px rgba(0,0,0,0.6)">
+<header class="row"><span style="flex:1"><b>Jev API connection</b><br><small style="color:#9aa3ad">TypeSafe's decision model. Needed before the factory asks it anything.</small></span><button type="button" class="btn icon ghost" aria-label="Close" onClick="{{ jevCancel }}">✕</button></header>
+<label style="display:grid;gap:5px"><b>API key</b><input type="password" class="fs-pick" placeholder="{{ jevKeyPlaceholder }}" readonly aria-label="API key"><small style="color:#9aa3ad">Kept in the macOS keychain, never written to .conductor/factory.json. Enter the key in the Conductor sidebar.</small></label>
+<div class="row"><button type="button" class="btn sm" onClick="{{ jevTest }}">Test connection</button><span role="status" style="{{ jevTestStyle }}">{{ jevTestNote }}</span></div>
+<label class="row"><b style="flex:1">Default model</b><select class="fs-pick" aria-label="Connection model" value="{{ jevDraftModel }}" onChange="{{ jevDraftModelChange }}"><option value="">Select a model</option><option value="jev-1.14.0">jev-1.14.0 · TypeSafe</option><option value="rules">Code rules only</option></select></label>
+<div class="row fs-note"><span style="flex:1"><b>Use Jev for decisions</b><br><small style="color:#9aa3ad">{{ jevSwitchNote }}</small></span><button type="button" role="switch" aria-label="Use Jev for decisions" aria-checked="{{ jevDraftOn }}" disabled="{{ jevCannotEnable }}" onClick="{{ jevFlip }}" style="{{ jevTrack }}"><span style="{{ jevKnob }}"></span></button></div>
+<small style="color:#9aa3ad">Only the question and the listed fields leave this Mac.</small>
+<footer class="row" style="padding-top:8px;border-top:1px solid #22272f"><button type="button" class="btn sm" disabled="{{ jevOff }}" onClick="{{ jevDisconnect }}">Disconnect</button><span style="flex:1"></span><button type="button" class="btn sm" onClick="{{ jevCancel }}">Cancel</button><button type="button" class="btn sm" disabled="{{ jevSaveDisabled }}" onClick="{{ jevSave }}">Review in sidebar</button></footer>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ decisionProposalOn }}" hint-placeholder-val="{{ false }}">
+<aside class="fs-note" aria-label="Conductor sidebar" style="position:absolute;z-index:6;top:14px;right:14px;width:345px;max-width:95%;display:grid;gap:8px;border-color:#6d8cff;background:#161a20">
+<b>Review in the Conductor sidebar</b><span>{{ decisionProposalLabel }}</span><small style="color:#9aa3ad">No change until you confirm. The request expires after one minute.</small>
+<div class="row" style="justify-content:flex-end"><button type="button" class="btn sm" onClick="{{ dismissDecisionProposal }}">Cancel</button><button type="button" class="btn sm" onClick="{{ confirmDecisionProposal }}">Confirm settings change</button></div>
+</aside>
+</sc-if>
 </section>
 </sc-if>
 <sc-if value="{{ ss_gatesOn }}" hint-placeholder-val="{{ false }}">
@@ -1323,7 +1444,7 @@ out[id + "Flip"] = () => {
 return out;
 }
 sections(st) {
-const ids = ["automations","intake","capacity","notifications","archive","gates","decisions","agents","skills"];
+const ids = ["automations","intake","capacity","notifications","archive","gates","decisions","agents","skills","commands","uitest"];
 const cur = st.ss === "workstreams" || st.ss === "teams" ? "intake" : st.ss || "automations";
 const out = {};
 ids.forEach((id) => {
@@ -1331,7 +1452,7 @@ const on = id === cur;
 out["ss_" + id + "On"] = on;
 out["ss_" + id + "Cur"] = on ? "page" : "false";
 out["ss_" + id + "Style"] = "display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;border-radius:7px;border:0;text-align:left;font-size:13px;cursor:pointer;" + (on ? "background:#232831;color:#e6e6e6;font-weight:650;box-shadow:inset 2px 0 0 #6d8cff;" : "background:none;color:#9aa3ad;font-weight:500;");
-out["ss_" + id + "Go"] = () => this.setState({ ss: id });
+out["ss_" + id + "Go"] = () => this.setState({ ss: id, jevModal: false, decisionProposal: null });
 });
 return out;
 }
@@ -1349,6 +1470,10 @@ togglePause: () => this.setState({ paused: !paused })
 };
 }
 inbox(st) {
+const live = this.jevLive(st);
+const reopened = st.decReopened || {};
+const dup47 = !!st.dismissedDuplicate && !reopened.dupe;
+const held47 = this.appliedDecisionPreview(st, "dupe");
 const propose = (text, changes) => {
   if (!st.inboxReview) this.setState({ inboxReview: { text, changes } });
 };
@@ -1375,31 +1500,44 @@ const all = [
 [37, "Run report: show token use per member", "enhancement", "opened 2 weeks ago by you", ""],
 [36, "Rebrand Ensemble to Conductor", "enhancement", "factory label Dec 7", "In factory · Build"],
 [33, "Team editor: model picker should list every agent model", "enhancement", "opened 3 weeks ago by you", ""]
-].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r);
+].filter((r) => r[0] !== 47 || !st.closedDuplicate).map((r) => sent[r[0]] ? [r[0], r[1], r[2], "factory label just now", "In factory · next sweep"] : r[0] === 43 && reopened.route ? [r[0], r[1], r[2], r[3], ""] : r);
 const inF = (r) => !!r[4];
 const openList = all.filter((r) => !inF(r));
 const inList = all.filter(inF);
 const shown = filter === "all" ? all : filter === "in" ? inList : openList;
+const DEC = {
+46: ["Jev · Triage 0.92", "#c084fc", "Routed by Jev: Support › Triage, 0.92 sure"],
+43: reopened.route ? ["Sent to you", "#f5a524", "Back with you in the Inbox"] : ["Routed by Jev · 0.91", "#c084fc", "Routed by Jev: Support › Triage, 0.91 sure"],
+40: ["You routed", "#9aa3ad", this.under(st, "route", 0.71) ? "Jev said Fix at 0.71, below " + this.thr(st, "route") + ", so you picked" : "Jev said Fix at 0.71. The bar was higher then, so you picked"],
+47: held47 ? ["Held by Jev · 0.94", "#c084fc", "Jev held #47 as a possible duplicate of #33. It has not been closed."] : dup47 ? ["Not a duplicate", "#9aa3ad", "You said it does not repeat #33"] : reopened.dupe ? ["Duplicate check · Waiting on you", "#f5a524", "Back with you at Duplicate check · Review #33 before routing."] : ["Duplicate of #33? 0.88", "#f5a524", this.under(st, "dupe", 0.88) ? "Jev thinks this repeats #33 (0.88). Below " + this.thr(st, "dupe") + ", so it is yours to confirm" : "Jev thinks this repeats #33 (0.88). That clears " + this.thr(st, "dupe") + ", but it came in before the change, so it is still yours to confirm"]
+};
 const hl = st.hl || 0;
 const issues = shown.map((r) => {
 const isIn = inF(r);
-const on = !isIn && !!picked[r[0]];
+const selectable = !isIn && !(r[0] === 47 && held47);
+const on = selectable && !!picked[r[0]];
 const tone = tones[r[2]] || "#9aa3ad";
+const d = live || st.jevHistory ? DEC[r[0]] : null;
 return {
-duplicate: r[0] === 47 && !st.dismissedDuplicate, confirming: !!st.confirmDuplicate, showReview: !st.confirmDuplicate,
-dismiss: () => propose("Dismiss the suggestion for #47 and #33", { dismissedDuplicate: true, confirmDuplicate: false }),
-confirm: () => this.setState({ confirmDuplicate: true }),
+duplicate: r[0] === 47 && !dup47 && !held47, confirming: !!st.confirmDuplicate, showReview: !st.confirmDuplicate,
+dec: d ? d[0] : "", why: d ? d[2] : "", whyStyle: d ? "font-size:11px;color:#c3cad3" : "display:none",
+decStyle: d ? this.settingsPill(d[1]) : "display:none",
+dupStyle: live ? "" : "display:none", dupFallbackStyle: live ? "display:none" : "",
+dupLabel: live ? "Same as #33, close it" : "Close as duplicate",
+dupGo33: () => this.setState({ filter: "open", hl: 33 }),
+dupNot: () => propose("Dismiss the suggestion for #47 and #33", { dismissedDuplicate: true, confirmDuplicate: false, decReopened: { ...reopened, dupe: undefined } }),
+dupSame: () => this.setState({ confirmDuplicate: true }),
 cancel: () => this.setState({ confirmDuplicate: false }),
 close: () => propose("Close #47 as a duplicate of #33 on GitHub", { closedDuplicate: true, confirmDuplicate: false }),
 num: r[0], title: r[1], meta: r[3], label: r[2], state: r[4], checked: on ? "true" : "false", mark: on ? "✓" : "", selLabel: "Select #" + r[0],
 rowStyle: "display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;border:1px solid " + (on || hl === r[0] ? "#6d8cff" : "#2a2f37") + ";background:" + (on ? "color-mix(in srgb, #6d8cff 8%, #0f1115)" : "#0f1115") + ";" + (isIn ? "opacity:0.75;" : "") + (hl === r[0] ? "box-shadow:0 0 0 3px color-mix(in srgb, #6d8cff 25%, transparent);" : ""),
-boxStyle: "width:18px;height:18px;flex:none;display:grid;place-items:center;padding:0;border-radius:5px;font-size:12px;font-weight:800;line-height:1;cursor:" + (isIn ? "default" : "pointer") + ";color:#fff;border:1px solid " + (on ? "#6d8cff" : "#3a414c") + ";background:" + (on ? "#6d8cff" : "transparent") + ";" + (isIn ? "visibility:hidden;" : ""),
+boxStyle: "width:18px;height:18px;flex:none;display:grid;place-items:center;padding:0;border-radius:5px;font-size:12px;font-weight:800;line-height:1;cursor:" + (selectable ? "pointer" : "default") + ";color:#fff;border:1px solid " + (on ? "#6d8cff" : "#3a414c") + ";background:" + (on ? "#6d8cff" : "transparent") + ";" + (selectable ? "" : "visibility:hidden;"),
 labelStyle: "display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:" + tone + ";background:color-mix(in srgb, " + tone + " 15%, transparent)",
 stateStyle: isIn ? "display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;color:#30a46c;background:color-mix(in srgb, #30a46c 15%, transparent)" : "display:none",
-toggle: () => { if (isIn) return; const next = Object.assign({}, picked); next[r[0]] = !picked[r[0]]; this.setState({ picked: next, hl: 0 }); }
+toggle: () => { if (!selectable) return; const next = Object.assign({}, picked); next[r[0]] = !picked[r[0]]; this.setState({ picked: next, hl: 0 }); }
 };
 });
-const pickedOpen = openList.filter((r) => picked[r[0]]);
+const pickedOpen = openList.filter((r) => picked[r[0]] && !(r[0] === 47 && held47));
 const count = pickedOpen.length;
 const reqs = st.reqs || [{ title: "Export the run report as Markdown", kind: "feature", issue: 0 }];
 const fileIssue = st.tgFileIssue == null ? true : st.tgFileIssue;
@@ -1418,7 +1556,9 @@ confirmInbox: () => {
 kindFeature: () => this.setState({ kind: "feature" }), kindBug: () => this.setState({ kind: "bug" }), kindChore: () => this.setState({ kind: "chore" }),
 kindFeatureStyle: seg("feature"), kindBugStyle: seg("bug"), kindChoreStyle: seg("chore"),
 kindFeaturePressed: kind === "feature" ? "true" : "false", kindBugPressed: kind === "bug" ? "true" : "false", kindChorePressed: kind === "chore" ? "true" : "false",
-routeHelp: "Rules decide when one matches; otherwise you pick.",
+routeHelp: live ? "Jev routes it when at least " + this.thr(st, "route") + " sure; otherwise you pick." : "Rules decide when one matches; otherwise you pick.",
+routeAuto: live ? "Auto · intake rules decide, then Jev" : "Auto · intake rules decide",
+routeJev: live ? "Conductor decides (Jev)" : "", routeJevHidden: !live,
 issueHelp: fileIssue ? "Opens as issue #" + nextIssue + " with the factory label, so it keeps its history" : "Stays a manual item with no issue number",
 reqTitleRef: (el) => { this.reqTitleEl = el; },
 reqRouteRef: (el) => { this.reqRouteEl = el; },
@@ -1446,20 +1586,33 @@ sendStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;padding:0
 };
 }
 actAll(st) {
+const history = this.jevLive(st) || !!st.jevHistory;
+const T = (id) => this.thr(st, id);
+const dupe = st.decReopened?.dupe || this.appliedDecisionPreview(st, "dupe")
+? ["decision", "Jev held #47 as a possible duplicate of #33 · 0.94", st.decReopened?.dupe ? "Undone · back with you at Duplicate check" : "Held for Duplicate check · not closed", "1 min ago"]
+: ["decision", "Jev: #47 may duplicate #33 · 0.88", (this.under(st, "dupe", 0.88) ? "Below " + T("dupe") : "The bar was higher then") + ", so it waits for you in the Inbox", "1 min ago"];
+const uiCheck = st.decReopened?.uicheck || this.appliedDecisionPreview(st, "uicheck")
+? ["decision", "Jev passed the UI check on #52 · 0.91", st.decReopened?.uicheck ? "Undone · back with you in Approvals" : "Decided · task T4 can go on", "3 min ago"]
+: ["decision", "Jev: the UI check on #52 is unclear · 0.71", (this.under(st, "uicheck", 0.71) ? "Below " + T("uicheck") : "The bar was higher then") + ", so it waits for you in Approvals", "3 min ago"];
 return (st.extraAct || []).concat([
 ["github", "#44 labeled factory", "by you, from the Inbox · the next sweep routes it", "just now"],
+...(history ? [dupe] : []),
 ["automation", "Intake sweep ran", "Nothing new to route; checked open issues for repeats", "1 min ago"],
+...(history ? [uiCheck] : []),
 ["command", "unit tests passed · exit 0 · 1m 12s", "#36 · Development › Build · run by plan-build after task 4", "4 min ago"],
 ["command", "build and typecheck passed · exit 0 · 48s", "#36 · Development › Build · run by plan-build", "6 min ago"],
 ["automation", "Stall watch nudged bug-fix", "#40 · no output for 15 min after the e2e failure", "9 min ago"],
+...(history ? [["decision", "Jev: switch ui now, don't wait · 0.86", "#52 · asked: limit resets at 15:00, wait or switch? · decided", "10 min ago"]] : []),
 ["conductor", "Moved ui from Claude · Haiku 5.5 to Claude · Sonnet 5.5", "#52 · usage limit, resets 15:00 · fallback chain", "10 min ago"],
 ["conductor", "Started bug-triage for #43", "worktree bug-43 on this Mac", "12 min ago"],
+...(history ? [["decision", "Jev routed #43 to Support › Triage · 0.91", "Asked: which workstream? · decided, at or above " + T("route"), "13 min ago"]] : []),
 ["team", "plan-build finished task 4 of 11", "#36 Rebrand Ensemble to Conductor", "18 min ago"],
 ["command", "e2e suite failed · exit 1 · 3 of 41 specs", "#40 · Support › e2e passes? · back to Fix with the output, round 1 of 2", "19 min ago"],
 ["github", "PR #61 opened, checks running", "#40 · bug-fix", "25 min ago"],
 ["conductor", "Started plan-review", "#51 Intake through Orca automations", "40 min ago"],
 ["conductor", "Started plan-build", "#36 Rebrand Ensemble to Conductor", "1 h ago"],
-["conductor", "Routed #40 to Support › Fix", "no rule matched · you picked in the Inbox", "2 h ago"],
+...(history ? [["decision", "Jev advised: approve #53's plan · 0.82", "Advice only: plan gates stay yours", "2 h ago"]] : []),
+[history ? "you" : "conductor", "Routed #40 to Support › Fix", history ? (this.under(st, "route", 0.71) ? "Jev said Fix at 0.71, below " + T("route") + ", so you picked" : "Jev said Fix at 0.71, under the bar at the time, so you picked") : "no rule matched · you picked in the Inbox", "2 h ago"],
 ["conductor", "Escalated #46 to you", "qa-live failed 2 rounds, the retry limit", "3 h ago"],
 ["conductor", "release shipped v0.5.16", "#34 Remove Chinese language support", "4 h ago"],
 ["you", "Approved the release gate", "#34 Remove Chinese language support · v0.5.16", "4 h ago"],
@@ -1469,12 +1622,14 @@ return (st.extraAct || []).concat([
 ]);
 }
 activity(st) {
-const kinds = { all: "All", conductor: "Conductor", command: "Commands", automation: "Automations", github: "GitHub", team: "Team", you: "You" };
-const one = { conductor: "Conductor", command: "Command", automation: "Automation", github: "GitHub", team: "Team", you: "You" };
-const tones = { conductor: "#6d8cff", command: "#fb923c", automation: "#22d3ee", github: "#9aa3ad", you: "#f5a524", team: "#60a5fa" };
-const cur = st.act || "all";
 const item = st.actItem || null;
-const shown = this.actAll(st).filter((e) => (cur === "all" || e[0] === cur) && (!item || (e[1] + " " + e[2]).indexOf("#" + item) >= 0));
+const scoped = this.actAll(st).filter((e) => !item || (e[1] + " " + e[2]).indexOf("#" + item) >= 0);
+const kinds = { all: "All", conductor: "Conductor", decision: "Decisions", command: "Commands", automation: "Automations", github: "GitHub", team: "Team", you: "You" };
+const one = { conductor: "Conductor", decision: "Decision", command: "Command", automation: "Automation", github: "GitHub", team: "Team", you: "You" };
+const tones = { conductor: "#6d8cff", decision: "#c084fc", command: "#fb923c", automation: "#22d3ee", github: "#9aa3ad", you: "#f5a524", team: "#60a5fa" };
+if (!scoped.some((e) => e[0] === "decision")) delete kinds.decision;
+const cur = kinds[st.act] ? st.act : "all";
+const shown = scoped.filter((e) => cur === "all" || e[0] === cur);
 const target = (e) => {
 if (e[1] === "Daily digest") return () => this.setState({ digestOpen: true });
 if (e[4]) return this.archRuns()[e[4]] ? () => this.go({ to: "archive", id: e[4], from: "Activity" }) : () => this.goRun(e[4], "Activity");
@@ -1496,7 +1651,7 @@ const earlier = shown.filter(early).map(row);
 return {
 actFilters: Object.keys(kinds).map((k) => ({
 label: kinds[k], pressed: k === cur ? "true" : "false",
-style: "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (k === cur ? "border:1px solid #6d8cff;background:color-mix(in srgb, #6d8cff 14%, transparent);color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;"),
+style: "height:24px;padding:0 9px;border-radius:999px;font-size:11.5px;cursor:pointer;" + (k === cur ? "border:1px solid " + (k === "decision" ? "#c084fc;background:color-mix(in srgb, #c084fc 14%, transparent);" : "#6d8cff;background:color-mix(in srgb, #6d8cff 14%, transparent);") + "color:#e6e6e6;font-weight:600;" : "border:1px solid #2a2f37;background:none;color:#9aa3ad;font-weight:500;"),
 pick: () => this.setState({ act: k })
 })),
 actItemOn: !!item, actItemLabel: item ? "Only #" + item + " ✕" : "", actItemClear: () => this.setState({ actItem: null }),
@@ -1504,13 +1659,137 @@ actToday: today, actTodayOn: today.length > 0, actEarlier: earlier, actEarlierOn
 actEmpty: !shown.length, digestOpen: !!st.digestOpen, digestClosed: !st.digestOpen, closeDigest: () => this.setState({ digestOpen: false })
 };
 }
+jevConnected(st) { return st.jevConnected ?? st.jevOn !== false; }
+defaultModel(st) { return st.dm ?? (this.jevConnected(st) ? "jev-1.14.0" : ""); }
+jevLive(st) { return this.jevConnected(st) && st.jevOn !== false && this.defaultModel(st).startsWith("jev-"); }
+thr(st, id) { return Number(st.decThr?.[id] ?? this.decTable().find((p) => p[0] === id)?.[5] ?? 0.85).toFixed(2); }
+under(st, id, score) { return score < Number(this.thr(st, id)); }
 decisions(st) {
+const live = this.jevLive(st);
+const history = live || !!st.jevHistory;
+const sub = st.apSub || (history ? "decided" : "coming");
+const duplicateHeld = this.appliedDecisionPreview(st, "dupe");
+const uiPassed = this.appliedDecisionPreview(st, "uicheck");
+const trips = [
+["Is #47 a repeat of an open issue?", st.decReopened?.dupe ? "Held for #33 · 0.94 · undone" : duplicateHeld ? "Held for #33 · 0.94" : "Likely #33 · 0.88", duplicateHeld ? "decided" : "sent to you", "1 min ago"],
+["Is the UI check on #52 a pass?", st.decReopened?.uicheck ? "Passed · 0.91 · undone" : uiPassed ? "Passed · 0.91" : "Leans pass · 0.71", uiPassed ? "decided" : "sent to you", "3 min ago"],
+["ui hit its limit, resets at 15:00. Wait or switch?", "Switch now · 0.86", "decided", "10 min ago"],
+["Which workstream gets #43?", "Support · Triage · 0.91", "decided", "13 min ago"],
+["Approve #53's plan?", "Approve · 0.82", "advice", "2 h ago"]
+];
+const outC = { decided: "#30a46c", "sent to you": "#f5a524", advice: "#9aa3ad" };
+const request = st.decUndoRequest;
+const previewPoint = st.decPreview || "";
+const previewStatus = st.decPreviewOutcome || "";
+const setPreview = (point, outcome) => this.setState({ decPreview: point, decPreviewOutcome: outcome, decUndoRequest: null, decUndoRefusal: null, decUndone: null, decReopened: null });
+const decActivity = () => this.setState({ tab: "activity", act: "decision", actItem: null, digestOpen: false, decOpen: false, back: { label: this.tabLabel(st.tab), state: { tab: st.tab || "overview", act: st.act } } });
 return {
-stuckFallback: st.decisions?.stuck?.fallback ?? "Escalate to you",
-changeStuckFallback: (e) => this.setState({ decisions: { ...st.decisions, stuck: { fallback: e.currentTarget.value } } }),
-decRows: this.decTable().map((p) => ({ name: p[1], when: p[2], fallback: p[3] })),
-apComingOn: true
+...this.decisionSettings(st, live),
+decLive: live, apJevHistory: history,
+decIconClick: () => this.setState({ decOpen: !st.decOpen }),
+decIconBadge: "39", decSvgStyle: live ? "" : "display:none", decOpen: live && !!st.decOpen,
+apComingPressed: !history || sub === "coming", apDecidedPressed: history && sub === "decided",
+apComingOn: !history || sub === "coming", apDecidedOn: history && sub === "decided",
+apComing: () => this.setState({ apSub: "coming" }), apDecided: () => this.setState({ apSub: "decided" }),
+apSeeAll: history && sub === "decided" ? decActivity : () => this.go({ to: "activity", from: "Approvals" }),
+decToggle: () => this.setState({ decOpen: false }),
+goDecisions: () => this.go({ to: "settings", section: "decisions", from: "Overview" }),
+goDecActivity: decActivity,
+decTrips: trips.map(([q, a, out, at]) => ({ q, a, at, out, outStyle: this.settingsPill(outC[out]) })),
+decPending: st.apEmpty ? [] : this.pendingDecisionCards(st),
+decPreviewPoint: previewPoint, decPreviewStatus: previewStatus,
+decChoosePoint: (e) => setPreview(e.currentTarget.value, ""),
+decChooseStatus: (e) => setPreview(previewPoint, e.currentTarget.value),
+decResetPreview: () => setPreview("", ""),
+decStatusDisabled: !previewPoint || !!request,
+decResetDisabled: !!request || (!previewPoint && !st.decUndone),
+decPointOptions: this.decisionPreviewSamples().map(([id, , label]) => ({ id, label })),
+decStatusOptions: Object.entries(this.decisionPreviewOutcomes()).map(([id, { label }]) => ({ id, label })),
+decUndoRequested: !!request, decUndoSummary: request?.summary || "",
+decUndoCancel: () => this.setState({ decUndoRequest: null }),
+decUndoConfirm: () => this.undoDecisionPreview(request),
+decUndoRefused: !!st.decUndoRefusal, decUndoRefusal: st.decUndoRefusal || "",
+decDone: this.previewDecisionRows(st).map((row) => {
+const { id, revision, text, point, label, score, at, inbox, startedRunId, undo } = row;
+return {
+text: undo.state === "done" ? "Undone: " + text : text,
+meta: label + " · " + score + " · " + at + " · " + (undo.message ?? (undo.state === "available" ? "Undo within 24 h" : "No applied decision")),
+available: undo.state === "available", undoLabel: "Undo · back to " + (point === "route" ? "Inbox" : label),
+returnToInbox: undo.state === "done" && !!inbox && !!st.decReopened?.[point],
+openInbox: () => this.setState({ tab: "inbox", filter: "open", hl: inbox, back: { label: "Approvals", state: { tab: "approvals" } } }),
+undo: () => {
+const current = (this.state || {});
+if (undo.state !== "available" || current.decUndoRequest) return;
+this.setState({ decUndoRefusal: null, decUndoRequest: { decisionId: id, expectedRevision: revision, summary: text + " · Return to " + label + (startedRunId ? " and stop " + startedRunId : "") } });
+}
 };
+})
+ };
+ }
+decisionPreviewSamples() {
+return [
+["stuck", "Switched ui to Sonnet 5.5 instead of waiting", "Stuck", "0.86", "10 min ago", null, null, "Choose whether ui should wait for its 15:00 reset or switch to Sonnet 5.5."],
+["route", "Routed #43 to Support › Triage", "Inbox routing", "0.91", "13 min ago", 43, "R8D3C7E1", "Back with you in the Inbox"],
+["dupe", "Held #47 as a possible duplicate of #33", "Duplicate check", "0.94", "1 min ago", 47, null, "Back with you at Duplicate check"],
+["plancheck", "Imported the plan for #51", "Plan check", "0.86", "25 min ago", null, null, "Choose which plan to import for #51 before it reaches Plan approval."],
+["exit", "Passed the Build stage exit for #36", "Stage exit", "0.95", "30 min ago", null, null, "Review the Build results for #36 and decide whether the stage met its exit condition."],
+["cmdcheck", "Passed the timed-out unit command for #40", "Command check", "0.89", "34 min ago", null, null, "Review the unit command's timeout and output for #40 before continuing."],
+["uicheck", "Passed the UI check on #52", "UI check", "0.91", "3 min ago", null, null, "Review task T4's UI evidence for #52."],
+["docscheck", "Passed the documentation check for #44", "Docs check", "0.92", "41 min ago", null, null, "Review the docs changes for #44 before the Review gate."],
+["rolestart", "Cleared the reviewer start check for #46", "Role start", "0.90", "47 min ago", null, null, "Decide whether the reviewer’s start condition now holds for #46."]
+];
+}
+decisionPreviewOutcomes() {
+return {
+expired: { label: "Expired", state: "expired", message: "The 24-hour Undo window has expired." },
+"passed-gate": { label: "Owner gate passed", state: "final", reason: "passed-gate", message: "This item has already passed an owner gate." },
+shipped: { label: "Shipped", state: "final", reason: "shipped", message: "This item has already shipped." },
+"later-decision": { label: "Later decision", state: "final", reason: "later-decision", message: "Undo the later Jev decision first." },
+gone: { label: "Item or run gone", state: "final", reason: "gone", message: "This item or run is no longer available." },
+done: { label: "Already undone", state: "done", message: "This decision was already undone." },
+none: { label: "Advice only", state: "none", message: "Advice only; nothing to undo." }
+};
+}
+previewDecisionRows(st) {
+const samples = this.decisionPreviewSamples();
+const outcomes = this.decisionPreviewOutcomes();
+const other = samples.slice(1).find((d) => d[0] === st.decPreview) ?? samples[1];
+return [samples[0], other].sort((a, b) => parseInt(a[4], 10) - parseInt(b[4], 10)).map(([point, text, label, score, at, inbox, startedRunId, question]) => {
+const revision = st.decUndone?.[point] ? 2 : 1;
+const selected = point === st.decPreview ? outcomes[st.decPreviewOutcome] : null;
+const undo = revision === 2 ? { state: "done", message: inbox ? question : "Back with you at " + label } : point === "dupe" && st.closedDuplicate ? outcomes.gone : selected || { state: "available", message: null };
+const advisory = undo.state === "none";
+return { id: point, point, text: advisory ? label + " · Jev advised, no change applied" : text, label, score: advisory && point === "uicheck" ? "0.71" : advisory && point === "dupe" ? "0.88" : score, at, inbox, startedRunId, question, revision, undo };
+});
+}
+appliedDecisionPreview(st, point) {
+return st.decPreview === point && !st.decUndone?.[point] && !["done", "none"].includes(st.decPreviewOutcome);
+}
+uiCheckResult(st) {
+return st.decReopened?.uicheck ? null : this.appliedDecisionPreview(st, "uicheck") ? "jev-passed" : st.apDone?.ui52;
+}
+runStopped(st, id) {
+return !!st.stopped?.[id] || st.decReopened?.route?.startedRunId === id;
+}
+pendingDecisionCards(st) {
+return Object.entries(st.decReopened || {}).filter(([point, r]) => r && !r.inbox && point !== "uicheck").map(([, r]) => ({ title: "Reopened · " + r.label, question: r.question }));
+}
+undoDecisionPreview(request) {
+const current = this.state || {};
+if (!request || current.decUndoRequest !== request) return;
+const row = this.previewDecisionRows(current).find((r) => r.id === request.decisionId);
+if (!row || row.undo.state !== "available" || row.revision !== request.expectedRevision) {
+this.setState({ decUndoRequest: null, decUndoRefusal: row?.undo.message ?? "The decision changed. Review the current row before trying again." });
+return;
+}
+const { id, point, label, question, inbox, startedRunId } = row;
+this.setState({
+decUndoRequest: null, decUndoRefusal: null, decUndone: { ...current.decUndone, [id]: true },
+decReopened: { ...current.decReopened, [point]: { label, question, inbox, startedRunId } },
+...(inbox ? { filter: "open", hl: inbox } : { apEmpty: false }),
+...(point === "dupe" ? { confirmDuplicate: false } : {})
+});
+if (!inbox) this.stageEl?.querySelector('[aria-label="Waiting on you"]')?.scrollTo(0, 0);
 }
 startRun(st) {
 const open = !!st.sr;
@@ -1713,30 +1992,104 @@ return [
 }
 decTable() {
 return [
-["route", "Inbox routing", "Which workstream and stage a new item goes to", "Sent to you"],
-["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Sent to you"],
-["exit", "Stage exit", "Whether a stage met its exit condition", "Team lead decides"],
-["cmdcheck", "Command check", "Whether an unclear command result passed", "Sent to you"],
-["uicheck", "UI check", "Whether a UI test passed", "Sent to you"],
-["docscheck", "Docs check", "Whether the docs match the code before the Review gate", "Sent to you"],
-["rolestart", "Role start", "Whether a role's start condition holds", "Team lead decides"]
+["route", "Inbox routing", "Which workstream and stage a new item goes to", "Jev", "decide", 0.85, "You pick in the Inbox"],
+["dupe", "Duplicate check", "Whether a new item repeats an open one", "Jev", "decide", 0.90, "You confirm in the Inbox"],
+["plancheck", "Plan check", "Whether a plan is complete enough to reach your gate", "Jev", "decide", 0.80, "Sent to you"],
+["exit", "Stage exit", "Whether a stage met its exit condition", "Code, then Jev", "decide", 0.90, "Team lead decides"],
+["cmdcheck", "Command check", "Whether an unclear command result passed", "Code, then Jev", "decide", 0.85, "Sent to you"],
+["uicheck", "UI check", "Whether a UI test passed", "Code, then Jev", "decide", 0.85, "Sent to you"],
+["docscheck", "Docs check", "Whether the docs match the code before the Review gate", "Jev", "decide", 0.85, "Sent to you"],
+["rolestart", "Role start", "Whether a role's start condition holds", "Code, then Jev", "decide", 0.85, "Team lead decides"],
+["stuck", "Stuck or out of credits", "Wait for a reset, switch model, or nudge. Below the threshold, Jev asks you.", "Jev first", "decide", 0.80, "Escalate to you"],
+["plan", "Plan advice", "What Jev tells you on the plan gate card: approve or send back", "Jev", "advise", 0.80, "No advice shown"],
+["review", "Review verdict", "Approve or rework after a review round", "Jev", "advise", 0.80, "Team lead decides"]
 ];
 }
+decisionSettings(st, live) {
+const connected = this.jevConnected(st);
+const model = this.defaultModel(st);
+const tested = !!st.jevTested;
+const draftModel = st.jevDraftModel ?? model;
+const draftOn = !!st.jevDraftOn;
+const cannotEnable = !tested || !draftModel.startsWith("jev-");
+const proposal = st.decisionProposal;
+const close = { jevModal: false, jevDraftModel: null, jevTested: false, jevDraftOn: false };
+const propose = (label, patch) => this.setState({ ...close, decisionProposal: { label, patch, expires: Date.now() + 60_000 } });
+const select = (e, before, change) => {
+const next = e.currentTarget.value;
+e.currentTarget.value = before;
+if (next !== before) change(next);
+};
+const stuckFallback = st.decisions?.stuck?.fallback ?? "Escalate to you";
+const rows = this.decTable().map(([id, name, when, by, base, , fallback]) => {
+const mode = st.decMode?.[id] ?? base;
+const thr = this.thr(st, id);
+const adjust = (delta) => {
+const next = Math.max(0, Math.min(1, Number((Number(thr) + delta).toFixed(2))));
+if (Number(thr) !== next) propose(name + " · Sure at " + next.toFixed(2), { decThr: { ...st.decThr, [id]: next } });
+};
+return { name, when, by, mode, fallback, thr, canDecide: base === "decide", adviceOnly: base === "advise", disabled: !live,
+isStuck: id === "stuck", notStuck: id !== "stuck", modeLabel: name + " mode",
+modeChange: (e) => select(e, mode, (next) => propose(name + " · " + ({ off: "Off", advise: "Advise", decide: "Decide when sure" }[next]), { decMode: { ...st.decMode, [id]: next } })),
+downLabel: "Lower threshold for " + name, upLabel: "Raise threshold for " + name,
+down: () => adjust(-0.05), up: () => adjust(0.05)
+};
+});
+return {
+jevConnected: connected, jevOff: !connected, jevModal: !!st.jevModal,
+jevPill: live ? "Connected · on" : connected ? "Connected · off" : "Not connected",
+jevPillStyle: this.settingsPill(live ? "#c084fc" : "#9aa3ad"),
+dmValue: model, dmNote: model === "rules" ? "Code rules only: each question a rule cannot answer goes straight to its fallback." : !model ? "Choose a TypeSafe model before turning on Jev." : "",
+dmChange: (e) => select(e, model, (next) => propose("Default model · " + (next === "rules" ? "Code rules only" : next || "None selected"), { dm: next, jevHistory: live || !!st.jevHistory, ...(next.startsWith("jev-") ? {} : { jevOn: false }) })),
+jevOpen: () => this.setState({ jevModal: true, jevTested: connected, jevDraftOn: live, jevDraftModel: model, decisionProposal: null }),
+jevCancel: () => this.setState(close),
+jevKeyPlaceholder: connected ? "Stored in the macOS keychain" : "Paste your TypeSafe API key in the sidebar",
+jevTest: () => this.setState({ jevTested: true }),
+jevTestStyle: "font-size:11.5px;font-weight:600;color:" + (tested ? "#30a46c" : "#9aa3ad"),
+jevTestNote: tested ? "✓ Connected · Jev answered in 180 ms" : "Not tested yet",
+jevDraftModel: draftModel, jevDraftModelChange: (e) => {
+const next = e.currentTarget.value;
+this.setState({ jevDraftModel: next, jevDraftOn: next.startsWith("jev-") && draftOn });
+},
+jevDraftOn: draftOn, jevCannotEnable: cannotEnable, jevSaveDisabled: !tested,
+jevFlip: () => { if (!cannotEnable) this.setState({ jevDraftOn: !draftOn }); },
+jevTrack: "position:relative;flex:none;width:34px;height:20px;border-radius:999px;border:0;padding:0;background:" + (draftOn ? "#6d8cff" : "#2f3540"),
+jevKnob: "position:absolute;top:2px;left:" + (draftOn ? "16px" : "2px") + ";width:16px;height:16px;border-radius:50%;background:#fff",
+jevSwitchNote: !tested ? "Test the connection first" : cannotEnable ? "Choose a TypeSafe model first" : draftOn ? "On: the points below start asking Jev" : "Off: you and the team leads decide, as today",
+jevSave: () => { if (tested) propose(draftOn && !cannotEnable ? "Connect and use Jev for decisions" : "Save the Jev API connection", { jevConnected: true, jevOn: draftOn && !cannotEnable, dm: draftModel, jevHistory: live || !!st.jevHistory }); },
+jevDisconnect: () => { if (connected) propose("Disconnect the Jev API", { jevConnected: false, jevOn: false, dm: "", jevHistory: live || !!st.jevHistory }); },
+decisionProposalOn: !!proposal, decisionProposalLabel: proposal?.label || "",
+dismissDecisionProposal: () => this.setState({ decisionProposal: null }),
+confirmDecisionProposal: () => {
+const current = (this.state || {}).decisionProposal;
+if (current && current === proposal) this.setState({ decisionProposal: null, ...(Date.now() < current.expires ? current.patch : {}) });
+},
+fbJevRule: !live ? "This rule applies: Decisions are off" : ((st.decMode?.stuck ?? "decide") === "decide" ? "Jev makes this call first and acts when it is sure at " + this.thr(st, "stuck") + " or more; below that it asks you (Decisions › Stuck or out of credits). " : "") + "This rule applies when Decisions › Stuck is off or advice only.",
+stuckFallback, changeStuckFallback: (e) => select(e, stuckFallback, (next) => propose("Stuck or out of credits · " + next, { decisions: { ...st.decisions, stuck: { fallback: next } } })),
+decGroups: [
+{ title: "Decides", note: "Jev acts when it is sure at the threshold or more; otherwise the fallback applies.", actor: "Decided by", bar: "Sure at", rows: rows.filter((r) => r.canDecide) },
+{ title: "Advice only", note: "Jev adds a note; you or the team lead still decide. These stay Off or Advise.", actor: "Advised by", bar: "Advise at", rows: rows.filter((r) => !r.canDecide) }
+]
+};
+}
 decPublish(st) {
-const map = {};
-this.decTable().forEach((p) => { map[p[0]] = { label: p[1], fallback: p[3] }; });
-map.stuck = { label: "Stuck or out of credits", fallback: st.decisions?.stuck?.fallback ?? "Escalate to you" };
-const json = JSON.stringify(map);
+const points = {};
+for (const [id, label, , , mode, , fallback] of this.decTable()) {
+points[id] = { label, mode: st.decMode?.[id] ?? mode, threshold: Number(this.thr(st, id)), fallback: st.decisions?.[id]?.fallback ?? fallback };
+}
+const live = this.jevLive(st);
+const json = JSON.stringify([points, live]);
 if (json === this.decJson) return;
 this.decJson = json;
-window.__factoryDecisions = map;
-setTimeout(() => window.dispatchEvent(new CustomEvent("factory:decisions", { detail: map })), 0);
+window.__factoryDecisions = points;
+window.__factoryJevLive = live;
+setTimeout(() => window.dispatchEvent(new CustomEvent("factory:decisions", { detail: points })), 0);
 }
 runList(st) {
 const ap = st.apDone || {};
-const stop = st.stopped || {};
+const ui = this.uiCheckResult(st);
 const L = [
-["R8D3B5E2", 52, "one-off team", "Dark mode for the settings page", "", "", "", ap.ui52 ? "working" : "needs", ap.ui52 === "passed" ? "UI check passed by you · T4 goes on" : ap.ui52 ? "UI check sent back to the team" : "UI check waiting on you", "20 min", "Dec 8, 13:54", "Round 2 of 2"],
+["R8D3B5E2", 52, "one-off team", "Dark mode for the settings page", "", "", "", ui ? "working" : "needs", ui === "jev-passed" ? "UI check passed by Jev · T4 goes on" : ui === "passed" ? "UI check passed by you · T4 goes on" : ui ? "UI check sent back to the team" : "UI check waiting on you", "20 min", "Dec 8, 13:54", "Round 2 of 2"],
 ["R8D2F0A7", 36, "plan-build", "Rebrand Ensemble to Conductor", "Development", "Build", "build", st.waitingForLimitReset ? "limit-wait" : "limited", "4 of 11 tasks", "1 h 10 min", "Dec 8, 13:04", "Round 1 of 2"],
 ["R8D3A1C4", 51, "plan-review", "Intake through Orca automations", "Development", "Planning", "plan", "working", "EGM round 2", "40 min", "Dec 8, 13:34", "Round 1 of 2"],
 ["R8D3C7E1", 43, "bug-triage", "Dev load fails on .codegraph/daemon.sock", "Support", "Triage", "tri", "working", "reproducing", "12 min", "Dec 8, 14:02", "Round 1 of 2"],
@@ -1746,7 +2099,10 @@ const L = [
 ["R8C7A2E8", 34, "release", "Remove Chinese language support", "Development", "Release", "rel", "shipped", "v0.5.16 · ended 09:40", "", "Dec 8, 09:12", "Round 1 of 1"]
 ];
 const one = (st.oneoffs || []).map((o) => [o.id, null, o.team, o.title, "", "", "", "working", "just started", "just now", "Dec 8, 14:14", "Round 1 of 2"]);
-return one.concat(L).map((r) => ({ id: r[0], item: r[1], team: r[2], title: r[3], ws: r[4], stage: r[5], stageId: r[6], status: stop[r[0]] ? "ended" : r[7], note: stop[r[0]] ? "stopped by you" : r[8], age: r[9], created: r[10], round: r[11] }));
+return one.concat(L).map((r) => {
+const stopped = this.runStopped(st, r[0]);
+return { id: r[0], item: r[1], team: r[2], title: r[3], ws: r[4], stage: r[5], stageId: r[6], status: stopped ? "ended" : r[7], note: stopped ? "stopped by you" : r[8], age: r[9], created: r[10], round: r[11] };
+});
 }
 archRuns() {
 return {
@@ -1793,7 +2149,7 @@ d = d || {};
 const st = this.state || {};
 const here = st.tab || "overview";
 const rp = this.reactPlace && this.reactPlace.tab === here ? this.reactPlace.nav : null;
-const s = { rpOpen: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
+const s = { decOpen: false, rcOpen: false, rpOpen: null, decUndoRequest: null, back: d.from ? { label: d.from, nav: d.back || rp, state: { tab: here, ss: st.ss, runId: st.runId, arRun: st.arRun, act: st.act, actItem: st.actItem } } : null };
 const TABS = ["overview", "inbox", "approvals", "workstreams", "teams", "runs", "archive", "activity", "settings"];
 if (d.to === "run") {
 const r = this.findRun(st, d.id);
@@ -1817,7 +2173,7 @@ goTeam(name, from) { this.go({ to: "team", id: name, from: from }); }
 goStage(ws, id, from) { this.go({ to: "stage", ws: ws, id: id, from: from }); }
 nav(st) {
 const b = st.back;
-const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, rpOpen: null }, extra || {})));
+const tabGo = (t, extra) => () => (this.reactPlace = null, this.setState(Object.assign({ tab: t, back: null, decOpen: false, rcOpen: false, rpOpen: null, jevModal: false, decisionProposal: null, decUndoRequest: null }, extra || {})));
 return {
 goOverview: tabGo("overview"), goInbox: tabGo("inbox"), goApprovals: tabGo("approvals"), goWorkstreams: tabGo("workstreams"), goTeams: tabGo("teams", { tm: null }), goRuns: tabGo("runs"), goArchive: tabGo("archive"), goActivity: tabGo("activity", { actItem: null, digestOpen: false }), goSettings: tabGo("settings"),
 goHaiku: () => this.go({ to: "settings", section: "agents", from: this.tabLabel(st.tab) }),
@@ -1844,7 +2200,7 @@ waitBtnStyle: "display:inline-flex;align-items:center;gap:6px;height:30px;paddin
 }
 waitCount(st) {
 const ap = st.apDone || {};
-return ["ui52", "plan53", "esc46"].filter((k) => !ap[k]).length;
+return Number(!this.uiCheckResult(st)) + ["plan53", "esc46"].filter((k) => !ap[k]).length + this.pendingDecisionCards(st).length;
 }
 runsUi(st) {
 const tones = { needs: "#f5a524", working: "#6d8cff", waiting: "var(--info)", escalated: "#e5484d", shipped: "#30a46c", ended: "#9aa3ad", limited: "#f5a524", "limit-wait": "#f5a524" };
@@ -1869,14 +2225,21 @@ team: r.team, title: ttl(r), status: labels[r.status], icon: icons[r.status], cu
 meta: (r.ws ? r.ws + " › " + r.stage : "One-off · no workstream") + " · " + r.note + (r.age && !done(r) ? " · " + r.age : ""),
 style: "display:flex;flex-direction:column;gap:3px;text-align:left;padding:8px 11px;border-radius:8px;cursor:pointer;color:#e6e6e6;border:1px solid " + (picked ? "#6d8cff" : "#2a2f37") + ";background:" + (picked ? "color-mix(in srgb, #6d8cff 10%, #161a20)" : "#161a20") + ";" + (done(r) && !picked ? "opacity:0.65;" : ""),
 badgeStyle: badge(tones[r.status]),
-pick: () => this.setState({ runId: r.id, stopAsk: null, answerOpen: false, rrNote: "" })
+pick: () => this.setState({ runId: r.id, rcOpen: false, stopAsk: null, answerOpen: false, rrNote: "" })
 };
 });
 const ap = st.apDone || {};
-const apN = sel.id === "R8D3B5E2" ? (ap.ui52 ? 0 : 1) + 1 : sel.id === "R8D0F4B6" ? (ap.plan53 ? 0 : 1) : sel.id === "R8C9E5D3" ? (ap.esc46 ? 0 : 1) : 0;
+const apN = sel.id === "R8D3B5E2" ? (this.uiCheckResult(st) ? 0 : 1) + 1 : sel.id === "R8D0F4B6" ? (ap.plan53 ? 0 : 1) : sel.id === "R8C9E5D3" ? (ap.esc46 ? 0 : 1) : 0;
 const actN = sel.item ? this.actAll(st).filter((e) => (e[1] + " " + e[2]).indexOf("#" + sel.item) >= 0).length : 0;
 const ended = done(sel);
 const backRuns = { label: "Runs", state: { tab: "runs", runId: sel.id } };
+const commands = window.__factoryCommands ?? [
+{ id: "unit", name: "unit tests", line: "npm test -- --changed" },
+{ id: "e2e", name: "e2e suite", line: "node scripts/e2e.mjs --ci" },
+{ id: "build", name: "build and typecheck", line: "npm run build && npm run typecheck" }
+];
+const command = st.rcRuns?.[sel.id];
+const canRun = !ended && !(command && !command.done);
 const stopAsk = st.stopAsk === sel.id;
 const tone = tones[sel.status];
 const rf = (k, label) => ({ ["rf_" + k]: () => this.setState({ rf: k }), ["rf_" + k + "Style"]: chip(f === k), ["rf_" + k + "Pressed"]: f === k ? "true" : "false", ["rf_" + k + "Label"]: label + " " + all.filter((r) => k === "all" || (k === "needs" ? isNeeds(r) : isWork(r))).length });
@@ -1896,6 +2259,28 @@ rrActOn: actN > 0, rrActLabel: "Activity for this run · " + actN, rrActGo: () =
 rrLive: false, rrEnded: ended, rrPlansOn: sel.id === "R8D3B5E2",
 rrArchOn: !!arSel, rrArchLabel: "Ended run · from Archive",
 }, this.runBody(st, sel, ended, !!arSel), {
+rcOpen: !!st.rcOpen && canRun,
+rcToggle: () => { if (canRun) this.setState({ rcOpen: !st.rcOpen }); },
+rcClose: () => this.setState({ rcOpen: false }),
+rcBtnStyle: "height:28px",
+rcDisabled: !canRun,
+rcReason: ended ? "Commands run only in live runs. This run has ended." : "",
+rcManage: () => this.go({ to: "settings", section: "commands", from: "Runs" }),
+rcRows: st.rcOpen && canRun ? commands.map((c) => ({ name: c.name, line: c.line || c.cmd || "", run: () => {
+const current = this.state || {};
+if (!canRun || !current.rcOpen || this.runStopped(current, sel.id)) return;
+const name = c.id || c.name;
+this.setState({ rcOpen: false, rcRuns: { ...current.rcRuns, [sel.id]: { note: "Running " + name + " in " + sel.id + "'s worktree…", done: false } } });
+setTimeout(() => {
+const latest = this.state || {};
+if (this.runStopped(latest, sel.id)) return;
+const result = name + " passed · exit 0 · 52s";
+const event = ["command", result, (sel.item ? "#" + sel.item : sel.id) + " · run by you from Runs", "just now", sel.id];
+this.setState({ extraAct: [event, ...(latest.extraAct || [])], rcRuns: { ...latest.rcRuns, [sel.id]: { note: result + ".", done: true } } });
+}, 1500);
+} })) : [],
+rcNoteOn: !ended && !!command, rcNote: command?.note || "", rcDoneOn: !!command?.done,
+rcSeeAct: () => this.setState({ tab: "activity", act: "command", actItem: null, digestOpen: false, back: backRuns }),
 rrWt: () => this.setState({ rrNote: "Opened the worktree " + (sel.item ? "factory/item-" + sel.item : "factory/one-off") + " in a new Orca terminal." }),
 rrStopLabel: stopAsk ? "Stop this run? Click again" : "Stop run",
 rrStopStyle: "display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;color:#e5484d;background:none;border:1px solid " + (stopAsk ? "#e5484d" : "color-mix(in srgb, #e5484d 45%, #2a2f37)"),
@@ -1997,7 +2382,7 @@ const escN = (empty || ap.esc46 ? 0 : 1) + cards.length;
 return {
 apM5On: cards.length > 0, apM5Cards: cards,
 waitN: String(n), waitNone: empty,
-apBriefOn: !empty, apUiOn: !empty && !ap.ui52, apPlanOn: !empty && !ap.plan53, apEscOn: !empty && !ap.esc46,
+apBriefOn: !empty, apUiOn: !empty && !this.uiCheckResult(st), apUiReopened: !!st.decReopened?.uicheck, apPlanOn: !empty && !ap.plan53, apEscOn: !empty && !ap.esc46,
 apEscTaken: !empty && ap.esc46 === "take over",
 apPreviewLabel: empty ? "Preview loaded" : "Preview empty",
 apTogglePreview: () => this.setState({ apEmpty: !empty, apPanelHint: false, apM5Notice: null }),
@@ -2007,6 +2392,8 @@ apApprovedN: String(byYou + 3), apApprovedLabel: "Approved today: " + byYou + " 
 apOpenUiRun: () => this.goRun("R8D3B5E2", "Approvals"),
 apOpenPlanRun: () => this.goRun("R8D0F4B6", "Approvals"),
 apOpenEscRun: () => this.goRun("R8C9E5D3", "Approvals"),
+uiJevHead: st.decReopened?.uicheck ? "Jev passed it (0.91). You undid the decision, so it is yours." : this.under(st, "uicheck", 0.71) ? "Jev leans pass (0.71) but needs " + this.thr(st, "uicheck") + ", so it is yours" : "Jev leans pass (0.71), which clears " + this.thr(st, "uicheck") + ". It came in before the change, so it is still yours",
+escJevNote: this.under(st, "stuck", 0.64) ? "Below " + this.thr(st, "stuck") + ", the bar for stuck items, so the choice is yours." : "That clears " + this.thr(st, "stuck") + ", the bar for stuck items. It came in before the change, so the choice is still yours.",
 youNode: n + " waiting on you", youEdge: n + " waiting", approvedEdge: byYou + " approved",
 escStrip: escN + " open", escStripStyle: "color:" + (escN ? "#e5484d" : "#9aa3ad")
 };
@@ -2040,7 +2427,7 @@ this.onResize = () => this.fit();
 window.addEventListener("resize", this.onResize);
 this.onGo = (e) => this.go(e && e.detail);
 window.addEventListener("factory:go", this.onGo);
-this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.sr || st.rpOpen || st.answerOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false }); };
+this.onKey = (e) => { if (e.key !== "Escape") return; const st = this.state || {}; if (st.jevModal) { this.setState({ jevModal: false }); return; } if (st.decisionProposal || st.decUndoRequest) { this.setState({ decisionProposal: null, decUndoRequest: null }); return; } if (st.sr || st.rpOpen || st.answerOpen || st.decOpen || st.rcOpen) this.setState({ sr: false, rpOpen: null, answerOpen: false, decOpen: false, rcOpen: false }); };
 window.addEventListener("keydown", this.onKey);
 this.decPublish(this.state || {});
 this.fit();

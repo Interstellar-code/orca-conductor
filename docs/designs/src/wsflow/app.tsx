@@ -7,11 +7,11 @@ import {
   type Node, type Edge, type Connection, type NodeProps,
 } from "@xyflow/react";
 
-const C = { bg: "#0f1115", card: "#161a20", line: "#2a2f37", text: "#e6e6e6", muted: "#9aa3ad", primary: "#6d8cff", gate: "#f5a524", skill: "#2dd4bf", ok: "#30a46c", bad: "#e5484d", dev: "#60a5fa", sup: "#f472b6", docs: "#34d399" };
+const C = { bg: "#0f1115", card: "#161a20", line: "#2a2f37", text: "#e6e6e6", muted: "#9aa3ad", primary: "#6d8cff", jev: "#c084fc", gate: "#f5a524", skill: "#2dd4bf", ok: "#30a46c", bad: "#e5484d", dev: "#60a5fa", sup: "#f472b6", docs: "#34d399" };
 
 type Live = { items?: number; state?: "working" | "waiting" | "escalated" | "idle" | "needs" };
-type TeamData = { kind: "team"; stage: string; team: string; lead: string; skills: string[]; exitBy: "code" | "pr-checks" | "lead" | "cmd"; exitCmd?: string; retry: number; live?: Live };
-type DecisionData = { kind: "decision"; title: string; question: string; by: "rules" | "lead"; point: string; yes: string; no: string; live?: Live };
+type TeamData = { kind: "team"; stage: string; team: string; lead: string; skills: string[]; exitBy: "code" | "pr-checks" | "jev" | "lead" | "cmd"; exitCmd?: string; retry: number; live?: Live };
+type DecisionData = { kind: "decision"; title: string; question: string; by: "jev" | "rules" | "lead"; point: string; yes: string; no: string; live?: Live };
 type GateData = { kind: "gate"; title: string; who: string; timeout: string; live?: Live };
 type EndData = { kind: "start" | "end"; title: string; sub: string; live?: Live };
 type CommandData = { kind: "command"; mode: "run" | "check"; title: string; cmd: string; oneOff: string; yes: string; no: string; onFail: "stop" | "warn"; retry: number; live?: Live };
@@ -49,6 +49,7 @@ function stageNumbers(nodes: Node<AnyData>[], edges: Edge[]): Record<string, str
 }
 
 function TeamNode({ id, data, selected }: NodeProps<Node<TeamData>>) {
+  useDecisions();
   const t = data.live?.state && ShowLive.current ? stateTone[data.live.state] : undefined;
   return <div className={"wf-node wf-team" + (selected ? " sel" : "") + (t ? " wf-glow" : "")} style={t ? ({ borderColor: t, ["--g" as string]: t } as React.CSSProperties) : undefined}>
     <Handle type="target" position={Position.Left} id="in" />
@@ -63,7 +64,7 @@ function TeamNode({ id, data, selected }: NodeProps<Node<TeamData>>) {
       const installed = capOnMac("skills", s);
       return <span key={s} className={installed ? "wf-tag" : "wf-tag bad"} title={installed ? undefined : macWarning(s)}>{s}</span>;
     })}</div>
-    <div className="wf-foot"><span>{data.exitBy === "cmd" ? "▷ " + (cmdById(data.exitCmd || "")?.name || "command") : data.exitBy === "pr-checks" ? "PR checks pass" : data.exitBy === "code" ? "checks pass" : "team lead decides"} · {data.retry} reworks max</span><LiveChip live={data.live} show={ShowLive.current} /></div>
+    <div className="wf-foot"><span>{data.exitBy === "cmd" ? "▷ " + (cmdById(data.exitCmd || "")?.name || "command") : data.exitBy === "jev" && jevLive() ? "checks, then Jev" : data.exitBy === "pr-checks" ? "PR checks pass" : data.exitBy === "code" ? "checks pass" : "team lead decides"} · {data.retry} reworks max</span><LiveChip live={data.live} show={ShowLive.current} /></div>
     <Handle type="source" position={Position.Right} id="out" />
   </div>;
 }
@@ -88,11 +89,12 @@ function Diamond({ size, tone, sel, glow, no, yl, nl, children }: { size: number
 }
 function DecisionNode({ data, selected }: NodeProps<Node<DecisionData>>) {
   const p = useDecisions()[data.point];
-  return <Diamond size={176} tone={C.primary} sel={selected} yl={data.yes} nl={data.no}>
-    <span className="wf-icon" style={{ color: C.primary, background: C.primary + "26" }}>{brain}</span>
+  const tone = jevLive() && data.by !== "lead" ? C.jev : C.primary;
+  return <Diamond size={176} tone={tone} sel={selected} yl={data.yes} nl={data.no}>
+    <span className="wf-icon" style={{ color: tone, background: tone + "26" }}>{brain}</span>
     <b>{data.title}</b>
     <span className="wf-dq">{data.question}</span>
-    <span className="wf-sub">{data.by === "lead" ? "Team lead" : p ? "Rules · else " + p.fallback.toLowerCase() : "Rules · no decision point"}</span>
+    <span className="wf-sub">{!jevLive() ? (data.by === "lead" ? "Team lead" : p ? "Rules · else " + p.fallback.toLowerCase() : "Rules · no decision point") : data.by === "jev" ? "Jev" : data.by === "rules" ? "Rules, then Jev" : "Team lead"}{jevLive() && data.by !== "lead" ? (p ? " · " + p.threshold.toFixed(2) : " · no decision point") : ""}</span>
   </Diamond>;
 }
 function GateNode({ data, selected }: NodeProps<Node<GateData>>) {
@@ -114,6 +116,7 @@ function EndNode({ data, selected }: NodeProps<Node<EndData>>) {
 }
 function CommandNode({ data, selected }: NodeProps<Node<CommandData>>) {
   useShared();
+  useDecisions();
   const c = cmdById(data.cmd);
   const t = data.live?.state && ShowLive.current ? stateTone[data.live.state] : undefined;
   const name = c ? c.name : data.oneOff || "(no command)";
@@ -121,7 +124,7 @@ function CommandNode({ data, selected }: NodeProps<Node<CommandData>>) {
     <span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "26" }}>{term}</span>
     <b>{data.title}</b>
     <span className="wf-dq wf-mono">{name}</span>
-    <span className="wf-sub">Exit code</span>
+    <span className="wf-sub">{c ? JUDGE[judgeOf(c)] : "Exit code"}</span>
     {ShowLive.current && c?.last ? <ResultChip last={c.last} /> : null}
   </Diamond>;
   return <div className={"wf-node wf-cmd" + (selected ? " sel" : "") + (t ? " wf-glow" : "")} style={t ? ({ borderColor: t, ["--g" as string]: t } as React.CSSProperties) : undefined}>
@@ -140,8 +143,8 @@ const yes = (id: string, s: string, t: string, label: string, o: Partial<Edge> =
 const back = (id: string, s: string, t: string, label: string) => E(id, s, t, { sourceHandle: "no", targetHandle: "back", type: "smoothstep", label, style: { stroke: C.gate, strokeWidth: 1.6, strokeDasharray: "5 4" }, markerEnd: { type: MarkerType.ArrowClosed, color: C.gate } });
 
 type Flow = { nodes: Node<AnyData>[]; edges: Edge[] };
-const team = (id: string, x: number, y: number, stage: string, t: string, skills: string[], live?: Live, exitBy: TeamData["exitBy"] = "lead"): Node<AnyData> => ({ id, type: "team", position: { x, y }, data: { kind: "team", stage, team: t, lead: TEAMS[t], skills, exitBy, retry: 2, live } });
-const dec = (id: string, x: number, y: number, title: string, question: string, y1: string, n1: string, point: string, by: DecisionData["by"] = "rules"): Node<AnyData> => ({ id, type: "decision", position: { x, y }, data: { kind: "decision", title, question, by, point, yes: y1, no: n1 } });
+const team = (id: string, x: number, y: number, stage: string, t: string, skills: string[], live?: Live, exitBy: TeamData["exitBy"] = "jev"): Node<AnyData> => ({ id, type: "team", position: { x, y }, data: { kind: "team", stage, team: t, lead: TEAMS[t], skills, exitBy, retry: 2, live } });
+const dec = (id: string, x: number, y: number, title: string, question: string, y1: string, n1: string, point: string, by: DecisionData["by"] = "jev"): Node<AnyData> => ({ id, type: "decision", position: { x, y }, data: { kind: "decision", title, question, by, point, yes: y1, no: n1 } });
 const gate = (id: string, x: number, y: number, title: string, live?: Live): Node<AnyData> => ({ id, type: "gate", position: { x, y }, data: { kind: "gate", title, who: "You", timeout: "1 day", live } });
 const cmdn = (id: string, x: number, y: number, mode: CommandData["mode"], title: string, cmd: string, y1 = "passed", n1 = "failed", live?: Live): Node<AnyData> => ({ id, type: "command", position: { x, y }, data: { kind: "command", mode, title, cmd, oneOff: "", yes: y1, no: n1, onFail: "stop", retry: 2, live } });
 const endn = (id: string, kind: "start" | "end", x: number, y: number, title: string, sub: string): Node<AnyData> => ({ id, type: kind, position: { x, y }, data: { kind, title, sub } });
@@ -225,7 +228,7 @@ function newNode(kind: AnyData["kind"], pos: { x: number; y: number }): Node<Any
 type Surface = "chat" | "terminal";
 type Runtime = { agent: string; model: string; eff: string; surface: Surface; skills: string[] };
 type RoleT = Runtime & { name: string; folders: string[]; instr: string; start?: StartT; ui?: { on: boolean; testers: string[] }; fallback?: string };
-type CandT = Runtime & { name: string; notes: string };
+type CandT = Runtime & { name: string; notes: string; ui?: RoleT["ui"] };
 type ModeT = "auto" | "team" | "delegation" | "none";
 type TeamT = { display: string; goal: string; mode: ModeT; lang: "orca" | "en"; lead: Runtime; roles: RoleT[]; cands: CandT[] };
 const AGENT_MODELS: Record<string, string[]> = { claude: ["opus-5.5", "sonnet-5.5", "haiku-5.5", "fable-5.2"], codex: ["gpt-5.5-codex", "gpt-5.5"], gemini: ["gemini-2.5-pro", "gemini-2.5-flash"], opencode: ["glm-5.3", "kimi-k3"], omp: ["kimi-k3", "glm-5.3"] };
@@ -262,7 +265,7 @@ const TEAM_SEED: Record<string, TeamT> = {
 /** Presets: one list for the Teams list, the wizard's Start step and Save as preset. file: the file name a copy gets. */
 type PresetT = { file: string; where: string; team: TeamT };
 const PRESETS: Record<string, PresetT> = {
-  bugfix: { file: "bug-fix-strict", where: "Demo preset", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", start: { kind: "cond", condition: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", command: "unit" } } as RoleT], cands: [] } },
+  bugfix: { file: "bug-fix-strict", where: "Demo preset", team: { display: "Bug Fix team", mode: "team", lang: "orca", goal: "Fix a reported bug with a failing test first.", lead: rt("claude/opus-5.5", "medium"), roles: [{ ...role("fixer", "claude/opus-5.5", "medium", ["test-driven-development"]), mcp: ["codegraph", "github"], mcpMode: "add" } as RoleT, { ...role("reviewer", "claude/fable-5.2", "max"), start: { kind: "after", roles: ["fixer"], result: "done" } } as RoleT, { ...role("tester", "claude/sonnet-5.5", "medium"), mcp: ["playwright"], mcpMode: "only", ui: { on: true, testers: ["orca-browser", "e2e"] }, start: { kind: "cond", condition: "The fixer's change is pushed and the new failing test now passes locally.", check: "command", command: "unit" } } as RoleT], cands: [] } },
   bugtrace: { file: "bug-trace", where: "Demo preset", team: { display: "Bug Trace team", mode: "team", lang: "orca", goal: "Trace a bug to its cause; do not fix it.", lead: rt("claude/opus-5.5", "high"), roles: [role("tracer", "claude/opus-5.5", "high"), role("logger", "claude/sonnet-5.5", "medium")], cands: [cand("debugger", "claude/opus-5.5", "high", "Add when a trace needs a second look.")] } },
 };
 type UseRef = { ws: string; id: string; label: string };
@@ -288,14 +291,21 @@ function factoryGo(detail: GoDetail): boolean {
   window.dispatchEvent(new CustomEvent("factory:go", { detail }));
   return !!(window as any).__factoryDecisions;
 }
+// The board queues and later dispatches the same object. Remember mount deliveries across root changes.
+const openedOnMount = new WeakSet<GoDetail>();
 /** Handles a board "factory:open" request, and one left in window.__factoryNav before this root mounted. fn returns true when it handled it. */
 function useFactoryOpen(fn: (d: GoDetail) => boolean) {
   const ref = useRef(fn); ref.current = fn;
   useEffect(() => {
     const w = window as any;
-    const take = (d?: GoDetail) => { if (d && ref.current(d) && (w.__factoryNav === d || (w.__factoryNav && w.__factoryNav.to === d.to && w.__factoryNav.id === d.id))) w.__factoryNav = undefined; };
-    const t = setTimeout(() => take(w.__factoryNav), 0);
-    const on = (e: Event) => take((e as CustomEvent).detail);
+    const take = (d?: GoDetail, mounting = false) => {
+      if (!d || (!mounting && d !== w.__factoryNav && openedOnMount.has(d))) return;
+      if (!ref.current(d)) return;
+      if (mounting) openedOnMount.add(d);
+      if (w.__factoryNav === d) w.__factoryNav = undefined;
+    };
+    const t = setTimeout(() => take(w.__factoryNav, true), 0);
+    const on = (e: Event) => take((e as CustomEvent<GoDetail>).detail);
     window.addEventListener("factory:open", on);
     return () => { clearTimeout(t); window.removeEventListener("factory:open", on); };
   }, []);
@@ -306,15 +316,17 @@ function goToTeam(name: string, from = "Workstreams") {
 }
 
 // ----- Decision points: one source of truth, Settings › Decisions on the board (window.__factoryDecisions). These defaults match it for the test pages.
-type DecPoint = { label: string; fallback: string };
+type DecPoint = { label: string; mode: "off" | "advise" | "decide"; threshold: number; fallback: string };
 const DEC_DEFAULTS: Record<string, DecPoint> = {
-  plancheck: { label: "Plan check", fallback: "Sent to you" },
-  route: { label: "Inbox routing", fallback: "You pick in the Inbox" },
-  docscheck: { label: "Docs check", fallback: "Sent to you" },
-  exit: { label: "Stage exit", fallback: "Team lead decides" },
-  cmdcheck: { label: "Command check", fallback: "Sent to you" },
-  uicheck: { label: "UI check", fallback: "Sent to you" },
-  rolestart: { label: "Role start", fallback: "Team lead decides" },
+  route: { label: "Inbox routing", mode: "decide", threshold: 0.85, fallback: "You pick in the Inbox" },
+  dupe: { label: "Duplicate check", mode: "decide", threshold: 0.9, fallback: "You confirm in the Inbox" },
+  plancheck: { label: "Plan check", mode: "decide", threshold: 0.8, fallback: "Sent to you" },
+  exit: { label: "Stage exit", mode: "decide", threshold: 0.9, fallback: "Team lead decides" },
+  cmdcheck: { label: "Command check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  uicheck: { label: "UI check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  docscheck: { label: "Docs check", mode: "decide", threshold: 0.85, fallback: "Sent to you" },
+  rolestart: { label: "Role start", mode: "decide", threshold: 0.85, fallback: "Team lead decides" },
+  stuck: { label: "Stuck or out of credits", mode: "decide", threshold: 0.8, fallback: "Escalate to you" },
 };
 const DecSub = { v: 0, subs: new Set<() => void>() };
 window.addEventListener("factory:decisions", () => { DecSub.v++; DecSub.subs.forEach((f) => f()); });
@@ -322,12 +334,15 @@ function useDecisions(): Record<string, DecPoint> {
   useSyncExternalStore((f) => { DecSub.subs.add(f); return () => { DecSub.subs.delete(f); }; }, () => DecSub.v);
   return { ...DEC_DEFAULTS, ...((window as any).__factoryDecisions || {}) };
 }
+const decText = (p: DecPoint) => !jevLive() || p.mode === "off" ? "Fallback: " + p.fallback + "."
+  : p.mode === "advise" ? "Jev only advises (shown when sure at " + p.threshold.toFixed(2) + " or more). " + p.fallback + "."
+  : "Decides when sure at " + p.threshold.toFixed(2) + " or more. Otherwise: " + p.fallback + ".";
 /** A decision point shown read-only, with the way to change it. */
 function DecRef({ id, from, pre = "" }: { id: string; from: string; pre?: string }) {
   const p = useDecisions()[id];
   const [msg, setMsg] = useState("");
   if (!p) return null;
-  return <><div className="st-dec"><span className="st-dec-ic">◆</span><span className="st-dec-main"><b>Decision point: {p.label}</b><small>{pre}Fallback: {p.fallback}.</small></span><button className="st-link" onClick={() => { if (!factoryGo({ to: "settings", section: "decisions", from })) setMsg("Opens Settings › Decisions on the factory board."); }}>Settings › Decisions →</button></div>{msg && <small>{msg}</small>}</>;
+  return <><div className="st-dec"><span className="st-dec-ic">◆</span><span className="st-dec-main"><b>Decision point: {p.label}</b><small>{pre}{decText(p)}</small></span><button className="st-link" onClick={() => { if (!factoryGo({ to: "settings", section: "decisions", from })) setMsg("Opens Settings › Decisions on the factory board."); }}>Settings › Decisions →</button></div>{msg && <small>{msg}</small>}</>;
 }
 
 // ----- Items in flight, per block (the same story as the board: Approvals, Runs, Activity). go: where the row leads.
@@ -383,7 +398,7 @@ function startProblems(t: TeamT): string[] {
       waits[n] = s.roles.filter((x) => names.includes(x));
     } else if (s.kind === "cond") {
       if (!s.condition.trim()) out.push(n + " starts when a condition holds, but the condition is empty.");
-      if (!s.command) out.push(n + "'s start check has no command picked.");
+      if (s.check === "command" && !s.command) out.push(n + "'s start check has no command picked.");
     }
   });
   const seen = new Set<string>(); const loop: string[] = [];
@@ -398,6 +413,7 @@ function problemsOf(t: TeamT) {
   const names = t.roles.map((r) => r.name.trim());
   t.roles.forEach((r, i) => { if (!r.name.trim()) p.push({ sec: "roles", text: "Role " + (i + 1) + " has no name.", err: true }); else if (names.indexOf(r.name.trim()) !== i) p.push({ sec: "roles", text: "Two roles are called " + r.name + ".", err: true }); });
   startProblems(t).forEach((x) => p.push({ sec: "roles", text: x, err: true }));
+  uiMembers(t).filter((m) => !m.r.ui.testers.length).forEach((m) => p.push({ sec: "uitest", text: (m.r.name || "A role") + " has UI testing on but no UI tester.", err: true }));
   if (t.mode === "none" && t.roles.length) p.push({ sec: "collab", text: "None starts no members, so the fixed roles are not used.", err: false });
   return p;
 }
@@ -453,8 +469,8 @@ function TeamListView({ onOpen, onNew }: { onOpen(n: string): void; onNew(src: s
 }
 
 const fileErr = (name: string) => !name ? "Pick a file name." : !/^[a-z0-9][a-z0-9-]*$/.test(name) ? "Use lowercase letters, digits and dashes." : Shared.teams[name] ? "A team with this name exists." : "";
-const stepErr = (t: TeamT, nameErr: string) => (k: string): string => k === "start" ? nameErr : k === "goal" ? (!t.goal.trim() ? "Write the goal: the lead works from it." : "") : k === "roles" ? (t.roles.some((r) => !r.name.trim()) ? "Every role needs a name." : new Set(t.roles.map((r) => r.name.trim())).size !== t.roles.length ? "Two roles have the same name." : startProblems(t)[0] || "") : "";
-const STEP_KEYS: Record<string, (t: TeamT) => unknown> = { start: (t) => t.display, goal: (t) => t.goal, collab: (t) => t.mode, lead: (t) => t.lead, roles: (t) => t.roles, cands: (t) => t.cands };
+const stepErr = (t: TeamT, nameErr: string) => (k: string): string => k === "start" ? nameErr : k === "goal" ? (!t.goal.trim() ? "Write the goal: the lead works from it." : "") : k === "roles" ? (t.roles.some((r) => !r.name.trim()) ? "Every role needs a name." : new Set(t.roles.map((r) => r.name.trim())).size !== t.roles.length ? "Two roles have the same name." : startProblems(t)[0] || "") : k === "uitest" ? problemsOf(t).find((p) => p.sec === k)?.text || "" : "";
+const STEP_KEYS: Record<string, (t: TeamT) => unknown> = { start: (t) => t.display, goal: (t) => t.goal, collab: (t) => t.mode, lead: (t) => t.lead, roles: (t) => t.roles, cands: (t) => t.cands, uitest: uiMembersForChange => uiMembers(uiMembersForChange).map(({ r }) => r.ui) };
 const stepChanged = (a: TeamT, b: TeamT, k: string) => !!STEP_KEYS[k] && JSON.stringify(STEP_KEYS[k](a)) !== JSON.stringify(STEP_KEYS[k](b));
 function TeamBlocks({ t, name, errOf, onEdit, changed }: { t: TeamT; name: string; errOf(k: string): string; onEdit(k: string): void; changed?(k: string): boolean }) {
   const Sum = ({ k, label, children }: { k: string; label: string; children: React.ReactNode }) => <div className="tz-sum"><span className="tz-sum-h"><b>{label}</b>{changed?.(k) ? <span className="tz-chg">changed</span> : null}{errOf(k) ? <span className="tz-bad">{errOf(k)}</span> : null}<button className="tm-back" aria-label={"Edit " + label} onClick={() => onEdit(k)}>Edit</button></span>{children}</div>;
@@ -465,6 +481,7 @@ function TeamBlocks({ t, name, errOf, onEdit, changed }: { t: TeamT; name: strin
     <Sum k="lead" label="Lead"><span className="tz-line"><Avatar agent={t.lead.agent} /><span className="wf-mono">{full(t.lead)} · {t.lead.eff}</span><span className="tm-surf">{t.lead.surface === "chat" ? "Chat" : "Terminal"}</span></span>{(t.lead as any).instr ? <span className="tm-hint">“{(t.lead as any).instr}”</span> : null}</Sum>
     {t.mode !== "none" && <Sum k="roles" label={"Fixed roles · " + t.roles.length}>{t.roles.length ? t.roles.map((r, i) => <span key={i} className="tz-line"><Avatar agent={r.agent} /><b>{r.name}</b> <span className="wf-mono">{full(r)} · {r.eff}</span>{capChips(r)}{r.folders.map((f) => <span key={f} className="tm-folder">{f}</span>)}{startLabel(startOf(r)) && <span className="tm-start">▶ {startLabel(startOf(r))}</span>}</span>) : <span className="tm-hint">None: the lead works alone.</span>}</Sum>}
     {t.mode !== "none" && <Sum k="cands" label={"Candidates · " + t.cands.length}>{t.cands.length ? t.cands.map((r, i) => <span key={i} className="tz-line"><Avatar agent={r.agent} /><b>{r.name}</b> <span className="wf-mono">{full(r)}</span> <span className="tm-hint">{r.notes}</span></span>) : <span className="tm-hint">None.</span>}</Sum>}
+    {uiMembers(t).length ? <Sum k="uitest" label={"UI testing · " + uiMembers(t).length}>{uiMembers(t).map((m) => <span key={m.kind + m.i} className="tz-line"><Avatar agent={m.r.agent} /><b>{m.r.name}</b>{m.kind === "cand" ? <span className="tm-hint">candidate</span> : null}{m.r.ui.testers.length ? (m.r.ui.testers as string[]).map((id) => { const x = uiTool(id); return x ? <UiChip key={id} t={x} agent={m.r.agent} /> : null; }) : <span className="tz-bad">no UI tester yet</span>}</span>)}<span className="tm-hint">Tests {UiApp.url}. Screenshots go to the run report and the approval card.</span></Sum> : null}
   </>;
 }
 /** A team's page: read-only. Every change goes through the wizard in edit mode. */
@@ -509,7 +526,7 @@ function TeamPage({ name, onBack, onSwitch, onEdit, onCopy, onDeleted, flash }: 
     </div></div>
   </div>;
 }
-const WSTEPS: [string, string][] = [["start", "Start"], ["goal", "Goal"], ["collab", "Collaboration"], ["lead", "Lead"], ["roles", "Fixed roles"], ["cands", "Candidates"], ["review", "Review"]];
+const WSTEPS: [string, string][] = [["start", "Start"], ["goal", "Goal"], ["collab", "Collaboration"], ["lead", "Lead"], ["roles", "Fixed roles"], ["cands", "Candidates"], ["uitest", "UI testing"], ["review", "Review"]];
 type WizInit = { name: string; src: string; team: TeamT; at?: string; edit?: boolean };
 function wizInit(src: string, at?: string): WizInit {
   if (src.startsWith("edit:")) { const n = src.slice(5); return { name: n, src, team: clone(Shared.teams[n]), at: at || "start", edit: true }; }
@@ -543,10 +560,18 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
   const [wmsg, setWmsg] = useState("");
   const [hi, setHi] = useState("");
   const flashW = (x: string) => { setWmsg(x); setTimeout(() => setWmsg(""), 3600); };
-  const steps = WSTEPS.filter(([k]) => !(k === "roles" && t.mode === "none") && !(k === "cands" && t.mode === "none"));
+  const steps = WSTEPS.filter(([k]) => !(k === "roles" && t.mode === "none") && !(k === "cands" && t.mode === "none") && !(k === "uitest" && !uiMembers(t).length));
   const idx0 = steps.findIndex(([k]) => k === step);
   const idx = idx0 < 0 ? steps.length - 1 : idx0;
   useEffect(() => { if (idx0 < 0) setStep("review"); }, [idx0]);
+  // The UI testing step comes and goes with the roles' UI testing switch: say so, and mark the step for a moment.
+  const hasUi = uiMembers(t).length > 0;
+  const hadUi = useRef(hasUi);
+  useEffect(() => {
+    if (hadUi.current === hasUi) return; hadUi.current = hasUi;
+    if (hasUi) { flashW("UI testing is on, so the step UI testing was added. Pick the testers there."); setHi("uitest"); const x = setTimeout(() => setHi(""), 2600); return () => clearTimeout(x); }
+    flashW("No role has UI testing on now, so the UI testing step is gone.");
+  }, [hasUi]);
   const nameErr = edit ? "" : fileErr(name);
   const errOf = (k: string) => edit && k === "goal" ? "" : stepErr(t, nameErr)(k);
   const changed = (k: string) => edit && stepChanged(t, init.team, k);
@@ -577,7 +602,10 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
   };
   const dupM = () => { if (!panel || panel.kind === "lead") return; const nt = applyPanel(t, panel); const key = panel.kind === "role" ? "roles" : "cands"; const list = [...(nt as any)[key]]; const c = { ...clone(panel.d), name: uniq(panel.d.name, list.map((x: any) => x.name)) }; list.splice(panel.i + 1, 0, c); setT({ ...nt, [key]: list }); setPanel(panelOf(panel.kind, panel.i + 1, c)); };
   const allErr = steps.map(([k]) => errOf(k)).find(Boolean);
-  const save = () => guard((nt) => onCreate(name, { ...nt, display: nt.display.trim() || name }));
+  const save = () => guard((nt) => {
+    if (stepErr(nt, nameErr)("uitest")) { setT(nt); goTo("uitest", nt); return; }
+    onCreate(name, { ...nt, display: nt.display.trim() || name });
+  });
   const mRow = (r: any, kind: "lead" | "role" | "cand", i: number) => <button key={kind + i} className={"tm-row" + (panel && panel.kind === kind && panel.i === i ? " on" : "")} aria-label={"Edit " + (kind === "lead" ? "the lead" : (r.name || "member " + (i + 1)))} onClick={() => guard((nt) => setPanel(panelOf(kind, i, kind === "lead" ? nt.lead : (kind === "role" ? nt.roles : nt.cands)[i])))}><Avatar agent={r.agent} /><span className="tm-row-main"><span className="tm-row-top"><b>{kind === "lead" ? "lead" : r.name || "(no name)"}</b><span className="wf-mono tm-rm">{full(r)}</span><span className="tm-eff">{r.eff}</span>{kind === "role" && startLabel(startOf(r)) && <span className="tm-start">▶ {startLabel(startOf(r))}</span>}</span><span className="tm-row-sub">{kind === "role" && capChips(r)}{(r.folders || []).map((f: string) => <span key={f} className="tm-folder">{f}</span>)}{r.instr ? <span className="tm-hint">“{r.instr.slice(0, 60)}{r.instr.length > 60 ? "…" : ""}”</span> : null}{r.notes ? <span className="tm-hint">when: {r.notes.slice(0, 60)}</span> : null}</span></span><span className="tm-chev">›</span></button>;
   const cards: [string, string, string][] = [["blank", "Blank team", "A lead and nothing else. You add the rest step by step."], ...Object.entries(PRESETS).map(([k, p]) => [k, p.team.display, "Preset · " + presetDesc(p.team)] as [string, string, string])];
   const cardName = (k: string) => (k.startsWith("copy:") ? "Copy of " + k.slice(5) : cards.find((c) => c[0] === k)?.[1] || k);
@@ -609,6 +637,11 @@ function TeamWizard({ init, onCancel, onCreate }: { init: WizInit; onCancel(): v
           {t.roles.length ? t.roles.map((r, i) => mRow(r, "role", i)) : <div className="tm-empty">No roles yet. Add one, or go on: the lead then works alone.</div>}</section>}
         {step === "cands" && <section className="tm-sec"><div className="tm-sec-h"><span><h3>Candidates <span className="tm-ncount">{t.cands.length}</span></h3><p>Optional. Members the lead may add when the work needs them, with notes on when.</p></span><button className="wf-btn" onClick={() => addMember("cand")}>+ Add candidate</button></div>
           {t.cands.length ? t.cands.map((r, i) => mRow(r, "cand", i)) : <div className="tm-empty">None. Skip this step if the fixed roles cover the work.</div>}</section>}
+        {step === "uitest" && <section className="tm-sec"><h3>UI testing <span className="tm-ncount">{uiMembers(t).length}</span></h3><p>This step shows because {uiMembers(t).length === 1 ? "one role has" : uiMembers(t).length + " roles have"} UI testing on. Pick how each one opens and drives the app: an Orca built-in, an agent skill, an MCP server or a command.</p>
+          <div className="ui-appline"><span>◉</span><span><b>App under test</b><small><code>{UiApp.url}</code> · started with {cmdById(UiApp.start)?.name || "no command yet"} · screenshots {UiApp.shots === "steps" ? "every step" : UiApp.shots === "fail" ? "on failures" : "at the end"}. The same for every team; change it in Settings › UI testing.</small></span><button className="st-link" onClick={() => { if (!goToSettings("uitest")) flashW("Opens Settings › UI testing on the factory board."); }}>Settings › UI testing →</button></div>
+          {uiMembers(t).map((m) => <div key={m.kind + m.i} className="ui-card"><div className="ui-card-h"><Avatar agent={m.r.agent} /><b>{m.r.name || "(no name)"}</b><span className="wf-mono tm-rm">{full(m.r)}</span>{m.kind === "cand" ? <span className="tm-pill">candidate</span> : null}<span style={{ flex: 1 }} /><button className="tm-back" onClick={() => setT({ ...t, [m.kind === "role" ? "roles" : "cands"]: (m.kind === "role" ? t.roles : t.cands).map((x: any, k: number) => (k === m.i ? { ...x, ui: { ...x.ui, on: false } } : x)) } as TeamT)}>Turn UI testing off</button></div>
+            <UiPicker v={m.r} set={(p: any) => setT((o) => ({ ...o, [m.kind === "role" ? "roles" : "cands"]: ((m.kind === "role" ? o.roles : o.cands) as any[]).map((x, k) => (k === m.i ? { ...x, ...p } : x)) } as TeamT))} /></div>)}
+        </section>}
         {step === "review" && <section className="tm-sec"><h3>Review</h3><p>{edit ? "Check your changes, then save. Blocks marked changed differ from the saved file." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
           {edit && <div className="tm-kv"><span>Used by</span><span>{usedRefs.length ? <><UsedBy name={name} onMsg={flashW} /><small className="wf-note"> · saving changes the next run of {usedRefs.length === 1 ? "this stage" : "each of these stages"}</small></> : "No stage yet."}</span></div>}
           <TeamBlocks t={t} name={name} errOf={errOf} onEdit={(k) => guard((nt) => goTo(k, nt))} changed={changed} />
@@ -630,7 +663,7 @@ function AiText({ value, onChange, rows, className, placeholder, label, extra }:
   return <div><textarea className={className} rows={rows} value={value} placeholder={placeholder} aria-label={label} onChange={(e) => onChange(e.target.value)} />{extra}</div>;
 }
 
-type StartT = { kind: "lead" } | { kind: "after"; roles: string[]; result: "done" | "passed" } | { kind: "cond"; condition: string; check: "command"; command: string };
+type StartT = { kind: "lead" } | { kind: "after"; roles: string[]; result: "done" | "passed" } | { kind: "cond"; condition: string; check: "command" | "jev"; command: string };
 const startOf = (r: any): StartT => r.start || { kind: "lead" };
 function startLabel(s: StartT): string {
   if (s.kind === "after") return "after " + (s.roles.length ? s.roles.join(" + ") : "(pick a role)") + (s.result === "passed" ? " passes" : " is done");
@@ -638,6 +671,7 @@ function startLabel(s: StartT): string {
   return "";
 }
 function StartField({ v, set, others }: { v: any; set(p: any): void; others: string[] }) {
+  useDecisions();
   const s = startOf(v);
   const pick = (k: StartT["kind"]) => set({ start: k === "lead" ? { kind: "lead" } : k === "after" ? { kind: "after", roles: others.slice(0, 1), result: "done" } : { kind: "cond", condition: "", check: "command", command: "" } });
   return <div className="tm-f"><span>Starts when</span>
@@ -650,7 +684,9 @@ function StartField({ v, set, others }: { v: any; set(p: any): void; others: str
       <small>{s.roles.length ? "Waits until " + s.roles.join(" and ") + (s.result === "passed" ? " reports done and its check passed (a failing result goes back to the lead)." : " reports done on the board.") : "Pick at least one role to wait for."} Plain board state: no model call.</small></div>}
     {s.kind === "cond" && <div className="st-box">
       <AiText kind="cond" rows={3} value={s.condition} placeholder="For example: the fixer has pushed a change that touches src/ui/, and the unit tests pass." onChange={(x) => set({ start: { ...s, condition: x } })} label="Start condition" />
-      <div className="tm-f st-cmd">Check it with<CmdPick value={s.command} from="Teams" onChange={(v) => set({ start: { ...s, command: v } })} /><small>The command runs first. If it cannot tell, the team lead decides (Settings › Decisions › Role start).</small></div></div>}
+      {jevLive() && <div className="st-row"><span>Checked by</span><Seg label="Checked by" value={s.check} options={[["jev", "Jev"], ["command", "Command, then Jev"]]} onChange={(x: any) => set({ start: { ...s, check: x } })} /></div>}
+      {s.check === "command" && <div className="tm-f st-cmd">Command (passes means the condition holds)<CmdPick value={s.command} from="Teams" onChange={(v) => set({ start: { ...s, command: v } })} /><small>Commands come from Settings › Commands. To use a new one, add it there first.</small></div>}
+      <DecRef id="rolestart" from="Teams" pre={jevLive() ? (s.check === "command" ? "The command runs first; only an unclear result goes to Jev. " : "Jev checks the run’s board and member reports. ") : ""} /></div>}
   </div>;
 }
 
@@ -682,6 +718,7 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
   const what = cap === "skills" ? "skill" : "MCP server";
   const setMode = (m: CapMode) => set({ [cap + "Mode"]: m });
   const enforced = v.agent === "claude" && v.surface === "terminal";
+  const fromUi = v.ui?.on ? ((v.ui.testers || []) as string[]).map(uiTool).filter((x) => x && x.kind === (cap === "skills" ? "skill" : "mcp")) as UiTool[] : [];
   const how = cap === "mcp" ? "starts it with --strict-mcp-config and only these servers, so its own global and repo servers stay off" : "turns its other skills off for this member at launch";
   return <div className="tm-f cap">
     <span className="cap-h"><span>{cap === "skills" ? "Skills" : "MCP servers"}</span><span style={{ flex: 1 }} />
@@ -697,6 +734,7 @@ function CapField({ cap, v, set }: { cap: "skills" | "mcp"; v: any; set(p: any):
       <small>Up to {max}, from what Orca {cap === "skills" ? "found" : "lists (orca mcp list)"} for {AGL[v.agent]}. {mode === "add" ? "The member keeps everything it has and is told to use these." : enforced ? AGL[v.agent] + " " + how + ". Smaller starting context." : v.surface === "chat" ? "Chats have no launch setting: set Opens as to Terminal (CLI) to hold the others back." : "Told to use only these, but " + AGL[v.agent] + " has no launch setting to hold the others back: not enforced."}</small>
       {cap === "mcp" && <small>The team file keeps server names only; commands, URLs and sign-ins stay in Orca.</small>}
     </>}
+    {fromUi.length ? <div className="cap-fromui"><small>Added by UI testing, whatever this switch says{mode === "only" ? " (also with Only these)" : ""}:</small><div className="wf-tags">{fromUi.map((x) => <UiChip key={x.id} t={x} agent={v.agent} />)}</div></div> : null}
   </div>;
 }
 function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "cand"; v: any; set(p: any): void; others?: string[] }) {
@@ -708,9 +746,11 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
   const changeAgent = (a: string) => {
     const dropped = (v.skills || []).filter((s: string) => !canUse(s, a));
     const badMcp = (v.mcp || []).filter((s: string) => !capOk("mcp", s, a));
+    const badUi = v.ui?.on ? ((v.ui.testers || []) as string[]).map(uiTool).filter((x) => x && !x.agents.includes(a)).map((x) => tName(x as UiTool)) : [];
     const note = ["Model reset to " + AGENT_MODELS[a][0] + " (was " + v.model + ")."];
     if (dropped.length) note.push("Not available for " + AGL[a] + ", shown in red: skills " + dropped.join(", ") + ".");
     if (badMcp.length) note.push("Not available for " + AGL[a] + ", shown in red: MCP " + badMcp.join(", ") + ".");
+    if (badUi.length) note.push("UI testers to change: " + badUi.join(", ") + ".");
     setAgentNote(note.join(" "));
     set({ agent: a, model: AGENT_MODELS[a][0], surface: CHAT_AGENTS.includes(a) ? v.surface : "terminal", ...withoutDuplicateFallback(a + "/" + AGENT_MODELS[a][0]) });
   };
@@ -723,6 +763,7 @@ function PanelFields({ kind, v, set, others = [] }: { kind: "lead" | "role" | "c
       {agentNote && <small className="cap-warn" role="status">{agentNote}</small>}
       <div className="tm-f">Opens as<div className="tm-chips"><button className={"tm-chip" + (v.surface === "chat" ? " on" : "")} aria-pressed={v.surface === "chat"} disabled={!CHAT_AGENTS.includes(v.agent)} onClick={() => set({ surface: "chat" })}>Chat (GUI)</button><button className={"tm-chip" + (v.surface === "terminal" ? " on" : "")} aria-pressed={v.surface === "terminal"} onClick={() => set({ surface: "terminal" })}>Terminal (CLI)</button></div>{!CHAT_AGENTS.includes(v.agent) && <small>{AGL[v.agent]} opens in a terminal only.</small>}</div>
       {panel.kind === "role" && <><CapField cap="skills" v={v} set={set} /><CapField cap="mcp" v={v} set={set} /></>}
+      {panel.kind !== "lead" && <UiField v={v} set={set} />}
       {panel.kind === "role" && <div className="tm-f">Folders<div className="wf-tags">{v.folders.map((f: string) => <span key={f} className="tm-folder">{f}<button aria-label={"Remove folder " + f} onClick={() => set({ folders: v.folders.filter((x: string) => x !== f) })}>✕</button></span>)}<input className="tm-fin" aria-label="Add a folder" value={folder} placeholder="src/ui/ then Enter" onChange={(e) => setFolder(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && folder.trim()) { set({ folders: [...v.folders, folder.trim()] }); setFolder(""); } }} /></div><small>Where this role may change files. Empty: the whole repository.</small></div>}
       {panel.kind === "lead" && <div className="tm-f"><span>Custom instructions</span><AiText kind="lead" rows={5} value={v.instr || ""} placeholder="How this lead should run requests, on top of the team goal. For example: always ask for a plan before dispatch; never merge." onChange={(x) => set({ instr: x })} label="Lead custom instructions" /><small>Added to the lead's standing instructions, after the team goal. Like a role's instructions, but for the lead.</small></div>}
       {panel.kind === "role" && <StartField v={v} set={set} others={others.filter((o) => o && o !== v.name)} />}
@@ -752,42 +793,59 @@ function Stepper({ value, step, min, max, fmt, onChange, label }: { value: numbe
 }
 
 
-// ----- Factory commands used by blocks, role start conditions and stage exit checks.
-type CmdT = { id: string; name: string; cmd: string; scope: string; timeout: number; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string } };
-const cmdSeed = (id: string, name: string, cmd: string, scope: string, _judge: "exit", timeout: number, o: Partial<CmdT> = {}): CmdT => ({ id, name, cmd, scope, timeout, onFail: "stop", ...o });
+// ----- Commands: the factory's own list (Settings › Commands). Command blocks, role start conditions and stage exit checks pick from it.
+type CmdT = { id: string; name: string; cmd: string; scope: string; judge: "exit" | "exit+model" | "model"; timeout: number; resultFile: boolean; onFail: "stop" | "warn"; last?: { ok: boolean | null; text: string; at: string; jevText?: string } };
+const cmdSeed = (id: string, name: string, cmd: string, scope: string, judge: CmdT["judge"], timeout: number, o: Partial<CmdT> = {}): CmdT => ({ id, name, cmd, scope, judge, timeout, resultFile: false, onFail: "stop", ...o });
 const Cmds = { list: [
   cmdSeed("unit", "unit tests", "npm test -- --changed", "Factory", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 1m 12s", at: "4 min ago" } }),
   cmdSeed("build", "build and typecheck", "npm run build && npm run typecheck", "Development", "exit", 10, { last: { ok: true, text: "passed · exit 0 · 48s", at: "6 min ago" } }),
-  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit", 30, { last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
-  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "exit", 5, { onFail: "warn", last: { ok: false, text: "timed out · failed", at: "Dec 6" } }),
-  cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20),
+  cmdSeed("e2e", "e2e suite", "node scripts/e2e.mjs --ci --report .conductor/runs/$RUN/result.json", "Factory", "exit+model", 30, { resultFile: true, last: { ok: false, text: "failed · exit 1 · 3 of 41 specs", at: "19 min ago" } }),
+  cmdSeed("links", "link check", "npx lychee docs/ --no-progress", "Docs", "model", 5, { onFail: "warn", last: { ok: false, text: "timed out · failed", jevText: "timed out · Jev: pass · 0.88", at: "Dec 6" } }),
+  cmdSeed("release", "release script", "./scripts/release.sh --notes CHANGELOG.md", "Development", "exit", 20, { resultFile: true }),
+  cmdSeed("devsrv", "dev server", "npm run dev", "Factory", "exit", 2),
 ] as CmdT[] };
 const C_CMD = "#fb923c";
 const cmdById = (id: string) => Cmds.list.find((c) => c.id === id);
-const runsAs = (c: CmdT) => c.cmd.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join("; ") + "; exit $?";
+/** The board's Runs "Run command" menu reads this list (Settings › Commands), kept up to date on every change. */
+const publishCmds = () => { (window as any).__factoryCommands = Cmds.list.map((c) => ({ id: c.id, name: c.name, line: c.cmd })); };
+publishCmds(); Shared.subs.add(publishCmds);
+const JUDGE: Record<CmdT["judge"], string> = { exit: "Exit code", "exit+model": "Exit code, then Jev", model: "Jev reads the output" };
+const jevLive = () => (window as any).__factoryJevLive !== false;
+const judgeOf = (c: CmdT) => jevLive() ? c.judge : "exit";
 const term = <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg>;
+function goToCommands(from: string, id?: string) { return factoryGo({ to: "settings", section: "commands", id, from }); }
 function ResultChip({ last }: { last?: CmdT["last"] }) {
+  useDecisions();
   if (!last) return <span className="cmd-res none">not run yet</span>;
-  return <span className={"cmd-res " + (last.ok === true ? "ok" : last.ok === false ? "bad" : "mid")} title={last.at}>{last.ok === true ? "✓" : last.ok === false ? "✕" : "?"} {last.text}</span>;
+  const jevText = jevLive() && last.jevText;
+  const ok = jevText ? null : last.ok;
+  return <span className={"cmd-res " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} title={last.at}>{ok === true ? "✓" : ok === false ? "✕" : "?"} {jevText || last.text}</span>;
 }
 /** Factory-wide commands and commands in the current workstream. */
-function CmdPick({ value, onChange, scope }: { value: string; onChange(id: string): void; scope?: string; from: string }) {
+function CmdPick({ value, onChange, scope, from }: { value: string; onChange(id: string): void; scope?: string; from: string }) {
+  useShared();
+  useDecisions();
   const c = cmdById(value);
+  const [msg, setMsg] = useState("");
+  const toList = (id?: string) => { if (!goToCommands(from, id)) setMsg("Opens Settings › Commands on the factory board."); };
   const fits = Cmds.list.filter((x) => x.id === value || !scope || x.scope === "Factory" || x.scope === scope);
   return <div className="cmd-pick">
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Command">
+    <select value={value} onChange={(e) => { const v = e.target.value; if (v === "__new") { toList("__new"); return; } onChange(v); }} aria-label="Command">
       {!value && <option value="">Pick a command…</option>}
       {fits.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.scope}</option>)}
+      <option value="__new">+ New command in Settings…</option>
     </select>
-    {c && <><small className="wf-mono cmd-line">{c.cmd}</small><small>exit code decides · timeout {c.timeout} min</small></>}
-    <small>Commands are defined in .conductor/factory.json.</small>
+    {c && <small className="wf-mono cmd-line">{c.cmd}</small>}
+    {c && <small>Pass or fail by: {JUDGE[judgeOf(c)]} · timeout {c.timeout} min{c.resultFile ? " · reads its result file" : ""} · <button className="st-link" onClick={() => toList(c.id)}>Manage in Settings →</button></small>}
+    {msg && <small>{msg}</small>}
   </div>;
 }
-const EXIT_HELP: Record<TeamData["exitBy"], string> = { code: "The team's own tests and checks must pass.", "pr-checks": "The pull request is open and its checks pass. The item shows 'waiting on checks' until they settle.", cmd: "A terminal command decides by its exit code.", lead: "The team lead (the run's lead agent) says when the work is done." };
+const EXIT_HELP: Record<TeamData["exitBy"], string> = { jev: "Checks first; when they cannot tell, Jev decides.", code: "The team's own tests and checks must pass.", "pr-checks": "The pull request is open and its checks pass. The item shows 'waiting on checks' until they settle.", cmd: "A terminal command decides by its exit code.", lead: "The team lead (the run's lead agent) says when the work is done." };
 type LinkKind = "yes" | "no" | "next";
 function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsName, items, openItem, others, linkOf, link, openIntake }: { node: Node<AnyData>; update(d: Partial<AnyData>): void; remove(): void; dup(): void; close(): void; ro: boolean; edit(): void; openTeam(): void; wsName: string; items: LiveItem[]; openItem(it: LiveItem): void; others: { id: string; name: string }[]; linkOf(k: LinkKind): string; link(k: LinkKind, target: string): void; openIntake(): void }) {
   const d = node.data;
   const dec = useDecisions();
+  const exitBy = d.kind === "team" && (d.exitBy === "jev" && !jevLive() ? "lead" : d.exitBy);
   const [picking, setPicking] = useState(false);
   const [asking, setAsking] = useState(false);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".wf-modal")) close(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [close]);
@@ -803,22 +861,23 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
       <div className="wf-field"><span>Stage skills <small>· added to every role in this stage, even a role set to "Only these"</small></span><div className="wf-tags">{d.skills.map((s) => <span key={s} className={capOnMac("skills", s) ? "wf-tag" : "wf-tag bad"}>{s}<button aria-label={"Remove skill " + s} onClick={() => update({ skills: d.skills.filter((x) => x !== s) })}>✕</button></span>)}<button className="wf-add" aria-expanded={picking} onClick={() => setPicking(!picking)}>+ skill</button></div>
         {d.skills.filter((s) => !capOnMac("skills", s)).map((s) => <small key={s} className="cap-warn">{macWarning(s)}</small>)}
         {picking && <div className="wf-tags wf-pick">{SKILLS.filter((s) => capOnMac("skills", s) && !d.skills.includes(s)).map((s) => <button key={s} onClick={() => { update({ skills: [...d.skills, s] }); setPicking(false); }}>{s}</button>)}</div>}</div>
-      <div className="wf-field"><span>Done when</span><Seg label="Done when" value={d.exitBy} options={[["code", "Checks pass"], ["pr-checks", "PR checks"], ["cmd", "Command"], ["lead", "Team lead"]]} onChange={(v) => update({ exitBy: v, ...(v === "cmd" && !d.exitCmd ? { exitCmd: "unit" } : {}) })} /><small>{EXIT_HELP[d.exitBy]}</small></div>
+      <div className="wf-field"><span>Done when</span><Seg label="Done when" value={exitBy || "lead"} options={jevLive() ? [["code", "Checks pass"], ["pr-checks", "PR checks"], ["jev", "Checks, then Jev"], ["cmd", "Command"], ["lead", "Team lead"]] : [["code", "Checks pass"], ["pr-checks", "PR checks"], ["cmd", "Command"], ["lead", "Team lead"]]} onChange={(v) => update({ exitBy: v, ...(v === "cmd" && !d.exitCmd ? { exitCmd: "unit" } : {}) })} /><small>{EXIT_HELP[exitBy || "lead"]}</small></div>
       {d.exitBy === "cmd" && <div className="wf-field"><span>Done when this passes</span><CmdPick value={d.exitCmd || ""} scope={wsName} from="Workstreams" onChange={(v) => update({ exitCmd: v })} /></div>}
       <div className="wf-row"><span>Rework limit<small>Rounds sent back before it comes to you</small></span><Stepper label="rework limit" value={d.retry} step={1} min={1} max={5} fmt={(v) => String(v)} onChange={(v) => update({ retry: v })} /></div>
     </>}
     {d.kind === "decision" && <>
       <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
       <label>Question<input value={d.question} onChange={(e) => update({ question: e.target.value })} /><small>What the Conductor asks each time an item arrives</small></label>
-      <div className="wf-field"><span>Decided by</span><Seg label="Decided by" value={d.by} options={[["rules", "Rules, then its fallback"], ["lead", "Team lead"]]} onChange={(v) => update({ by: v })} /></div>
-      {d.by !== "lead" && <label>Decision point<select value={d.point} onChange={(e) => update({ point: e.target.value })}>{!d.point && <option value="">Pick a decision point…</option>}{Object.entries(dec).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}</select><small>Its fallback is set once, in Settings › Decisions.</small></label>}
+      <div className="wf-field"><span>Decided by</span><Seg label="Decided by" value={d.by === "jev" && !jevLive() ? "rules" : d.by} options={jevLive() ? [["jev", "Jev"], ["rules", "Rules, then Jev"], ["lead", "Team lead"]] : [["rules", "Rules, then its fallback"], ["lead", "Team lead"]]} onChange={(v) => update({ by: v })} /></div>
+      {d.by !== "lead" && <label>Decision point<select value={d.point} onChange={(e) => update({ point: e.target.value })}>{!d.point && <option value="">Pick a decision point…</option>}{Object.keys(DEC_DEFAULTS).map((k) => <option key={k} value={k}>{dec[k].label}</option>)}</select><small>Its threshold and fallback are set once, in Settings › Decisions.</small></label>}
+      {jevLive() && d.by !== "lead" && dec[d.point] && <div className="wf-row"><span>Sure at</span><b className="wf-val">{dec[d.point].threshold.toFixed(2)}</b></div>}
       <div className="wf-two"><label>Yes branch<input value={d.yes} onChange={(e) => update({ yes: e.target.value })} /></label><label>No branch<input value={d.no} onChange={(e) => update({ no: e.target.value })} /></label></div>
     </>}
     {d.kind === "command" && <>
       <label>Name<input value={d.title} onChange={(e) => update({ title: e.target.value })} /></label>
       <div className="wf-field"><span>What it does</span><Seg label="What it does" value={d.mode} options={[["run", "Run it, then go on"], ["check", "Check: yes or no"]]} onChange={(v) => update({ mode: v })} /></div>
       <div className="wf-field"><span>Command</span><CmdPick value={d.cmd} scope={wsName} from="Workstreams" onChange={(v) => update({ cmd: v, oneOff: "" })} /></div>
-      {cmdById(d.cmd) && <small className="wf-note">Runs in the item's worktree as <code>{runsAs(cmdById(d.cmd)!)}</code>; the terminal's exit code is the result.</small>}
+      {cmdById(d.cmd) && <small className="wf-note">Runs as written in a shell in the item's worktree.</small>}
       {d.mode === "check" ? <>
         <div className="wf-two"><label>Yes branch<input value={d.yes} onChange={(e) => update({ yes: e.target.value })} /></label><label>No branch<input value={d.no} onChange={(e) => update({ no: e.target.value })} /></label></div>
         <div className="wf-row"><span>Rework limit<small>Times a "no" can send it back before it comes to you</small></span><Stepper label="rework limit" value={d.retry} step={1} min={1} max={5} fmt={(v) => String(v)} onChange={(v) => update({ retry: v })} /></div>
@@ -837,8 +896,9 @@ function Inspector({ node, update, remove, dup, close, ro, edit, openTeam, wsNam
     </>}
     {!ro && branches.length ? <div className="wf-field"><span className="wf-cap">Links</span>{branches.map(([k, l]) => <label key={k} className="wf-link">{l}<select value={linkOf(k)} onChange={(e) => link(k, e.target.value)}><option value="">(not linked)</option>{others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>)}<small>Or drag from a dot on the block to another block.</small></div> : null}
     </fieldset>
-    {d.kind === "team" && d.exitBy === "lead" && <DecRef id="exit" from="Workstreams" />}
+    {d.kind === "team" && (d.exitBy === "lead" || d.exitBy === "jev") && <DecRef id="exit" from="Workstreams" />}
     {d.kind === "decision" && d.by !== "lead" && d.point && <DecRef id={d.point} from="Workstreams" />}
+    {d.kind === "command" && d.mode === "check" && jevLive() && (cmdById(d.cmd)?.judge || "exit") !== "exit" && <DecRef id="cmdcheck" from="Workstreams" />}
     {d.kind === "start" && <div className="wf-field"><span>Where items come from</span><b className="wf-val">{d.sub}</b><button className="st-link" onClick={openIntake}>Set in Settings › Intake →</button></div>}
     {items.length ? <div className="wf-items"><span className="wf-cap">Items here now</span>{items.map((it) => <button key={it.item} className="wf-item wf-item-link" onClick={() => openItem(it)}><span>{it.item} {it.title}</span><small>{it.meta} · {it.go.to === "approvals" ? "open in Approvals →" : "open run →"}</small></button>)}</div> : null}
     <span style={{ flex: 1 }} />
@@ -866,10 +926,13 @@ function flowProblems(nodes: Node<AnyData>[], edges: Edge[]): { id?: string; tex
   if (!nodes.some((n) => n.type === "end" && seen.has(n.id))) out.push({ text: "No path from Intake to an End block" });
   return out;
 }
+/** Flows as the canvas has them now (edits included), for "Used by" in Settings › Commands. */
+const FlowStore: { flows: Record<string, Flow>; names: Record<string, string>; sig: string } = { flows: FLOWS, names: Object.fromEntries(WS.map((w) => [w.id, w.name])), sig: "" };
 const edgeStyle = (sourceHandle?: string | null, targetHandle?: string | null): Partial<Edge> => { const tone = sourceHandle === "yes" ? C.ok : sourceHandle === "no" ? C.gate : "#7b8491"; return { type: targetHandle === "back" || sourceHandle === "no" ? "smoothstep" : undefined, markerEnd: { type: MarkerType.ArrowClosed, color: tone }, style: { stroke: tone, strokeWidth: 1.6, ...(sourceHandle === "no" ? { strokeDasharray: "5 4" } : {}) } }; };
 
 const FIT_MIN = 0.8;
 function Canvas() {
+  useDecisions();
   const H = new URLSearchParams(location.hash.slice(1));
   const [wsList, setWsList] = useState<WsDef[]>(WS);
   const [ws, setWs] = useState(H.get("ws") || "development");
@@ -949,7 +1012,9 @@ function Canvas() {
   const active = nodes.filter((n) => busy.has(n.id));
   useEffect(() => {
     const u: Record<string, string[]> = {}, r: Record<string, UseRef[]> = {}; for (const w of wsList) { const ns = w.id === ws ? nodes : store[w.id]?.nodes || []; ns.forEach((n) => { const d = n.data as AnyData; if (d.kind === "team" && d.team) { (u[d.team] ||= []).push(w.name + " › " + (w.id === ws && StageRef.current[n.id] ? "Stage " + StageRef.current[n.id] + " " : "") + d.stage); (r[d.team] ||= []).push({ ws: w.name, id: n.id, label: w.name + " › " + d.stage }); } }); }
-    if (JSON.stringify(u) !== JSON.stringify(Shared.usage) || JSON.stringify(r) !== JSON.stringify(Shared.uses)) { Shared.usage = u; Shared.uses = r; bump(); }
+    FlowStore.flows = { ...store, [ws]: { nodes, edges } }; FlowStore.names = Object.fromEntries(wsList.map((w) => [w.id, w.name]));
+    const sig = JSON.stringify(Object.entries(FlowStore.flows).map(([k, f]) => [FlowStore.names[k], f.nodes.map((n) => { const d = n.data as any; return [d.title || d.stage, d.cmd, d.exitBy === "cmd" ? d.exitCmd : ""]; })]));
+    if (JSON.stringify(u) !== JSON.stringify(Shared.usage) || JSON.stringify(r) !== JSON.stringify(Shared.uses) || sig !== FlowStore.sig) { Shared.usage = u; Shared.uses = r; FlowStore.sig = sig; bump(); }
   }, [nodes, store, wsList, ws]);
   const usedBy = (t: string) => { const out: string[] = []; for (const w of wsList) { const ns = w.id === ws ? nodes : store[w.id]?.nodes || []; ns.forEach((n) => { const d = n.data as AnyData; if (d.kind === "team" && d.team === t) out.push(w.name + " › " + d.stage); }); } return out; };
   const openTeamOf = (id: string) => { const n = nodes.find((x) => x.id === id); const d = n?.data as AnyData | undefined; if (d?.kind === "team" && d.team) setTeamOpen(id); };
@@ -1000,7 +1065,10 @@ function Canvas() {
     <div className="wf-body">
       {editing ? <nav className="wf-pal" aria-label="Blocks">
         <span className="wf-cap">Blocks</span>
-        {PALETTE.map((p) => <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: p.tone }} /><span><b>{p.label}</b><small>{p.hint}</small></span></button>)}
+        {PALETTE.map((p) => {
+          const jev = p.kind === "decision" && jevLive();
+          return <button key={p.kind} draggable onDragStart={(e) => e.dataTransfer.setData("application/wf", p.kind)} onClick={() => add(p.kind)} className="wf-pal-item"><i className={p.kind === "decision" || p.kind === "gate" ? "dia" : p.kind === "command" ? "cmdi" : ""} style={{ background: jev ? C.jev : p.tone }} /><span><b>{p.label}</b><small>{jev ? "Yes or no: Jev (the decision model) or rules pick" : p.hint}</small></span></button>;
+        })}
         <small className="wf-note">Drag a block onto the canvas, or tap to add it. Link blocks by dragging from a dot, or with "Leads to" in the block's panel. A diamond's green dot (✓) is yes and its amber dot (✕) is no; a no branch can point back to an earlier stage. Select a link and press Delete to remove it.</small>
         <span style={{ flex: 1 }} />
         <div className="wf-legend"><span className="wf-cap">{cur.name}</span><span>{plural(nodes.filter((n) => n.type === "team").length, "stage")} · {plural(nodes.filter((n) => n.type === "decision").length, "decision")}{nodes.some((n) => n.type === "command") ? " · " + plural(nodes.filter((n) => n.type === "command").length, "command") : ""} · {plural(nodes.filter((n) => n.type === "gate").length, "gate")}</span></div>
@@ -1022,7 +1090,7 @@ function Canvas() {
           onNodeClick={(_, n) => { setTeamOpen(null); setSel(n.id); reveal(n.id); }} onNodeDoubleClick={(_, n) => { if (n.type === "team") openTeamOf(n.id); }} onPaneClick={() => setSel(null)} defaultViewport={{ x: 24, y: 40, zoom: 1 }} panOnScroll minZoom={0.3} maxZoom={1.6} proOptions={{ hideAttribution: true }} deleteKeyCode={editing ? ["Delete", "Backspace"] : null}>
           <Background variant={BackgroundVariant.Dots} gap={18} size={1.2} color={editing ? "#3a414c" : "#22272f"} />
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={(n) => (n.type === "decision" ? C.primary : n.type === "gate" ? C.gate : n.type === "command" ? "#fb923c" : n.type === "team" ? C.dev : C.muted)} maskColor="rgba(15,17,21,0.7)" style={{ background: C.card, width: 150, height: 96 }} />
+          <MiniMap pannable zoomable nodeColor={(n) => (n.type === "decision" ? jevLive() && n.data.by !== "lead" ? C.jev : C.primary : n.type === "gate" ? C.gate : n.type === "command" ? "#fb923c" : n.type === "team" ? C.dev : C.muted)} maskColor="rgba(15,17,21,0.7)" style={{ background: C.card, width: 150, height: 96 }} />
         </ReactFlow>
         {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
       </div>
@@ -1033,13 +1101,207 @@ function Canvas() {
 }
 
 
+const SCOPES = ["Factory", "Development", "Support", "Docs"];
+function cmdUses(id: string): string[] {
+  const out: string[] = [];
+  for (const [ws, f] of Object.entries(FlowStore.flows)) for (const n of f.nodes) { const d = n.data as any; if ((d.kind === "command" && d.cmd === id) || (d.kind === "team" && d.exitBy === "cmd" && d.exitCmd === id)) out.push((FlowStore.names[ws] || ws) + " › " + (d.title || d.stage)); }
+  for (const [tn, t] of Object.entries(Shared.teams)) for (const r of t.roles) { const s = r.start; if (s?.kind === "cond" && s.check === "command" && s.command === id) out.push(tn + " › " + r.name + " starts"); }
+  if (UiT.list.some((t) => t.kind === "command" && t.id === id)) out.push("UI testing › UI tester");
+  if (UiApp.start === id) out.push("UI testing › Start it with");
+  return out;
+}
+/** Settings › Commands: the factory's own list. Mounted into <div data-commands-root> on the board. */
+function CommandsApp() {
+  useShared();
+  useDecisions();
+  const [open, setOpen] = useState<string | null>(null);
+  const [d, setD] = useState<CmdT | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [ask, setAsk] = useState<null | (() => void)>(null);
+  const [running, setRunning] = useState(false);
+  const [toast, setToast] = useState("");
+  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(""), 3200); };
+  const base = open && !isNew ? cmdById(open) : undefined;
+  const dirty = !!d && (isNew || JSON.stringify(base) !== JSON.stringify(d));
+  const guard = (next: () => void) => { if (dirty) setAsk(() => next); else next(); };
+  const pickNow = (c: CmdT) => { setAsk(null); setIsNew(false); setOpen(c.id); setD(JSON.parse(JSON.stringify(c))); };
+  const pick = (c: CmdT) => { if (c.id !== open) guard(() => pickNow(c)); };
+  const add = () => guard(() => { const c = cmdSeed("cmd-" + Date.now().toString(36), "", "", "Factory", "exit", 10); setAsk(null); setIsNew(true); setOpen(c.id); setD(c); });
+  const closeEd = () => guard(() => { setAsk(null); setOpen(null); setD(null); setIsNew(false); });
+  const save = () => { if (d) flash("Confirm changes to " + d.name + " in the sidebar."); };
+  const del = () => { if (d) flash("Confirm removal of " + d.name + " in the sidebar."); };
+  const run = () => { if (!d) return; const id = d.id; setRunning(true); setTimeout(() => { const last = { ok: true, text: "passed · exit 0 · 9s", at: "just now" }; Cmds.list = Cmds.list.map((x) => (x.id === id ? { ...x, last } : x)); setD((o) => (o && o.id === id ? { ...o, last } : o)); setRunning(false); bump(); }, 1400); };
+  useHere("Commands", open && !isNew ? { to: "settings", section: "commands", id: open } : undefined);
+  useFactoryOpen((g) => { if (g.to !== "settings" || g.section !== "commands") return false; const c = g.id ? cmdById(g.id) : undefined; if (g.id === "__new") add(); else if (c) pick(c); return true; });
+  const set = (p: Partial<CmdT>) => setD((o) => (o ? { ...o, ...p } : o));
+  const len = d?.cmd.length || 0;
+  const max = 2000;
+  const judge = d ? judgeOf(d) : "exit";
+  const uses = d && !isNew ? cmdUses(d.id) : [];
+  const empty = !!d && !d.cmd.trim();
+  const why = !d ? "" : !d.name.trim() ? "Give it a name to save it." : empty ? "Type the command to save it." : len > max ? "Too long to save." : "";
+  return <div className="cmd-app">
+    <header className="cmd-head"><span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "22", width: 30, height: 30 }}>{term}</span><span className="tm-head-t"><b>Commands</b><small>Scripts and checks the factory runs: as a command block in a workstream, as a role's start condition, as a stage's exit check, or to start the app for UI testing. Each one runs in a real Orca terminal in the item's worktree; the exit code is the result.</small></span><span style={{ flex: 1 }} /><button className="wf-btn" onClick={add}>+ New command</button></header>
+    <div className="cmd-orca"><span>{term}</span><small>Import from Orca quick commands: not available yet. Orca does not let plugins list or run them.</small></div>
+    <div className="cmd-main">
+      <div className="cmd-list" role="list">{Cmds.list.map((c) => { const u = cmdUses(c.id); return <button key={c.id} role="listitem" aria-current={open === c.id ? "true" : undefined} className={"cmd-row" + (open === c.id ? " on" : "")} onClick={() => pick(c)}>
+        <span className="cmd-row-top"><b>{c.name}</b><span className="cmd-kind">▷ Terminal</span><span className="tm-pill">{c.scope}</span><span style={{ flex: 1 }} /><ResultChip last={c.last} /></span>
+        <span className="wf-mono cmd-line">{c.cmd}</span>
+        <span className="cmd-row-sub">{JUDGE[judgeOf(c)]} · {c.timeout} min{c.resultFile ? " · result file" : ""} · {u.length ? "used by " + u.length : "not used yet"}</span>
+      </button>; })}{isNew && d ? <button role="listitem" className="cmd-row on" aria-current="true"><span className="cmd-row-top"><b>{d.name || "New command"}</b><span className="cmd-kind">not saved yet</span></span></button> : null}</div>
+      {d && <aside className="cmd-ed" aria-label="Command">
+        <div className="wf-m-head"><span className="wf-icon" style={{ color: C_CMD, background: C_CMD + "22" }}>{term}</span><span><span className="wf-cap">{isNew ? "New command" : "Command"}</span><b>{d.name || "(no name)"}</b></span><span style={{ flex: 1 }} /><button className="wf-x" aria-label="Close the command" onClick={closeEd}>✕</button></div>
+        {ask && <div className="wf-ask" role="alertdialog" aria-label="Unsaved changes"><span>{isNew ? "This new command is not saved." : "Unsaved changes to " + (base?.name || d.name) + "."} Leave it?</span><span className="wf-ask-b"><button className="wf-btn" autoFocus onClick={() => setAsk(null)}>Keep editing</button><button className="wf-del" onClick={() => { const f = ask; setAsk(null); setIsNew(false); f(); }}>Discard</button></span></div>}
+        <div className="cmd-ed-body">
+        <label className="tm-f">Name<input value={d.name} placeholder="release check" onChange={(e) => set({ name: e.target.value })} /></label>
+        <span className="cmd-kind">▷ Terminal</span>
+        <label className="tm-f">Command<textarea className="wf-mono" rows={3} value={d.cmd} placeholder="./scripts/release-check.sh" onChange={(e) => set({ cmd: e.target.value })} />
+          <small className={len > max ? "tm-err" : ""}>{len} / 2000 characters · keep long logic in a script file in the repo and call it here</small>
+          {/\n/.test(d.cmd.trim()) && <small className="cap-warn">⚠ Several lines: the text runs as written in a shell. Heredocs and multi-line if or for blocks need care; move them into a script file.</small>}
+          <small>Runs in a new terminal in the item's worktree, on the host that runs it (your login shell).</small></label>
+        <div className="tz-two"><label className="tm-f">Scope<select value={d.scope} onChange={(e) => set({ scope: e.target.value })}>{SCOPES.map((x) => <option key={x}>{x}</option>)}</select><small>{d.scope === "Factory" ? "Every workstream can use it." : "Only " + d.scope + " offers it."}</small></label>
+          <div className="tm-f">Timeout<Stepper label="timeout" value={d.timeout} step={5} min={1} max={120} fmt={(v) => v + " min"} onChange={(v) => set({ timeout: v })} /><small>Past this the run stops and counts as unclear.</small></div></div>
+        <div className="tm-f">Pass or fail by<Seg label="Pass or fail by" value={judge} options={Object.entries(JUDGE).filter(([id]) => id === "exit" || jevLive()) as [CmdT["judge"], string][]} onChange={(v: CmdT["judge"]) => set({ judge: v })} />
+          <small>{judge === "exit" ? "0 passes, anything else fails. No model call." : judge === "exit+model" ? "The exit code decides when it is clear; a timeout or flaky result goes to Jev with the output." : "Jev reads the output and answers pass or fail with how sure it is."}</small></div>
+        {judge !== "exit" && <DecRef id="cmdcheck" from="Commands" />}
+        <div className="tm-f">Last run{running ? <span className="cmd-res mid">running…</span> : <span className="cmd-last"><ResultChip last={d.last} />{d.last ? <small>{d.last.at}</small> : null}</span>}</div>
+        <div className="tm-f">Used by{uses.length ? <div className="wf-tags">{uses.map((u) => <span key={u} className="tm-pill">{u}</span>)}</div> : <small>Nothing yet. Pick it in a command block, a stage's exit check, a role's start condition or Settings › UI testing.</small>}</div>
+        <div className="tm-f"><span className="cap-h"><span>Script writes a result file</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={d.resultFile} aria-label="Script writes a result file" className={"cap-sw" + (d.resultFile ? " on" : "")} onClick={() => set({ resultFile: !d.resultFile })}><span /></button></span>
+          <small>{d.resultFile ? "The factory reads .conductor/runs/<run>/result.json ({ \"ok\": true, \"summary\": \"…\" }) instead of the terminal's exit code. Safer for long scripts: it still works if the terminal closes." : "Off: the terminal's exit code is the result."}</small></div>
+        </div>
+        <div className="tm-pfoot"><button className="wf-btn" disabled={dirty || running || empty} onClick={run}>▷ Run now</button>{isNew ? <button className="wf-btn" onClick={closeEd}>Cancel</button> : <button className="wf-del" disabled={!!uses.length} onClick={del}>Remove</button>}<span style={{ flex: 1 }} /><button className="wf-btn primary" disabled={!!why || !dirty} onClick={save}>Propose change</button></div>
+        <small className="cmd-why">{why || (uses.length && !isNew ? "In use in " + plural(uses.length, "place") + ", so it cannot be removed. Change those first. " : "") + (dirty && !why ? "Confirm in the sidebar to run it." : "")}</small>
+      </aside>}
+    </div>
+    {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
+  </div>;
+}
+
+// ----- UI testing: tools that open and drive a UI. Settings › UI testing keeps the list; a role's UI testing switch picks from it.
+type UiKind = "orca" | "skill" | "mcp" | "command";
+type UiTool = { id: string; name: string; kind: UiKind; ref: string; what: string; best: string; agents: string[]; note?: string; on: boolean };
+const UiT = { list: [
+  { id: "orca-browser", name: "Orca browser", kind: "orca", ref: "Comes with Orca · orca-cli skill", what: "Opens the app in Orca's own browser for the item's worktree: go to pages, click, fill forms, read the page, take screenshots.", best: "Web apps", agents: ALLAG, note: "Nothing to install. The default for web apps.", on: true },
+  { id: "orca-computer", name: "Orca computer use", kind: "orca", ref: "Comes with Orca · computer-use skill", what: "Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs, screenshots. Runs in the background where macOS allows.", best: "Desktop apps, Chrome or Safari windows", agents: ALLAG, note: "Needs Accessibility and Screen Recording permission on the Mac.", on: true },
+  { id: "playwright-skill", name: "playwright-skill", kind: "skill", ref: "~/.claude/skills (personal)", what: "The agent writes and runs short Playwright scripts against the app, then reports with screenshots.", best: "Web apps, scripted flows", agents: ["claude", "opencode", "omp"], on: true },
+  { id: "agent-desktop", name: "agent-desktop", kind: "skill", ref: "~/.claude/skills (personal)", what: "Operates desktop apps through native accessibility trees with the agent-desktop CLI.", best: "Desktop apps", agents: ["claude"], on: false },
+  { id: "playwright", name: "playwright", kind: "mcp", ref: "orca mcp list", what: "Browser automation the agent calls step by step: open, click, type, snapshot the page.", best: "Web apps, exploring", agents: ALLAG, on: true },
+  { id: "chrome-devtools", name: "chrome-devtools", kind: "mcp", ref: "orca mcp list", what: "Drives Chrome and reads its console, network and performance panels.", best: "Web apps, debugging", agents: ["claude", "codex", "gemini"], on: false },
+  { id: "e2e", name: "e2e suite", kind: "command", ref: "Settings › Commands", what: "Runs the repo's end-to-end tests. The exit code says pass or fail; no model needed.", best: "Repeatable pass or fail", agents: ALLAG, on: true },
+] as UiTool[] };
+const UiApp = { url: "http://localhost:5173", start: "devsrv", wait: 60, shots: "steps" as "steps" | "fail" | "end", record: true, approvals: true };
+
 function goToSettings(section: string, from = "Teams") { return factoryGo({ to: "settings", section, from }); }
+const UIK: Record<UiKind, [string, string, string]> = { orca: ["Orca built-in", "◉", "#6d8cff"], skill: ["Agent skill", "✦", "#2dd4bf"], mcp: ["MCP server", "⧉", "#7dd3fc"], command: ["Command", "▷", "#fb923c"] };
+const UIKINDS: UiKind[] = ["orca", "skill", "mcp", "command"];
+const uiTool = (id: string) => UiT.list.find((t) => t.id === id);
+/** A command tester keeps only the command's id; its name comes from Settings › Commands. */
+const tName = (t: UiTool) => (t.kind === "command" ? cmdById(t.id)?.name || t.name : t.name);
+/** Agent skills that drive a UI: the only ones "Mark a skill" offers. */
+const UI_SKILLS = ["webapp-testing", "playwright-skill", "agent-desktop"];
+function uiUses(id: string): string[] {
+  const out: string[] = [];
+  for (const [tn, t] of Object.entries(Shared.teams)) for (const r of [...t.roles, ...t.cands] as any[]) if (r.ui?.on && r.ui.testers.includes(id)) out.push(tn + " › " + r.name);
+  return out;
+}
+function UiChip({ t, agent, onRemove }: { t: UiTool; agent?: string; onRemove?(): void }) {
+  const ok = !agent || t.agents.includes(agent);
+  const col = UIK[t.kind][2];
+  return <span className={"ui-chip" + (ok ? "" : " bad")} style={ok ? { color: col, borderColor: col + "55", background: col + "14" } : undefined} title={UIK[t.kind][0] + " · " + t.what + (ok ? "" : " · not available for " + (AGL[agent || ""] || agent))}>{UIK[t.kind][1]} {tName(t)}{ok ? null : <small> · not for {AGL[agent || ""] || agent}</small>}{onRemove && <button aria-label={"Remove UI tester " + tName(t)} onClick={onRemove}>✕</button>}</span>;
+}
+/** The UI testing switch on a role or candidate. On adds the wizard's UI testing step, where its UI testers are picked. */
+function UiField({ v, set }: { v: any; set(p: any): void }) {
+  useShared();
+  const ui = v.ui || { on: false, testers: [] };
+  // Suggest UI testing only for a tester-like role that also works where a UI is: the harness, the UI folders, or a browser.
+  const suggest = /(^|[^a-z])(qa|tester|checker|e2e|ui)([^a-z]|$)/i.test(v.name || "") && /dev\/|src\/ui|harness|browser|screen|\bui\b/i.test([...(v.folders || []), v.instr || ""].join(" "));
+  const chosen = (ui.testers as string[]).map(uiTool).filter(Boolean) as UiTool[];
+  return <div className="tm-f cap">
+    <span className="cap-h"><span>UI testing</span><span style={{ flex: 1 }} />
+      <button role="switch" aria-checked={ui.on} aria-label="UI testing" className={"cap-sw" + (ui.on ? " on" : "")} onClick={() => set({ ui: { on: !ui.on, testers: ui.testers || [] } })}><span /></button><small>{ui.on ? "On" : "Off"}</small></span>
+    {!ui.on ? <small>{suggest ? <span className="ui-sugg">Suggested for {v.name}: its folders or instructions point at the app's UI. Turn on if it opens and drives the app.</span> : "Off: this role does not open or drive a UI."}</small>
+      : <>{chosen.length ? <div className="wf-tags">{chosen.map((t) => <UiChip key={t.id} t={t} agent={v.agent} />)}</div> : null}
+        <small className="ui-next">→ You pick {chosen.length ? "or change " : ""}its UI testers in the next step, <b>UI testing</b>: Orca built-ins, agent skills, MCP servers or commands.</small></>}
+  </div>;
+}
+/** The UI tester picker for one role, on the wizard's UI testing step. */
+function UiPicker({ v, set }: { v: any; set(p: any): void }) {
+  useShared();
+  const [pick, setPick] = useState(!(v.ui?.testers || []).length);
+  const ui = v.ui || { on: true, testers: [] };
+  const setUi = (p: any) => set({ ui: { ...ui, ...p } });
+  const chosen = (ui.testers as string[]).map(uiTool).filter(Boolean) as UiTool[];
+  return <div className="ui-picker">
+      <div className="wf-tags">{chosen.map((t) => <UiChip key={t.id} t={t} agent={v.agent} onRemove={() => setUi({ testers: ui.testers.filter((x: string) => x !== t.id) })} />)}{ui.testers.length < 3 && <button className={"wf-add" + (pick ? " on" : "")} onClick={() => setPick(!pick)}>+ UI tester</button>}</div>
+      {pick && <div className="ui-pick">{UIKINDS.map((k) => { const ts = UiT.list.filter((t) => t.on && t.kind === k && !ui.testers.includes(t.id)); if (!ts.length) return null; return <div key={k} className="ui-pick-g"><span className="ui-pick-h" style={{ color: UIK[k][2] }}>{UIK[k][1]} {UIK[k][0]}</span>{ts.map((t) => { const ok = t.agents.includes(v.agent); return <button key={t.id} className={"ui-opt" + (ok ? "" : " off")} disabled={!ok} title={ok ? t.what : "Not available for " + AGL[v.agent]} onClick={() => { setUi({ testers: [...ui.testers, t.id] }); setPick(false); }}><b>{tName(t)}{t.id === "orca-browser" ? " · recommended" : ""}</b><small>{ok ? t.best : "not for " + AGL[v.agent]}</small></button>; })}</div>; })}<small>Up to 3. Only the UI testers offered in Settings › UI testing show here. A common pair: one to explore (Orca browser, a skill or an MCP server) and a command to confirm.</small></div>}
+      {chosen.some((t) => t.id === "orca-computer") && <small>Orca computer use needs Accessibility and Screen Recording permission for Orca on the Mac (System Settings › Privacy and Security).</small>}
+      {chosen.some((t) => t.kind === "skill" || t.kind === "mcp") && <small>Skills and MCP servers picked here are added on top of the role's Skills and MCP servers, also when those switches are off or set to Only these. The role panel lists them as a separate group.</small>}
+      <DecRef id="uicheck" from="Teams" pre={chosen.some((t) => t.kind === "command") ? "The command’s exit code is checked first. " : ""} />
+  </div>;
+}
+const uiMembers = (t: TeamT) => t.mode === "none" ? [] : ([...t.roles.map((r, i) => ({ r: r as any, kind: "role" as const, i })), ...t.cands.map((r, i) => ({ r: r as any, kind: "cand" as const, i }))]).filter((m) => m.r.ui?.on);
+/** Settings › UI testing. Mounted into <div data-uitest-root> on the board. */
+function UiTestApp() {
+  useShared();
+  const [adding, setAdding] = useState<UiKind | null>(null);
+  const [app] = useState(() => ({ ...UiApp }));
+  const [tools] = useState(() => ({ list: UiT.list }));
+  const [revision, force] = useState(0);
+  const upd = (f: () => void) => { f(); force((x) => x + 1); };
+  useFactoryOpen((g) => g.to === "settings" && g.section === "uitest");
+  const listed = (s: string) => tools.list.some((t) => t.id === s);
+  const sources: Record<UiKind, string[]> = {
+    orca: [],
+    skill: UI_SKILLS.filter((s) => !listed(s)),
+    mcp: Object.keys(MCPINFO).filter((s) => !listed(s) && /browser|chrome|playwright|click/i.test(s + " " + MCPINFO[s][0])),
+    command: Cmds.list.filter((c) => c.id !== app.start && !listed(c.id)).map((c) => c.id),
+  };
+  const addFrom = (k: UiKind, id: string) => upd(() => {
+    const c = k === "command" ? cmdById(id) : undefined;
+    tools.list = [...tools.list, { id, name: c ? c.name : id, kind: k, ref: k === "skill" ? (SKINFO[id]?.[1] || "~/.claude/skills (personal)") : k === "mcp" ? "orca mcp list" : "Settings › Commands", what: k === "skill" ? "Agent skill you marked as a UI tester." : k === "mcp" ? (MCPINFO[id]?.[0] || "MCP server") + ", marked as a UI tester." : (c?.cmd || "") + " · the exit code is the result.", best: "Marked by you", agents: k === "skill" ? (SKINFO[id]?.[2] || ["claude"]) : k === "mcp" ? (MCPINFO[id]?.[1] || ALLAG) : ALLAG, on: true }];
+    setAdding(null);
+  });
+  return <div className="cmd-app ui-app">
+    <header className="cmd-head"><span className="wf-icon" style={{ color: "#6d8cff", background: "#6d8cff22", width: 30, height: 30 }}>◉</span><span className="tm-head-t"><b>UI testing</b><small>Tools that open the app and drive its UI, of four kinds: Orca built-ins, agent skills, MCP servers and commands. A role with its UI testing switch on picks from the ones offered here.</small></span></header>
+    {revision > 0 && <small className="wf-note" role="status">Proposed changes · Confirm in the sidebar.</small>}
+    <div className="ui-scroll">
+    <section className="ui-box"><h4>App under test</h4>
+      <div className="tz-two"><label className="tm-f">Address<input className="wf-mono" value={app.url} onChange={(e) => upd(() => { app.url = e.target.value; })} /><small>The page UI testers open first.</small></label>
+        <div className="tm-f">Start it with<CmdPick value={app.start} from="UI testing" onChange={(id) => upd(() => { app.start = id; })} /><small>Runs in the item's worktree before the first UI test. Ready when the address answers, within {app.wait} s.</small></div></div>
+      <small className="wf-note">Desktop apps: leave the address empty and name the app in the role's instructions; Orca computer use or agent-desktop finds its window.</small>
+    </section>
+    <section className="ui-box"><h4>UI testers <span className="tm-ncount">{tools.list.filter((t) => t.on).length} offered</span></h4>
+      {UIKINDS.map((k) => <div key={k} className="ui-grp">
+        <div className="ui-grp-h"><span style={{ color: UIK[k][2] }}>{UIK[k][1]}</span><b>{UIK[k][0]}</b><small>{k === "orca" ? "Come with Orca; always listed." : k === "skill" ? "From Settings › Skills: skills that teach the agent to drive a UI." : k === "mcp" ? "From orca mcp list: servers the agent calls step by step." : "From Settings › Commands: fixed test suites, pass or fail by exit code."}</small><span style={{ flex: 1 }} />{k !== "orca" && <button className={"wf-add" + (adding === k ? " on" : "")} aria-expanded={adding === k} onClick={() => setAdding(adding === k ? null : k)}>+ Mark {k === "skill" ? "a skill" : k === "mcp" ? "a server" : "a command"}</button>}</div>
+        {adding === k && <div className="wf-tags tm-skpick">{sources[k].length ? sources[k].map((s) => <button key={s} className="wf-opt" onClick={() => addFrom(k, s)}>{k === "command" ? cmdById(s)?.name : s}</button>) : <small>Nothing else to mark.</small>}<small>{k === "skill" ? "Only skills that drive a UI are listed." : k === "mcp" ? "Only servers that drive a browser are listed." : "Only terminal commands are listed."}</small></div>}
+        {tools.list.filter((t) => t.kind === k).map((t) => { const u = uiUses(t.id); return <div key={t.id} className={"ui-row" + (t.on ? "" : " off")}>
+          <span className="ui-row-main"><span className="ui-row-top"><b>{tName(t)}</b><span className="tm-pill">{t.best}</span></span>
+            <small>{t.what}</small>
+            <small className="ui-meta">{t.ref} · {t.agents.length === ALLAG.length ? "every agent" : t.agents.map((x) => AGL[x]).join(", ")} · {u.length ? "used by " + u.join(", ") : "not used yet"}{t.note ? " · " + t.note : ""}</small></span>
+          <span className="ui-row-sw"><button role="switch" aria-checked={t.on} aria-label={"Offer " + tName(t) + " to roles"} className={"cap-sw" + (t.on ? " on" : "")} disabled={!!u.length && t.on} onClick={() => upd(() => { tools.list = tools.list.map((x) => (x.id === t.id ? { ...x, on: !x.on } : x)); })}><span /></button><small>{t.on ? (u.length ? "Offered · in use" : "Offered") : "Hidden"}</small>
+            {t.kind !== "orca" && (u.length ? null : <button className="ui-rm" aria-label={"Remove UI tester " + tName(t)} onClick={() => upd(() => { tools.list = tools.list.filter((x) => x.id !== t.id); })}>Remove</button>)}</span>
+        </div>; })}
+      </div>)}
+    </section>
+    <section className="ui-box"><h4>Evidence</h4>
+      <div className="tm-f">Screenshots<Seg value={app.shots} options={[["steps", "Every step"], ["fail", "Failures only"], ["end", "End of each test"]]} onChange={(x) => upd(() => { app.shots = x; })} /><small>Kept on this Mac with the run</small></div>
+      <div className="cap-h"><span>Short screen recording when a UI test fails <small className="wf-note">Shown only when this Mac can record</small></span><span style={{ flex: 1 }} /><button role="switch" aria-checked={app.record} aria-label="Recording on failure" className={"cap-sw" + (app.record ? " on" : "")} onClick={() => upd(() => { app.record = !app.record; })}><span /></button></div>
+      <div className="cap-h"><span>Show screenshots on the approval card</span><span style={{ flex: 1 }} /><button role="switch" aria-checked={app.approvals} aria-label="Screenshots on approvals" className={"cap-sw" + (app.approvals ? " on" : "")} onClick={() => upd(() => { app.approvals = !app.approvals; })}><span /></button></div>
+    </section>
+    <section className="ui-box"><h4>Sharing the app</h4>
+      <small>One UI-testing run per project uses the app at a time; the others wait.</small>
+    </section>
+    </div>
+  </div>;
+}
+// Seeded teams: their tester and QA roles start with UI testing on.
+for (const [tn, t] of Object.entries(Shared.teams)) for (const r of t.roles) if (["qa-live:tester", "ui-polish:checker"].includes(tn + ":" + r.name) && !r.ui) r.ui = { on: true, testers: ["orca-browser", "e2e"] };
 
 // ----- Archive: ended runs, kept long term. Mounted into <div data-archive-root> (Archive tab) and <div data-archset-root> (Settings › Archive).
 type Outcome = "done" | "partial" | "failed" | "cancelled";
 type ArMember = { role: string; rt: string; state: "done" | "failed" | "retired"; result: string; fb?: string };
 type ArTask = { id: string; title: string; owner: string; state: "done" | "dropped" | "open"; result: string; rework?: number };
-type ArDec = { kind: "gate" | "cmd"; text: string; who: string; res: "pass" | "fail" | "approved" | "sent back" | "escalated" | "cancelled" };
+type ArDec = { kind: "gate" | "jev" | "cmd" | "ui"; text: string; who: string; res: "pass" | "fail" | "approved" | "sent back" | "unsure" | "escalated" | "cancelled"; sure?: number; shots?: string[] };
 type ArRun = { id: string; item: string; itemTitle: string; ws: string; stage: string; team: string; lead: string; mode: "Team" | "Delegation"; start: string; end: string; day: string; mins: number; rounds: string; outcome: Outcome; pr?: string; prState?: "open" | "merged"; close: string; summary: string; acc: [string, boolean | null, string][]; members: ArMember[]; tasks: ArTask[]; decs: ArDec[]; files: [string, number, number][]; events: [string, string][]; ago?: number };
 const OUT: Record<Outcome, [string, string]> = { done: ["Done", "#30a46c"], partial: ["Partly done", "#f5a524"], failed: ["Failed", "#e5484d"], cancelled: ["Cancelled", "#9aa3ad"] };
 const WSC: Record<string, string> = { Development: "#60a5fa", Support: "#f472b6", Docs: "#34d399", "No workstream": "#9aa3ad" };
@@ -1047,60 +1309,60 @@ const m = (role: string, rt: string, result: string, state: ArMember["state"] = 
 const tk = (id: string, title: string, owner: string, state: ArTask["state"], result: string, rework?: number): ArTask => ({ id, title, owner, state, result, rework });
 const ARUNS: ArRun[] = [
   { id: "R8C2A4F1", item: "#52", itemTitle: "Dark mode for the settings page", ws: "No workstream", stage: "Round 1", team: "one-off team", lead: "claude/opus-5.5", mode: "Team", start: "10:05", end: "12:50", day: "Dec 7", mins: 165, rounds: "2 of 2", outcome: "cancelled",
-    close: "Stopped by you after the second UI check: dark users still saw a white flash on reload. Round 2, live in Runs, adds task T4 for it.", summary: "A one-off run with a team picked for it, outside any workstream. api added the theme setting and ui moved the colors to CSS variables. The tester found a white flash on hard reload, so the lead sent it to you. You sent it back at 12:10. The second try still flashed at 12:41, so you stopped the run at 12:50.",
-    acc: [["Switching the theme recolors the app without a reload", true, "lead verified"], ["The choice survives a reload and a new login", true, "lead verified"], ["No flash of the light theme on load", false, "lead verified"], ["Text contrast meets WCAG AA in both themes", null, "No verdict recorded"]],
+    close: "Stopped by you after the second UI check: dark users still saw a white flash on reload. Round 2, live in Runs, adds task T4 for it.", summary: "A one-off run with a team picked for it, outside any workstream. api added the theme setting and ui moved the colors to CSS variables. The tester's UI check found a white flash on hard reload; Jev was unsure (0.62), so it came to you. You sent it back at 12:10. The second try still flashed at 12:41, so you stopped the run at 12:50.",
+    acc: [["Switching the theme recolors the app without a reload", true, "UI check · 9 screenshots"], ["The choice survives a reload and a new login", true, "lead verified"], ["No flash of the light theme on load", false, "lead verified"], ["Text contrast meets WCAG AA in both themes", null, "No verdict recorded"]],
     members: [m("lead", "claude/opus-5.5", "Wrote the brief and the board; sent both UI checks to you."), m("api", "codex/gpt-5.5-codex", "Theme setting in the preferences API (T1)."), m("ui", "claude/haiku-5.5", "Toggle (T2) and CSS variables (T3); two tries at the reload flash (T4)."), m("tester", "gemini/gemini-2.5-pro", "Two UI checks in the Orca browser.")],
     tasks: [tk("T1", "Theme setting in the preferences API", "api", "done", "6 unit tests pass"), tk("T2", "Toggle in Settings › Appearance", "ui", "done", "Segmented control"), tk("T3", "Move colors to CSS variables", "ui", "done", "38 files"), tk("T4", "No white flash on reload", "ui", "dropped", "Run stopped; round 2 has it as T4", 1)],
-    decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "gate", text: "UI check sent back to ui", who: "you", res: "sent back" }, { kind: "gate", text: "Run stopped", who: "you", res: "cancelled" }],
+    decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check · try 1", who: "Jev", res: "unsure", sure: 0.62, shots: ["Settings opens", "Dark theme on", "White flash on reload"] }, { kind: "gate", text: "UI check sent back to ui", who: "you", res: "sent back" }, { kind: "ui", text: "UI check · try 2", who: "Jev", res: "unsure", sure: 0.58, shots: ["Settings opens", "Dark theme on", "Flash still there"] }, { kind: "gate", text: "Run stopped", who: "you", res: "cancelled" }],
     files: [["src/api/preferences.ts", 22, 3], ["src/ui/settings/Appearance.tsx", 61, 4], ["src/ui/theme.css", 120, 88], ["src/boot.ts", 9, 2]],
-    events: [["10:05", "Run started with a one-off team, outside any workstream"], ["10:09", "You confirmed the brief"], ["10:12", "api claimed T1; ui claimed T2 and T3"], ["11:38", "T1, T2 and T3 done"], ["11:52", "Team lead sent the check to you"], ["12:10", "You sent it back to ui: white flash on reload"], ["12:41", "Check again: flash still there, sent to you"], ["12:50", "You stopped the run"]] },
+    events: [["10:05", "Run started with a one-off team, outside any workstream"], ["10:09", "You confirmed the brief"], ["10:12", "api claimed T1; ui claimed T2 and T3"], ["11:38", "T1, T2 and T3 done"], ["11:52", "UI check: Jev unsure (0.62), sent to you"], ["12:10", "You sent it back to ui: white flash on reload"], ["12:41", "UI check again: flash still there (0.58), sent to you"], ["12:50", "You stopped the run"]] },
   { id: "R8B9E410", item: "#36", itemTitle: "Rebrand Ensemble to Conductor", ws: "Development", stage: "Planning", team: "plan-review", lead: "claude/opus-5.5", mode: "Team", start: "09:02", end: "10:48", day: "Dec 7", mins: 106, rounds: "1 of 2", outcome: "done",
     close: "Plan accepted by EGM review after 5 rounds; you approved it at the plan gate.", summary: "The planner drafted an 11-task plan for the rename. EGM review raised 9 findings, all settled by round 5. The plan check passed and you approved the plan gate. Build is live in Runs.",
     acc: [["A plan with tasks, tests and a way back", true, "docs/plans/rebrand-conductor.md"], ["Every renamed file and command listed", true, "11 tasks"]],
     members: [m("lead", "claude/opus-5.5", "Ran the EGM rounds and took the plan to the gate."), m("planner", "claude/opus-5.5", "Wrote docs/plans/rebrand-conductor.md."), m("reviewer", "claude/fable-5.2", "EGM review: 9 findings over 5 rounds."), m("egm-check", "claude/sonnet-5.5", "Checked that every finding was settled.")],
     tasks: [tk("T1", "Draft the plan", "planner", "done", "11 tasks"), tk("T2", "EGM review loop", "reviewer", "done", "5 rounds, 9 findings"), tk("T3", "Check every finding", "egm-check", "done", "All settled")],
-    decs: [{ kind: "gate", text: "Plan gate", who: "you", res: "approved" }],
+    decs: [{ kind: "jev", text: "Plan check: is the plan complete?", who: "Jev", res: "pass", sure: 0.86 }, { kind: "gate", text: "Plan gate", who: "you", res: "approved" }],
     files: [["docs/plans/rebrand-conductor.md", 212, 0], ["docs/plans/rebrand-conductor.review.jsonl", 9, 0]],
-    events: [["09:02", "Stage Planning started with team plan-review"], ["09:40", "First draft ready; EGM round 1"], ["10:30", "EGM review settled after round 5"], ["10:33", "Team lead accepted the plan check"], ["10:46", "You approved the plan gate"], ["10:48", "Run closed by the team lead"]] },
+    events: [["09:02", "Stage Planning started with team plan-review"], ["09:40", "First draft ready; EGM round 1"], ["10:30", "EGM review settled after round 5"], ["10:33", "Plan check passed (Jev 0.86)"], ["10:46", "You approved the plan gate"], ["10:48", "Run closed by the team lead"]] },
   { id: "R8A4C9D1", item: "#46", itemTitle: "Reviewer effort not passed to the OMP agent", ws: "Support", stage: "Fix", team: "bug-fix", lead: "codex/gpt-5.5-codex", mode: "Team", start: "16:10", end: "16:58", day: "Dec 6", mins: 48, rounds: "1 of 2", outcome: "done", pr: "#50", prState: "open",
     close: "PR #50 is open: a failing test first, then the change to the argument builder. Unit tests pass; QA is next.", summary: "The fixer wrote a failing test for the OMP launch arguments, then changed the argument builder. The tester ran the unit tests. The item went on to QA, where it is now escalated to you (see Runs).",
     acc: [["The reviewer's effort reaches the OMP launch", true, "unit test launch.omp"], ["No change for other agents", true, "unit tests · 212 passed"]],
     members: [m("lead", "codex/gpt-5.5-codex", "Split the work and opened PR #50."), m("fixer", "codex/gpt-5.5-codex", "Failing test, then the change in the argument builder."), m("reviewer", "claude/fable-5.2", "Approved."), m("tester", "gemini/gemini-2.5-pro", "Unit tests passed.")],
-    tasks: [tk("T1", "Failing test for OMP effort", "fixer", "done", "tests/launch.test.ts"), tk("T2", "Pass effort to OMP", "fixer", "done", "src/shared/agents.ts")], decs: [{ kind: "cmd", text: "unit tests", who: "exit code", res: "pass" }],
+    tasks: [tk("T1", "Failing test for OMP effort", "fixer", "done", "tests/launch.test.ts"), tk("T2", "Pass effort to OMP", "fixer", "done", "src/shared/agents.ts")], decs: [{ kind: "cmd", text: "unit tests", who: "exit code", res: "pass" }, { kind: "jev", text: "Stage exit: PR open, checks pass", who: "Jev", res: "pass", sure: 0.94 }],
     files: [["src/shared/agents.ts", 6, 1], ["tests/launch.test.ts", 24, 0]], events: [["16:10", "Stage Fix started with team bug-fix"], ["16:22", "Failing test pushed"], ["16:51", "PR #50 opened"], ["16:58", "Run closed by the team lead"]] },
   { id: "R8A3B771", item: "#46", itemTitle: "Reviewer effort not passed to the OMP agent", ws: "Support", stage: "Triage", team: "bug-triage", lead: "claude/sonnet-5.5", mode: "Team", start: "15:40", end: "16:05", day: "Dec 6", mins: 25, rounds: "1 of 2", outcome: "done",
     close: "Cause found in the launch argument builder; a small fix, so it goes to Fix.", summary: "The tracer followed the effort setting from the team file to the OMP launch and found it dropped for terminal launches. The sizer rated the fix small.",
     acc: [["Cause and size found", true, "src/shared/agents.ts:127"]], members: [m("lead", "claude/sonnet-5.5", "Took the routed item and closed the run."), m("tracer", "claude/sonnet-5.5", "Traced effort to the launch builder."), m("sizer", "claude/haiku-5.5", "Rated the fix small: one function.")],
-    tasks: [tk("T1", "Trace the effort setting", "tracer", "done", "Dropped for terminal launches"), tk("T2", "Size the fix", "sizer", "done", "Small")], decs: [], files: [], events: [["15:38", "#46 labeled factory"], ["15:39", "Routed to Support › Triage"], ["15:40", "Stage Triage started with team bug-triage"], ["16:05", "Run closed by the team lead"]] },
+    tasks: [tk("T1", "Trace the effort setting", "tracer", "done", "Dropped for terminal launches"), tk("T2", "Size the fix", "sizer", "done", "Small")], decs: [{ kind: "jev", text: "Inbox routing: Support › Triage", who: "Jev", res: "pass", sure: 0.92 }], files: [], events: [["15:38", "#46 labeled factory"], ["15:39", "Jev routed it to Support › Triage (0.92)"], ["15:40", "Stage Triage started with team bug-triage"], ["16:05", "Run closed by the team lead"]] },
   { id: "R89A0E12", item: "#38", itemTitle: "Docs: quick commands guide", ws: "Docs", stage: "Write", team: "docs-write", lead: "claude/sonnet-5.5", mode: "Team", start: "12:30", end: "13:40", day: "Dec 6", mins: 70, rounds: "1 of 2", outcome: "partial", pr: "#49", prState: "merged",
-    close: "Guide published with PR #49; the screenshots task was dropped (no running Orca on the server).", summary: "The writer wrote docs/commands.md and the reviewer checked it against the code. You approved the Review gate; the link check timed out. Screenshots were dropped and noted in the PR.",
+    close: "Guide published with PR #49; the screenshots task was dropped (no running Orca on the server).", summary: "The writer wrote docs/commands.md and the reviewer checked it against the code. You approved the Review gate and the link check passed. Screenshots were dropped and noted in the PR.",
     acc: [["A guide for quick commands", true, "docs/commands.md"], ["Screenshots of the settings", false, "Dropped"]], members: [m("lead", "claude/sonnet-5.5", "Split the guide into tasks and opened PR #49."), m("writer", "claude/sonnet-5.5", "Wrote the guide."), m("reviewer", "claude/haiku-5.5", "Two wording fixes; matches the code.")],
-    tasks: [tk("T1", "Write the guide", "writer", "done", "docs/commands.md"), tk("T2", "Screenshots", "writer", "dropped", "No running Orca on the server"), tk("T3", "Review the guide", "reviewer", "done", "Two wording fixes")], decs: [{ kind: "gate", text: "Review gate", who: "you", res: "approved" }, { kind: "cmd", text: "Link check: timed out", who: "exit code", res: "fail" }],
-    files: [["docs/commands.md", 96, 0]], events: [["12:30", "Stage Write started with team docs-write"], ["13:05", "PR #49 opened"], ["13:08", "Team lead accepted the docs check"], ["13:30", "You approved the Review gate"], ["13:38", "Link check timed out"], ["13:40", "PR #49 merged; published"]] },
+    tasks: [tk("T1", "Write the guide", "writer", "done", "docs/commands.md"), tk("T2", "Screenshots", "writer", "dropped", "No running Orca on the server"), tk("T3", "Review the guide", "reviewer", "done", "Two wording fixes")], decs: [{ kind: "jev", text: "Docs check: do the docs match the code?", who: "Jev", res: "pass", sure: 0.88 }, { kind: "gate", text: "Review gate", who: "you", res: "approved" }, { kind: "cmd", text: "Link check: timed out", who: "Jev reads the output", res: "pass", sure: 0.88 }],
+    files: [["docs/commands.md", 96, 0]], events: [["12:30", "Stage Write started with team docs-write"], ["13:05", "PR #49 opened"], ["13:08", "Docs check passed (Jev 0.88)"], ["13:30", "You approved the Review gate"], ["13:38", "Link check timed out; Jev read it as a pass (0.88)"], ["13:40", "PR #49 merged; published"]] },
   { id: "R89F0C3E", item: "#35", itemTitle: "Export the run report as PDF", ws: "Development", stage: "Planning", team: "plan-review", lead: "claude/opus-5.5", mode: "Team", start: "10:00", end: "10:25", day: "Dec 5", mins: 25, rounds: "1 of 2", outcome: "cancelled",
     close: "Cancelled by you: the browser's print to PDF covers it.", summary: "You cancelled the run before EGM review started, and closed #35.", acc: [["A plan with tasks and tests", null, "Not reached"]], members: [m("lead", "claude/opus-5.5", "Stopped the run.", "retired"), m("planner", "claude/opus-5.5", "Draft stopped.", "retired")],
     tasks: [tk("T1", "Draft the plan", "planner", "dropped", "Cancelled")], decs: [{ kind: "gate", text: "Run cancelled", who: "you", res: "cancelled" }], files: [], events: [["10:00", "Stage Planning started with team plan-review"], ["10:25", "You cancelled the run"]] },
   { id: "R89C2A55", item: "#41", itemTitle: "Retry flaky e2e specs once", ws: "Support", stage: "Fix", team: "bug-fix", lead: "codex/gpt-5.5-codex", mode: "Team", start: "18:30", end: "19:42", day: "Dec 4", mins: 72, rounds: "2 of 2", outcome: "failed",
-    close: "Stopped after 2 rounds: a retry would hide a real race in reload.spec.", summary: "Both rounds added a retry, and the reviewer rejected both because the spec fails for a real reason (a race on reload). The team lead escalated it to you, and you closed #41: the race needs its own fix.",
+    close: "Stopped after 2 rounds: a retry would hide a real race in reload.spec.", summary: "Both rounds added a retry, and the reviewer rejected both because the spec fails for a real reason (a race on reload). Jev escalated it to you, and you closed #41: the race needs its own fix.",
     acc: [["Flaky specs pass on retry", false, "Rejected: hides a real race"], ["No real failure is hidden", false, "reload.spec race"]],
     members: [m("lead", "codex/gpt-5.5-codex", "Ran both rounds and escalated."), m("fixer", "codex/gpt-5.5-codex", "Added a retry; rejected twice."), m("reviewer", "claude/fable-5.2", "Rejected: the failure is real."), m("tester", "gemini/gemini-2.5-pro", "e2e failed 2 of 5 times.", "failed")],
-    tasks: [tk("T1", "Retry once on failure", "fixer", "dropped", "Rejected twice", 2), tk("T2", "Confirm specs pass", "tester", "open", "Not reached")], decs: [{ kind: "cmd", text: "e2e suite", who: "exit code", res: "fail" }],
+    tasks: [tk("T1", "Retry once on failure", "fixer", "dropped", "Rejected twice", 2), tk("T2", "Confirm specs pass", "tester", "open", "Not reached")], decs: [{ kind: "cmd", text: "e2e suite", who: "exit code", res: "fail" }, { kind: "jev", text: "Stuck: escalate to you", who: "Jev", res: "escalated", sure: 0.88 }],
     files: [["playwright.config.ts", 2, 1]], events: [["18:30", "Stage Fix started with team bug-fix"], ["19:05", "Round 1 rejected by the reviewer"], ["19:38", "Round 2 rejected"], ["19:42", "Escalated to you; run closed"]] },
   { id: "R87E5B20", item: "#29", itemTitle: "Copy a team from a preset", ws: "Development", stage: "Build", team: "plan-build", lead: "claude/opus-5.5", mode: "Team", start: "13:10", end: "15:02", day: "Nov 20", mins: 112, rounds: "1 of 2", outcome: "done", pr: "#30", prState: "merged",
     close: "PR #30 merged: the wizard can start from any preset.", summary: "The builder added a preset step to the wizard and the tester checked it in the harness. The UI check passed and you approved the Review gate.",
     acc: [["Pick a preset as the start of a new team", true, "lead verified"], ["The copy keeps roles and models", true, "lead verified"]],
     members: [m("lead", "claude/opus-5.5", "Split the work and opened PR #30."), m("builder", "codex/gpt-5.5-codex", "Preset step in the wizard."), m("tester", "gemini/gemini-2.5-pro", "UI check in the harness.")],
     tasks: [tk("T1", "Preset step in the wizard", "builder", "done", "src/ui/team/wizard.tsx"), tk("T2", "UI check", "tester", "done", "3 screenshots")],
-    decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "gate", text: "Review gate", who: "you", res: "approved" }],
+    decs: [{ kind: "cmd", text: "build and typecheck", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check", who: "Jev", res: "pass", sure: 0.91, shots: ["Wizard opens", "Preset picked", "Roles copied"] }, { kind: "gate", text: "Review gate", who: "you", res: "approved" }],
     files: [["src/ui/team/wizard.tsx", 84, 12], ["tests/wizard.test.ts", 40, 0]],
-    events: [["13:10", "Stage Build started with team plan-build"], ["14:20", "PR #30 opened"], ["14:41", "Team lead accepted the check"], ["14:58", "You approved the Review gate"], ["15:02", "PR #30 merged; run closed by the team lead"]] },
+    events: [["13:10", "Stage Build started with team plan-build"], ["14:20", "PR #30 opened"], ["14:41", "UI check passed (Jev 0.91)"], ["14:58", "You approved the Review gate"], ["15:02", "PR #30 merged; run closed by the team lead"]] },
   { id: "R85B1D07", item: "#31", itemTitle: "Show the cost per member in the run report", ws: "Development", stage: "QA", team: "qa-live", lead: "claude/sonnet-5.5", mode: "Team", start: "11:15", end: "12:05", day: "Oct 29", mins: 50, rounds: "1 of 2", outcome: "done", pr: "#32", prState: "merged",
     close: "QA passed; PR #32 merged.", summary: "The tester ran the e2e suite and a UI check of the run report. Both passed, so the team lead closed the stage.",
     acc: [["Each member's cost shows in the report", true, "lead verified"], ["The costs add up to the run total", true, "lead verified"]],
     members: [m("lead", "claude/sonnet-5.5", "Ran QA and closed the stage."), m("tester", "gemini/gemini-2.5-pro", "e2e suite and UI check.")],
     tasks: [tk("T1", "e2e suite", "tester", "done", "All passed"), tk("T2", "UI check of the run report", "tester", "done", "2 screenshots")],
-    decs: [{ kind: "cmd", text: "e2e suite", who: "exit code", res: "pass" }],
-    files: [], events: [["11:15", "Stage QA started with team qa-live"], ["11:52", "Team lead accepted the check"], ["12:05", "PR #32 merged; run closed by the team lead"]] },
+    decs: [{ kind: "cmd", text: "e2e suite", who: "exit code", res: "pass" }, { kind: "ui", text: "UI check", who: "Jev", res: "pass", sure: 0.93, shots: ["Report opens", "Cost per member"] }, { kind: "jev", text: "Stage exit: checks pass", who: "Jev", res: "pass", sure: 0.95 }],
+    files: [], events: [["11:15", "Stage QA started with team qa-live"], ["11:52", "UI check passed (Jev 0.93)"], ["12:05", "PR #32 merged; run closed by the team lead"]] },
 ];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Today in the sample story: Dec 8. */
@@ -1117,6 +1379,9 @@ const AR_FIRST = ARUNS.filter((r) => (r.ago || 0) <= 7).length;
 /** Where each item is now, when it has moved on from its archived runs: [sentence, run to open]. */
 const ITEM_NOW: Record<string, [string, string]> = { "#52": ["#52 is live again: round 2 is in Runs.", "R8D3B5E2"], "#36": ["#36 has moved on to Development › Build.", "#36"], "#46": ["#46 has moved on to Support › QA, where it waits for you.", "#46"] };
 const arDur = (n: number) => n >= 60 ? Math.floor(n / 60) + " h" + (n % 60 ? " " + (n % 60) + " min" : "") : n + " min";
+const ArSet = { keep: "180", min: 200, rec: "30" };
+/** The day a run's screenshots were deleted by Settings › Archive, or "" while they are kept. */
+const evGoneOn = (r: ArRun) => ArSet.rec === "keep" || (r.ago || 0) <= +ArSet.rec ? "" : arDay(new Date(arDate(r.day).getTime() + +ArSet.rec * 864e5));
 function OutChip({ o }: { o: Outcome }) { const [l, c] = OUT[o]; return <span className="ar-out" style={{ color: c, background: c + "1f" }}><i style={{ background: c }} />{l}</span>; }
 const RANGES: [string, string][] = [["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["All", "Any time"]];
 const SORTS: [string, string][] = [["new", "Newest first"], ["old", "Oldest first"]];
@@ -1165,8 +1430,8 @@ function ArchiveApp() {
     <span className="ar-row-top"><OutChip o={x.outcome} />{!inGroup && <b className="ar-title">{x.itemTitle}</b>}{inGroup && <b className="ar-title">{x.stage}</b>}<span style={{ flex: 1 }} /><span className="ar-when">{x.day} · {x.end}</span></span>
     <span className="ar-row-sub">{!inGroup && <><span className="ar-item">{x.item}</span><span style={{ color: WSC[x.ws] }}>{x.ws} › {x.stage}</span></>}<span className="wf-mono">{x.team}</span><span>{arDur(x.mins)}</span><span>tasks {x.tasks.filter((t) => t.state === "done").length}/{x.tasks.length}</span><span>review rounds {x.rounds}</span>{x.pr && <span className="ar-pr">PR {x.pr}</span>}</span>
   </button>;
-  const resTone: Record<string, string> = { pass: "#30a46c", approved: "#30a46c", fail: "#e5484d", "sent back": "#f5a524", escalated: "#f5a524", cancelled: "#9aa3ad" };
-  const decIc: Record<string, string> = { gate: "✋", cmd: "▷" };
+  const resTone: Record<string, string> = { pass: "#30a46c", approved: "#30a46c", fail: "#e5484d", "sent back": "#f5a524", unsure: "#f5a524", escalated: "#f5a524", cancelled: "#9aa3ad" };
+  const decIc: Record<string, string> = { gate: "✋", jev: "◆", cmd: "▷", ui: "◉" };
   const go = (d: GoDetail, msg: string) => { if (!factoryGo({ ...d, from: "Archive" })) flash(msg); };
   const rangeWord = range === "All" ? "" : " in the last " + range + " days";
   const empty = <div className="tm-empty">No ended run matches{rangeWord}. Clear the search or a filter{range === "All" ? "" : ", or pick a longer range"}.{!more && " Older runs are not loaded yet."}</div>;
@@ -1176,7 +1441,10 @@ function ArchiveApp() {
     const now = ITEM_NOW[r.item];
     const isReopened = reopened.includes(r.item);
     const reopenWhy = now ? now[0] : isReopened ? r.item + " is back in the Inbox." : r.outcome === "done" ? r.item + " is done, so there is nothing to reopen." : "";
-    const TABS: [string, string, number][] = [["members", "Members", r.members.length], ["tasks", "Tasks", r.tasks.length], ["decs", "Decisions and checks", r.decs.filter((d) => d.kind === "gate" || d.kind === "cmd").length], ["changes", "Changes", r.files.length], ["timeline", "Timeline", r.events.length]];
+    const gone = evGoneOn(r);
+    const hasShots = r.decs.some((d) => d.shots);
+    const evWhy = !hasShots ? "This run has no screenshots." : gone ? "Deleted on " + gone + ": Settings › Archive deletes screenshots after " + ArSet.rec + " days." : "";
+    const TABS: [string, string, number][] = [["members", "Members", r.members.length], ["tasks", "Tasks", r.tasks.length], ["decs", "Decisions and checks", r.decs.length], ["changes", "Changes", r.files.length], ["timeline", "Timeline", r.events.length]];
     const tabKey = (e: ReactKeyboardEvent) => {
       const i = TABS.findIndex((t) => t[0] === tab); let j = -1;
       if (e.key === "ArrowRight") j = (i + 1) % TABS.length; else if (e.key === "ArrowLeft") j = (i + TABS.length - 1) % TABS.length; else if (e.key === "Home") j = 0; else if (e.key === "End") j = TABS.length - 1;
@@ -1194,7 +1462,7 @@ function ArchiveApp() {
           <button className="wf-btn" onClick={() => go({ to: "run", id: r.id, archived: true, item: r.item, title: r.itemTitle, team: r.team, ws: r.ws, stage: r.stage, outcome: OUT[r.outcome][0], ended: r.day + " " + r.end }, "Opens the full report for " + r.id + " on the factory board.")}>Open full report</button>
           <button className="wf-btn" disabled={!!now} aria-describedby={now ? "ar-why" : undefined} onClick={() => setAsk(ask === "follow" ? "" : "follow")}>▷ Follow-up run</button>
           <button className="wf-btn" disabled={!!reopenWhy} aria-describedby={reopenWhy ? "ar-why" : undefined} onClick={() => setAsk(ask === "reopen" ? "" : "reopen")}>Reopen item</button>
-          <span className="ar-exp" ref={expRef}><button className="wf-btn" aria-haspopup="menu" aria-expanded={exp} onClick={() => setExp(!exp)}>Export ▾</button>{exp && <span className="ar-menu" role="menu">{["Markdown summary", "JSON (whole run)"].map((x) => <button key={x} role="menuitem" onClick={() => { setExp(false); flash("Exported " + r.id + " as " + x + "."); }}>{x}</button>)}</span>}</span>
+          <span className="ar-exp" ref={expRef}><button className="wf-btn" aria-haspopup="menu" aria-expanded={exp} onClick={() => setExp(!exp)}>Export ▾</button>{exp && <span className="ar-menu" role="menu">{["Markdown summary", "JSON (whole run)"].map((x) => <button key={x} role="menuitem" onClick={() => { setExp(false); flash("Exported " + r.id + " as " + x + "."); }}>{x}</button>)}<button role="menuitem" disabled={!!evWhy} onClick={() => { setExp(false); flash("Opens the screenshots folder for " + r.id + " in Finder."); }}>Screenshots (folder)<small>{evWhy || "Open in Finder"}</small></button></span>}</span>
         </span>
         {reopenWhy || now ? <small id="ar-why" className="ar-why">{now ? "Follow-up run and Reopen item are off. " + now[0] : "Reopen item is off: " + reopenWhy} {now && <button className="st-link" onClick={() => go({ to: "run", id: now[1] }, "Opens the live run of " + r.item + " in Runs on the factory board.")}>Open its live run →</button>}</small> : null}
         {ask === "reopen" && <div className="ar-confirm" role="alertdialog" aria-label={"Reopen " + r.item}><span>Reopen {r.item} at {r.ws} › {r.stage}? It goes back to the Inbox with this run's notes, and {r.stage} starts again when you send it on.</span><span className="ar-confirm-b"><button className="wf-btn primary" autoFocus onClick={() => { setAsk(""); setReopened([...reopened, r.item]); go({ to: "inbox", id: r.item }, r.item + " is back in the Inbox, at " + r.stage + "."); }}>Reopen at {r.stage}</button><button className="wf-btn" onClick={() => setAsk("")}>Cancel</button></span></div>}
@@ -1203,12 +1471,12 @@ function ArchiveApp() {
       <div className="ar-det-body">
         <section className="ar-sec"><h4>What happened</h4><blockquote className="ar-close">“{r.close}”<small>closing note by the team lead</small></blockquote><p className="ar-sum">{r.summary}<small> · summary written when the run closed</small></p></section>
         {journey.length > 1 && <section className="ar-sec"><h4>Journey of {r.item}</h4><div className="ar-jour">{journey.map((x, k) => <span key={x.id} className="ar-jstep">{k > 0 && <span className="ar-arrow">→</span>}<button className={"ar-jbtn" + (x.id === r.id ? " on" : "")} aria-current={x.id === r.id ? "true" : undefined} onClick={() => showRun(x.id)} style={{ borderColor: x.id === r.id ? OUT[x.outcome][1] : undefined }}><i style={{ background: OUT[x.outcome][1] }} />{x.stage}<small>{x.day}</small></button></span>)}{now && <span className="ar-jstep"><span className="ar-arrow">→</span><span className="ar-jnext">Now: {now[0].replace(r.item + " ", "")}</span></span>}</div></section>}
-        <section className="ar-sec"><h4>Brief against result</h4>{r.acc.map(([t, ok], k) => <div key={k} className="ar-acc"><span className={"ar-tick " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} role="img" aria-label={ok === true ? "Met" : ok === false ? "Not met" : "No verdict recorded"}>{ok === true ? "✓" : ok === false ? "✕" : "·"}</span><span className="ar-acc-t">{t}</span><small>{ok === null ? "No verdict recorded" : "lead verified"}</small></div>)}</section>
+        <section className="ar-sec"><h4>Brief against result</h4>{r.acc.map(([t, ok, ev], k) => <div key={k} className="ar-acc"><span className={"ar-tick " + (ok === true ? "ok" : ok === false ? "bad" : "mid")} role="img" aria-label={ok === true ? "Met" : ok === false ? "Not met" : "No verdict recorded"}>{ok === true ? "✓" : ok === false ? "✕" : "·"}</span><span className="ar-acc-t">{t}</span><small>{ok === null ? "No verdict recorded" : ev.startsWith("UI check · ") ? ev : "lead verified"}</small></div>)}</section>
         <nav className="ar-tabs" role="tablist" aria-label="Run details" onKeyDown={tabKey}>{TABS.map(([k, l, n]) => <button key={k} id={"ar-tab-" + k} ref={(el) => { tabRefs.current[k] = el; }} role="tab" aria-selected={tab === k} aria-controls="ar-panel" tabIndex={tab === k ? 0 : -1} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}<span>{n}</span></button>)}</nav>
         <div id="ar-panel" role="tabpanel" aria-labelledby={"ar-tab-" + tab}>
           {tab === "members" && <div className="ar-tbl">{r.members.map((x) => <div key={x.role} className="ar-mrow"><Avatar agent={x.rt.split("/")[0]} /><span className="ar-mmain"><span className="ar-mtop"><b>{x.role}</b><span className="wf-mono">{x.rt}</span><span className={"ar-st " + x.state}>{x.state}</span></span><small>{x.result}</small>{x.fb && <small className="cap-warn">{x.fb}</small>}</span></div>)}</div>}
           {tab === "tasks" && <div className="ar-tbl">{r.tasks.map((t) => <div key={t.id} className="ar-trow"><span className="wf-mono ar-tid">{t.id}</span><span className="ar-mmain"><span className="ar-mtop"><b>{t.title}</b><span style={{ flex: 1 }} /><span className={"ar-st " + t.state}>{t.state}</span></span><small>{t.owner} · {t.result}{t.rework ? " · sent back " + t.rework + "×" : ""}</small></span></div>)}</div>}
-          {tab === "decs" && <div className="ar-tbl">{r.decs.filter((d) => d.kind === "gate" || d.kind === "cmd").map((d, k) => <div key={k} className="ar-drow"><span className="ar-dic" aria-hidden="true">{decIc[d.kind]}</span><span className="ar-mmain"><span className="ar-mtop"><b>{d.text}</b><span style={{ flex: 1 }} /><span className="ar-res" style={{ color: resTone[d.res], background: resTone[d.res] + "1f" }}>{d.res}</span></span><small>by {d.who}</small></span></div>)}</div>}
+          {tab === "decs" && <div className="ar-tbl">{r.decs.map((d, k) => <div key={k} className="ar-drow"><span className="ar-dic" aria-hidden="true">{decIc[d.kind]}</span><span className="ar-mmain"><span className="ar-mtop"><b>{d.text}</b><span style={{ flex: 1 }} /><span className="ar-res" style={{ color: resTone[d.res], background: resTone[d.res] + "1f" }}>{d.res}</span></span><small>by {d.who}{d.sure != null ? " · " + d.sure.toFixed(2) + " · " + d.res : ""}</small>{d.shots && (gone ? <span className="ar-shots"><span className="ar-shot gone"><span>{evWhy}</span><small>{plural(d.shots.length, "screenshot")}, removed by Settings › Archive</small></span></span> : <span className="ar-shots">{d.shots.map((s, j) => <span key={j} className={"ar-shot" + (/cut off|flash/i.test(s) ? " bad" : "")}><span role="img" aria-label={"Screenshot " + (j + 1) + ": " + s} /><small>{j + 1} · {s}</small></span>)}</span>)}</span></div>)}</div>}
           {tab === "changes" && <div className="ar-tbl">{r.pr ? <div className="ar-prline"><span className="ar-pr">PR {r.pr}</span><small>{r.prState === "merged" ? "merged · branch deleted" : "open"}</small></div> : <small className="ar-none">No pull request.</small>}{r.files.map(([f, a, d]) => <div key={f} className="ar-frow"><span className="wf-mono">{f}</span><span style={{ flex: 1 }} /><span className="ar-add">+{a}</span><span className="ar-del">−{d}</span></div>)}{!r.files.length && <small className="ar-none">No files changed.</small>}</div>}
           {tab === "timeline" && <ol className="ar-tl">{r.events.map(([t, e], k) => <li key={k}><span className="wf-mono">{t}</span><span>{e}</span></li>)}<li className="ar-tl-more"><span /><span>Full event log, task board, team board and file claims: Open full report.</span></li></ol>}
         </div>
@@ -1241,32 +1509,61 @@ function ArchiveApp() {
     {toast && <div className="wf-toast" role="status" aria-live="polite">{toast}</div>}
   </div>;
 }
-/** Read-only example of a project's retention policy and preview. */
+/** Settings › Archive: how long ended runs are kept. */
+/** Sample store behind the impact line: ended runs spread over the last 240 days. */
+const ArStore = { runs: 236, days: 240, runMb: 1.4, evMb: 44 };
+function archiveImpact(policy: typeof ArSet) {
+  const older = (d: number) => Math.round(ArStore.runs * Math.max(0, ArStore.days - d) / ArStore.days);
+  const keep = policy.keep === "forever" ? Infinity : +policy.keep;
+  const past = keep === Infinity ? 0 : Math.max(0, older(keep) - 2);
+  const gone = Math.max(0, Math.min(past, ArStore.runs - policy.min));
+  const evDays = policy.rec === "keep" ? Infinity : +policy.rec;
+  const evGone = evDays === Infinity ? 0 : Math.max(0, older(evDays) - gone);
+  const gb = (gone * (ArStore.runMb + ArStore.evMb) + evGone * ArStore.evMb) / 1024;
+  return { past, gone, evGone, gb, keep, evDays };
+}
 function ArchiveSettings() {
   useFactoryOpen((g) => g.to === "settings" && g.section === "archive");
+  const [rec, propose] = useState(ArSet.rec);
+  const im = archiveImpact({ ...ArSet, rec });
   return <div className="cmd-app ui-app"><header className="cmd-head"><span className="wf-icon" style={{ color: "#a78bfa", background: "#a78bfa22", width: 30, height: 30 }}>▤</span><span className="tm-head-t"><b>Archive</b><small>How long ended runs stay in the Archive tab.</small></span></header>
     <div className="ui-scroll"><section className="ui-box">
-      <div className="tm-f">Keep ended runs <b>180 days</b></div>
-      <div className="tm-f">Always keep at least <b>200 runs</b><small>The newest runs stay even when they are older than the limit.</small></div>
+      <div className="tm-f">Keep ended runs <b>{ArSet.keep} days</b></div>
+      <div className="tm-f">Always keep at least <b>{ArSet.min} runs</b><small>The newest runs stay even when they are older than the limit.</small></div>
       <small>Runs linked to an open item are never removed.</small>
-      <div className="ar-impact">Next clean-up would remove <b>36 runs</b> (about 2 MB).</div>
+      <div className="ar-impact" role="status">{im.gone || im.evGone ? <>Now: <b>{plural(im.gone, "run")}</b> and the evidence of <b>{plural(im.evGone, "more run")}</b> would be removed, about <b>{im.gb.toFixed(1)} GB</b>. Confirmed changes apply at the next nightly clean-up.</> : <>Now: nothing would be removed. {ArStore.runs} ended runs are kept.</>}</div>
       <small>2 kept for open items.</small>
-      <small className="cap-warn">21 kept by the minimum, even though they are older than 180 days.</small>
+      {im.past > im.gone && <small className="cap-warn">{im.past - im.gone} kept by the minimum, even though they are older than {ArSet.keep} days.</small>}
       <small>Last clean-up on this host: Never</small>
     </section>
-    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code>. Export in Archive gives a Markdown summary or JSON on demand. Nothing is written into the repo.</small></section></div></div>;
+    <section className="ui-box"><h4>Evidence</h4><div className="tm-f">Delete screenshots and recordings after<Seg value={rec} options={[["30", "30 days"], ["90", "90 days"], ["keep", "Keep with the run"]]} onChange={propose} /><small>They are the bulk of the space; the run itself is small.</small></div>
+      {rec !== ArSet.rec && <small className="wf-note">Proposed changes · Confirm in the sidebar.</small>}
+      {im.evDays !== Infinity && im.evDays > im.keep && <small className="cap-warn">⚠ Runs go after {ArSet.keep} days, so their evidence goes with them before {rec} days.</small>}</section>
+    <section className="ui-box"><h4>Where it is kept</h4><small>Run files stay under <code>~/.orca-conductor/</code>. Export in Archive gives a Markdown summary, JSON or the screenshots folder on demand. Nothing is written into the repo.</small></section></div></div>;
 }
 // Mounts into any <div data-wf-root> on the page (the Factory board's Workstreams tab), and again if the board re-renders it.
 type Host = HTMLElement & { __wf?: ReturnType<typeof createRoot>; __wfReady?: boolean };
+const mountedHosts = new Set<Host>();
 const mount = (el: Host) => {
   if (el.__wf && el.__wfReady && el.childElementCount === 0) { el.__wf.unmount(); el.__wf = undefined; }
   if (el.__wf) return;
   el.classList.add("wf-host");
   el.__wf = createRoot(el);
-  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
+  mountedHosts.add(el);
+  el.__wf.render(el.hasAttribute("data-archive-root") ? <ArchiveApp /> : el.hasAttribute("data-archset-root") ? <ArchiveSettings /> : el.hasAttribute("data-uitest-root") ? <UiTestApp /> : el.hasAttribute("data-commands-root") ? <CommandsApp /> : el.hasAttribute("data-teams-root") ? <TeamsApp /> : <ReactFlowProvider><Canvas /></ReactFlowProvider>);
   setTimeout(() => { el.__wfReady = true; }, 800);
 };
-const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
+const scan = () => document.querySelectorAll<Host>("[data-wf-root], [data-teams-root], [data-commands-root], [data-uitest-root], [data-archive-root], [data-archset-root], #root").forEach(mount);
 let queued = 0;
-new MutationObserver(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => {
+  // A detached tab must not consume the next navigation before its replacement mounts.
+  for (const host of mountedHosts) {
+    if (host.isConnected) continue;
+    mountedHosts.delete(host);
+    host.__wf?.unmount();
+    host.__wf = undefined;
+    host.__wfReady = false;
+  }
+  if (!queued) queued = window.setTimeout(() => { queued = 0; scan(); }, 50);
+}).observe(document.documentElement, { childList: true, subtree: true });
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();

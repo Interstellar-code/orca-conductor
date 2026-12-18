@@ -48,12 +48,12 @@ Dependencies on earlier plans (review tables, not applied): M4-28 (D4's `boardHi
 5. Default model offers a published TypeSafe model name from `GET /v1/models` and "Code rules only"; an absent model means none selected and Jev cannot be enabled until one is chosen. "Local model" is not drawn. The API sheet keeps Test connection, "Use Jev for decisions", the privacy line and Disconnect. Key storage follows the owner's S3 J6 decision; until then the macOS keychain is the baseline. The privacy line reads "Only the question and the listed fields leave this Mac."; no "Injection screening" wording; a retention clause only once spike finding J5 supports it. Settings changes are proposals confirmed in the sidebar, not direct board writes. (applies to: 4)
 6. Commands is a terminal chip with no Kind selector and a 2,000-character counter: no "Ask an agent", no `secrev` seed. Judges are "Exit code", "Exit code, then Jev" and "Jev reads the output". The multi-line warning reads that the text runs as written in a shell, so heredocs and multi-line blocks need care, and a script file is the way out. "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them." stays as drawn. "Script writes a result file" stays, as the last field. The judge field offers "Exit code" always and the two Jev options only while Jev is live. (applies to: 5)
 7. Evidence is kept on this Mac, in the run's own folder: "Saved with the run report under .conductor/runs/<run>/ui/" reads "Kept on this Mac with the run" everywhere. Export offers "Screenshots (folder)", which opens the folder in Finder (no zip) and is disabled with its reason (`evWhy`) when there are none. The recording line, its switch and "▶ 12 s recording" carry the note "Shown only when this Mac can record" in the board's own note style. Archive's retention label reads "Delete screenshots after" without recording support and "Delete screenshots and recordings after" when supported (`RECORDING_AVAILABLE`, S3); the board draws the combined label and F21.3 covers both variants. (applies to: 2, 7, 8)
-8. The UI check card keeps "Evidence: 12 screenshots and a 12 s recording from the Orca browser", three labelled thumbnails, "+ 9 screenshots", "Open run report", "Send back to the team" and "Pass it". The headline "Jev leans pass (0.71) but needs 0.85, so it is yours" returns as the Jev line D4 removed (`uiJevHead`), because F22.4b builds it. D4 A1 kept the card and removed only `uiJevHead` and the line "Decision point: UI check…" (:917); those return. No "not available on the Ubuntu server" text and no chip of that kind anywhere; the computer-use permission note stays. (applies to: 2)
+8. The UI check card keeps "Evidence: 12 screenshots and a 12 s recording from the Orca browser", three labelled thumbnails, "+ 9 screenshots", "Open run report", "Send back to the team" and "Pass it". The headline "Jev leans pass (0.71) but needs 0.85, so it is yours" returns as the Jev line D4 removed (`uiJevHead`), because F22.4b builds it. From the pre-D4 line at :917 restore only "Decision point: UI check." Jev receives text only and returns no free-text note (umbrella decision 14, S3 J2). No "not available on the Ubuntu server" text and no chip of that kind anywhere; the computer-use permission note stays. (applies to: 2)
 9. D6 edits no `src/` code and adds no `tests/ui` file; the rule for new UI states applies to the feature plans. D6 is a design canvas PR checked by text scans, the script parse, the test pages and the emulator. (applies to: 9, 11)
 
 ## Design
 
-### Changes table (umbrella sections 3 and 4; decisions 2, 5, 6, 9) (applies to: 2, 4, 5, 7, 8)
+### Changes table (umbrella sections 3 and 4; decisions 2, 5, 6, 9, 14) (applies to: 2, 4, 5, 6, 7, 8)
 
 | Element | Change from the pre-D4 board |
 | --- | --- |
@@ -61,6 +61,8 @@ Dependencies on earlier plans (review tables, not applied): M4-28 (D4's `boardHi
 | Command kind "Ask an agent", seed `secrev`, line "An agent answers the prompt; Jev reads the answer." | Not drawn (decision 6). |
 | Settings › UI testing group chips "not on the Ubuntu server", the "lead starts this role on the Mac" warning | Not drawn; Mac only. |
 | Evidence storage line | "Kept on this Mac with the run" (Decision 7). |
+| Approvals › UI check | Keep `uiJevHead` and "Decision point: UI check." Omit the palette and screenshot commentary (Decision 8). |
+| Workstreams › decision inspector | Add "Sure at" per umbrella 3.5; the pre-D4 inspector did not have this field. |
 | Export ▾ | "Screenshots (folder)" opens the folder in Finder. |
 | "Short screen recording when a UI test fails", "▶ 12 s recording" | Drawn with the conditional note (Decision 7). |
 | Decisions › Default model | No "Local model". |
@@ -89,8 +91,8 @@ Feature plans cite this table by row id. "D4 id" is the checklist row in [M4D4-D
 
 | Id | Feature | D4 id | Design elements D6 restores (and where) |
 | --- | --- | --- | --- |
-| R20.2a | F20.2 | R1 | Run report "▷ Run command" button and menu (`rcOpen`, `rcBtnStyle`, `rcReason`, `rcNote`, `rcDoneOn`), disabled on an ended run, "Manage commands in Settings →", "Running unit in R8D3's worktree…", "unit passed · exit 0 · 52s.", "See it in Activity →", `runsUi`, the `publishCmds` feed (`window.__factoryCommands`, app `:845`) (board, Runs). |
-| R21.3a | F21.3, F22.4b | A1 | D4 kept the UI check card #52 (evidence line, three thumbnails, "+ 9 screenshots", recording link, "Open run report", Send back to the team, Pass it); D6 restores only `uiJevHead` and the line "Decision point: UI check. The palette looks right…" (board, Approvals; the Jev line is F22.4b's). |
+| R20.2a | F20.2 | R1 | Run report "▷ Run command" button and menu (`rcOpen`, `rcBtnStyle`, `rcReason`, `rcNote`, `rcDoneOn`), disabled on an ended run, "Manage commands in Settings →", "Running unit in R8D3's worktree…", "unit passed · exit 0 · 52s.", "See it in Activity →", `runsUi`, the `publishCmds` feed (`window.__factoryCommands`, pre-D4 app `:843–844`) (board, Runs). |
+| R21.3a | F21.3, F22.4b | A1 | D4 kept the UI check card #52 (evidence line, three thumbnails, "+ 9 screenshots", recording link, "Open run report", Send back to the team, Pass it); D6 restores only `uiJevHead` and "Decision point: UI check." with no accompanying note (board, Approvals; the Jev line is F22.4b's). |
 | R22.4b | F22.3, F22.4b | A2 | Plan gate #53 box "Jev advises: approve · 0.82 · Advice only: plan gates stay yours" (board, Approvals). |
 | R22.4c | F22.4b | A3 | Escalation #46 box `escJevNote` "Jev advises: one more round on Claude · Opus 5.5 · 0.64"; the "Retry on Opus 5.5" button and text D5 kept (board, Approvals). |
 | R22.3b | F22.3, F22.4b | A4 | "Decided by Jev · showing 2 of 29", its list (`d.text`, `d.meta`, `d.undoLabel`) with Undo (24 h), including the item "Switched ui to Sonnet 5.5 instead of waiting" (item `u2`, D5 left it out; an Activity row for it would be new); the sidebar counterpart is a sidebar board and is not edited (board, Approvals). |
@@ -105,7 +107,7 @@ Feature plans cite this table by row id. "D4 id" is the checklist row in [M4D4-D
 
 | Id | Feature | D4 id | Design elements D6 restores (and where) |
 | --- | --- | --- | --- |
-| R22.4i | F22.4c | W1 to W5, W8 | `DecisionNode` sub "Jev · 0.85", `C.jev` on `Diamond`, `DecisionNode` and the minimap, palette hint, "Decided by" option "Rules, then Jev", exit option "Checks, then Jev", "Sure at", `DecRef` notes, seeded Jev nodes (app, Workstreams). |
+| R22.4i | F22.4c | W1 to W5, W8 | `DecisionNode` sub "Jev · 0.85", `C.jev` on `Diamond`, `DecisionNode` and the minimap, palette hint, "Decided by" option "Rules, then Jev", exit option "Checks, then Jev", `DecRef` notes, seeded Jev nodes; add "Sure at" per umbrella 3.5 (app, Workstreams). |
 | R21.1b | F21.1 | T4 | `UiField` role switch and suggestion, wizard step "UI testing" (`WSTEPS`), team page "UI testing · N", the problem "<role> has UI testing on but no UI tester.", `CapField` group "Added by UI testing", `uiMembers`, `UiChip`, `UiPicker` (up to 3 testers, "recommended" on Orca browser), `UiApp`, `UiT` (app, Teams). |
 | R22.4j | F22.2, F22.4c | T5 | Role start "Checked by" with "Jev" and "Command, then Jev", `DecRef rolestart` (app, Teams). |
 | R21.3b | F21.3 | X2 | `ArDec` kind `ui`, screenshot strip, "Deleted on …: Settings › Archive deletes screenshots after 30 days." (app, Archive). |
@@ -118,7 +120,7 @@ Two plans share a row: the UI check Jev line (R21.3a, read by F22.4b) and "Check
 
 ### Order of work (applies to: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 
-Board tabs first (Approvals, Inbox, Overview, Runs, Activity), then Settings, then `app.tsx` (Commands, Workstreams, Teams, Archive), then rebuild and `canvas.json`, then a verifier pass against the pre-D4 commit, D4's board and D5's. Each commit restores or ports whole blocks with their script values.
+Follow task dependencies. Commit whole blocks with their script values. Compare against pre-D4, D4 and D5.
 
 ## Constraints
 
@@ -152,13 +154,13 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Files: none
 - Done when: the report shows, with output: `jq -r '.notes.boardHidden.source, .notes.boardHidden.text' docs/designs/project/canvas.json` prints the source commit and note, including the existing Stage hand-off caveat; `git show <sha>:docs/designs/project/Factory.dc.html | wc -c` succeeds; `cd docs/designs/src/wsflow && npm ci && node build.mjs && git diff --stat -- ../../project/WorkstreamFlow.js` prints nothing; the extracted board script passes `node --check`; the note is compared with the Per-feature tables and each difference is listed (K7); the counts of `rg -ci "jev"`, `ubuntu`, `telegram` for the three source files are recorded for task 11; the M5 row and current rectangle bounds are noted.
 - Screens: states every tab of the Factory board before any edit (the baseline); board Factory.dc.html
-- Detail: If D4 or D5 is not merged or the note is missing, stop and tell the lead (K1). Edit nothing.
+- Detail: If D4 or D5 is not merged or the note is missing, stop and tell the lead (K1). The lead runs the `wsflow` install, baseline build and diff above once and supplies the output to the read-only verifier. Report the `boardHidden` mismatch (K7): D4 W6 is the command panel (R20.1b), W8 the seeded nodes (R22.4i). Keep that mapping. Edit nothing.
 
 ### 2. Board: Approvals, Inbox, Overview
 - Role: builder-docs
 - After: 1
 - Files: docs/designs/project/Factory.dc.html
-- Done when: rows R21.3a (`uiJevHead` and the Decision point line), R22.4b, R22.4c, R22.3b, R22.4d, R22.4e, R22.4f and R22.2b are drawn with the Changes table's wording; `rg -n "Jev advises: approve|Jev advises: one more round|Decided by Jev|Conductor ⇄ Jev|Conductor decides \(Jev\)|Routed by Jev|Same as #33|Jev leans pass|instead of waiting" docs/designs/project/Factory.dc.html` finds each string; `rg -ni "ubuntu|telegram|local model" docs/designs/project/Factory.dc.html` finds nothing; no Overview path or arrow ends at a missing node; the board script passes `node --check`.
+- Done when: rows R21.3a (`uiJevHead` and exactly "Decision point: UI check." with no commentary), R22.4b, R22.4c, R22.3b, R22.4d, R22.4e, R22.4f and R22.2b are drawn with the Changes table's wording; `rg -n "Jev advises: approve|Jev advises: one more round|Decided by Jev|Conductor ⇄ Jev|Conductor decides \(Jev\)|Routed by Jev|Same as #33|Jev leans pass|instead of waiting" docs/designs/project/Factory.dc.html` finds each string; `rg -ni "ubuntu|telegram|local model" docs/designs/project/Factory.dc.html` finds nothing; no Overview path or arrow ends at a missing node; the board script passes `node --check`.
 - Screens: states Approvals with the UI check card (thumbnails, recording link, Jev line), plan gate with the Jev box, escalation with the Jev box, Decided by Jev list with Undo; Inbox with routed-by chips, the duplicate row and the Jev option; Overview with the Jev node and the round trips popover open; board Factory.dc.html
 - Detail: Port into the current board without overwriting merged M5 or later UI work, including Pause/Resume review and legend, direct runs, quiet sweeps, Inbox handoff, Workstreams team setup and ended-run protections. The Inbox draws both options of Changes table's Inbox row; "Switched ui to Sonnet 5.5 instead of waiting" goes in the Decided by Jev list, not Activity. The recording link is drawn with its conditional note (Decision 7). Telegram stays removed (Requirement 5).
 
@@ -176,7 +178,7 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Files: docs/designs/project/Factory.dc.html
 - Done when: rows R22.1a, R22.2a, R22.3a, R22.4a and R20.1c are drawn; the section list has Commands and UI testing under "Agents and tools" with `data-commands-root` and `data-uitest-root` hosts; the Decisions table has the nine points of Decision 4 and the two advice rows; `rg -n "Set up the API|Use Jev for decisions|Sure at|Never decides alone|Every answer is logged|You can undo|Jev makes this call first" ...` finds each string; `rg -n "Local model|inject|order" ` in the Decisions block finds no row named so; no "Injection screening" text, and key storage, model selection, privacy and `stuck` follow Decisions 4 and 5; changes require sidebar confirmation; current Agents, Capacity, Notifications, Skills and Gates text is preserved; `node --check` passes.
 - Screens: states Settings with Decisions not connected and connected, the API sheet (untested, tested, connected), Agents with the Jev line, the section list; narrow window; board Factory.dc.html
-- Detail: Take `thr()`, `under()`, `dm*`, `jevPill` and the sheet's Esc branch from the pre-D4 commit (K3). Keep D4's "Decisions are off" card for not connected; connected restores the pre-D4 intro. The `stuck` row keeps D5's picker and gains the Jev line.
+- Detail: Keep D4's "Decisions are off" card until connected, then show the pre-D4 intro. Retain `uicheck` "Whether a UI test passed" and D5's `stuck` picker with the Jev line.
 
 ### 5. app.tsx: Commands and the command panel
 - Role: builder-ui
@@ -190,7 +192,7 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Role: builder-ui
 - After: 5
 - Files: docs/designs/src/wsflow/app.tsx
-- Done when: row R22.4i is restored; `rg -n "Checks, then Jev|Sure at|Jev · 0\.85|Jev reads the answer|Decision point: UI check" docs/designs/src/wsflow/app.tsx` finds each; the stored values `rules-then-jev` and `lead` are unchanged; seeded decision nodes show "Jev · 0.85" where the pre-D4 board did; the point picker lists the nine decide points; the D5 gate-panel sentence is unchanged; `C.jev` is used only by Jev nodes.
+- Done when: row R22.4i is restored with the added "Sure at" field; `rg -n "Checks, then Jev|Sure at|Rules, then Jev" docs/designs/src/wsflow/app.tsx` finds each. In rendered Workstreams, verify each seeded node shows its point's threshold: "Jev · 0.80" for Plan check and "Jev · 0.85" for Route and Docs check. Verify "Decision point: <label>" for the selected point in `DecRef` and "Jev reads the output" for the live command judge. Keep the design's `rules` and `lead` values unchanged; `rules-then-jev` is a production value, not the design key. The point picker lists the nine decide points; the D5 gate-panel sentence is unchanged; `C.jev` is used only by Jev nodes.
 - Screens: states Workstreams with a decision node on "Jev · 0.85", the inspector with Decided by and Sure at, a stage with "Checks, then Jev", the palette hint, and a command block with the judge note; board Factory.dc.html
 - Detail: D4's W3 and W5 wording changes stay for every other option; only the Jev options come back (Q1).
 
@@ -200,7 +202,7 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Files: docs/designs/src/wsflow/app.tsx
 - Done when: rows R21.1a (the `UiTestApp` body), R21.1b and R22.4j are restored; `rg -n "UiTestApp|data-uitest-root|UiPicker|UiField|UI testing · |no UI tester|Added by UI testing|Checked by|Command, then Jev"` finds each; no Ubuntu or "not on" text; the sharing line is fixed text; the Evidence line reads "Kept on this Mac with the run" and no ".conductor/runs/" text; the recording switch has its note; no Jev screenshot-reading switch or claim is drawn; D5's "Fallback model" and missing-skill warning are unchanged.
 - Screens: states role panel with the UI testing switch on and off, the wizard's UI testing step with three testers, the team page "UI testing · 2" and its problem, the "Added by UI testing" group, Settings › UI testing; board Factory.dc.html
-- Detail: Read row R21.1a in this plan's Settings table for `UiTestApp`: address, start command, 60 s wait, four tester groups with Offer and Add controls, screenshots, conditional recording and approval-card visibility. The Computer use note stays.
+- Detail: Verify that the rendered `UiPicker` shows "Decision point: UI check" from `DecRef` without any screenshot interpretation. Read row R21.1a in this plan's Settings table for `UiTestApp`: address, start command, 60 s wait, four tester groups with Offer and Add controls, screenshots, conditional recording and approval-card visibility. The Computer use note stays.
 
 ### 8. app.tsx: Archive and Settings › Archive
 - Role: builder-ui
@@ -230,7 +232,7 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Role: ui-verifier
 - After: 9, 10
 - Files: none
-- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row id of the three Per-feature tables found on the board or in `app.tsx` (`rg` the quoted string per row); `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet -- docs/designs/project/DesignSystem.dc.html` exits 0; retained D4, D5 and later UI content is preserved against the pre-task current board, including the changes named in task 2; `jq` shows the rest of `boardHidden`; the sidebar boards' diff is empty. Findings go to the lead, not fixed.
+- Done when: a written verdict names G1 to G5 as met or not with file evidence and commands: the Requirement 5 scans; every row id of the three Per-feature tables verified on the board or in `app.tsx` (`rg` for static strings, rendered evidence for computed labels in tasks 6 and 7); `git diff --stat` lists only `Factory.dc.html`, `app.tsx`, `WorkstreamFlow.js`, test pages and `canvas.json`; `git diff --quiet -- docs/designs/project/DesignSystem.dc.html` exits 0; retained D4, D5 and later UI content is preserved against the pre-task current board, including the changes named in task 2; `jq` shows the rest of `boardHidden`; the sidebar boards' diff is empty. Findings go to the lead, not fixed.
 - Screens: states every changed tab compared with the pre-D4 commit and the pre-task current board, one screenshot at 1440 x 900 per tab; board Factory.dc.html
 - Detail: Where the canvas runtime does not bind in the emulator, say so; the owner's check stands in.
 
@@ -238,13 +240,13 @@ Q3 — Where does the digest line "Jev decided N, you undid M" appear? — block
 - Role: reviewer
 - After: 11
 - Files: none
-- Done when: every Requirement and Decision is cited with file and line evidence; each row of the Changes table matches the umbrella's sections 3 and 4 and decisions 2, 5, 6 and 9; findings go to the lead.
+- Done when: every Requirement and Decision is cited with file and line evidence; each row of the Changes table matches the umbrella's sections 3 and 4 and decisions 2, 5, 6, 9 and 14; findings go to the lead.
 
 ## Acceptance
 
 1. `jq -r '.notes.boardHidden.text'` no longer names any F20 to F22 item and still names Telegram and the later candidates (task 10).
 2. `rg -ni "ubuntu|telegram|conductor chat|local model|ask an agent|secrev"` over `Factory.dc.html`, `app.tsx` and `WorkstreamFlow.js` prints nothing (task 11).
-3. Each row id of the three Per-feature restore tables is found on the board or in `app.tsx` by the quoted string (task 11 report).
+3. Each row id of the three Per-feature restore tables is verified by its static strings on the board or in `app.tsx` and by rendered checks for computed labels (tasks 6, 7 and 11).
 4. The multi-line warning, "Kept on this Mac with the run", "Screenshots (folder)", the recording's conditional note and the nine-point Decisions table are on the board (screenshots, task 11).
 5. The UI check card carries "Send back to the team" and "Pass it" and the Jev line; the Run command menu is disabled on an ended run; no Jev screenshot-reading switch or claim is drawn (screenshots, task 11).
 6. `canvas.json` parses, the M6 row is reserved below the merged M5 row (computed y, no overlap in the whole canvas) and `DesignSystem.dc.html` is unchanged (`git diff --quiet`, task 11).
