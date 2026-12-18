@@ -253,6 +253,11 @@ for (const trigger of ["block", "exit", "rolestart"] as const) {
       await reopened.recoverAutomated({ items, store, runner, log });
       expect((await reopened.lastResult("repo", "verify"))?.outcome ?? null).toBe(outcome);
       expect((await reopened.running("repo", "verify")) !== null).toBe(guarded);
+      if (boundary === "dispatching" || boundary === "legacy") {
+        expect((await reopened.snapshot("repo")).get("verify")).toMatchObject({
+          guarded: true, running: null, last: { ok: false, outcome: "interrupted" },
+        });
+      }
     }
     if (persistedOwner !== null) expect(await readFile(ownerPath, "utf8")).toBe(persistedOwner);
     expect(adapter.runInTerminal).not.toHaveBeenCalled();
