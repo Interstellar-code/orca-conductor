@@ -1,24 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { DECISION_POINT_IDS, resolveCommand, workstreamIdSchema, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { namedBlockCommand } from "../shared/command-uses";
 import { countFlowBlocks, FLOW_PRESETS } from "../shared/flow-presets";
 import { PROJECT_DIR, TEAMS_DIR } from "../shared/team";
 import type { BadFlow, FactoryServiceError, FlowFileErrorCode, FlowFileView, FlowServiceErrorCode, FlowsView, FlowWriteView } from "../shared/views";
 import { MAX_FLOW_BYTES, parseFlow, type Flow } from "../shared/workstream-flow";
 import { validateFlow, type FlowContext } from "../shared/workstream-validate";
 import { syncDirectory, writeAtomic } from "./atomic-write";
+import { withCommandReferences, type RecheckRoot } from "./command-reference-lock";
 import type { FactoryProject } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
-import { AmbiguousPresetError, TeamDirectoryReadError } from "./teams";
+import { AmbiguousPresetError, PresetStoreError, TeamDirectoryReadError } from "./teams";
 
 const SUFFIX = ".flow.json";
 const WORKSTREAMS_DIR = "workstreams";
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const decisionPoints = new Set<string>(DECISION_POINT_IDS);
-const writes = new Map<string, Promise<FlowWriteView>>();
 
 type StoredFlow = Pick<FlowFileView, "id" | "path" | "flow" | "digest" | "modifiedAt">;
 type Directory = { path: string; present: boolean };
@@ -184,17 +185,20 @@ export async function hasRoutingTarget(root: string, { workstream, block }: Rout
 }
 
 type ConfirmedFlowWrite = { baseDigest: string | null; admit?: () => void };
-export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, confirmed?: ConfirmedFlowWrite): Promise<FlowWriteView> {
-  return writeFlow(project, id, input, resolveTeam, confirmed?.baseDigest === null, confirmed);
+type FlowAdmission = { recheck: RecheckRoot; checkSelection?: (root: string, id: string, flow: Flow, previous?: Flow) => Promise<void> };
+export function saveWorkstreamFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, confirmed?: ConfirmedFlowWrite, held?: FlowAdmission): Promise<FlowWriteView> {
+  const write = (lock: FlowAdmission) => writeFlow(project, id, input, resolveTeam, lock, confirmed?.baseDigest === null, confirmed);
+  return held ? write(held) : withCommandReferences(project.root, recheck => write({ recheck }));
 }
 
-export async function installFlowPreset(project: FactoryProject, name: string, id: string | undefined, resolveTeam: ResolveTeam): Promise<FlowWriteView> {
+export async function installFlowPreset(project: FactoryProject, name: string, id: string | undefined, resolveTeam: ResolveTeam, held?: FlowAdmission): Promise<FlowWriteView> {
   const preset = typeof name === "string" && FLOW_PRESETS.find((entry) => entry.id === name.trim().toLowerCase());
   if (!preset) return failure("unknown_preset", join(project.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
-  return writeFlow(project, id ?? preset.id, preset.flow, resolveTeam, true);
+  const write = (lock: FlowAdmission) => writeFlow(project, id ?? preset.id, preset.flow, resolveTeam, lock, true);
+  return held ? write(held) : withCommandReferences(project.root, recheck => write({ recheck }));
 }
 
-async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, createOnly: boolean, confirmed?: ConfirmedFlowWrite): Promise<FlowWriteView> {
+async function writeFlow(project: FactoryProject, id: string, input: unknown, resolveTeam: ResolveTeam, { recheck: recheckRoot, checkSelection }: FlowAdmission, createOnly: boolean, confirmed?: ConfirmedFlowWrite): Promise<FlowWriteView> {
   const { root } = project;
   const folder = join(root, PROJECT_DIR, WORKSTREAMS_DIR);
   if (!workstreamIdSchema.safeParse(id).success) return failure("invalid_id", folder, "Invalid workstream id.");
@@ -214,90 +218,86 @@ async function writeFlow(project: FactoryProject, id: string, input: unknown, re
   } catch {
     return failure("read_failed", folder, "Could not read the workstream directory.");
   }
-  const work = async (): Promise<FlowWriteView> => {
-    const exists = () => failure("exists", path, "A workstream with this id already exists.");
-    let context: Omit<FlowContext, "workstreamId">;
-    try {
-      if (createOnly && await lstatIfPresent(path)) return exists();
-      const catalog = await readWorkstreamCatalog(root);
-      const corrupt = catalog.bad.find((row) => row.id === id);
-      if (corrupt) return createOnly ? exists() : { ok: false, error: corrupt };
-      const settings = await readFactorySettings(root);
-      if (!settings.ok) return settings;
-      const flows = Object.fromEntries(catalog.files.map(({ id, flow }) => [id, flow]));
-      flows[id] = flow;
-      context = await flowContext(flows, settings.settings, resolveTeam);
-    } catch {
-      return failure("read_failed", path, "Could not read the project's workstreams or teams.");
-    }
-    try {
-      confirmed?.admit?.();
-      await flowDirectory(root, true);
-      if (createOnly && confirmed) {
-        const staged = `${path}.${randomUUID()}.new`;
-        await writeAtomic(staged, body, undefined, true);
-        try {
-          confirmed.admit?.();
-          await link(staged, path);
-          await syncDirectory(folder);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") return exists();
-          throw error;
-        } finally {
-          await unlink(staged);
-        }
-      } else if (createOnly) {
-        let file;
-        try {
-          file = await open(path, "wx", 0o600);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") return exists();
-          throw error;
-        }
-        try {
-          try {
-            await file.writeFile(body, "utf8");
-          } finally {
-            await file.close();
-          }
-        } catch (error) {
-          await unlink(path).catch(() => undefined);
-          throw error;
-        }
-      } else {
-        // The owner may have edited the file while sibling dependencies were loading.
-        const latest = await readFlow(path, id);
-        if (latest && "code" in latest) return { ok: false, error: latest };
-        if (!confirmed) await writeAtomic(path, body);
-        else {
-          const stale = new Error("Workstream changed before replacement.");
-          if (!latest || latest.digest !== confirmed.baseDigest) return failure("write_failed", path, stale.message);
-          if (isDeepStrictEqual(latest.flow, flow)) return { ...project, ...flowView(latest, context) };
-          try {
-            await writeAtomic(path, body, async () => {
-              const actual = await readFlow(path, id);
-              if (!actual || "code" in actual || actual.digest !== confirmed.baseDigest) throw stale;
-              confirmed.admit?.();
-            }, true);
-          } catch (error) {
-            if (error === stale) return failure("write_failed", path, stale.message);
-            throw error;
-          }
-        }
-      }
-      const modifiedAt = (await lstat(path)).mtime.toISOString();
-      const digest = createHash("sha256").update(body).digest("hex");
-      return { ...project, ...flowView({ id, path, flow, modifiedAt, digest }, context) };
-    } catch {
-      return failure("write_failed", path, "Could not write this workstream file.");
-    }
-  };
-  const previous = writes.get(path);
-  const next = previous ? previous.then(work, work) : work();
-  writes.set(path, next);
+  const exists = () => failure("exists", path, "A workstream with this id already exists.");
+  const stale = failure("write_failed", path, "Workstream or command settings changed before replacement.");
+  let context: Omit<FlowContext, "workstreamId">;
+  let revision: string;
+  let original: StoredFlow | undefined;
+  let identity: Stats | undefined;
+  let parent: Stats | undefined;
+  let damaged: BadFlow | undefined;
   try {
-    return await next;
-  } finally {
-    if (writes.get(path) === next) writes.delete(path);
+    parent = await lstatIfPresent(folder);
+    identity = await lstatIfPresent(path);
+    if (createOnly && identity) return exists();
+    const catalog = await readWorkstreamCatalog(root);
+    const corrupt = catalog.bad.find((row) => row.id === id);
+    if (corrupt) return createOnly ? exists() : { ok: false, error: corrupt };
+    original = catalog.files.find(row => row.id === id);
+    if (!!original !== !!identity || (confirmed && (original?.digest ?? null) !== confirmed.baseDigest)) return stale;
+    const settings = await readFactorySettings(root);
+    if (!settings.ok) return settings;
+    revision = settings.revision;
+    const flows = Object.fromEntries(catalog.files.map(({ id, flow }) => [id, flow]));
+    flows[id] = flow;
+    context = await flowContext(flows, settings.settings, resolveTeam);
+    for (const block of flow.blocks) {
+      const command = namedBlockCommand(block);
+      if (!command || resolveCommand(settings.settings.commands, command, id)) continue;
+      // Incomplete drafts can retain an existing broken selection, never introduce one.
+      if (original?.flow.blocks.some(old => old.id === block.id && old.kind === block.kind && namedBlockCommand(old) === command)) continue;
+      return failure("invalid_flow", path, `Command "${command}" is not available in this workstream.`);
+    }
+  } catch {
+    return failure("read_failed", path, "Could not read the project's workstreams or teams.");
+  }
+  try {
+    confirmed?.admit?.();
+    await recheckRoot();
+    const directory = await flowDirectory(root, true);
+    const expectedDir = parent ?? await lstat(directory.path);
+    const check = async () => {
+      await checkSelection?.(root, id, flow, original?.flow);
+      await recheckRoot();
+      const settings = await readFactorySettings(root);
+      const dir = await lstat((await flowDirectory(root)).path);
+      if (!settings.ok || settings.revision !== revision || dir.dev !== expectedDir.dev || dir.ino !== expectedDir.ino) throw stale;
+      if (original) {
+        const latest = await readFlow(path, id);
+        if (latest && "code" in latest) {
+          damaged = latest;
+          throw stale;
+        }
+        const actual = await lstatIfPresent(path);
+        if (!latest || latest.digest !== original.digest || !actual || actual.dev !== identity?.dev || actual.ino !== identity.ino) throw stale;
+      }
+      confirmed?.admit?.();
+    };
+    if (!original) {
+      const staged = `${path}.${randomUUID()}.new`;
+      await writeAtomic(staged, body, undefined, true);
+      try {
+        await check();
+        await link(staged, path);
+        await syncDirectory(folder);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return exists();
+        throw error;
+      } finally {
+        await unlink(staged);
+      }
+    } else if (confirmed && isDeepStrictEqual(original.flow, flow)) {
+      await check();
+      return { ...project, ...flowView(original, context) };
+    } else {
+      await writeAtomic(path, body, check, !!confirmed);
+    }
+    const modifiedAt = (await lstat(path)).mtime.toISOString();
+    const digest = createHash("sha256").update(body).digest("hex");
+    return { ...project, ...flowView({ id, path, flow, modifiedAt, digest }, context) };
+  } catch (error) {
+    if (error === stale) return damaged ? { ok: false, error: damaged } : stale;
+    if (error instanceof PresetStoreError) return failure("invalid_flow", path, error.message);
+    return failure("write_failed", path, "Could not write this workstream file.");
   }
 }

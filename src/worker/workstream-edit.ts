@@ -9,7 +9,8 @@ import { validateFlow, type FlowProblem } from "../shared/workstream-validate";
 import type { OrcaAdapter } from "./adapter";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
-import { readPresets, teamFiles } from "./teams";
+import { checkFlowSelection, withCommandReferences } from "./command-references";
+import { readPresets, teamFiles, withPresetSelection } from "./teams";
 import type { EventLog } from "./event-log";
 import type { ConfirmedFlowReconcile, ReconcileResult } from "./flow-sync";
 import type { FlowSave, WorkItems } from "./work-items";
@@ -155,7 +156,7 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
       if (review && root !== review.root) return stale();
       const admit = review?.admit;
       try {
-        return await writes.items.withFlowLock(async (save, lease) => {
+        return await withPresetSelection(adapter.orca, () => withCommandReferences(root, recheck => writes.items.withFlowLock(async (save, lease) => {
           if (!lease) throw new Error("Workstream saving needs the live namespace lock.");
           await assertWorkstreamWriteAdmitted(writes.namespace, writes.stateRoot, { projectId, workstream: id });
           const op = { kind: "save" as const, id, flow };
@@ -173,7 +174,8 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
             return latest.ok ? { ok: false as const, code: "damaged" as const, message: "The workstream changed or cannot be read. Review it again." } : latest;
           }
           if (review) await review.recheck();
-          const view = await saveWorkstreamFlow(project, id, flow, flowTeamResolver(root), { baseDigest, admit });
+          const view = await saveWorkstreamFlow(project, id, flow, flowTeamResolver(root), { baseDigest, admit },
+            { recheck, checkSelection: checkFlowSelection.bind(null, adapter.orca) });
           if (!view.ok) {
             admit?.();
             const latest = await preview(project, op, baseDigest);
@@ -203,7 +205,7 @@ export function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, 
             eventError = eventError ? `${eventError} ${message}` : message;
           }
           return { ok: true as const, view, returned, eventError };
-        });
+        })));
       } catch (error) {
         return {
           ok: false as const,
