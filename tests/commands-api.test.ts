@@ -57,16 +57,18 @@ function barrier() {
   return { reached, release };
 }
 
-async function fixture(dir: string, fileMode = false) {
+async function fixture(dir: string, fileMode = false, restarting = false) {
   const root = join(dir, "project-a");
   const second = join(dir, "project-b");
   const ns = join(dir, "namespace");
   const roots = { a: root, b: second };
-  for (const checkout of Object.values(roots)) {
-    await mkdir(join(checkout, ".conductor", "workstreams"), { recursive: true });
-    await putConfig(checkout);
+  if (!restarting) {
+    for (const checkout of Object.values(roots)) {
+      await mkdir(join(checkout, ".conductor", "workstreams"), { recursive: true });
+      await putConfig(checkout);
+    }
+    await mkdir(ns, { mode: 0o700 });
   }
-  await mkdir(ns, { mode: 0o700 });
   type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
   const handlers = new Map<string, Handler>();
   let published: SettingsReview | undefined;
@@ -262,6 +264,27 @@ describe("Settings Run now", () => {
     ]);
   });
 
+  it("projects guarded interruption and refuses rerun or removal after a worker restart", async () => {
+    const preview = await pendingRun();
+    const before = await bytes(h.root);
+    h.terminal.mockRejectedValueOnce(new Error("Host response lost after dispatch."));
+    expect(await h.respond(preview)).toEqual({ ok: true, invocationId: preview.requestId });
+    const guarded = { last: { ok: false, outcome: "interrupted" }, running: { since: expect.any(String) }, guarded: true };
+    expect((await h.view()).commands.find(command => command.id === unit.id)).toMatchObject(guarded);
+    expect(h.terminal).toHaveBeenCalledTimes(1);
+
+    h.close();
+    h = await fixture(dir, false, true);
+    await h.manual.recover();
+    expect((await h.view()).commands.find(command => command.id === unit.id)).toMatchObject(guarded);
+    expect(await h.request()).toMatchObject(refused("already-running"));
+    const remove = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
+    expect(await h.propose(remove).done).toMatchObject(refused("in_use"));
+    expect(await h.respond(preview)).toMatchObject(unauthorized);
+    expect(await bytes(h.root)).toBe(before);
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
   it("shows a definite host refusal and sanitized reason only on the Board that requested the run", async () => {
     const preview = await pendingRun();
     const reason = "The Orca CLI could not start the command terminal.";
@@ -272,6 +295,7 @@ describe("Settings Run now", () => {
     expect(await h.status(preview, anotherBoard)).toMatchObject(refused("not_found"));
     await h.manual.recover();
     expect(await h.results.running("a", "unit")).toBeNull();
+    expect((await h.events.list()).events.filter(event => event.kind === "command").map(event => event.action)).toEqual(["finished"]);
     expect(await h.status(preview)).toEqual(status);
     expect((await h.view()).commands[0]?.last).not.toHaveProperty("reason");
     expect(await h.respond(preview)).toMatchObject(unauthorized);
