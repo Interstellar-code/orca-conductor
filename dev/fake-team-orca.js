@@ -44,7 +44,9 @@
 
   const scenario = params.get("scenario");
   const roleScenarios = ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"];
-  const roleScenario = roleScenarios.includes(scenario);
+  const picker = scenario?.startsWith("picker-");
+  const roleScenario = picker || roleScenarios.includes(scenario);
+  window.__commandRequests = [];
   const fallbackScenario = scenario?.startsWith("role-fallback");
   const roleTeam = JSON.parse(FILES.rich);
   if (fallbackScenario) {
@@ -52,7 +54,9 @@
     role.model = scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5";
     if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
   }
-  if (roleScenario) {
+  if (picker) {
+    roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "" };
+  } else if (roleScenario) {
     const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
     roleTeam.roles[0].agent = roleAgent;
     if (scenario === "role-mcp-missing") roleTeam.roles[0].mcp = { mode: "add", names: ["codegraph"] };
@@ -135,6 +139,25 @@
     entries, sharedSkillNames: [],
   };
   const fixtures = {
+    "api.commands": (input) => {
+      if (window.__commandsWorker) return window.__commandsWorker("api.commands", input);
+      const projectId = input.projectId ?? (focused ? "p1" : null);
+      if (!projectId || scenario === "picker-project-unavailable") return { ok: false, error: { code: "no_project", message: "Select a local project first." } };
+      return { ok: true, projectId, root: projectId === "p2" ? "/Users/me/code/web-app" : "/private/tmp/orca-new/proj",
+        revision: "fixture", live: false, capabilities: { runNow: false, runNowReason: "unauthorized", resultFile: false },
+        commands: [{ id: "unit", name: "Unit tests", line: "npm run unit", scope: null, timeoutMinutes: 10,
+          options: { judge: "exit", resultFile: false }, running: null, usedBy: [], last: scenario === "picker-last-run-none" ? null :
+            { ok: true, outcome: "passed", exitCode: 0, durationMs: 9000, at: "2026-12-08T15:00:00Z", trigger: "manual", actor: "user", from: "settings" } }] };
+    },
+    "api.openBoard": (input) => {
+      if (window.__openBoardWorker) return window.__openBoardWorker(input);
+      if (scenario === "picker-open-failure") return { ok: false, error: { code: "host_failed", message: "Board refused" } };
+      const board = new URL("board-harness.html", location.href);
+      board.searchParams.set("scenario", "commands");
+      board.searchParams.set("route", JSON.stringify(input.route));
+      window.open(board.href);
+      return { ok: true };
+    },
     // Orca's model list for an agent, as the worker answers it (a sample of what Orca 1.4.274 listed).
     "api.agentModels": (input) => (fallbackScenario ? { source: "orca", listing: false, models: (input.agent === "claude"
       ? [["claude-haiku-5-5", "Haiku 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"]]
@@ -199,6 +222,7 @@
     plugin: {
       request(name, input) {
         window.__calls.push({ name, input });
+        if (name === "api.commands" || name === "api.openBoard") window.__commandRequests.push({ name, input });
         const fixture = fixtures[name];
         return new Promise((resolve, reject) => setTimeout(() => {
           try {
