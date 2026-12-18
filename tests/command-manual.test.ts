@@ -109,6 +109,21 @@ describe("ManualCommands", () => {
     expect(term.adapter.runInTerminal).not.toHaveBeenCalled();
   });
 
+  it("keeps a recovered pre-call fence guarded without inventing dispatch", async () => {
+    const id = "inv-fence-only";
+    await results.reserve(context(id));
+    await results.revise(id, entry => { entry.dispatching = true; });
+
+    const restarted = manual();
+    await restarted.recover();
+    await restarted.recover();
+    expect(await results.lastResult("p", "check")).toMatchObject({ ok: false, outcome: "interrupted" });
+    expect((await results.executions()).map(entry => entry.context.invocationId)).toEqual([id]);
+    expect((await commandEvents()).some(event => event.action === "started")).toBe(false);
+    await expect(restarted.runCommandManual(snapshot("inv-fence-retry"))).rejects.toMatchObject({ code: "already-running" });
+    expect(term.adapter.runInTerminal).not.toHaveBeenCalled();
+  });
+
   it("refuses a launch cancelled before dispatch and leaves the journal clean", async () => {
     await expect(manual().runCommandManual(snapshot("inv-cancel", async () => false)))
       .rejects.toMatchObject({ code: "launch-cancelled" });
@@ -199,17 +214,48 @@ describe("ManualCommands", () => {
     expect((await commandEvents()).map((e) => e.action)).toEqual(["finished", "started"]);
   });
 
-  it("keeps an ambiguous acceptance reserved and unknown, never re-running the host", async () => {
+  it("persists one ordered start/end pair after an ambiguous host call and journal restart", async () => {
+    const id = "inv-ambiguous";
+    const dispatchAt = new Date(nowMs).toISOString();
+    const record = writer.recordOnce;
+    writer = { recordOnce: async (key, event, at) => {
+      if (event.action === "started") throw new Error("event journal unavailable");
+      return record(key, event, at);
+    } };
     const owner = manual();
-    vi.mocked(term.adapter.runInTerminal).mockRejectedValueOnce(new Error("host down after dispatch"));
-    await expect(owner.runCommandManual(snapshot("inv-ambiguous"))).resolves.toEqual({ invocationId: "inv-ambiguous" });
-    expect(await owner.status("inv-ambiguous")).toMatchObject({ state: "finished",
-      reason: "Launch outcome unknown. The command may still be running." });
-    expect(await results.lastResult("p", "check")).toMatchObject({ outcome: "interrupted", ok: false });
+    vi.mocked(term.adapter.runInTerminal).mockImplementationOnce(async () => {
+      nowMs += 250;
+      throw new Error("host down after dispatch");
+    });
+    await expect(owner.runCommandManual(snapshot(id))).resolves.toEqual({ invocationId: id });
     await owner.recover();
-    expect((await results.executions()).map(({ context: c }) => c.invocationId)).toEqual(["inv-ambiguous"]);
+    expect(await commandEvents()).toEqual([]);
+    owner.stop();
+
+    results = new CommandResults(ns, () => nowMs, root);
+    events = new EventLog(ns, { stateRoot: root });
+    writer = { recordOnce: (key, event, at) => events.appendOnce(key, event, at) };
+    const restarted = manual();
+    await restarted.recover();
+    nowMs += 60_001;
+    await restarted.recover();
+    expect(await restarted.status(id)).toMatchObject({ state: "finished",
+      reason: "Launch outcome unknown. The command may still be running.",
+      result: { outcome: "interrupted", ok: false } });
+    const last = await results.lastResult("p", "check");
+    expect(last).toMatchObject({ outcome: "interrupted", ok: false });
+    expect(await pair()).toEqual([["started", null, dispatchAt], ["finished", "interrupted", last!.at]]);
+    for (const event of await commandEvents()) {
+      expect(event).toMatchObject({ projectId: "p", actor: "user", data: {
+        trigger: "manual", from: "settings", commandId: "check", invocationId: id,
+      } });
+    }
+    await expect(restarted.runCommandManual(snapshot(id))).rejects.toMatchObject({ code: "already-running" });
+    await expect(restarted.runCommandManual(snapshot("inv-ambiguous-retry"))).rejects.toMatchObject({ code: "already-running" });
+    expect((await results.executions()).map(entry => entry.context.invocationId)).toEqual([id]);
     expect(term.adapter.runInTerminal).toHaveBeenCalledTimes(1);
-    expect((await commandEvents()).map((e) => e.action)).toEqual(["finished"]);
+    expect(term.adapter.readTerminal).not.toHaveBeenCalled();
+    expect(term.adapter.closeTerminal).not.toHaveBeenCalled();
   });
 
   it("establishes actual cancellation only from a host stop receipt on a dead terminal", async () => {
