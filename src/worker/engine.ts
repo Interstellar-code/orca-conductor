@@ -403,10 +403,12 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         decided.operationId = `owner-decision:${owner.operationId}`;
         decided.data = { ...decided.data, operationId: owner.operationId };
       }
-      if (command && result.state !== observed) result.events.unshift({ operationId: `${command.effectId}:exit-command:finished`, at,
+      if (command && signal.type === "exit-result" && result.state !== observed) result.events.unshift({
+        operationId: `${command.effectId}:exit-command:finished`, at,
         kind: "command", action: command.timedOut ? "timed-out" : "finished", actor: "conductor",
-        text: signal.type === "exit-result" ? signal.detail : command.command, runId: flow?.awaiting?.runId,
-        data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs } });
+        text: signal.detail, runId: flow?.awaiting?.runId,
+        data: { command: command.command, exitCode: command.exitCode, durationMs: command.durationMs,
+          ...(command.fileVerdict && { fileVerdict: signal.result }) } });
       if (input.type === "resume" && result.state?.pendingHandoff && flow?.held) {
         result.state = { ...result.state, pendingHandoff: { ...result.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
       }

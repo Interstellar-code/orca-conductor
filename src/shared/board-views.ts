@@ -280,7 +280,7 @@ export interface ItemNow {
   stage?: string | null;
 }
 export interface ArchiveCriterion { index: number; text: string; verdict: { met: boolean | null; evidence: string } | null }
-export interface ArchiveDecision { at: string; text: string; result: "pass" | "fail" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" }
+export interface ArchiveDecision { at: string; text: string; result: "pass" | "fail" | "unclear" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" | "result file" }
 export interface ArchiveTimelineEntry { at: string; text: string }
 export interface ArchiveDetail {
   row: ArchiveRow;

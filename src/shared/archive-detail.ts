@@ -62,17 +62,23 @@ export function decisionsOf(events: readonly { at: string; actor: string; kind: 
   for (const event of events) {
     if (event.actor === "jev" || event.kind === "decision") continue;
     let verdict: ArchiveDecision["result"] | null = null;
+    let by: ArchiveDecision["by"] = "you";
     if (event.kind === "you") {
       if (event.action === "gate-approved") verdict = "approved";
       else if (event.action === "gate-sent-back") verdict = "sent back";
       else if (event.action === "taken-over") verdict = "cancelled";
     } else if (event.kind === "conductor" && event.action === "escalated") verdict = "escalated";
     else if (event.kind === "command") {
+      const { fileVerdict, exitCode } = event.data ?? {};
+      by = fileVerdict === undefined ? "exit code" : "result file";
       if (event.action === "warned") verdict = "warned";
       else if (event.action === "timed-out") verdict = "cancelled";
-      else if (event.action === "finished" && typeof event.data?.exitCode === "number") verdict = event.data.exitCode === 0 ? "pass" : "fail";
+      else if (event.action === "finished") {
+        if (fileVerdict === "pass" || fileVerdict === "fail" || fileVerdict === "unclear") verdict = fileVerdict;
+        else if (fileVerdict === undefined && typeof exitCode === "number") verdict = exitCode === 0 ? "pass" : "fail";
+      }
     }
-    if (verdict) result.push({ at: event.at, text: event.text, result: verdict, by: event.kind === "command" ? "exit code" : "you" });
+    if (verdict) result.push({ at: event.at, text: event.text, result: verdict, by });
   }
   return result;
 }
