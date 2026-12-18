@@ -45,7 +45,8 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
   "pauseAsOwner", "resume", "returnToFactory", "gateDecide", "retry", "reopen",
 ];
-const panelOnlyFactoryActions = ["gateDecide", "retry", "reopen", "returnToFactory"] as const;
+const panelOnlyGateActions = ["gateDecide", "retry", "reopen", "returnToFactory"] as const;
+const panelOnlyFactoryActions = [...panelOnlyGateActions, "commandRunNow"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
 type OwnerHandlerName = keyof OwnerApi;
 const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
@@ -304,6 +305,10 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     gateDecide: { ...gate, decision: "changes", note: "Needs test" },
     retry: { ...gate, escalatedAt: startedAt },
     reopen: { ...gate, actionId: "act-1" },
+    commandRunNow: {
+      projectId: "repo", requestId: "11111111-1111-4111-8111-111111111111",
+      token: "22222222-2222-4222-8222-222222222222", approve: true,
+    },
   };
 }
 
@@ -444,6 +449,7 @@ describe("layer 3: the code comes from the verified panel only", () => {
       const opened = await registry.request({ action, input: inputs[action] });
       if (panelOnlyFactoryActions.some((panelOnly) => action === panelOnly)) {
         expect(opened, `${action} must refuse the CLI challenge`).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+        if (action === "commandRunNow") expect(await pending()).toEqual([]);
         continue;
       }
       expect(opened, `${action} should open a challenge`).toMatchObject({ ok: true });
@@ -474,7 +480,7 @@ describe("layer 3: the code comes from the verified panel only", () => {
 
   it("uses the verified panel for factory gate actions and the frozen CLI challenge for Resume", async () => {
     const inputs = await sampleInputs();
-    for (const action of panelOnlyFactoryActions) {
+    for (const action of panelOnlyGateActions) {
       expect(await panel(action, inputs[action], foreignCaller)).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
       expect(effectSpies[action]).not.toHaveBeenCalled();
       expect(await panel(action, inputs[action])).toMatchObject({ ok: true });
