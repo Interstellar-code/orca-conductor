@@ -486,9 +486,10 @@ describe("runner integration", () => {
     harness(fileAccess);
     const first = automatedContext();
     const next = automatedContext({ runId: "RAABBCCDD", commandId: "another" });
+    const otherRunner = new CommandRunner(adapter, () => now, new CommandResults(stateDir, () => now, root, fileAccess));
     const [one, two] = await Promise.all([
       runner.start({ path: worktree, projectRoot: checkout, commandId: "verify", context: first }),
-      runner.start({ path: worktree, projectRoot: checkout, commandId: "another", context: next }),
+      otherRunner.start({ path: worktree, projectRoot: checkout, commandId: "another", context: next }),
     ]);
     const onePath = join(worktree, ...one.resultLocator!.segments, "result.json");
     const twoPath = join(worktree, ...two.resultLocator!.segments, "result.json");
@@ -499,7 +500,7 @@ describe("runner integration", () => {
     await writeFile(twoPath, '{"ok":true}');
     adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${one.token}] exit 0`, `[conductor:cmd:${two.token}] exit 1`]);
     expect(await runner.poll(one, false)).toMatchObject({ exitCode: 0, fileVerdict: "fail" });
-    expect(await runner.poll(two, false)).toMatchObject({ exitCode: 1, fileVerdict: "pass" });
+    expect(await otherRunner.poll(two, false)).toMatchObject({ exitCode: 1, fileVerdict: "pass" });
     expect(adapter.runInTerminal).toHaveBeenCalledTimes(2);
   });
 
