@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "conductor-spike-evidence",
+  "name": "Conductor Evidence Spike",
+  "version": "0.1.0",
+  "description": "Temporary owner-run probes for evidence and test-key storage.",
+  "engines": { "orca": ">=1.4.311" },
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "contributes": {
+    "panels": [{ "id": "evidence-spike", "title": "Evidence Spike", "icon": "activity", "entry": "panel.html" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "secrets:own" }
+  ]
+}
