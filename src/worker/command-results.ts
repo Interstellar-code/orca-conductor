@@ -503,8 +503,8 @@ export class CommandResults {
     }
     for (const { context, since, uncertain } of state.active) if (context.projectId === projectId) {
       const row = rows.get(context.commandId) ?? { last: null, running: null };
-      row.running = { since };
       if (uncertain) row.guarded = true;
+      else row.running = { since };
       rows.set(context.commandId, row);
     }
     if (prune && present) await this.update(current => {
