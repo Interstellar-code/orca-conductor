@@ -25,7 +25,8 @@ export function commandDefinitions(scenario: string): FactoryCommand[] {
   if (["commands-result-file", "commands-file-runtime-unavailable"].includes(scenario)) unit.resultFile = true;
   return [unit, { id: "release", name: "Release check", line: "./scripts/release-check.sh", scope: "development", timeoutMinutes: 5 },
     { id: "e2e", name: "End-to-end tests", line: "npm run e2e", scope: null, timeoutMinutes: 20 },
-    { id: "links", name: "Check links", line: "npm run links", scope: null, timeoutMinutes: 3 }];
+    { id: "links", name: "Check links", line: "npm run links", scope: null, timeoutMinutes: 3 },
+    { id: "lint", name: "Lint", line: "npm run lint", scope: null, timeoutMinutes: 5 }];
 }
 
 const outcomes: Record<string, LastResult["outcome"]> = {
@@ -33,7 +34,7 @@ const outcomes: Record<string, LastResult["outcome"]> = {
   "commands-unclear": "unclear", "commands-cancelled": "cancelled", "commands-interrupted": "interrupted",
 };
 export function commandResult(scenario: string, id: string): LastResult | null {
-  if (scenario === "picker-last-run-none" || scenario === "commands-never-run" || id === "links") return null;
+  if (scenario === "picker-last-run-none" || scenario === "commands-never-run" || id === "links" || id === "lint") return null;
   const outcome = id === "unit" ? outcomes[scenario] ?? "passed" : id === "release" ? "failed" : "timed-out";
   return { outcome, ok: outcome === "passed", exitCode: outcome === "passed" ? 0 : outcome === "failed" ? 1 : null,
     durationMs: outcome === "timed-out" ? 600000 : outcome === "failed" ? 4000 : 9000,

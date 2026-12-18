@@ -14,11 +14,12 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   const settings = { ...base.settings, commands: commandDefinitions(scenario) };
   const results = new Map(settings.commands.map(({ id }) => [id, commandResult(scenario, id)]));
   let revision = base.revision;
-  let damaged = false;
+  let damaged = scenario === "commands-cold-damaged";
+  let damageAfterRead = scenario === "commands-file-damaged";
   let readError = scenario === "commands-error";
   let saveError = scenario === "commands-save-fails" || scenario === "commands-save-stale";
   let loading = scenario === "commands-loading";
-  let release;
+  const releases = [];
   let save;
   let run;
   let running = scenario === "commands-running" ? "unit" : null;
@@ -89,7 +90,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
       changed();
     },
     damage() { damaged = true; changed(); },
-    recover() { damaged = readError = loading = false; release?.(); changed(); },
+    recover() { damaged = readError = loading = false; releases.splice(0).forEach(resolve => resolve()); changed(); },
   };
   return {
     rows,
@@ -97,9 +98,12 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
       : structuredClone({ ...base, revision, settings }),
     async request(name, input) {
       if (name === "api.commands") {
-        if (loading) await new Promise(resolve => { release = resolve; });
+        if (loading) await new Promise(resolve => releases.push(resolve));
         if (readError || damaged) return failure(damaged ? "file" : "error", "Could not read the commands.");
-        if (scenario === "commands-file-damaged") setTimeout(() => window.__commands.damage(), 200);
+        if (damageAfterRead) {
+          damageAfterRead = false;
+          setTimeout(() => window.__commands.damage(), 200);
+        }
         return { ok: true, projectId, root, revision, live: scenario === "commands-jev-on",
           capabilities: { resultFile, runNow, runNowReason: runNow ? null : "unauthorized" }, commands: rows() };
       }

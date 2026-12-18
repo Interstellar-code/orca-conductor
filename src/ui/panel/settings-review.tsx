@@ -17,7 +17,10 @@ function ReviewCard({ review, scope, answer, busy }: {
     <div className="small muted" title={review.root}>{review.projectName} · {review.file}</div>
     {review.changes.map((change, index) => <div key={index} className="stack">
       <span>{change.section} › {change.label}</span>
-      <span><s className="muted">{change.oldValue}</s> → <strong>{change.newValue}</strong></span>
+      {change.section === "Commands" ?
+        <div className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          <div className="muted">{change.oldValue}</div><div>→ <strong>{change.newValue}</strong></div>
+        </div> : <span><s className="muted">{change.oldValue}</s> → <strong>{change.newValue}</strong></span>}
     </div>)}
     {!matches && <Banner tone="warn">Select This project to review these changes.</Banner>}
     <div className="row wrap">
