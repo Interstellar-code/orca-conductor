@@ -1,9 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decisionsOf } from "../src/shared/archive-detail";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
+import { createCommandResultFiles } from "../src/worker/command-result-file";
 import { CommandResults } from "../src/worker/command-results";
 import { CommandRunner, type CommandContext } from "../src/worker/commands";
 import { createEngine, createStageObserver, type EngineDeps, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
@@ -11,6 +15,7 @@ import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { WorkItems } from "../src/worker/work-items";
+import { readWorkstreams } from "../src/worker/workstreams";
 
 const initial = "2026-11-30T23:59:00.000Z";
 const later = "2026-12-01T00:01:00.000Z";
@@ -216,6 +221,92 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
   expect(await reopenResults().observation(command, receipt.handle)).toBeUndefined();
   expect(await reopenResults().lastResult(projectId, "verify")).toMatchObject(newest);
 });
+
+const verdictCases = [
+  { name: "exit 0 with file failure", exitCode: 0, fileVerdict: "fail", script: `printf '{"ok":false}' > "$CONDUCTOR_RESULT_FILE"` },
+  { name: "exit 7 with file pass", exitCode: 7, fileVerdict: "pass", script: `printf '{"ok":true}' > "$CONDUCTOR_RESULT_FILE"` },
+  { name: "exit 0 with missing result", exitCode: 0, fileVerdict: "unclear" },
+  { name: "exit 0 with unsafe result", exitCode: 0, fileVerdict: "unclear", script: `ln -s absent "$CONDUCTOR_RESULT_FILE"` },
+  { name: "legacy exit 0", exitCode: 0 },
+  { name: "legacy exit 7", exitCode: 7 },
+] as const;
+
+for (const trigger of ["block", "exit"] as const) {
+  it.each(verdictCases)(`${trigger} command: projects $name through the event readers`, async scenario => {
+    const fileVerdict = "fileVerdict" in scenario ? scenario.fileVerdict : undefined;
+    const { exitCode } = scenario;
+    const expected = fileVerdict ?? (exitCode === 0 ? "pass" : "fail");
+    const runId = "R00000001";
+    const team = PRESET_TEAMS.find(({ id }) => id === "plan-build")!;
+    const stage = { ...work, team: `preset:${team.id}`, exit: { by: "command", command: "verify" } };
+    const check = { ...cmdRun, mode: "check", oneOff: undefined, command: "verify" };
+    const flow = FlowSchema.parse({ version: 1, name: "Verdicts", color: "#123456",
+      blocks: [intake, stage, gate, check, end, { ...end, id: "failed", title: "Check failed" }],
+      links: [link("in", stage.id), link(stage.id, gate.id), link(gate.id, check.id, "approved"),
+        link(gate.id, stage.id, "changes"), link(check.id, end.id, "yes"), link(check.id, "failed", "no")] });
+    const project = makeProject({ verdicts: { flow } });
+    project.settings.commands = [{ id: "verify", name: "Verify", scope: null, timeoutMinutes: 5,
+      line: `${"script" in scenario ? `${scenario.script}\n` : ""}exit ${exitCode}`,
+      ...(fileVerdict && { resultFile: true }) }];
+    const flows = join(root, ".conductor", "workstreams");
+    const worktree = join(root, "worktree");
+    await Promise.all([mkdir(flows, { recursive: true }), mkdir(worktree, { mode: 0o700 }), mkdir(namespace, { mode: 0o700 })]);
+    await writeFile(join(flows, "verdicts.flow.json"), JSON.stringify(flow));
+    await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
+
+    const files = fileVerdict && await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
+      checkouts: async () => [root], verifyRun: async (context, path) => context.runId === runId && path === worktree });
+    if (fileVerdict && !files) throw new Error("Pinned result-file capability unavailable on the test host.");
+    const results = new CommandResults(namespace, () => Date.parse(now), root, files);
+    let screen = "";
+    const adapter = {
+      runInTerminal: vi.fn(async (cwd: string, line: string) => {
+        screen = execFileSync("sh", ["-c", line], { cwd, encoding: "utf8" });
+        return "verify-terminal";
+      }),
+      readTerminal: async () => now === initial ? [] : [screen],
+      terminalAlive: async () => true,
+      closeTerminal: async () => {},
+    };
+    const runner = new CommandRunner(adapter, () => Date.parse(now), results);
+    const engine = createEngine({ items, state, writer, project: async () => project, clock: () => now,
+      observe: createStageObserver({ runs: { allRuns: () => [], get: () => undefined, lead: () => undefined },
+        terminalAlive: adapter.terminalAlive, commands: runner }),
+      start: async ({ item, effect }) => {
+        if (effect.type === "start-stage") return { ...stageLaunch(), workspacePath: worktree };
+        return { kind: "command", handle: await runner.start({ path: worktree, projectRoot: root, commandId: "verify",
+          workstream: "verdicts", context: { projectId, commandId: "verify", invocationId: effect.id, trigger, runId,
+            actor: "conductor", resultPolicy: "configured" },
+          claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit } }) };
+      },
+    });
+    const item = await route("verdicts", trigger === "exit" ? stage.id : check.id);
+    await engine.tick();
+    if (trigger === "exit") {
+      await engine.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId,
+        outcome: "done", by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at: now });
+      await engine.tick();
+    }
+    expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+    now = later;
+    await engine.tick();
+
+    const label = trigger === "block" ? check.title : "verify";
+    const text = fileVerdict ? `${label} result file: ${expected} (exit ${exitCode})` : `${label} exited ${exitCode}`;
+    const completed = await eventsOf(item.id, "command", "finished");
+    expect(completed).toHaveLength(1);
+    expect(completed[0]).toMatchObject({ text, data: { exitCode }, ...(trigger === "exit" && { runId }) });
+    if (fileVerdict) expect(completed[0]?.data?.fileVerdict).toBe(fileVerdict);
+    else expect(completed[0]?.data).not.toHaveProperty("fileVerdict");
+    expect(decisionsOf(completed)).toEqual([{ at: later, text, result: expected, by: fileVerdict ? "result file" : "exit code" }]);
+
+    const { workstreams: [projected] } = await readWorkstreams({ ok: true, root, projectId, projectName: "Verdicts" },
+      { items: [(await items.get(item.id))!], runs: [], presets: [{ ...team, updatedAt: initial }], eventLog: log });
+    expect(projected?.problems).toEqual([]);
+    expect(projected?.blocks.find(({ id }) => id === check.id)?.last)
+      .toEqual(trigger === "block" ? { ok: expected === "pass", text, at: later } : null);
+  });
+}
 
 describe("F8 event ledger (table-driven per Design events table)", () => {
   type Row = {
