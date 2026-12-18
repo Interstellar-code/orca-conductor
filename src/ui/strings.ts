@@ -1443,7 +1443,7 @@ export const STRINGS = {
      "waiting": "Waiting for confirmation in the Conductor sidebar.",
      "running": "running…",
      "interrupted": "interrupted",
-     "guarded": "The command may still be running. Its outcome is unknown. Run now and Remove are blocked.",
+     "guarded": "The command may still be running. Its outcome is unknown. Run now, workstream commands, stage exits and role starts cannot run it again. You cannot remove it.",
      "cancel": "Cancel request",
      "refused": "Command not started: {{reason}}.",
      "lost": "This request is no longer available. Check the command’s status in Settings.",
