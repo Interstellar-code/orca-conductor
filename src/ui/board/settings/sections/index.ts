@@ -7,6 +7,8 @@ import { Automations } from "./automations";
 import { Agents } from "./agents";
 import { Archive } from "./archive";
 import { Capacity } from "./capacity";
+import { Commands } from "./commands";
+import type { BoardRoute, CommandsView } from "../../../../shared/board-views";
 import { Decisions } from "./decisions";
 import { Gates } from "./gates";
 import { Intake } from "./intake";
@@ -21,6 +23,10 @@ export interface SettingsSectionProps {
   hasWorkstreams: boolean;
   draft: SettingsDraft;
   disabled: boolean;
+  route?: BoardRoute;
+  readOnly?: boolean;
+  refreshSettings?(): void;
+  commandCache?: { current: Extract<CommandsView, { ok: true }> | null };
 }
 
 export interface SettingsSection {
@@ -45,6 +51,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "notifications", title: SETTINGS_TITLES.notifications!, group: "factory", Component: props => createElement(Notifications, { ...props, hasQuietHours: isRegistered("automations") }) },
   { id: "agents", title: SETTINGS_TITLES.agents!, group: "agents-tools", Component: Agents },
   { id: "skills", title: SETTINGS_TITLES.skills!, group: "agents-tools", Component: Skills },
+  { id: "commands", title: SETTINGS_TITLES.commands!, group: "agents-tools", Component: Commands },
   { id: "gates", title: SETTINGS_TITLES.gates!, group: "safety", Component: Gates },
   { id: "decisions", title: SETTINGS_TITLES.decisions!, group: "safety", Component: Decisions },
 ];

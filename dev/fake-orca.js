@@ -6,7 +6,8 @@
   const workstreamReview = params.get("review") === "workstream";
   const settingsReview = params.get("review") === "settings";
   const commandReview = params.get("review") === "command";
-  const boardProject = commandReview || workstreamReview || (settingsReview && !params.has("demo"));
+  const sampleCommand = (commandReview || settingsReview && params.has("command")) && !window.__settingsWorker && !window.__commandsWorker;
+  const boardProject = !sampleCommand && (commandReview || workstreamReview || (settingsReview && !params.has("demo")));
   window.__commandRequests = [];
   let answered = false;
   const commandLine = "  printf '%s\\n' \"build 'one'\"\n  npm run unit  \n";
@@ -867,7 +868,7 @@
           if (window.__commandsWorker) return window.__commandsWorker(name, input);
           if (commandReview && window.__settingsWorker) return window.__settingsWorker(name, input);
           if (name === "api.pendingCommandRun") return commandReview && !answered ? {
-            projectId: "web", requestId: "preview", token: "fixture", expiresAt: Date.now() + 60000,
+            projectId: "project", requestId: "preview", token: "fixture", expiresAt: Date.now() + 60000,
             cwd: "/fixtures/web", name: "Unit tests", line: commandLine, timeoutMinutes: 10, scope: null,
             resultPath: params.has("file") ? "/fixtures/private/preview/result.json" : null,
           } : null;
@@ -879,7 +880,7 @@
         if (settingsReview && params.has("command") && !window.__settingsWorker) {
           if (name === "api.settingsReview") {
             if (answered) return false;
-            reviewListeners.get("settings-review")?.({ projectId: "web", projectName: "web", root: "/fixtures/web",
+            reviewListeners.get("settings-review")?.({ projectId: "project", projectName: "web", root: "/fixtures/web",
               file: "/fixtures/web/.conductor/factory.json", token: "fixture", expiresAt: Date.now() + 60000,
               changes: [{ section: "Commands", label: "Command", oldValue: "npm test", newValue: commandLine }] });
             return true;

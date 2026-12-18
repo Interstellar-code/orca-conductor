@@ -13,6 +13,7 @@ import { useFactoryHeader } from "./header-state";
 import { InboxReviewPanel } from "./inbox-review";
 import { WorkstreamReviewPanel } from "./workstream-review";
 import { SettingsReviewPanel } from "./settings-review";
+import { CommandReviewPanel } from "./command-review";
 import { OpenFactory } from "./open-factory";
 import { inWorkspace } from "./runs";
 import { StopAvailability, StopReviewCard } from "./stop-run";
@@ -194,6 +195,7 @@ export function StagedSidebar() {
           <InboxReviewPanel scope={scope} />
           <WorkstreamReviewPanel scope={scope} />
           <SettingsReviewPanel scope={scope} />
+          <CommandReviewPanel key={scope.projectId} scope={scope} />
           <BulkFactoryReviewPanel scope={scope} />
           <main className="stack sidebar-body">
             {error ? <Banner tone="error" action={<Button size="sm" onClick={refresh}>{t("app.retry")}</Button>}>{t("app.error", { error })}</Banner> : null}

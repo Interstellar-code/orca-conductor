@@ -93,7 +93,9 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
         }
       }
     };
-    if (action.type === "go" && route.tab === "settings" && action.route.tab === "settings") navigate();
+    // Ordinary settings share a patch draft. Commands use a separate, revision-bound proposal.
+    if (action.type === "go" && route.tab === "settings" && action.route.tab === "settings"
+      && route.section !== "commands" && action.route.section !== "commands") navigate();
     else guarded(navigate);
   };
   const go: BoardGo = (target, options) => move(options
