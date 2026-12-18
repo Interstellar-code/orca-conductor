@@ -21,7 +21,7 @@ export type CommandsView = CommandFailure | {
 export type CommandRunPreview = Pick<FactoryCommand, "name" | "line" | "scope" | "timeoutMinutes"> & {
   requestId: string; projectId: string; token: string; expiresAt: number; cwd: string; resultPath: string | null;
 };
-export type CommandRunStatus = { state: "pending" | "running" | "finished" | "refused"; result?: LastResult; reason?: string };
+export type CommandRunStatus = { state: "pending" | "running" | "finished" | "refused"; result?: LastResult; reason?: string; summary?: string };
 export type CommandRunAnswer = { projectId: string; requestId: string; token: string; approve: boolean };
 export type CommandRunDecision = { ok: true; invocationId: string } | { ok: true; declined: true } | { ok: false; code: string; error: string };
 
