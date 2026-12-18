@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createRun } from "../src/shared/collab";
+import { addPost, addTasks, createRun } from "../src/shared/collab";
 import type { ItemFlow, PendingEngineEffect } from "../src/shared/item-flow";
 import { workItemFile } from "../src/shared/paths";
 import { CommandRunner, type CommandClaim, type CommandContext, type CommandHandle } from "../src/worker/commands";
@@ -15,9 +15,11 @@ import { ManualCommands } from "../src/worker/command-manual";
 import { CommandResults } from "../src/worker/command-results";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { readFactorySettings } from "../src/worker/factory-settings";
+import { createRoleStartCheck } from "../src/worker/role-start-check";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
-import { WorkLockBusyError } from "../src/worker/work-lock";
+import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
 const base = { projectId: "repo", commandId: "verify", actor: "conductor" as const, resultPolicy: "exit-only" as const };
 const context: CommandContext = { ...base, invocationId: "inv-1", trigger: "block" };
@@ -265,6 +267,72 @@ for (const trigger of ["block", "exit", "rolestart"] as const) {
     expect(adapter.closeTerminal).toHaveBeenCalledTimes(polls);
   });
 }
+
+it.each(["reserve", "dispatch"] as const)("role start retries %s contention without consuming an attempt or posting fallback", async boundary => {
+  const runId = "R00000001";
+  const location = { path: root, projectRoot: root };
+  const adapter = terminal();
+  adapter.terminalAlive.mockResolvedValue(false);
+  const advance = vi.fn(async () => {});
+  const open = async () => {
+    const store = new Store(dir);
+    await store.load();
+    const journal = results();
+    const commands = new CommandRunner(adapter, () => now, journal);
+    const check = createRoleStartCheck({ store, commands, settings: readFactorySettings, advance, now: () => now });
+    return { store, journal, check };
+  };
+  const first = await open();
+  const run = createRun({ id: runId, mode: "team", workspaceId: "ws", leadAgentId: "lead", title: "Test", now: done.completedAt });
+  await first.store.create({ ...addTasks(run, [{ title: "Test", role: "tester" }], "lead", done.completedAt).run,
+    projectId: "repo", roleStart: { tester: { kind: "condition", text: "ready", check: "command", command: "verify" } } });
+  if (boundary === "dispatch") {
+    await first.check.evaluate(first.store.get(runId)!, "tester", location);
+    const handle = (await first.journal.executions())[0]?.handle;
+    if (!handle) throw new Error("Missing first role-check receipt.");
+    adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${handle.token}] exit 7`]);
+    await first.check.poll(first.store.get(runId)!, location);
+    now += 60_000;
+    await first.store.mutate(runId, current => addPost(current, { author: "lead", agentId: "lead", kind: "note",
+      text: "Ready to retry", to: [], files: [] }, new Date(now).toISOString()).run);
+    expect(first.store.get(runId)?.startChecks?.tester).toMatchObject({ state: "fail", tries: 1 });
+  }
+  const oldLaunchCount = boundary === "dispatch" ? 1 : 0;
+  const before = first.store.get(runId)!;
+  const lastResult = await first.journal.lastResult("repo", "verify");
+  advance.mockClear();
+  const whileLocked = async (attempt: () => Promise<void>) => {
+    const lock = await acquireWorkLock(dir, { stateRoot: root });
+    try { await attempt(); } finally { await lock.release(); }
+  };
+  if (boundary === "reserve") {
+    const reserve = first.journal.reserve.bind(first.journal);
+    vi.spyOn(first.journal, "reserve").mockImplementationOnce((context, claim) => whileLocked(() => reserve(context, claim)));
+  } else {
+    const dispatch = first.journal.dispatch.bind(first.journal);
+    vi.spyOn(first.journal, "dispatch").mockImplementationOnce(context => whileLocked(() => dispatch(context)));
+  }
+  await first.check.evaluate(before, "tester", location);
+  expect(adapter.runInTerminal).toHaveBeenCalledTimes(oldLaunchCount);
+  expect(advance).not.toHaveBeenCalled();
+  expect(await first.journal.lastResult("repo", "verify")).toEqual(lastResult);
+  expect(await first.journal.executions()).toEqual([]);
+
+  const restarted = await open();
+  const saved = restarted.store.get(runId)!;
+  expect(saved.startChecks?.tester).toEqual(before.startChecks?.tester);
+  expect(saved.posts).toEqual(before.posts);
+  await restarted.check.evaluate(saved, "tester", location);
+  const handle = (await restarted.journal.executions())[0]?.handle;
+  if (!handle) throw new Error("Missing role-check receipt after restart.");
+  adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${handle.token}] exit 0`]);
+  await restarted.check.poll(restarted.store.get(runId)!, location);
+  await restarted.check.poll(restarted.store.get(runId)!, location);
+  expect(adapter.runInTerminal).toHaveBeenCalledTimes(oldLaunchCount + 1);
+  expect(restarted.store.get(runId)?.startChecks?.tester).toMatchObject({ state: "pass", tries: oldLaunchCount + 1 });
+  expect(restarted.store.get(runId)?.posts).toEqual(before.posts);
+  expect(await restarted.journal.lastResult("repo", "verify")).toMatchObject({ outcome: "passed", exitCode: 0 });
+});
 
 it.each([["pass", 0], ["fail", 7], ["unclear", null]] as const)(
   "recovers persisted role state %s before terminal close without reevaluating or advancing",

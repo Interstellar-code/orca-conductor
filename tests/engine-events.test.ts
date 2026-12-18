@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import { createEngine, createStageObserver, type EngineDeps, type EngineProject,
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 import { WorkItems } from "../src/worker/work-items";
 import { readWorkstreams } from "../src/worker/workstreams";
 
@@ -221,6 +223,179 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
   expect(await reopenResults().observation(command, receipt.handle)).toBeUndefined();
   expect(await reopenResults().lastResult(projectId, "verify")).toMatchObject(newest);
 });
+
+for (const trigger of ["block", "exit"] as const) {
+  it.each(["reserve", "target", "dispatch", "dispatch cleanup", "stale intent", "restart during cleanup", "host"] as const)(
+    `${trigger} command: keeps lock contention at %s distinct from launch acceptance`,
+    async boundary => {
+      const stage = trigger === "exit" ? { ...work, exit: { by: "command", command: "verify" } }
+        : { ...cmdRun, oneOff: undefined, command: "verify", onFail: "stop" };
+      const flow = FlowSchema.parse({ version: 1, name: "Contention", color: "#123456",
+        blocks: [intake, stage, gate, end],
+        links: [link("in", stage.id), link(stage.id, gate.id), link(gate.id, end.id, "approved"), link(gate.id, stage.id, "changes")] });
+      const project = makeProject({ contention: { flow } });
+      const resultFile = boundary === "target";
+      const delaysCleanup = boundary === "dispatch cleanup" || boundary === "stale intent" || boundary === "restart during cleanup";
+      project.settings.commands = [{ id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 5, scope: null,
+        ...(resultFile && { resultFile }) }];
+      const runId = "R00000001";
+      const worktree = join(root, "worktree");
+      await mkdir(join(root, ".conductor"));
+      await mkdir(worktree, { mode: 0o700 });
+      await mkdir(namespace, { mode: 0o700 });
+      await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
+      const files = resultFile && await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
+        checkouts: async () => [root], verifyRun: async (context, path) => context.runId === runId && path === worktree });
+      if (resultFile && !files) throw new Error("Pinned result-file capability unavailable on the test host.");
+      const adapter = {
+        runInTerminal: vi.fn(async () => "verify-terminal"),
+        readTerminal: vi.fn(async (): Promise<string[]> => []),
+        terminalAlive: async () => true,
+        closeTerminal: async () => {},
+      };
+      const open = () => {
+        const saved = new WorkItems(namespace, { stateRoot: root });
+        const journal = new CommandResults(namespace, () => Date.parse(now), root, files || undefined);
+        const runner = new CommandRunner(adapter, () => Date.parse(now), journal);
+        const engine = createEngine({ items: saved, state: new FactoryState(root, namespace), writer: new FactoryWriter(saved, log, () => now),
+          project: async () => project, clock: () => now,
+          lookup: async () => ({ status: "indeterminate" }),
+          observe: createStageObserver({ runs: { allRuns: () => [], get: () => undefined, lead: () => undefined },
+            terminalAlive: adapter.terminalAlive, commands: runner }),
+          start: async ({ item, effect }) => {
+            if (effect.type === "start-stage") return { ...stageLaunch(), workspacePath: worktree };
+            const claim = { kind: "engine" as const, itemId: item.id, effectId: effect.id, visit: effect.visit };
+            const context: CommandContext = { projectId, commandId: "verify", invocationId: randomUUID(), trigger,
+              actor: "conductor", resultPolicy: "configured", runId };
+            return { kind: "command", handle: await runner.start({ path: worktree, projectRoot: root, commandId: "verify", context, claim }) };
+          },
+        });
+        return { saved, journal, engine };
+      };
+      const first = open();
+      if (boundary === "host") {
+        // Even a lock error received from inside runInTerminal must not become safe-to-retry.
+        adapter.runInTerminal.mockRejectedValueOnce(new WorkLockBusyError(join(namespace, "work.lock"), process.pid));
+      } else {
+        const whileLocked = async (attempt: () => Promise<void>) => {
+          const lock = await acquireWorkLock(namespace, { stateRoot: root });
+          try { await attempt(); } finally { await lock.release(); }
+        };
+        if (boundary === "reserve") {
+          const reserve = first.journal.reserve.bind(first.journal);
+          vi.spyOn(first.journal, "reserve").mockImplementationOnce((context, claim) => whileLocked(() => reserve(context, claim)));
+        } else if (boundary === "target") {
+          const reserveTarget = first.journal.reserveTarget.bind(first.journal);
+          vi.spyOn(first.journal, "reserveTarget").mockImplementationOnce((context, target) => whileLocked(() => reserveTarget(context, target)));
+        } else {
+          const dispatch = first.journal.dispatch.bind(first.journal);
+          vi.spyOn(first.journal, "dispatch").mockImplementationOnce(context => whileLocked(() => dispatch(context)));
+        }
+        if (delaysCleanup) {
+          const cancel = first.journal.cancelPrepared.bind(first.journal);
+          vi.spyOn(first.journal, "cancelPrepared")
+            .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)))
+            .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)));
+        }
+      }
+      const item = await route("contention", stage.id);
+      if (trigger === "exit") {
+        await first.engine.tick();
+        await first.engine.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId,
+          outcome: "done", by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at: now });
+      }
+      if (boundary === "host") await expect(first.engine.tick()).rejects.toThrow("Command launch outcome unknown");
+      else await first.engine.tick();
+      const pending = await pendingOf(item.id);
+      expect(await eventsOf(item.id, "command", "started")).toEqual([]);
+      expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
+      if (delaysCleanup) {
+        expect((await first.saved.routeSnapshot(item.id))?.launch).toMatchObject(pending);
+        expect(await first.journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
+      }
+
+      if (boundary === "host") {
+        const restarted = open();
+        await restarted.engine.tick();
+        await restarted.engine.tick();
+        expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+        expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
+        expect((await restarted.journal.snapshot(projectId)).get("verify")).toMatchObject({
+          guarded: true, running: null, last: { ok: false, outcome: "interrupted" },
+        });
+        return;
+      }
+
+      expect(adapter.runInTerminal).not.toHaveBeenCalled();
+      expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
+      expect(await first.journal.lastResult(projectId, "verify")).toBeNull();
+      if (boundary === "restart during cleanup") {
+        const restarted = open();
+        await restarted.engine.tick();
+        await restarted.engine.tick();
+        expect(adapter.runInTerminal).not.toHaveBeenCalled();
+        expect(await restarted.journal.lastResult(projectId, "verify")).toBeNull();
+        expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([
+          expect.objectContaining({ text: expect.stringMatching(/acceptance is indeterminate/i) }),
+        ]);
+        return;
+      }
+      if (delaysCleanup) {
+        const latest = await first.saved.routeSnapshot(item.id);
+        if (!latest?.launch || !latest.item.flow) throw new Error("Missing fenced launch during cleanup.");
+        if (boundary === "stale intent") {
+          // Simulate a newer write of the same identity and admission time; the revision is the only fence.
+          await first.saved.setFlowState(item.id, { ...latest.item.flow, clockFrom: later }, latest.item.status, now, {
+            expectedRevision: latest.revision, launch: latest.launch,
+          });
+          expect((await first.saved.routeSnapshot(item.id))?.revision).toBe(latest.revision + 1);
+        }
+        await state.setPaused(projectId, true, now);
+        await first.engine.tick(); // A second cancellation attempt still meets a real lock.
+        expect((await first.saved.routeSnapshot(item.id))?.launch).toEqual(latest.launch);
+        expect(await first.journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
+        expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
+        await first.engine.tick(); // Lock is now available; no fresh admission while paused.
+        if (boundary === "stale intent") {
+          expect(adapter.runInTerminal).not.toHaveBeenCalled();
+          expect(await first.journal.lastResult(projectId, "verify")).toBeNull();
+          await open().engine.tick();
+          expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([
+            expect.objectContaining({ text: expect.stringMatching(/acceptance is indeterminate/i) }),
+          ]);
+          return;
+        }
+      }
+      expect(await pendingOf(item.id)).toEqual(pending);
+      expect((await first.saved.routeSnapshot(item.id))?.launch).toBeUndefined();
+      expect(await first.journal.executions()).toEqual([]);
+
+      await state.setPaused(projectId, true, now);
+      const restarted = open();
+      await restarted.engine.recover();
+      await restarted.engine.tick();
+      expect(adapter.runInTerminal).not.toHaveBeenCalled();
+      await state.setPaused(projectId, false, now);
+      now = later;
+      await restarted.engine.tick();
+      const receipt = (await restarted.saved.routeSnapshot(item.id))?.launch?.receipt;
+      if (receipt?.kind !== "command") throw new Error("Missing command receipt after fresh admission.");
+      if (resultFile) {
+        if (!receipt.handle.resultLocator) throw new Error("Missing configured file target after fresh admission.");
+        await writeFile(join(worktree, ...receipt.handle.resultLocator.segments, "result.json"), '{"ok":true}');
+      }
+      adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${receipt.handle.token}] exit 0\n`]);
+      await restarted.engine.tick();
+      expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+      expect(await eventsOf(item.id, "command", "started")).toHaveLength(1);
+      expect(await eventsOf(item.id, "command", "finished")).toEqual([
+        expect.objectContaining({ data: expect.objectContaining({ exitCode: 0, ...(resultFile && { fileVerdict: "pass" }) }) }),
+      ]);
+      expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
+      expect(await restarted.saved.get(item.id)).toMatchObject({ flow: { block: gate.id, awaiting: { kind: "gate" } } });
+    },
+  );
+}
 
 const verdictCases = [
   { name: "exit 0 with file failure", exitCode: 0, fileVerdict: "fail", script: `printf '{"ok":false}' > "$CONDUCTOR_RESULT_FILE"` },
