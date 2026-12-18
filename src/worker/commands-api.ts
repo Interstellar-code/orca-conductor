@@ -60,7 +60,7 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
           commands: settings.commands.map(command => {
             const row = state.get(command.id);
             return { ...command, options: resolveCommandOptions(command), last: row?.last ?? null, running: row?.running ?? null,
-              usedBy: commandUses(command.id, refs) };
+              ...(row?.guarded && { guarded: row.guarded }), usedBy: commandUses(command.id, refs) };
           }) };
       });
     } catch (error) { return failure("error", error instanceof Error ? error.message : "Could not read the command history."); }
