@@ -23,7 +23,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   let save;
   let run;
   let running = scenario === "commands-running" ? "unit" : null;
-  const runNow = !["commands", "commands-disabled-untrusted", "commands-development", "commands-unknown"].includes(scenario);
+  let runNow = !["commands", "commands-disabled-untrusted", "commands-development", "commands-unknown"].includes(scenario);
   const resultFile = scenario !== "commands-file-runtime-unavailable";
   const uses = id => commandUses(id, { ...dependencies, settings });
   const rows = () => settings.commands.map(command => ({ ...command, options: resolveCommandOptions(command),
@@ -75,6 +75,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   function answerRun(reason) {
     if (run?.status.state !== "pending") throw new Error("No pending run review.");
     if (!reason) running = run.id;
+    if (reason === "unauthorized") runNow = false;
     run.status = reason ? { state: "refused", reason } : { state: "running" };
     changed();
   }
