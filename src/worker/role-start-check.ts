@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandDetail, commandVerdict } from "../shared/command-block";
 import { addPost, taskReady, type Run } from "../shared/collab";
 import { resolveCommand } from "../shared/factory-settings";
-import { CommandRefused, type CommandHandle, type CommandRunner } from "./commands";
+import { CommandRefused, CommandStartDeferred, type CommandHandle, type CommandRunner } from "./commands";
 import type { readFactorySettings } from "./factory-settings";
 import type { Store } from "./store";
 
@@ -34,6 +34,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
   // A claim without a receipt belongs to a launch in progress, unless this worker restarted.
   const launching = new Set<string>();
   const polling = new Set<string>();
+  const pendingCancellations = new Set<string>();
   const idFor = (runId: string, role: string) => `${runId}\0${role}`;
 
   async function fallback(root: string | undefined): Promise<"team-lead" | "hold"> {
@@ -68,7 +69,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
   async function evaluate(run: Run, name: string, location: Location): Promise<void> {
     const role = key(name);
     const lock = idFor(run.id, role);
-    if (launching.has(lock)) return;
+    if (launching.has(lock) || pendingCancellations.has(lock)) return;
     launching.add(lock);
     try {
       const claim: { check?: Check; commandId: string } = { commandId: "" };
@@ -94,10 +95,23 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
       const claimed = claim.check;
       if (!claimed) return;
       const commandId = claim.commandId;
-      const recordLaunch = async (handle?: CommandHandle) => {
+      const restoreCheck = (current: Run, check: Check): Run => {
+        const startChecks = { ...current.startChecks };
+        const previous = receipt(check.token)?.previous;
+        if (previous) startChecks[role] = previous;
+        else delete startChecks[role];
+        return { ...current, startChecks };
+      };
+      let deferredStop: string | undefined;
+      const recordLaunch = async (handle?: CommandHandle, deferred = false) => {
         const record = (current: Run): Run => {
           const check = current.startChecks?.[role];
           if (!check || check.state !== "running" || check.tries !== claimed.tries || check.at !== claimed.at) return current;
+          if (deferred) {
+            if (check.token !== claimed.token || (deferredStop && current.stop?.operationId !== deferredStop)) return current;
+            if (!current.stop) return current.status === "active" ? restoreCheck(current, check) : current;
+            deferredStop = current.stop.operationId;
+          }
           const token = handle && JSON.stringify({ ...receipt(check.token), handle });
           const next = token ? { ...current, startChecks: { ...current.startChecks, [role]: { ...check, detail: "Command running", token } } } : current;
           const stop = current.stop;
@@ -107,6 +121,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
             target.kind === "role-check" && target.id === id ? token ? { ...target, token } : { ...target, receipt: "gone", failure: undefined } : target) } };
         };
         const operationId = store.get(run.id)?.stop?.operationId;
+        if (deferred) deferredStop ??= operationId;
         const recorded = await store.mutate(run.id, record, { stopOperationId: operationId });
         if (recorded.stop && recorded.stop.operationId !== operationId) {
           await store.mutate(run.id, record, { stopOperationId: recorded.stop.operationId });
@@ -130,11 +145,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
               && !current.startReleased?.some((released) => key(released) === role)
               && (current.mode !== "team" || current.tasks.some((task) => task.role && key(task.role) === role && taskReady(current, task)));
             if (allowed || !check || check.state !== "running" || check.tries !== claimed.tries || check.at !== claimed.at) return current;
-            const checks = { ...current.startChecks };
-            const previous = receipt(check.token)?.previous;
-            if (previous) checks[role] = previous;
-            else delete checks[role];
-            return { ...current, startChecks: checks };
+            return restoreCheck(current, check);
           });
           return allowed;
         };
@@ -151,6 +162,15 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
             actor: "conductor", runId: run.id, resultPolicy: "configured" } : undefined });
         await recordLaunch(handle);
       } catch (error) {
+        if (error instanceof CommandStartDeferred) {
+          deferredStop = store.get(run.id)?.stop?.operationId;
+          pendingCancellations.add(lock);
+          await error.cancelRole(async () => {
+            await recordLaunch(undefined, true);
+            pendingCancellations.delete(lock);
+          });
+          return;
+        }
         if (error instanceof CommandRefused && error.code === "launch-cancelled") {
           await recordLaunch();
           return;
@@ -165,7 +185,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
     for (const [role, check] of Object.entries(run.startChecks ?? {})) {
       if (check.state !== "running") continue;
       const lock = idFor(run.id, role);
-      if (launching.has(lock) || polling.has(lock)) continue;
+      if (launching.has(lock) || polling.has(lock) || pendingCancellations.has(lock)) continue;
       polling.add(lock);
       try {
         const handle = receipt(check.token)?.handle;

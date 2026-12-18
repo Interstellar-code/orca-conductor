@@ -48,6 +48,7 @@ const stateSchema = z.strictObject({
 });
 type State = z.infer<typeof stateSchema>;
 const liveRemovals = new Set<string>();
+const journalWrites = new Map<string, Promise<void>>();
 const recoveryError = "Command removal could not be verified. History is protected; resolve the pending settings save before trying again.";
 const matches = (projectId: string, commandId: string) => (entry: { projectId: string; commandId: string }) =>
   entry.projectId === projectId && entry.commandId === commandId;
@@ -127,11 +128,22 @@ export class CommandResults {
   }
 
   private async update(work: (state: State) => boolean): Promise<void> {
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    // Local writers take turns, but each still competes for the namespace lock with other writers.
+    const run = async () => {
+      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+      try {
+        const state = await this.read();
+        if (work(state)) await writeAtomic(this.file, JSON.stringify(stateSchema.parse(state)), undefined, true);
+      } finally { await lock.release(); }
+    };
+    const previous = journalWrites.get(this.file);
+    const next = previous ? previous.then(run, run) : run();
+    journalWrites.set(this.file, next);
     try {
-      const state = await this.read();
-      if (work(state)) await writeAtomic(this.file, JSON.stringify(stateSchema.parse(state)), undefined, true);
-    } finally { await lock.release(); }
+      await next;
+    } finally {
+      if (journalWrites.get(this.file) === next) journalWrites.delete(this.file);
+    }
   }
 
   async lastResult(projectId: string, commandId: string): Promise<LastResult | null> {
@@ -215,6 +227,21 @@ export class CommandResults {
       active.splice(index, 1);
       return true;
     });
+  }
+
+  async cancelPrepared(context: CommandContext, claim?: CommandClaim): Promise<void> {
+    await this.update(({ active }) => {
+      const index = active.findIndex(row => row.owner === process.pid && row.phase === "prepared"
+        && !row.dispatching && !row.handle && !row.result && !row.observation && !row.uncertain
+        && isDeepStrictEqual(row.context, context) && isDeepStrictEqual(row.claim, claim));
+      if (index < 0) throw new Error("Command preparation no longer belongs to this launch.");
+      active.splice(index, 1);
+      return true;
+    });
+  }
+
+  persistRoleCancellation(context: CommandContext, work: () => Promise<void>): Promise<void> {
+    return this.persist(context.invocationId, work);
   }
 
   async dispatch(context: CommandContext): Promise<void> {

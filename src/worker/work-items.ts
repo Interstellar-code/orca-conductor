@@ -118,6 +118,7 @@ export interface FlowCommit {
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
   launch?: FlowLaunch;
+  cancelCommandLaunch?: Pick<FlowLaunch, "effectId" | "visit" | "at">;
   attachRunId?: string | null;
   gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
@@ -710,6 +711,18 @@ export class WorkItems {
         visit.runId = runId;
       }
       const pending = normalized?.pendingEffect;
+      if (commit?.cancelCommandLaunch) {
+        const { effectId, visit, at } = commit.cancelCommandLaunch;
+        const prior = record.flowLaunch;
+        const effect = item.flow?.pendingEffect;
+        if (!prior || prior.receipt || prior.effectId !== effectId || prior.visit !== visit || prior.at !== at
+          || item.flow?.visit !== visit || !effect || effect.id !== effectId || effect.visit !== visit || effect.started
+          || !(effect.type === "run-command" ? effect.source !== "inline" : effect.type === "evaluate-exit" && effect.how === "command")) {
+          throw new FlowRevisionMismatchError();
+        }
+        delete record.flowLaunch;
+        return true;
+      }
       const launch = commit?.launch ?? record.flowLaunch;
       const matches = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
       if (commit?.launch && !matches) throw new Error("The launch does not belong to the current effect and visit.");
