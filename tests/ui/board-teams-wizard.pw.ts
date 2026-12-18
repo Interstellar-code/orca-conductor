@@ -1,10 +1,135 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { parseTeam } from "../../src/shared/team";
-import { openBoardPage } from "./board-harness";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
+
+async function boardPicker(page: Page, width = 1400, theme: "dark" | "light" = "dark") {
+  const errors = await openBoardPage(page, { scenario: "picker-links-role-start", tab: "teams", production: true, width, theme });
+  await page.getByRole("button", { name: /plan-build.*Build/ }).click();
+  await page.getByRole("button", { name: "Edit team" }).click();
+  await page.getByLabel("Team name").fill("Build draft");
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Edit builder" }).click();
+  return { panel: page.getByRole("dialog", { name: "Edit role" }), errors };
+}
+
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) test(`F20 picker Board wizard round trip ${width} ${theme}`, async ({ page }) => {
+  const { panel, errors } = await boardPicker(page, width, theme);
+  await panel.getByLabel("Name", { exact: true }).fill("builder draft");
+  await expect(panel).toContainText("Last run: passed · exit 0 · 9s");
+  const link = panel.getByRole("link", { name: "Manage in Settings →" });
+  await expect(link).toBeVisible();
+  const name = `f20-picker-board-${width}-${theme}`;
+  await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+  await expectLook(page, panel, `${name}.png`);
+  await expectNoSideScroll(page);
+  await link.click();
+  await expect(page.getByRole("button", { name: "Back to Teams" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Commands", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Teams" }).click();
+  await expect(panel.getByLabel("Name", { exact: true })).toHaveValue("builder draft");
+  await expect(panel.getByRole("link", { name: "Manage in Settings →" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Back to Teams" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("heading", { name: "Fixed roles", exact: true })).toBeVisible();
+  await expect(page.getByText("unsaved changes", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Name/ }).click();
+  await expect(page.getByLabel("Team name")).toHaveValue("Build draft");
+  expect(errors).toEqual([]);
+});
+
+test("F20 picker guards abandoning a suspended dirty team and prevents cross-project restore", async ({ page }) => {
+  const { panel } = await boardPicker(page);
+  await panel.getByLabel("Name", { exact: true }).fill("unapplied builder");
+  await panel.getByRole("link", { name: "+ New command in Settings…" }).click();
+  await page.getByRole("tab", { name: "All projects" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Discard your changes to this team?");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByRole("button", { name: "Back to Teams" })).toBeVisible();
+  await page.getByRole("tab", { name: "All projects" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Back to Teams" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Teams", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Edit role" })).toHaveCount(0);
+  await expect(page.getByText("unapplied builder", { exact: true })).toHaveCount(0);
+});
+
+test("F20 picker preserves edited candidates alongside an unapplied role", async ({ page }) => {
+  const { panel } = await boardPicker(page);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "+ Add candidate" }).click();
+  const candidate = page.getByRole("dialog", { name: "Edit candidate" });
+  await candidate.getByRole("textbox").first().fill("candidate draft");
+  await candidate.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: /Fixed roles/ }).click();
+  await page.getByRole("button", { name: "Edit builder" }).click();
+  await panel.getByLabel("Name", { exact: true }).fill("role pending");
+  await panel.getByRole("link", { name: "+ New command in Settings…" }).click();
+  await page.getByRole("button", { name: "Back to Teams" }).click();
+  await expect(panel.getByLabel("Name", { exact: true })).toHaveValue("role pending");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await expect(page.getByRole("button", { name: "Edit candidate draft" })).toBeVisible();
+});
+
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
+  test(`F20 picker links are omitted when Commands is unavailable at ${width} ${theme}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { scenario: "picker-links-hidden", tab: "workstreams", production: true, width, theme });
+    const inspector = page.getByRole("complementary", { name: "Tests pass?" });
+    await expect(inspector.getByRole("combobox", { name: "Command" })).toBeVisible();
+    await expect(inspector.getByRole("button", { name: /Settings/ })).toHaveCount(0);
+    await expect(inspector).toMatchAriaSnapshot({ name: "f20-picker-links-hidden.aria.yml" });
+    await expectLook(page, inspector, `f20-picker-links-hidden-${width}-${theme}.png`);
+    await expectNoSideScroll(page);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("F20 picker retains source conflict after the Teams detour", async ({ page }) => {
+  const { panel } = await boardPicker(page);
+  await panel.getByLabel("Name", { exact: true }).fill("unsaved role");
+  await panel.getByRole("link", { name: "Manage in Settings →" }).click();
+  await page.evaluate(() => {
+    const fixture = (window as unknown as { __boardFixture: { changeTeam(file: string): void } }).__boardFixture;
+    fixture.changeTeam(".conductor/teams/plan-build.team.json");
+  });
+  await page.getByRole("button", { name: "Back to Teams" }).click();
+  await expect(panel.getByLabel("Name", { exact: true })).toHaveValue("unsaved role");
+  await expect(page.getByText(/This file changed outside/)).toBeVisible();
+});
+
+for (const scenario of ["picker-links", "picker-links-team-stage", "picker-last-run-none"] as const)
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) test(`F20 ${scenario} inspector round trip at ${width} ${theme}`, async ({ page }) => {
+  const errors = await openBoardPage(page, { scenario, tab: "workstreams", production: true, width, theme });
+  const inspector = page.getByRole("complementary", { name: scenario === "picker-links-team-stage" ? "Build" : "Tests pass?" });
+  await expect(inspector.getByRole("button", { name: "Manage in Settings →" })).toBeVisible();
+  const snapshot = `f20-picker-${scenario}`;
+  await expect(inspector).toMatchAriaSnapshot({ name: `${snapshot}.aria.yml` });
+  await expectLook(page, inspector, `${snapshot}${width === 1400 && theme === "dark" ? "" : `-${width}-${theme}`}.png`);
+  if (scenario === "picker-last-run-none") await expect(inspector).not.toContainText("Last run:");
+  else await expect(inspector).toContainText("Last run: passed · exit 0 · 9s");
+  const field = inspector.getByLabel(scenario === "picker-links-team-stage" ? "Stage name" : "Name", { exact: true });
+  const original = await field.inputValue();
+  await field.fill(`${original} draft`);
+  await inspector.getByRole("button", { name: "Manage in Settings →" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Discard");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(field).toHaveValue(`${original} draft`);
+  await inspector.getByRole("button", { name: "Manage in Settings →" }).click();
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Back to Workstreams" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Workstreams" }).click();
+  await expect(field).toHaveValue(original);
+  await expect(page.getByRole("button", { name: "Back to Workstreams" })).toHaveCount(0);
+  await expectNoSideScroll(page);
+  expect(errors).toEqual([]);
+});
 
 test("switching to this project asks before discarding another project's team draft", async ({ page }) => {
   await openBoardPage(page, { scenario: "all-projects", tab: "teams", production: true });

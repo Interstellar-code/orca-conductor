@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openBoardPage, BOARD_WIDTHS } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { expectLook, expectNoSideScroll, openSidebar, SIDEBAR_WIDTHS } from "./harness";
 import { multiline } from "../../dev/board-commands-fixtures";
 import { wrapLine } from "../../src/shared/command-block";
 import { setup, setupCommands } from "./settings-review-setup";
@@ -339,6 +339,20 @@ test("Commands sidebar shows the worker-resolved private file before launch", as
     expect(env.sidebarErrors).toEqual([]);
   } finally { await env.close(); await sidebar.close(); }
 });
+
+for (const width of SIDEBAR_WIDTHS) for (const theme of ["dark", "light"] as const) {
+  test(`Commands launch preview remains readable at ${width}px in ${theme}`, async ({ page }) => {
+    await openSidebar(page, { width, theme, params: { review: "command", file: "1" } });
+    const card = reviewCommand(page);
+    await expect(card).toContainText("The result file decides");
+    await expect(card).toContainText("CONDUCTOR_RESULT_FILE");
+    await expect(card.getByText("/fixtures/private/preview/result.json", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Run command" })).toBeEnabled();
+    await expect(card).toMatchAriaSnapshot({ name: "f20-owner-preview-file-fixture.aria.yml" });
+    await expectLook(page, card, `f20-owner-preview-file-fixture-${width}-${theme}.png`);
+    await expectNoSideScroll(page);
+  });
+}
 
 test("confirmed intake changes refresh the board strip", async ({ page, context }) => {
   const sidebar = await context.newPage();
