@@ -31,6 +31,8 @@ import type { DigestService } from "./digest";
 /** What the client handler needs: the panel API, the lead's last words, and a way to type into its terminal. */
 export interface ClientDeps {
   api: Api;
+  /** Unlike frame refresh, listing must never maintain history or invalidate approvals. */
+  readCommands?: Api["commands"];
   digest?: Pick<DigestService, "command">;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
@@ -726,7 +728,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         input.args.filter(arg => /^--project(?:=|$)/.test(arg)).length > 1) {
         return fail(`Use ${CLIENT_BIN} commands list [--project <id|path>] [--json].`);
       }
-      const view = await api.commands(factorySelector(request.cwd, text(flags.project)));
+      if (!deps.readCommands) return fail("The command list is unavailable.");
+      const view = await deps.readCommands(factorySelector(request.cwd, text(flags.project)));
       if (!view.ok) {
         const { code, message } = view.error;
         const reason = code === "error" ? "Could not read command history." : message;

@@ -36,7 +36,8 @@ async function directory(root: string) {
   } catch { throw new ReviewError("bad-path", "The project directory is unavailable."); }
 }
 
-export function commandReader(adapter: OrcaAdapter, results: CommandResults, onTrustLost?: () => void) {
+/** Only worker composition selects CLI reads. They neither maintain history nor sample launch authority. */
+export function commandReader(adapter: OrcaAdapter, results: CommandResults, consumer?: "cli" | (() => void)) {
   return async (input: ProjectSelector = {}): Promise<CommandsView> => {
     const parsed = selector.safeParse(input);
     if (!parsed.success) return failure("invalid", "Select one local project.");
@@ -49,12 +50,13 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, onT
         if (!config.ok) return failure("file", config.error.message);
         const { revision, settings } = config;
         const [dependencies, state] = await Promise.all([
-          readCommandDependencies(root, adapter.orca), results.snapshot(projectId, settings.commands.map(({ id }) => id)),
+          readCommandDependencies(root, adapter.orca),
+          consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id)),
         ]);
         await recheck();
         const refs = { ...dependencies, settings };
-        const runNow = trusted(adapter);
-        if (!runNow) onTrustLost?.();
+        const runNow = consumer !== "cli" && trusted(adapter);
+        if (!runNow && consumer !== "cli") consumer?.();
         return { ...project, revision, live: false, capabilities: { resultFile: fileAvailable, runNow, runNowReason: runNow ? null : "unauthorized" },
           commands: settings.commands.map(command => {
             const row = state.get(command.id);
