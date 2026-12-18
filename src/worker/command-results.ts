@@ -30,6 +30,8 @@ const activeSchema = z.strictObject({
   phase: z.enum(["prepared", "dispatching", "accepted", "orphan", "closing"]).optional(),
   claim: commandClaimSchema.optional(),
   resultTarget: id.optional(),
+  // A manual call returned without a handle. The earlier dispatching fence alone is not evidence.
+  dispatchedAt: timestamp.optional(),
   observation: observationSchema.optional(), acknowledged: z.boolean().optional(),
   result: lastSchema.optional(), uncertain: z.boolean().optional(), started: z.boolean().optional(), ended: z.boolean().optional(),
 }).refine(({ context, handle, uncertain, result }) => (!handle || handle.context?.invocationId === context.invocationId)
@@ -326,7 +328,7 @@ export class CommandResults {
     await this.finish(context, result, resultOutcome(result));
   }
 
-  async finish(context: CommandContext, result: CommandResult, outcome: LastResult["outcome"], uncertain = false): Promise<void> {
+  async finish(context: CommandContext, result: CommandResult, outcome: LastResult["outcome"], uncertain = false, dispatchedAt?: string): Promise<void> {
     const { projectId, commandId, invocationId, trigger, actor, runId, from } = context;
     const at = result.completedAt ?? new Date(this.now()).toISOString();
     await this.update(({ active, latest }) => {
@@ -343,6 +345,7 @@ export class CommandResults {
       if (trigger === "manual" || uncertain || entry.handle || entry.observation || (entry.phase === "dispatching" && outcome !== "error")) {
         entry.result = value;
         entry.uncertain = uncertain;
+        if (dispatchedAt) entry.dispatchedAt = dispatchedAt;
       } else active.splice(index, 1);
       const prior = latest.find(matches(projectId, commandId));
       if (!prior) latest.push({ projectId, commandId, invocationId, result: value });
@@ -482,7 +485,7 @@ export class CommandResults {
   /** One snapshot per list. An ordinary read is never proof a prepared removal committed. */
   async snapshot(projectId: string, ids?: readonly string[]) {
     const state = await this.read();
-    const rows = new Map<string, { last: LastResult | null; running: { since: string } | null }>();
+    const rows = new Map<string, { last: LastResult | null; running: { since: string } | null; guarded?: true }>();
     const pending = (s: State) => s.removals.some(entry => entry.projectId === projectId);
     if (pending(state)) throw new Error(recoveryError);
     const present = ids && new Set(ids);
@@ -498,8 +501,11 @@ export class CommandResults {
       prune ||= !!present && !!entry.absentSince;
       rows.set(entry.commandId, { last: entry.result, running: null });
     }
-    for (const { context, since } of state.active) if (context.projectId === projectId) {
-      rows.set(context.commandId, { last: rows.get(context.commandId)?.last ?? null, running: { since } });
+    for (const { context, since, uncertain } of state.active) if (context.projectId === projectId) {
+      const row = rows.get(context.commandId) ?? { last: null, running: null };
+      row.running = { since };
+      if (uncertain) row.guarded = true;
+      rows.set(context.commandId, row);
     }
     if (prune && present) await this.update(current => {
       if (pending(current)) throw new Error(recoveryError);

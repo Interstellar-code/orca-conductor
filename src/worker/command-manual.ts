@@ -57,7 +57,7 @@ export class ManualCommands {
     inFlight.add(invocationId);
     try {
       await this.results.reserve(context);
-      let dispatched = false;
+      let dispatchedAt: string | undefined;
       try {
         const handle = await this.runner.start({ path: cwd, projectRoot: cwd, commandId: command.id, checked: command, context,
           resultPath: snapshot.resultPath,
@@ -65,17 +65,18 @@ export class ManualCommands {
             await this.results.revise(invocationId, (entry) => { entry.dispatching = true; });
             return !this.stopped && await snapshot.beforeLaunch(verifyTarget) && !this.stopped;
           },
-          onDispatch: () => { dispatched = true; } });
+          onDispatch: () => { dispatchedAt = new Date(this.now()).toISOString(); } });
         this.known.add(invocationId);
         await this.persist(invocationId, () => this.results.revise(invocationId, (entry) => { entry.handle = handle; }));
       } catch (error) {
-        if (!dispatched) {
+        if (!dispatchedAt) {
           await this.persist(invocationId, () => this.results.release(invocationId));
           throw error;
         }
         const rejected = error instanceof CommandLaunchRejected;
         await this.persist(invocationId, async () => {
-          await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: 0 }, rejected ? "error" : "interrupted", !rejected);
+          await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: 0 },
+            rejected ? "error" : "interrupted", !rejected, rejected ? undefined : dispatchedAt);
           const status = await this.status(invocationId);
           if (status?.state === "finished") this.completed.set(invocationId, { ...status,
             reason: rejected ? error.message : "Launch outcome unknown. The command may still be running." });
@@ -98,14 +99,14 @@ export class ManualCommands {
     } catch { this.log("Command journal write failed; retrying persistence only."); }
   }
 
-  private async event(entry: CommandExecution, result?: LastResult): Promise<void> {
-    const { context: { projectId, invocationId, commandId }, handle, since } = entry;
+  private async event(entry: CommandExecution, at: string, result?: LastResult): Promise<void> {
+    const { context: { projectId, invocationId, commandId } } = entry;
     const action = !result ? "started" : result.outcome === "timed-out" ? "timed-out" : "finished";
     await this.writer.recordOnce(`command:${invocationId}:${result ? "end" : "start"}`, {
       kind: "command", actor: "user", projectId, action, text: `Manual command ${result?.outcome ?? "started"}`,
       data: { trigger: "manual", commandId, from: "settings", invocationId,
         ...(result && { outcome: result.outcome, exitCode: result.exitCode, durationMs: result.durationMs }) },
-    }, result?.at ?? (handle ? new Date(handle.startedAt).toISOString() : since));
+    }, at);
   }
 
   private async resume(entry: CommandExecution, restarting: boolean): Promise<void> {
@@ -115,12 +116,12 @@ export class ManualCommands {
     if (!entry.result && !handle) {
       await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: 0 }, "interrupted", true);
     }
-    let startRecorded = entry.started;
-    if (handle && !startRecorded) {
+    let startPending = !entry.started && (handle ? new Date(handle.startedAt).toISOString() : entry.dispatchedAt);
+    if (startPending) {
       try {
-        await this.event(entry);
+        await this.event(entry, startPending);
         await this.results.revise(id, (current) => { current.started = true; });
-        startRecorded = true;
+        startPending = false;
       } catch {
         // An unavailable event log must not prevent a deadline check or terminal cleanup.
         this.log("Command start event pending; retrying.");
@@ -140,12 +141,10 @@ export class ManualCommands {
     const final = (await this.results.executions()).find((row) => row.context.invocationId === id);
     if (!final?.result) return;
     if (!this.completed.has(id)) this.completed.set(id, requestStatus(final));
-    if (handle) {
-      await this.runner.tryClose(handle);
-      if (!startRecorded) return;
-    }
+    if (handle) await this.runner.tryClose(handle);
+    if (startPending) return;
     if (!final.ended) {
-      await this.event(final, final.result);
+      await this.event(final, final.result.at, final.result);
       await this.results.revise(id, (current) => { current.ended = true; });
       this.changed();
     }
