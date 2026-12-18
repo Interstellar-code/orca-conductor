@@ -25,7 +25,6 @@ const failure = (code: string, message: string): CommandFailure => ({ ok: false,
 const stale = () => new ReviewError("stale", "Factory settings changed. Reload and review the command again.");
 const invalid = () => new ReviewError("invalid", "Check the command fields and try again.");
 const trusted = (adapter: OrcaAdapter) => adapter.trustedCommandOwner?.() === true;
-const fileAvailable = false;
 
 async function directory(root: string) {
   try {
@@ -57,7 +56,7 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
         const refs = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);
         if (!runNow && consumer !== "cli") consumer?.();
-        return { ...project, revision, live: false, capabilities: { resultFile: fileAvailable, runNow, runNowReason: runNow ? null : "unauthorized" },
+        return { ...project, revision, live: false, capabilities: { resultFile: consumer !== "cli" && !!results.files, runNow, runNowReason: runNow ? null : "unauthorized" },
           commands: settings.commands.map(command => {
             const row = state.get(command.id);
             return { ...command, options: resolveCommandOptions(command), last: row?.last ?? null, running: row?.running ?? null,
@@ -99,7 +98,7 @@ export function commandStorage(results: CommandResults, writer: Pick<FactoryWrit
 
 type Storage = ReturnType<typeof commandStorage>;
 type Dependencies = Awaited<ReturnType<typeof readCommandDependencies>>;
-function planChange({ command }: CommandProposal, settings: FactorySettings, dependencies: Dependencies) {
+function planChange({ command }: CommandProposal, settings: FactorySettings, dependencies: Dependencies, fileAvailable: boolean) {
   const { commands } = settings;
   const id = command.kind === "add" ? command.value.id : command.id;
   const before = commands.find(row => row.id === id);
@@ -153,7 +152,7 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
     if (!config.ok) throw new ReviewError("file", config.error.message);
     if (config.revision !== proposal.revision) throw stale();
     const deps = await readCommandDependencies(root, adapter.orca);
-    const plan = planChange(proposal, config.settings, deps);
+    const plan = planChange(proposal, config.settings, deps, !!results.files);
     if (!plan.after && await results.running(proposal.projectId, plan.id)) throw new ReviewError("in_use", "This command is still running.");
     return { deps, plan, settings: config.settings };
   }
@@ -185,7 +184,7 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
                 await recheck().catch(() => { throw stale(); });
                 const latest = await readCommandDependencies(root, adapter.orca);
                 if (!isDeepStrictEqual(deps, latest)) {
-                  planChange(command, settings, latest);
+                  planChange(command, settings, latest, !!results.files);
                   throw stale();
                 }
                 await checkRoot().catch(() => { throw stale(); });
@@ -281,15 +280,18 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     const command = config.settings.commands.find(command => command.id === id);
     if (!command) throw new ReviewError("unknown-command", "This command no longer exists.");
     if (config.revision !== revision) throw stale();
-    if (command.resultFile && !fileAvailable) throw new ReviewError("file-unavailable", "Result files are not supported by this host.");
+    if (command.resultFile && !results.files) throw new ReviewError("file-unavailable", "Result files are not supported by this host.");
     return Object.freeze(command);
   }
-  async function revalidate(snapshot: RunSnapshot) {
+  async function revalidate(snapshot: RunSnapshot, verifyTarget?: () => Promise<void>) {
     checkAuthority(snapshot.expiresAt);
     await current(snapshot);
     if (!isDeepStrictEqual(await directory(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
+    if (snapshot.command.resultFile && await results.files?.manualPath(snapshot.requestId) !== snapshot.resultPath) throw stale();
+    await verifyTarget?.();
     const command = await resolve(snapshot, snapshot.command.id, snapshot.revision);
     if (!isDeepStrictEqual(command, snapshot.command)) throw stale();
+    await current(snapshot);
     // Bind dispatch to the directory, even if an external editor moved the same settings inode into a replacement root.
     if (!isDeepStrictEqual(await directory(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
     checkAuthority(snapshot.expiresAt);
@@ -325,10 +327,11 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
         await checkRoot();
         return command;
       });
+      const requestId = randomUUID();
+      const resultPath = command.resultFile ? await results.files!.manualPath(requestId) : null;
       checkAuthority(expiresAt);
       if (context.signal?.aborted || !inspecting.delete(abort)) throw expired();
-      const requestId = randomUUID();
-      const snapshot: RunSnapshot = Object.freeze({ ...project, requestId, revision, identity, command, expiresAt, generation, resultPath: null });
+      const snapshot: RunSnapshot = Object.freeze({ ...project, requestId, revision, identity, command, expiresAt, generation, resultPath });
       const timeout = setTimeout(() => refuse(entry, "expired"), expiresAt - Date.now());
       timeout.unref?.();
       const entry: PendingRun = { snapshot, board, tokens: new Map(), clear() {
@@ -382,7 +385,7 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
           await revalidate(snapshot);
           await storage.recover(snapshot);
           return manual.runCommandManual({ projectId, requestId, command: snapshot.command, cwd: snapshot.identity.cwd,
-            resultPath: snapshot.resultPath, beforeLaunch: async () => { await revalidate(snapshot); return true; } });
+            resultPath: snapshot.resultPath, beforeLaunch: async verifyTarget => { await revalidate(snapshot, verifyTarget); return true; } });
         });
         record.status = { state: "running" };
         return { ok: true, ...accepted };

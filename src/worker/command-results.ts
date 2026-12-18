@@ -6,6 +6,7 @@ import { commandTimedOut, type CommandResult } from "../shared/command-block";
 import { resultOutcome, type LastResult } from "../shared/command-result";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { writeAtomic } from "./atomic-write";
+import type { CommandResultFiles } from "./command-result-file";
 import { commandClaimSchema, commandContextSchema, commandHandleSchema, CommandRefused,
   type CommandClaim, type CommandContext, type CommandHandle, type CommandRunner } from "./commands";
 import type { Store } from "./store";
@@ -28,6 +29,7 @@ const activeSchema = z.strictObject({
   // Absent on legacy rows: their dispatching:false was never a fence.
   phase: z.enum(["prepared", "dispatching", "accepted", "orphan", "closing"]).optional(),
   claim: commandClaimSchema.optional(),
+  resultTarget: id.optional(),
   observation: observationSchema.optional(), acknowledged: z.boolean().optional(),
   result: lastSchema.optional(), uncertain: z.boolean().optional(), started: z.boolean().optional(), ended: z.boolean().optional(),
 }).refine(({ context, handle, uncertain, result }) => (!handle || handle.context?.invocationId === context.invocationId)
@@ -108,7 +110,8 @@ export class CommandResults {
   private readonly file: string;
   private readonly retries = new Map<string, () => Promise<void>>();
   private recovering = false;
-  constructor(readonly dir: string, private readonly now = Date.now, private readonly stateRoot?: string) {
+  constructor(readonly dir: string, private readonly now = Date.now, private readonly stateRoot?: string,
+    readonly files?: CommandResultFiles) {
     this.file = join(dir, "command-results.json");
   }
 
@@ -156,6 +159,22 @@ export class CommandResults {
         ...(context.trigger !== "manual" && { phase: "prepared" as const, claim }) });
       return true;
     });
+  }
+
+  async reserveTarget(context: CommandContext, target: string): Promise<void> {
+    await this.update(({ active }) => {
+      const row = active.find(entry => isDeepStrictEqual(entry.context, context));
+      if (!row || row.owner !== process.pid || row.dispatching || row.resultTarget
+        || active.some(entry => entry.resultTarget === target)) {
+        throw new CommandRefused("already-running", context.commandId, "The command result file is already reserved.");
+      }
+      row.resultTarget = target;
+      return true;
+    });
+  }
+
+  async ownsTarget(handle: CommandHandle, target: string): Promise<boolean> {
+    return (await this.read()).active.some(row => row.resultTarget === target && isDeepStrictEqual(row.handle, handle));
   }
 
   /** A slow worker is not a dead worker. Only ESRCH permits takeover; no time-based stealing. */
@@ -291,6 +310,9 @@ export class CommandResults {
       return { terminated: saved.observation };
     }
     const row = active.find((entry) => entry.context.invocationId === context.invocationId);
+    if (row?.resultTarget && handle && (!handle.resultLocator || (row.handle && !isDeepStrictEqual(row.handle, handle)))) {
+      throw new Error("Command result receipt mismatch.");
+    }
     if (row) return row.observation;
     const value = latest.find((entry) => entry.invocationId === context.invocationId)?.result;
     if (!value) return undefined;

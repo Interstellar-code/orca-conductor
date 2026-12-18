@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { z } from "zod";
 import { commandTimedOut, commandVerdict, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
 import { resolveCommand, type FactoryCommand } from "../shared/factory-settings";
 import type { OrcaAdapter } from "./adapter";
+import { resultTarget, type CommandResultFiles } from "./command-result-file";
 import { readFactorySettings, type FactorySettingsErrorCode } from "./factory-settings";
 
 export class CommandRefused extends Error {
@@ -39,13 +41,17 @@ export const commandClaimSchema = z.discriminatedUnion("kind", [
 ]);
 export type CommandClaim = z.infer<typeof commandClaimSchema>;
 
-type CommandInput = { path: string; projectRoot: string; beforeLaunch?: () => Promise<boolean>; keepTerminal?: "on-fail" } & (
-  { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand; claim?: CommandClaim }
+type CommandInput = { path: string; projectRoot: string; beforeLaunch?: (verifyTarget?: () => Promise<void>) => Promise<boolean>; keepTerminal?: "on-fail" } & (
+  { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand; claim?: CommandClaim;
+    resultPath?: string | null; onDispatch?: () => void }
   | { oneOff: string; commandId?: never; context?: never; checked?: never }
 );
 
 interface Hooks {
+  files?: CommandResultFiles;
   reserve?(context: CommandContext, claim?: CommandClaim): Promise<void>;
+  reserveTarget?(context: CommandContext, target: string): Promise<void>;
+  ownsTarget?(handle: CommandHandle, target: string): Promise<boolean>;
   dispatch?(context: CommandContext): Promise<void>;
   accepted?(context: CommandContext, handle: CommandHandle): Promise<void>;
   startFailed?(context: CommandContext, cancelled: boolean, uncertain: boolean): Promise<void>;
@@ -60,7 +66,8 @@ export class CommandRunner {
   private readonly completed = new WeakMap<CommandHandle, CommandResult>();
 
   constructor(private readonly adapter: CommandAdapter, private readonly now: () => number = Date.now,
-    private readonly hooks: Hooks = {}, readonly roleProject?: (path: string, root: string) => Promise<string>) {}
+    private readonly hooks: Hooks = {}, readonly roleProject?: (path: string, root: string) => Promise<string>,
+    private readonly files = hooks.files) {}
 
   async start(input: CommandInput): Promise<CommandHandle> {
     const { context, commandId } = input;
@@ -89,6 +96,7 @@ export class CommandRunner {
     let line: string;
     let title: string;
     let timeoutMinutes: number;
+    let resultLocator: CommandHandle["resultLocator"];
     if (commandId === undefined) {
       line = input.oneOff;
       title = "Conductor command";
@@ -103,18 +111,33 @@ export class CommandRunner {
       }
       if (!command) throw new CommandRefused("unknown-command", commandId, "Command is not defined for this workstream.");
       if (command.resultFile && context?.resultPolicy !== "exit-only") {
-        throw new CommandRefused("file-unavailable", commandId, "Command result files are unavailable.");
+        if (!context || !this.files || !this.hooks.reserveTarget || !this.hooks.ownsTarget) {
+          throw new CommandRefused("file-unavailable", commandId, "Command result files are unavailable.");
+        }
+        try {
+          resultLocator = await this.files.prepare(context, path, input.resultPath, this.hooks.reserveTarget.bind(this.hooks, context));
+        } catch (error) {
+          if (error instanceof CommandRefused) throw error;
+          throw new CommandRefused("file-unavailable", commandId, "The command result file could not be prepared safely.");
+        }
       }
       ({ line, name: title, timeoutMinutes } = command);
     }
     const token = randomUUID();
-    const wrapped = wrapLine(line, token);
+    const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"));
     if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context);
-    if (input.beforeLaunch && !await input.beforeLaunch()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
+    const verify = context && resultLocator ? () => this.files!.verify(context, resultLocator) : undefined;
+    let checked = false;
+    if (input.beforeLaunch && !await input.beforeLaunch(verify ? async () => { await verify(); checked = true; } : undefined)) {
+      throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
+    }
+    if (verify && !checked) await verify();
     const startedAt = this.now();
+    if (input.commandId !== undefined) input.onDispatch?.();
     invoking();
     const terminalId = await this.adapter.runInTerminal(path, wrapped, title);
-    return { terminalId, token, line, startedAt, timeoutMinutes, ...(context && { context }), ...(keepTerminal && { keepTerminal }) };
+    return { terminalId, token, line, startedAt, timeoutMinutes, ...(context && { context }), ...(keepTerminal && { keepTerminal }),
+      ...(resultLocator && { resultLocator }) };
   }
 
   /** A null result means the command is still running. No timer is created here. */
@@ -159,6 +182,12 @@ export class CommandRunner {
       const durationMs = Math.max(0, this.now() - startedAt);
       if (!commandTimedOut(durationMs, timeoutMinutes)) throw error;
       result = { exitCode: null, timedOut: true, durationMs };
+    }
+    const { context, resultLocator } = handle;
+    if (context?.resultPolicy === "configured" && resultLocator && result.exitCode !== null && !result.timedOut) {
+      if (this.files && await this.hooks.ownsTarget?.(handle, resultTarget(resultLocator))) {
+        Object.assign(result, await this.files.read(context, resultLocator));
+      } else result.fileVerdict = "unclear";
     }
     return result;
   }

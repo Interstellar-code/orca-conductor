@@ -10,7 +10,7 @@ interface Snapshot {
   command: FactoryCommand;
   cwd: string;
   resultPath: string | null;
-  beforeLaunch: () => Promise<boolean>;
+  beforeLaunch: (verifyTarget?: () => Promise<void>) => Promise<boolean>;
 }
 
 type Status = { state: "running" } | { state: "finished"; result: LastResult; reason?: string };
@@ -49,12 +49,12 @@ export class ManualCommands {
       let dispatched = false;
       try {
         const handle = await this.runner.start({ path: cwd, projectRoot: cwd, commandId: command.id, checked: command, context,
-          beforeLaunch: async () => {
+          resultPath: snapshot.resultPath,
+          beforeLaunch: async verifyTarget => {
             await this.results.revise(invocationId, (entry) => { entry.dispatching = true; });
-            if (this.stopped || !await snapshot.beforeLaunch() || this.stopped) return false;
-            dispatched = true;
-            return true;
-          } });
+            return !this.stopped && await snapshot.beforeLaunch(verifyTarget) && !this.stopped;
+          },
+          onDispatch: () => { dispatched = true; } });
         this.known.add(invocationId);
         await this.persist(invocationId, () => this.results.revise(invocationId, (entry) => { entry.handle = handle; }));
       } catch (error) {
