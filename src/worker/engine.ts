@@ -7,7 +7,7 @@ import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type Repla
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { checkWaiter, prepareWaiters, readCapacity, resolveDemand, slotReason, stageTeamRef, waitingCandidates,
   type CapacityAdmission, type CapacityDenial, type ResolveStageTeam } from "./capacity";
-import { CommandRefused, type CommandRunner } from "./commands";
+import { CommandRefused, CommandStartDeferred, type CommandRunner } from "./commands";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { StartHoldError, readPause, startAllowed, startHold, type ReconcileQuiet } from "./start-hold";
@@ -17,7 +17,9 @@ import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
 import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
-import type { EngineRouteEntry, FlowCommit, FlowLaunch, FlowLease, FlowSave, LeadLimited, WorkItems } from "./work-items";
+import { FlowRevisionMismatchError, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
+  type FlowSave, type LeadLimited, type WorkItems } from "./work-items";
+import { WorkLockBusyError } from "./work-lock";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
@@ -193,6 +195,17 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
   const inFlight = new Set<string>();
+  const pendingCancellations = new Map<string, () => Promise<void>>();
+
+  async function cancelUnstarted(id: string, cancel: () => Promise<void>) {
+    try {
+      await cancel();
+      pendingCancellations.delete(id);
+    } catch (error) {
+      pendingCancellations.set(id, cancel);
+      if (!(error instanceof WorkLockBusyError)) throw error;
+    }
+  }
 
   function mirror() {
     return mirroring ??= items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at)).finally(() => { mirroring = undefined; });
@@ -571,7 +584,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
-    if (!start || inFlight.has(id)) return;
+    if (!start || inFlight.has(id) || pendingCancellations.has(id)) return;
     inFlight.add(id);
     try {
       let deferred: LeadLimited | undefined;
@@ -639,7 +652,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         const launched = effect.type === "start-stage" && !intent ? { ...flow, clockFrom: at } : flow;
         await save(id, launched, item.status, at, { expectedRevision: revision,
           launch: { effectId: effect.id, visit: effect.visit, at, successorRunId, kickoffAgents: demand?.agents } });
-        return { item: { ...item, flow: launched }, effect, project: current, admittedAt: at, recovering, canStart, invalidSettings,
+        return { item: { ...item, flow: launched }, effect, project: current, admittedAt: at, launchRevision: revision + 1, recovering, canStart, invalidSettings,
           intent, resolvedTeam: demand?.resolvedTeam, ...options };
       });
       if (!reservation) {
@@ -685,6 +698,18 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           try {
             receipt = await start(reservation);
           } catch (error) {
+            if (error instanceof CommandStartDeferred && "launchRevision" in reservation && effect.type !== "start-stage") {
+              const { item, admittedAt, launchRevision } = reservation;
+              await cancelUnstarted(id, () => error.cancel(async () => {
+                try {
+                  await items.setFlowState(id, item.flow, item.status, clock(), { expectedRevision: launchRevision,
+                    cancelCommandLaunch: { effectId: effect.id, visit: effect.visit, at: admittedAt } });
+                } catch (stale) {
+                  if (!(stale instanceof FlowRevisionMismatchError)) throw stale;
+                }
+              }));
+              return;
+            }
             if (!(error instanceof CommandRefused || error instanceof StageRefused)) throw error; // may already have reached the host
             refusal = error.message;
             if (error instanceof StageRefused) stageRefusal = error.code;
@@ -864,6 +889,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         const fence = recoverOwnerFence(item);
         if (fence) await attempt(() => fence);
       }
+    }
+    for (const [id, cancel] of pendingCancellations) {
+      await attempt(() => cancelUnstarted(id, cancel));
     }
     if (!await attempt(recoverQuiet)) {
       if (replacement) await restoreOwnerFences(await items.all());
