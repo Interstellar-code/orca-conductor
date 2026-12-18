@@ -61,6 +61,8 @@ import { assertWorkstreamWriteAdmitted } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { checkFlowSelection, checkTeamSelection, guardPresetWrite, withCommandReferences } from "./command-references";
+import { CommandResults } from "./command-results";
+import { commandReader } from "./commands-api";
 import { createBoardApi } from "./board-api";
 import { deleteBoardTeamFile, readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
@@ -93,6 +95,8 @@ export interface ApiDeps {
   /** Optional so a caller that never serves intake need not stub it; handlers then reject. */
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
+  commandResults?: CommandResults;
+  onCommandTrustLost?: () => void;
   stateRoot?: string;
   factoryState?: FactoryState;
   intakeSweepRunning?: (projectId: string) => boolean;
@@ -483,15 +487,16 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
 const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
 
 export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
-  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"]) {
-  return createWorkstreamEditApi({ adapter, workItems, writes, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: CommandResults) {
+  return createWorkstreamEditApi({ adapter, workItems, writes, commandResults, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
 }
 
 export function createApi(deps: ApiDeps) {
 
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
-  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems);
+  const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
   const orca = adapter.orca;
@@ -614,6 +619,7 @@ export function createApi(deps: ApiDeps) {
       validateTarget: (target) => (validateFactoryRoutingTarget ?? hasRoutingTarget)(project.root, target),
       audit: {
         namespace: store.dir, projectId: project.projectId, section: action === "saveFactorySettings" ? undefined : "intake",
+        settleRemoval: commandResults.settleRemoval.bind(commandResults),
         append: ({ operationId, projectId, at, section }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
           kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
           ...(section && { data: { section } }),
@@ -1042,6 +1048,7 @@ export function createApi(deps: ApiDeps) {
   }
 
   const api = {
+    commands: commandReader(adapter, commandResults, deps.onCommandTrustLost),
     state,
     approvals: approvalReads.read,
     openApprovalLink,

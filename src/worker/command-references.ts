@@ -35,10 +35,16 @@ export async function readCommandDependencies(root: string, orca?: OrcaWorker) {
   const [catalog, files] = await Promise.all([
     readWorkstreamCatalog(root).catch(() => null), teamFiles(root).catch(() => null),
   ]);
+  const presets = orca && files && catalog?.files.some(({ flow }) => flow.blocks.some(block => block.kind === "team" && block.team))
+    ? await readPresets(orca).catch(() => []) : [];
+  return projectCommandDependencies(catalog, files, presets);
+}
+
+export function projectCommandDependencies(catalog: Awaited<ReturnType<typeof readWorkstreamCatalog>> | null,
+  files: TeamFile[] | null, presets: readonly Preset[]) {
   const flows = catalog ? [...catalog.files, ...catalog.bad.map(({ id }) => ({ id, flow: null }))] : [{ id: "workstreams", flow: null }];
-  const teams: CommandDependencies["teams"][number][] = files ?? [{ file: TEAMS_DIR, title: TEAMS_DIR, team: null }];
-  if (catalog && files && catalog.files.some(({ flow }) => flow.blocks.some(block => block.kind === "team" && block.team))) {
-    const presets = orca ? await readPresets(orca).catch(() => []) : [];
+  const teams: CommandDependencies["teams"][number][] = files ? [...files] : [{ file: TEAMS_DIR, title: TEAMS_DIR, team: null }];
+  if (catalog && files) {
     const { selected, unreadable } = selections(catalog.files, files, presets);
     for (const { flowId, block, preset } of selected) {
       teams.push({ file: `preset:${preset.id}`, title: teamTitle(preset.team), team: preset.team,

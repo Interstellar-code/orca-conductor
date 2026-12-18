@@ -178,6 +178,8 @@ export function listModelsCommand(agent: "pi" | "omp", os: NodeJS.Platform = pla
 }
 
 export class OrcaAdapter {
+  /** OrcaWorker exposes no authenticated deployment proof excluding dev requests, even on Git installs. */
+  trustedCommandOwner(): boolean { return false; }
   /** Agents by terminal id, kept from agent.status.changed and agents.list. */
   readonly agents = new Map<string, AgentRow & { workspaceId: string | null; workspaceListId?: string; at: number }>();
   /** Chats by their agent's session id, learned from status events: agents.list names a chat only by session. */
