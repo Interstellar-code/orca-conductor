@@ -35,7 +35,7 @@ import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kick
 import { CommandRefused, CommandRunner } from "./commands";
 import { CommandResults } from "./command-results";
 import { ManualCommands } from "./command-manual";
-import { commandReviews, commandStorage, registerCommandRuns } from "./commands-api";
+import { commandReader, commandReviews, commandStorage, registerCommandRuns } from "./commands-api";
 import { Decider } from "./decisions";
 import { createDigester, type DigestService } from "./digest";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -1241,11 +1241,12 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
 
   // ----- The agents' `agent-team` command
+  const readCommands = commandReader(adapter, commandResults, "cli");
   const serve: ShimHandler = (request, caller) => {
     const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };
