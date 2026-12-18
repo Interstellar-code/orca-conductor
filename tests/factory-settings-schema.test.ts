@@ -2,7 +2,10 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultFactorySettings, FactorySettingsSchema, M5_SETTINGS_KEYS, resolveCommand, resolveDecisionPoints } from "../src/shared/factory-settings";
+import {
+  checkFactoryRefs, defaultFactorySettings, FactorySettingsSchema, resolveCommand,
+  resolveCommandOptions, resolveDecisionPoints, resolveM6Settings, THRESHOLD_MAX, THRESHOLD_MIN, THRESHOLD_STEP,
+} from "../src/shared/factory-settings";
 import { readFactorySettings, saveFactorySettings } from "../src/worker/factory-settings";
 
 const expectedM2 = {
@@ -78,7 +81,6 @@ describe("FactorySettingsSchema", () => {
     ["unknown decision", { version: 1, decisions: { unknown: {} } }],
     ["advisory fallback", { version: 1, decisions: { plan: { fallback: "hold" } } }],
     ["Jev mode", { version: 1, decisions: { route: { mode: "jev" } } }],
-    ["Jev threshold", { version: 1, decisions: { route: { threshold: 0.9 } } }],
     ["team-lead routing", { version: 1, decisions: { route: { fallback: "team-lead" } } }],
     ["owner role-start fallback", { version: 1, decisions: { rolestart: { fallback: "send-to-owner" } } }],
     ["duplicate command id", { version: 1, commands: [command, { ...command, scope: "docs" }] }],
@@ -90,14 +92,11 @@ describe("FactorySettingsSchema", () => {
     expect(FactorySettingsSchema.safeParse(input).success).toBe(false);
   });
 
-  it("keeps all and only the nine M5 keys, each rejected by the pre-M5 strict schema", () => {
-    expect(M5_SETTINGS_KEYS).toEqual(["agents", "fallbacks", "onLimit", "capacity", "quietHours", "stallWatch", "digest", "notifications", "skills"]);
-    expect(preM5.parse({ version: 1 })).toEqual(expectedM2);
-    expect(Object.keys(FactorySettingsSchema.shape)).toEqual([...Object.keys(preM5.shape), ...M5_SETTINGS_KEYS]);
-    for (const key of M5_SETTINGS_KEYS) {
-      const result = preM5.safeParse({ version: 1, [key]: expectedM5[key] });
-      expect(result.error?.issues).toEqual([expect.objectContaining({ code: "unrecognized_keys", keys: [key] })]);
-    }
+  it("still reads v1 documents with and without M5 settings", () => {
+    expect(FactorySettingsSchema.parse(expectedM2)).toStrictEqual(expected);
+    expect(FactorySettingsSchema.parse({
+      ...expected, onLimit: { policy: "wait-or-switch", waitMaxMinutes: 45 },
+    })).toStrictEqual({ ...expected, onLimit: { policy: "wait-or-switch", waitMaxMinutes: 45 } });
   });
 
   it("fills partial agent and section defaults and accepts a model id containing a colon", () => {
@@ -202,6 +201,151 @@ describe("FactorySettingsSchema", () => {
       cmdcheck: "send-to-owner", uicheck: "send-to-owner", docscheck: "send-to-owner", rolestart: "hold",
       stuck: "escalate", plan: null, review: null, order: null,
     });
+  });
+
+  it("projects M6 defaults without adding fields to an older document", () => {
+    const parsed = FactorySettingsSchema.parse({ version: 1, commands: [command] });
+    const legacyCommand = { ...command, scope: null, timeoutMinutes: 10 };
+    expect(resolveM6Settings(parsed)).toStrictEqual({
+      uitest: {
+        app: { address: "", start: "", waitSeconds: 60 },
+        testers: [],
+        evidence: { screenshots: "steps", recording: false, onApproval: true, jevReads: false },
+      },
+      jev: { enabled: false, model: undefined },
+      archive: { evidence: "keep" },
+    });
+    expect(resolveCommandOptions(parsed.commands[0])).toStrictEqual({ judge: "exit", resultFile: false });
+    expect(parsed).toStrictEqual({ ...expected, commands: [legacyCommand] });
+  });
+
+  it("projects only missing options from partial M6 objects", () => {
+    const uitest = {
+      app: { address: "http://localhost:3000/", waitSeconds: 10 },
+      testers: [
+        { id: "browser", kind: "orca", on: true }, { id: "ui skill", kind: "skill", on: false },
+        { id: "mcp:playwright", kind: "mcp", on: true }, { id: "unit", kind: "command", on: false },
+      ],
+      evidence: { screenshots: "failures", recording: true, onApproval: false, jevReads: false },
+    };
+    const savedCommand = { ...command, scope: null, timeoutMinutes: 10, judge: "exit-then-jev" };
+    const jev = { model: "jev-latest" };
+    const parsed = FactorySettingsSchema.parse({ version: 1, commands: [savedCommand], uitest, archive: { evidence: "90" }, jev });
+    expect(parsed).toStrictEqual({ ...expected, commands: [savedCommand], uitest, archive: { ...expected.archive, evidence: "90" }, jev });
+    expect(resolveM6Settings(parsed)).toStrictEqual({
+      uitest: { ...uitest, app: { ...uitest.app, start: "" } },
+      archive: { evidence: "90" },
+      jev: { enabled: false, model: "jev-latest" },
+    });
+    expect(resolveCommandOptions(parsed.commands[0])).toStrictEqual({ judge: "exit-then-jev", resultFile: false });
+    expect(resolveCommandOptions({ ...parsed.commands[0], judge: "jev", resultFile: true })).toStrictEqual({ judge: "jev", resultFile: true });
+    expect(checkFactoryRefs(parsed)).toEqual([]);
+  });
+
+  it("accepts inclusive app and tester bounds, keeping the address verbatim", () => {
+    const address = `https://localhost/${"x".repeat(182)}`;
+    const testers = Array.from({ length: 8 }, (_, i) => ({ id: `tool-${i}`, kind: "orca", on: true }));
+    const parsed = FactorySettingsSchema.parse({
+      version: 1, uitest: { app: { address, waitSeconds: 300, start: "" }, testers, evidence: { screenshots: "end" } },
+      archive: { evidence: "30" },
+    });
+    expect(resolveM6Settings(parsed)).toMatchObject({
+      uitest: { app: { address, start: "", waitSeconds: 300 }, testers, evidence: { screenshots: "end" } },
+      archive: { evidence: "30" },
+    });
+    expect(checkFactoryRefs(parsed)).toEqual([]);
+  });
+
+  it.each([
+    { uitest: { oneAtATime: false } },
+    { uitest: { app: { cwd: "root" } } },
+    { uitest: { app: { address: "ftp://localhost/app" } } },
+    { uitest: { app: { address: "http:///app" } } },
+    { uitest: { app: { address: `https://localhost/${"x".repeat(183)}` } } },
+    { uitest: { app: { start: "npm test" } } },
+    { uitest: { app: { waitSeconds: 9 } } },
+    { uitest: { app: { waitSeconds: 301 } } },
+    { uitest: { app: { waitSeconds: 10.5 } } },
+    { uitest: { testers: Array.from({ length: 9 }, (_, i) => ({ id: `tool-${i}`, kind: "orca", on: true })) } },
+    { uitest: { testers: [{ id: " ", kind: "orca", on: false }] } },
+    { uitest: { testers: [{ id: "tool", kind: "agent", on: false }] } },
+    { uitest: { testers: [{ id: "tool", kind: "orca" }] } },
+    { uitest: { testers: [{ id: "tool", kind: "orca", on: "false" }] } },
+    { uitest: { testers: [{ id: "npm test", kind: "command", on: false }] } },
+    { uitest: { testers: [{ id: "unit", kind: "command", on: true, extra: true }] } },
+    { uitest: { evidence: { jevReads: true } } },
+    { uitest: { evidence: { screenshots: "all" } } },
+    { uitest: { evidence: { recording: "yes" } } },
+    { uitest: { evidence: { onApproval: 1 } } },
+    { uitest: { evidence: { upload: false } } },
+    { archive: { evidence: 30 } },
+    { archive: { evidence: "60" } },
+    { commands: [{ ...command, judge: "rules" }] },
+    { commands: [{ ...command, resultFile: "true" }] },
+    { commands: [{ ...command, kind: "agent" }] },
+    { jev: { enabled: true } },
+    { jev: { model: "   " } },
+    { jev: { model: "typesafe" } },
+    { jev: { enabled: false, images: false } },
+  ])("rejects malformed or unknown M6 options %j", (input) => {
+    expect(FactorySettingsSchema.safeParse({ version: 1, ...input }).success).toBe(false);
+  });
+
+  it.each([
+    ["jev-latest", true],
+    ["jev-1.14.0", true],
+    ["rules", false],
+  ])("keeps stored model %s and derives effective enabled=%s", (model, enabled) => {
+    const parsed = FactorySettingsSchema.parse({ version: 1, jev: { model, enabled: true } });
+    expect(parsed.jev).toStrictEqual({ model, enabled: true });
+    expect(resolveM6Settings(parsed).jev).toStrictEqual({ model, enabled });
+  });
+
+  it.each(["route", "dupe", "plancheck", "exit", "cmdcheck", "uicheck", "docscheck", "rolestart", "stuck", "plan", "review"])(
+    "reads explicit mode and threshold for %s without filling omissions",
+    (point) => {
+      for (const override of [{}, { mode: "off" }, { threshold: 0 }, { mode: "advise", threshold: 0.87 }, { mode: "decide", threshold: 1 }]) {
+        const decisions = { [point]: override };
+        expect(FactorySettingsSchema.parse({ version: 1, decisions }).decisions).toStrictEqual(decisions);
+      }
+    },
+  );
+
+  it.each([
+    { inject: { mode: "off" } }, { inject: { threshold: 0 } },
+    { order: { mode: "off" } }, { order: { threshold: 0 } }, { order: { fallback: "hold" } },
+    { route: { threshold: -0.01 } }, { route: { threshold: 1.01 } }, { route: { threshold: "0.9" } },
+    { route: { confidence: 0.9 } },
+  ])("rejects invalid decision overrides %j", (decisions) => {
+    expect(FactorySettingsSchema.safeParse({ version: 1, decisions }).success).toBe(false);
+  });
+
+  it("exports the threshold control bounds and step without restricting stored precision", () => {
+    expect([THRESHOLD_MIN, THRESHOLD_MAX, THRESHOLD_STEP]).toEqual([0, 1, 0.05]);
+    const decisions = { inject: { fallback: "hold" }, order: {}, exit: { fallback: "team-lead", threshold: 0.87 } };
+    expect(FactorySettingsSchema.parse({ version: 1, decisions }).decisions).toStrictEqual(decisions);
+  });
+
+  it.each([
+    ["missing", "unknown_command"],
+    ["scoped", "out_of_scope"],
+  ])("reads damaged references to a %s command and reports each use", (id, code) => {
+    const parsed = FactorySettingsSchema.parse({
+      version: 1,
+      commands: [command, { ...command, id: "scoped", scope: "docs" }],
+      uitest: {
+        app: { start: id },
+        testers: [
+          { kind: "skill", id, on: true }, { kind: "command", id: "unit", on: true },
+          { kind: "command", id, on: false }, { kind: "command", id, on: true },
+        ],
+      },
+    });
+    expect(checkFactoryRefs(parsed)).toEqual([
+      { code, id, path: ["uitest", "app", "start"] },
+      { code, id, path: ["uitest", "testers", "2", "id"] },
+      { code, id, path: ["uitest", "testers", "3", "id"] },
+    ]);
   });
 
   it("resolves only factory-wide commands or ones scoped to the current workstream", () => {
