@@ -15,6 +15,7 @@ const notifyRegistryFixture = {
       contents: `${await readFile(path, "utf8")}
         const fixture = new URLSearchParams(location.search).get("scenario");
         const omitted = fixture === "block-gate-notify-hidden" ? "notifications"
+          : fixture === "picker-links-hidden" ? "commands"
           : fixture === "notifications-no-quiet-section" ? "automations" : null;
         const index = SETTINGS_SECTIONS.findIndex(section => section.id === omitted);
         if (index >= 0) SETTINGS_SECTIONS.splice(index, 1);

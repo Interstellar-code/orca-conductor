@@ -5,7 +5,11 @@
   const params = new URLSearchParams(location.search);
   const workstreamReview = params.get("review") === "workstream";
   const settingsReview = params.get("review") === "settings";
-  const boardProject = workstreamReview || (settingsReview && !params.has("demo"));
+  const commandReview = params.get("review") === "command";
+  const boardProject = commandReview || workstreamReview || (settingsReview && !params.has("demo"));
+  window.__commandRequests = [];
+  let answered = false;
+  const commandLine = "  printf '%s\\n' \"build 'one'\"\n  npm run unit  \n";
   const theme = params.get("theme") || "dark";
   const THEMES = {
     dark: { background: "#0a0a0a", foreground: "#fafafa", card: "#171717", "card-foreground": "#fafafa", popover: "#171717", primary: "#e5e5e5", "primary-foreground": "#171717", secondary: "#262626", "secondary-foreground": "#fafafa", muted: "#262626", "muted-foreground": "#a1a1a1", accent: "#404040", border: "#ffffff12", input: "#ffffff26", ring: "#737373", destructive: "#ff6467", radius: "10px" },
@@ -857,6 +861,30 @@
             reviewListeners.get("stop-review")?.({ runId: otherRow.id, title: otherRow.title, project: "support", worktreePath: otherRow.projectPath });
           }
           return null;
+        }
+        if (name === "api.pendingCommandRun" || name === "api.commandRunNow") {
+          window.__commandRequests.push({ name, input });
+          if (window.__commandsWorker) return window.__commandsWorker(name, input);
+          if (commandReview && window.__settingsWorker) return window.__settingsWorker(name, input);
+          if (name === "api.pendingCommandRun") return commandReview && !answered ? {
+            projectId: "web", requestId: "preview", token: "fixture", expiresAt: Date.now() + 60000,
+            cwd: "/fixtures/web", name: "Unit tests", line: commandLine, timeoutMinutes: 10, scope: null,
+            resultPath: params.has("file") ? "/fixtures/private/preview/result.json" : null,
+          } : null;
+          if (!commandReview || answered || input.token !== "fixture" || input.requestId !== "preview") throw new Error("Review expired.");
+          answered = true;
+          if (params.has("refusal")) return { ok: false, code: params.get("refusal"), error: "Review expired or changed." };
+          return input.approve ? { ok: true, invocationId: "preview" } : { ok: true, declined: true };
+        }
+        if (settingsReview && params.has("command") && !window.__settingsWorker) {
+          if (name === "api.settingsReview") {
+            if (answered) return false;
+            reviewListeners.get("settings-review")?.({ projectId: "web", projectName: "web", root: "/fixtures/web",
+              file: "/fixtures/web/.conductor/factory.json", token: "fixture", expiresAt: Date.now() + 60000,
+              changes: [{ section: "Commands", label: "Command", oldValue: "npm test", newValue: commandLine }] });
+            return true;
+          }
+          if (name === "api.answerSettingsReview") { answered = true; return null; }
         }
         if (name === "api.settingsReview" && !settingsReview) return false;
         if (settingsReview && name === "api.settingsReview") return window.__settingsWorker(name, input);
