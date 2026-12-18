@@ -237,8 +237,11 @@ describe("ManualCommands", () => {
     writer = { recordOnce: (key, event, at) => events.appendOnce(key, event, at) };
     const restarted = manual();
     await restarted.recover();
-    nowMs += 60_001;
+    nowMs += 365 * 86_400_000;
     await restarted.recover();
+    expect((await results.snapshot("p")).get("check")).toMatchObject({
+      guarded: true, running: null, last: { outcome: "interrupted", ok: false },
+    });
     expect(await restarted.status(id)).toMatchObject({ state: "finished",
       reason: "Launch outcome unknown. The command may still be running.",
       result: { outcome: "interrupted", ok: false } });

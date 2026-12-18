@@ -99,7 +99,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const terminal = vi.spyOn(adapter, "runInTerminal").mockResolvedValue("T-unit");
   const output = vi.spyOn(adapter, "readTerminal").mockResolvedValue([]);
   let alive = true;
-  vi.spyOn(adapter, "terminalAlive").mockImplementation(async () => alive);
+  const terminalAlive = vi.spyOn(adapter, "terminalAlive").mockImplementation(async () => alive);
   vi.spyOn(adapter, "closeTerminal").mockImplementation(async () => { alive = false; });
   const store = new Store(ns);
   const items = new WorkItems(ns);
@@ -119,7 +119,6 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const isBoard = (p: unknown) => !!p && typeof p === "object" && "surface" in p && p.surface === "editor"
     && "contributionId" in p && p.contributionId === "factory-board";
   const runs = registerCommandRuns(adapter, results, manual, storage, reserved, isBoard, scope, change);
-  const reads = commandReader(adapter, results, runs.invalidate);
   const review = registerSettingsReview(panels, isBoard, async command => {
     const project = await factoryRoot(adapter, { projectId: command.projectId });
     if (!project.ok) throw new Error(project.error.message);
@@ -147,7 +146,9 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     changed: change, commandRunNow: runs.owner });
   registry.registerPanels(panels);
   const api = createApi({ adapter, store, workItems: items, eventLog: events, intake: {} as never,
+    commandResults: results, onCommandTrustLost: runs.invalidate,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
+  const reads = api.commands;
   const call = (name: string, input: unknown, context: ReturnType<typeof panel> & { signal?: AbortSignal } = board) =>
     Promise.resolve().then(() => handlers.get(`api.${name}`)!(input, context as unknown as Parameters<Handler>[1]));
   const view = async (projectId = "a") => {
@@ -186,7 +187,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const clientRequest = (args: string[]) => ({ command: "commands", input: { args }, client: true as const,
     terminalId: null, workspaceId: null, userDataPath: null, cwd: root });
   return { root, second, ns, roots, call, view, reads, request, preview, expectPreview, respond, status, propose, reviewAnswer,
-    commandProposal, adapter, terminal, output, trust, results, manual, storage, events, get, set, list, api,
+    commandProposal, adapter, terminal, terminalAlive, output, trust, results, runner, manual, storage, events, get, set, list, api,
     cli, registry, clientRequest, change, scope,
     focus: (projectId: keyof typeof roots) => { focus = projectId; }, all: (value: boolean) => { all = value; },
     trustAs: (value: boolean) => { trusted = value; },
@@ -249,6 +250,9 @@ describe("Settings Run now", () => {
     if (!handle) throw new Error("Missing persisted terminal handle.");
     expect(h.terminal).toHaveBeenCalledExactlyOnceWith(await realpath(h.root), wrapLine(line, handle.token), "Unit");
     expect(await h.status(preview)).toEqual({ state: "running" });
+    const running = (await h.view()).commands[0];
+    expect(running).toMatchObject({ running: { since: at } });
+    expect(running).not.toHaveProperty("guarded");
     expect(await h.request()).toMatchObject(refused("already-running"));
     expect(await h.results.lastResult("a", "unit")).toEqual(earlier);
     expect(await h.call("cancelCommandRun", { projectId: "a", requestId: preview.requestId })).toMatchObject(refused("not_found"));
@@ -269,19 +273,104 @@ describe("Settings Run now", () => {
     const before = await bytes(h.root);
     h.terminal.mockRejectedValueOnce(new Error("Host response lost after dispatch."));
     expect(await h.respond(preview)).toEqual({ ok: true, invocationId: preview.requestId });
-    const guarded = { last: { ok: false, outcome: "interrupted" }, running: { since: expect.any(String) }, guarded: true };
-    expect((await h.view()).commands.find(command => command.id === unit.id)).toMatchObject(guarded);
+    const guarded = { last: { ok: false, outcome: "interrupted", at }, running: null, guarded: true, usedBy: [] };
+    expect((await h.view()).commands[0]).toMatchObject(guarded);
     expect(h.terminal).toHaveBeenCalledTimes(1);
 
+    for (const days of [1, 365]) {
+      vi.setSystemTime(Date.parse(at) + days * 86_400_000);
+      h.close();
+      h = await fixture(dir, false, true);
+      await h.manual.recover();
+      expect((await h.view()).commands[0]).toMatchObject(guarded);
+      expect(await h.request()).toMatchObject(refused("already-running"));
+      const remove = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
+      expect(await h.propose(remove).done).toMatchObject(refused("in_use"));
+      expect(await h.respond(preview)).toMatchObject(unauthorized);
+      expect(await bytes(h.root)).toBe(before);
+      expect(h.terminal).not.toHaveBeenCalled();
+      expect(h.output).not.toHaveBeenCalled();
+    }
+  });
+
+  it("projects a known terminal's interruption as history only after restart verifies it is gone", async () => {
+    const preview = await pendingRun();
+    expect(await h.respond(preview)).toEqual({ ok: true, invocationId: preview.requestId });
     h.close();
     h = await fixture(dir, false, true);
+    h.terminalAlive.mockResolvedValue(false);
     await h.manual.recover();
-    expect((await h.view()).commands.find(command => command.id === unit.id)).toMatchObject(guarded);
+
+    const row = (await h.view()).commands[0];
+    expect(row).toMatchObject({ last: { ok: false, outcome: "interrupted" }, running: null });
+    expect(row).not.toHaveProperty("guarded");
+    expect(h.terminal).not.toHaveBeenCalled();
+
+    const removal = h.propose(await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit }));
+    expect(await h.reviewAnswer(await removal.preview())).toMatchObject({ ok: true });
+    expect(await removal.done).toMatchObject({ ok: true });
+    expect((await h.view()).commands).toEqual([]);
+    expect(await h.results.lastResult("a", unit.id)).toBeNull();
+  });
+
+  it.each(["uncertain first", "running first"])("keeps the genuine start time with mixed reservations (%s)", async order => {
+    const launch = (trigger: "block" | "exit" | "rolestart") => {
+      const invocationId = randomUUID();
+      const runId = "R00000001";
+      return h.runner.start({ path: h.root, projectRoot: h.root, workstream: "ship", commandId: unit.id,
+        claim: trigger === "rolestart"
+          ? { kind: "role", runId, role: "tester", tries: 1, at }
+          : { kind: "engine", itemId: invocationId, effectId: trigger, visit: "visit-1" },
+        context: { projectId: "a", commandId: unit.id, invocationId, trigger, actor: "conductor", resultPolicy: "configured",
+          ...(trigger !== "block" && { runId }) } });
+    };
+    const entered = barrier();
+    const response = barrier();
+    const hold = () => {
+      h.terminal.mockImplementationOnce(async () => {
+        entered.release();
+        await response.reached;
+        throw new Error("Host response lost after dispatch.");
+      });
+      return launch("exit");
+    };
+    const later = new Date(Date.parse(at) + 1_000).toISOString();
+    let running;
+    if (order === "uncertain first") {
+      const unknown = hold();
+      const interrupted = expect(unknown).rejects.toThrow("Command launch outcome unknown");
+      try {
+        await Promise.race([entered.reached, unknown]);
+        vi.setSystemTime(new Date(later));
+        running = await launch("block");
+      } finally { response.release(); }
+      await interrupted;
+    } else {
+      running = await launch("block");
+      vi.setSystemTime(new Date(later));
+      const unknown = hold();
+      response.release();
+      await expect(unknown).rejects.toThrow("Command launch outcome unknown");
+    }
+
+    expect((await h.view()).commands[0]).toMatchObject({ guarded: true,
+      last: { ok: false, outcome: "interrupted", trigger: "exit" },
+      running: { since: new Date(running.startedAt).toISOString() } });
+    expect(h.terminal).toHaveBeenCalledTimes(2);
+    h.output.mockResolvedValue([`[conductor:cmd:${running.token}] exit 0`]);
+    await h.runner.poll(running);
+    expect((await h.view()).commands[0]).toMatchObject({ guarded: true, running: null });
+
+    h.close();
+    vi.setSystemTime(Date.now() + 365 * 86_400_000);
+    h = await fixture(dir, false, true);
+    expect((await h.view()).commands[0]).toMatchObject({ guarded: true, running: null, usedBy: [] });
     expect(await h.request()).toMatchObject(refused("already-running"));
+    for (const trigger of ["block", "exit", "rolestart"] as const) {
+      await expect(launch(trigger)).rejects.toMatchObject({ code: "already-running" });
+    }
     const remove = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
     expect(await h.propose(remove).done).toMatchObject(refused("in_use"));
-    expect(await h.respond(preview)).toMatchObject(unauthorized);
-    expect(await bytes(h.root)).toBe(before);
     expect(h.terminal).not.toHaveBeenCalled();
   });
 
