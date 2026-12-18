@@ -1,11 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { CommandResult } from "../shared/command-block";
+import { commandTimedOut, type CommandResult } from "../shared/command-block";
 import { resultOutcome, type LastResult } from "../shared/command-result";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { writeAtomic } from "./atomic-write";
-import { commandContextSchema, commandHandleSchema, CommandRefused, type CommandContext } from "./commands";
+import { commandClaimSchema, commandContextSchema, commandHandleSchema, CommandRefused,
+  type CommandClaim, type CommandContext, type CommandHandle, type CommandRunner } from "./commands";
+import type { Store } from "./store";
+import type { WorkItems } from "./work-items";
 import { acquireWorkLock } from "./work-lock";
 
 const id = z.string().min(1);
@@ -17,6 +21,9 @@ const lastSchema = z.strictObject({
 }).refine((value) => value.ok === (value.outcome === "passed"));
 const activeSchema = z.strictObject({
   context: commandContextSchema, owner: z.int().positive(), since: timestamp, dispatching: z.boolean(), handle: commandHandleSchema.optional(),
+  // Absent on legacy rows: their dispatching:false was never a fence.
+  phase: z.enum(["prepared", "dispatching", "accepted", "orphan", "closing"]).optional(),
+  claim: commandClaimSchema.optional(),
   observation: z.strictObject({
     exitCode: z.int().nullable(), timedOut: z.boolean(), durationMs: z.number().nonnegative(), completedAt: timestamp,
     fileVerdict: z.enum(["pass", "fail", "unclear"]).optional(), summary: z.string().max(2000).optional(),
@@ -34,9 +41,63 @@ type State = z.infer<typeof stateSchema>;
 const matches = (projectId: string, commandId: string) => (entry: { projectId: string; commandId: string }) =>
   entry.projectId === projectId && entry.commandId === commandId;
 
+interface Recovery {
+  items: Pick<WorkItems, "all" | "routeSnapshot">;
+  store: Pick<Store, "readReservedRun">;
+  runner: Pick<CommandRunner, "poll" | "close" | "alive">;
+  log: (message: string) => void;
+}
+
+function dead(pid: number): boolean {
+  if (pid === process.pid) return false;
+  try { process.kill(pid, 0); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  return false;
+}
+
+type Ownership = "unknown" | "unreceipted" | CommandHandle;
+
+/** Missing or corrupt owner files are NOT evidence of a launch without a receipt. */
+async function ownership({ context, claim, handle }: CommandExecution, { items, store }: Recovery): Promise<Ownership> {
+  const match = (candidate: CommandHandle) => isDeepStrictEqual(candidate.context, context)
+    && (!handle || isDeepStrictEqual(handle, candidate));
+  if (context.trigger === "rolestart") {
+    if (!context.runId || (claim && (claim.kind !== "role" || claim.runId !== context.runId))) return "unknown";
+    const run = await store.readReservedRun(context.runId);
+    if (!run || (run.projectId && run.projectId !== context.projectId)) return "unknown";
+    for (const [role, check] of Object.entries(run.startChecks ?? {})) {
+      if (claim && (role !== claim.role || check.tries !== claim.tries || check.at !== claim.at)) continue;
+      if (!check.token) continue;
+      const token = JSON.parse(check.token);
+      if (!token || !Array.isArray(token.done)) continue;
+      if (claim && !Object.hasOwn(token, "handle") && check.state === "running") return "unreceipted";
+      const parsed = commandHandleSchema.safeParse(token.handle);
+      if (parsed.success && match(parsed.data)) return parsed.data;
+    }
+  } else if (context.trigger === "block" || context.trigger === "exit") {
+    if (claim && claim.kind !== "engine") return "unknown";
+    const ids = claim ? [claim.itemId] : (await items.all()).filter((item) => item.projectId === context.projectId).map((item) => item.id);
+    for (const id of ids) {
+      const snapshot = await items.routeSnapshot(id);
+      const effect = snapshot?.item.flow?.pendingEffect;
+      const launch = snapshot?.launch;
+      if (snapshot?.item.projectId !== context.projectId || !launch || !effect || effect.id !== launch.effectId
+        || effect.visit !== launch.visit || snapshot.item.flow?.visit !== launch.visit
+        || (claim && (launch.effectId !== claim.effectId || launch.visit !== claim.visit))) continue;
+      if (context.trigger === "block" ? effect.type !== "run-command" || effect.command !== context.commandId
+        : effect.type !== "evaluate-exit" || effect.how !== "command" || effect.runId !== context.runId) continue;
+      if (claim && !launch.receipt && !effect.started) return "unreceipted";
+      if (launch.receipt?.kind === "command" && match(launch.receipt.handle)) return launch.receipt.handle;
+    }
+  }
+  return "unknown";
+}
+
 /** One atomic replacement commits both the observation and the guard that still owns cleanup. */
 export class CommandResults {
   private readonly file: string;
+  private readonly retries = new Map<string, () => Promise<void>>();
+  private recovering = false;
   constructor(readonly dir: string, private readonly now = Date.now, private readonly stateRoot?: string) {
     this.file = join(dir, "command-results.json");
   }
@@ -71,16 +132,18 @@ export class CommandResults {
     return (await this.read()).active;
   }
 
-  async reserve(context: CommandContext): Promise<void> {
+  async reserve(context: CommandContext, claim?: CommandClaim): Promise<void> {
     const { projectId, commandId, invocationId } = context;
     const same = matches(projectId, commandId);
     await this.update(({ active, removals, latest }) => {
       if (removals.some(same) || latest.some((entry) => entry.invocationId === invocationId)
         || active.some((entry) => entry.context.invocationId === invocationId || (same(entry.context)
-          && (context.trigger === "manual" || entry.context.trigger === "manual")))) {
+          && (context.trigger === "manual" || entry.context.trigger === "manual" || entry.uncertain
+            || entry.phase === "orphan" || entry.phase === "closing" || (claim && isDeepStrictEqual(claim, entry.claim)))))) {
         throw new CommandRefused("already-running", commandId, "The command is already reserved.");
       }
-      active.push({ context, owner: process.pid, since: new Date(this.now()).toISOString(), dispatching: false });
+      active.push({ context, owner: process.pid, since: new Date(this.now()).toISOString(), dispatching: false,
+        ...(context.trigger !== "manual" && { phase: "prepared" as const, claim }) });
       return true;
     });
   }
@@ -92,12 +155,9 @@ export class CommandResults {
       const row = active.find(({ context }) => context.invocationId === invocationId);
       if (!row) return false;
       if (row.owner === process.pid) { owned = true; return false; }
-      try { process.kill(row.owner, 0); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-          row.owner = process.pid;
-          owned = true;
-        }
+      if (dead(row.owner)) {
+        row.owner = process.pid;
+        owned = true;
       }
       return owned;
     });
@@ -126,9 +186,56 @@ export class CommandResults {
     });
   }
 
-  async startFailed(context: CommandContext, cancelled: boolean): Promise<void> {
-    if (cancelled) return this.release(context.invocationId);
-    await this.finish(context, { exitCode: null, timedOut: false, durationMs: 0 }, "error");
+  async dispatch(context: CommandContext): Promise<void> {
+    await this.revise(context.invocationId, (entry) => {
+      if (entry.phase !== "prepared" || entry.owner !== process.pid) throw new Error("Command reservation changed.");
+      entry.phase = "dispatching";
+      entry.dispatching = true;
+    });
+  }
+
+  // A failed journal write after dispatch is never a reason to run the command again.
+  private async persist(id: string, operation: () => Promise<void>): Promise<void> {
+    try {
+      await operation();
+      this.retries.delete(id);
+    } catch {
+      this.retries.set(id, operation);
+      console.warn("[conductor] Command journal write pending; retrying persistence only.");
+    }
+  }
+
+  async accepted(context: CommandContext, handle: CommandHandle): Promise<void> {
+    await this.persist(context.invocationId, () => this.update(({ active }) => {
+      const row = active.find((entry) => entry.context.invocationId === context.invocationId);
+      if (!row || row.phase !== "dispatching") return false;
+      row.handle = handle;
+      row.phase = "accepted";
+      return true;
+    }));
+  }
+
+  async startFailed(context: CommandContext, cancelled: boolean, uncertain = false): Promise<void> {
+    const completedAt = new Date(this.now()).toISOString();
+    await this.persist(context.invocationId, () => cancelled ? this.release(context.invocationId)
+      : this.finish(context, { exitCode: null, timedOut: false, durationMs: 0, completedAt },
+        uncertain ? "interrupted" : "error", uncertain));
+  }
+
+  async cleanup(handle: CommandHandle, terminated: boolean): Promise<void> {
+    const id = handle.context!.invocationId;
+    await this.persist(id, () => this.update(({ active }) => {
+      const index = active.findIndex(({ context }) => context.invocationId === id);
+      const entry = active[index];
+      if (!entry?.result || entry.uncertain || (entry.handle && !isDeepStrictEqual(entry.handle, handle))) return false;
+      if (terminated) active.splice(index, 1);
+      else {
+        entry.phase = "closing";
+        entry.handle = handle;
+        entry.owner = process.pid;
+      }
+      return true;
+    }));
   }
 
   /** Persist before publishing. A restarted poll must not read a changed terminal or result file. */
@@ -171,7 +278,7 @@ export class CommandResults {
       }
       const value: LastResult = { outcome, ok: outcome === "passed", at: result.completedAt ?? at, trigger, actor,
         exitCode: result.exitCode, durationMs: result.durationMs, ...(runId && { runId }), ...(from && { from }) };
-      if (trigger === "manual") {
+      if (trigger === "manual" || uncertain || entry.handle || entry.observation || (entry.phase === "dispatching" && outcome !== "error")) {
         entry.result = value;
         entry.uncertain = uncertain;
       } else active.splice(index, 1);
@@ -180,6 +287,69 @@ export class CommandResults {
       else if (prior.result.at <= value.at) Object.assign(prior, { invocationId, result: value, absentSince: undefined });
       return true;
     });
+  }
+
+  async recoverAutomated(deps: Recovery): Promise<void> {
+    if (this.recovering) return;
+    this.recovering = true;
+    try {
+      for (const [id, operation] of this.retries) await this.persist(id, operation);
+      for (const entry of await this.executions()) {
+        if (entry.context.trigger === "manual" || entry.uncertain) continue;
+        try { await this.reconcileExecution(entry, deps); }
+        catch { deps.log("Automated command recovery pending; reservation retained."); }
+      }
+    } finally { this.recovering = false; }
+  }
+
+  private async reconcileExecution(entry: CommandExecution, deps: Recovery): Promise<void> {
+    const { context, phase, handle, owner, observation } = entry;
+    const id = context.invocationId;
+    const cleanup = phase === "orphan" || phase === "closing";
+    if (!(cleanup && owner === process.pid) && !dead(owner)) return;
+    if (observation && !entry.result) await this.onFinished(context, observation);
+    if (!cleanup) {
+      const receipt = await ownership(entry, deps);
+      if (typeof receipt !== "string") {
+        // The engine or role owns this poll. Repair publication, never observe or close it here.
+        if (!handle) await this.revise(id, (row) => { row.handle = receipt; row.phase = "accepted"; });
+        return;
+      }
+      if (receipt === "unknown" && entry.claim) {
+        deps.log("Automated command receipt cannot be verified; reservation retained.");
+        return;
+      }
+      if (phase === "prepared" && receipt === "unreceipted" && !entry.dispatching && !handle && !observation) {
+        await this.release(id);
+        return;
+      }
+      if (!handle) {
+        if (!observation) await this.startFailed(context, false, true);
+        deps.log("Automated command acceptance unknown; command remains blocked.");
+        return;
+      }
+      if (receipt !== "unreceipted" || phase !== "accepted") return;
+      // Only a dead dispatcher and an intact, exact unreceipted claim transfer cleanup.
+      await this.revise(id, (row) => {
+        if (row.owner !== owner || row.phase !== "accepted" || !isDeepStrictEqual(row.handle, handle)) {
+          throw new Error("Command ownership changed.");
+        }
+        row.owner = process.pid;
+        row.phase = "orphan";
+      });
+    } else if (owner !== process.pid && !await this.own(id)) return;
+    if (!handle) return;
+    if (!entry.result && !observation) {
+      const durationMs = Math.max(0, this.now() - handle.startedAt);
+      // A transport failure cannot extend the original deadline. At expiry poll handles unreadable output.
+      if (!commandTimedOut(durationMs, handle.timeoutMinutes) && !await deps.runner.alive(handle)) {
+        await this.finish(context, { exitCode: null, timedOut: false, durationMs }, "interrupted");
+        await this.cleanup(handle, true);
+        return;
+      }
+      if (!await deps.runner.poll(handle, false)) return;
+    }
+    await deps.runner.close(handle);
   }
 
   async prepareRemoval(projectId: string, commandId: string, revision: string): Promise<void> {
