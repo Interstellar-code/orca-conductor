@@ -34,10 +34,14 @@ const activeSchema = z.strictObject({
 export type CommandExecution = z.infer<typeof activeSchema>;
 const key = { projectId: id, commandId: id };
 const stateSchema = z.strictObject({
-  version: z.literal(1), active: z.array(activeSchema), removals: z.array(z.strictObject({ ...key, revision: id })),
+  version: z.literal(1), active: z.array(activeSchema), removals: z.array(z.strictObject({
+    ...key, revision: id, operationId: z.uuid().optional(), owner: z.int().positive().optional(),
+  })),
   latest: z.array(z.strictObject({ ...key, invocationId: id, result: lastSchema, absentSince: timestamp.optional() })),
 });
 type State = z.infer<typeof stateSchema>;
+const liveRemovals = new Set<string>();
+const recoveryError = "Command removal could not be verified. History is protected; resolve the pending settings save before trying again.";
 const matches = (projectId: string, commandId: string) => (entry: { projectId: string; commandId: string }) =>
   entry.projectId === projectId && entry.commandId === commandId;
 
@@ -352,48 +356,92 @@ export class CommandResults {
     await deps.runner.close(handle);
   }
 
-  async prepareRemoval(projectId: string, commandId: string, revision: string): Promise<void> {
+  async withRemoval<T>(projectId: string, commandId: string, revision: string, operationId: string, save: () => Promise<T>): Promise<T> {
+    liveRemovals.add(operationId);
+    try {
+      await this.prepareRemoval(projectId, commandId, revision, operationId);
+      return await save();
+    } finally { liveRemovals.delete(operationId); }
+  }
+
+  async prepareRemoval(projectId: string, commandId: string, revision: string, operationId?: string): Promise<void> {
     const same = matches(projectId, commandId);
     await this.update(({ active, removals }) => {
       if (active.some(({ context }) => same(context)) || removals.some(same)) {
         throw new CommandRefused("already-running", commandId, "The command is still outstanding.");
       }
-      removals.push({ projectId, commandId, revision });
+      removals.push({ projectId, commandId, revision, ...(operationId && { operationId, owner: process.pid }) });
       return true;
     });
   }
 
-  async settleRemoval(projectId: string, commandId: string, committed: boolean): Promise<void> {
+  async settleRemoval(projectId: string, commandId: string, committed: boolean, operationId?: string): Promise<void> {
     const same = matches(projectId, commandId);
     await this.update((state) => {
-      if (!state.removals.some(same)) return false;
+      const intent = state.removals.find(same);
+      if (!intent) {
+        if (state.removals.some(entry => entry.projectId === projectId || (operationId && entry.operationId === operationId))) {
+          throw new Error(recoveryError);
+        }
+        return false; // Replay after successful settlement, possibly after id reuse.
+      }
+      if (intent.operationId !== operationId) throw new Error(recoveryError);
       if (committed) state.latest = state.latest.filter((entry) => !same(entry));
-      state.removals = state.removals.filter((entry) => !same(entry));
+      state.removals.splice(state.removals.indexOf(intent), 1);
       return true;
     });
   }
 
-  /** Called only for a successfully parsed settings snapshot under project serialization. */
-  async reconcile(projectId: string, ids: readonly string[], revision: string): Promise<void> {
-    const present = new Set(ids);
-    const now = this.now();
-    await this.update((state) => {
-      const pending = state.removals.filter((entry) => entry.projectId === projectId);
-      let changed = pending.length > 0;
-      state.removals = state.removals.filter((entry) => entry.projectId !== projectId);
-      state.latest = state.latest.filter((entry) => {
+  /** Only after replaying settings-save under the root queue. Never release a live prepare. */
+  async releaseOrphans(projectId: string, revision: string): Promise<void> {
+    const pending = (await this.read()).removals.filter(entry => entry.projectId === projectId);
+    if (!pending.length) return;
+    await this.update(state => {
+      const before = state.removals.length;
+      state.removals = state.removals.filter(entry => {
         if (entry.projectId !== projectId) return true;
-        if (present.has(entry.commandId)) {
-          if (entry.absentSince) { delete entry.absentSince; changed = true; }
-          return true;
-        }
-        if (pending.some((intent) => intent.commandId === entry.commandId && intent.revision !== revision)) return false;
-        if (!entry.absentSince) { entry.absentSince = new Date(now).toISOString(); changed = true; }
-        if (now - Date.parse(entry.absentSince) < 30 * 86_400_000) return true;
-        changed = true;
+        if (!entry.operationId || !entry.owner || entry.revision !== revision
+          || !pending.some(previous => isDeepStrictEqual(previous, entry))
+          || (entry.owner === process.pid ? liveRemovals.has(entry.operationId) : !dead(entry.owner))) throw new Error(recoveryError);
         return false;
       });
-      return changed;
+      return before !== state.removals.length;
     });
+  }
+
+  /** One snapshot per list. An ordinary read is never proof a prepared removal committed. */
+  async snapshot(projectId: string, ids?: readonly string[]) {
+    const state = await this.read();
+    const rows = new Map<string, { last: LastResult | null; running: { since: string } | null }>();
+    const pending = (s: State) => s.removals.some(entry => entry.projectId === projectId);
+    if (pending(state)) throw new Error(recoveryError);
+    const present = ids && new Set(ids);
+    const now = this.now();
+    const expired = (since: string) => now - Date.parse(since) >= 30 * 86_400_000;
+    let prune = false;
+    for (const entry of state.latest) {
+      if (entry.projectId !== projectId) continue;
+      if (present && !present.has(entry.commandId)) {
+        prune ||= !entry.absentSince || expired(entry.absentSince);
+        continue;
+      }
+      prune ||= !!present && !!entry.absentSince;
+      rows.set(entry.commandId, { last: entry.result, running: null });
+    }
+    for (const { context, since } of state.active) if (context.projectId === projectId) {
+      rows.set(context.commandId, { last: rows.get(context.commandId)?.last ?? null, running: { since } });
+    }
+    if (prune && present) await this.update(current => {
+      if (pending(current)) throw new Error(recoveryError);
+      current.latest = current.latest.filter(entry => {
+        if (entry.projectId !== projectId) return true;
+        if (present.has(entry.commandId)) delete entry.absentSince;
+        else if (!entry.absentSince) entry.absentSince = new Date(now).toISOString();
+        else if (expired(entry.absentSince)) return false;
+        return true;
+      });
+      return true;
+    });
+    return rows;
   }
 }

@@ -13,7 +13,7 @@ const text = (value: unknown): string => Array.isArray(value) ? (value.length ? 
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands" };
 const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 const agentId = FactorySettingsSchema.shape.agents.unwrap().keyType;
 const agentSegment = (segment: string) => agentId.safeParse(segment).success;
@@ -78,13 +78,12 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     } })),
 ];
 export function settingsPathEntry(path: SettingsPath, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): SettingsPathEntry | undefined {
-  if (!path.length || path.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return undefined;
+  if (!path.length || path[0] === "commands" || path.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return undefined;
   return registry.find((entry) => entry.path.length === path.length && entry.path.every((part, i) => typeof part === "string" ? part === path[i] : part(path[i]!)));
 }
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
 export const HIDDEN_SECTIONS = {
-  commands: "F20",
   uitest: "F21",
 } as const;
 

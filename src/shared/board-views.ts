@@ -2,6 +2,28 @@ import { z } from "zod";
 import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
 import type { ActivityFilter } from "./board-activity";
 import type { FactoryEventKind, WorkItemStatus } from "./work-items";
+import type { LastResult } from "./command-result";
+import type { UsedBy } from "./command-uses";
+import type { FactoryCommand, resolveCommandOptions } from "./factory-settings";
+
+export type CommandView = FactoryCommand & {
+  options: ReturnType<typeof resolveCommandOptions>;
+  last: LastResult | null;
+  running: { since: string } | null;
+  usedBy: UsedBy[];
+};
+export type CommandFailure = { ok: false; error: { code: string; message: string } };
+export type CommandsView = CommandFailure | {
+  ok: true; projectId: string; root: string; revision: string; live: boolean;
+  capabilities: { resultFile: boolean; runNow: boolean; runNowReason: "unauthorized" | null };
+  commands: CommandView[];
+};
+export type CommandRunPreview = Pick<FactoryCommand, "name" | "line" | "scope" | "timeoutMinutes"> & {
+  requestId: string; projectId: string; token: string; expiresAt: number; cwd: string; resultPath: string | null;
+};
+export type CommandRunStatus = { state: "pending" | "running" | "finished" | "refused"; result?: LastResult; reason?: string };
+export type CommandRunAnswer = { projectId: string; requestId: string; token: string; approve: boolean };
+export type CommandRunDecision = { ok: true; invocationId: string } | { ok: true; declined: true } | { ok: false; code: string; error: string };
 
 export const BOARD_TABS = [
   { id: "overview", label: "Overview" },

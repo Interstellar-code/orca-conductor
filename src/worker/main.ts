@@ -35,6 +35,7 @@ import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kick
 import { CommandRefused, CommandRunner } from "./commands";
 import { CommandResults } from "./command-results";
 import { ManualCommands } from "./command-manual";
+import { commandReviews, commandStorage, registerCommandRuns } from "./commands-api";
 import { Decider } from "./decisions";
 import { createDigester, type DigestService } from "./digest";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -196,17 +197,13 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       return project.projectId;
     });
     const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
+    const storage = commandStorage(commandResults, factoryWriter);
     closers.push(() => manualCommands.stop());
     const recoverCommands = () => commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
     await recoverCommands().catch(() => log("Automated command state unavailable; unresolved commands remain blocked."));
     try {
       await manualCommands.recover();
-      for (const projectId of await commandResults.pendingRemovals()) {
-        const project = await factoryRoot(adapter, { projectId });
-        if (!project.ok) continue;
-        const config = await readFactorySettings(project.root);
-        if (config.ok) await commandResults.reconcile(projectId, config.settings.commands.map(({ id }) => id), config.revision);
-      }
+      await storage.activate(adapter, log);
     } catch { log("Command state unavailable. Unreconciled commands remain blocked."); }
     if (cancelled) throw cancelledError;
     const prChecks = createPrChecks();
@@ -476,7 +473,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     writeCurrent(home, { socket: ownSocket, pluginRoot, node: process.execPath, pid: process.pid }, log);
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
-    }, commands, stop, workstreamEdits, { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
+    }, commands, { commandResults, manualCommands, storage }, stop, workstreamEdits,
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     const previousEventChange = eventLog.onChange;
@@ -656,7 +654,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
   routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle">,
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
-  checkActive: () => void, commands: CommandRunner, stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
+  checkActive: () => void, commands: CommandRunner,
+  { commandResults, manualCommands, storage }: { commandResults: CommandResults; manualCommands: ManualCommands; storage: ReturnType<typeof commandStorage> },
+  stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
@@ -864,7 +864,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan,
     approvalReads: approvalQueue.reads, resolveStageTeam,
-    retention,
+    retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
@@ -873,7 +873,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const boardMethods = new Set<string>([
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
-    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams",
+    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands",
     "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "routeTargets", "routing", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
@@ -908,6 +908,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (result.ok) postChanged();
     return toJson(result);
   });
+  const reserved = new Set<string>();
+  const commandRuns = registerCommandRuns(adapter, commandResults, manualCommands, storage, reserved, fromBoard,
+    () => api.panelScope({}), postChanged);
   const settingsReviews = registerSettingsReview(orca.panels, fromBoard, async (command) => {
     const project = await factoryRoot(adapter, { projectId: command.projectId });
     if (!project.ok) throw new Error(project.error.message);
@@ -924,15 +927,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const saved = await updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
-    }, { expectedRevision: command.revision, recheck, audit: {
-      namespace: store.dir, projectId: command.projectId,
-      append: ({ operationId, projectId, at }) => factoryWriter.recordOnce(`settings-save:${operationId}`, {
-        kind: "you", action: "settings-changed", text: "Factory settings changed", actor: "user", projectId,
-      }, at),
-    } });
+    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId) });
     if (saved.ok) postChanged();
     return toJson(saved);
-  });
+  }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged));
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
@@ -1098,7 +1096,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     });
   }
   const owner = createOwnerRegistry({
-    approvals, store,
+    approvals, store, commandRunNow: commandRuns.owner,
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: (root, name) => resolvePlanTeam(root, name, () => readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),
@@ -1297,6 +1295,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       readStopReview.dispose();
       workstreamReviews.stop();
       settingsReviews.stop();
+      commandRuns.stop();
       workstreamDrafts.dispose();
       bulkFactoryReview.stop();
       overviewTip.dispose();
