@@ -33,6 +33,8 @@ import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
 import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
+import { CommandResults } from "./command-results";
+import { ManualCommands } from "./command-manual";
 import { Decider } from "./decisions";
 import { createDigester, type DigestService } from "./digest";
 import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, type EngineProject } from "./engine";
@@ -187,7 +189,24 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       reconcile: createQuietReconciler({ dir: store.dir, items: workItems, events: eventLog,
         changed: () => { if (!eventLog.onChange) changed(); } }),
     };
-    const commands = new CommandRunner(adapter);
+    const commandResults = new CommandResults(namespace, Date.now, root);
+    const commands = new CommandRunner(adapter, Date.now, commandResults, async (workspacePath, expectedRoot) => {
+      const project = await factoryRoot(adapter, { workspacePath });
+      if (!project.ok || project.root !== expectedRoot) throw new Error("Role project changed before command launch.");
+      return project.projectId;
+    });
+    const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
+    closers.push(() => manualCommands.stop());
+    try {
+      await manualCommands.recover();
+      for (const projectId of await commandResults.pendingRemovals()) {
+        const project = await factoryRoot(adapter, { projectId });
+        if (!project.ok) continue;
+        const config = await readFactorySettings(project.root);
+        if (config.ok) await commandResults.reconcile(projectId, config.settings.commands.map(({ id }) => id), config.revision);
+      }
+    } catch { log("Command state unavailable. Unreconciled commands remain blocked."); }
+    if (cancelled) throw cancelledError;
     const prChecks = createPrChecks();
     const decider = new Decider({
       dir: namespace, resolveTeam: (projectRoot, name) => resolvePlanTeam(projectRoot, name, () => readPresets(orca)),
@@ -296,8 +315,13 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project);
         if (!path || !commandId) throw new CommandRefused("unknown-command", commandId ?? "", "A project command and registered item worktree are required.");
         const scope = { path, projectRoot: project.root };
+        if (!item.projectId) throw new CommandRefused("unknown-command", commandId, "Project unavailable.");
+        const runId = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item)?.runId;
         const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
-          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream });
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream, context: {
+            invocationId: randomUUID(), projectId: item.projectId, commandId, ...(runId && { runId }),
+            trigger: effect.type === "run-command" ? "block" : "exit", actor: "conductor", resultPolicy: "configured",
+          } });
         return { kind: "command", handle };
       },
       lookup: (request) => request.effect.type === "start-stage" ? stages.lookup(request) : Promise.resolve({ status: "indeterminate" }),

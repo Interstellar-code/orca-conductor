@@ -1,5 +1,5 @@
 import type { BoardTask, EndReason, RunOutcome } from "./collab";
-import { commandOutcome } from "./command-block";
+import { commandDetail, commandOutcome, type CommandResult } from "./command-block";
 import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./decision-fallbacks";
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
 import { canFollow, escalationWhy, reworkState } from "./gates";
@@ -20,7 +20,7 @@ export type EngineInput = (
   | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string; fallback?: DecisionFallback } & EffectResult)
   | { type: "decision"; visit: string; answer: "yes" | "no" | null; by: DecisionEvidence["by"]; detail: string; importedPlan?: PlanImportProof }
   | ({ type: "command-started" } & EffectResult)
-  | ({ type: "command-result"; exitCode: number | null; timedOut: boolean; durationMs: number } & EffectResult)
+  | ({ type: "command-result" } & CommandResult & EffectResult)
   | ({ type: "checks-result"; result: "pass" | "fail" | "pending"; detail: string } & EffectResult)
   // Only the driver may construct this input after authenticating F9's current-visit resolution.
   | { type: "gate-resolved"; authority: "worker"; visit: string; operationId: string; decision: "approved" | "changes" | "skipped";
@@ -560,7 +560,7 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
       case "command-result": {
         if (block.kind !== "command" || !matches(input, "run-command") || active?.type !== "run-command") return;
         const outcome = commandOutcome(active.mode, active.onFail, input);
-        const detail = outcome.result === "unclear" ? `${block.title} did not return an exit code` : `${block.title} exited ${input.exitCode}`;
+        const detail = commandDetail(block.title, input);
         const data = { command: active.command, exitCode: input.exitCode, durationMs: input.durationMs };
         event({ kind: "command", action: input.timedOut ? "timed-out" : "finished", text: detail, actor: "conductor", data });
         switch (outcome.next) {
