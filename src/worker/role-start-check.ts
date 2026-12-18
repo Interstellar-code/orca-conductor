@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { commandDetail, commandVerdict } from "../shared/command-block";
 import { addPost, taskReady, type Run } from "../shared/collab";
 import { resolveCommand } from "../shared/factory-settings";
 import { CommandRefused, type CommandHandle, type CommandRunner } from "./commands";
@@ -8,8 +10,8 @@ type Location = { path: string; projectRoot?: string };
 type Check = NonNullable<Run["startChecks"]>[string];
 type Receipt = { handle?: CommandHandle; done: string[]; lastPost?: string; previous?: Check };
 type Dependencies = {
-  store: Pick<Store, "get" | "mutate">;
-  commands: Pick<CommandRunner, "start" | "poll" | "close">;
+  store: Pick<Store, "get" | "mutate"> & Partial<Pick<Store, "lead">>;
+  commands: Pick<CommandRunner, "start" | "poll" | "close" | "roleProject">;
   settings: typeof readFactorySettings;
   advance: (runId: string) => Promise<void>;
   now?: () => number;
@@ -140,14 +142,19 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
           await recordLaunch();
           return;
         }
-        const handle = await commands.start({ path: location.path, projectRoot: location.projectRoot, commandId, ...(run.workstream ? { workstream: run.workstream } : {}), beforeLaunch: valid });
+        const projectId = run.projectId ?? store.lead?.(run.leadAgentId)?.projectId
+          ?? await commands.roleProject?.(location.path, location.projectRoot);
+        const handle = await commands.start({ path: location.path, projectRoot: location.projectRoot, commandId,
+          ...(run.workstream ? { workstream: run.workstream } : {}), beforeLaunch: valid,
+          context: projectId ? { invocationId: randomUUID(), projectId, commandId, trigger: "rolestart",
+            actor: "conductor", runId: run.id, resultPolicy: "configured" } : undefined });
         await recordLaunch(handle);
       } catch (error) {
         if (error instanceof CommandRefused && error.code === "launch-cancelled") {
           await recordLaunch();
           return;
         }
-        const detail = error instanceof CommandRefused && error.code === "unknown-command" ? `Unknown command ${commandId}` : `Command could not start: ${error instanceof Error ? error.message : String(error)}`;
+        const detail = error instanceof CommandRefused && error.code === "unknown-command" ? `Unknown command ${commandId}` : "Command could not start";
         await finish(run.id, role, claimed, "unclear", detail, location.projectRoot);
       }
     } finally { launching.delete(lock); }
@@ -168,11 +175,14 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
         }
         const result = await commands.poll(handle, false);
         if (!result) continue;
-        const unclear = result.timedOut || result.exitCode === null || (result.exitCode !== 0 && check.tries >= 5);
-        const detail = result.timedOut ? "Command timed out" : result.exitCode === null ? "Command ended without an exit code" : result.exitCode === 0 ? "Command passed" : check.tries >= 5 ? `Command failed five times (exit ${result.exitCode})` : `Command failed (exit ${result.exitCode})`;
-        await finish(run.id, role, check, unclear ? "unclear" : result.exitCode === 0 ? "pass" : "fail", detail, location.projectRoot, handle);
-      } catch (error) {
-        log(`[conductor] Could not poll role start check for ${role}: ${error instanceof Error ? error.message : String(error)}`);
+        const verdict = commandVerdict(result);
+        const exhausted = verdict === "fail" && check.tries >= 5;
+        const detail = result.fileVerdict ? commandDetail("Command", result)
+          : result.timedOut ? "Command timed out" : result.exitCode === null ? "Command ended without an exit code"
+          : verdict === "pass" ? "Command passed" : exhausted ? `Command failed five times (exit ${result.exitCode})` : `Command failed (exit ${result.exitCode})`;
+        await finish(run.id, role, check, exhausted ? "unclear" : verdict, detail, location.projectRoot, handle);
+      } catch {
+        log(`[conductor] Could not poll role start check for ${role}; retrying.`);
       } finally { polling.delete(lock); }
     }
     for (const role of Object.keys(run.roleStart ?? {})) await evaluate(run, role, location);

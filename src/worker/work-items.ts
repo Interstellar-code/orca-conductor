@@ -8,6 +8,7 @@ import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
+import { commandHandleSchema } from "./commands";
 import type { FactoryWriteEvent } from "./factory-writer";
 import { acquireWorkLock, assertWorkstreamWriteAdmitted, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
 
@@ -105,9 +106,7 @@ const flowLaunchSchema = z.strictObject({
   kickoffAgents: z.array(id).optional(),
   receipt: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional(), skillWarnings: id.optional() }),
-    z.strictObject({ kind: z.literal("command"), handle: z.strictObject({
-      terminalId: id, token: id, line: id, startedAt: ordinal, timeoutMinutes: z.int().positive(),
-    }) }),
+    z.strictObject({ kind: z.literal("command"), handle: commandHandleSchema }),
   ]).optional(),
 });
 export type FlowLaunch = z.infer<typeof flowLaunchSchema>;

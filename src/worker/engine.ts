@@ -1,5 +1,6 @@
 import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, type StepResult } from "../shared/engine";
 import { endRun, type ModelRef, type Run } from "../shared/collab";
+import { commandDetail, commandVerdict, type CommandResult } from "../shared/command-block";
 import { evaluateStageExit } from "../shared/exit-checks";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
@@ -36,7 +37,7 @@ type EngineObservation = EngineInput
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
   | ({ type: "orphaned-stage"; detail: string; leadId?: string } & EffectIdentity)
   | ({ type: "plan-approval-refused"; detail: string } & EffectIdentity)
-  | ({ type: "exit-command-result"; exitCode: number | null; durationMs: number; timedOut: boolean; command: string } & EffectIdentity)
+  | ({ type: "exit-command-result"; command: string } & CommandResult & EffectIdentity)
   | { type: "rejected-plan"; effectId: string; detail: string; at?: string }
   | { type: "skip-plan-gate"; at?: string };
 export type EngineProject = Pick<FlowSet, "flows" | "settings"> & {
@@ -138,6 +139,7 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
       }
     }
     if (effect.started && receipt?.kind === "command" && commands) {
+      if (receipt.handle.context?.trigger === "manual") return null;
       const result = await commands.poll(receipt.handle);
       if (!result) return null;
       if (effect.type === "run-command") return { ...key, ...result, type: "command-result" };
@@ -392,8 +394,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (command && (!effect?.started || effect.type !== "evaluate-exit" || effect.how !== "command"
         || effect.id !== command.effectId || effect.visit !== command.visit || flow?.visit !== command.visit || flow.takenOver)) return item;
       const signal: EngineInput = input.type === "exit-command-result" ? {
-        ...input, type: "exit-result", result: input.timedOut || input.exitCode === null ? "unclear" : input.exitCode === 0 ? "pass" : "fail",
-        detail: input.exitCode === null ? `${input.command} did not return an exit code` : `${input.command} exited ${input.exitCode}`,
+        ...input, type: "exit-result", result: commandVerdict(input), detail: commandDetail(input.command, input),
       } : input;
       const result = step(context, observed, signal);
       if (owner) {

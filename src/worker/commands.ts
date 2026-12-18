@@ -1,35 +1,73 @@
 import { randomUUID } from "node:crypto";
-import { commandTimedOut, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
-import { resolveCommand } from "../shared/factory-settings";
+import { z } from "zod";
+import { commandTimedOut, commandVerdict, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
+import { resolveCommand, type FactoryCommand } from "../shared/factory-settings";
 import type { OrcaAdapter } from "./adapter";
 import { readFactorySettings, type FactorySettingsErrorCode } from "./factory-settings";
 
 export class CommandRefused extends Error {
-  constructor(readonly code: "unknown-command" | "launch-cancelled" | FactorySettingsErrorCode, readonly commandId: string, message: string) {
+  constructor(readonly code: "unknown-command" | "launch-cancelled" | "already-running" | "file-unavailable" | FactorySettingsErrorCode, readonly commandId: string, message: string) {
     super(message);
   }
 }
 
 type CommandAdapter = Pick<OrcaAdapter, "runInTerminal" | "readTerminal" | "terminalAlive" | "closeTerminal">;
 
-type CommandInput = { path: string; projectRoot: string; beforeLaunch?: () => Promise<boolean> } & (
-  { commandId: string; workstream?: string; oneOff?: never } | { oneOff: string; commandId?: never }
-);
+/** Only for host responses that positively establish that no process started. */
+export class CommandLaunchRejected extends Error {}
+
+const id = z.string().min(1);
+export const commandContextSchema = z.strictObject({
+  invocationId: id, projectId: id, commandId: id,
+  trigger: z.enum(["block", "exit", "rolestart", "manual", "uitest"]), actor: z.enum(["user", "conductor"]),
+  runId: id.optional(), from: z.enum(["settings", "runs", "report"]).optional(),
+  resultPolicy: z.enum(["configured", "exit-only"]),
+});
+export type CommandContext = z.infer<typeof commandContextSchema>;
 
 /** A serializable receipt: the engine may poll the same terminal after restarting. */
-export interface CommandHandle {
-  terminalId: string;
-  token: string;
-  line: string;
-  startedAt: number;
-  timeoutMinutes: number;
+export const commandHandleSchema = z.strictObject({
+  terminalId: id, token: id, line: id, startedAt: z.int().nonnegative(), timeoutMinutes: z.int().positive(),
+  context: commandContextSchema.optional(), keepTerminal: z.literal("on-fail").optional(),
+  resultLocator: z.strictObject({ base: id, segments: z.array(id), dev: id, ino: id, baseDev: id, baseIno: id }).optional(),
+});
+export type CommandHandle = z.infer<typeof commandHandleSchema>;
+
+type CommandInput = { path: string; projectRoot: string; beforeLaunch?: () => Promise<boolean>; keepTerminal?: "on-fail" } & (
+  { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand }
+  | { oneOff: string; commandId?: never; context?: never; checked?: never }
+);
+
+interface Hooks {
+  reserve?(context: CommandContext): Promise<void>;
+  startFailed?(context: CommandContext, cancelled: boolean): Promise<void>;
+  observation?(context: CommandContext): Promise<CommandResult | undefined>;
+  observeFinal?(context: CommandContext, result: CommandResult): Promise<void>;
+  onFinished?(context: CommandContext, result: CommandResult): Promise<void>;
 }
 
 export class CommandRunner {
-  constructor(private readonly adapter: CommandAdapter, private readonly now: () => number = Date.now) {}
+  private readonly pending = new Map<string, CommandResult>();
+  private readonly completed = new WeakMap<CommandHandle, CommandResult>();
+
+  constructor(private readonly adapter: CommandAdapter, private readonly now: () => number = Date.now,
+    private readonly hooks: Hooks = {}, readonly roleProject?: (path: string, root: string) => Promise<string>) {}
 
   async start(input: CommandInput): Promise<CommandHandle> {
-    const { path, projectRoot, commandId } = input;
+    const { context, commandId } = input;
+    if (context && context.commandId !== commandId) throw new Error("Command identity mismatch.");
+    const automated = context && context.trigger !== "manual" ? context : undefined;
+    if (automated) await this.hooks.reserve?.(automated);
+    try {
+      return await this.launch(input);
+    } catch (error) {
+      if (automated) await this.hooks.startFailed?.(automated, error instanceof CommandRefused && error.code === "launch-cancelled");
+      throw error;
+    }
+  }
+
+  private async launch(input: CommandInput): Promise<CommandHandle> {
+    const { path, projectRoot, commandId, context, keepTerminal } = input;
     let line: string;
     let title: string;
     let timeoutMinutes: number;
@@ -38,21 +76,48 @@ export class CommandRunner {
       title = "Conductor command";
       timeoutMinutes = 10;
     } else {
-      const config = await readFactorySettings(projectRoot);
-      if (!config.ok) throw new CommandRefused(config.error.code, commandId, config.error.message);
-      const command = resolveCommand(config.settings.commands, commandId, input.workstream ?? "");
-      if (!command) throw new CommandRefused("unknown-command", commandId, `Command ${JSON.stringify(commandId)} is not defined for this workstream.`);
+      let command = input.checked;
+      if (command && (context?.trigger !== "manual" || command.id !== commandId)) throw new Error("Invalid checked command.");
+      if (!command) {
+        const config = await readFactorySettings(projectRoot);
+        if (!config.ok) throw new CommandRefused(config.error.code, commandId, config.error.message);
+        command = resolveCommand(config.settings.commands, commandId, input.workstream ?? "");
+      }
+      if (!command) throw new CommandRefused("unknown-command", commandId, "Command is not defined for this workstream.");
+      if (command.resultFile && context?.resultPolicy !== "exit-only") {
+        throw new CommandRefused("file-unavailable", commandId, "Command result files are unavailable.");
+      }
       ({ line, name: title, timeoutMinutes } = command);
     }
-    if (input.beforeLaunch && !await input.beforeLaunch()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
     const token = randomUUID();
+    const wrapped = wrapLine(line, token);
+    if (input.beforeLaunch && !await input.beforeLaunch()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
     const startedAt = this.now();
-    const terminalId = await this.adapter.runInTerminal(path, wrapLine(line, token), title);
-    return { terminalId, token, line, startedAt, timeoutMinutes };
+    const terminalId = await this.adapter.runInTerminal(path, wrapped, title);
+    return { terminalId, token, line, startedAt, timeoutMinutes, ...(context && { context }), ...(keepTerminal && { keepTerminal }) };
   }
 
   /** A null result means the command is still running. No timer is created here. */
   async poll(handle: CommandHandle, close = true): Promise<CommandResult | null> {
+    const { context } = handle;
+    const known = this.completed.get(handle);
+    if (known) return known;
+    const saved = context && (this.pending.get(context.invocationId) ?? await this.hooks.observation?.(context));
+    const result = saved ?? await this.observe(handle);
+    if (!result) return null;
+    if (context && this.hooks.onFinished) {
+      result.completedAt ??= new Date(handle.startedAt + result.durationMs).toISOString();
+      this.pending.set(context.invocationId, result);
+      await this.hooks.observeFinal?.(context, result);
+      await this.hooks.onFinished(context, result);
+      this.pending.delete(context.invocationId);
+      this.completed.set(handle, result);
+    }
+    if (close && (handle.keepTerminal !== "on-fail" || result.timedOut || commandVerdict(result) === "pass")) await this.close(handle);
+    return result;
+  }
+
+  private async observe(handle: CommandHandle): Promise<CommandResult | null> {
     const { terminalId, token, startedAt, timeoutMinutes } = handle;
     let result: CommandResult;
     try {
@@ -74,15 +139,24 @@ export class CommandRunner {
       if (!commandTimedOut(durationMs, timeoutMinutes)) throw error;
       result = { exitCode: null, timedOut: true, durationMs };
     }
-    if (close) await this.close(handle);
     return result;
   }
 
+  alive(handle: CommandHandle): Promise<boolean> {
+    return this.adapter.terminalAlive(handle.terminalId);
+  }
+
   async close(handle: CommandHandle): Promise<void> {
+    await this.tryClose(handle);
+  }
+
+  async tryClose(handle: CommandHandle): Promise<boolean> {
     try {
       await this.adapter.closeTerminal(handle.terminalId);
-    } catch (error) {
-      console.warn(`[conductor] Could not close command terminal ${handle.terminalId}: ${error instanceof Error ? error.message : String(error)}`);
+      return true;
+    } catch {
+      console.warn("[conductor] Could not close command terminal.");
+      return false;
     }
   }
 }

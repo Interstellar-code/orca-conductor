@@ -1,0 +1,193 @@
+import type { LastResult } from "../shared/command-result";
+import type { FactoryCommand } from "../shared/factory-settings";
+import { CommandLaunchRejected, CommandRefused, type CommandContext, type CommandRunner } from "./commands";
+import type { CommandExecution, CommandResults } from "./command-results";
+import type { FactoryWriter } from "./factory-writer";
+
+interface Snapshot {
+  projectId: string;
+  requestId: string;
+  command: FactoryCommand;
+  cwd: string;
+  resultPath: string | null;
+  beforeLaunch: () => Promise<boolean>;
+}
+
+type Status = { state: "running" } | { state: "finished"; result: LastResult; reason?: string };
+const inFlight = new Set<string>();
+
+/** No owner token or project path is needed after dispatch. Only the worker holds this port. */
+export class ManualCommands {
+  private readonly completed = new Map<string, Status>();
+  private readonly known = new Set<string>();
+  private readonly retry = new Map<string, () => Promise<void>>();
+  private timer?: NodeJS.Timeout;
+  private stopped = false;
+
+  constructor(private readonly results: CommandResults, private readonly runner: CommandRunner,
+    private readonly writer: Pick<FactoryWriter, "recordOnce">, private readonly changed: () => void,
+    private readonly now = Date.now, private readonly log = console.warn) {}
+
+  async status(requestId: string): Promise<Status | null> {
+    const known = this.completed.get(requestId);
+    if (known) return known;
+    const entry = (await this.results.executions()).find(({ context }) => context.invocationId === requestId);
+    if (!entry || entry.context.from !== "settings") return null;
+    return entry.result ? { state: "finished", result: entry.result } : { state: "running" };
+  }
+
+  async runCommandManual(snapshot: Snapshot): Promise<{ invocationId: string }> {
+    const { requestId: invocationId, projectId, cwd, command } = snapshot;
+    const context: CommandContext = { projectId, invocationId, commandId: command.id, trigger: "manual",
+      actor: "user", from: "settings", resultPolicy: "configured" };
+    if (this.stopped || inFlight.has(invocationId) || this.completed.has(invocationId)) {
+      throw new CommandRefused("already-running", command.id, "Command request is no longer available.");
+    }
+    inFlight.add(invocationId);
+    try {
+      await this.results.reserve(context);
+      let dispatched = false;
+      try {
+        const handle = await this.runner.start({ path: cwd, projectRoot: cwd, commandId: command.id, checked: command, context,
+          beforeLaunch: async () => {
+            await this.results.revise(invocationId, (entry) => { entry.dispatching = true; });
+            if (this.stopped || !await snapshot.beforeLaunch() || this.stopped) return false;
+            dispatched = true;
+            return true;
+          } });
+        this.known.add(invocationId);
+        await this.persist(invocationId, () => this.results.revise(invocationId, (entry) => { entry.handle = handle; }));
+      } catch (error) {
+        if (!dispatched) {
+          await this.persist(invocationId, () => this.results.release(invocationId));
+          throw error;
+        }
+        const rejected = error instanceof CommandLaunchRejected;
+        await this.persist(invocationId, async () => {
+          await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: 0 }, rejected ? "error" : "interrupted", !rejected);
+          const status = await this.status(invocationId);
+          if (status?.state === "finished") this.completed.set(invocationId, { ...status,
+            reason: rejected ? error.message : "Launch outcome unknown. The command may still be running." });
+        });
+      }
+      this.changed();
+      return { invocationId };
+    } finally {
+      inFlight.delete(invocationId);
+      this.schedule();
+    }
+  }
+
+  // Once the host has been invoked a write failure must never send us back through start().
+  private async persist(id: string, operation: () => Promise<void>): Promise<void> {
+    this.retry.set(id, operation);
+    try {
+      await operation();
+      this.retry.delete(id);
+    } catch { this.log("Command journal write failed; retrying persistence only."); }
+  }
+
+  private async event(entry: CommandExecution, result?: LastResult): Promise<void> {
+    const { context: { projectId, invocationId, commandId }, handle, since } = entry;
+    const action = !result ? "started" : result.outcome === "timed-out" ? "timed-out" : "finished";
+    await this.writer.recordOnce(`command:${invocationId}:${result ? "end" : "start"}`, {
+      kind: "command", actor: "user", projectId, action, text: `Manual command ${result?.outcome ?? "started"}`,
+      data: { trigger: "manual", commandId, from: "settings", invocationId,
+        ...(result && { outcome: result.outcome, exitCode: result.exitCode, durationMs: result.durationMs }) },
+    }, result?.at ?? (handle ? new Date(handle.startedAt).toISOString() : since));
+  }
+
+  private async resume(entry: CommandExecution, restarting: boolean): Promise<void> {
+    const { context, handle } = entry;
+    const id = context.invocationId;
+    if (!entry.dispatching) return this.results.release(id);
+    if (!entry.result && !handle) {
+      await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: 0 }, "interrupted", true);
+    }
+    let startRecorded = entry.started;
+    if (handle && !startRecorded) {
+      try {
+        await this.event(entry);
+        await this.results.revise(id, (current) => { current.started = true; });
+        startRecorded = true;
+      } catch {
+        // An unavailable event log must not prevent a deadline check or terminal cleanup.
+        this.log("Command start event pending; retrying.");
+      }
+    }
+    if (handle && !entry.result) {
+      if (entry.observation) {
+        await this.results.onFinished(context, entry.observation);
+      } else if (restarting && !await this.runner.alive(handle)) {
+        await this.results.finish(context, { exitCode: null, timedOut: false, durationMs: Math.max(0, this.now() - handle.startedAt) }, "interrupted");
+      } else {
+        const result = await this.runner.poll(handle, false);
+        if (!result) return;
+        await this.results.onFinished(context, result);
+      }
+    }
+    const final = (await this.results.executions()).find((row) => row.context.invocationId === id);
+    if (!final?.result) return;
+    if (!this.completed.has(id)) this.completed.set(id, { state: "finished", result: final.result,
+      ...(final.uncertain && { reason: "Launch outcome unknown. The command may still be running." }) });
+    if (handle) {
+      await this.runner.tryClose(handle);
+      if (!startRecorded) return;
+    }
+    if (!final.ended) {
+      await this.event(final, final.result);
+      await this.results.revise(id, (current) => { current.ended = true; });
+      this.changed();
+    }
+    if (final.uncertain || (handle && await this.runner.alive(handle))) return;
+    await this.results.release(id);
+    this.known.delete(id);
+    this.changed();
+  }
+
+  private schedule(): void {
+    if (this.stopped || this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.recover().catch(() => {
+        this.log("Command recovery unavailable; retrying.");
+        this.schedule();
+      });
+    }, 1000);
+    this.timer.unref();
+  }
+
+  /** Reconcile before registering any command handlers. Never replay a launch. */
+  async recover(): Promise<void> {
+    for (const [id, operation] of this.retry) if (!inFlight.has(id)) await this.persist(id, operation);
+    const active = (await this.results.executions()).filter(({ context, ended, uncertain }) =>
+      context.trigger === "manual" && context.from === "settings" && !(ended && uncertain));
+    for (const entry of active) {
+      const id = entry.context.invocationId;
+      if (this.stopped || inFlight.has(id) || this.retry.has(id)) continue;
+      inFlight.add(id);
+      try {
+        if (!await this.results.own(id)) continue;
+        const restarting = !this.known.has(id);
+        if (entry.handle) this.known.add(id);
+        await this.resume(entry, restarting);
+      } catch { this.log("Command recovery pending; retrying without relaunch."); }
+      finally { inFlight.delete(id); }
+    }
+    if (active.length || this.retry.size) this.schedule();
+  }
+
+  /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */
+  async confirmedStop(id: string): Promise<void> {
+    const entry = (await this.results.executions()).find(({ context }) => context.invocationId === id);
+    if (!entry || entry.context.from !== "settings" || !entry.handle || await this.runner.alive(entry.handle)) return;
+    await this.results.finish(entry.context, { exitCode: null, timedOut: false,
+      durationMs: Math.max(0, this.now() - entry.handle.startedAt) }, "cancelled");
+    this.schedule();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+}
