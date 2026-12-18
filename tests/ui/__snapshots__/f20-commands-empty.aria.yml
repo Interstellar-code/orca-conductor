@@ -1,0 +1,6 @@
+- region "Commands":
+  - heading "Commands" [level=3]
+  - paragraph: Run scripts as workstream steps, stage checks or role start conditions.
+  - button "+ New command"
+  - paragraph: "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them."
+  - paragraph: No commands yet. Add a script or check to use in this project.

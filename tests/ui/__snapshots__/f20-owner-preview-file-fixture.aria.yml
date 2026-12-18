@@ -1,0 +1,7 @@
+- region "Run this command?":
+  - strong: Run this command?
+  - text: /Expires in \d+ s/
+  - strong: Unit tests
+  - text: "/Project: project Scope: Factory · \\d+ min Command printf '%s\\\\n' \"build 'one'\" npm run unit Working directory \\/fixtures\\/web The result file decides CONDUCTOR_RESULT_FILE \\/fixtures\\/private\\/preview\\/result\\.json/"
+  - button "Decline"
+  - button "Run command"
