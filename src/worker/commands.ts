@@ -33,14 +33,23 @@ export const commandHandleSchema = z.strictObject({
 });
 export type CommandHandle = z.infer<typeof commandHandleSchema>;
 
+export const commandClaimSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("engine"), itemId: id, effectId: id, visit: id }),
+  z.strictObject({ kind: z.literal("role"), runId: id, role: id, tries: z.int().positive(), at: id }),
+]);
+export type CommandClaim = z.infer<typeof commandClaimSchema>;
+
 type CommandInput = { path: string; projectRoot: string; beforeLaunch?: () => Promise<boolean>; keepTerminal?: "on-fail" } & (
-  { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand }
+  { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand; claim?: CommandClaim }
   | { oneOff: string; commandId?: never; context?: never; checked?: never }
 );
 
 interface Hooks {
-  reserve?(context: CommandContext): Promise<void>;
-  startFailed?(context: CommandContext, cancelled: boolean): Promise<void>;
+  reserve?(context: CommandContext, claim?: CommandClaim): Promise<void>;
+  dispatch?(context: CommandContext): Promise<void>;
+  accepted?(context: CommandContext, handle: CommandHandle): Promise<void>;
+  startFailed?(context: CommandContext, cancelled: boolean, uncertain: boolean): Promise<void>;
+  cleanup?(handle: CommandHandle, terminated: boolean): Promise<void>;
   observation?(context: CommandContext): Promise<CommandResult | undefined>;
   observeFinal?(context: CommandContext, result: CommandResult): Promise<void>;
   onFinished?(context: CommandContext, result: CommandResult): Promise<void>;
@@ -57,16 +66,25 @@ export class CommandRunner {
     const { context, commandId } = input;
     if (context && context.commandId !== commandId) throw new Error("Command identity mismatch.");
     const automated = context && context.trigger !== "manual" ? context : undefined;
-    if (automated) await this.hooks.reserve?.(automated);
+    if (automated && input.commandId !== undefined) await this.hooks.reserve?.(automated, input.claim);
+    let invoked = false;
+    let handle: CommandHandle;
     try {
-      return await this.launch(input);
+      handle = await this.launch(input, () => { invoked = true; });
     } catch (error) {
-      if (automated) await this.hooks.startFailed?.(automated, error instanceof CommandRefused && error.code === "launch-cancelled");
+      if (automated) {
+        const cancelled = !invoked && error instanceof CommandRefused && error.code === "launch-cancelled";
+        const uncertain = invoked && !(error instanceof CommandLaunchRejected);
+        await this.hooks.startFailed?.(automated, cancelled, uncertain);
+        if (uncertain) throw new Error("Command launch outcome unknown; the terminal may still be running.");
+      }
       throw error;
     }
+    if (automated) await this.hooks.accepted?.(automated, handle);
+    return handle;
   }
 
-  private async launch(input: CommandInput): Promise<CommandHandle> {
+  private async launch(input: CommandInput, invoking: () => void): Promise<CommandHandle> {
     const { path, projectRoot, commandId, context, keepTerminal } = input;
     let line: string;
     let title: string;
@@ -91,8 +109,10 @@ export class CommandRunner {
     }
     const token = randomUUID();
     const wrapped = wrapLine(line, token);
+    if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context);
     if (input.beforeLaunch && !await input.beforeLaunch()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command launch cancelled.");
     const startedAt = this.now();
+    invoking();
     const terminalId = await this.adapter.runInTerminal(path, wrapped, title);
     return { terminalId, token, line, startedAt, timeoutMinutes, ...(context && { context }), ...(keepTerminal && { keepTerminal }) };
   }
@@ -148,6 +168,12 @@ export class CommandRunner {
 
   async close(handle: CommandHandle): Promise<void> {
     await this.tryClose(handle);
+    if (handle.context && handle.context.trigger !== "manual" && this.hooks.cleanup) {
+      let terminated = false;
+      try { terminated = !await this.alive(handle); }
+      catch { /* An unavailable host cannot establish termination. */ }
+      await this.hooks.cleanup(handle, terminated);
+    }
   }
 
   async tryClose(handle: CommandHandle): Promise<boolean> {

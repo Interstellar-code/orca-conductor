@@ -146,6 +146,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
           ?? await commands.roleProject?.(location.path, location.projectRoot);
         const handle = await commands.start({ path: location.path, projectRoot: location.projectRoot, commandId,
           ...(run.workstream ? { workstream: run.workstream } : {}), beforeLaunch: valid,
+          claim: { kind: "role", runId: run.id, role, tries: claimed.tries, at: claimed.at },
           context: projectId ? { invocationId: randomUUID(), projectId, commandId, trigger: "rolestart",
             actor: "conductor", runId: run.id, resultPolicy: "configured" } : undefined });
         await recordLaunch(handle);

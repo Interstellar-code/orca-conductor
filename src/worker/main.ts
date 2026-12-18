@@ -197,6 +197,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
     closers.push(() => manualCommands.stop());
+    const recoverCommands = () => commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
+    await recoverCommands().catch(() => log("Automated command state unavailable; unresolved commands remain blocked."));
     try {
       await manualCommands.recover();
       for (const projectId of await commandResults.pendingRemovals()) {
@@ -318,7 +320,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         if (!item.projectId) throw new CommandRefused("unknown-command", commandId, "Project unavailable.");
         const runId = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item)?.runId;
         const handle = await commands.start(effect.type === "run-command" && effect.source === "inline"
-          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream, context: {
+          ? { ...scope, oneOff: effect.line } : { ...scope, commandId, workstream,
+          claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit }, context: {
             invocationId: randomUUID(), projectId: item.projectId, commandId, ...(runId && { runId }),
             trigger: effect.type === "run-command" ? "block" : "exit", actor: "conductor", resultPolicy: "configured",
           } });
@@ -330,6 +333,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         decide: (item, project) => decider.decide(item, project), pollChecks: (item) => pollPrChecks(prChecks, item) }),
     });
     if (stop) closers.push(engine.onTick("stop-cleanup", stop.recover));
+    closers.push(engine.onTick("command-cleanup", recoverCommands));
     closers.push(registerGatePass(engine, { items: workItems, writer: factoryWriter, state: factoryState, project: projects.project, clock, log,
       reconcileQuiet: quiet.reconcile },
       recoverFactoryAudit));
