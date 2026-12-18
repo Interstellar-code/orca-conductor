@@ -496,6 +496,37 @@ describe("command settings proposals", () => {
     expect((await h.events.list()).events).toEqual([]);
   });
 
+  it("refuses damaged settings and outstanding commands without erasing rows from history", async () => {
+    const previous = await remember("unit");
+    const proposal = await h.commandProposal("a", { kind: "remove", id: "unit", expect: unit });
+    const invocation = { invocationId: randomUUID(), projectId: "a", commandId: "unit",
+      trigger: "exit", actor: "conductor", resultPolicy: "exit-only" } as const;
+    await h.results.reserve(invocation);
+    expect(await h.propose(proposal).done).toMatchObject(refused("in_use"));
+    expect((await h.view()).commands[0]).toMatchObject({ last: previous, running: { since: at } });
+    await h.results.release(invocation.invocationId);
+    await writeFile(configPath(h.root), "{broken");
+    expect(await h.reads({ projectId: "a" })).toMatchObject(refused("file"));
+    expect(await h.propose(proposal).done).toMatchObject(refused("file"));
+    expect(await bytes(h.root)).toBe("{broken");
+    expect(await h.results.lastResult("a", "unit")).toEqual(previous);
+    expect((await h.events.list()).events).toEqual([]);
+  });
+
+  it("rejects duplicate additions, immutable-id changes and enabling unavailable file mode", async () => {
+    const initial = await bytes(h.root);
+    for (const [command, code] of [
+      [{ kind: "add", value: { ...unit, line: "exit 5" } }, "stale"],
+      [{ kind: "edit", id: "unit", expect: unit, value: { ...unit, id: "replacement" } }, "invalid"],
+      [{ kind: "edit", id: "unit", expect: unit, value: { ...unit, resultFile: true } }, "invalid"],
+      [{ kind: "edit", id: "unit", expect: unit, value: { ...unit, judge: "jev" } }, "invalid"],
+    ] as const) {
+      expect(await h.propose(await h.commandProposal("a", command)).done).toMatchObject(refused(code));
+    }
+    expect(await bytes(h.root)).toBe(initial);
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
   it("removes a command only on confirmation and does not restore its last result on id reuse", async () => {
     const last = await remember(unit.id);
     const pending = h.propose(await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit }));
