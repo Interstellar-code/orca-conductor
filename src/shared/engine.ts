@@ -561,7 +561,8 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
         if (block.kind !== "command" || !matches(input, "run-command") || active?.type !== "run-command") return;
         const outcome = commandOutcome(active.mode, active.onFail, input);
         const detail = commandDetail(block.title, input);
-        const data = { command: active.command, exitCode: input.exitCode, durationMs: input.durationMs };
+        const data = { command: active.command, exitCode: input.exitCode, durationMs: input.durationMs,
+          ...(input.fileVerdict && { fileVerdict: outcome.result }) };
         event({ kind: "command", action: input.timedOut ? "timed-out" : "finished", text: detail, actor: "conductor", data });
         switch (outcome.next) {
           case "fallback": fallback("cmdcheck", detail); break;

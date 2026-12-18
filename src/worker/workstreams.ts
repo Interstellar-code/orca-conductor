@@ -55,7 +55,9 @@ async function commandResults(projectId: string, deps: WorkstreamsDeps, items: R
       if (!key || !blocks.has(key)) continue;
       const previous = results.get(key);
       if (previous && compareTimestamps(previous.at, event.at) >= 0) continue;
-      results.set(key, { ok: event.data?.exitCode === 0, text: event.text, at: event.at });
+      const { fileVerdict, exitCode } = event.data ?? {};
+      const ok = fileVerdict === undefined ? exitCode === 0 : fileVerdict === "pass";
+      results.set(key, { ok, text: event.text, at: event.at });
     }
     before = page.nextBefore ?? undefined;
     if (before && results.size === blocks.size) {
