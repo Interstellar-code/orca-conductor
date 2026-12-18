@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { commandTimedOut, commandVerdict, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
 import { resolveCommand, type FactoryCommand } from "../shared/factory-settings";
-import type { OrcaAdapter } from "./adapter";
+import { CommandLaunchRejected, type OrcaAdapter } from "./adapter";
 import { resultTarget, type CommandResultFiles } from "./command-result-file";
 import { readFactorySettings, type FactorySettingsErrorCode } from "./factory-settings";
 
@@ -14,9 +14,6 @@ export class CommandRefused extends Error {
 }
 
 type CommandAdapter = Pick<OrcaAdapter, "runInTerminal" | "readTerminal" | "terminalAlive" | "closeTerminal">;
-
-/** Only for host responses that positively establish that no process started. */
-export class CommandLaunchRejected extends Error {}
 
 const id = z.string().min(1);
 export const commandContextSchema = z.strictObject({

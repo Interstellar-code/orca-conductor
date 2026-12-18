@@ -1,7 +1,8 @@
 import type { LastResult } from "../shared/command-result";
 import type { FactoryCommand } from "../shared/factory-settings";
-import { CommandLaunchRejected, CommandRefused, type CommandContext, type CommandRunner } from "./commands";
+import { CommandLaunchRejected } from "./adapter";
 import type { CommandExecution, CommandResults } from "./command-results";
+import { CommandRefused, type CommandContext, type CommandRunner } from "./commands";
 import type { FactoryWriter } from "./factory-writer";
 
 interface Snapshot {

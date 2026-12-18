@@ -6,7 +6,7 @@
 // orchestration mail, which Orca delivers when its current turn ends, and which needs a terminal as the sender. The
 // plugin keeps one quiet terminal per workspace for that ("Conductor"), made when a chat first needs a message.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { chatHandleFromPaneKey, chatSessionId, isChatHandle, parseOmpModels, parsePiModels, type Surface } from "../shared/agents";
@@ -177,6 +177,18 @@ export function listModelsCommand(agent: "pi" | "omp", os: NodeJS.Platform = pla
   return { file: shell, args: ["-lc", line] };
 }
 
+/** Only for proven local pre-dispatch failures; never for host responses after a possible launch. */
+export class CommandLaunchRejected extends Error {}
+
+// Identify only runInTerminal calls, without changing runCli's arguments or other launch policies.
+const commandLaunches = new WeakSet<string[]>();
+const notStarted = () => new CommandLaunchRejected("The Orca CLI could not start the command terminal.");
+
+function refusedSpawn(error: unknown, file: string): boolean {
+  return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EACCES")
+    && "path" in error && error.path === file && "syscall" in error && error.syscall === `spawn ${file}`;
+}
+
 export class OrcaAdapter {
   /** OrcaWorker exposes no authenticated deployment proof excluding dev requests, even on Git installs. */
   trustedCommandOwner(): boolean { return false; }
@@ -230,11 +242,23 @@ export class OrcaAdapter {
   /** Runs `orca <args> --json` against the plugin's Orca; resolves with its `result`. */
   runCli<T = any>(args: string[], timeoutMs = 60_000): Promise<T> {
     const cli = this.cli;
+    const command = commandLaunches.delete(args);
+    if (command) {
+      if (!cli || args.some(arg => arg.includes("\0"))) return Promise.reject(notStarted());
+      // Bash can run a readable, non-executable shim. A later exit 126/127 is not proof of refusal.
+      if (platform() !== "win32" && posix.isAbsolute(cli)) {
+        try { accessSync(cli, constants.R_OK); }
+        catch { return Promise.reject(notStarted()); }
+      }
+    }
     if (!cli) return Promise.reject(new Error("The orca CLI was not found: it is neither beside Orca nor named by ORCA_CLI_COMMAND, ORCA_CLI_BIN_DIR or PATH."));
     const run = cliCommand(cli, [...args, "--json"], this.profilePath);
     return new Promise((resolve, reject) => {
       try {
         execFile(run.file, run.args, { ...run.options, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+          if (command && error && !stdout && !error.killed && !error.signal && refusedSpawn(error, run.file)) {
+            return reject(notStarted());
+          }
           let parsed: any = null;
           try {
             parsed = JSON.parse(stdout);
@@ -249,6 +273,7 @@ export class OrcaAdapter {
           reject(Object.assign(new Error(message), { code }, cliFailure ? { cliFailure } : undefined));
         });
       } catch (error) {
+        if (command && refusedSpawn(error, run.file)) return reject(notStarted());
         // Node throws some failures before the call starts; Windows' length limit gets its own message, others stay as they are.
         const tooLong = commandLineTooLong(error as { code?: unknown }, platform());
         reject(tooLong ? new Error(tooLong) : error);
@@ -570,12 +595,17 @@ export class OrcaAdapter {
 
   /** Leave the finished command's screen open until the polling worker has read its exit marker. */
   async runInTerminal(path: string, line: string, title: string): Promise<string> {
-    const result = await this.runCli<{ terminal: { handle: string } }>(
-      ["terminal", "create", "--worktree", `path:${path}`, "--title", title, "--command", `${line}\nexec tail -f /dev/null`],
-      60_000,
-    );
-    if (!result.terminal?.handle) throw new Error("Orca did not return a handle for the command terminal.");
-    return result.terminal.handle;
+    const args = ["terminal", "create", "--worktree", `path:${path}`, "--title", title, "--command", `${line}\nexec tail -f /dev/null`];
+    commandLaunches.add(args);
+    try {
+      const result = await this.runCli<{ terminal: { handle: string } }>(args, 60_000);
+      const handle = result?.terminal?.handle;
+      if (typeof handle === "string" && handle.trim()) return handle;
+    } catch (error) {
+      if (error instanceof CommandLaunchRejected) throw error;
+      // CLI errors may contain the entire shell command and workspace path.
+    }
+    throw new Error("Orca did not confirm the command terminal launch.");
   }
 
   /** Names an agent's tab: a terminal's title, or a chat's name. */
