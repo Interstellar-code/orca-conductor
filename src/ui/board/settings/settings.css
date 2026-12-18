@@ -101,6 +101,7 @@ html.light .bs-tone { color: color-mix(in srgb, var(--bs-tone) 65%, var(--fg)); 
 }
 
 .bs-command-head { flex-wrap: wrap; }
+.bs-command-head ~ :is(.bs-bar, .bs-alert) { scroll-margin-block: 12px; }
 .bs-command-head .grow { flex: 1 1 220px; }
 .bs-command-panes { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .bs-command-panes:has(aside) { grid-template-columns: minmax(0, 1fr) minmax(310px, 1fr); }

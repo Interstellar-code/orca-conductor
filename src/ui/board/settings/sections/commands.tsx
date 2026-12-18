@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CommandFailure, CommandView } from "../../../../shared/board-views";
 import type { FactoryCommand } from "../../../../shared/factory-settings";
 import { resultChipText, type LastResult } from "../../../../shared/command-result";
@@ -26,7 +26,8 @@ export function CommandJudge({ resultFile, onChange, disabled }: { resultFile: b
 }
 
 function Result({ last, running }: { last: LastResult | null; running: boolean }) {
-  return <Badge tone={running || !last ? undefined : last.ok ? "var(--ok)" : "var(--bad)"}>
+  const uncertain = last?.outcome === "unclear" || last?.outcome === "cancelled" || last?.outcome === "interrupted";
+  return <Badge tone={running || !last ? undefined : last.ok ? "var(--ok)" : uncertain ? "var(--warn)" : "var(--bad)"}>
     {running ? text("running") : resultChipText(last)}
   </Badge>;
 }
@@ -61,13 +62,41 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const locked = !!(disabled || readOnly || error || waiting);
   const stale = !!edit && edit.revision !== data?.revision || failure?.code === "stale";
   const pending = useRef(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const guard = useRef<HTMLDivElement>(null);
+  const saveStatus = useRef<HTMLDivElement>(null);
+  const focusAfterSelection = useRef<HTMLButtonElement | "editor" | null>(null);
+  useLayoutEffect(() => {
+    if (next) {
+      guard.current?.querySelector("button")?.focus({ preventScroll: true });
+      guard.current?.scrollIntoView({ block: "nearest" });
+    } else if (focusAfterSelection.current) {
+      const target = focusAfterSelection.current === "editor" ? nameInput.current : focusAfterSelection.current;
+      focusAfterSelection.current = null;
+      target?.focus();
+    }
+  }, [next, selected]);
+  useLayoutEffect(() => {
+    if (waiting || failure || stale) saveStatus.current?.scrollIntoView({ block: "nearest" });
+  }, [waiting, failure, stale]);
+  function keepEditing() {
+    setNext(null);
+    nameInput.current?.focus();
+  }
+  function applySelection(id: string | null) {
+    if (id === null) focusAfterSelection.current = selectedRow.current ?? newButton.current;
+    else if (next) focusAfterSelection.current = "editor";
+    pick(id);
+  }
   function pick(id: string | null) {
     select(id); setEdit(null); setFailure(null); setNotice(""); setNext(null);
   }
   useEffect(() => { if (route?.tab === "settings") pick(route.new ? "" : route.command ?? null); }, [route]);
   function choose(id: string | null) {
     if (waiting) return;
-    if (dirty) setNext({ id }); else pick(id);
+    if (dirty) setNext({ id }); else applySelection(id);
   }
   function change(patch: Partial<FactoryCommand>, timeout = draft!.timeout) {
     if (!draft) return;
@@ -118,32 +147,34 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   return <section aria-label={text("title")}>
     <div className="bs-section-head bs-command-head"><span aria-hidden="true"><Icon name="terminal" /></span>
       <div className="grow"><h3>{text("title")}</h3><p>{text("intro")}</p></div>
-      <Button size="sm" disabled={locked} onClick={() => choose("")}>{text("new")}</Button>
+      <button type="button" className="btn sm" ref={newButton} disabled={locked} onClick={() => choose("")}>{text("new")}</button>
     </div>
     <p className="bs-note">{text("quick")}</p>
     {error && !readOnly && <ReadError retry={retry}>{error}</ReadError>}
     {readOnly && <p className="bs-warning">{text("readOnly")}</p>}
     {notice && <p role="status">{notice}</p>}
-    {(waiting || run.pending) && <div className="bs-bar" role="status"><span>{text("waiting")}</span>
+    {(waiting || run.pending) && <div className="bs-bar" role="status" ref={waiting ? saveStatus : undefined}><span>{text("waiting")}</span>
       <Button size="sm" onClick={() => void orca().plugin.request("api.openConductorPanel", {}).catch(report)}>{text("sidebar")}</Button>
       <Button size="sm" onClick={() => void (waiting ? cancel() : run.cancel())}>{text("cancel")}</Button>
     </div>}
     {run.error && <p role="alert" className="bs-alert">{run.error}</p>}
-    {completed && <div className="row wrap" role="status"><strong>{data.commands.find(item => item.id === completed.id)?.name ?? completed.id}</strong>
+    {completed && <div className={completed.status.state === "refused" ? "bs-alert" : "row wrap"} role={completed.status.state === "refused" ? "alert" : "status"}><strong>{data.commands.find(item => item.id === completed.id)?.name ?? completed.id}</strong>
       {completed.status.result && <Result last={completed.status.result} running={false} />}
       {completed.status.summary && <span style={{ whiteSpace: "pre-wrap" }}>{completed.status.summary}</span>}
       {completed.status.state === "refused" ? text("refused", { reason: completed.status.reason ?? "error" }) : completed.status.reason}
     </div>}
-    {failure && failure.code !== "stale" && <p role="alert" className="bs-alert">{failure.message}</p>}
-    {stale && <div className="bs-alert" role="alert">{text("stale")}<Button size="sm" disabled={waiting} onClick={() => { pick(selected); retry(); refreshSettings?.(); }}>{text("reload")}</Button></div>}
-    {next && <div className="bs-bar" role="alertdialog" aria-label={text("leave")}><span>{text("leave")}</span>
-      <Button onClick={() => setNext(null)}>{text("keep")}</Button><Button variant="danger" onClick={() => pick(next.id)}>{text("discard")}</Button>
+    {failure && failure.code !== "stale" && <div role="alert" className="bs-alert" ref={saveStatus}>{failure.message}</div>}
+    {stale && <div className="bs-alert" role="alert" ref={saveStatus}>{text("stale")}<Button size="sm" disabled={waiting} onClick={() => { pick(selected); retry(); refreshSettings?.(); }}>{text("reload")}</Button></div>}
+    {next && <div className="bs-bar" role="alertdialog" aria-label={text("leave")} ref={guard} onKeyDown={event => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); keepEditing(); }
+    }}><span>{text("leave")}</span>
+      <Button onClick={keepEditing}>{text("keep")}</Button><Button variant="danger" onClick={() => applySelection(next.id)}>{text("discard")}</Button>
     </div>}
     <div className="bs-command-panes">
       <div className="bs-command-list">
         {!data.commands.length && <p className="bs-note-box">{text("empty")}</p>}
         {data.commands.map(item => <button key={item.id} type="button" className="bs-command-row" aria-current={item.id === selected || undefined}
-          disabled={waiting} onClick={() => choose(item.id)}>
+          ref={item.id === selected ? selectedRow : undefined} disabled={waiting} onClick={() => choose(item.id)}>
           <span className="row wrap"><strong className="ellipsis" title={item.name}>{item.name}</strong><span className="bs-badge">{text("terminal")}</span>
             <span className="ellipsis muted" title={scopeName(item.scope)}>{scopeName(item.scope)}</span></span>
           <span className="mono ellipsis" title={item.line}>{item.line}</span>
@@ -155,7 +186,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
       {command && draft && <aside className="stack bs-command-editor" aria-label={text("editor")}>
         <header className="row between"><strong className="ellipsis" title={command.name}>{command.name || text("newTitle")}</strong>
           <Button size="sm" icon="x" variant="ghost" title={text("close")} disabled={waiting} onClick={() => choose(null)} /></header>
-        <label>{text("name")}<input className="bs-input" disabled={locked} value={command.name} onChange={e => change({ name: e.target.value })} /></label>
+        <label>{text("name")}<input ref={nameInput} className="bs-input" disabled={locked} value={command.name} onChange={e => change({ name: e.target.value })} /></label>
         <label>{text("line")}<textarea rows={3} className="bs-input" spellCheck={false} disabled={locked} value={command.line} onChange={e => change({ line: e.target.value })} /></label>
         <div><small>{text("length", { count: command.line.length })} · {text("shell")}</small>
           {command.line.includes("\n") && <small className="bs-warning">{text("multiline")}</small>}</div>
