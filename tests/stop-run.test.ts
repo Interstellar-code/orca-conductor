@@ -450,7 +450,7 @@ it("accounts only for previously admitted late endpoints and never closes a repl
   expect(interrupt.mock.calls.map(([endpoint]) => endpoint.id)).toEqual(["member", "late-member"]);
 });
 
-it.each([false, true])("settles the unstarted role-check target after Stop and dispatch contention (cleanup also busy: %s)", async busyCleanup => {
+it.each(["immediate", "deferred", "owner-confirmed"] as const)("settles the unstarted role-check target after Stop and dispatch contention (%s)", async cleanup => {
   await seed();
   const run = await store.mutate(runId, current => ({ ...addTasks(current, [{ title: "Test", role: "qa" }], "lead", at).run,
     projectId, roleStart: { qa: { kind: "condition", text: "ready", command: "qa", check: "command" } } }));
@@ -467,7 +467,7 @@ it.each([false, true])("settles the unstarted role-check target after Stop and d
     const lock = await acquireWorkLock(namespace, { stateRoot: root });
     try { await attempt(); } finally { await lock.release(); }
   };
-  if (busyCleanup) {
+  if (cleanup !== "immediate") {
     const cancel = journal.cancelPrepared.bind(journal);
     vi.spyOn(journal, "cancelPrepared")
       .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)))
@@ -484,19 +484,27 @@ it.each([false, true])("settles the unstarted role-check target after Stop and d
   const advance = vi.fn(async () => {});
   const check = createRoleStartCheck({ store, commands, settings: readFactorySettings, advance, now: () => Date.parse(at) });
   await check.evaluate(run, "qa", { path, projectRoot: root });
-  if (busyCleanup) {
-    const pending = () => store.get(runId)?.stop?.targets.find(target => target.kind === "role-check");
+  const stopTarget = () => store.get(runId)?.stop?.targets.find(target => target.kind === "role-check");
+  let receipt = "gone";
+  if (cleanup !== "immediate") {
     const recover = () => journal.recoverAutomated({ store, items, runner: commands, log: vi.fn() });
-    expect(pending()).toBeDefined();
-    expect(pending()?.receipt).toBeUndefined();
+    expect(stopTarget()).toBeDefined();
+    expect(stopTarget()?.receipt).toBeUndefined();
     await recover();
-    expect(pending()?.receipt).toBeUndefined();
+    expect(stopTarget()?.receipt).toBeUndefined();
     expect(await journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
+    if (cleanup === "owner-confirmed") {
+      host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? { reason: "Terminal handle not found." } : "gone");
+      expect(await board.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
+      receipt = "owner-confirmed";
+      expect(stopTarget()?.receipt).toBe(receipt);
+    }
     await recover(); // The Stop fence blocks re-evaluation; only automated recovery can finish cancellation.
+    await recover();
   }
   await reload();
   expect(store.get(runId)).toMatchObject({ status: "closed", stop: { operationId: "stop-before-command" } });
-  expect(store.get(runId)?.stop?.targets.find(target => target.kind === "role-check")).toMatchObject({ receipt: "gone" });
+  expect(stopTarget()?.receipt).toBe(receipt);
   await host.board().recover();
   expect(store.get(runId)?.stop?.phase).toBe("complete");
   expect(await journal.executions()).toEqual([]);
