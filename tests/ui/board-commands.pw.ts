@@ -48,7 +48,7 @@ const cases = [
   ["commands-multiline", "multiline"], ["commands-running", "running"],
   ["commands-run-passed", "passed"], ["commands-run-failed", "failed"], ["commands-run-timeout", "timeout"],
   ["commands-never-run", "never"], ["commands-host-error", "host-error"], ["commands-unclear", "unclear"],
-  ["commands-cancelled", "cancelled"], ["commands-interrupted", "interrupted"],
+  ["commands-cancelled", "cancelled"], ["commands-interrupted", "interrupted"], ["commands-guarded", "guarded"],
   ["commands-unreadable-flow", "unreadable"], ["commands-used-remove-disabled", "used"], ["commands-result-file", "result-file"],
   ["commands-file-runtime-unavailable", "file-unavailable"], ["commands-jev-off", "jev-off"],
   ["commands-jev-on", "jev-on"], ["commands-long-text", "long"],
@@ -78,10 +78,10 @@ for (const [scenario, key] of cases) for (const width of BOARD_WIDTHS) for (cons
         "commands-running": "running…", "commands-run-passed": "passed · exit 0 · 9s",
         "commands-run-failed": "failed · exit 1 · 4s", "commands-run-timeout": "timed out · 10 min",
         "commands-never-run": "not run yet", "commands-host-error": "could not start", "commands-unclear": "unclear",
-        "commands-cancelled": "cancelled", "commands-interrupted": "interrupted",
+        "commands-cancelled": "cancelled", "commands-interrupted": "interrupted", "commands-guarded": "interrupted",
       };
       if (outcomes[scenario]) await expect(editor(page)).toContainText(outcomes[scenario]);
-      if (["commands-unclear", "commands-cancelled", "commands-interrupted"].includes(scenario)) {
+      if (["commands-unclear", "commands-cancelled", "commands-interrupted", "commands-guarded"].includes(scenario)) {
         await expect(editor(page).getByText(outcomes[scenario], { exact: true })).toHaveAttribute("style", /--tone: var\(--warn\)/);
       }
       if (["commands-run-failed", "commands-run-timeout", "commands-host-error"].includes(scenario)) {
@@ -90,6 +90,17 @@ for (const [scenario, key] of cases) for (const width of BOARD_WIDTHS) for (cons
       if (scenario === "commands-run-passed") await expect(editor(page)).toContainText("just now");
       if (scenario === "commands-never-run") await expect(editor(page)).toContainText("never run");
       if (scenario === "commands-running") { await expect(run(page)).toBeDisabled(); await expect(remove(page)).toBeDisabled(); }
+      if (scenario === "commands-guarded") {
+        await expect(view.getByRole("button", { name: /Unit tests.*interrupted/ })).toBeVisible();
+        await expect(view).not.toContainText("running…");
+        await expect(editor(page)).toContainText(/outcome is unknown/i);
+        await expect(run(page)).toBeDisabled();
+        await expect(remove(page)).toBeDisabled();
+      }
+      if (scenario === "commands-interrupted") {
+        await expect(editor(page)).not.toContainText(/outcome is unknown/i);
+        await expect(run(page)).toBeEnabled();
+      }
       if (scenario === "commands-multiline") {
         await expect(line(page)).toHaveValue(multiline);
         await expect(editor(page)).toContainText("A failing line may not stop the next one.");
