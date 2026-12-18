@@ -15,7 +15,7 @@ import { useCommandRun } from "./commands/use-command-run";
 
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.settings.commands.${key}`, vars);
 const blank: FactoryCommand = { id: "", name: "", line: "", timeoutMinutes: 10, scope: null };
-function definition({ last, running, options, usedBy, ...command }: CommandView): FactoryCommand { return command; }
+function definition({ last, running, guarded, options, usedBy, ...command }: CommandView): FactoryCommand { return command; }
 
 export function CommandJudge({ resultFile, onChange, disabled }: { resultFile: boolean; onChange?(checked: boolean): void; disabled?: boolean }) {
   return <div className="stack">
@@ -25,7 +25,8 @@ export function CommandJudge({ resultFile, onChange, disabled }: { resultFile: b
   </div>;
 }
 
-function Result({ last, running }: { last: LastResult | null; running: boolean }) {
+function Result({ last, running, guarded }: { last: LastResult | null; running: boolean; guarded?: boolean }) {
+  if (guarded) return <Badge tone="var(--warn)">{text("interrupted")}</Badge>;
   const uncertain = last?.outcome === "unclear" || last?.outcome === "cancelled" || last?.outcome === "interrupted";
   return <Badge tone={running || !last ? undefined : last.ok ? "var(--ok)" : uncertain ? "var(--warn)" : "var(--bad)"}>
     {running ? text("running") : resultChipText(last)}
@@ -116,7 +117,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const uses = row?.usedBy ?? [];
   const unreadable = uses.some(use => use.kind === "unreadable");
   const inFlight = !!row && (!!row.running || run.running === row.id);
-  const removeReason = unreadable ? text("unreadable") : uses.length ? text("inUse", { count: uses.length }) : inFlight ? text("active") : "";
+  const removeReason = row?.guarded ? text("guarded") : unreadable ? text("unreadable") : uses.length ? text("inUse", { count: uses.length }) : inFlight ? text("active") : "";
   const invalid = !command?.name.trim() ? text("nameRequired") : command.name.trim().length > 60 ? text("nameLimit")
     : !command.line.trim() ? text("lineRequired") : command.line.length > 2000 ? text("tooLong")
     : !Number.isInteger(command.timeoutMinutes) || command.timeoutMinutes < 1 || command.timeoutMinutes > 120 ? text("timeoutInvalid")
@@ -178,7 +179,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
           <span className="row wrap"><strong className="ellipsis" title={item.name}>{item.name}</strong><span className="bs-badge">{text("terminal")}</span>
             <span className="ellipsis muted" title={scopeName(item.scope)}>{scopeName(item.scope)}</span></span>
           <span className="mono ellipsis" title={item.line}>{item.line}</span>
-          <span className="row wrap"><Result last={item.last} running={!!item.running || run.running === item.id} />
+          <span className="row wrap"><Result last={item.last} running={!!item.running || run.running === item.id} guarded={item.guarded} />
             <span className="bs-small">{text(item.resultFile ? "file" : "exit")} · {text("minutes", { count: item.timeoutMinutes })} · {item.usedBy.some(use => use.kind === "unreadable") ? text("unreadable") : item.usedBy.length ? text("uses", { count: item.usedBy.length }) : text("unused")}</span></span>
         </button>)}
       </div>
@@ -199,9 +200,10 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
         {(flows.error || flows.value?.projectProblems?.length) ? <ReadError retry={flows.retry}>{flows.error ?? flows.value?.projectProblems?.[0]?.message}</ReadError> : null}
         <CommandJudge resultFile={!!command.resultFile} disabled={locked} onChange={data.capabilities.resultFile ? resultFile => change({ resultFile }) : undefined} />
         {unsupported && <p className="bs-warning">{text("fileUnavailable")}</p>}
-        <div className="row wrap">{text("last")} <Result last={row?.last ?? null} running={inFlight} />
-          {!inFlight && <span className="muted">{row?.last ? agoText(row.last.at, now) : text("never")}</span>}
+        <div className="row wrap">{text("last")} <Result last={row?.last ?? null} running={inFlight} guarded={row?.guarded} />
+          {!inFlight && !row?.guarded && <span className="muted">{row?.last ? agoText(row.last.at, now) : text("never")}</span>}
         </div>
+        {row?.guarded && <p className="bs-warning" role="status">{removeReason}</p>}
         {row && <div>{text("used")}{!uses.length && <small>{text("unused")}</small>}
           {uses.map((use, index) => {
             if (use.kind === "unreadable") return null;
@@ -210,12 +212,12 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
               : <small key={index} className="ellipsis" title={use.label}>{use.label}</small>;
           })}
         </div>}
-        {removeReason && <p className="bs-note">{removeReason}</p>}
+        {removeReason && !row?.guarded && <p className="bs-note">{removeReason}</p>}
         {invalid && <p className="bs-warning">{invalid}</p>}
-        {runReason && !unsupported && <p className="bs-note">{runReason}</p>}
+        {runReason && !unsupported && !row?.guarded && <p className="bs-note">{runReason}</p>}
         <div className="row wrap">
           {row && <Button size="sm" variant="danger" disabled={locked || dirty || stale || !!removeReason || run.busy} onClick={() => void propose(true)}>{text("remove")}</Button>}
-          <Button size="sm" disabled={locked || !!runReason || run.busy || inFlight || stale || !!invalid} onClick={() => row && void run.propose(row.id, data.revision)}>{text("run")}</Button>
+          <Button size="sm" disabled={locked || !!runReason || run.busy || inFlight || row?.guarded || stale || !!invalid} onClick={() => row && void run.propose(row.id, data.revision)}>{text("run")}</Button>
           <Button size="sm" variant="primary" disabled={locked || !dirty || !!invalid || stale || run.pending} onClick={() => void propose(false)}>{text("save")}</Button>
         </div>
       </aside>}
