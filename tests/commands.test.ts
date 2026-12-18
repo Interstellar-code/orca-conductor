@@ -211,7 +211,7 @@ describe.skipIf(process.platform === "win32")("actual CLI launch failure classif
     vi.mocked(execFile).mockImplementationOnce((_file, _args, options, callback) => {
       expect(options).toMatchObject({ timeout: 60_000 });
       if (!callback) throw new Error("Missing execFile callback.");
-      callback(Object.assign(new Error(`${projectRoot} ${script}`), { killed: true, signal: "SIGTERM", code: null }), "", "");
+      callback(Object.assign(new Error(`${projectRoot} ${script}`), { killed: true, signal: "SIGTERM" as const, code: null }), "", "");
       return {} as ChildProcess;
     });
     await launch(cli, false);

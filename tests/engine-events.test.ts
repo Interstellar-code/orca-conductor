@@ -1,10 +1,12 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
-import { createEngine, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
+import { CommandResults } from "../src/worker/command-results";
+import { CommandRunner, type CommandContext } from "../src/worker/commands";
+import { createEngine, createStageObserver, type EngineDeps, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -131,6 +133,88 @@ it("Settings command activity cannot consume a running stage command or move its
   await engine.handle(item.id, { ...scope, type: "command-result", exitCode: 0, timedOut: false, durationMs: 42 });
   expect(await eventsOf(item.id, "command", "finished")).toHaveLength(1);
   expect(await items.get(item.id)).toMatchObject({ flow: { awaiting: { kind: "gate" } } });
+});
+
+it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer completion and does not reread a reused terminal", async trigger => {
+  const block = trigger === "block" ? { ...cmdRun, oneOff: undefined, command: "verify", onFail: "stop" }
+    : { ...work, exit: { by: "command", command: "verify" } };
+  const flow = FlowSchema.parse({ version: 1, name: "Restart", color: "#123456",
+    blocks: [intake, block, gate, end],
+    links: [link("in", block.id), link(block.id, "rgate"), link("rgate", "done", "approved"), link("rgate", block.id, "changes")] });
+  const project = makeProject({ restart: { flow } });
+  project.settings.commands = [{ id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 5, scope: null }];
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
+  const adapter = {
+    runInTerminal: vi.fn(async () => "reused-id"),
+    readTerminal: vi.fn(async (): Promise<string[]> => []),
+    terminalAlive: vi.fn(async () => false),
+    closeTerminal: vi.fn(async () => {}),
+  };
+  const reopenResults = () => new CommandResults(namespace, () => Date.parse(now), root);
+  const aResults = reopenResults();
+  const aRunner = new CommandRunner(adapter, () => Date.parse(now), aResults);
+  const command: CommandContext = { projectId, commandId: "verify", invocationId: "original", trigger,
+    actor: "conductor", resultPolicy: "exit-only", ...(trigger === "exit" && { runId: "R00000001" }) };
+  const start = vi.fn<NonNullable<EngineDeps["start"]>>(async ({ item, effect }) => {
+    if (effect.type === "start-stage") return stageLaunch();
+    return { kind: "command", handle: await aRunner.start({ path: root, projectRoot: root, commandId: "verify", context: command,
+      claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit } }) };
+  });
+  const driver = createEngine({ items, state, writer, project: async () => project, clock: () => now, start });
+  const item = await route("restart", block.id);
+  await driver.tick();
+  if (trigger === "exit") {
+    await driver.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId: "R00000001",
+      outcome: "done", by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at: now });
+    await driver.tick();
+  }
+  const receipt = (await items.routeSnapshot(item.id))?.launch?.receipt;
+  if (receipt?.kind !== "command") throw new Error("Missing original command receipt.");
+  expect(receipt.handle.context).toEqual(command);
+  adapter.readTerminal.mockResolvedValueOnce([`[conductor:cmd:${receipt.handle.token}] exit 0`]);
+  now = later;
+  expect(await aRunner.poll(receipt.handle)).toMatchObject({ exitCode: 0 });
+  expect(adapter.closeTerminal).toHaveBeenCalledTimes(1);
+  // Crash after the terminal closed, before the stage transition committed.
+  const subsequent = { ...command, invocationId: "subsequent" };
+  const bResults = reopenResults();
+  const bRunner = new CommandRunner(adapter, () => Date.parse(now), bResults);
+  const next = await bRunner.start({ path: root, projectRoot: root, commandId: "verify", context: subsequent });
+  adapter.readTerminal.mockResolvedValueOnce([`[conductor:cmd:${next.token}] exit 7`]);
+  now = "2026-12-01T00:02:00.000Z";
+  expect(await bRunner.poll(next)).toMatchObject({ exitCode: 7 });
+  const newest = { at: now, exitCode: 7, outcome: "failed" };
+  expect(await bResults.lastResult(projectId, "verify")).toMatchObject(newest);
+  adapter.readTerminal.mockRejectedValue(new Error("The ID belongs to an unrelated terminal now."));
+  const recoveredResults = reopenResults();
+  const recoveredItems = new WorkItems(namespace, { stateRoot: root });
+  const recovered = createEngine({ items: recoveredItems, state: new FactoryState(root, namespace),
+    writer: new FactoryWriter(recoveredItems, log, () => now), project: async () => project, clock: () => now, start,
+    observe: createStageObserver({ runs: { allRuns: () => [], get: () => undefined, lead: () => undefined },
+      terminalAlive: adapter.terminalAlive, commands: new CommandRunner(adapter, () => Date.parse(now), recoveredResults) }) });
+  await recovered.tick();
+  await recovered.tick();
+  expect(await recoveredItems.get(item.id)).toMatchObject({ flow: { block: "rgate", awaiting: { kind: "gate" } } });
+  expect(await eventsOf(item.id, "command", "finished")).toEqual([expect.objectContaining({ data: expect.objectContaining({ exitCode: 0 }) })]);
+  expect(adapter.runInTerminal).toHaveBeenCalledTimes(2);
+  expect(adapter.readTerminal).toHaveBeenCalledTimes(2);
+  expect(adapter.closeTerminal).toHaveBeenCalledTimes(2);
+
+  const settle = vi.fn(async (ack: Parameters<CommandResults["acknowledge"]>[0]) => {
+    expect(ack).toMatchObject({ itemId: item.id, projectId, invocationId: "original", commandId: "verify" });
+    await reopenResults().acknowledge(ack);
+  });
+  await expect(recoveredItems.replayCommandAcks(async ack => {
+    await settle(ack);
+    throw new Error("Crash after persisting the journal settlement");
+  })).rejects.toThrow("Crash after persisting the journal settlement");
+  const finalItems = new WorkItems(namespace, { stateRoot: root });
+  await finalItems.replayCommandAcks(settle);
+  await finalItems.replayCommandAcks(settle);
+  expect(settle).toHaveBeenCalledTimes(2);
+  expect(await reopenResults().observation(command, receipt.handle)).toBeUndefined();
+  expect(await reopenResults().lastResult(projectId, "verify")).toMatchObject(newest);
 });
 
 describe("F8 event ledger (table-driven per Design events table)", () => {
