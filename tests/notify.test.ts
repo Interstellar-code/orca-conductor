@@ -112,6 +112,25 @@ describe("notification outbox", () => {
     ]);
   });
 
+  it("does not deliver Settings command start, failure or timeout as a notification", async () => {
+    const notifier = await initialize();
+    for (const action of ["started", "finished", "timed-out"] as const) {
+      await append({ kind: "command", actor: "user", projectId: "p", action, text: `Manual ${action}`, data: {
+        trigger: "manual", from: "settings", commandId: "unit", invocationId: `manual-${action}`,
+        ...(action !== "started" && { outcome: action === "finished" ? "failed" : "timed-out",
+          exitCode: action === "finished" ? 1 : null, durationMs: 60_000 }),
+      } });
+    }
+    await notifier.onEvents();
+    notifier.stop();
+    const restarted = make();
+    await restarted.drain();
+    expect(notify).not.toHaveBeenCalled();
+    await append(gate("Actual gate waits"));
+    await restarted.onEvents();
+    expect(notify.mock.calls.map(([, body]) => body)).toEqual([expect.stringContaining("Actual gate waits")]);
+  });
+
   it("reads switches per project and ignores held and limit-hit events", async () => {
     const notifier = await initialize();
     settings.notifications.gateWaits = false;

@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
+import type * as ChildProcess from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { renameSync } from "node:fs";
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type * as Util from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandRunner, type CommandContext } from "../src/worker/commands";
 import { CommandResults } from "../src/worker/command-results";
@@ -12,9 +14,9 @@ import { createCommandResultFiles, type CommandResultFiles } from "../src/worker
 const runtimeControl = vi.hoisted(() => ({ beforeSpawn: undefined as (() => void) | undefined,
   failure: undefined as string | undefined, reply: undefined as string | undefined, child: vi.fn() }));
 vi.mock("node:child_process", async importOriginal => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
+  const actual = await importOriginal<typeof ChildProcess>();
   // The hoisted module factory runs before static imports. Preserve the real promisified child process.
-  const { promisify } = await vi.importActual<typeof import("node:util")>("node:util");
+  const { promisify } = await vi.importActual<typeof Util>("node:util");
   const spawn = promisify(actual.execFile);
   return { ...actual, execFile: Object.assign((...args: Parameters<typeof actual.execFile>) => actual.execFile(...args), {
     [promisify.custom]: (file: string, args: string[], options: { cwd: string; timeout: number; env: NodeJS.ProcessEnv }) => {

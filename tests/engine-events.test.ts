@@ -111,6 +111,28 @@ async function eventsOf(itemId: string, kind: string, action: string) {
   return (await log.list({ itemId, limit: 100 })).events.filter((e) => e.kind === kind && e.action === action);
 }
 
+it("Settings command activity cannot consume a running stage command or move its visit", async () => {
+  const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+  const item = await route("alpha", "cmd");
+  await engine.tick();
+  const before = await items.get(item.id);
+  const scope = await pendingOf(item.id);
+  now = later;
+  for (const action of ["started", "finished"] as const) {
+    await writer.recordOnce(`manual-run:${action}`, {
+      kind: "command", action, actor: "user", projectId, text: "Manual command",
+      data: { trigger: "manual", from: "settings", commandId: "verify", invocationId: "manual-a",
+        ...(action === "finished" && { outcome: "passed", exitCode: 0, durationMs: 42 }) },
+    }, now);
+  }
+  await engine.tick();
+  expect(await items.get(item.id)).toEqual(before);
+  expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
+  await engine.handle(item.id, { ...scope, type: "command-result", exitCode: 0, timedOut: false, durationMs: 42 });
+  expect(await eventsOf(item.id, "command", "finished")).toHaveLength(1);
+  expect(await items.get(item.id)).toMatchObject({ flow: { awaiting: { kind: "gate" } } });
+});
+
 describe("F8 event ledger (table-driven per Design events table)", () => {
   type Row = {
     name: string;

@@ -1,20 +1,25 @@
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile, execFileSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { CommandLaunchRejected, OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { CommandResults } from "../src/worker/command-results";
 import { CommandRunner } from "../src/worker/commands";
+
+vi.mock("node:child_process", { spy: true });
 
 let projectRoot: string;
 let path: string;
 beforeEach(async () => {
-  projectRoot = await mkdtemp(join(tmpdir(), "conductor-command-"));
+  projectRoot = await mkdtemp(join(await realpath(tmpdir()), "conductor-command-"));
   path = join(projectRoot, "stage");
   await saveCommands(projectRoot, "printf root # inline comment\nexit 0");
   await saveCommands(path, "exit 73");
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await rm(projectRoot, { recursive: true, force: true });
 });
 
@@ -118,6 +123,90 @@ describe("CommandRunner", () => {
     advance(60_000);
     expect(await runner.poll(command)).toMatchObject({ exitCode: null, timedOut: true });
     expect(adapter.closeTerminal.mock.calls).toEqual([["terminal-1"]]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("actual CLI launch failure classification", () => {
+  const script = "printf fixture-shell-text\nexit 0";
+  const safeRejection = "The Orca CLI could not start the command terminal.";
+  const safeUncertainty = "Command launch outcome unknown; the terminal may still be running.";
+
+  async function launch(cli: string, refused: boolean) {
+    await saveCommands(projectRoot, script);
+    const dir = join(projectRoot, "worker-state");
+    await mkdir(dir, { mode: 0o700 });
+    const results = new CommandResults(dir, () => 1000, projectRoot);
+    const adapter = new OrcaAdapter({} as OrcaWorker, cli);
+    const runner = new CommandRunner(adapter, () => 1000, results);
+    const context = { invocationId: randomUUID(), projectId: "p", commandId: "verify",
+      trigger: "block", actor: "conductor", resultPolicy: "exit-only" } as const;
+    const start = runner.start({ path, projectRoot, commandId: "verify", context });
+    await expect(start).rejects.toThrow(refused ? safeRejection : safeUncertainty);
+    const thrown: unknown = await start.catch(error => error);
+    expect(thrown instanceof CommandLaunchRejected).toBe(refused);
+    const restarted = new CommandResults(dir, () => 2000, projectRoot);
+    expect(await restarted.lastResult("p", "verify")).toMatchObject({
+      outcome: refused ? "error" : "interrupted", exitCode: null, ok: false,
+    });
+    const next = { ...context, invocationId: randomUUID() };
+    if (refused) {
+      expect(await restarted.running("p", "verify")).toBeNull();
+      await restarted.reserve(next);
+      expect(await restarted.executions()).toMatchObject([{ context: next }]);
+    } else {
+      expect(await restarted.running("p", "verify")).not.toBeNull();
+      await expect(restarted.reserve(next)).rejects.toMatchObject({ code: "already-running" });
+    }
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+    expect(reason).not.toContain("fixture-shell-text");
+    expect(reason).not.toContain(projectRoot);
+  }
+
+  it.each(["no CLI configured", "absolute shim missing"])("%s cannot leave a durable duplicate guard", async scenario => {
+    await launch(scenario === "no CLI configured" ? "" : join(projectRoot, "private-orca-path"), true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("an unreadable absolute shim cannot leave a durable duplicate guard", async () => {
+    const cli = join(projectRoot, "private-orca-path");
+    await writeFile(cli, "# fixture\n", { mode: 0o000 });
+    await launch(cli, true);
+  });
+
+  it.each(["ENOENT", "EACCES"])("recognizes exact local spawn %s without using host JSON error codes", async code => {
+    const cli = join(projectRoot, "orca-shim");
+    await writeFile(cli, "# readable shim\n");
+    vi.mocked(execFile).mockImplementationOnce((file, _args, _options, callback) => {
+      if (!callback) throw new Error("Missing execFile callback.");
+      callback(Object.assign(new Error(`${projectRoot} ${script}`), { code, syscall: `spawn ${file}`, path: file }), "", "");
+      return {} as ChildProcess;
+    });
+    await launch(cli, true);
+  });
+
+  it.each([
+    ["structured ENOENT", '{"ok":false,"error":{"code":"ENOENT","message":"fixture-shell-text"}}'],
+    ["structured EACCES", '{"ok":false,"error":{"code":"EACCES","message":"fixture-shell-text"}}'],
+    ["missing handle", '{"ok":true,"result":{"terminal":{}}}'],
+    ["invalid reply", "fixture-shell-text"],
+  ])("keeps a durable guard when a started Bash shim returns %s", async (_reason, reply) => {
+    const cli = join(projectRoot, "readable-not-executable");
+    const invoked = join(projectRoot, "shim-invoked");
+    // Run the fixture via the real Bash adapter. Its reply is data and the saved test command is never executed here.
+    await writeFile(cli, `touch '${invoked}'\nprintf '%s' '${reply}'`, { mode: 0o600 });
+    await launch(cli, false);
+    await expect(realpath(invoked)).resolves.toBe(invoked);
+  });
+
+  it("does not turn a post-spawn timeout into a definitive refusal", async () => {
+    const cli = join(projectRoot, "orca-shim");
+    await writeFile(cli, "# readable shim\n");
+    vi.mocked(execFile).mockImplementationOnce((_file, _args, options, callback) => {
+      expect(options).toMatchObject({ timeout: 60_000 });
+      if (!callback) throw new Error("Missing execFile callback.");
+      callback(Object.assign(new Error(`${projectRoot} ${script}`), { killed: true, signal: "SIGTERM", code: null }), "", "");
+      return {} as ChildProcess;
+    });
+    await launch(cli, false);
   });
 });
 
