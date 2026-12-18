@@ -32,6 +32,7 @@ export function commandDefinitions(scenario: string): FactoryCommand[] {
 const outcomes: Record<string, LastResult["outcome"]> = {
   "commands-run-failed": "failed", "commands-run-timeout": "timed-out", "commands-host-error": "error",
   "commands-unclear": "unclear", "commands-cancelled": "cancelled", "commands-interrupted": "interrupted",
+  "commands-guarded": "interrupted",
 };
 export function commandResult(scenario: string, id: string): LastResult | null {
   if (scenario === "picker-last-run-none" || scenario === "commands-never-run" || id === "links" || id === "lint") return null;

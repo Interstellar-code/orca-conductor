@@ -22,12 +22,15 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   const releases = [];
   let save;
   let run;
+  const guarded = scenario === "commands-guarded" ? "unit" : null;
   let running = scenario === "commands-running" ? "unit" : null;
+  const reserved = id => id === running || id === guarded;
   let runNow = !["commands", "commands-disabled-untrusted", "commands-development", "commands-unknown"].includes(scenario);
   const resultFile = scenario !== "commands-file-runtime-unavailable";
   const uses = id => commandUses(id, { ...dependencies, settings });
   const rows = () => settings.commands.map(command => ({ ...command, options: resolveCommandOptions(command),
-    running: command.id === running ? { since: commandNow } : null, last: results.get(command.id) ?? null, usedBy: uses(command.id) }));
+    running: reserved(command.id) ? { since: commandNow } : null, ...(command.id === guarded && { guarded: true }),
+    last: results.get(command.id) ?? null, usedBy: uses(command.id) }));
   const pending = () => save || run?.status.state === "pending" || scenario === "commands-already-pending";
   function answerSave(approve) {
     if (!save) throw new Error("No pending settings review.");
@@ -59,7 +62,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
       if (value && value.id !== id) return invalid;
       if (!value || value.scope && value.scope !== before.scope) {
         const conflict = commandUseConflict(uses(id), value?.scope ?? null);
-        if (conflict || !value && running === id) return failure(conflict ?? "in_use", "This command may still be in use.");
+        if (conflict || !value && reserved(id)) return failure(conflict ?? "in_use", "This command may still be in use.");
       }
     }
     if (value?.scope && !dependencies.flows.some(row => row.id === value.scope && row.flow)) return invalid;
@@ -115,7 +118,7 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
         if (!runNow) return failure("unauthorized", "Run now is unavailable.");
         if (pending()) return busy;
         if (input.revision !== revision || damaged) return stale;
-        if (running === input.id) return failure("already-running", "This command is running.");
+        if (reserved(input.id)) return failure("already-running", "This command is already reserved.");
         const requestId = crypto.randomUUID();
         run = { requestId, id: input.id, status: { state: "pending" } };
         const reason = { "commands-decline": "declined", "commands-expiry": "expired", "commands-stale": "stale", "commands-authority-lost": "unauthorized" }[scenario];
