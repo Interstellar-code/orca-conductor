@@ -5,11 +5,21 @@ import { renameSync } from "node:fs";
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type * as Util from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandRunner, type CommandContext } from "../src/worker/commands";
 import { CommandResults } from "../src/worker/command-results";
 import { createCommandResultFiles, type CommandResultFiles } from "../src/worker/command-result-file";
+import { step } from "../src/shared/engine";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { conductorStateRoot, dataDir } from "../src/shared/paths";
+import { FlowSchema } from "../src/shared/workstream-flow";
+import type { OrcaWorker } from "../src/worker/adapter";
+import { EventLog } from "../src/worker/event-log";
+import activate, { deactivate } from "../src/worker/main";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 
 const runtimeControl = vi.hoisted(() => ({ beforeSpawn: undefined as (() => void) | undefined,
   failure: undefined as string | undefined, reply: undefined as string | undefined, child: vi.fn() }));
@@ -116,6 +126,79 @@ describe("capability provenance", () => {
     const missing = await createCommandResultFiles({ dir: ns, runtime, checkouts: async () => [checkout], verifyRun: async () => true });
     expect(missing).toBeUndefined();
   });
+});
+
+it.skipIf(process.platform === "win32")("default activation without host runtime proof refuses saved automated file mode without probing or downgrading", async () => {
+  const home = await fresh(join(root, "home"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const namespace = dataDir(await realpath(fileURLToPath(new URL("../src", import.meta.url))), process.platform, home);
+  const stateRoot = conductorStateRoot(home);
+  const at = "2026-03-01T10:00:00.000Z";
+  const point = { x: 0, y: 0 };
+  const flow = FlowSchema.parse({ version: 1, name: "Verify", color: "#123456",
+    blocks: [{ ...point, id: "in", kind: "start", title: "Intake", sub: "" },
+      { ...point, id: "test", kind: "command", title: "Verify", mode: "run", command: "verify", onFail: "stop" },
+      { ...point, id: "out", kind: "end", title: "Done", sub: "" }],
+    links: [{ id: "first", from: "in", to: "test", on: "next" }, { id: "last", from: "test", to: "out", on: "next" }] });
+  await mkdir(join(checkout, ".conductor", "workstreams"));
+  await writeFile(join(checkout, ".conductor", "workstreams", "verify.flow.json"), JSON.stringify(flow));
+  await mkdir(stateRoot, { mode: 0o700 });
+  await new Store(namespace).load();
+  const retainedAt = new Date().toISOString();
+  await writeFile(join(namespace, "retention-state.json"), JSON.stringify({
+    lastRunAt: retainedAt, lastOkAt: retainedAt, removed: 0, bytes: 0, error: null,
+  }), { mode: 0o600 });
+  const items = new WorkItems(namespace, { stateRoot });
+  const item = await items.create({ projectId: "p1", title: "Verify changes", kind: "bug", source: "manual" }, at);
+  const settings = { ...defaultFactorySettings(), commands: [
+    { id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 1, scope: null, resultFile: true },
+  ] };
+  const entered = step({ settings, flows: { verify: { flow } }, at, itemId: item.id, projectId: "p1" },
+    null, { type: "enter", receiptId: "enter-verify", workstream: "verify", block: "test", at });
+  if (!entered.state) throw new Error("Missing command flow state.");
+  await items.setFlowState(item.id, { ...entered.state, workspacePath: worktree }, entered.status, at, {
+    expectedRevision: 0, openVisit: { workstream: "verify", stage: "test" },
+  });
+
+  const cli = join(root, "fixture-orca-cli");
+  const wouldLaunch = join(root, "unexpected-terminal");
+  await writeFile(cli, `if [ "$1 $2" = "terminal create" ]; then touch '${wouldLaunch}'; fi\nprintf '{}\\n'`, { mode: 0o700 });
+  const registry = new Map<string, (input: unknown, context: unknown) => unknown>();
+  const subscription = () => ({ dispose() {} });
+  const host: OrcaWorker = {
+    api: { major: 1, minor: 9 },
+    host: { has: () => true, call: async <T,>(method: string) => {
+      if (method === "project.list") return { projects: [{ id: "p1", path: checkout, hostId: "local", kind: "folder" }] } as T;
+      if (method === "workspace.list") return { workspaces: [{ id: "ws", path: worktree, hostId: "local", projectId: "p1", kind: "worktree" }] } as T;
+      return {} as T;
+    } },
+    storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
+    panels: { post() {}, handle(name, handler) {
+      registry.set(name, (input, context) => handler(input, context as Parameters<typeof handler>[1]));
+      return { dispose() { registry.delete(name); } };
+    } },
+    hooks: { on: subscription }, events: { on: subscription }, commands: { register: subscription }, log() {},
+  };
+  try {
+    await activate(host, { cliPath: cli, scheduledIntake: false, stopCleanup: null });
+    const readCommands = registry.get("api.commands");
+    expect(readCommands).toBeDefined();
+    expect(await readCommands!({ projectId: "p1" }, {})).toMatchObject({
+      ok: true, live: false, capabilities: { resultFile: false },
+      commands: [expect.objectContaining({ id: "verify", resultFile: true, last: expect.objectContaining({ outcome: "error" }) }), expect.anything()],
+    });
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: {
+      kind: "escalation", reason: "Command result files are unavailable.",
+    } } });
+    expect((await new EventLog(namespace, { stateRoot }).list({ itemId: item.id })).events.some(event => event.kind === "command"))
+      .toBe(false);
+    expect(runtimeControl.child.mock.calls.filter(([file, args]) => file === process.execPath && args[0] === "-e")).toEqual([]);
+    await expect(readFile(wouldLaunch)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    deactivate();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("manual paths", () => {

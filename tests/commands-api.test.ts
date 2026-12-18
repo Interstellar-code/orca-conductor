@@ -10,8 +10,8 @@ import { CLIENT_HELP } from "../src/shared/client-help";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import type { CommandRunPreview } from "../src/shared/board-views";
 import type { CommandProposal, SettingsReview } from "../src/shared/settings-review";
-import type { Team } from "../src/shared/team";
-import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { serializeTeam, type Team } from "../src/shared/team";
+import { CommandLaunchRejected, OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { createOwnerRegistry } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
@@ -260,6 +260,22 @@ describe("Settings Run now", () => {
     expect((await h.events.list()).events.reverse().map(row => [row.kind, row.actor, row.action, row.data?.invocationId])).toEqual([
       ["command", "user", "started", preview.requestId], ["command", "user", "finished", preview.requestId],
     ]);
+  });
+
+  it("shows a definite host refusal and sanitized reason only on the Board that requested the run", async () => {
+    const preview = await pendingRun();
+    const reason = "The Orca CLI could not start the command terminal.";
+    h.terminal.mockRejectedValueOnce(new CommandLaunchRejected(reason));
+    expect(await h.respond(preview)).toEqual({ ok: true, invocationId: preview.requestId });
+    const status = await h.status(preview);
+    expect(status).toEqual({ state: "finished", result: expect.objectContaining({ ok: false, outcome: "error", exitCode: null }), reason });
+    expect(await h.status(preview, anotherBoard)).toMatchObject(refused("not_found"));
+    await h.manual.recover();
+    expect(await h.results.running("a", "unit")).toBeNull();
+    expect(await h.status(preview)).toEqual(status);
+    expect((await h.view()).commands[0]?.last).not.toHaveProperty("reason");
+    expect(await h.respond(preview)).toMatchObject(unauthorized);
+    expect(h.terminal).toHaveBeenCalledTimes(1);
   });
 
   it("denies unknown, unprotected dashboard identities and unverified callers without previewing", async () => {
@@ -648,6 +664,44 @@ describe("two projects selecting the same machine preset", () => {
     if (!current.ok) throw new Error(current.error.message);
     expect(current.settings.commands.some(({ id }) => id === "unit")).toBe(stillDefined);
   }
+
+  it("does not mistake a shadowed preset for a dependency; it fails closed once the selected preset cannot be read", async () => {
+    await seedShipFlow(h.root);
+    const file = ".conductor/teams/shared.team.json";
+    await mkdir(join(h.root, ".conductor", "teams"));
+    await writeFile(join(h.root, file), serializeTeam(shared));
+    expect(await h.api.savePreset({ preset: { id: "shared", team: conditional } })).toMatchObject({ ok: true });
+    const runner = new StageRunner({ adapter: h.adapter, store: new Store(h.ns), clock: () => at });
+    expect((await runner.team(h.root, build.team)).source).toEqual({ kind: "file", file });
+    expect((await h.view()).commands[0]?.usedBy).toEqual([]);
+    await rm(join(h.root, file));
+    expect((await runner.team(h.root, build.team)).source).toEqual({ kind: "preset", presetId: "shared" });
+    expect((await h.view()).commands[0]?.usedBy).toEqual([expect.objectContaining({ kind: "rolestart",
+      route: { tab: "workstreams", workstream: "ship", block: "build" } })]);
+
+    const before = await bytes(h.root);
+    h.get.mockRejectedValue(new Error("Preset storage unavailable"));
+    expect((await h.view()).commands[0]?.usedBy).toEqual([{ kind: "unreadable", label: "Ship › Build" }]);
+    const removal = await h.commandProposal("a", { kind: "remove", id: "unit", expect: unit });
+    expect(await h.propose(removal).done).toMatchObject(refused("unreadable"));
+    expect(await bytes(h.root)).toBe(before);
+  });
+
+  it("refuses deleting a preset when its name fallback would introduce a non-Factory role command", async () => {
+    await putConfig(h.root, [{ ...unit, scope: "ship" }]);
+    expect(await h.api.savePreset({ preset: { id: "shared", team: { ...shared, name: "Primary" } } })).toMatchObject({ ok: true });
+    expect(await h.api.savePreset({ preset: { id: "fallback", team: conditional } })).toMatchObject({ ok: true });
+    await seedShipFlow(h.root);
+    const runner = new StageRunner({ adapter: h.adapter, store: new Store(h.ns), clock: () => at });
+    expect((await runner.team(h.root, build.team)).source).toEqual({ kind: "preset", presetId: "shared" });
+    await expect(h.api.deletePreset({ id: "shared" })).rejects.toThrow('requires Factory command "unit"');
+    expect((await runner.team(h.root, build.team)).source).toEqual({ kind: "preset", presetId: "shared" });
+    await putConfig(h.root);
+    expect(await h.api.deletePreset({ id: "shared" })).toMatchObject({ ok: true });
+    const resolved = await runner.team(h.root, build.team);
+    expect(resolved.source).toEqual({ kind: "preset", presetId: "fallback" });
+    expect(resolved.team.roles[0]?.start).toMatchObject({ check: "command", command: "unit" });
+  });
 
   it("preset edit first protects the second project from command removal", async () => {
     const { removal, preview } = await selected();
