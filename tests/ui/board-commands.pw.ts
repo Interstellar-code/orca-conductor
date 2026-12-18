@@ -81,6 +81,12 @@ for (const [scenario, key] of cases) for (const width of BOARD_WIDTHS) for (cons
         "commands-cancelled": "cancelled", "commands-interrupted": "interrupted",
       };
       if (outcomes[scenario]) await expect(editor(page)).toContainText(outcomes[scenario]);
+      if (["commands-unclear", "commands-cancelled", "commands-interrupted"].includes(scenario)) {
+        await expect(editor(page).getByText(outcomes[scenario], { exact: true })).toHaveAttribute("style", /--tone: var\(--warn\)/);
+      }
+      if (["commands-run-failed", "commands-run-timeout", "commands-host-error"].includes(scenario)) {
+        await expect(editor(page).getByText(outcomes[scenario], { exact: true })).toHaveAttribute("style", /--tone: var\(--bad\)/);
+      }
       if (scenario === "commands-run-passed") await expect(editor(page)).toContainText("just now");
       if (scenario === "commands-never-run") await expect(editor(page)).toContainText("never run");
       if (scenario === "commands-running") { await expect(run(page)).toBeDisabled(); await expect(remove(page)).toBeDisabled(); }
@@ -140,11 +146,14 @@ for (const state of interactive) for (const width of BOARD_WIDTHS) for (const th
     } else if (state === "dirty-dialog") {
       await name(page).fill("Changed locally");
       await panel(page).getByRole("button", { name: /Release check/ }).click();
-      await expect(page.getByRole("alertdialog", { name: "Discard your unsaved command changes?" })).toBeVisible();
+      await expect(page.getByRole("alertdialog", { name: "Discard your unsaved command changes?" })).toBeInViewport({ ratio: 1 });
     } else if (state === "save-stale" || state === "save-fails" || state === "save-pending") {
       await name(page).fill("Unit tests updated");
       await save(page).click();
-      await expect(panel(page)).toContainText(state === "save-stale" ? "The settings changed." : state === "save-fails" ? "Could not write factory.json. Try again." : "Waiting for confirmation in the Conductor sidebar.");
+      const feedback = panel(page).getByRole(state === "save-pending" ? "status" : "alert").filter({
+        hasText: state === "save-stale" ? "The settings changed." : state === "save-fails" ? "Could not write factory.json. Try again." : "Waiting for confirmation in the Conductor sidebar.",
+      });
+      await expect(feedback).toBeInViewport({ ratio: 1 });
       if (state !== "save-fails") await expect(save(page)).toBeDisabled();
     } else if (state === "file-damaged") {
       await expect(page.getByRole("alert").filter({ hasText: "The settings could not be read." })).toBeVisible();
@@ -157,7 +166,15 @@ for (const state of interactive) for (const width of BOARD_WIDTHS) for (const th
     } else {
       await run(page).click();
       const reason = { decline: "declined", expiry: "expired", stale: "stale", "authority-lost": "unauthorized", "already-pending": "" }[state];
-      await expect(panel(page)).toContainText(state === "already-pending" ? "Review the pending change in the Conductor sidebar first." : `Command not started: ${reason}.`);
+      const alert = panel(page).getByRole("alert").filter({
+        hasText: state === "already-pending" ? "Review the pending change in the Conductor sidebar first." : `Command not started: ${reason}.`,
+      });
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(alert).toHaveClass(/\bbs-alert\b/);
+      if (state === "authority-lost") {
+        await expect(run(page)).toBeDisabled();
+        await expect(editor(page)).toContainText("Orca cannot verify launch authority");
+      }
     }
     await capture(page, target, `interactive-${state}`, width, theme);
     await clean(page, errors);
@@ -218,19 +235,51 @@ test("pending save locks the editor and cancellation preserves the draft", async
   await clean(page, errors);
 });
 
-test("dirty command selection guard keeps edits or discards them deliberately", async ({ page }) => {
-  const errors = await open(page, "commands-dirty-dialog");
-  await name(page).fill("Changed locally");
-  await panel(page).getByRole("button", { name: /Release check/ }).click();
-  const dialog = page.getByRole("alertdialog", { name: "Discard your unsaved command changes?" });
-  await dialog.getByRole("button", { name: "Keep editing" }).click();
-  await expect(name(page)).toHaveValue("Changed locally");
-  await panel(page).getByRole("button", { name: /Release check/ }).click();
-  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
-  await expect(name(page)).toHaveValue("Release check");
-  expect((await requests(page)).filter(call => call.name === "api.settingsReview")).toEqual([]);
-  await clean(page, errors);
-});
+for (const action of ["another row", "New command", "Close"] as const) {
+  test(`800px dirty guard responds to ${action} and restores focus`, async ({ page }) => {
+    const errors = await open(page, "commands-open", 800);
+    const add = panel(page).getByRole("button", { name: /New command/ });
+    const row = panel(page).getByRole("button", { name: /Release check/ });
+    const close = editor(page).getByRole("button", { name: "Close the command" });
+    const trigger = action === "another row" ? row : action === "New command" ? add : close;
+    await name(page).fill("Changed locally");
+    const dialog = page.getByRole("alertdialog", { name: "Discard your unsaved command changes?" });
+    const keep = dialog.getByRole("button", { name: "Keep editing" });
+
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(keep).toBeInViewport({ ratio: 1 });
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(name(page)).toBeFocused();
+    await expect(name(page)).toHaveValue("Changed locally");
+
+    await trigger.click();
+    await keep.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(name(page)).toBeFocused();
+    await expect(name(page)).toHaveValue("Changed locally");
+
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+    if (action === "Close") {
+      await expect(editor(page)).toHaveCount(0);
+      await expect(panel(page).getByRole("button", { name: /Unit tests/ })).toBeFocused();
+    } else {
+      await expect(name(page)).toHaveValue(action === "another row" ? "Release check" : "");
+      await expect(name(page)).toBeFocused();
+      if (action === "New command") {
+        await close.click();
+        await expect(editor(page)).toHaveCount(0);
+        await expect(add).toBeFocused();
+      }
+    }
+    expect((await requests(page)).filter(call => call.name === "api.settingsReview")).toEqual([]);
+    await clean(page, errors);
+  });
+}
 
 test("pending run can be approved, completes, refreshes and survives editor close", async ({ page }) => {
   const errors = await open(page, "commands-run-handoff");

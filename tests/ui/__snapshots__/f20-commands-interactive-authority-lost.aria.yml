@@ -3,7 +3,7 @@
   - paragraph: Run scripts as workstream steps, stage checks or role start conditions.
   - button "+ New command"
   - paragraph: "Import from Orca quick commands: not available yet. Orca does not let plugins list or run them."
-  - status:
+  - alert:
     - strong: Unit tests
     - text: "Command not started: unauthorized."
   - button /Unit tests Terminal Factory npm run unit passed · exit 0 · \d+[hmsp]+ Exit code decides · \d+ min · Used by 1/:
@@ -43,6 +43,7 @@
     - text: /Last run passed · exit 0 · \d+[hmsp]+ 2 h ago Used by/
     - button "Development › Tests pass?"
     - paragraph: In use in 1 place, so it cannot be removed. Change that first.
+    - paragraph: Run now is unavailable because Orca cannot verify launch authority on this installation.
     - button "Remove" [disabled]
-    - button "▷ Run now"
+    - button "▷ Run now" [disabled]
     - button "Save" [disabled]
