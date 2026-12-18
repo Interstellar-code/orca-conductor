@@ -75,7 +75,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   };
   let trusted = true;
   let terminalAlive = false;
-  let failLaunch = false;
+  let failLaunch: "rejected" | "uncertain" | undefined;
   let output: string[] = [];
   const terminal: { path: string; line: string; title: string }[] = [];
   const adapter = Object.assign(new OrcaAdapter(worker), {
@@ -84,7 +84,10 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     trustedCommandOwner: () => trusted,
     async runInTerminal(path: string, line: string, title: string) {
       terminal.push({ path, line, title });
-      if (failLaunch) throw new CommandLaunchRejected("The Orca CLI could not start the command terminal.");
+      const failure = failLaunch;
+      failLaunch = undefined;
+      if (failure === "rejected") throw new CommandLaunchRejected("The Orca CLI could not start the command terminal.");
+      if (failure === "uncertain") throw new Error("Host response lost after dispatch.");
       terminalAlive = true;
       output = [];
       return "test-terminal";
@@ -99,16 +102,16 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   const files = fileRuntime ? await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
     checkouts: async () => [root], verifyRun: async () => false }) : undefined;
   if (fileRuntime && !files) throw new Error("Verified test child was not available.");
-  const results = new CommandResults(namespace, Date.now, home, files);
-  const runner = new CommandRunner(adapter, Date.now, results);
+  let results = new CommandResults(namespace, Date.now, home, files);
   const changed = () => emit("changed", { runs: [] });
-  const manual = new ManualCommands(results, runner, writer, changed);
+  const createManual = (state: CommandResults) => new ManualCommands(state, new CommandRunner(adapter, Date.now, state), writer, changed);
+  let manual = createManual(results);
   const storage = commandStorage(results, writer);
   const reserved = new Set<string>();
   const fromBoard = (panel: unknown) => panel === panels.board || panel === panels["another-board"];
   const allProjects = async () => false;
-  const runs = registerCommandRuns(adapter, results, manual, storage, reserved, fromBoard, allProjects, changed);
-  const read = commandReader(adapter, results, runs.invalidate);
+  let runs = registerCommandRuns(adapter, results, manual, storage, reserved, fromBoard, allProjects, changed);
+  let read = commandReader(adapter, results, runs.invalidate);
   const review = registerSettingsReview(worker.panels, fromBoard, async command => {
     const current = await readFactorySettings(root);
     if (!current.ok) throw new Error(current.error.message);
@@ -129,7 +132,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       if (!project.ok) throw new Error(project.error.message);
       return project;
     },
-    resolveTeam: async () => null, notify: async () => true, changed, commandRunNow: runs.owner,
+    resolveTeam: async () => null, notify: async () => true, changed,
+    commandRunNow: { panelOnly: true, claim: (...args) => runs.owner.claim(...args) },
   });
   owners.registerPanels(worker.panels);
   const requests: { name: string; input: unknown; via: Surface }[] = [];
@@ -162,7 +166,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       if (!current.ok) throw new Error(current.error.message);
       const row = current.commands.find(command => command.id === id);
       if (!row) throw new Error(`Unknown command ${id}.`);
-      const { last, options, running, usedBy, ...expect } = row;
+      const { last, options, running, guarded, usedBy, ...expect } = row;
       return { projectId, revision: current.revision, command: { kind: "remove", id, expect } };
     },
     async updateLine(line: string) {
@@ -171,7 +175,18 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       if (!result.ok) throw new Error(result.error.message);
     },
     trust(value: boolean) { trusted = value; },
-    refuseNextLaunch() { failLaunch = true; },
+    refuseNextLaunch() { failLaunch = "rejected"; },
+    loseNextLaunchResponse() { failLaunch = "uncertain"; },
+    async restartCommandHandlers() {
+      runs.stop();
+      manual.stop();
+      results = new CommandResults(namespace, Date.now, home, files);
+      manual = createManual(results);
+      await manual.recover();
+      runs = registerCommandRuns(adapter, results, manual, commandStorage(results, writer), reserved, fromBoard, allProjects, changed);
+      read = commandReader(adapter, results, runs.invalidate);
+      changed();
+    },
     async complete(exitCode: number) {
       const handle = (await results.executions()).find(({ context }) => context.trigger === "manual")?.handle;
       if (!handle) throw new Error("Missing accepted terminal handle.");

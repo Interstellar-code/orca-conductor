@@ -239,6 +239,64 @@ test("Commands prevents a real named workstream dependency from being stranded",
   } finally { await env.close(); await sidebar.close(); }
 });
 
+test("Commands displays an interrupted guarded launch without offering a retry or removal", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  const { host } = env;
+  try {
+    await openUnit(page);
+    const editor = commandEditor(page);
+    const run = editor.getByRole("button", { name: /Run now/ });
+    const remove = editor.getByRole("button", { name: "Remove", exact: true });
+    const card = reviewCommand(sidebar);
+    await expect(remove).toBeEnabled();
+    host.loseNextLaunchResponse();
+    await run.click();
+    await expect(card).toBeVisible();
+    const preview = host.preview;
+    if (!preview) throw new Error("Missing worker preview.");
+    await card.getByRole("button", { name: "Run command" }).click();
+    await expect(sidebar.getByText("Command accepted. Check the Board for the result.")).toBeVisible();
+
+    async function expectGuarded() {
+      const listRow = page.getByRole("button", { name: /Unit tests.*interrupted/ });
+      await expect(listRow).toBeVisible();
+      await expect(listRow).not.toContainText("running…");
+      await expect(editor.getByText("interrupted", { exact: true })).toBeVisible();
+      await expect(editor.getByRole("status")).toHaveText("The command may still be running. Its outcome is unknown. Run now, workstream commands, stage exits and role starts cannot run it again. You cannot remove it.");
+      await expect(editor).not.toContainText("running…");
+      await expect(run).toBeDisabled();
+      await expect(remove).toBeDisabled();
+    }
+    await expectGuarded();
+    await host.restartCommandHandlers();
+    await page.reload();
+    await openUnit(page);
+    await expectGuarded();
+    await expect(host.request("api.requestCommandRun", await host.runProposal("unit"), "board")).resolves
+      .toMatchObject({ ok: false, error: { code: "already-running" } });
+    await expect(host.request("api.commandRunNow", {
+      projectId: preview.projectId, requestId: preview.requestId, token: preview.token, approve: true,
+    }, "sidebar")).resolves.toMatchObject({ ok: false });
+    expect(host.terminal).toHaveLength(1);
+    expect(env.errors).toEqual([]);
+    expect(env.sidebarErrors).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
+test("Commands directs a lost request to Settings without suggesting another launch", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  try {
+    await openUnit(page);
+    await commandEditor(page).getByRole("button", { name: /Run now/ }).click();
+    await expect(reviewCommand(sidebar)).toBeVisible();
+    await env.host.restartCommandHandlers();
+    await expect(page.getByRole("alert")).toHaveText("This request is no longer available. Check the command’s status in Settings.");
+    expect(env.host.terminal).toEqual([]);
+  } finally { await env.close(); await sidebar.close(); }
+});
+
 for (const reason of ["expired", "unauthorized"] as const) test(`Commands cannot confirm or replay a preview after ${reason}`, async ({ page, context }) => {
   const sidebar = await context.newPage();
   const env = await setupCommands(page, sidebar);
