@@ -1,0 +1,32 @@
+import type { UiTestView } from "../src/shared/board-views";
+import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from "../src/shared/factory-settings";
+import { allTesters, BUILTIN_TESTERS, COMPUTER_USE_NOTE, RECORDING_AVAILABLE } from "../src/shared/uitest";
+import { commandDefinitions } from "./board-commands-fixtures";
+
+export function uiSettings(scene: string, base = defaultFactorySettings()): FactorySettings {
+  const commands = [...commandDefinitions(scene), { id: "dev", name: "Start web app", line: "npm run dev", scope: null, timeoutMinutes: 10 }];
+  if (scene === "uitest-defaults") return { ...base, commands };
+  return { ...base, commands, uitest: {
+    app: { address: scene === "uitest-no-app" ? "" : "http://localhost:3000", start: scene === "uitest-start-missing" ? "gone" : scene === "uitest-no-app" ? "" : "dev" },
+    testers: [{ id: scene === "uitest-long-text" ? "webapp-" + "integration-".repeat(6) : "webapp-testing", kind: "skill", on: true },
+      { id: "playwright", kind: "mcp", on: true }, { id: "e2e", kind: "command", on: true }],
+  } };
+}
+
+export function uiFixture(scene: string, base = uiSettings(scene)): UiTestView {
+  const settings = resolveM6Settings(base).uitest;
+  const commands = scene === "uitest-read-fails" ? null : base.commands.filter(c => !c.scope).map(({ id, name }) => ({ id, name, kind: "terminal" as const }));
+  const testers = allTesters(settings).map(({ id, on, kind }) => {
+    const browser = id === "orca-browser";
+    const name = BUILTIN_TESTERS.find(t => t.id === id)?.name ?? commands?.find(c => c.id === id)?.name ?? id;
+    return { id, kind, name, offered: on, ref: kind === "orca" ? "Comes with Orca" : id,
+      agents: kind === "skill" ? ["claude"] : ["claude", "codex", "gemini"],
+      best: id === "orca-computer" ? "Desktop apps, Chrome or Safari windows" : kind === "command" ? "Repeatable pass or fail" : "Web apps",
+      what: browser ? "Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots." : id === "orca-computer" ? "Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots." : kind === "skill" ? "The agent follows this skill to test the app." : kind === "mcp" ? "The agent calls this server’s tools to test the app." : "Runs the project’s test command and checks its exit code.",
+      ...(id === "orca-computer" && { note: COMPUTER_USE_NOTE }),
+      usedBy: browser || scene === "uitest-in-use" && kind === "skill" ? ["qa-live › tester"] : [] };
+  });
+  return { settings, testers, commands, recordingAvailable: scene !== "uitest-no-recording" && RECORDING_AVAILABLE,
+    skills: scene === "uitest-mark-unlisted" ? null : { names: ["webapp-testing", "playwright-skill", "agent-desktop"] },
+    mcp: scene === "uitest-read-fails" ? null : { names: ["playwright", "browser-tools"] } };
+}

@@ -92,9 +92,7 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 }
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
-export const HIDDEN_SECTIONS = {
-  uitest: "F21",
-} as const;
+export const HIDDEN_SECTIONS = {} as const;
 
 export interface SettingsIssue {
   path: string[];

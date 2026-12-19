@@ -448,7 +448,8 @@ describe("Settings registration and messages", () => {
     expect(isRegistered("notifications")).toBe(true);
     expect(isRegistered("commands")).toBe(true);
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "commands")).toMatchObject({ title: "Commands", group: "agents-tools" });
-    expect(isRegistered("uitest")).toBe(false);
+    expect(isRegistered("uitest")).toBe(true);
+    expect(SETTINGS_SECTIONS.find(({ id }) => id === "uitest")).toMatchObject({ title: "UI testing", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "skills")).toMatchObject({ title: "Skills", group: "agents-tools" });
     expect(SETTINGS_SECTIONS.find(({ id }) => id === "agents")).toMatchObject({ title: "Agents", group: "agents-tools" });
     expect([...registered, ...Object.keys(HIDDEN_SECTIONS)].sort()).toEqual([

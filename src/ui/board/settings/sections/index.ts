@@ -14,6 +14,7 @@ import { Gates } from "./gates";
 import { Intake } from "./intake";
 import { Notifications } from "./notifications";
 import { Skills } from "./skills";
+import { UiTesting } from "./uitest";
 
 export interface SettingsSectionProps {
   projectId: string;
@@ -52,6 +53,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "agents", title: SETTINGS_TITLES.agents!, group: "agents-tools", Component: Agents },
   { id: "skills", title: SETTINGS_TITLES.skills!, group: "agents-tools", Component: Skills },
   { id: "commands", title: SETTINGS_TITLES.commands!, group: "agents-tools", Component: Commands },
+  { id: "uitest", title: SETTINGS_TITLES.uitest!, group: "agents-tools", Component: UiTesting },
   { id: "gates", title: SETTINGS_TITLES.gates!, group: "safety", Component: Gates },
   { id: "decisions", title: SETTINGS_TITLES.decisions!, group: "safety", Component: Decisions },
 ];

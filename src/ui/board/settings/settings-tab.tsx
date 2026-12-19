@@ -64,8 +64,12 @@ function ProjectSettings({ projectId, route, section, go, hasWorkstreams }: { pr
     try {
       const result = await orca().plugin.request<{ ok: boolean; error?: { message: string } }>("api.settingsReview", toJson({ projectId, revision: value.revision, patches }), { timeoutMs: 120_000 });
       if (result.ok) { setPatches([]); setMessage("Saved."); retry(); }
-      else { setMessage(result.error?.message ?? "Settings could not be saved."); retry(); }
-    } catch (reason) { setMessage(reason instanceof Error ? reason.message : String(reason)); retry(); }
+      else throw new Error(result.error?.message ?? "Settings could not be saved.");
+    } catch (reason) {
+      if (patches.some(patch => patch.path[0] === "uitest")) setPatches(current => current.filter(patch => patch.path[0] !== "uitest"));
+      setMessage(reason instanceof Error ? reason.message : String(reason));
+      retry();
+    }
     finally { setWaiting(false); }
   }
   return <><SettingsHeader>{canOpen && <button type="button" className="btn sm" onClick={() => { setOpenError(null); void call("settingsOpenFile", { projectId }).then(result => { if (!result.ok) setOpenError(result.error ?? "Could not open factory.json."); }, (reason: unknown) => setOpenError(reason instanceof Error ? reason.message : String(reason))); }}>Open factory.json</button>}</SettingsHeader>

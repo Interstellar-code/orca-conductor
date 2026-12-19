@@ -16,6 +16,8 @@ import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacit
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 import { commandRoute, commandNow } from "./board-commands-fixtures";
 import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
+import { fakeBoardUiTest } from "./fake-board-uitest";
+import { uiFixture } from "./board-uitest-fixtures";
 import { manualCommandRow, runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -76,7 +78,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
-  if (commandsRoute || runCommandScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
+  const uiScene = requested?.startsWith("uitest");
+  if (commandsRoute || runCommandScene || uiScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
   const openedAt = Date.now();
   const commandRequests = window.__commandRequests = [];
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
@@ -268,9 +271,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     observer.observe(document.getElementById("root"), { childList: true, subtree: true });
   }
-  const notifyRoute = runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
   const commandHost = commandsRoute ? fakeBoardCommands(requested, settingsFor(workstreamProject.projectId), {
     flows: requested === "commands-unreadable-flow" ? [{ id: "broken", flow: null }] : workstreams().flows,
     teams: teamFiles,
@@ -353,6 +357,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
           return { ok: true, menu: runCommandScene.menu };
         }
+        if (uiHost) {
+          const answer = uiHost(name, input);
+          if (answer !== undefined) return answer;
+        }
+        if (name === "api.uitest") return uiFixture(requested ?? "uitest-defaults");
         const commandCall = commandMethods.has(name);
         if (commandCall || input?.command) commandRequests.push({ name, input });
         if (commandCall && window.__commandsWorker) return window.__commandsWorker(name, input);
