@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factory · UI testing states</title>
+</head>
+<body><x-dc><helmet><style>
+@import url("../../../src/ui/styles.css");
+@import url("../../../src/ui/board/settings/settings.css");
+@import url("../../../src/ui/board/settings/sections/uitest/uitest.css");
+@import url("../../../src/ui/team/team.css");
+html.light {
+  --bg: var(--orca-background, white); --fg: var(--orca-foreground, #171717);
+  --card: var(--orca-card, white); --card-fg: var(--orca-card-foreground, var(--fg));
+  --muted: var(--orca-muted, #f3f3f3); --muted-fg: var(--orca-muted-foreground, #686868);
+  --secondary: var(--orca-secondary, #f3f3f3); --secondary-fg: var(--orca-secondary-foreground, var(--fg));
+  --border: var(--orca-border, #dedede); --input: var(--orca-input, var(--border));
+  --primary: var(--orca-primary, #171717); --primary-fg: var(--orca-primary-foreground, white);
+}
+.uitest-sheet { width: min(100%, 1400px); padding: 32px; }
+.uitest-sheet :is(h1, h2, h3, h4, p) { margin: 0; }
+.uitest-sheet h1 { font-size: 24px; }
+.uitest-sheet > section { margin-top: 28px; }
+.uitest-sheet h2 { font-size: 17px; margin-bottom: 12px; }
+.uitest-sheet article > h3 { font-size: 12px; color: var(--muted-fg); margin-bottom: 8px; }
+.uitest-sheet :is(article, .field, .specimen) { min-width: 0; overflow-wrap: anywhere; }
+.uitest-sheet a { text-underline-offset: .15em; }
+.uitest-sheet nav { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.samples > article { border-top: 1px solid var(--border); padding-top: 8px; }
+.specimen { max-width: 420px; }
+.uitest-sheet .bs-note-box { background: var(--bg); }
+.uitest-sheet .bs-bar { padding: 8px 0 0; }
+.uitest-sheet .bs-input { min-width: 0; }
+.uitest-sheet .te-chip { max-width: 100%; }
+.uitest-sheet .kit-switch { font-size: 12px; }
+@media (max-width: 1000px) { .samples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .uitest-sheet { padding: 16px; } .samples { grid-template-columns: minmax(0, 1fr); } }
+</style></helmet>
+<main class="uitest-sheet">
+  <header class="stack">
+    <h1>Factory · UI testing states</h1>
+    <p class="muted">F21.1 · Static reference for the states that extend the <a href="Factory.dc.html">Factory concept</a>. Controls illustrate each state; they do not save or run anything.</p>
+    <nav aria-label="State groups"><a href="#settings">Settings</a><a href="#roles">Fixed roles</a><a href="#wizard">Wizard</a><a href="#team-page">Team page</a><a href="#project">Standalone editor</a></nav>
+  </header>
+
+  <section id="settings" aria-labelledby="settings-label">
+    <h2 id="settings-label">Settings › UI testing</h2>
+    <article id="uitest-defaults" class="card stack bs-ui">
+      <h3>Defaults · no UI testing key</h3>
+      <div class="stack">
+        <strong class="h2">UI testing</strong>
+        <p class="muted">Tools that open the app and drive its UI. Roles with UI testing on pick from the tools offered here.</p>
+      </div>
+      <section class="bs-note-box stack" aria-labelledby="defaults-app">
+        <h4 id="defaults-app">App under test</h4>
+        <div class="bs-ui-app">
+          <label class="field"><strong>Address</strong><input class="bs-input" type="url"><small class="muted">The page UI testers open first.</small></label>
+          <div class="stack">
+            <label class="field"><strong>Start it with</strong><select class="bs-input"><option>None</option></select></label>
+            <div><button class="btn sm bs-link">+ New command in Settings…</button></div>
+            <p class="tiny muted">Runs in the item's worktree before the first UI test. Ready when the address answers, within 60 s.</p>
+            <div class="bs-stepper" role="group" aria-label="Wait for the app"><button class="btn sm" aria-label="Decrease wait">−</button><span>60 s</span><button class="btn sm" aria-label="Increase wait">+</button></div>
+          </div>
+        </div>
+        <p class="tiny muted">Desktop apps: leave the address empty and name the app in the role's instructions; Orca computer use or agent-desktop finds its window.</p>
+      </section>
+      <section class="bs-note-box" aria-labelledby="defaults-testers">
+        <h4 id="defaults-testers" class="row">UI testers <span class="badge">2 offered</span></h4>
+        <div class="bs-ui-group stack">
+          <p><strong>Orca built-in</strong> <small class="muted">Come with Orca; always listed.</small></p>
+          <div class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca browser</strong><span class="badge">Web apps</span></p><p class="tiny muted">Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots.</p><p class="tiny muted">Comes with Orca · every agent · used by qa-live › tester</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca browser to roles" aria-checked="true" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
+          <div id="uitest-computer-note" class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca computer use</strong><span class="badge">Desktop apps, Chrome or Safari windows</span></p><p class="tiny muted">Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots.</p><p class="tiny muted">Comes with Orca · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca computer use to roles" aria-checked="true"><span></span></button><small class="muted">Offered</small></div></div>
+        </div>
+        <div class="bs-ui-group bs-ui-line"><strong>Agent skill</strong> <small class="muted">From Settings › Skills: skills that teach the agent to drive a UI.</small><button class="btn sm">+ Mark a skill</button></div>
+        <div class="bs-ui-group bs-ui-line"><strong>MCP server</strong> <small class="muted">From orca mcp list: servers the agent calls step by step.</small><button class="btn sm">+ Mark a server</button></div>
+        <div class="bs-ui-group bs-ui-line"><strong>Command</strong> <small class="muted">From Settings › Commands: fixed test suites, pass or fail by exit code.</small><button class="btn sm">+ Mark a command</button></div>
+      </section>
+      <section class="bs-note-box stack" aria-labelledby="defaults-evidence">
+        <h4 id="defaults-evidence">Evidence</h4>
+        <div class="row wrap between"><div><strong>Screenshots</strong><p class="tiny muted">Kept on this Mac with the run.</p></div><div class="seg" aria-label="Screenshots" role="group"><button class="on" aria-pressed="true">Every step</button><button aria-pressed="false">Failures only</button><button aria-pressed="false">End of each test</button></div></div>
+        <div class="row between"><strong>Short screen recording when a UI test fails</strong><button class="kit-switch" role="switch" aria-checked="false" aria-label="Short screen recording when a UI test fails"><span></span></button></div>
+        <div class="row between"><strong>Show screenshots on the approval card</strong><button class="kit-switch" role="switch" aria-checked="true" aria-label="Show screenshots on the approval card"><span></span></button></div>
+      </section>
+      <section class="bs-note-box stack"><h4>Sharing the app</h4><p>One UI-testing run per project uses the app at a time; the others wait.</p></section>
+      <footer class="bs-bar"><span>No changes.</span><button class="btn" disabled>Discard</button><button class="btn primary" disabled>Review changes</button></footer>
+    </article>
+    <h2 class="pad">Settings variants</h2>
+    <div class="samples">
+      <article id="uitest"><h3>Configured · app and offered testers</h3><div class="card stack"><strong>App under test</strong><p><code>http://localhost:3000</code> · Start web app · 60 s</p><p><strong>UI testers</strong> <span class="badge">5 offered</span></p><p class="small muted">Orca browser · Orca computer use · webapp-testing · playwright · End-to-end tests</p></div></article>
+      <article id="uitest-no-app"><h3>No app address · testers still offered</h3><div class="card stack"><label class="field">Address<input class="bs-input" type="url"></label><p class="tiny muted">The page UI testers open first.</p><p><strong>UI testers</strong> <span class="badge">5 offered</span></p></div></article>
+      <article id="uitest-bad-address"><h3>Invalid address · no proposal</h3><div class="card stack"><label class="field">Address<input class="bs-input mono" value="example.com" aria-invalid="true" aria-describedby="bad-address-copy"></label><p id="bad-address-copy" class="small bad" role="alert">Use an address that starts with http:// or https://.</p><div><button class="btn primary" disabled>Review changes</button></div></div></article>
+      <article id="uitest-start-missing"><h3>Removed start command · saved id retained</h3><div class="card stack"><label class="field">Start it with<select class="bs-input" aria-describedby="missing-command-copy"><option>gone</option><option>None</option><option>Start web app</option></select></label><p id="missing-command-copy" class="small bad" role="alert">This command is not in Settings › Commands.</p></div></article>
+      <article id="uitest-mark-skill"><h3>Scan read · mark a listed skill</h3><div class="card stack"><div class="row wrap between"><strong>Agent skill</strong><button class="btn sm" aria-expanded="true">+ Mark a skill</button></div><div><button class="btn sm">playwright-skill</button></div></div></article>
+      <article id="uitest-mark-unlisted"><h3>Scan unreadable · plain name field</h3><div class="card stack"><div class="row wrap between"><strong>Agent skill</strong><button class="btn sm" aria-expanded="true">+ Mark a skill</button></div><p class="small warn">Orca could not list skills.</p><div class="row wrap"><label class="field grow">Name<input class="bs-input" value="WEBAPP-testing" aria-invalid="true" aria-describedby="duplicate-copy"></label><button class="btn sm" disabled>Mark</button></div><p id="duplicate-copy" class="small bad" role="alert">That UI tester is already listed.</p><p class="tiny muted">A new name can be marked. Unknown agent availability is not an incompatibility.</p></div></article>
+      <article id="uitest-in-use"><h3>Tester in use · no Remove action</h3><div class="card row between"><div class="stack grow"><p class="row wrap"><strong>webapp-testing</strong><span class="badge">Web apps</span></p><p class="tiny muted">Settings › Skills · Claude · used by qa-live › tester</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="true" aria-label="Offer webapp-testing to roles" disabled><span></span></button><small class="muted">Offered · in use</small></div></div></article>
+      <article id="uitest-read-fails"><h3>Command list unreadable · plain id</h3><div class="card stack"><label class="field">Start it with<input class="bs-input mono" value="dev"></label><div class="row wrap" role="alert"><p class="small warn">Commands could not be read.</p><button class="btn sm">Retry</button></div><div><button class="btn sm" aria-expanded="true">+ Mark a command</button></div><p class="small warn" role="alert">Commands could not be read.</p></div></article>
+      <article id="uitest-save-fails"><h3>Write refused · committed value stays</h3><div class="card stack"><label class="field">Address<input class="bs-input mono" value="http://localhost:3000"></label><p class="small bad" role="alert">Could not write factory.json</p></div></article>
+      <article id="uitest-long-text"><h3>Long tester name · full text on hover</h3><div class="card stack"><div class="bs-ui-line"><strong title="playwright-browser-testing-with-a-deliberately-long-tester-name-for-the-project">playwright-browser-testing-with-a-deliberately-long-tester-name-for-the-project</strong></div><p class="tiny muted">Settings › Skills · not used yet</p></div></article>
+      <article id="uitest-loading"><h3>Tester view loading</h3><div class="card stack"><strong>App under test</strong><p class="muted" role="status">Loading UI testers…</p></div></article>
+      <article id="uitest-error"><h3>Tester view failed · retry</h3><div class="card stack"><strong>App under test</strong><p class="small bad" role="alert">UI testers could not be read.</p><div><button class="btn sm">Retry</button></div></div></article>
+      <article id="uitest-no-recording"><h3>Recording unavailable · control omitted</h3><div class="card stack"><strong>Evidence</strong><p>Screenshots · Every step</p><p class="tiny muted">Kept on this Mac with the run.</p><div class="row between"><strong>Show screenshots on the approval card</strong><button class="kit-switch" role="switch" aria-checked="true" aria-label="Show screenshots on the approval card"><span></span></button></div></div></article>
+    </div>
+    <h2 class="pad">Sidebar review · committed values</h2>
+    <div class="samples">
+      <article id="uitest-review-pending"><h3>Proposed · sidebar confirmation required</h3><div class="card stack"><p><strong>Address</strong> · <code>http://localhost:3000</code></p><p class="small muted">Proposed: https://example.com</p><p class="small" role="status">Waiting for your confirmation in the Conductor sidebar.</p></div></article>
+      <article id="uitest-review-saved"><h3>Confirmed · worker committed</h3><div class="card stack"><p><strong>Address</strong> · <code>https://example.com</code></p><p class="small ok" role="status">Saved.</p></div></article>
+      <article id="uitest-review-unchanged"><h3>Declined, cancelled, expired or stale</h3><div class="card stack"><p><strong>Address</strong> · <code>http://localhost:3000</code></p><p class="small muted">Old value stays; no Saved status.</p></div></article>
+    </div>
+  </section>
+
+  <section id="roles" aria-labelledby="roles-label">
+    <h2 id="roles-label">Fixed role · board and standalone editor</h2>
+    <div class="samples">
+      <article id="role-ui-off"><h3>Off · builder</h3><div class="card stack specimen"><strong>builder</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="false"><span></span></button> Off</p></div></article>
+      <article id="role-ui-suggested"><h3>Off · suggested for tester</h3><div class="card stack specimen"><strong>tester</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="false"><span></span></button> Off</p><p class="small muted">Suggested for tester: its folders or instructions point at the app's UI. Turn on if it opens and drives the app.</p></div></article>
+      <article id="role-ui-on-empty"><h3>On · no tester picked</h3><div class="card stack specimen"><strong>tester</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="small bad">no UI tester yet</p><p class="small muted">→ You pick or change its UI testers in the next step, UI testing: Orca built-ins, agent skills, MCP servers or commands.</p></div></article>
+      <article id="role-ui-on"><h3>On · tester retained when toggled in draft</h3><div class="card stack specimen"><strong>tester</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="tz-chips"><span class="tz-chip">Orca browser</span><span class="tz-chip">Orca computer use</span></p><p class="small muted">Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p><p class="small muted">→ You pick or change its UI testers in the next step, UI testing: Orca built-ins, agent skills, MCP servers or commands.</p></div></article>
+      <article id="role-ui-added-caps"><h3>On · added skills and servers</h3><div class="card stack specimen"><div class="row between"><strong>Skills</strong><span class="small muted">Assigned</span></div><div class="seg stretch" role="group" aria-label="Skills mode"><button>Add to its own</button><button class="on" aria-pressed="true">Only these</button></div><p class="small muted">UI testers bring their own tools on top.</p><p class="small muted">Added by UI testing, whatever this switch says (also with Only these):</p><p><span class="tz-chip tz-chip-skill">webapp-testing</span></p><div class="sep"></div><div class="row between"><strong>MCP servers</strong><span class="small muted">Own setup</span></div><p class="small muted">UI testers bring their own tools on top.</p><p class="small muted">Added by UI testing, whatever this switch says (also with Only these):</p><p><span class="tz-chip tz-chip-mcp">playwright</span></p><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="tz-chips"><span class="tz-chip">webapp-testing</span><span class="tz-chip">playwright</span></p></div></article>
+      <article id="role-ui-agent-change"><h3>Agent changed · incompatible pick retained</h3><div class="card stack specimen"><label class="field">Agent<select class="bs-input"><option>codex</option></select></label><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p><span class="tz-chip tz-chip-bad">webapp-testing · not for Codex</span></p><p class="small warn">UI testers to change: webapp-testing is not for Codex.</p></div></article>
+    </div>
+  </section>
+
+  <section id="wizard" aria-labelledby="wizard-label">
+    <h2 id="wizard-label">Teams wizard · conditional step</h2>
+    <div class="samples">
+      <article id="wizard-ui-step"><h3>Step present · tester picked</h3><div class="card stack"><div class="row wrap"><span class="chip">Candidates</span><span class="chip on">UI testing <span class="count-badge">1</span></span><span class="chip">Review</span></div><strong>App under test</strong><p class="small">http://localhost:3000 · started with Start web app · Every step</p><p class="tiny muted">The same for every team; change it in Settings › UI testing.</p><p class="tiny muted">Standalone editor: Opens Settings › UI testing on the factory board.</p><div><button class="btn sm ghost">Settings › UI testing →</button></div><div class="sep"></div><div class="row wrap"><strong>tester</strong><button class="btn sm">Turn UI testing off</button></div><p class="tz-chips"><span class="tz-chip">Orca browser</span><span class="tz-chip">Orca computer use</span></p><p class="small muted">Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p><div class="row wrap"><strong>Orca built-in</strong><button class="chip on" aria-pressed="true">Orca browser <small>recommended</small></button><button class="chip on" aria-pressed="true">Orca computer use</button></div><div class="row wrap"><strong>Agent skill</strong><button class="chip">webapp-testing</button></div><div class="row wrap"><strong>MCP server</strong><button class="chip">playwright</button></div><div class="row wrap"><strong>Command</strong><button class="chip">End-to-end tests</button></div><p class="small muted">Up to 3. Only the UI testers offered in Settings › UI testing show here. A common pair: one to explore and a command to confirm.</p><div><button class="btn primary">Next →</button></div></div></article>
+      <article id="wizard-ui-step-added"><h3>First role switched on</h3><div class="card stack"><div class="row wrap"><span class="chip on">Fixed roles</span><span class="chip">Candidates</span><span class="chip on">UI testing <span class="count-badge">1</span></span><span class="chip">Review</span></div><p class="small" role="status">UI testing is on, so the step UI testing was added. Pick the testers there.</p></div></article>
+      <article id="wizard-ui-step-gone"><h3>Last role switched off</h3><div class="card stack"><div class="row wrap"><span class="chip">Candidates</span><span class="chip on">Review</span></div><p class="small" role="status">No role has UI testing on now, so the UI testing step is gone.</p></div></article>
+      <article id="wizard-ui-no-tester"><h3>Empty pick · cannot continue</h3><div class="card stack"><div class="row wrap"><strong>tester</strong><button class="btn sm">Turn UI testing off</button></div><p class="small bad">no UI tester yet</p><div class="row wrap"><strong>Orca built-in</strong><button class="chip" aria-pressed="false">Orca browser <small>recommended</small></button><button class="chip" aria-pressed="false">Orca computer use</button></div><footer class="row wrap between"><p class="small bad">Pick a UI tester for tester.</p><button class="btn primary" disabled>Next →</button></footer></div></article>
+      <article id="wizard-ui-availability"><h3>Known incompatibility vs. unknown availability</h3><div class="card stack"><div class="row wrap"><strong>Agent skill</strong><button class="chip" title="webapp-testing is not for Codex." disabled>webapp-testing</button><button class="chip" aria-pressed="false">browser-private</button></div><p class="small muted">The unreadable scan leaves browser-private selectable. Only a confirmed incompatibility disables a tester.</p></div></article>
+      <article id="wizard-ui-read-error"><h3>Tester read failed · picks retained</h3><div class="card stack"><strong>tester</strong><p><span class="tz-chip">Orca browser</span></p><p class="small warn">UI testers could not be read.</p></div></article>
+    </div>
+  </section>
+
+  <section id="team-page" aria-labelledby="team-page-label">
+    <h2 id="team-page-label">Team page · summary and problems</h2>
+    <div class="samples">
+      <article id="page-ui"><h3>Configured</h3><div class="card stack"><div class="row between"><strong>UI testing · 1</strong><button class="btn sm ghost" aria-label="Edit UI testing">Edit</button></div><p class="tz-chips"><strong>tester</strong> <span class="tz-chip">Orca browser</span></p><p class="small muted">Tests http://localhost:3000. Screenshots go to the run report and the approval card.</p></div></article>
+      <article id="page-ui-problem"><h3>Missing pick · Start and Save blocked</h3><div class="card stack"><strong>UI testing · 1</strong><p><strong>tester</strong> · <span class="bad">no UI tester yet</span></p><p class="small bad">tester has UI testing on but no UI tester.</p><div class="row wrap"><button class="btn primary" disabled>Start a session</button><button class="btn" disabled>Save</button></div></div></article>
+      <article id="page-ui-warning"><h3>Stale pick · nonblocking warning</h3><div class="card stack"><strong>UI testing · 1</strong><p class="tz-chips"><strong>tester</strong> <span class="tz-chip">missing-browser</span></p><p class="small warn">tester: UI tester missing-browser is not offered in Settings › UI testing.</p><div><button class="btn primary">Start a session</button></div></div></article>
+      <article id="page-ui-error"><h3>Failed read · saved pick still visible</h3><div class="card stack"><strong>UI testing · 1</strong><p class="tz-chips"><strong>tester</strong> <span class="tz-chip">Orca browser</span></p><p class="small warn">UI testers could not be read.</p></div></article>
+    </div>
+  </section>
+
+  <section id="project" aria-labelledby="project-label">
+    <h2 id="project-label">Standalone editor · project context</h2>
+    <div class="samples">
+      <article id="page-ui-project"><h3>Project not selected · no scoped requests</h3><div class="card stack"><label class="field"><strong>Project</strong><select class="bs-input"><option>Choose a project…</option><option>web</option><option>docs</option></select></label><p class="small muted">For UI testers, Commands and fallback settings in this editor.</p><p class="small muted">Choose a project at the top of the editor.</p></div></article>
+      <article id="page-ui-project-none"><h3>No projects</h3><div class="card stack"><strong>Project</strong><p>No local projects are available.</p><div><button class="btn sm">Retry</button></div></div></article>
+      <article id="page-ui-project-error"><h3>Project list failed · retry</h3><div class="card stack"><strong>Project</strong><p class="small bad" role="alert">Projects could not be read.</p><div><button class="btn sm">Retry</button></div></div></article>
+      <article id="page-ui-project-pinned"><h3>Selected project stays put when Orca focus changes</h3><div class="card stack"><label class="field"><strong>Project</strong><select class="bs-input"><option>web</option><option>docs</option></select></label><p class="small">Tests http://localhost:3000. Screenshots go to the run report and the approval card.</p></div></article>
+      <article id="page-ui-project-loading"><h3>Project changing · old catalogue not shown</h3><div class="card stack"><strong>App under test</strong><p class="small muted" role="status">Loading UI testers…</p><p class="tz-chips"><strong>tester</strong> <span class="tz-chip">Orca browser</span><span class="tz-chip">Orca computer use</span><span class="tz-chip">webapp-testing</span></p></div></article>
+      <article id="page-ui-project-changed"><h3>Deliberate project change · new catalogue, same picks</h3><div class="card stack"><label class="field"><strong>Project</strong><select class="bs-input"><option>web-app</option><option>web</option></select></label><p class="small"><strong>App under test</strong> · https://web-app.example</p><p class="tz-chips"><strong>tester</strong> <span class="tz-chip">webapp-testing</span></p><p class="small muted">The saved tester is retained even though this project does not offer it.</p></div></article>
+    </div>
+  </section>
+</main></x-dc></body>
+</html>
