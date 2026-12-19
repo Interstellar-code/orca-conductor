@@ -139,6 +139,62 @@ mac("refuses mutations after reservation or invalidation write failure and parti
   expect(f.fetch).not.toHaveBeenCalled();
 });
 
+mac("rejects a valid but truncated receipt ledger before replay or new effects after restart", async () => {
+  const f = fixture();
+  const a = f.make();
+  const set = { ...scope(), key: fakeKey };
+  const discover = scope();
+  expect(await a.setKey(set)).toEqual({ result: { kind: "saved" } });
+  expect(await a.refreshModels(discover)).toMatchObject({ result: { kind: "models" } });
+  const path = join(f.root, "jev-operation-receipts.json");
+  const original = JSON.parse(readFileSync(path, "utf8"));
+  for (const ledger of [{}, { [set.operationId]: original[set.operationId] }]) {
+    overwrite(f.root, path, ledger);
+    const b = f.make();
+    expect(await b.models()).toMatchObject({ kind: "state-unreadable", names: [] });
+    expect(await b.setKey(set)).toEqual({ result: { kind: "state-unreadable" } });
+    expect(await b.refreshModels(discover)).toEqual({ result: { kind: "state-unreadable" } });
+    expect(await b.disconnect(scope())).toEqual({ result: { kind: "state-unreadable" } });
+  }
+  expect(f.keychain.set).toHaveBeenCalledTimes(1);
+  expect(f.keychain.remove).not.toHaveBeenCalled();
+  expect(f.fetch).toHaveBeenCalledTimes(1);
+});
+
+it.runIf(process.platform === "darwin").each(["empty", "wrong project", "wrong inode"])(
+  "fails closed with an in-flight owner receipt that is %s",
+  async (damage) => {
+    const f = fixture();
+    const a = f.make();
+    await a.setKey({ ...scope(), key: fakeKey });
+    let unblock!: (response: Response) => void;
+    let sent!: () => void;
+    const sentBarrier = new Promise<void>(resolve => { sent = resolve; });
+    f.fetch.mockImplementationOnce(() => new Promise(resolve => { unblock = resolve; sent(); }));
+    const operation = scope();
+    const pending = a.refreshModels(operation);
+    await sentBarrier;
+    const path = join(f.root, "jev-operation-receipts.json");
+    const original = JSON.parse(readFileSync(path, "utf8"));
+    const ledger = JSON.parse(JSON.stringify(original));
+    if (damage === "empty") delete ledger[operation.operationId];
+    else if (damage === "wrong project") ledger[operation.operationId].input.projectId = "q";
+    else ledger[operation.operationId].lease.ino = "999999";
+    try {
+      overwrite(f.root, path, ledger);
+      const b = f.make();
+      expect(await b.refreshModels(operation)).toEqual({ result: { kind: "state-unreadable" } });
+      expect(await b.disconnect(scope())).toEqual({ result: { kind: "state-unreadable" } });
+      expect(f.keychain.remove).not.toHaveBeenCalled();
+      expect(f.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      overwrite(f.root, path, original);
+      unblock(Response.json({ models: [{ name: "jev-latest" }] }));
+      await pending;
+    }
+  },
+);
+
 it("requires both dashboard provenance and positive bound host proof, with strict operation envelopes", async () => {
   const f = fixture();
   const s = f.make();

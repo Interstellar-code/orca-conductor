@@ -207,6 +207,16 @@ const stateSchema = z.strictObject({
 });
 type State = z.infer<typeof stateSchema>;
 type Flight = NonNullable<State["flight"]>;
+function coherent(state: State, rows: Receipts): boolean {
+  // Receipts are reserved before state commits. Reservations can lead state, not the reverse.
+  for (const id of Object.keys(state.outcomes)) if (!Object.hasOwn(rows, id)) return false;
+  const flight = state.flight;
+  if (!flight || flight.kind === "auto") return !flight?.operationId;
+  const row = flight.operationId && rows[flight.operationId];
+  return !!row && !row.outcome && row.input.action === flight.kind && row.input.projectId === flight.project
+    && row.input.model === (flight.kind === "test" ? flight.model : undefined)
+    && row.lease.token === flight.lease.token && row.lease.dev === flight.lease.dev && row.lease.ino === flight.lease.ino;
+}
 type LockIssue = "busy" | "state-unreadable";
 type Completed = { outcome: Outcome; event?: JevEvent };
 type OperationLease = z.infer<typeof leaseSchema> & { release(): void };
@@ -305,6 +315,7 @@ export function createJev(deps: JevDeps) {
           }
           const receipts = receiptsSchema.parse(readPrivate(receiptFile));
           const state = stateSchema.parse(readPrivate(stateFile));
+          if (!coherent(state, receipts)) break;
           if (cache?.generation !== state.generation || state.key !== "ready" || state.rejected) cache = undefined;
           return { value: await fn(state, held.lock.fd, receipts) };
         } catch { break; }
