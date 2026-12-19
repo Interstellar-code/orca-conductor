@@ -28,7 +28,7 @@ html.light {
 .uitest-sheet a { text-underline-offset: .15em; }
 .uitest-sheet nav { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.samples > article { border-top: 1px solid var(--border); padding-top: 8px; }
+.samples article { border-top: 1px solid var(--border); padding-top: 8px; }
 .specimen { max-width: 420px; }
 .uitest-sheet .bs-note-box { background: var(--bg); }
 .uitest-sheet .bs-bar { padding: 8px 0 0; }
@@ -118,7 +118,22 @@ html.light {
       <article id="role-ui-on-empty"><h3>On · no tester picked</h3><div class="card stack specimen"><strong>tester</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="small bad">no UI tester yet</p><p class="small muted">→ You pick or change its UI testers in the next step, UI testing: Orca built-ins, agent skills, MCP servers or commands.</p></div></article>
       <article id="role-ui-on"><h3>On · tester retained when toggled in draft</h3><div class="card stack specimen"><strong>tester</strong><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="tz-chips"><span class="tz-chip">Orca browser</span><span class="tz-chip">Orca computer use</span></p><p class="small muted">Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p><p class="small muted">→ You pick or change its UI testers in the next step, UI testing: Orca built-ins, agent skills, MCP servers or commands.</p></div></article>
       <article id="role-ui-added-caps"><h3>On · added skills and servers</h3><div class="card stack specimen"><div class="row between"><strong>Skills</strong><span class="small muted">Assigned</span></div><div class="seg stretch" role="group" aria-label="Skills mode"><button>Add to its own</button><button class="on" aria-pressed="true">Only these</button></div><p class="small muted">UI testers bring their own tools on top.</p><p class="small muted">Added by UI testing, whatever this switch says (also with Only these):</p><p><span class="tz-chip tz-chip-skill">webapp-testing</span></p><div class="sep"></div><div class="row between"><strong>MCP servers</strong><span class="small muted">Own setup</span></div><p class="small muted">UI testers bring their own tools on top.</p><p class="small muted">Added by UI testing, whatever this switch says (also with Only these):</p><p><span class="tz-chip tz-chip-mcp">playwright</span></p><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p class="tz-chips"><span class="tz-chip">webapp-testing</span><span class="tz-chip">playwright</span></p></div></article>
-      <article id="role-ui-agent-change"><h3>Agent changed · incompatible pick retained</h3><div class="card stack specimen"><label class="field">Agent<select class="bs-input"><option>codex</option></select></label><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p><span class="tz-chip tz-chip-bad">webapp-testing · not for Codex</span></p><p class="small warn">UI testers to change: webapp-testing is not for Codex.</p></div></article>
+      <div class="stack">
+        <article id="role-ui-agent-change"><h3>Agent changed · incompatible pick retained</h3><div class="card stack specimen"><label class="field">Agent<select class="bs-input"><option>codex</option></select></label><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p><span class="tz-chip tz-chip-bad">webapp-testing · not for Codex</span></p><p class="small warn">UI testers to change: webapp-testing is not for Codex.</p></div></article>
+        <article id="role-ui-long">
+          <h3>Long added skill · both chips truncate</h3>
+          <div class="card stack specimen">
+            <div class="row between"><strong>Skills</strong><span class="small muted">Own setup</span></div>
+            <p class="tz-hint">UI testers bring their own tools on top.</p>
+            <div>
+              <p class="tz-hint">Added by UI testing, whatever this switch says (also with Only these):</p>
+              <div class="tz-row"><span class="tz-chip tz-ui-added tz-chip-bad" title="webapp-integration-integration-integration-integration-integration-integration- · not found by Orca"><span>webapp-integration-integration-integration-integration-integration-integration- · not found by Orca</span></span></div>
+            </div>
+            <p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p>
+            <div class="te-chips"><span class="te-chip te-ui-chip" title="webapp-integration-integration-integration-integration-integration-integration-"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">webapp-integration-integration-integration-integration-integration-integration-</span></span></div>
+          </div>
+        </article>
+      </div>
     </div>
   </section>
 
