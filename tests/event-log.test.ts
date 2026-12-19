@@ -41,6 +41,7 @@ it("keeps the typed action vocabulary identical to the accepted design", async (
   actions.conductor.push("limit-hit", "limit-cleared", "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended", "notify-failed");
   actions.automation.push("stall-nudged", "digest-built");
   actions.github.push("comment-failed");
+  actions.you.push("jev-connected", "jev-disconnected");
   expect(FACTORY_EVENT_ACTIONS).toEqual(actions);
 });
 

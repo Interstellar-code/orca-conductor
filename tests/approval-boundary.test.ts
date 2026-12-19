@@ -44,9 +44,10 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "approveCard",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
   "pauseAsOwner", "resume", "returnToFactory", "gateDecide", "retry", "reopen",
+  "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover",
 ];
 const panelOnlyGateActions = ["gateDecide", "retry", "reopen", "returnToFactory"] as const;
-const panelOnlyFactoryActions = [...panelOnlyGateActions, "commandRunNow"] as const;
+const panelOnlyFactoryActions = [...panelOnlyGateActions, "commandRunNow", "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
 type OwnerHandlerName = keyof OwnerApi;
 const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
@@ -285,7 +286,13 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
   if (!granted.ok) throw new Error(granted.error);
   const approvalId = (granted.record as { id: string }).id;
   const gate = { itemId: "WI-0001", workstream: "dev", block: "release", visit: "visit-1", visitAt: startedAt };
+  const jev = { projectId: "repo", operationId: "11111111-1111-4111-8111-111111111111" };
   return {
+    jevSetKey: { ...jev, key: "fake-key-only-for-boundary" },
+    jevRefreshModels: jev,
+    jevTest: { ...jev, model: "jev-latest" },
+    jevDisconnect: jev,
+    jevRecover: { ...jev, generation: jev.operationId },
     grantApproval: { planPath },
     grantGateApproval: { itemId: "WI-0001", blockId: "release", visitAt: startedAt },
     grantBriefApproval: { itemId: "WI-0002", brief: { title: "Stage", goal: "Ship" } },

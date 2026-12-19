@@ -94,6 +94,8 @@ describe("Settings patches", () => {
     [["uitest", "testers"], [{ id: "orca-browser", kind: "skill", on: true }], "duplicate"],
     [["uitest", "testers"], [{ id: "unknown", kind: "orca", on: true }], "not_allowed"],
     [["uitest", "evidence", "screenshots"], "always", "not_allowed"],
+    [["jev", "enabled"], true, "unknown_path"],
+    [["decisions", "route", "mode"], "decide", "unknown_path"],
     [["gates", "reworkLimit"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 13, "out_of_range"],
@@ -124,6 +126,18 @@ describe("Settings patches", () => {
     } finally {
       capture.available = true;
     }
+  });
+
+  it("allows proposing a model or rules, but clears only while disabled", () => {
+    const current = defaultFactorySettings();
+    const path = ["jev", "model"];
+    const row = settingsPathEntry(path);
+    expect(row?.section).toBe("decisions");
+    expect(row?.valueText("rules", path)).toBe("Code rules only");
+    expect(validateSettingsPatch(current, path, "jev-latest")).toMatchObject({ ok: true, settings: { jev: { model: "jev-latest" } } });
+    expect(validateSettingsPatch({ ...current, jev: { enabled: false, model: "rules" } }, path, REMOVE))
+      .toMatchObject({ ok: true, settings: { jev: { enabled: false } } });
+    expect(validateSettingsPatch({ ...current, jev: { enabled: true, model: "rules" } }, path, REMOVE)).toMatchObject({ ok: false });
   });
 
   it("stores an empty repository as null to use the project's origin", () => {

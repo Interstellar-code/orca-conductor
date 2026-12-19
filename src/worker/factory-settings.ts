@@ -21,6 +21,7 @@ const messages = {
   duplicate_routing_condition: "A new or changed routing rule duplicates another condition.",
   routing_rule_not_found: "The routing rule no longer exists.",
   stale_revision: "Factory settings changed. Read the latest revision and retry.",
+  jev_model_unavailable: "Refresh the Jev model list in the Conductor sidebar before changing the model.",
   event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save.",
 };
 
@@ -45,6 +46,7 @@ export interface SettingsWriteOptions {
   audit?: SettingsSaveAudit;
   expectedRevision?: string;
   recheck?: () => Promise<void>;
+  withJevModelSelection?: (model: string, commit: (current: () => boolean) => Promise<FactorySettingsSaveResult>) => Promise<FactorySettingsSaveResult | undefined>;
 }
 
 type SettingsEdit = (current: FactorySettings) => FactorySettings | "routing_rule_not_found" | "invalid_settings";
@@ -194,6 +196,16 @@ async function saveAt(
     if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure("duplicate_routing_condition", path);
     if (!await options.validateTarget?.(rule.goesTo)) return failure("invalid_routing_target", path);
   }
+  const model = settings.jev?.model?.trim();
+  const write = (currentModel?: () => boolean) => replaceSettings(path, current, options, settings, revision, beforeReplace, currentModel);
+  if (!model || model === "rules" || model === previous.jev?.model?.trim()) return write();
+  return await options.withJevModelSelection?.(model, write) ?? failure("jev_model_unavailable", path);
+}
+
+async function replaceSettings(
+  path: string, current: Extract<Inspection, { ok: true }>, options: SettingsWriteOptions,
+  settings: FactorySettings, revision: string, beforeReplace?: (stagedFile: string) => Promise<void>, currentModel?: () => boolean,
+): Promise<FactorySettingsSaveResult> {
   await options.recheck?.();
   let writtenRevision = "";
   let checking = false;
@@ -220,6 +232,7 @@ async function saveAt(
       else if (("revision" in latest ? latest.revision : "defaults") !== revision
         || directory.dev !== parent.dev || directory.ino !== parent.ino || directory.birthtimeNs !== parent.birthtimeNs
         || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure("stale_revision", path);
+      if (!refused && currentModel && !currentModel()) refused = failure("jev_model_unavailable", path);
       if (refused) throw new Error(refused.error.message);
     }, !!options.audit?.removal);
   } catch (error) {
