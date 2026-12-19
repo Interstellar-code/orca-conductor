@@ -1249,17 +1249,17 @@ function partial(Class2, schema, mask, name3 = "partial") {
   if (hasChecks) {
     throw new Error(`.${name3}() cannot be used on object schemas containing refinements`);
   }
-  const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+  const selected2 = mask ? new Set(maskedKeys(schema, mask)) : void 0;
   const newShape = {};
-  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class2 && ((value2, key6) => selected && !selected.has(key6) ? value2 : new Class2({ type: "optional", innerType: value2 })));
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class2 && ((value2, key6) => selected2 && !selected2.has(key6) ? value2 : new Class2({ type: "optional", innerType: value2 })));
   return clone(schema, mergeDefs(schema._zod.def, { shape: newShape, checks: [] }));
 }
 function required(Class2, schema, mask) {
-  const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+  const selected2 = mask ? new Set(maskedKeys(schema, mask)) : void 0;
   const newShape = {};
   mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value2, key6) => (
     // overwrite with non-optional
-    selected && !selected.has(key6) ? value2 : new Class2({ type: "nonoptional", innerType: value2 })
+    selected2 && !selected2.has(key6) ? value2 : new Class2({ type: "nonoptional", innerType: value2 })
   ));
   return clone(schema, mergeDefs(schema._zod.def, { shape: newShape }));
 }
@@ -19969,8 +19969,8 @@ function compareAge(a, b) {
   return Date.parse(a.since) - Date.parse(b.since) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 function selectApprovalCards(cards, { filter = "all", limit = 50, actionableOnly = false, cardId } = {}) {
-  const selected = cards.filter((card2) => (cardId === void 0 || card2.id === cardId) && (filter === "all" || KIND_FILTER[card2.kind] === filter) && (!actionableOnly || isActionable(card2)));
-  return selected.sort(compareAge).slice(0, Math.min(200, Math.max(1, limit)));
+  const selected2 = cards.filter((card2) => (cardId === void 0 || card2.id === cardId) && (filter === "all" || KIND_FILTER[card2.kind] === filter) && (!actionableOnly || isActionable(card2)));
+  return selected2.sort(compareAge).slice(0, Math.min(200, Math.max(1, limit)));
 }
 function summarize(cards, memberPlans2, approvedToday) {
   const byKind = {
@@ -20202,6 +20202,10 @@ var RoleSchema = RuntimeSchema.extend({
       return NEVER;
     }
     return { agent, model };
+  }).optional(),
+  ui: strictObject({
+    on: boolean2(),
+    testers: array(string2().trim()).max(3).refine((ids) => ids.every(Boolean), "Tester ids must not be empty.").refine((ids) => new Set(ids.map((id11) => id11.toLowerCase())).size === ids.length, "Duplicate tester id.").default([])
   }).optional()
 }).superRefine((role2, ctx) => {
   if (role2.fallback?.agent === role2.agent && role2.fallback.model === (role2.model ?? "default")) {
@@ -20209,6 +20213,7 @@ var RoleSchema = RuntimeSchema.extend({
   }
 });
 var CandidateSchema = RuntimeSchema.extend({
+  ui: never().optional(),
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
   name,
   /** What it is good at and suited for, its cost or speed, and work it must not be given. */
@@ -20244,7 +20249,7 @@ var TeamSchema = object({
   goal: string2().default(""),
   /** How the lead runs a request: a fixed collaboration mode, "auto" to pick one per request, or "none". */
   mode: _enum2(TEAM_MODES).default("auto"),
-  lead: RuntimeSchema,
+  lead: RuntimeSchema.extend({ ui: never().optional() }),
   /** Fixed roles. May be empty when the team has candidate members. */
   roles: array(RoleSchema).default([]),
   /** The pool of models the lead gives work to by their descriptions. */
@@ -20285,10 +20290,13 @@ function parseTeam(text3) {
 }
 function serializeTeam(team) {
   const version2 = usesStart(team) ? 2 : 1;
-  const roles = team.roles.some((role2) => role2.start?.kind === "lead") ? team.roles.map((role2) => {
-    if (role2.start?.kind !== "lead") return role2;
-    const { start, ...rest } = role2;
-    return rest;
+  const omitDefaults = (role2) => role2.start?.kind === "lead" || role2.ui?.on === false;
+  const roles = team.roles.some(omitDefaults) ? team.roles.map((role2) => {
+    if (!omitDefaults(role2)) return role2;
+    const saved = { ...role2 };
+    if (saved.start?.kind === "lead") delete saved.start;
+    if (saved.ui?.on === false) delete saved.ui;
+    return saved;
   }) : team.roles;
   const canonical = version2 === team.version && roles === team.roles ? team : { ...team, version: version2, roles };
   return JSON.stringify(canonical, null, 2) + "\n";
@@ -20317,7 +20325,7 @@ function tabAliases(team) {
   const aliases = {};
   const leaders = /* @__PURE__ */ new Map();
   for (const role2 of team.roles) {
-    if (role2.ownTab || role2.start && role2.start.kind !== "lead" || role2.skills || role2.mcp) continue;
+    if (role2.ownTab || role2.start && role2.start.kind !== "lead" || role2.skills || role2.mcp || role2.ui?.on) continue;
     const runtime = JSON.stringify([role2.agent, role2.model ?? "", role2.effort ?? "", role2.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role2.name.trim().toLowerCase()] = leader;
@@ -22304,6 +22312,24 @@ var FactorySettingsSchema = external_exports.strictObject({
   uitest: uitest.optional(),
   jev: jev.optional()
 });
+function resolveM6Settings(settings) {
+  const { app, testers, evidence } = settings.uitest ?? {};
+  const { enabled, model } = settings.jev ?? {};
+  return {
+    uitest: {
+      app: { address: app?.address ?? "", start: app?.start ?? "", waitSeconds: app?.waitSeconds ?? 60 },
+      testers: testers ?? [],
+      evidence: {
+        screenshots: evidence?.screenshots ?? "steps",
+        recording: evidence?.recording ?? false,
+        onApproval: evidence?.onApproval ?? true,
+        jevReads: false
+      }
+    },
+    jev: { enabled: enabled === true && model?.trim() !== "rules", model },
+    archive: { evidence: settings.archive.evidence ?? "keep" }
+  };
+}
 function checkFactoryRefs(settings) {
   const issues = [];
   function check2(id11, path2) {
@@ -23899,862 +23925,59 @@ import { existsSync as existsSync3 } from "node:fs";
 import { lstat as lstat9, mkdir as mkdir11, writeFile as writeFile5 } from "node:fs/promises";
 import { dirname as dirname5, isAbsolute as isAbsolute16, join as join28 } from "node:path";
 
-// src/shared/gates.ts
-function gatePurpose(block2) {
-  return block2.kind === "gate" ? block2.purpose : void 0;
-}
-function approvalKindFor(purpose) {
-  return purpose === "plan" ? "plan" : "gate";
-}
-function gateRequiresApproval(block2, settings) {
-  return gatePurpose(block2) !== "plan" || settings.planApproval;
-}
-function reworkState(flow, target5, settings, blockMax, linkMax) {
-  const key6 = qualifiedBlockKey(target5);
-  const limit = resolveReworkLimit(linkMax, blockMax, settings.reworkLimit);
-  const used = flow?.tries[key6] ?? 0;
-  const extra = flow?.extraRounds[key6] ?? 0;
-  return { limit, extra, used, nextRound: used + 1, pastLimit: used >= limit };
-}
-function sameBlock(a, b) {
-  return a.workstream === b.workstream && a.block === b.block;
-}
-function canFollow(flow, attempt, settings, blockMax, linkMax, by = "machine") {
-  if (by === "owner") return true;
-  const retry2 = flow?.retry;
-  if (retry2?.authorized && retry2.startBypass) {
-    const granted = retry2.continuation;
-    if (sameBlock(granted.target, attempt.target) && granted.kind === attempt.kind && (granted.kind !== "edge" || attempt.kind === "edge" && granted.linkId === attempt.linkId && sameBlock(granted.source, attempt.source))) return true;
-  }
-  return !reworkState(flow, attempt.target, settings, blockMax, linkMax).pastLimit;
-}
-var HOUR_MS = 36e5;
-function elapsed(at3, clockFrom, now2) {
-  const start = Date.parse(at3);
-  return now2 - (clockFrom === null ? start : Math.max(start, Date.parse(clockFrom)));
-}
-function gateTimedOut(block2, visitAt, clockFrom, now2) {
-  return elapsed(visitAt, clockFrom, now2) >= block2.timeoutHours * HOUR_MS;
-}
-function stageTimedOut(settings, visitAt, clockFrom, now2) {
-  return elapsed(visitAt, clockFrom, now2) > settings.escalateAfterHours * HOUR_MS;
-}
-function escalationWhy(awaiting, blockLabel) {
-  if (awaiting.code !== "rework-limit" || awaiting.round === void 0 || !blockLabel) return awaiting.reason;
-  const { round } = awaiting;
-  return `${blockLabel} failed ${round} ${round === 1 ? "round" : "rounds"}, the retry limit`;
-}
-function roundLabel(round, limit) {
-  if (round <= limit) return `Round ${round} of ${limit}`;
-  const past = round - limit;
-  return `Round ${round}, ${past === 1 ? "one" : past === 2 ? "two" : past} past the limit`;
-}
-
-// src/shared/skills.ts
-var STAGE_TOOLS = ["codegraph"];
-function skillNameKey(name3) {
-  return name3.slice(name3.lastIndexOf(":") + 1).trim().toLowerCase();
-}
-function canRead(scan, agent, kind2) {
-  return !!scan?.scannedAt && scan.cli === "ok" && scan.agents[agent]?.[kind2 === "skill" ? "skills" : "mcp"] === "ok";
-}
-function skillStatus(scan, agent, name3, kind2 = "skill") {
-  if (!scan || !canRead(scan, agent, kind2)) return "unknown";
-  const key6 = skillNameKey(name3);
-  const entry = scan.entries.find((row3) => row3.kind === "mcp" === (kind2 === "mcp") && skillNameKey(row3.name) === key6);
-  if (entry?.agents.includes(agent)) return "found";
-  if (kind2 === "mcp") return entry ? "missing" : "unknown";
-  if (STAGE_TOOLS.some((tool) => tool === key6)) {
-    return canRead(scan, agent, "mcp") && scan.entries.some((row3) => row3.kind === "mcp" && skillNameKey(row3.name) === key6 && row3.agents.includes(agent)) ? "found" : "unknown";
-  }
-  return scan.sharedSkillNames.some((shared) => skillNameKey(shared) === key6) ? "unknown" : "missing";
-}
-function roleSkillWarnings(scan, role2) {
-  return {
-    skill: (role2.skills?.names ?? []).filter((name3) => skillStatus(scan, role2.agent, name3) === "missing"),
-    mcp: (role2.mcp?.names ?? []).filter((name3) => skillStatus(scan, role2.agent, name3, "mcp") === "missing")
-  };
-}
-var displayAgents = new Map(Object.entries({ claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" }));
-function stageSkillProblems(scan, block2, team, { stageCheck = "escalate", replacement = false, stale: stale7 = false } = {}) {
-  if (!block2.skills.length) return { stop: null, warnings: [] };
-  const agents = /* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)]);
-  const unreadable3 = new Set([...agents].filter((agent) => !canRead(scan, agent, "skill")));
-  const warnings = /* @__PURE__ */ new Set();
-  const missingSkills = /* @__PURE__ */ new Set();
-  for (const name3 of block2.skills) {
-    let missing = 0;
-    for (const agent of agents) {
-      if (unreadable3.has(agent)) continue;
-      const status = skillStatus(scan, agent, name3);
-      if (status === "missing") missing++;
-      if (status === "unknown") warnings.add(`could not check ${name3}`);
-    }
-    if (missing === agents.size && !stale7 && !replacement && stageCheck === "escalate") {
-      return { stop: `Stage ${block2.title}: skill ${name3} is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`, warnings: [] };
-    }
-    if (missing) missingSkills.add(name3);
-  }
-  for (const role2 of team.roles) {
-    const roleWarnings = roleSkillWarnings(scan, role2);
-    for (const name3 of roleWarnings.skill) missingSkills.add(name3);
-    for (const name3 of roleWarnings.mcp) warnings.add(`${name3} is turned off for ${displayAgents.get(role2.agent) ?? role2.agent} in Orca`);
-  }
-  for (const agent of unreadable3) warnings.add(`could not check ${displayAgents.get(agent) ?? agent}`);
-  if (stale7) warnings.add("skills scan is older than 30 minutes");
-  return {
-    stop: null,
-    warnings: missingSkills.size ? [`with skills not installed on this Mac: ${[...missingSkills].join(", ")}`, ...warnings] : [...warnings]
-  };
-}
-function buildSkillsGivenTo(projectId3, teams, flows) {
-  const uses = /* @__PURE__ */ new Map();
-  function add(names, use) {
-    for (const key6 of new Set(names.map(skillNameKey))) {
-      const list = uses.get(key6);
-      if (list) list.push(use);
-      else uses.set(key6, [use]);
-    }
-  }
-  for (const { file: file2, team } of teams) {
-    for (const role2 of team.roles) {
-      add([...role2.skills?.names ?? [], ...role2.mcp?.names ?? []], {
-        label: `${team.name || file2} · ${role2.name}`,
-        route: { tab: "teams", projectId: projectId3, team: file2 }
-      });
-    }
-  }
-  for (const { id: id11, flow } of flows) {
-    for (const block2 of flow.blocks) {
-      if (block2.kind === "team") add(block2.skills, {
-        label: `stage ${block2.title}`,
-        route: { tab: "workstreams", projectId: projectId3, workstream: id11, block: block2.id }
-      });
-    }
-  }
-  return Object.fromEntries(uses);
-}
-
-// src/shared/capabilities.ts
-var ENFORCEMENT = {
-  claude: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } },
-  default: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } }
+// src/shared/uitest.ts
+var UITEST_DEFAULTS = resolveM6Settings(defaultFactorySettings()).uitest;
+var unmeasured = { screenshot: "unknown", recording: "unknown", permissions: "unknown", offered: true };
+var TESTER_AVAILABLE = {
+  "orca-browser": { screenshot: true, recording: true, permissions: "unknown", offered: true },
+  "orca-computer": unmeasured,
+  skill: unmeasured,
+  mcp: unmeasured,
+  command: unmeasured
 };
-function capabilityPlan(role2, facts) {
-  const surface = surfaceOf(role2);
-  const plan = (kind2) => {
-    const setting = role2[kind2];
-    if (!setting) return { mode: "own", level: "own", names: [], note: null };
-    const catalog2 = facts[kind2];
-    const names = setting.names.map((name3) => {
-      if (!catalog2 || facts.unknownAgents?.[kind2]?.includes(role2.agent)) return { name: name3, usable: true };
-      const key6 = skillNameKey(name3);
-      const found = catalog2.find((entry) => skillNameKey(entry.name) === key6);
-      if (!found) return kind2 === "mcp" || STAGE_TOOLS.some((tool) => tool === key6) ? { name: name3, usable: true } : { name: name3, usable: false, reason: "not found by Orca" };
-      if (found.unknownFor?.includes(role2.agent)) return { name: name3, usable: true };
-      if (!found.agents.includes(role2.agent)) return { name: name3, usable: false, reason: `not available for ${role2.agent}` };
-      return { name: name3, usable: true };
-    });
-    const unusable = names.filter((entry) => !entry.usable).map((entry) => entry.name);
-    const level = setting.mode === "add" ? "advice" : (ENFORCEMENT[role2.agent] ?? ENFORCEMENT.default)[surface][kind2];
-    return { mode: setting.mode, level, names, note: unusable.length ? `Not available for ${role2.agent}: ${unusable.join(", ")}.` : null };
-  };
-  return { skills: plan("skills"), mcp: plan("mcp") };
-}
-
-// src/shared/prompt.ts
-var T = LEAD_TOOLS;
-var M = MEMBER_TOOLS;
-function capabilityLines(role2) {
-  const plan = capabilityPlan({ ...role2, agent: role2.agent ?? "" }, { skills: null, mcp: null });
-  const line = (label, setting) => {
-    if (setting.level !== "advice" || !setting.names.length) return "";
-    const names = setting.names.map((entry) => entry.name).join(", ");
-    return setting.mode === "add" ? `${label[0].toUpperCase()}${label.slice(1)} for this role: use ${names} when they fit your task.` : `Use only these ${label}: ${names}. Do not load or call other ${label}.`;
-  };
-  return [line("skills", plan.skills), line("MCP servers", plan.mcp)].filter(Boolean);
-}
-function teamTable(team) {
-  if (!team.roles.length) return ["No fixed roles: assign work to the candidate members below, by their descriptions."];
-  if (usesStart(team)) return [
-    "| Role | Agent/model | Folders | Starts |",
-    "| --- | --- | --- | --- |",
-    ...team.roles.map((role2) => {
-      const start = startOf(role2);
-      const starts = start.kind === "condition" ? `when: ${start.text} (${start.check === "jev" ? "you judge it" : `the plugin runs command ${start.command}; if it cannot, you decide`})` : start.kind === "after" ? startSummary(start) : "lead decides";
-      return `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} | ${starts} |`;
-    })
-  ];
-  return [
-    "| Role | Agent/model | Folders |",
-    "| --- | --- | --- |",
-    ...team.roles.map((role2) => `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} |`)
-  ];
-}
-function candidateList(team) {
-  return team.candidates.flatMap((candidate) => [
-    `- ${candidate.name} (${runtimeLabel(candidate)})`,
-    ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`).filter((line) => line.trim()) : ["  (no description: a general member; give it work its model suits)"]
-  ]);
-}
-var MODE_LINE = {
-  auto: "auto: pick team or delegation mode for each request.",
-  team: "team: every request goes through intake and a team run.",
-  delegation: "delegation: split each request and delegate the parts.",
-  none: "none: no collaboration. Do the work yourself and start no members."
-};
-function commandUsage() {
-  return [
-    `## The ${TEAM_BIN} command`,
-    `You reach the team only through the \`${TEAM_BIN}\` command, which the plugin put on your PATH. Run it with your shell tool: \`${TEAM_BIN} <command> '<json>'\`, or pass the JSON on stdin for long text:`,
-    "```sh",
-    `${TEAM_BIN} delegate <<'JSON'`,
-    `{"tasks":[{"role":"api","task":"..."}]}`,
-    "JSON",
-    "```",
-    `\`${TEAM_BIN} help\` lists the commands and \`${TEAM_BIN} help <command>\` shows the fields of one. Messages for you (and plans waiting for you) are added to the output of any ${TEAM_BIN} command you run, so read the whole output.`,
-    `\`${T.plan}\` imports a saved plan or prints the writer template.`
-  ];
-}
-function modeRules() {
-  return [
-    "## Choosing the mode",
-    `Before you act on a request, run \`${T.status}\`. It reports the session's current mode (the user can switch it), the team, the roles you formed and any run in progress. Follow the mode it reports:`,
-    "- team or delegation: use that mode.",
-    `- none: do the work yourself, like a single agent; never start members (\`${T.delegate}\` and \`${T.kickoff}\` are refused).`,
-    `- auto: pick team or delegation for the request. Team mode fits when ${MODE_SPECS.team.fit}. Delegation mode fits when ${MODE_SPECS.delegation.fit}. Say in one line which mode you picked and why. When the user names a mode, use it. The first run you start fixes the session to that mode for good, so choose deliberately; until then you may answer yourself.`,
-    "Answer yourself, without starting members, when the request is a question about the team or its results, or too small to split."
-  ];
-}
-function formingRules() {
-  return [
-    "## Assigning work to candidates",
-    "- A candidate is a model, not a job: nothing about it is fixed except what its description says. Give each piece of work to the candidate whose description says it is good at or suited for that kind of work, and weigh cost and speed when the description gives them. A candidate without a description is a general member: give it work its model is suited for.",
-    "- Treat what a description says a candidate must not do as a hard rule: never give it that work, also not as part of a larger task. When no candidate fits a piece of work, do it yourself or tell the user.",
-    `- Give work to a candidate under a job name: in \`${T.delegate}\` or a team task, set role to a short lowercase name for the job (such as api, tester or docs) and candidate to the candidate that does it. The role is formed for this session on that candidate, with its description as notes, and its member is named after the role. Use the same role name for later work on the same job. A candidate's own name is not a role.`,
-    `- To give a role its own instructions or folders, or move it to another candidate, use \`${T.role}\`: a short lowercase name, the candidate, instructions and folders. A role can only run on a candidate's agent and model.`,
-    "- Fixed roles stay available next to the candidates. When you split work, say in one line which candidate gets what and why, citing its description."
-  ];
-}
-var outcomeRule = 'Before you close, drop every task you will not finish, each with a one-line reason (`state` "dropped" and `feedback`), so the outcome recorded from the board is honest. Give a closing `note` and record one `criteria` verdict per acceptance line with its one-based `index`, `met` (true, false, or null if not checked), and short `evidence`. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.';
-function delegationRules(team) {
-  const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";
-  return [
-    `## Delegation mode (${MODE_SPECS.delegation.pattern})`,
-    "You split the request, members work alone and report only to you, you sum up.",
-    `1. Split the request into parts and give each part to the role that owns it, by its folders and notes. ${noFit}`,
-    `2. Run \`${T.delegate}\` once with all the parts. A member sees only its own task, not the user's request or the other members, so make each task self-contained: context, files, acceptance criteria and what to report back.`,
-    "3. Give parts that touch the same files to one role, or delegate the second after the first has finished.",
-    ...usesStart(team) ? ["   A role with a start condition is refused until it holds; delegate it in a later batch, or release it with `startNow`."] : [],
-    `4. End your turn: never sit in a command waiting for members. The plugin messages you when every member has finished, when a member writes to you or needs the user (a permission prompt). Then run \`${T.wait}\`, which returns at once with the results. When a result is incomplete or wrong, follow up with \`${T.send}\` and end your turn again.`,
-    "5. Report what each role did, what was checked and what is left. Your reply after collecting the results is recorded as the batch's summary.",
-    `6. When you close the run with \`${T.close}\`: ${outcomeRule}`
-  ];
-}
-function teamRules(team) {
-  return [
-    `## Team mode (${MODE_SPECS.team.pattern})`,
-    "You are the team's liaison and lead. You work out the requirement with the user, plan the work as tasks on a shared task board, approve and check the members' work, and integrate the result. Never pass the user's message on as it is.",
-    "1. Intake: restate the request in your own words and ask what you need to know: scope, acceptance criteria, constraints, priorities, which roles should take part. Ask at most five questions at a time. During intake, do not start members and do not change files; reading the repository is fine.",
-    `2. Brief and plan: for a named plan, import it with \`${T.plan} '{"path":"docs/plans/<name>.md"}'\` (include the phase and entry when needed). Show the returned brief and task plan to the owner, ask for confirmation, and end your turn. If the brief was already imported at launch, show it without importing again.`,
-    `   To draft a plan instead, write \`docs/plans/<name>.md\` from \`${T.plan} '{"action":"template"}'\`, obtain the review the plan requires, and import the saved plan. Saving the plan is not committing it. Don't retype an imported plan with \`${T.brief}\`.`,
-    `   For an ordinary non-template brief, write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
-    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
-    `   If the owner gives you a Conductor approval ID for an imported plan, pass it as \`approvalId\` to \`${T.kickoff}\` instead of quoting a reply. Only the owner can grant approval; never try to grant it yourself or ask the owner for a terminal approval code.`,
-    `   Exception: if the worker issued a marked factory stage with its own brief, use \`${T.kickoff}\` without a quote or approval ID. The worker checks exact stage authority and the recorded board; do not reimport or replace either.`,
-    `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
-    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
-    ...usesStart(team) ? [`   A role with a start condition gets no member and no task until its condition holds. Do not give its work to another role. The plugin starts it as soon as the roles it waits for meet the required Done or Passed result. For a condition you judge, read the board; when it holds, run \`${T.tasks} '{"startNow":["<role>"]}'\`. When you have checked a role's done tasks against the brief, run \`${T.tasks} '{"accept":["T3"]}'\`: the plugin then closes that role's idle tab and starts a new member if the role gets more work.`] : [],
-    `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
-    `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
-    `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`,
-    `   Exception: a worker-issued factory stage has no user to accept the result. After you have integrated and checked it (step 6), run \`${T.close}\` yourself without waiting for a reply, with the honest outcome: pass \`outcome\` and a \`note\` if any acceptance criterion is not met. The worker moves the item on from the closed run.`
-  ];
-}
-function orchestratorPrompt(team, source) {
-  const notes = team.roles.filter((role2) => role2.instructions.trim()).map((role2) => `- ${role2.name}: ${role2.instructions.trim()}`);
-  return [
-    "You are the lead of an agent team in Orca. The user talks to you; the team's members work for you, each in its own agent in your workspace: a chat (Orca's graphical client) or a terminal, as the team says.",
-    team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
-    `The team comes from ${source}.`,
-    "",
-    ...commandUsage(),
-    "",
-    "## Team",
-    ...teamTable(team),
-    "The plugin starts members for you, on their role's agent and model, in your workspace.",
-    ...notes.length ? ["", "## Role notes", ...notes] : [],
-    ...team.candidates.length ? ["", "## Candidate members (the pool)", ...candidateList(team), "", ...formingRules()] : [],
-    "",
-    "## Collaboration mode",
-    `Configured mode: ${MODE_LINE[team.mode]}`,
-    "",
-    ...modeRules(),
-    "",
-    ...delegationRules(team),
-    "",
-    ...teamRules(team),
-    "",
-    "## Rules",
-    `- Start and message members only with \`${TEAM_BIN}\`. Never start them yourself with \`orca agent launch\`, \`orca orchestration\`, sub-agents or other tools: \`${TEAM_BIN}\` gives each role its own agent, model and place on the team's dashboard.`,
-    `- If \`${TEAM_BIN}\` is not found or says the plugin is not running, tell the user that the Conductor plugin is not available and stop. Do not work around it.`,
-    "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
-  ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
-}
-var LAUNCH_PROMPT_END = "with their confirming words.";
-function leadStartPrompt(team, source, request2, pending) {
-  const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
-  if (pending) {
-    return [
-      head,
-      `The user's request:
-${request2.trim()}`,
-      `${pending.plan ? "An imported plan" : "A draft brief"} is already recorded. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Do not start members or record a new brief.`,
-      briefText({ ...pending.brief, userConfirmation: "" }),
-      "Task plan:",
-      pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
-   ${task.detail}` : ""}`).join("\n"),
-      `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
-      `After the owner replies to confirm, run \`${T.kickoff}\` ${LAUNCH_PROMPT_END}`
-    ].join("\n\n");
-  }
-  return request2.trim() ? `${head}
-
-The user's request:
-${request2.trim()}` : `${head}
-
-Then reply with a short summary of the team (roles and candidates with agent/model) and the mode, and say you are ready for a request. Do not start members yet.`;
-}
-function memberSystemPrompt(team, role2) {
-  return [
-    `You are the "${role2.name}" member of an agent team in Orca. Your work comes from the team's lead, not from the user directly.`,
-    team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
-    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}. Stay inside them unless a task says otherwise.` : "You have no folder limit, but keep to what your task asks.",
-    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
-    ...capabilityLines(role2),
-    `You reach the team only through the \`${TEAM_BIN}\` command on your PATH (\`${TEAM_BIN} <command> '<json>'\`, or the JSON on stdin; \`${TEAM_BIN} help\` lists the commands). Messages for you are added to the output of any ${TEAM_BIN} command you run.`,
-    `Each message from the lead says what kind of run it is: a delegation task, which you do alone and finish with \`${M.report}\`, or a team run with a shared task board and message board, which you use through \`${M.read}\`, \`${M.task}\`, \`${M.post}\` and \`${M.claim}\`.`
-  ].filter(Boolean).join("\n");
-}
-function roleHeader(role2) {
-  return [
-    `Your role in this session: ${role2.name}.`,
-    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
-    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}.` : "",
-    ...capabilityLines(role2)
-  ].filter(Boolean).join(" ");
-}
-function delegationTaskPrompt(run, task, role2) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Delegation task from the lead (run ${run.id}).`,
-    "You work on this task alone. You don't see the other members' tasks and they don't see yours; only the lead reads your result.",
-    "",
-    "## Task",
-    task.trim(),
-    "",
-    "## When you finish",
-    `Report with \`${M.report}\` (JSON field \`result\`: what you changed (files), how you checked it, and anything left or blocked, at most 300 words), then end your turn. If you can't run it, end with that report as your reply.`,
-    ...role2 && waitingOnRole(run, role2).some((wait) => wait.result === "passed") ? [`Others wait for your result as Passed: include verdict pass or fail in your report (\`${M.report} '{"result":"...","verdict":"pass"}'\`).`] : []
-  ].join("\n");
-}
-function rosterLines(roster) {
-  return roster.map((role2) => `- ${role2.name}: folders ${role2.folders.length ? role2.folders.join(", ") : "(any)"}${role2.instructions.trim() ? ` · ${role2.instructions.trim()}` : ""}`);
-}
-var sameRole2 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
-function taskBrief(task) {
-  return [task.id + ": " + task.title, task.detail, task.files.length ? `Files: ${task.files.join(", ")}` : "", task.feedback ? `Sent back before: ${task.feedback}` : ""].filter(Boolean).join("\n");
-}
-function verdictInstruction(run, roles) {
-  return roles.some((role2) => waitingOnRole(run, role2).some((wait) => wait.result === "passed")) ? [`Others wait for your result as Passed: finish each task with verdict pass or fail (\`${M.task} '{"action":"done","id":"T3","result":"...","verdict":"pass"}'\`).`] : [];
-}
-function boardProtocol(run, role2) {
-  return [
-    `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
-    `- Claim a task with \`${M.task} '{"action":"claim"}'\` (add "id" for a given one) before you start it. A task that waits for others can't be claimed until they are done. Claiming a task claims its files too.`,
-    ...run.planApproval ? [`- This run needs plan approval: after claiming a task, submit your plan (action "plan", id, text: what you will change and how you will check it) and end your turn. You are woken when the lead approves it or sends it back; only do the work once it is approved.`] : [],
-    `- When a task is finished, mark it done (action "done", id, result: what you changed and how you checked it). Then take the next ready task: tasks for your role first, then tasks for anyone.`,
-    ...verdictInstruction(run, [role2, ...coveredRoles(run, role2)]).map((line) => `- ${line}`),
-    `- Work you find that someone else should do: add a task (action "add", with its role). A task you can't finish: put it back (action "release") and say why on the board.`,
-    `- Before editing files outside your tasks' files, claim them with \`${M.claim}\`. A path another member holds is refused: ask them on the board.`,
-    `- Messages: post with \`${M.post}\` and set \`to\` to roles, a member's title (such as api 2), "lead" or "${TO_ALL}". Messages for you arrive in the output of any ${TEAM_BIN} command you run, and wake you when you are idle. Answer questions addressed to you.`,
-    `- When no ready task is left for you, post "done" with a short summary and end your turn. The plugin wakes you when a task opens up for you.`
-  ];
-}
-function teamKickoffPrompt(run, brief, roster, role2, header = "") {
-  const gate2 = openRole(run);
-  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || gate2(task.role) && servesRole(run, role2.name, task.role)));
-  const covers = coveredRoles(run, role2.name);
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
-    "",
-    briefText(brief),
-    "",
-    "## Members in this run",
-    ...rosterLines(roster),
-    `You are "${role2.name}".${header ? ` ${header}` : ""}`,
-    ...covers.length ? [`You also cover ${covers.join(", ")} in this run: tasks for ${covers.length === 1 ? "that role are" : "those roles are"} yours too, and its role notes are in your standing instructions.`] : [],
-    "",
-    "## The task board",
-    taskBoardText(run),
-    mine.length ? `Ready for you now: ${mine.map((task) => task.id).join(", ")}.` : "No task is ready for you yet; read the board, help where asked, and you are woken when one opens up.",
-    "",
-    "## How the team works",
-    ...boardProtocol(run, role2.name)
-  ].join("\n");
-}
-function coveredRoles(run, role2) {
-  return Object.entries(run.tabs ?? {}).filter(([, home2]) => sameRole2(home2, role2)).map(([alias]) => alias);
-}
-function assignmentPrompt(run, task, header = "") {
-  const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole2(task.role, member.role));
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
-    "",
-    taskBrief(task),
-    "",
-    run.planApproval ? `Submit your plan for it (\`${M.task}\`, action "plan") and end your turn; do the work once the lead approves it.` : `Do it, then mark it done (\`${M.task}\`, action "done", with what you changed and how you checked it). Then take the next ready task, or post "done" and end your turn when none is left.`,
-    ...verdictInstruction(run, task.role ? [task.role] : run.members.filter((member) => member.agentId === task.owner).map((member) => member.role)),
-    `Read the board first (\`${M.read}\`) if you need the brief or what others did.`
-  ].join("\n");
-}
-function verdictLine(task) {
-  return task.plan?.status === "approved" ? `The lead approved your plan for ${task.id} "${task.title}"${task.plan.feedback ? `: ${task.plan.feedback}` : "."} Do the task now, then mark it done (\`${M.task}\`, action "done").` : `The lead sent back your plan for ${task.id} "${task.title}": ${task.plan?.feedback ?? ""} Revise it and submit it again (\`${M.task}\`, action "plan").`;
-}
-function planReviewedPrompt(run, tasks) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}: the lead decided on your plan${tasks.length === 1 ? "" : "s"}.`,
-    ...tasks.map((task) => `- ${verdictLine(task)}`),
-    "",
-    `When that is done, take the next ready task, or post "done" and end your turn.`
-  ].join("\n");
-}
-function taskReminderPrompt(run, tasks) {
-  const ids = tasks.map((task) => `${task.id} "${task.title}"`).join(", ");
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}: your turn ended while you still hold ${ids}.`,
-    `- Finished it: mark it done (\`${M.task}\`, action "done", id, result: what you changed and how you checked it).`,
-    `- Can't finish it: put it back (\`${M.task}\`, action "release", id) and say why on the board (\`${M.post}\`).`,
-    `- Still on it, or waiting for something (an answer, a background command): say what in one line and end your turn. The task stays yours.`
-  ].join("\n");
-}
-function stalledLine(run) {
-  const stalled = stalledTasks(run);
-  if (!stalled.length) return "";
-  const list = stalled.map((task) => `${task.id} (${task.ownerTitle ?? "?"})`).join(", ");
-  return stalled.length === 1 ? `${list} is still held by its owner, which stopped without finishing it: wake the owner with \`${T.send}\`, or take the task off it (\`${T.tasks}\`, state "todo", with role to give it to another role).` : `${list} are still held by owners that stopped without finishing them: wake the owners with \`${T.send}\`, or take the tasks off them (\`${T.tasks}\`, state "todo", with role to give them to another role).`;
-}
-function teamRoundPrompt(run, since) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}, round ${run.round} of ${run.rounds}: review.`,
-    `Read the board (\`${M.read} '{"since":${since}}'\`) and the task board. Check the done tasks of the others that touch your area against the brief and each task's details: interfaces, names, data formats and files you both rely on.`,
-    `Send back a task that misses them (\`${M.task}\`, action "reject", id, reason): it goes back to its role with your reason. Answer messages addressed to you, and fix your own tasks if they come back.`,
-    `Then post "done" with what you checked and what you sent back, or "no findings", and end your turn.`
-  ].join("\n");
-}
-function mentionPrompt(run, posts) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}:`,
-    inboxText(posts),
-    "",
-    `Act on what concerns your part. Answer questions with \`${M.post}\` (kind "answer", to the author). Take a ready task if one is yours (\`${M.task}\`), otherwise post "done" with what changed and end your turn.`
-  ].join("\n");
-}
-function leadNoticePrompt(run, fallback = "team-lead") {
-  if (run.mode === "team") {
-    const open10 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
-    const stalled = stalledLine(run);
-    const stuck = stuckRoles(run, { fallback });
-    const waiting = stuck.length ? ` Roles waiting for their start: ${stuck.map(({ role: role2, reason: reason2, text: text3 }) => `${role2} (${reason2}${text3 ? `; condition: ${text3}` : ""})`).join("; ")}. To start one, run \`${T.tasks} '{"startNow":["<role>"]}'\`.` : "";
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open10 ? ` with ${open10} task${open10 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
-  }
-  return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
-}
-function leadAttentionPrompt(run, mail, attention) {
-  const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
-  if (mail.length) lines.push("", inboxText(mail), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
-  if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
-  lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
-  return lines.join("\n");
-}
-function planWaitingPrompt(run, task) {
-  return `${PLUGIN_MESSAGE_PREFIX} ${task.ownerTitle ?? "A member"} submitted a plan for ${task.id} "${task.title}" in team run ${run.id}:
-${task.plan?.text ?? ""}
-
-Approve it or send it back with feedback (\`${T.tasks}\`, review), then end your turn: the plugin messages you again when the run needs you.`;
-}
-function modeChangedPrompt(mode, configured) {
-  const now2 = mode ?? configured;
-  return `${PLUGIN_MESSAGE_PREFIX} The user set this session's collaboration mode to ${now2}${mode === null ? " (the team's mode)" : ""}. ${MODE_LINE[now2]} Follow it from the next request; a run already in progress keeps its mode.`;
-}
-function chatNote(bin) {
-  return [
-    `${PLUGIN_MESSAGE_PREFIX} You run as an Orca chat, so \`${TEAM_BIN}\` is not on your PATH. Run it by its full path:`,
-    `  '${bin}' status`,
-    `Team messages from the lead or other members arrive as Orca mail (a message from "Conductor"). Answer with \`${TEAM_BIN}\` tools, such as ${M.report}, not with \`orca orchestration reply\`.`
-  ].join("\n");
-}
-function stallNudgePrompt(silentMinutes, nudge, maxNudges) {
-  return `${PLUGIN_MESSAGE_PREFIX} Stall watch: no team progress for ${silentMinutes} min (nudge ${nudge} of ${maxNudges}). Check the board, unblock or reassign work as needed, and post a status update.`;
-}
-function memberStartPrompt(team, role2, work) {
-  return `${memberSystemPrompt(team, role2)}
-
-${work}`;
-}
-
-// src/shared/planner.ts
-var EXAMPLE = {
-  version: 1,
-  name: "<short team name>",
-  goal: "<the goal>",
-  mode: "auto",
-  lead: { agent: "claude", model: "<optional model id>" },
-  roles: [{ name: "<lowercase role>", agent: "<agent cli>", model: "<optional model id>", folders: ["<relative/path>"], instructions: "<what this role does>" }],
-  candidates: [{ name: "<short handle, may be empty>", agent: "<agent cli>", model: "<optional model id>", notes: "Good at / suited for: …\nCost or speed: …\nDo not give it: …" }]
-};
-function plannerPrompt(goal, file2, known = KNOWN_AGENTS) {
-  const given = goal.trim();
-  const agents = known.join(" ");
-  return [
-    "[conductor] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
-    given ? `Goal: ${given}` : "No goal was given: first read the project (README, layout, main sources) to work out what it is and what work it needs, then write the goal yourself.",
-    "",
-    "## Steps",
-    `1. Check which agent CLIs are installed: \`for a in ${agents}; do command -v $a >/dev/null && echo $a; done\`. Use only installed ones.`,
-    `2. Write the team as JSON to ${file2} (relative to the current directory; create the folder if needed), in exactly this shape:`,
-    "```json",
-    JSON.stringify(EXAMPLE, null, 2),
-    "```",
-    `3. Run \`agent-team check-team ${file2}\` and fix the file until it passes.`,
-    "4. End with one or two sentences on the team and its mode. Change no other file of the project.",
-    "",
-    "## Rules",
-    `- mode: "delegation" (${MODE_SPECS.delegation.pattern}: the lead splits each request and members work alone) when ${MODE_SPECS.delegation.fit}; "team" (${MODE_SPECS.team.pattern}: intake with the user, then a shared task board and review) when ${MODE_SPECS.team.fit}; "auto" to let the lead pick per request; "none" for no members. Prefer "auto" unless the goal clearly calls for one.`,
-    "- Fixed roles own stable areas of the project (folders): 2 to 6, with separate work. Candidates are a pool of models the lead assigns work to by their notes: 2 to 4 that differ in strengths. Use either or both, never neither.",
-    "- model may be empty (the CLI's default); otherwise use a model id that CLI accepts, such as opus / sonnet / haiku for claude."
-  ].join("\n");
-}
-
-// src/shared/preset-teams.ts
-var opus = { agent: "claude", model: "claude-opus-5-5", surface: "chat" };
-var sonnet = { agent: "claude", model: "claude-sonnet-5-5", surface: "chat" };
-var haiku = { agent: "claude", model: "claude-haiku-5-5", effort: "low", surface: "chat" };
-var fable = { agent: "claude", model: "claude-fable-5-2", effort: "max", surface: "chat" };
-var codex = { agent: "codex", model: "gpt-5.5-codex", effort: "medium", surface: "chat" };
-var gemini = { agent: "gemini", model: "gemini-2.5-pro", effort: void 0, surface: "terminal" };
-var safeGit = "Never use git checkout or git stash to undo work, never push, never touch main.";
-var receipt = 'Return type="verdict", reviewer="review", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.';
-function role(name3, runtime, instructions, folders = []) {
-  return { name: name3, ...runtime, folders, instructions };
-}
-var PRESET_TEAMS = [
-  {
-    // Two roles pass one plan between them: the planner writes, a separate reviewer challenges it and gives the one verdict.
-    id: "plan-review",
-    team: {
-      version: 1,
-      name: "Plan review team",
-      mode: "team",
-      lead: { ...opus, effort: "high" },
-      goal: [
-        "Use the orchestration skill. The planner drafts from the plan template. For factory Planning, record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
-        "Set Review: required. Resolve findings, freeze final bytes and obtain one passing plan review verdict from the reviewer for those bytes before completing Planning. Whoever drafts or edits the plan must never review it: the planner and the lead do not stand in for the reviewer.",
-        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; a verdict or resolution note alone is not a disposition.',
-        'Dispatch the literal receipt instruction to the reviewer: type="verdict", reviewer="review", result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes.',
-        "The Planning lead alone writes the sibling .review.jsonl, recording the verdict exactly as the reviewer returned it and preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
-        "Any edit after freezing invalidates the verdict: freeze again and repeat the review. A failed review or unresolved findings block completion and Plan check. Never write code; stop before any push or PR."
-      ].join(" "),
-      roles: [
-        role(
-          "planner",
-          { ...opus, effort: "high" },
-          "Draft the plan from the plan template. For factory Planning, record proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it. Never review your own plan.",
-          ["docs/plans/"]
-        ),
-        role(
-          "reviewer",
-          fable,
-          `You did not write this plan; never edit it. Review the draft as a skeptic: check its claims, cited files and symbols against the code. Check implementation readiness: each task can be built from its text alone, with complete Files, correct After links and a checkable Done when. Return findings with severity to the lead. After resolution, check every disposition against the frozen final bytes and return one result and digest to the lead. ${receipt}`,
-          ["docs/plans/"]
-        )
-      ],
-      candidates: []
-    }
-  },
-  {
-    // Several roles build at once across worker, shared and UI files; they need a shared board, file claims and review.
-    id: "plan-build",
-    team: {
-      version: 1,
-      name: "Plan build team",
-      mode: "team",
-      lead: { ...opus, effort: "medium" },
-      goal: `Implement an accepted plan from docs/plans/ in this repo (the request names the plan file). Lead: read the plan in full; its Decisions and Design sections are settled, do not reopen them. Turn its Steps and Files tables into the brief and board tasks, one task per step or file group. Members run only their own focused tests; the lead alone runs the checkpoint gates. ${safeGit} Use the orchestration skill.`,
-      roles: [
-        role(
-          "builder",
-          codex,
-          `Build the worker and shared steps. Commit small, on the session branch only. Use CodeGraph. ${safeGit}`,
-          ["src/worker/", "src/shared/"]
-        ),
-        role(
-          "builder-2",
-          codex,
-          `Build the UI steps; follow the design system in src/ui/styles.css. Use CodeGraph. ${safeGit}`,
-          ["src/ui/"]
-        ),
-        role(
-          "reviewer",
-          fable,
-          "Review each finished task against the plan and its tests. Use CodeGraph and test-driven-development."
-        ),
-        role(
-          "tester",
-          gemini,
-          "Write and run the focused tests for each task. Use orca-cli.",
-          ["tests/"]
-        )
-      ],
-      candidates: []
-    }
-  },
-  {
-    // Tester, evidence and reviewer check the same change, and each needs the others' results.
-    id: "qa-live",
-    team: {
-      version: 1,
-      name: "Live QA team",
-      mode: "team",
-      lead: { ...sonnet, effort: "medium" },
-      goal: "Check the change live in Orca and in the dev harnesses. Record evidence (screenshots, command output) for every check in the run report.",
-      roles: [
-        role("tester", gemini, "Drive the harnesses and Orca; report what you saw. Use orca-cli.", ["dev/"]),
-        role("evidence", { ...sonnet, effort: "medium" }, "Collect and label the evidence for each check. Use orca-cli."),
-        role("reviewer", { ...opus, effort: "high" }, "Decide pass or fail per check from the evidence. Use CodeGraph.")
-      ],
-      candidates: []
-    }
-  },
-  {
-    // One role runs fixed steps in order. Nothing to share, so the lead sends it one work packet.
-    id: "release",
-    team: {
-      version: 1,
-      name: "Release team",
-      mode: "delegation",
-      lead: { ...opus, effort: "medium" },
-      goal: "Prepare the release and report the result; do not autonomously tag, publish or push.",
-      roles: [
-        role(
-          "releaser",
-          { ...opus, effort: "medium" },
-          "Run the release steps in order and stop on any failure. Report the files changed and the check output, including any failed step. Do not autonomously tag, publish or push. Never use git checkout or git stash to undo work."
-        )
-      ],
-      candidates: []
-    }
-  },
-  {
-    // A tracer and a sizer work on the same bug and compare notes on a shared board.
-    id: "bug-triage",
-    team: {
-      version: 1,
-      name: "Bug triage team",
-      mode: "team",
-      lead: { ...sonnet, effort: "medium" },
-      goal: "Find the cause and the size of the reported bug. Do not fix it.",
-      roles: [
-        role("tracer", { ...sonnet, effort: "medium" }, "Trace the bug to its cause with CodeGraph and the logs."),
-        role("sizer", haiku, "Estimate the size of the fix.")
-      ],
-      candidates: [
-        { name: "debugger", ...opus, effort: "high", notes: "Add when a trace needs a second look at a crash or a race." }
-      ]
-    }
-  },
-  {
-    // The fix, its review and its tests depend on each other, so they share a board.
-    id: "bug-fix",
-    team: {
-      version: 1,
-      name: "Bug fix team",
-      mode: "team",
-      lead: codex,
-      goal: "Fix the bug the triage found, with a test that fails before the fix. Use CodeGraph.",
-      roles: [
-        role("fixer", codex, `Write the failing test, then the fix. Use CodeGraph. ${safeGit}`),
-        role("reviewer", fable, "Review the fix and its test."),
-        role("tester", gemini, "Run the suites the fix touches.", ["tests/"])
-      ],
-      candidates: []
-    }
-  },
-  {
-    // A designer lists what is off, a builder changes it and a checker confirms; they share a board.
-    id: "ui-polish",
-    team: {
-      version: 1,
-      name: "UI polish team",
-      mode: "team",
-      lead: { ...sonnet, effort: "medium" },
-      goal: "Fix UI bugs and polish against the design canvas. Use impeccable.",
-      roles: [
-        role("designer", { ...sonnet, effort: "medium" }, "Compare with the design canvas and list what is off. Use impeccable.", ["src/ui/"]),
-        role("builder", codex, `Make the changes the designer listed. ${safeGit}`, ["src/ui/"]),
-        role("checker", haiku, "Check the result in the harness.", ["dev/"])
-      ],
-      candidates: []
-    }
-  },
-  {
-    // A writer and a reviewer work on the same pages, so they share a board.
-    id: "docs-write",
-    team: {
-      version: 1,
-      name: "Docs team",
-      mode: "team",
-      lead: { ...sonnet, effort: "low" },
-      goal: "Write or update the docs the request names, matched to the code as it is now.",
-      roles: [
-        role("writer", { ...sonnet, effort: "low" }, "Write the docs; check each claim against the code. Use CodeGraph.", ["docs/", "README.md"]),
-        role("reviewer", haiku, "Check the docs read clearly and match the code.", ["docs/"])
-      ],
-      candidates: []
-    }
-  }
+var RECORDING_AVAILABLE = TESTER_AVAILABLE["orca-browser"].recording;
+var COMPUTER_USE_NOTE = "Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it.";
+var BUILTIN_TESTERS = [
+  { id: "orca-browser", name: "Orca browser" },
+  { id: "orca-computer", name: "Orca computer use" }
 ];
-var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id11 }) => id11);
+function isUiDriver(name3, kind2, summary = "") {
+  if (kind2 === "skill") return /playwright|browser|webapp|desktop/i.test(name3);
+  return kind2 === "mcp" && /browser|chrome|playwright|click/i.test(`${name3} ${summary}`);
+}
+function testerUses(teams, id11) {
+  return teams.flatMap((team) => team.roles.filter((role2) => role2.ui?.on && role2.ui.testers.includes(id11)).map((role2) => `${team.name} › ${role2.name}`));
+}
+function allTesters(settings) {
+  const builtins = BUILTIN_TESTERS.map(({ id: id11 }) => ({
+    id: id11,
+    kind: "orca",
+    on: settings.testers.find((t) => t.kind === "orca" && t.id === id11)?.on ?? true
+  }));
+  return builtins.concat(settings.testers.filter((t) => t.kind !== "orca" && !BUILTIN_TESTERS.some((b) => b.id === t.id)));
+}
+function offeredTesters(settings) {
+  return allTesters(settings).filter((t) => t.on);
+}
+function selected(role2, settings) {
+  if (!role2.ui?.on) return [];
+  const offered = offeredTesters(settings);
+  return role2.ui.testers.flatMap((id11) => offered.find((t) => t.id === id11) ?? []);
+}
+function uiAdded(role2, settings) {
+  const added = { skills: [], mcp: [] };
+  for (const { id: id11, kind: kind2 } of selected(role2, settings)) {
+    if (kind2 === "skill") added.skills.push(id11);
+    if (kind2 === "mcp") added.mcp.push(id11);
+  }
+  return added;
+}
 
-// src/worker/limits.ts
-import { createHash as createHash3 } from "node:crypto";
-import { readFile as readFile2, rename as rename2 } from "node:fs/promises";
+// src/worker/factory-settings.ts
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
+import { lstat as lstat2, mkdir as mkdir2, readdir as readdir2, readFile as readFile2, realpath, stat, unlink as unlink3 } from "node:fs/promises";
 import { dirname as dirname3, join as join5 } from "node:path";
-
-// src/shared/limits-phrases.ts
-var BUILTIN_LIMIT_MATCHERS = [
-  // S2 P1 — Claude Code
-  {
-    id: "claude-session-limit",
-    agent: "claude",
-    source: "builtin",
-    scope: "account",
-    text: "You've hit your session limit",
-    match: { pattern: "You've hit your session limit" },
-    reset: "clock",
-    cliVersions: "unversioned documentation",
-    verified: false,
-    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-    sample: "You've hit your session limit"
-  },
-  {
-    id: "claude-weekly-limit",
-    agent: "claude",
-    source: "builtin",
-    scope: "account",
-    text: "You've hit your weekly limit",
-    match: { pattern: "You've hit your weekly limit" },
-    reset: "clock",
-    cliVersions: "unversioned documentation",
-    verified: false,
-    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-    sample: "You've hit your weekly limit"
-  },
-  {
-    id: "claude-opus-limit",
-    agent: "claude",
-    source: "builtin",
-    scope: "model",
-    text: "You've hit your Opus limit",
-    match: { pattern: "You've hit your Opus limit" },
-    reset: "clock",
-    cliVersions: "unversioned documentation",
-    verified: false,
-    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-    sample: "You've hit your Opus limit"
-  },
-  {
-    id: "claude-sonnet-limit",
-    agent: "claude",
-    source: "builtin",
-    scope: "model",
-    text: "You've hit your Sonnet limit",
-    match: { pattern: "You've hit your Sonnet limit" },
-    reset: "clock",
-    cliVersions: "unversioned documentation",
-    verified: false,
-    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
-    sample: "You've hit your Sonnet limit"
-  },
-  // S2 P2 — Codex
-  {
-    id: "codex-usage-limit",
-    agent: "codex",
-    source: "builtin",
-    scope: "account",
-    text: "You’ve hit your usage limit",
-    match: { pattern: "You[’']ve hit your usage limit" },
-    reset: "clock",
-    cliVersions: "source revision 58c431d48970",
-    verified: false,
-    ref: "https://github.com/openai/codex/blob/58c431d48970ad6c3cbfba8098be01933634bbf7/codex-rs/protocol/src/error.rs",
-    sample: "You’ve hit your usage limit"
-  },
-  // S2 P3 — Gemini CLI
-  {
-    id: "gemini-usage-limit",
-    agent: "gemini",
-    source: "builtin",
-    scope: "model",
-    text: "Usage limit reached for",
-    match: { pattern: "Usage limit reached for" },
-    reset: "clock",
-    cliVersions: "source revision 35d7eb307023",
-    verified: false,
-    ref: "https://github.com/google-gemini/gemini-cli/blob/35d7eb307023e641a2b744feb4f4f1d6f6ec91ea/packages/cli/src/ui/hooks/useQuotaAndFallback.ts",
-    sample: "Usage limit reached for"
-  },
-  // S2 P4 — OpenCode
-  {
-    id: "opencode-free-limit",
-    agent: "opencode",
-    source: "builtin",
-    scope: "model",
-    text: "Free usage limit reached.",
-    match: { pattern: "Free usage limit reached\\." },
-    reset: "none",
-    cliVersions: "source revision 55249ec4a438",
-    verified: false,
-    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
-    sample: "Free usage limit reached."
-  },
-  {
-    id: "opencode-workspace-limit",
-    agent: "opencode",
-    source: "builtin",
-    scope: "model",
-    text: "Workspace usage limit reached.",
-    match: { pattern: "Workspace usage limit reached\\." },
-    reset: "none",
-    cliVersions: "source revision 55249ec4a438",
-    verified: false,
-    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
-    sample: "Workspace usage limit reached."
-  },
-  // S2 P5 — OMP; the bare subject also appears on retry rows.
-  {
-    id: "omp-account-limit-reset",
-    agent: "omp",
-    source: "builtin",
-    scope: "account",
-    text: "Account usage limit reached; resets in",
-    match: { pattern: "\\baccount usage limit reached; resets in\\s+\\d" },
-    reset: "relative",
-    cliVersions: "source revision b9a42ecc92b3",
-    verified: false,
-    ref: "https://github.com/can1357/oh-my-pi/blob/b9a42ecc92b3e6c02490e3eba175cb0b4670337e/packages/coding-agent/src/modes/controllers/event-controller.ts#L339-L348",
-    sample: "Anthropic account usage limit reached; resets in 2h30m"
-  }
-];
+import { isDeepStrictEqual } from "node:util";
 
 // src/worker/atomic-write.ts
 import { closeSync, fsyncSync, openSync, renameSync as renameSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
@@ -25019,6 +24242,1594 @@ async function acquireWorkLock(dir, options = {}) {
   throw new WorkLockBusyError(lockPath, null);
 }
 
+// src/worker/factory-settings.ts
+var messages = {
+  invalid_json: "Factory settings are not valid JSON.",
+  invalid_settings: "Factory settings do not match the v1 schema.",
+  unsupported_version: "Factory settings version is not supported by this worker.",
+  read_failed: "Cannot read factory settings at this path.",
+  write_failed: "Cannot save factory settings at this path.",
+  invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
+  duplicate_routing_condition: "A new or changed routing rule duplicates another condition.",
+  routing_rule_not_found: "The routing rule no longer exists.",
+  stale_revision: "Factory settings changed. Read the latest revision and retry.",
+  event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save."
+};
+var settingsIntentSchema = external_exports.strictObject({
+  version: external_exports.literal(1),
+  operationId: external_exports.uuid(),
+  projectId: external_exports.string().min(1),
+  removalId: external_exports.string().min(1).optional(),
+  priorRevision: external_exports.string().min(1).optional(),
+  section: external_exports.literal("intake").optional(),
+  at: external_exports.string().refine(isTimestamp),
+  file: external_exports.strictObject({ dev: external_exports.string(), ino: external_exports.string(), birth: external_exports.string() }),
+  committed: external_exports.boolean()
+});
+var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+var pendingSaves = /* @__PURE__ */ new Map();
+var settingsPath = (root) => join5(root, PROJECT_DIR, "factory.json");
+function failure2(code, path2) {
+  return { ok: false, error: { code, path: path2, message: messages[code] } };
+}
+function validateSettings(input4) {
+  if (input4 !== null && typeof input4 === "object" && !Array.isArray(input4) && "version" in input4 && Number.isInteger(input4.version) && input4.version !== 1) {
+    return "unsupported_version";
+  }
+  const parsed = FactorySettingsSchema.safeParse(input4);
+  return parsed.success ? parsed.data : "invalid_settings";
+}
+async function locate(root) {
+  let resolved = root;
+  try {
+    resolved = await realpath(root);
+    const directory3 = await stat(resolved, { bigint: true });
+    if (directory3.isDirectory()) return { ok: true, path: settingsPath(resolved), directory: directory3 };
+  } catch {
+  }
+  return failure2("read_failed", settingsPath(resolved));
+}
+async function lstatIfPresent(path2) {
+  try {
+    return await lstat2(path2, { bigint: true });
+  } catch (error62) {
+    if (error62.code !== "ENOENT") throw error62;
+  }
+}
+function revisionOf(bytes, file2) {
+  return createHash3("sha256").update(`${file2.dev}:${file2.ino}:${file2.birthtimeNs}:`).update(bytes).digest("hex");
+}
+async function inspect(path2) {
+  let bytes;
+  let revision;
+  try {
+    const projectDir = await lstatIfPresent(dirname3(path2));
+    if (!projectDir) return { ok: true, projectDirMissing: true };
+    if (!projectDir.isDirectory()) return failure2("read_failed", path2);
+    const file2 = await lstatIfPresent(path2);
+    if (!file2) return { ok: true, projectDirMissing: false };
+    if (!file2.isFile()) return failure2("read_failed", path2);
+    bytes = await readFile2(path2);
+    const after = await lstatIfPresent(path2);
+    if (!after || file2.dev !== after.dev || file2.ino !== after.ino || file2.birthtimeNs !== after.birthtimeNs || file2.mtimeNs !== after.mtimeNs || file2.size !== after.size) return failure2("read_failed", path2);
+    revision = revisionOf(bytes, file2);
+  } catch {
+    return failure2("read_failed", path2);
+  }
+  let input4;
+  try {
+    input4 = JSON.parse(decoder.decode(bytes));
+  } catch {
+    return failure2("invalid_json", path2);
+  }
+  const settings = validateSettings(input4);
+  return typeof settings === "string" ? failure2(settings, path2) : { ok: true, settings, revision };
+}
+async function readFactorySettings(root) {
+  const location = await locate(root);
+  if (!location.ok) return location;
+  const { path: path2 } = location;
+  const current = await inspect(path2);
+  if (!current.ok) return current;
+  if ("settings" in current) return { ...current, path: path2, source: "file" };
+  return { ok: true, path: path2, settings: defaultFactorySettings(), source: "defaults", revision: "defaults" };
+}
+async function saveAt(path2, edit, options, beforeReplace) {
+  const current = await inspect(path2);
+  if (!current.ok) return current;
+  const source = "settings" in current ? "file" : "defaults";
+  const previous = "settings" in current ? current.settings : defaultFactorySettings();
+  const revision = "revision" in current ? current.revision : "defaults";
+  if (options.expectedRevision !== void 0 && options.expectedRevision !== revision) return failure2("stale_revision", path2);
+  await options.recheck?.();
+  const changed = edit(previous);
+  if (typeof changed === "string") return failure2(changed, path2);
+  const settings = validateSettings(changed);
+  if (typeof settings === "string") return failure2(settings, path2);
+  if (isDeepStrictEqual(previous, settings)) return { ok: true, path: path2, source, settings: previous, revision };
+  const issues = checkFactoryRefs(settings);
+  if (issues.length) {
+    const existing = checkFactoryRefs(previous);
+    for (const { code, id: id11, path: field } of issues) {
+      const match = existing.findIndex((issue3) => issue3.code === code && issue3.id === id11 && issue3.path[1] === field[1]);
+      if (match < 0) return failure2("invalid_settings", path2);
+      existing.splice(match, 1);
+    }
+  }
+  const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
+  const conditionCounts = /* @__PURE__ */ new Map();
+  for (const { when } of settings.routing.rules) {
+    const key6 = routingConditionKey(when);
+    conditionCounts.set(key6, (conditionCounts.get(key6) ?? 0) + 1);
+  }
+  for (const rule of settings.routing.rules) {
+    if (isDeepStrictEqual(oldRules.get(rule.id), rule)) continue;
+    if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure2("duplicate_routing_condition", path2);
+    if (!await options.validateTarget?.(rule.goesTo)) return failure2("invalid_routing_target", path2);
+  }
+  await options.recheck?.();
+  let writtenRevision = "";
+  let checking = false;
+  let refused;
+  try {
+    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname3(path2));
+    const directory3 = await lstat2(dirname3(path2), { bigint: true });
+    if (!directory3.isDirectory()) return failure2("read_failed", path2);
+    const document = { ...settings };
+    for (const key6 of M5_SETTINGS_KEYS) {
+      if (isDeepStrictEqual(settings[key6], FactorySettingsSchema.shape[key6].parse(void 0))) delete document[key6];
+    }
+    const json2 = JSON.stringify(document, null, 2) + "\n";
+    await writeAtomic(path2, json2, async (stagedFile) => {
+      writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
+      await beforeReplace?.(stagedFile);
+      checking = true;
+      await options.recheck?.();
+      checking = false;
+      const [latest, parent, staged] = await Promise.all([
+        inspect(path2),
+        lstat2(dirname3(path2), { bigint: true }),
+        inspect(stagedFile)
+      ]);
+      if (!latest.ok) refused = latest;
+      else if (("revision" in latest ? latest.revision : "defaults") !== revision || directory3.dev !== parent.dev || directory3.ino !== parent.ino || directory3.birthtimeNs !== parent.birthtimeNs || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure2("stale_revision", path2);
+      if (refused) throw new Error(refused.error.message);
+    }, !!options.audit?.removal);
+  } catch (error62) {
+    if (checking) throw error62;
+    if (options.audit?.removal && writtenRevision && !refused) {
+      const after = await inspect(path2);
+      if (!after.ok || "revision" in after && after.revision === writtenRevision) return failure2("event_failed", path2);
+    }
+    return refused ?? failure2("write_failed", path2);
+  }
+  return { ok: true, path: path2, settings, source: "file", revision: writtenRevision };
+}
+async function fileIdentity(path2) {
+  try {
+    const stat11 = await lstat2(path2, { bigint: true });
+    if (stat11.isFile()) return { dev: String(stat11.dev), ino: String(stat11.ino), birth: String(stat11.birthtimeNs) };
+  } catch (error62) {
+    if (error62.code !== "ENOENT") throw error62;
+  }
+}
+async function readIntent(path2) {
+  if (validateStateFile(path2)) return settingsIntentSchema.parse(JSON.parse(await readFile2(path2, "utf8")));
+}
+async function withAuditLock(namespace, work) {
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace) });
+  try {
+    return await work();
+  } finally {
+    await lock.release();
+  }
+}
+var auditPath = (namespace, path2) => join5(namespace, `settings-save-${createHash3("sha256").update(path2).digest("hex")}.json`);
+async function removalAuditProjects(namespace) {
+  const projects = /* @__PURE__ */ new Set();
+  for (const name3 of await readdir2(namespace)) if (/^settings-save-[a-f0-9]{64}\.json$/.test(name3)) {
+    const intent = await readIntent(join5(namespace, name3));
+    if (intent?.removalId) projects.add(intent.projectId);
+  }
+  return projects;
+}
+async function recoverRemovalAudit(root, audit) {
+  const location = await locate(root);
+  if (!location.ok) throw new Error(location.error.message);
+  const intent = await readIntent(auditPath(audit.namespace, location.path));
+  if (!intent?.removalId) return;
+  const replay = await updateFactorySettings(root, (current) => current, { audit });
+  if (!replay.ok) throw new Error("Command removal recovery could not verify the settings save.");
+}
+async function saveWithAudit(path2, edit, options, audit) {
+  const journal = auditPath(audit.namespace, path2);
+  for (; ; ) {
+    const step2 = await withAuditLock(audit.namespace, async () => {
+      let pending;
+      try {
+        pending = await readIntent(journal);
+        if (pending && !pending.committed && !isDeepStrictEqual(pending.file, await fileIdentity(path2))) {
+          if (pending.removalId) {
+            const current = await inspect(path2);
+            if (current.ok && "revision" in current && current.revision === pending.priorRevision) return { intent: pending, aborted: true };
+            return { result: failure2("read_failed", path2) };
+          }
+          await unlink3(journal);
+          pending = void 0;
+        }
+      } catch {
+        return { result: failure2("read_failed", path2) };
+      }
+      const prepared = {};
+      let result2;
+      if (!pending) {
+        try {
+          result2 = await saveAt(path2, edit, options, async (stagedFile) => {
+            const file2 = await fileIdentity(stagedFile);
+            if (!file2) throw new Error("Missing staged settings file.");
+            const intent2 = {
+              version: 1,
+              operationId: audit.removal?.operationId ?? randomUUID2(),
+              at: (/* @__PURE__ */ new Date()).toISOString(),
+              projectId: audit.projectId,
+              section: audit.section,
+              file: file2,
+              committed: false,
+              ...audit.removal && { removalId: audit.removal.commandId, priorRevision: options.expectedRevision }
+            };
+            await writeAtomic(journal, `${JSON.stringify(intent2)}
+`, void 0, !!audit.removal);
+            prepared.intent = intent2;
+          });
+        } finally {
+          if (!result2?.ok && result2?.error.code !== "event_failed" && prepared.intent && !isDeepStrictEqual(prepared.intent.file, await fileIdentity(path2))) await unlink3(journal);
+        }
+        if (!result2.ok || !prepared.intent) return { result: result2 };
+        pending = prepared.intent;
+      }
+      if (!pending.committed) {
+        pending.committed = true;
+        try {
+          await writeAtomic(journal, `${JSON.stringify(pending)}
+`, void 0, !!pending.removalId);
+        } catch {
+          return { result: failure2("event_failed", path2) };
+        }
+      }
+      return { result: result2, intent: pending };
+    });
+    if (!step2.intent) return step2.result;
+    const intent = step2.intent;
+    try {
+      if (intent.removalId) {
+        if (!audit.settleRemoval || intent.projectId !== audit.projectId) return failure2("event_failed", path2);
+        await audit.settleRemoval(intent.projectId, intent.removalId, !step2.aborted, intent.operationId);
+      }
+      if (!step2.aborted) await audit.append(intent);
+      await withAuditLock(audit.namespace, async () => {
+        if ((await readIntent(journal))?.operationId === intent.operationId) await unlink3(journal);
+      });
+    } catch (error62) {
+      if (error62 instanceof WorkLockBusyError) throw error62;
+      return failure2("event_failed", path2);
+    }
+    if (step2.result) return step2.result;
+  }
+}
+async function saveFactorySettings(root, input4, options) {
+  const settings = validateSettings(input4);
+  if (typeof settings === "string") return failure2(settings, settingsPath(root));
+  return updateFactorySettings(root, () => settings, options);
+}
+function editRoutingRules(root, edit, options) {
+  return updateFactorySettings(root, (current) => {
+    const rules = current.routing.rules.slice();
+    if (edit.action === "add") {
+      const rule = RoutingRuleSchema.safeParse(edit.rule);
+      if (!rule.success) return "invalid_settings";
+      rules.push(rule.data);
+    } else {
+      const index = rules.findIndex(({ id: id11 }) => id11 === edit.id);
+      if (index < 0) return "routing_rule_not_found";
+      if (edit.action === "move" && (!Number.isInteger(edit.toIndex) || edit.toIndex < 0 || edit.toIndex >= rules.length)) return "invalid_settings";
+      const [rule] = rules.splice(index, 1);
+      if (edit.action === "move") rules.splice(edit.toIndex, 0, rule);
+    }
+    return { ...current, routing: { rules } };
+  }, options);
+}
+async function updateFactorySettings(root, edit, options = {}) {
+  const location = await locate(root);
+  if (!location.ok) return location;
+  const { path: path2, directory: { dev, ino } } = location;
+  const key6 = `${dev}:${ino}`;
+  const previous = pendingSaves.get(key6);
+  const work = () => options.audit ? saveWithAudit(path2, edit, options, options.audit) : saveAt(path2, edit, options);
+  const next = previous ? previous.then(work, work) : work();
+  pendingSaves.set(key6, next);
+  try {
+    return await next;
+  } finally {
+    if (pendingSaves.get(key6) === next) pendingSaves.delete(key6);
+  }
+}
+
+// src/worker/teams.ts
+import { createHash as createHash4 } from "node:crypto";
+import { chmod, lstat as lstat3, mkdir as mkdir3, readdir as readdir3, readFile as readFile3, realpath as realpath3, writeFile } from "node:fs/promises";
+import { basename as basename2, join as join6 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+
+// src/shared/preset-teams.ts
+var opus = { agent: "claude", model: "claude-opus-5-5", surface: "chat" };
+var sonnet = { agent: "claude", model: "claude-sonnet-5-5", surface: "chat" };
+var haiku = { agent: "claude", model: "claude-haiku-5-5", effort: "low", surface: "chat" };
+var fable = { agent: "claude", model: "claude-fable-5-2", effort: "max", surface: "chat" };
+var codex = { agent: "codex", model: "gpt-5.5-codex", effort: "medium", surface: "chat" };
+var gemini = { agent: "gemini", model: "gemini-2.5-pro", effort: void 0, surface: "terminal" };
+var safeGit = "Never use git checkout or git stash to undo work, never push, never touch main.";
+var receipt = 'Return type="verdict", reviewer="review", result="pass" only if the review passes, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes. Report a failed result if the review does not pass. Do not write the review file.';
+function role(name3, runtime, instructions, folders = []) {
+  return { name: name3, ...runtime, folders, instructions };
+}
+var PRESET_TEAMS = [
+  {
+    // Two roles pass one plan between them: the planner writes, a separate reviewer challenges it and gives the one verdict.
+    id: "plan-review",
+    team: {
+      version: 1,
+      name: "Plan review team",
+      mode: "team",
+      lead: { ...opus, effort: "high" },
+      goal: [
+        "Use the orchestration skill. The planner drafts from the plan template. For factory Planning, record proposed decisions as pending owner review and draft tasks against the exact Build roles and canonical team reference in the worker-held brief. The Plan gate is the owner decision point. Use Tasks only, without phase or entry tasks, and retain one unique candidate.",
+        "Set Review: required. Resolve findings, freeze final bytes and obtain one passing plan review verdict from the reviewer for those bytes before completing Planning. Whoever drafts or edits the plan must never review it: the planner and the lead do not stand in for the reviewer.",
+        'Each Blocker or Major finding must have outcome:"fixed", or outcome:"rejected" or "deferred" with a nonblank reason; a verdict or resolution note alone is not a disposition.',
+        'Dispatch the literal receipt instruction to the reviewer: type="verdict", reviewer="review", result="pass" on success, and digest="sha256:<64 lowercase hex characters>" computed over the raw frozen plan bytes.',
+        "The Planning lead alone writes the sibling .review.jsonl, recording the verdict exactly as the reviewer returned it and preserving finding history. Replace an existing verdict for the same reviewer and digest on re-review; do not append a duplicate.",
+        "Any edit after freezing invalidates the verdict: freeze again and repeat the review. A failed review or unresolved findings block completion and Plan check. Never write code; stop before any push or PR."
+      ].join(" "),
+      roles: [
+        role(
+          "planner",
+          { ...opus, effort: "high" },
+          "Draft the plan from the plan template. For factory Planning, record proposed decisions as pending owner review. Use the exact Build role names and canonical team reference from the worker-held brief. Check every file and symbol named with CodeGraph before citing it. Never review your own plan.",
+          ["docs/plans/"]
+        ),
+        role(
+          "reviewer",
+          fable,
+          `You did not write this plan; never edit it. Review the draft as a skeptic: check its claims, cited files and symbols against the code. Check implementation readiness: each task can be built from its text alone, with complete Files, correct After links and a checkable Done when. Return findings with severity to the lead. After resolution, check every disposition against the frozen final bytes and return one result and digest to the lead. ${receipt}`,
+          ["docs/plans/"]
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // Several roles build at once across worker, shared and UI files; they need a shared board, file claims and review.
+    id: "plan-build",
+    team: {
+      version: 1,
+      name: "Plan build team",
+      mode: "team",
+      lead: { ...opus, effort: "medium" },
+      goal: `Implement an accepted plan from docs/plans/ in this repo (the request names the plan file). Lead: read the plan in full; its Decisions and Design sections are settled, do not reopen them. Turn its Steps and Files tables into the brief and board tasks, one task per step or file group. Members run only their own focused tests; the lead alone runs the checkpoint gates. ${safeGit} Use the orchestration skill.`,
+      roles: [
+        role(
+          "builder",
+          codex,
+          `Build the worker and shared steps. Commit small, on the session branch only. Use CodeGraph. ${safeGit}`,
+          ["src/worker/", "src/shared/"]
+        ),
+        role(
+          "builder-2",
+          codex,
+          `Build the UI steps; follow the design system in src/ui/styles.css. Use CodeGraph. ${safeGit}`,
+          ["src/ui/"]
+        ),
+        role(
+          "reviewer",
+          fable,
+          "Review each finished task against the plan and its tests. Use CodeGraph and test-driven-development."
+        ),
+        role(
+          "tester",
+          gemini,
+          "Write and run the focused tests for each task. Use orca-cli.",
+          ["tests/"]
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // Tester, evidence and reviewer check the same change, and each needs the others' results.
+    id: "qa-live",
+    team: {
+      version: 1,
+      name: "Live QA team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Check the change live in Orca and in the dev harnesses. Record evidence (screenshots, command output) for every check in the run report.",
+      roles: [
+        role("tester", gemini, "Drive the harnesses and Orca; report what you saw. Use orca-cli.", ["dev/"]),
+        role("evidence", { ...sonnet, effort: "medium" }, "Collect and label the evidence for each check. Use orca-cli."),
+        role("reviewer", { ...opus, effort: "high" }, "Decide pass or fail per check from the evidence. Use CodeGraph.")
+      ],
+      candidates: []
+    }
+  },
+  {
+    // One role runs fixed steps in order. Nothing to share, so the lead sends it one work packet.
+    id: "release",
+    team: {
+      version: 1,
+      name: "Release team",
+      mode: "delegation",
+      lead: { ...opus, effort: "medium" },
+      goal: "Prepare the release and report the result; do not autonomously tag, publish or push.",
+      roles: [
+        role(
+          "releaser",
+          { ...opus, effort: "medium" },
+          "Run the release steps in order and stop on any failure. Report the files changed and the check output, including any failed step. Do not autonomously tag, publish or push. Never use git checkout or git stash to undo work."
+        )
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A tracer and a sizer work on the same bug and compare notes on a shared board.
+    id: "bug-triage",
+    team: {
+      version: 1,
+      name: "Bug triage team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Find the cause and the size of the reported bug. Do not fix it.",
+      roles: [
+        role("tracer", { ...sonnet, effort: "medium" }, "Trace the bug to its cause with CodeGraph and the logs."),
+        role("sizer", haiku, "Estimate the size of the fix.")
+      ],
+      candidates: [
+        { name: "debugger", ...opus, effort: "high", notes: "Add when a trace needs a second look at a crash or a race." }
+      ]
+    }
+  },
+  {
+    // The fix, its review and its tests depend on each other, so they share a board.
+    id: "bug-fix",
+    team: {
+      version: 1,
+      name: "Bug fix team",
+      mode: "team",
+      lead: codex,
+      goal: "Fix the bug the triage found, with a test that fails before the fix. Use CodeGraph.",
+      roles: [
+        role("fixer", codex, `Write the failing test, then the fix. Use CodeGraph. ${safeGit}`),
+        role("reviewer", fable, "Review the fix and its test."),
+        role("tester", gemini, "Run the suites the fix touches.", ["tests/"])
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A designer lists what is off, a builder changes it and a checker confirms; they share a board.
+    id: "ui-polish",
+    team: {
+      version: 1,
+      name: "UI polish team",
+      mode: "team",
+      lead: { ...sonnet, effort: "medium" },
+      goal: "Fix UI bugs and polish against the design canvas. Use impeccable.",
+      roles: [
+        role("designer", { ...sonnet, effort: "medium" }, "Compare with the design canvas and list what is off. Use impeccable.", ["src/ui/"]),
+        role("builder", codex, `Make the changes the designer listed. ${safeGit}`, ["src/ui/"]),
+        role("checker", haiku, "Check the result in the harness.", ["dev/"])
+      ],
+      candidates: []
+    }
+  },
+  {
+    // A writer and a reviewer work on the same pages, so they share a board.
+    id: "docs-write",
+    team: {
+      version: 1,
+      name: "Docs team",
+      mode: "team",
+      lead: { ...sonnet, effort: "low" },
+      goal: "Write or update the docs the request names, matched to the code as it is now.",
+      roles: [
+        role("writer", { ...sonnet, effort: "low" }, "Write the docs; check each claim against the code. Use CodeGraph.", ["docs/", "README.md"]),
+        role("reviewer", haiku, "Check the docs read clearly and match the code.", ["docs/"])
+      ],
+      candidates: []
+    }
+  }
+];
+var PRESET_TEAM_IDS = PRESET_TEAMS.map(({ id: id11 }) => id11);
+
+// src/worker/command-reference-lock.ts
+import { realpath as realpath2, stat as stat2 } from "node:fs/promises";
+var writes = /* @__PURE__ */ new Map();
+async function withCommandReferences(root, work, expectedKey) {
+  const canonical = await realpath2(root);
+  const identity2 = await stat2(canonical, { bigint: true });
+  if (!identity2.isDirectory()) throw new Error("Invalid project root.");
+  const key6 = `${identity2.dev}:${identity2.ino}`;
+  if (expectedKey !== void 0 && key6 !== expectedKey) throw new Error("Project root changed during discovery.");
+  const recheckRoot = async () => {
+    const current = await stat2(root, { bigint: true });
+    if (current.dev !== identity2.dev || current.ino !== identity2.ino || await realpath2(root) !== canonical) {
+      throw new Error("Project root changed during the operation.");
+    }
+  };
+  const run = async () => {
+    await recheckRoot();
+    return work(recheckRoot);
+  };
+  const previous = writes.get(key6);
+  const next = previous ? previous.then(run, run) : run();
+  writes.set(key6, next);
+  try {
+    return await next;
+  } finally {
+    if (writes.get(key6) === next) writes.delete(key6);
+  }
+}
+
+// src/worker/teams.ts
+var TeamDirectoryReadError = class extends Error {
+};
+async function teamFiles(root) {
+  const dir = join6(root, TEAMS_DIR);
+  let entries;
+  try {
+    for (const path2 of [join6(root, PROJECT_DIR), dir]) {
+      if ((await lstat3(path2)).isSymbolicLink()) throw new Error("Unsafe team directory.");
+    }
+    entries = await readdir3(dir, { withFileTypes: true });
+  } catch (reason2) {
+    const error62 = reason2;
+    if (error62.code === "ENOENT") return [];
+    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
+  }
+  const files = [];
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+    const { name: name3 } = entry;
+    if (!name3.endsWith(TEAM_SUFFIX)) continue;
+    const file2 = `${TEAMS_DIR}/${name3}`;
+    const title2 = name3.slice(0, -TEAM_SUFFIX.length);
+    let text3;
+    let digest7;
+    try {
+      if (!entry.isFile()) throw new Error("Not a regular file.");
+      const bytes = await readFile3(join6(dir, name3));
+      digest7 = createHash4("sha256").update(bytes).digest("hex");
+      text3 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch (reason2) {
+      const error62 = reason2;
+      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true, digest: null });
+      continue;
+    }
+    const parsed = parseTeam(text3);
+    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [], digest: digest7 } : { file: file2, title: title2, team: null, errors: parsed.errors, digest: digest7 });
+  }
+  return files;
+}
+function findTeamFile(files, name3) {
+  const key6 = name3.toLowerCase();
+  return files.find((candidate) => candidate.file === name3 || candidate.title.toLowerCase() === key6 || candidate.file.toLowerCase().endsWith(`/${key6}${TEAM_SUFFIX}`));
+}
+async function ensureIgnored(root) {
+  const ignore = join6(root, PROJECT_DIR, ".gitignore");
+  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
+}
+async function inspectTeamStarts(root, team, previous) {
+  const problems = startProblems(team).map((problem) => problem.message);
+  const uses = team.roles.filter(({ start }) => start?.kind === "condition" && start.check === "command" && start.command);
+  if (!uses.length) return { problems };
+  const settings = await readFactorySettings(root);
+  if (!settings.ok) return { problems: [...problems, settings.error.message] };
+  for (const { name: name3, start } of uses) {
+    if (start?.kind !== "condition") continue;
+    if (settings.settings.commands.some((command) => command.id === start.command && command.scope === null)) continue;
+    if (previous?.roles.some((role2) => role2.name === name3 && role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command === start.command)) continue;
+    problems.push(`${name3}'s start check uses ${start.command}, which is not a command in this project with Factory scope.`);
+  }
+  return { problems, revision: settings.revision };
+}
+async function projectStartProblems(root, team) {
+  return (await inspectTeamStarts(root, team)).problems;
+}
+async function recheckTeamStarts(root, revision) {
+  if (!revision) return;
+  const latest = await readFactorySettings(root);
+  if (!latest.ok || latest.revision !== revision) throw new Error("Command settings changed while saving the team.");
+}
+async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot = root, checkSelection } = {}) {
+  const checked2 = checkTeam(team);
+  if (!checked2.ok) throw new Error(checked2.errors.join("\n"));
+  return withCommandReferences(projectRoot, async (recheckRoot) => {
+    if (file2 && (file2 !== `${TEAMS_DIR}/${basename2(file2)}` || !file2.endsWith(TEAM_SUFFIX))) throw new Error("Invalid team file.");
+    const checkout = await realpath3(root);
+    const paths = [checkout, join6(checkout, PROJECT_DIR), join6(checkout, TEAMS_DIR)];
+    const identities = [];
+    for (const path3 of paths) {
+      if (path3 !== checkout) await mkdir3(path3).catch((error62) => {
+        if (error62.code !== "EEXIST") throw error62;
+      });
+      const stat11 = await lstat3(path3);
+      if (!stat11.isDirectory()) throw new Error("Unsafe team directory.");
+      identities.push(stat11);
+    }
+    const path2 = file2 && join6(checkout, file2);
+    const identity2 = path2 ? await lstat3(path2, { bigint: true }).catch((error62) => {
+      if (error62.code !== "ENOENT") throw error62;
+    }) : void 0;
+    if (identity2 && !identity2.isFile()) throw new Error("Unsafe team file.");
+    const before = path2 && identity2 ? await readFile3(path2) : void 0;
+    const parsed = before && parseTeam(before.toString("utf8"));
+    const { problems, revision } = await inspectTeamStarts(projectRoot, checked2.team, parsed?.ok ? parsed.team : void 0);
+    if (problems.length) throw new Error(problems.join("\n"));
+    await ensureIgnored(checkout);
+    const text3 = serializeTeam(checked2.team);
+    const recheck = async (relative7) => {
+      await checkSelection?.(checkout, relative7, checked2.team);
+      await recheckRoot();
+      await recheckTeamStarts(projectRoot, revision);
+      if (await realpath3(root) !== checkout) throw new Error("Team checkout changed while saving.");
+      for (const [index, path3] of paths.entries()) {
+        const stat11 = await lstat3(path3);
+        if (!stat11.isDirectory() || stat11.dev !== identities[index].dev || stat11.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
+      }
+    };
+    if (file2 && path2) {
+      if (!identity2 || !before) {
+        await recheck(file2);
+        await writeFile(path2, text3, { flag: "wx" });
+        return file2;
+      }
+      await writeAtomic(path2, text3, async (staged) => {
+        await chmod(staged, Number(identity2.mode & 0o777n));
+        await recheck(file2);
+        const latest = await lstat3(path2, { bigint: true });
+        if (latest.dev !== identity2.dev || latest.ino !== identity2.ino || !before.equals(await readFile3(path2))) {
+          throw new Error("Team file changed while saving.");
+        }
+      });
+      return file2;
+    }
+    const stem = slug2 ?? teamFileName(teamTitle(checked2.team)).slice(0, -TEAM_SUFFIX.length);
+    for (let index = 1; ; index += 1) {
+      const relative7 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+      await recheck(relative7);
+      try {
+        await writeFile(join6(checkout, relative7), text3, { flag: "wx" });
+        return relative7;
+      } catch (error62) {
+        if (error62.code !== "EEXIST") throw error62;
+      }
+    }
+  });
+}
+var PRESETS_KEY = "presets";
+var StoredPresets = external_exports.strictObject({
+  version: external_exports.literal(1),
+  presets: external_exports.array(external_exports.unknown()),
+  seeded: external_exports.array(external_exports.string().min(1))
+});
+var presetWrites = /* @__PURE__ */ new WeakMap();
+var selections = /* @__PURE__ */ new WeakMap();
+async function withPresetSelection(orca2, work) {
+  const { storage } = orca2;
+  const active = selections.get(storage) ?? /* @__PURE__ */ new Set();
+  selections.set(storage, active);
+  const previous = presetWrites.get(storage) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  active.add(next);
+  try {
+    return await next;
+  } finally {
+    active.delete(next);
+  }
+}
+var PresetStoreError = class extends Error {
+};
+function unpackPresets(value2) {
+  if (value2 == null) return { presets: [], seeded: [] };
+  if (Array.isArray(value2)) return { presets: value2, seeded: [] };
+  const parsed = StoredPresets.safeParse(value2);
+  if (parsed.success) return parsed.data;
+  if (typeof value2 === "object" && "version" in value2 && typeof value2.version === "number" && value2.version !== 1) {
+    throw new PresetStoreError(`The preset store uses unsupported version ${value2.version}. Update Conductor to a version that supports it.`);
+  }
+  const fields2 = parsed.error.issues.map(({ path: path2, message: message3 }) => path2.length ? `${path2.join(".")}: ${message3}` : message3).join("; ");
+  throw new PresetStoreError(`The preset store is malformed (${fields2}). Restore it from a backup before editing presets.`);
+}
+function storedPresetId(entry) {
+  if (entry === null || typeof entry !== "object" || !("id" in entry)) return void 0;
+  const parsed = PresetSchema.shape.id.safeParse(entry.id);
+  return parsed.data;
+}
+async function readPresets(orca2) {
+  const raw = await orca2.storage.get(PRESETS_KEY).catch((cause) => {
+    throw new PresetStoreError(cause instanceof Error ? cause.message : String(cause), { cause });
+  });
+  const { presets } = unpackPresets(raw);
+  return presets.flatMap((entry) => {
+    const parsed = PresetSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+function mutatePresets(orca2, transform2, guard) {
+  const { storage } = orca2;
+  const change = async () => {
+    const stored = unpackPresets(await storage.get(PRESETS_KEY));
+    const presets = [];
+    const originals = /* @__PURE__ */ new Map();
+    const damaged = /* @__PURE__ */ new Map();
+    const damagedIds = /* @__PURE__ */ new Set();
+    for (const [index, raw] of stored.presets.entries()) {
+      const parsed = PresetSchema.safeParse(raw);
+      if (parsed.success) {
+        presets.push(parsed.data);
+        originals.set(parsed.data, raw);
+      } else {
+        damaged.set(index, raw);
+        const id11 = storedPresetId(raw);
+        if (id11 !== void 0) damagedIds.add(id11);
+      }
+    }
+    const update = transform2(presets, stored.seeded, damagedIds);
+    const { deleteId } = update;
+    const deleted = deleteId !== void 0 && (damagedIds.has(deleteId) || presets.some(({ id: id11 }) => id11 === deleteId));
+    if (update.presets || deleted) {
+      const updated = update.presets ?? presets;
+      const remaining = deleted ? updated.filter(({ id: id11 }) => id11 !== deleteId) : updated;
+      const seeded = new Set(stored.seeded);
+      for (const { id: id11 } of presets) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
+      for (const id11 of damagedIds) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
+      const entries = [];
+      const next2 = remaining.values();
+      const push = (preset2) => {
+        if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
+        entries.push(originals.get(preset2) ?? PresetSchema.parse(preset2));
+      };
+      for (let index = 0; index < stored.presets.length; index += 1) {
+        if (damaged.has(index)) {
+          const raw = damaged.get(index);
+          if (deleteId === void 0 || storedPresetId(raw) !== deleteId) entries.push(raw);
+        } else {
+          const preset2 = next2.next();
+          if (!preset2.done) push(preset2.value);
+        }
+      }
+      for (const preset2 of next2) push(preset2);
+      const commit = async () => {
+        if (!isDeepStrictEqual2(stored, unpackPresets(await storage.get(PRESETS_KEY)))) {
+          throw new PresetStoreError("Presets changed while saving. Reload and retry.");
+        }
+        await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+      };
+      if (guard) await guard(orca2, presets, remaining, commit);
+      else await commit();
+    }
+    return update.result;
+  };
+  const previous = Promise.allSettled([presetWrites.get(storage), ...selections.get(storage) ?? []]);
+  const next = previous.then(change);
+  presetWrites.set(storage, next);
+  const clear = () => {
+    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
+  };
+  void next.then(clear, clear);
+  return next;
+}
+function seedPresets(orca2) {
+  return mutatePresets(orca2, (presets, seeded, damagedIds) => {
+    const present = new Set(presets.map(({ id: id11 }) => id11));
+    const unseeded = PRESET_TEAMS.filter(({ id: id11 }) => !seeded.includes(id11));
+    const additions2 = unseeded.filter(({ id: id11 }) => !present.has(id11) && !damagedIds.has(id11));
+    if (additions2.length) {
+      const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      return { result: void 0, presets: [...presets, ...additions2.map(({ id: id11, team }) => ({ id: id11, team: structuredClone(team), updatedAt }))] };
+    }
+    return { result: void 0, presets: unseeded.length ? presets : void 0 };
+  });
+}
+async function teamOfLead(orca2, lead) {
+  const source = lead.source;
+  if (source.kind === "file") {
+    const parsed = parseTeam(await readFile3(join6(lead.path, source.file), "utf8").catch(() => ""));
+    if (parsed.ok) return { team: parsed.team, source: source.file };
+    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
+  }
+  if (source.kind === "preset") {
+    const presets = await readPresets(orca2).catch((error62) => {
+      if (!(error62 instanceof PresetStoreError)) throw error62;
+      return null;
+    });
+    if (!presets) return { team: lead.team, source: "an unreadable preset store (using the copy taken when the session started)" };
+    const preset2 = presets.find((entry) => entry.id === source.presetId);
+    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: `the preset "${teamTitle(preset2.team)}"` };
+    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
+  }
+  return { team: lead.team, source: "the team chosen when the session started" };
+}
+var AmbiguousPresetError = class extends Error {
+};
+function namedTeamFile(files, wanted) {
+  const folded = wanted.toLowerCase();
+  const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
+  return files.find((entry) => entry.file === wanted || entry.file.toLowerCase() === wantedFile) ?? files.find((entry) => entry.title.toLowerCase() === folded);
+}
+async function resolveNamedTeam(orca2, root, name3, defaultTeam) {
+  const files = (await teamFiles(root)).filter((entry) => entry.team);
+  const wanted = (name3 || defaultTeam).trim();
+  if (wanted) {
+    const file2 = namedTeamFile(files, wanted);
+    if (file2) return { team: file2.team, source: { kind: "file", file: file2.file } };
+  }
+  if (!wanted && files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
+  const presets = await readPresets(orca2);
+  if (wanted) {
+    const preset2 = matchPreset(presets, wanted);
+    if (typeof preset2 === "string") throw new AmbiguousPresetError(preset2);
+    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
+    if (name3) return null;
+  }
+  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
+  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
+  return null;
+}
+
+// src/worker/board-uitest.ts
+async function projectTeams(root) {
+  const teams = [];
+  let files;
+  try {
+    files = await teamFiles(root);
+  } catch (error62) {
+    if (!(error62 instanceof TeamDirectoryReadError)) throw error62;
+    return { teams, incomplete: true };
+  }
+  for (const { team, title: title2 } of files) {
+    if (team) teams.push({ name: title2, roles: team.roles });
+  }
+  return { teams, incomplete: teams.length !== files.length };
+}
+async function checkTesterChange(root, command) {
+  const patch2 = command.patches.find(({ path: path2 }) => path2[0] === "uitest" && path2[1] === "testers");
+  if (!patch2) return;
+  const current = await readFactorySettings(root);
+  if (!current.ok) throw new Error(current.error.message);
+  const settings = resolveM6Settings(current.settings).uitest;
+  const next = allTesters({ ...settings, testers: "remove" in patch2 ? [] : patch2.value });
+  const removed = allTesters(settings).filter((old) => !next.some((t) => t.id === old.id && t.kind === old.kind && (!old.on || t.on)));
+  if (!removed.length) return;
+  const { teams, incomplete } = await projectTeams(root);
+  if (incomplete) throw new Error("Could not check which teams use UI testers. Check the project’s team files.");
+  for (const { id: id11 } of removed) {
+    if (testerUses(teams, id11).length) throw new Error("A team uses this UI tester. Change its picks before hiding or removing it.");
+  }
+}
+async function uiTestView(root, settings, scan, catalog2, list) {
+  const { teams, incomplete } = await projectTeams(root);
+  const commands = list?.ok ? list.commands.filter((c) => c.scope === null).map(({ id: id11, name: name3 }) => ({ id: id11, name: name3, kind: "terminal" })) : null;
+  const states = Object.values(scan?.agents ?? {});
+  const readable = (kind2) => scan?.scannedAt && scan.cli === "ok" && states.some((a) => a?.[kind2] === "ok") && !states.some((a) => a?.[kind2] === "unreadable");
+  const skills = readable("skills") && catalog2?.skills ? { names: catalog2.skills.filter((s) => isUiDriver(s.name, "skill")).map((s) => s.name) } : null;
+  const fallback = states.some((a) => a?.mcp === "off") && !states.some((a) => a?.mcp === "unreadable") && catalog2?.mcp?.length;
+  const mcp = (readable("mcp") || fallback) && catalog2?.mcp ? { names: catalog2.mcp.filter((s) => isUiDriver(s.name, "mcp", s.summary)).map((s) => s.name) } : null;
+  const everyone = [.../* @__PURE__ */ new Set([...KNOWN_AGENTS, ...catalog2?.agents.map((a) => a.id) ?? [], ...teams.flatMap((team) => team.roles.map((r) => r.agent))])];
+  const testers = allTesters(settings).map(({ id: id11, kind: kind2, on }) => {
+    const row3 = { id: id11, kind: kind2, name: id11, offered: on, usedBy: testerUses(teams, id11), agents: everyone, unavailableFor: [] };
+    if (kind2 === "orca") {
+      const name3 = BUILTIN_TESTERS.find((t) => t.id === id11).name;
+      return id11 === "orca-browser" ? { ...row3, name: name3, ref: "Comes with Orca · orca-cli skill", best: "Web apps", what: "Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots.", note: "Nothing to install. The default for web apps." } : { ...row3, name: name3, ref: "Comes with Orca · computer-use skill", best: "Desktop apps, Chrome or Safari windows", what: "Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots.", note: COMPUTER_USE_NOTE };
+    }
+    if (kind2 === "command") return { ...row3, name: commands?.find((c) => c.id === id11)?.name ?? id11, ref: "Settings › Commands", best: "Repeatable pass or fail", what: "Runs the project’s test command and checks its exit code." };
+    const skill = kind2 === "skill";
+    const field = skill ? "skills" : "mcp";
+    const entry = catalog2?.[field]?.find((e) => e.name === id11);
+    const agents = [];
+    const unavailableFor = [];
+    if (catalog2 && entry && scan?.scannedAt && scan.cli === "ok") {
+      for (const { id: agent } of catalog2.agents) {
+        const status = scan.agents[agent === "opencode2" ? "opencode" : agent]?.[field];
+        if (status !== "ok" || catalog2.unknownAgents?.[field]?.includes(agent) || entry.unknownFor?.includes(agent)) continue;
+        if (entry.agents.includes(agent)) agents.push(agent);
+        else unavailableFor.push(agent);
+      }
+    }
+    return {
+      ...row3,
+      agents,
+      unavailableFor,
+      ref: skill ? "Settings › Skills" : "orca mcp list",
+      best: /desktop/i.test(id11) ? "Desktop apps" : "Web apps",
+      what: skill ? "The agent follows this skill to test the app." : "The agent calls this server’s tools to test the app."
+    };
+  });
+  return { settings, testers, skills, mcp, commands, recordingAvailable: RECORDING_AVAILABLE, ...incomplete && { usageIncomplete: true } };
+}
+
+// src/shared/gates.ts
+function gatePurpose(block2) {
+  return block2.kind === "gate" ? block2.purpose : void 0;
+}
+function approvalKindFor(purpose) {
+  return purpose === "plan" ? "plan" : "gate";
+}
+function gateRequiresApproval(block2, settings) {
+  return gatePurpose(block2) !== "plan" || settings.planApproval;
+}
+function reworkState(flow, target5, settings, blockMax, linkMax) {
+  const key6 = qualifiedBlockKey(target5);
+  const limit = resolveReworkLimit(linkMax, blockMax, settings.reworkLimit);
+  const used = flow?.tries[key6] ?? 0;
+  const extra = flow?.extraRounds[key6] ?? 0;
+  return { limit, extra, used, nextRound: used + 1, pastLimit: used >= limit };
+}
+function sameBlock(a, b) {
+  return a.workstream === b.workstream && a.block === b.block;
+}
+function canFollow(flow, attempt, settings, blockMax, linkMax, by = "machine") {
+  if (by === "owner") return true;
+  const retry2 = flow?.retry;
+  if (retry2?.authorized && retry2.startBypass) {
+    const granted = retry2.continuation;
+    if (sameBlock(granted.target, attempt.target) && granted.kind === attempt.kind && (granted.kind !== "edge" || attempt.kind === "edge" && granted.linkId === attempt.linkId && sameBlock(granted.source, attempt.source))) return true;
+  }
+  return !reworkState(flow, attempt.target, settings, blockMax, linkMax).pastLimit;
+}
+var HOUR_MS = 36e5;
+function elapsed(at3, clockFrom, now2) {
+  const start = Date.parse(at3);
+  return now2 - (clockFrom === null ? start : Math.max(start, Date.parse(clockFrom)));
+}
+function gateTimedOut(block2, visitAt, clockFrom, now2) {
+  return elapsed(visitAt, clockFrom, now2) >= block2.timeoutHours * HOUR_MS;
+}
+function stageTimedOut(settings, visitAt, clockFrom, now2) {
+  return elapsed(visitAt, clockFrom, now2) > settings.escalateAfterHours * HOUR_MS;
+}
+function escalationWhy(awaiting, blockLabel) {
+  if (awaiting.code !== "rework-limit" || awaiting.round === void 0 || !blockLabel) return awaiting.reason;
+  const { round } = awaiting;
+  return `${blockLabel} failed ${round} ${round === 1 ? "round" : "rounds"}, the retry limit`;
+}
+function roundLabel(round, limit) {
+  if (round <= limit) return `Round ${round} of ${limit}`;
+  const past = round - limit;
+  return `Round ${round}, ${past === 1 ? "one" : past === 2 ? "two" : past} past the limit`;
+}
+
+// src/shared/skills.ts
+var STAGE_TOOLS = ["codegraph"];
+function skillNameKey(name3) {
+  return name3.slice(name3.lastIndexOf(":") + 1).trim().toLowerCase();
+}
+function canRead(scan, agent, kind2) {
+  return !!scan?.scannedAt && scan.cli === "ok" && scan.agents[agent]?.[kind2 === "skill" ? "skills" : "mcp"] === "ok";
+}
+function skillStatus(scan, agent, name3, kind2 = "skill") {
+  if (!scan || !canRead(scan, agent, kind2)) return "unknown";
+  const key6 = skillNameKey(name3);
+  const entry = scan.entries.find((row3) => row3.kind === "mcp" === (kind2 === "mcp") && skillNameKey(row3.name) === key6);
+  if (entry?.agents.includes(agent)) return "found";
+  if (kind2 === "mcp") return entry ? "missing" : "unknown";
+  if (STAGE_TOOLS.some((tool) => tool === key6)) {
+    return canRead(scan, agent, "mcp") && scan.entries.some((row3) => row3.kind === "mcp" && skillNameKey(row3.name) === key6 && row3.agents.includes(agent)) ? "found" : "unknown";
+  }
+  return scan.sharedSkillNames.some((shared) => skillNameKey(shared) === key6) ? "unknown" : "missing";
+}
+function roleSkillWarnings(scan, role2) {
+  return {
+    skill: (role2.skills?.names ?? []).filter((name3) => skillStatus(scan, role2.agent, name3) === "missing"),
+    mcp: (role2.mcp?.names ?? []).filter((name3) => skillStatus(scan, role2.agent, name3, "mcp") === "missing")
+  };
+}
+var displayAgents = new Map(Object.entries({ claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" }));
+function stageSkillProblems(scan, block2, team, { stageCheck = "escalate", replacement = false, stale: stale7 = false } = {}) {
+  if (!block2.skills.length) return { stop: null, warnings: [] };
+  const agents = /* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)]);
+  const unreadable3 = new Set([...agents].filter((agent) => !canRead(scan, agent, "skill")));
+  const warnings = /* @__PURE__ */ new Set();
+  const missingSkills = /* @__PURE__ */ new Set();
+  for (const name3 of block2.skills) {
+    let missing = 0;
+    for (const agent of agents) {
+      if (unreadable3.has(agent)) continue;
+      const status = skillStatus(scan, agent, name3);
+      if (status === "missing") missing++;
+      if (status === "unknown") warnings.add(`could not check ${name3}`);
+    }
+    if (missing === agents.size && !stale7 && !replacement && stageCheck === "escalate") {
+      return { stop: `Stage ${block2.title}: skill ${name3} is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`, warnings: [] };
+    }
+    if (missing) missingSkills.add(name3);
+  }
+  for (const role2 of team.roles) {
+    const roleWarnings = roleSkillWarnings(scan, role2);
+    for (const name3 of roleWarnings.skill) missingSkills.add(name3);
+    for (const name3 of roleWarnings.mcp) warnings.add(`${name3} is turned off for ${displayAgents.get(role2.agent) ?? role2.agent} in Orca`);
+  }
+  for (const agent of unreadable3) warnings.add(`could not check ${displayAgents.get(agent) ?? agent}`);
+  if (stale7) warnings.add("skills scan is older than 30 minutes");
+  return {
+    stop: null,
+    warnings: missingSkills.size ? [`with skills not installed on this Mac: ${[...missingSkills].join(", ")}`, ...warnings] : [...warnings]
+  };
+}
+function buildSkillsGivenTo(projectId3, teams, flows) {
+  const uses = /* @__PURE__ */ new Map();
+  function add(names, use) {
+    for (const key6 of new Set(names.map(skillNameKey))) {
+      const list = uses.get(key6);
+      if (list) list.push(use);
+      else uses.set(key6, [use]);
+    }
+  }
+  for (const { file: file2, team } of teams) {
+    for (const role2 of team.roles) {
+      add([...role2.skills?.names ?? [], ...role2.mcp?.names ?? []], {
+        label: `${team.name || file2} · ${role2.name}`,
+        route: { tab: "teams", projectId: projectId3, team: file2 }
+      });
+    }
+  }
+  for (const { id: id11, flow } of flows) {
+    for (const block2 of flow.blocks) {
+      if (block2.kind === "team") add(block2.skills, {
+        label: `stage ${block2.title}`,
+        route: { tab: "workstreams", projectId: projectId3, workstream: id11, block: block2.id }
+      });
+    }
+  }
+  return Object.fromEntries(uses);
+}
+
+// src/shared/capabilities.ts
+var ENFORCEMENT = {
+  claude: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } },
+  default: { chat: { skills: "advice", mcp: "advice" }, terminal: { skills: "advice", mcp: "advice" } }
+};
+function capabilityPlan(role2, facts) {
+  const surface = surfaceOf(role2);
+  const plan = (kind2) => {
+    const setting = role2[kind2];
+    const added = facts.added?.[kind2];
+    if (!setting && !added?.length) return { mode: "own", level: "own", names: [], note: null };
+    const mode = setting?.mode ?? "own";
+    const own2 = setting?.names ?? [];
+    const combined = added?.length ? [...own2, ...added.filter((name3) => !own2.some((n) => skillNameKey(n) === skillNameKey(name3)))] : own2;
+    const catalog2 = facts[kind2];
+    const names = combined.map((name3) => {
+      if (!catalog2 || facts.unknownAgents?.[kind2]?.includes(role2.agent)) return { name: name3, usable: true };
+      const key6 = skillNameKey(name3);
+      const found = catalog2.find((entry) => skillNameKey(entry.name) === key6);
+      if (!found) return kind2 === "mcp" || STAGE_TOOLS.some((tool) => tool === key6) ? { name: name3, usable: true } : { name: name3, usable: false, reason: "not found by Orca" };
+      if (found.unknownFor?.includes(role2.agent)) return { name: name3, usable: true };
+      if (!found.agents.includes(role2.agent)) return { name: name3, usable: false, reason: `not available for ${role2.agent}` };
+      return { name: name3, usable: true };
+    });
+    const unusable = names.filter((entry) => !entry.usable).map((entry) => entry.name);
+    const level = mode === "only" ? (ENFORCEMENT[role2.agent] ?? ENFORCEMENT.default)[surface][kind2] : "advice";
+    return { mode, level, names, note: unusable.length ? `Not available for ${role2.agent}: ${unusable.join(", ")}.` : null };
+  };
+  return { skills: plan("skills"), mcp: plan("mcp") };
+}
+
+// src/shared/prompt.ts
+var T = LEAD_TOOLS;
+var M = MEMBER_TOOLS;
+function capabilityLines(role2) {
+  const plan = role2.capabilities ?? capabilityPlan({ ...role2, agent: role2.agent ?? "" }, { skills: null, mcp: null });
+  const line = (label, setting) => {
+    if (setting.level !== "advice" || !setting.names.length) return "";
+    const names = setting.names.map((entry) => entry.name).join(", ");
+    return setting.mode !== "only" ? `${label[0].toUpperCase()}${label.slice(1)} for this role: use ${names} when they fit your task.` : `Use only these ${label}: ${names}. Do not load or call other ${label}.`;
+  };
+  return [line("skills", plan.skills), line("MCP servers", plan.mcp)].filter(Boolean);
+}
+function teamTable(team) {
+  if (!team.roles.length) return ["No fixed roles: assign work to the candidate members below, by their descriptions."];
+  if (usesStart(team)) return [
+    "| Role | Agent/model | Folders | Starts |",
+    "| --- | --- | --- | --- |",
+    ...team.roles.map((role2) => {
+      const start = startOf(role2);
+      const starts = start.kind === "condition" ? `when: ${start.text} (${start.check === "jev" ? "you judge it" : `the plugin runs command ${start.command}; if it cannot, you decide`})` : start.kind === "after" ? startSummary(start) : "lead decides";
+      return `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} | ${starts} |`;
+    })
+  ];
+  return [
+    "| Role | Agent/model | Folders |",
+    "| --- | --- | --- |",
+    ...team.roles.map((role2) => `| ${role2.name} | ${runtimeLabel(role2)} | ${role2.folders.length ? role2.folders.join(", ") : "(any)"} |`)
+  ];
+}
+function candidateList(team) {
+  return team.candidates.flatMap((candidate) => [
+    `- ${candidate.name} (${runtimeLabel(candidate)})`,
+    ...candidate.notes.trim() ? candidate.notes.trim().split("\n").map((line) => `  ${line.trim()}`).filter((line) => line.trim()) : ["  (no description: a general member; give it work its model suits)"]
+  ]);
+}
+var MODE_LINE = {
+  auto: "auto: pick team or delegation mode for each request.",
+  team: "team: every request goes through intake and a team run.",
+  delegation: "delegation: split each request and delegate the parts.",
+  none: "none: no collaboration. Do the work yourself and start no members."
+};
+function commandUsage() {
+  return [
+    `## The ${TEAM_BIN} command`,
+    `You reach the team only through the \`${TEAM_BIN}\` command, which the plugin put on your PATH. Run it with your shell tool: \`${TEAM_BIN} <command> '<json>'\`, or pass the JSON on stdin for long text:`,
+    "```sh",
+    `${TEAM_BIN} delegate <<'JSON'`,
+    `{"tasks":[{"role":"api","task":"..."}]}`,
+    "JSON",
+    "```",
+    `\`${TEAM_BIN} help\` lists the commands and \`${TEAM_BIN} help <command>\` shows the fields of one. Messages for you (and plans waiting for you) are added to the output of any ${TEAM_BIN} command you run, so read the whole output.`,
+    `\`${T.plan}\` imports a saved plan or prints the writer template.`
+  ];
+}
+function modeRules() {
+  return [
+    "## Choosing the mode",
+    `Before you act on a request, run \`${T.status}\`. It reports the session's current mode (the user can switch it), the team, the roles you formed and any run in progress. Follow the mode it reports:`,
+    "- team or delegation: use that mode.",
+    `- none: do the work yourself, like a single agent; never start members (\`${T.delegate}\` and \`${T.kickoff}\` are refused).`,
+    `- auto: pick team or delegation for the request. Team mode fits when ${MODE_SPECS.team.fit}. Delegation mode fits when ${MODE_SPECS.delegation.fit}. Say in one line which mode you picked and why. When the user names a mode, use it. The first run you start fixes the session to that mode for good, so choose deliberately; until then you may answer yourself.`,
+    "Answer yourself, without starting members, when the request is a question about the team or its results, or too small to split."
+  ];
+}
+function formingRules() {
+  return [
+    "## Assigning work to candidates",
+    "- A candidate is a model, not a job: nothing about it is fixed except what its description says. Give each piece of work to the candidate whose description says it is good at or suited for that kind of work, and weigh cost and speed when the description gives them. A candidate without a description is a general member: give it work its model is suited for.",
+    "- Treat what a description says a candidate must not do as a hard rule: never give it that work, also not as part of a larger task. When no candidate fits a piece of work, do it yourself or tell the user.",
+    `- Give work to a candidate under a job name: in \`${T.delegate}\` or a team task, set role to a short lowercase name for the job (such as api, tester or docs) and candidate to the candidate that does it. The role is formed for this session on that candidate, with its description as notes, and its member is named after the role. Use the same role name for later work on the same job. A candidate's own name is not a role.`,
+    `- To give a role its own instructions or folders, or move it to another candidate, use \`${T.role}\`: a short lowercase name, the candidate, instructions and folders. A role can only run on a candidate's agent and model.`,
+    "- Fixed roles stay available next to the candidates. When you split work, say in one line which candidate gets what and why, citing its description."
+  ];
+}
+var outcomeRule = 'Before you close, drop every task you will not finish, each with a one-line reason (`state` "dropped" and `feedback`), so the outcome recorded from the board is honest. Give a closing `note` and record one `criteria` verdict per acceptance line with its one-based `index`, `met` (true, false, or null if not checked), and short `evidence`. If the result does not meet the brief, pass `outcome` (partial, failed or cancelled) and a `note` saying why; otherwise the plugin records the outcome from the board.';
+function delegationRules(team) {
+  const noFit = team.candidates.length ? "Otherwise give it to the candidate whose description fits it." : "Use the role `helper` only when no role fits; it runs on your own agent and model.";
+  return [
+    `## Delegation mode (${MODE_SPECS.delegation.pattern})`,
+    "You split the request, members work alone and report only to you, you sum up.",
+    `1. Split the request into parts and give each part to the role that owns it, by its folders and notes. ${noFit}`,
+    `2. Run \`${T.delegate}\` once with all the parts. A member sees only its own task, not the user's request or the other members, so make each task self-contained: context, files, acceptance criteria and what to report back.`,
+    "3. Give parts that touch the same files to one role, or delegate the second after the first has finished.",
+    ...usesStart(team) ? ["   A role with a start condition is refused until it holds; delegate it in a later batch, or release it with `startNow`."] : [],
+    `4. End your turn: never sit in a command waiting for members. The plugin messages you when every member has finished, when a member writes to you or needs the user (a permission prompt). Then run \`${T.wait}\`, which returns at once with the results. When a result is incomplete or wrong, follow up with \`${T.send}\` and end your turn again.`,
+    "5. Report what each role did, what was checked and what is left. Your reply after collecting the results is recorded as the batch's summary.",
+    `6. When you close the run with \`${T.close}\`: ${outcomeRule}`
+  ];
+}
+function teamRules(team) {
+  return [
+    `## Team mode (${MODE_SPECS.team.pattern})`,
+    "You are the team's liaison and lead. You work out the requirement with the user, plan the work as tasks on a shared task board, approve and check the members' work, and integrate the result. Never pass the user's message on as it is.",
+    "1. Intake: restate the request in your own words and ask what you need to know: scope, acceptance criteria, constraints, priorities, which roles should take part. Ask at most five questions at a time. During intake, do not start members and do not change files; reading the repository is fine.",
+    `2. Brief and plan: for a named plan, import it with \`${T.plan} '{"path":"docs/plans/<name>.md"}'\` (include the phase and entry when needed). Show the returned brief and task plan to the owner, ask for confirmation, and end your turn. If the brief was already imported at launch, show it without importing again.`,
+    `   To draft a plan instead, write \`docs/plans/<name>.md\` from \`${T.plan} '{"action":"template"}'\`, obtain the review the plan requires, and import the saved plan. Saving the plan is not committing it. Don't retype an imported plan with \`${T.brief}\`.`,
+    `   For an ordinary non-template brief, write the brief (title, goal, requirements, acceptance criteria, constraints, out of scope) and break the work into tasks: a title, details saying what done means, the role that should do it (or none for anyone), the earlier tasks it waits for, and the files it will change. Set planApproval when the user wants to approve how members go about their tasks. Record it all with \`${T.brief}\`, show the brief and the tasks to the user, ask them to confirm or correct, and end your turn.`,
+    `3. Only after the user replies to confirm it, run \`${T.kickoff}\` with \`userConfirmation\` set to their confirming words, quoted exactly. The plugin checks that the user sent them after the brief was recorded (the user may also press Confirm in the Conductor panel). After a correction, record an ordinary brief again with \`${T.brief}\`; for a template plan, edit it, renew the required review, and reimport.`,
+    `   If the owner gives you a Conductor approval ID for an imported plan, pass it as \`approvalId\` to \`${T.kickoff}\` instead of quoting a reply. Only the owner can grant approval; never try to grant it yourself or ask the owner for a terminal approval code.`,
+    `   Exception: if the worker issued a marked factory stage with its own brief, use \`${T.kickoff}\` without a quote or approval ID. The worker checks exact stage authority and the recorded board; do not reimport or replace either.`,
+    `   Before dispatching work with a projected level-5 risk, including at \`${T.kickoff}\`, stop and ask the owner for risk-specific approval. Kickoff confirmation alone is not approval for the risk. Tell the affected member about the owner's explicit approval before it acts.`,
+    "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
+    ...usesStart(team) ? [`   A role with a start condition gets no member and no task until its condition holds. Do not give its work to another role. The plugin starts it as soon as the roles it waits for meet the required Done or Passed result. For a condition you judge, read the board; when it holds, run \`${T.tasks} '{"startNow":["<role>"]}'\`. When you have checked a role's done tasks against the brief, run \`${T.tasks} '{"accept":["T3"]}'\`: the plugin then closes that role's idle tab and starts a new member if the role gets more work.`] : [],
+    `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
+    `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
+    `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`,
+    `   Exception: a worker-issued factory stage has no user to accept the result. After you have integrated and checked it (step 6), run \`${T.close}\` yourself without waiting for a reply, with the honest outcome: pass \`outcome\` and a \`note\` if any acceptance criterion is not met. The worker moves the item on from the closed run.`
+  ];
+}
+function orchestratorPrompt(team, source) {
+  const notes = team.roles.filter((role2) => role2.instructions.trim()).map((role2) => `- ${role2.name}: ${role2.instructions.trim()}`);
+  return [
+    "You are the lead of an agent team in Orca. The user talks to you; the team's members work for you, each in its own agent in your workspace: a chat (Orca's graphical client) or a terminal, as the team says.",
+    team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
+    `The team comes from ${source}.`,
+    "",
+    ...commandUsage(),
+    "",
+    "## Team",
+    ...teamTable(team),
+    "The plugin starts members for you, on their role's agent and model, in your workspace.",
+    ...notes.length ? ["", "## Role notes", ...notes] : [],
+    ...team.candidates.length ? ["", "## Candidate members (the pool)", ...candidateList(team), "", ...formingRules()] : [],
+    "",
+    "## Collaboration mode",
+    `Configured mode: ${MODE_LINE[team.mode]}`,
+    "",
+    ...modeRules(),
+    "",
+    ...delegationRules(team),
+    "",
+    ...teamRules(team),
+    "",
+    "## Rules",
+    `- Start and message members only with \`${TEAM_BIN}\`. Never start them yourself with \`orca agent launch\`, \`orca orchestration\`, sub-agents or other tools: \`${TEAM_BIN}\` gives each role its own agent, model and place on the team's dashboard.`,
+    `- If \`${TEAM_BIN}\` is not found or says the plugin is not running, tell the user that the Conductor plugin is not available and stop. Do not work around it.`,
+    "- Keep members inside their folders. When a member is blocked (a permission prompt or an error), tell the user which role and why."
+  ].filter((line, index, lines) => line !== "" || lines[index - 1] !== "").join("\n");
+}
+var LAUNCH_PROMPT_END = "with their confirming words.";
+function leadStartPrompt(team, source, request2, pending) {
+  const head = `${PLUGIN_MESSAGE_PREFIX} You are the lead of the agent team "${team.name || source}". Run \`${T.status}\` now: it prints your standing instructions, the team and the collaboration mode. Follow them for the whole session; start and message members only through \`${TEAM_BIN}\`.`;
+  if (pending) {
+    return [
+      head,
+      `The user's request:
+${request2.trim()}`,
+      `${pending.plan ? "An imported plan" : "A draft brief"} is already recorded. Show this brief and task plan to the owner, ask them to confirm or correct it, and end your turn. Do not start members or record a new brief.`,
+      briefText({ ...pending.brief, userConfirmation: "" }),
+      "Task plan:",
+      pending.tasks.map((task, index) => `${index + 1}. ${task.title} (${task.role ?? "anyone"})${task.after?.length ? ` · after ${task.after.join(", ")}` : ""}${task.files?.length ? ` · files: ${task.files.join(", ")}` : ""}${task.detail ? `
+   ${task.detail}` : ""}`).join("\n"),
+      `Roles: ${pending.roles.join(", ")} · rounds: ${pending.rounds}${pending.planApproval ? " · plans need your approval" : ""}`,
+      `After the owner replies to confirm, run \`${T.kickoff}\` ${LAUNCH_PROMPT_END}`
+    ].join("\n\n");
+  }
+  return request2.trim() ? `${head}
+
+The user's request:
+${request2.trim()}` : `${head}
+
+Then reply with a short summary of the team (roles and candidates with agent/model) and the mode, and say you are ready for a request. Do not start members yet.`;
+}
+function memberSystemPrompt(team, role2) {
+  return [
+    `You are the "${role2.name}" member of an agent team in Orca. Your work comes from the team's lead, not from the user directly.`,
+    team.goal.trim() ? `Team goal: ${team.goal.trim()}` : "",
+    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}. Stay inside them unless a task says otherwise.` : "You have no folder limit, but keep to what your task asks.",
+    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
+    ...capabilityLines(role2),
+    `You reach the team only through the \`${TEAM_BIN}\` command on your PATH (\`${TEAM_BIN} <command> '<json>'\`, or the JSON on stdin; \`${TEAM_BIN} help\` lists the commands). Messages for you are added to the output of any ${TEAM_BIN} command you run.`,
+    `Each message from the lead says what kind of run it is: a delegation task, which you do alone and finish with \`${M.report}\`, or a team run with a shared task board and message board, which you use through \`${M.read}\`, \`${M.task}\`, \`${M.post}\` and \`${M.claim}\`.`
+  ].filter(Boolean).join("\n");
+}
+function currentCapabilityAdvice(role2) {
+  return ["These current role capabilities replace any earlier UI tester advice.", ...capabilityLines(role2)].join(" ");
+}
+function roleHeader(role2) {
+  return [
+    `Your role in this session: ${role2.name}.`,
+    role2.instructions.trim() ? `Role notes: ${role2.instructions.trim()}` : "",
+    role2.folders.length ? `Your folders: ${role2.folders.join(", ")}.` : "",
+    ...capabilityLines(role2)
+  ].filter(Boolean).join(" ");
+}
+function delegationTaskPrompt(run, task, role2) {
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Delegation task from the lead (run ${run.id}).`,
+    "You work on this task alone. You don't see the other members' tasks and they don't see yours; only the lead reads your result.",
+    "",
+    "## Task",
+    task.trim(),
+    "",
+    "## When you finish",
+    `Report with \`${M.report}\` (JSON field \`result\`: what you changed (files), how you checked it, and anything left or blocked, at most 300 words), then end your turn. If you can't run it, end with that report as your reply.`,
+    ...role2 && waitingOnRole(run, role2).some((wait) => wait.result === "passed") ? [`Others wait for your result as Passed: include verdict pass or fail in your report (\`${M.report} '{"result":"...","verdict":"pass"}'\`).`] : []
+  ].join("\n");
+}
+function rosterLines(roster) {
+  return roster.map((role2) => `- ${role2.name}: folders ${role2.folders.length ? role2.folders.join(", ") : "(any)"}${role2.instructions.trim() ? ` · ${role2.instructions.trim()}` : ""}`);
+}
+var sameRole2 = (a, b) => (a ?? "").toLowerCase() === b.toLowerCase();
+function taskBrief(task) {
+  return [task.id + ": " + task.title, task.detail, task.files.length ? `Files: ${task.files.join(", ")}` : "", task.feedback ? `Sent back before: ${task.feedback}` : ""].filter(Boolean).join("\n");
+}
+function verdictInstruction(run, roles) {
+  return roles.some((role2) => waitingOnRole(run, role2).some((wait) => wait.result === "passed")) ? [`Others wait for your result as Passed: finish each task with verdict pass or fail (\`${M.task} '{"action":"done","id":"T3","result":"...","verdict":"pass"}'\`).`] : [];
+}
+function boardProtocol(run, role2) {
+  return [
+    `- Run \`${M.read}\` first: it shows the brief, the task board and the posts.`,
+    `- Claim a task with \`${M.task} '{"action":"claim"}'\` (add "id" for a given one) before you start it. A task that waits for others can't be claimed until they are done. Claiming a task claims its files too.`,
+    ...run.planApproval ? [`- This run needs plan approval: after claiming a task, submit your plan (action "plan", id, text: what you will change and how you will check it) and end your turn. You are woken when the lead approves it or sends it back; only do the work once it is approved.`] : [],
+    `- When a task is finished, mark it done (action "done", id, result: what you changed and how you checked it). Then take the next ready task: tasks for your role first, then tasks for anyone.`,
+    ...verdictInstruction(run, [role2, ...coveredRoles(run, role2)]).map((line) => `- ${line}`),
+    `- Work you find that someone else should do: add a task (action "add", with its role). A task you can't finish: put it back (action "release") and say why on the board.`,
+    `- Before editing files outside your tasks' files, claim them with \`${M.claim}\`. A path another member holds is refused: ask them on the board.`,
+    `- Messages: post with \`${M.post}\` and set \`to\` to roles, a member's title (such as api 2), "lead" or "${TO_ALL}". Messages for you arrive in the output of any ${TEAM_BIN} command you run, and wake you when you are idle. Answer questions addressed to you.`,
+    `- When no ready task is left for you, post "done" with a short summary and end your turn. The plugin wakes you when a task opens up for you.`
+  ];
+}
+function teamKickoffPrompt(run, brief, roster, role2, header = "") {
+  const gate2 = openRole(run);
+  const mine = run.tasks.filter((task) => taskReady(run, task) && (task.role === null || gate2(task.role) && servesRole(run, role2.name, task.role)));
+  const covers = coveredRoles(run, role2.name);
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} started (round ${run.round} of ${run.rounds}). The user and the lead agreed this brief:`,
+    "",
+    briefText(brief),
+    "",
+    "## Members in this run",
+    ...rosterLines(roster),
+    `You are "${role2.name}".${header ? ` ${header}` : ""}`,
+    ...covers.length ? [`You also cover ${covers.join(", ")} in this run: tasks for ${covers.length === 1 ? "that role are" : "those roles are"} yours too, and its role notes are in your standing instructions.`] : [],
+    "",
+    "## The task board",
+    taskBoardText(run),
+    mine.length ? `Ready for you now: ${mine.map((task) => task.id).join(", ")}.` : "No task is ready for you yet; read the board, help where asked, and you are woken when one opens up.",
+    "",
+    "## How the team works",
+    ...boardProtocol(run, role2.name)
+  ].join("\n");
+}
+function coveredRoles(run, role2) {
+  return Object.entries(run.tabs ?? {}).filter(([, home2]) => sameRole2(home2, role2)).map(([alias]) => alias);
+}
+function assignmentPrompt(run, task, header = "") {
+  const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole2(task.role, member.role));
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
+    "",
+    taskBrief(task),
+    "",
+    run.planApproval ? `Submit your plan for it (\`${M.task}\`, action "plan") and end your turn; do the work once the lead approves it.` : `Do it, then mark it done (\`${M.task}\`, action "done", with what you changed and how you checked it). Then take the next ready task, or post "done" and end your turn when none is left.`,
+    ...verdictInstruction(run, task.role ? [task.role] : run.members.filter((member) => member.agentId === task.owner).map((member) => member.role)),
+    `Read the board first (\`${M.read}\`) if you need the brief or what others did.`
+  ].join("\n");
+}
+function verdictLine(task) {
+  return task.plan?.status === "approved" ? `The lead approved your plan for ${task.id} "${task.title}"${task.plan.feedback ? `: ${task.plan.feedback}` : "."} Do the task now, then mark it done (\`${M.task}\`, action "done").` : `The lead sent back your plan for ${task.id} "${task.title}": ${task.plan?.feedback ?? ""} Revise it and submit it again (\`${M.task}\`, action "plan").`;
+}
+function planReviewedPrompt(run, tasks) {
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}: the lead decided on your plan${tasks.length === 1 ? "" : "s"}.`,
+    ...tasks.map((task) => `- ${verdictLine(task)}`),
+    "",
+    `When that is done, take the next ready task, or post "done" and end your turn.`
+  ].join("\n");
+}
+function taskReminderPrompt(run, tasks) {
+  const ids = tasks.map((task) => `${task.id} "${task.title}"`).join(", ");
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}: your turn ended while you still hold ${ids}.`,
+    `- Finished it: mark it done (\`${M.task}\`, action "done", id, result: what you changed and how you checked it).`,
+    `- Can't finish it: put it back (\`${M.task}\`, action "release", id) and say why on the board (\`${M.post}\`).`,
+    `- Still on it, or waiting for something (an answer, a background command): say what in one line and end your turn. The task stays yours.`
+  ].join("\n");
+}
+function stalledLine(run) {
+  const stalled = stalledTasks(run);
+  if (!stalled.length) return "";
+  const list = stalled.map((task) => `${task.id} (${task.ownerTitle ?? "?"})`).join(", ");
+  return stalled.length === 1 ? `${list} is still held by its owner, which stopped without finishing it: wake the owner with \`${T.send}\`, or take the task off it (\`${T.tasks}\`, state "todo", with role to give it to another role).` : `${list} are still held by owners that stopped without finishing them: wake the owners with \`${T.send}\`, or take the tasks off them (\`${T.tasks}\`, state "todo", with role to give them to another role).`;
+}
+function teamRoundPrompt(run, since) {
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}, round ${run.round} of ${run.rounds}: review.`,
+    `Read the board (\`${M.read} '{"since":${since}}'\`) and the task board. Check the done tasks of the others that touch your area against the brief and each task's details: interfaces, names, data formats and files you both rely on.`,
+    `Send back a task that misses them (\`${M.task}\`, action "reject", id, reason): it goes back to its role with your reason. Answer messages addressed to you, and fix your own tasks if they come back.`,
+    `Then post "done" with what you checked and what you sent back, or "no findings", and end your turn.`
+  ].join("\n");
+}
+function mentionPrompt(run, posts) {
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id}:`,
+    inboxText(posts),
+    "",
+    `Act on what concerns your part. Answer questions with \`${M.post}\` (kind "answer", to the author). Take a ready task if one is yours (\`${M.task}\`), otherwise post "done" with what changed and end your turn.`
+  ].join("\n");
+}
+function leadNoticePrompt(run, fallback = "team-lead") {
+  if (run.mode === "team") {
+    const open10 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const stalled = stalledLine(run);
+    const stuck = stuckRoles(run, { fallback });
+    const waiting = stuck.length ? ` Roles waiting for their start: ${stuck.map(({ role: role2, reason: reason2, text: text3 }) => `${role2} (${reason2}${text3 ? `; condition: ${text3}` : ""})`).join("; ")}. To start one, run \`${T.tasks} '{"startNow":["<role>"]}'\`.` : "";
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open10 ? ` with ${open10} task${open10 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+  }
+  return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
+}
+function leadAttentionPrompt(run, mail, attention) {
+  const lines = [`${PLUGIN_MESSAGE_PREFIX} Run ${run.id} "${run.title}" needs you.`];
+  if (mail.length) lines.push("", inboxText(mail), "", `Answer with \`${T.broadcast}\` or \`${T.send}\`; ask the user first when it changes the requirement.`);
+  if (attention.length) lines.push("", `Waiting for the user (a permission prompt in their terminal or chat): ${attention.map((member) => `${member.title} (${member.role})`).join(", ")}. Tell the user which member needs them; it carries on once they answer.`);
+  lines.push("", "Then end your turn: the plugin messages you again when the run needs you.");
+  return lines.join("\n");
+}
+function planWaitingPrompt(run, task) {
+  return `${PLUGIN_MESSAGE_PREFIX} ${task.ownerTitle ?? "A member"} submitted a plan for ${task.id} "${task.title}" in team run ${run.id}:
+${task.plan?.text ?? ""}
+
+Approve it or send it back with feedback (\`${T.tasks}\`, review), then end your turn: the plugin messages you again when the run needs you.`;
+}
+function modeChangedPrompt(mode, configured) {
+  const now2 = mode ?? configured;
+  return `${PLUGIN_MESSAGE_PREFIX} The user set this session's collaboration mode to ${now2}${mode === null ? " (the team's mode)" : ""}. ${MODE_LINE[now2]} Follow it from the next request; a run already in progress keeps its mode.`;
+}
+function chatNote(bin) {
+  return [
+    `${PLUGIN_MESSAGE_PREFIX} You run as an Orca chat, so \`${TEAM_BIN}\` is not on your PATH. Run it by its full path:`,
+    `  '${bin}' status`,
+    `Team messages from the lead or other members arrive as Orca mail (a message from "Conductor"). Answer with \`${TEAM_BIN}\` tools, such as ${M.report}, not with \`orca orchestration reply\`.`
+  ].join("\n");
+}
+function stallNudgePrompt(silentMinutes, nudge, maxNudges) {
+  return `${PLUGIN_MESSAGE_PREFIX} Stall watch: no team progress for ${silentMinutes} min (nudge ${nudge} of ${maxNudges}). Check the board, unblock or reassign work as needed, and post a status update.`;
+}
+function memberStartPrompt(team, role2, work) {
+  return `${memberSystemPrompt(team, role2)}
+
+${work}`;
+}
+
+// src/shared/planner.ts
+var EXAMPLE = {
+  version: 1,
+  name: "<short team name>",
+  goal: "<the goal>",
+  mode: "auto",
+  lead: { agent: "claude", model: "<optional model id>" },
+  roles: [{ name: "<lowercase role>", agent: "<agent cli>", model: "<optional model id>", folders: ["<relative/path>"], instructions: "<what this role does>" }],
+  candidates: [{ name: "<short handle, may be empty>", agent: "<agent cli>", model: "<optional model id>", notes: "Good at / suited for: …\nCost or speed: …\nDo not give it: …" }]
+};
+function plannerPrompt(goal, file2, known = KNOWN_AGENTS) {
+  const given = goal.trim();
+  const agents = known.join(" ");
+  return [
+    "[conductor] Design an agent team for this project and write it as a team file. A lead runs the team; each member runs in the lead's workspace on its own agent CLI and model.",
+    given ? `Goal: ${given}` : "No goal was given: first read the project (README, layout, main sources) to work out what it is and what work it needs, then write the goal yourself.",
+    "",
+    "## Steps",
+    `1. Check which agent CLIs are installed: \`for a in ${agents}; do command -v $a >/dev/null && echo $a; done\`. Use only installed ones.`,
+    `2. Write the team as JSON to ${file2} (relative to the current directory; create the folder if needed), in exactly this shape:`,
+    "```json",
+    JSON.stringify(EXAMPLE, null, 2),
+    "```",
+    `3. Run \`agent-team check-team ${file2}\` and fix the file until it passes.`,
+    "4. End with one or two sentences on the team and its mode. Change no other file of the project.",
+    "",
+    "## Rules",
+    `- mode: "delegation" (${MODE_SPECS.delegation.pattern}: the lead splits each request and members work alone) when ${MODE_SPECS.delegation.fit}; "team" (${MODE_SPECS.team.pattern}: intake with the user, then a shared task board and review) when ${MODE_SPECS.team.fit}; "auto" to let the lead pick per request; "none" for no members. Prefer "auto" unless the goal clearly calls for one.`,
+    "- Fixed roles own stable areas of the project (folders): 2 to 6, with separate work. Candidates are a pool of models the lead assigns work to by their notes: 2 to 4 that differ in strengths. Use either or both, never neither.",
+    "- model may be empty (the CLI's default); otherwise use a model id that CLI accepts, such as opus / sonnet / haiku for claude."
+  ].join("\n");
+}
+
+// src/worker/limits.ts
+import { createHash as createHash5 } from "node:crypto";
+import { readFile as readFile4, rename as rename2 } from "node:fs/promises";
+import { dirname as dirname4, join as join7 } from "node:path";
+
+// src/shared/limits-phrases.ts
+var BUILTIN_LIMIT_MATCHERS = [
+  // S2 P1 — Claude Code
+  {
+    id: "claude-session-limit",
+    agent: "claude",
+    source: "builtin",
+    scope: "account",
+    text: "You've hit your session limit",
+    match: { pattern: "You've hit your session limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your session limit"
+  },
+  {
+    id: "claude-weekly-limit",
+    agent: "claude",
+    source: "builtin",
+    scope: "account",
+    text: "You've hit your weekly limit",
+    match: { pattern: "You've hit your weekly limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your weekly limit"
+  },
+  {
+    id: "claude-opus-limit",
+    agent: "claude",
+    source: "builtin",
+    scope: "model",
+    text: "You've hit your Opus limit",
+    match: { pattern: "You've hit your Opus limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your Opus limit"
+  },
+  {
+    id: "claude-sonnet-limit",
+    agent: "claude",
+    source: "builtin",
+    scope: "model",
+    text: "You've hit your Sonnet limit",
+    match: { pattern: "You've hit your Sonnet limit" },
+    reset: "clock",
+    cliVersions: "unversioned documentation",
+    verified: false,
+    ref: "https://code.claude.com/docs/en/errors.md#youve-hit-your-session-limit",
+    sample: "You've hit your Sonnet limit"
+  },
+  // S2 P2 — Codex
+  {
+    id: "codex-usage-limit",
+    agent: "codex",
+    source: "builtin",
+    scope: "account",
+    text: "You’ve hit your usage limit",
+    match: { pattern: "You[’']ve hit your usage limit" },
+    reset: "clock",
+    cliVersions: "source revision 58c431d48970",
+    verified: false,
+    ref: "https://github.com/openai/codex/blob/58c431d48970ad6c3cbfba8098be01933634bbf7/codex-rs/protocol/src/error.rs",
+    sample: "You’ve hit your usage limit"
+  },
+  // S2 P3 — Gemini CLI
+  {
+    id: "gemini-usage-limit",
+    agent: "gemini",
+    source: "builtin",
+    scope: "model",
+    text: "Usage limit reached for",
+    match: { pattern: "Usage limit reached for" },
+    reset: "clock",
+    cliVersions: "source revision 35d7eb307023",
+    verified: false,
+    ref: "https://github.com/google-gemini/gemini-cli/blob/35d7eb307023e641a2b744feb4f4f1d6f6ec91ea/packages/cli/src/ui/hooks/useQuotaAndFallback.ts",
+    sample: "Usage limit reached for"
+  },
+  // S2 P4 — OpenCode
+  {
+    id: "opencode-free-limit",
+    agent: "opencode",
+    source: "builtin",
+    scope: "model",
+    text: "Free usage limit reached.",
+    match: { pattern: "Free usage limit reached\\." },
+    reset: "none",
+    cliVersions: "source revision 55249ec4a438",
+    verified: false,
+    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
+    sample: "Free usage limit reached."
+  },
+  {
+    id: "opencode-workspace-limit",
+    agent: "opencode",
+    source: "builtin",
+    scope: "model",
+    text: "Workspace usage limit reached.",
+    match: { pattern: "Workspace usage limit reached\\." },
+    reset: "none",
+    cliVersions: "source revision 55249ec4a438",
+    verified: false,
+    ref: "https://github.com/anomalyco/opencode/blob/55249ec4a438/packages/core/src/session/to-session-error.ts",
+    sample: "Workspace usage limit reached."
+  },
+  // S2 P5 — OMP; the bare subject also appears on retry rows.
+  {
+    id: "omp-account-limit-reset",
+    agent: "omp",
+    source: "builtin",
+    scope: "account",
+    text: "Account usage limit reached; resets in",
+    match: { pattern: "\\baccount usage limit reached; resets in\\s+\\d" },
+    reset: "relative",
+    cliVersions: "source revision b9a42ecc92b3",
+    verified: false,
+    ref: "https://github.com/can1357/oh-my-pi/blob/b9a42ecc92b3e6c02490e3eba175cb0b4670337e/packages/coding-agent/src/modes/controllers/event-controller.ts#L339-L348",
+    sample: "Anthropic account usage limit reached; resets in 2h30m"
+  }
+];
+
 // src/worker/limits.ts
 var RECHECK_MS = 3e3;
 var REFRESH_MS = 3e4;
@@ -25046,8 +25857,8 @@ var fileSchema = external_exports.strictObject({ version: external_exports.liter
 async function readLimitsFile(path2) {
   let raw;
   try {
-    if (!validateFactoryPaths(void 0, dirname3(path2)) || !validateStateFile(path2)) return { ok: true, limits: [] };
-    raw = await readFile2(path2, "utf8");
+    if (!validateFactoryPaths(void 0, dirname4(path2)) || !validateStateFile(path2)) return { ok: true, limits: [] };
+    raw = await readFile4(path2, "utf8");
   } catch (error62) {
     if (error62.code === "ENOENT") return { ok: true, limits: [] };
     return { ok: false, kind: "read_failed", path: path2 };
@@ -25102,8 +25913,8 @@ var DISPLAY_AGENT = { claude: "Claude", codex: "Codex", gemini: "Gemini", openco
 var localClock = (time3) => new Date(time3).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function createLimits(deps) {
   const root = deps.dir ?? conductorStateRoot();
-  const path2 = join5(root, "limits.json");
-  const lockPath = join5(root, "limits-lock");
+  const path2 = join7(root, "limits.json");
+  const lockPath = join7(root, "limits-lock");
   const pending = /* @__PURE__ */ new Map();
   const turns = /* @__PURE__ */ new Map();
   const starts = /* @__PURE__ */ new Map();
@@ -25392,7 +26203,7 @@ function createLimits(deps) {
       if (verdict2 === "match" && start) start.matched = true;
       if (verdict2 === "log-only") turn.logMatcher ??= { agent: session.agent, id: match.matcherId };
       if (verdict2 === "match" && !turn.hit && (!turn.lastQuote || turn.revived && (observation.state === "done" || turn.done?.finished))) {
-        const fingerprint = `${match.matcherId}:${createHash3("sha256").update(match.quote).digest("hex")}`;
+        const fingerprint = `${match.matcherId}:${createHash5("sha256").update(match.quote).digest("hex")}`;
         if (fingerprint !== turn.lastQuote || OUTCOME_FIRST_AGENTS.includes(session.agent) && observation.outcome === "failure") {
           turn.hit = true;
           turn.lastQuote = fingerprint;
@@ -26921,8 +27732,8 @@ function noteGateWait(context, item2, result2) {
 }
 
 // src/worker/start-hold.ts
-import { readFile as readFile7 } from "node:fs/promises";
-import { join as join12 } from "node:path";
+import { readFile as readFile8 } from "node:fs/promises";
+import { join as join13 } from "node:path";
 
 // src/shared/quiet-hours.ts
 function resolveQuietHours(settings) {
@@ -26955,30 +27766,30 @@ function quietEnd(q, now2) {
 
 // src/worker/factory-state.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { readFile as readFile6 } from "node:fs/promises";
-import { join as join11 } from "node:path";
+import { readFile as readFile7 } from "node:fs/promises";
+import { join as join12 } from "node:path";
 
 // src/worker/event-log.ts
 import { closeSync as closeSync2, fsyncSync as fsyncSync2, mkdirSync as mkdirSync2, openSync as openSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { mkdir as mkdir4, open as open5, readdir as readdir4, readFile as readFile5 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { mkdir as mkdir5, open as open5, readdir as readdir5, readFile as readFile6 } from "node:fs/promises";
+import { join as join11 } from "node:path";
 
 // src/worker/work-items.ts
-import { mkdir as mkdir3, readdir as readdir3, readFile as readFile4 } from "node:fs/promises";
-import { join as join9 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
+import { mkdir as mkdir4, readdir as readdir4, readFile as readFile5 } from "node:fs/promises";
+import { join as join10 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
 
 // src/worker/commands.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { isAbsolute as isAbsolute3, join as join8 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+import { isAbsolute as isAbsolute3, join as join9 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 
 // src/worker/command-result-file.ts
 import { execFile as execFile2 } from "node:child_process";
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { constants as constants3 } from "node:fs";
-import { open as open4, realpath } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, join as join6, relative as relative2, sep as sep2 } from "node:path";
+import { open as open4, realpath as realpath4 } from "node:fs/promises";
+import { isAbsolute as isAbsolute2, join as join8, relative as relative2, sep as sep2 } from "node:path";
 import { promisify } from "node:util";
 var identity = external_exports.strictObject({ dev: external_exports.string().regex(/^\d+$/), ino: external_exports.string().regex(/^[1-9]\d*$/) });
 var verdict = external_exports.strictObject({ ok: external_exports.boolean(), summary: external_exports.string().optional() });
@@ -27093,7 +27904,7 @@ if (probe) {
   process.stdout.write(JSON.stringify({dev:String(location.dev), ino:String(location.ino)}));
 }`;
 async function pin(base2) {
-  if (!isAbsolute2(base2) || await realpath(base2) !== base2) throw unsafe();
+  if (!isAbsolute2(base2) || await realpath4(base2) !== base2) throw unsafe();
   const handle = await open4(base2, constants3.O_DIRECTORY | constants3.O_NOFOLLOW | constants3.O_RDONLY);
   try {
     const stat11 = await handle.stat({ bigint: true });
@@ -27139,7 +27950,7 @@ async function createCommandResultFiles({ dir, runtime, verifyRun, checkouts }) 
   let namespace;
   try {
     namespace = await pin(dir);
-    const nonce = randomUUID2();
+    const nonce = randomUUID3();
     if (await child({ ...namespace, segments: [`probe-${nonce}`] }, "probe", true, nonce) !== nonce) return void 0;
   } catch {
     return void 0;
@@ -27152,7 +27963,7 @@ async function createCommandResultFiles({ dir, runtime, verifyRun, checkouts }) 
     if (!inventory.length) throw unsafe();
     for (const path2 of inventory) {
       if (!isAbsolute2(path2)) throw unsafe();
-      const from = relative2(await realpath(path2), dir);
+      const from = relative2(await realpath4(path2), dir);
       if (from !== ".." && !from.startsWith(`..${sep2}`)) throw unsafe();
     }
     return { ...namespace, segments: [`command-${invocationId}`] };
@@ -27173,12 +27984,12 @@ async function createCommandResultFiles({ dir, runtime, verifyRun, checkouts }) 
   return {
     async manualPath(invocationId) {
       const path2 = await manual(invocationId);
-      return join6(path2.base, ...path2.segments, "result.json");
+      return join8(path2.base, ...path2.segments, "result.json");
     },
     async prepare(context, cwd, preview, reserve) {
       const path2 = await target5(context, cwd);
       const manualRun = context.trigger === "manual";
-      if (manualRun && (preview !== join6(path2.base, ...path2.segments, "result.json") || await realpath(cwd) !== cwd || !relative2(cwd, path2.base).startsWith(`..${sep2}`))) throw unsafe();
+      if (manualRun && (preview !== join8(path2.base, ...path2.segments, "result.json") || await realpath4(cwd) !== cwd || !relative2(cwd, path2.base).startsWith(`..${sep2}`))) throw unsafe();
       await reserve(resultTarget(path2));
       const final = identity.parse(JSON.parse(await child(path2, "prepare", manualRun)));
       return { ...path2, ...final };
@@ -27198,322 +28009,6 @@ async function createCommandResultFiles({ dir, runtime, verifyRun, checkouts }) 
       }
     }
   };
-}
-
-// src/worker/factory-settings.ts
-import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
-import { lstat as lstat2, mkdir as mkdir2, readdir as readdir2, readFile as readFile3, realpath as realpath2, stat, unlink as unlink3 } from "node:fs/promises";
-import { dirname as dirname4, join as join7 } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-var messages = {
-  invalid_json: "Factory settings are not valid JSON.",
-  invalid_settings: "Factory settings do not match the v1 schema.",
-  unsupported_version: "Factory settings version is not supported by this worker.",
-  read_failed: "Cannot read factory settings at this path.",
-  write_failed: "Cannot save factory settings at this path.",
-  invalid_routing_target: "A new or changed routing rule points to a missing flow or block.",
-  duplicate_routing_condition: "A new or changed routing rule duplicates another condition.",
-  routing_rule_not_found: "The routing rule no longer exists.",
-  stale_revision: "Factory settings changed. Read the latest revision and retry.",
-  event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save."
-};
-var settingsIntentSchema = external_exports.strictObject({
-  version: external_exports.literal(1),
-  operationId: external_exports.uuid(),
-  projectId: external_exports.string().min(1),
-  removalId: external_exports.string().min(1).optional(),
-  priorRevision: external_exports.string().min(1).optional(),
-  section: external_exports.literal("intake").optional(),
-  at: external_exports.string().refine(isTimestamp),
-  file: external_exports.strictObject({ dev: external_exports.string(), ino: external_exports.string(), birth: external_exports.string() }),
-  committed: external_exports.boolean()
-});
-var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-var pendingSaves = /* @__PURE__ */ new Map();
-var settingsPath = (root) => join7(root, PROJECT_DIR, "factory.json");
-function failure2(code, path2) {
-  return { ok: false, error: { code, path: path2, message: messages[code] } };
-}
-function validateSettings(input4) {
-  if (input4 !== null && typeof input4 === "object" && !Array.isArray(input4) && "version" in input4 && Number.isInteger(input4.version) && input4.version !== 1) {
-    return "unsupported_version";
-  }
-  const parsed = FactorySettingsSchema.safeParse(input4);
-  return parsed.success ? parsed.data : "invalid_settings";
-}
-async function locate(root) {
-  let resolved = root;
-  try {
-    resolved = await realpath2(root);
-    const directory3 = await stat(resolved, { bigint: true });
-    if (directory3.isDirectory()) return { ok: true, path: settingsPath(resolved), directory: directory3 };
-  } catch {
-  }
-  return failure2("read_failed", settingsPath(resolved));
-}
-async function lstatIfPresent(path2) {
-  try {
-    return await lstat2(path2, { bigint: true });
-  } catch (error62) {
-    if (error62.code !== "ENOENT") throw error62;
-  }
-}
-function revisionOf(bytes, file2) {
-  return createHash4("sha256").update(`${file2.dev}:${file2.ino}:${file2.birthtimeNs}:`).update(bytes).digest("hex");
-}
-async function inspect(path2) {
-  let bytes;
-  let revision;
-  try {
-    const projectDir = await lstatIfPresent(dirname4(path2));
-    if (!projectDir) return { ok: true, projectDirMissing: true };
-    if (!projectDir.isDirectory()) return failure2("read_failed", path2);
-    const file2 = await lstatIfPresent(path2);
-    if (!file2) return { ok: true, projectDirMissing: false };
-    if (!file2.isFile()) return failure2("read_failed", path2);
-    bytes = await readFile3(path2);
-    const after = await lstatIfPresent(path2);
-    if (!after || file2.dev !== after.dev || file2.ino !== after.ino || file2.birthtimeNs !== after.birthtimeNs || file2.mtimeNs !== after.mtimeNs || file2.size !== after.size) return failure2("read_failed", path2);
-    revision = revisionOf(bytes, file2);
-  } catch {
-    return failure2("read_failed", path2);
-  }
-  let input4;
-  try {
-    input4 = JSON.parse(decoder.decode(bytes));
-  } catch {
-    return failure2("invalid_json", path2);
-  }
-  const settings = validateSettings(input4);
-  return typeof settings === "string" ? failure2(settings, path2) : { ok: true, settings, revision };
-}
-async function readFactorySettings(root) {
-  const location = await locate(root);
-  if (!location.ok) return location;
-  const { path: path2 } = location;
-  const current = await inspect(path2);
-  if (!current.ok) return current;
-  if ("settings" in current) return { ...current, path: path2, source: "file" };
-  return { ok: true, path: path2, settings: defaultFactorySettings(), source: "defaults", revision: "defaults" };
-}
-async function saveAt(path2, edit, options, beforeReplace) {
-  const current = await inspect(path2);
-  if (!current.ok) return current;
-  const source = "settings" in current ? "file" : "defaults";
-  const previous = "settings" in current ? current.settings : defaultFactorySettings();
-  const revision = "revision" in current ? current.revision : "defaults";
-  if (options.expectedRevision !== void 0 && options.expectedRevision !== revision) return failure2("stale_revision", path2);
-  await options.recheck?.();
-  const changed = edit(previous);
-  if (typeof changed === "string") return failure2(changed, path2);
-  const settings = validateSettings(changed);
-  if (typeof settings === "string") return failure2(settings, path2);
-  if (isDeepStrictEqual(previous, settings)) return { ok: true, path: path2, source, settings: previous, revision };
-  const issues = checkFactoryRefs(settings);
-  if (issues.length) {
-    const existing = checkFactoryRefs(previous);
-    for (const { code, id: id11, path: field } of issues) {
-      const match = existing.findIndex((issue3) => issue3.code === code && issue3.id === id11 && issue3.path[1] === field[1]);
-      if (match < 0) return failure2("invalid_settings", path2);
-      existing.splice(match, 1);
-    }
-  }
-  const oldRules = new Map(previous.routing.rules.map((rule) => [rule.id, rule]));
-  const conditionCounts = /* @__PURE__ */ new Map();
-  for (const { when } of settings.routing.rules) {
-    const key6 = routingConditionKey(when);
-    conditionCounts.set(key6, (conditionCounts.get(key6) ?? 0) + 1);
-  }
-  for (const rule of settings.routing.rules) {
-    if (isDeepStrictEqual(oldRules.get(rule.id), rule)) continue;
-    if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure2("duplicate_routing_condition", path2);
-    if (!await options.validateTarget?.(rule.goesTo)) return failure2("invalid_routing_target", path2);
-  }
-  await options.recheck?.();
-  let writtenRevision = "";
-  let checking = false;
-  let refused;
-  try {
-    if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname4(path2));
-    const directory3 = await lstat2(dirname4(path2), { bigint: true });
-    if (!directory3.isDirectory()) return failure2("read_failed", path2);
-    const document = { ...settings };
-    for (const key6 of M5_SETTINGS_KEYS) {
-      if (isDeepStrictEqual(settings[key6], FactorySettingsSchema.shape[key6].parse(void 0))) delete document[key6];
-    }
-    const json2 = JSON.stringify(document, null, 2) + "\n";
-    await writeAtomic(path2, json2, async (stagedFile) => {
-      writtenRevision = revisionOf(json2, await lstat2(stagedFile, { bigint: true }));
-      await beforeReplace?.(stagedFile);
-      checking = true;
-      await options.recheck?.();
-      checking = false;
-      const [latest, parent, staged] = await Promise.all([
-        inspect(path2),
-        lstat2(dirname4(path2), { bigint: true }),
-        inspect(stagedFile)
-      ]);
-      if (!latest.ok) refused = latest;
-      else if (("revision" in latest ? latest.revision : "defaults") !== revision || directory3.dev !== parent.dev || directory3.ino !== parent.ino || directory3.birthtimeNs !== parent.birthtimeNs || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure2("stale_revision", path2);
-      if (refused) throw new Error(refused.error.message);
-    }, !!options.audit?.removal);
-  } catch (error62) {
-    if (checking) throw error62;
-    if (options.audit?.removal && writtenRevision && !refused) {
-      const after = await inspect(path2);
-      if (!after.ok || "revision" in after && after.revision === writtenRevision) return failure2("event_failed", path2);
-    }
-    return refused ?? failure2("write_failed", path2);
-  }
-  return { ok: true, path: path2, settings, source: "file", revision: writtenRevision };
-}
-async function fileIdentity(path2) {
-  try {
-    const stat11 = await lstat2(path2, { bigint: true });
-    if (stat11.isFile()) return { dev: String(stat11.dev), ino: String(stat11.ino), birth: String(stat11.birthtimeNs) };
-  } catch (error62) {
-    if (error62.code !== "ENOENT") throw error62;
-  }
-}
-async function readIntent(path2) {
-  if (validateStateFile(path2)) return settingsIntentSchema.parse(JSON.parse(await readFile3(path2, "utf8")));
-}
-async function withAuditLock(namespace, work) {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname4(namespace) });
-  try {
-    return await work();
-  } finally {
-    await lock.release();
-  }
-}
-var auditPath = (namespace, path2) => join7(namespace, `settings-save-${createHash4("sha256").update(path2).digest("hex")}.json`);
-async function removalAuditProjects(namespace) {
-  const projects = /* @__PURE__ */ new Set();
-  for (const name3 of await readdir2(namespace)) if (/^settings-save-[a-f0-9]{64}\.json$/.test(name3)) {
-    const intent = await readIntent(join7(namespace, name3));
-    if (intent?.removalId) projects.add(intent.projectId);
-  }
-  return projects;
-}
-async function recoverRemovalAudit(root, audit) {
-  const location = await locate(root);
-  if (!location.ok) throw new Error(location.error.message);
-  const intent = await readIntent(auditPath(audit.namespace, location.path));
-  if (!intent?.removalId) return;
-  const replay = await updateFactorySettings(root, (current) => current, { audit });
-  if (!replay.ok) throw new Error("Command removal recovery could not verify the settings save.");
-}
-async function saveWithAudit(path2, edit, options, audit) {
-  const journal = auditPath(audit.namespace, path2);
-  for (; ; ) {
-    const step2 = await withAuditLock(audit.namespace, async () => {
-      let pending;
-      try {
-        pending = await readIntent(journal);
-        if (pending && !pending.committed && !isDeepStrictEqual(pending.file, await fileIdentity(path2))) {
-          if (pending.removalId) {
-            const current = await inspect(path2);
-            if (current.ok && "revision" in current && current.revision === pending.priorRevision) return { intent: pending, aborted: true };
-            return { result: failure2("read_failed", path2) };
-          }
-          await unlink3(journal);
-          pending = void 0;
-        }
-      } catch {
-        return { result: failure2("read_failed", path2) };
-      }
-      const prepared = {};
-      let result2;
-      if (!pending) {
-        try {
-          result2 = await saveAt(path2, edit, options, async (stagedFile) => {
-            const file2 = await fileIdentity(stagedFile);
-            if (!file2) throw new Error("Missing staged settings file.");
-            const intent2 = {
-              version: 1,
-              operationId: audit.removal?.operationId ?? randomUUID3(),
-              at: (/* @__PURE__ */ new Date()).toISOString(),
-              projectId: audit.projectId,
-              section: audit.section,
-              file: file2,
-              committed: false,
-              ...audit.removal && { removalId: audit.removal.commandId, priorRevision: options.expectedRevision }
-            };
-            await writeAtomic(journal, `${JSON.stringify(intent2)}
-`, void 0, !!audit.removal);
-            prepared.intent = intent2;
-          });
-        } finally {
-          if (!result2?.ok && result2?.error.code !== "event_failed" && prepared.intent && !isDeepStrictEqual(prepared.intent.file, await fileIdentity(path2))) await unlink3(journal);
-        }
-        if (!result2.ok || !prepared.intent) return { result: result2 };
-        pending = prepared.intent;
-      }
-      if (!pending.committed) {
-        pending.committed = true;
-        try {
-          await writeAtomic(journal, `${JSON.stringify(pending)}
-`, void 0, !!pending.removalId);
-        } catch {
-          return { result: failure2("event_failed", path2) };
-        }
-      }
-      return { result: result2, intent: pending };
-    });
-    if (!step2.intent) return step2.result;
-    const intent = step2.intent;
-    try {
-      if (intent.removalId) {
-        if (!audit.settleRemoval || intent.projectId !== audit.projectId) return failure2("event_failed", path2);
-        await audit.settleRemoval(intent.projectId, intent.removalId, !step2.aborted, intent.operationId);
-      }
-      if (!step2.aborted) await audit.append(intent);
-      await withAuditLock(audit.namespace, async () => {
-        if ((await readIntent(journal))?.operationId === intent.operationId) await unlink3(journal);
-      });
-    } catch (error62) {
-      if (error62 instanceof WorkLockBusyError) throw error62;
-      return failure2("event_failed", path2);
-    }
-    if (step2.result) return step2.result;
-  }
-}
-async function saveFactorySettings(root, input4, options) {
-  const settings = validateSettings(input4);
-  if (typeof settings === "string") return failure2(settings, settingsPath(root));
-  return updateFactorySettings(root, () => settings, options);
-}
-function editRoutingRules(root, edit, options) {
-  return updateFactorySettings(root, (current) => {
-    const rules = current.routing.rules.slice();
-    if (edit.action === "add") {
-      const rule = RoutingRuleSchema.safeParse(edit.rule);
-      if (!rule.success) return "invalid_settings";
-      rules.push(rule.data);
-    } else {
-      const index = rules.findIndex(({ id: id11 }) => id11 === edit.id);
-      if (index < 0) return "routing_rule_not_found";
-      if (edit.action === "move" && (!Number.isInteger(edit.toIndex) || edit.toIndex < 0 || edit.toIndex >= rules.length)) return "invalid_settings";
-      const [rule] = rules.splice(index, 1);
-      if (edit.action === "move") rules.splice(edit.toIndex, 0, rule);
-    }
-    return { ...current, routing: { rules } };
-  }, options);
-}
-async function updateFactorySettings(root, edit, options = {}) {
-  const location = await locate(root);
-  if (!location.ok) return location;
-  const { path: path2, directory: { dev, ino } } = location;
-  const key6 = `${dev}:${ino}`;
-  const previous = pendingSaves.get(key6);
-  const work = () => options.audit ? saveWithAudit(path2, edit, options, options.audit) : saveAt(path2, edit, options);
-  const next = previous ? previous.then(work, work) : work();
-  pendingSaves.set(key6, next);
-  try {
-    return await next;
-  } finally {
-    if (pendingSaves.get(key6) === next) pendingSaves.delete(key6);
-  }
 }
 
 // src/worker/commands.ts
@@ -27760,14 +28255,14 @@ var CommandRunner = class {
       });
       const prepared = recoveryBindingSchema.parse(await recovery.prepare(binding));
       const { generation: _, ...reserved } = prepared;
-      if (!isDeepStrictEqual2(binding, reserved)) throw new Error("Recovery reservation changed.");
+      if (!isDeepStrictEqual3(binding, reserved)) throw new Error("Recovery reservation changed.");
       if (!recovery.authorized()) throw new Error("Recovery launch authorization expired.");
       await recovery.dispatch(prepared);
       if (!recovery.authorized()) throw new Error("Recovery launch authorization expired after fencing.");
       return recovery.launch(prepared);
     }
     const token = transaction?.token ?? randomUUID4();
-    const wrapped = wrapLine(line, token, resultLocator && join8(resultLocator.base, ...resultLocator.segments, "result.json"));
+    const wrapped = wrapLine(line, token, resultLocator && join9(resultLocator.base, ...resultLocator.segments, "result.json"));
     if (transaction) await transaction.dispatch();
     else if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
     const verify = context && resultLocator ? () => this.files.verify(context, resultLocator) : void 0;
@@ -28032,7 +28527,7 @@ function receiptFor(record2, operation2) {
   if (record2.item.projectId !== operation2.projectId) throw new RouteMutationError("scope-mismatch", "The item belongs to a different project.");
   if (!Object.hasOwn(record2.receipts, operation2.operationId)) return;
   const { visitOrdinal, acknowledged, route } = record2.receipts[operation2.operationId];
-  if (!route || !isDeepStrictEqual3(route.operation, operation2)) throw new RouteMutationError("route-conflict", "This route operation has a different payload.");
+  if (!route || !isDeepStrictEqual4(route.operation, operation2)) throw new RouteMutationError("route-conflict", "This route operation has a different payload.");
   return { ...route, visitOrdinal, acknowledged };
 }
 function closeVisit(item2, at3, note) {
@@ -28070,9 +28565,9 @@ var WorkItems = class {
   }
   async *records() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items")) return;
-    for (const name3 of await readdir3(join9(this.dir, "items"))) {
+    for (const name3 of await readdir4(join10(this.dir, "items"))) {
       if (!name3.endsWith(".json")) continue;
-      const path2 = join9(this.dir, "items", name3);
+      const path2 = join10(this.dir, "items", name3);
       const id11 = name3.slice(0, -5);
       const record2 = isWorkItemId(id11) ? await this.read(id11) : void 0;
       if (record2) {
@@ -28167,7 +28662,7 @@ var WorkItems = class {
       const { item: item2 } = record2;
       await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { itemId: id11 });
       const previous = visitIdentity(item2);
-      if (binding.origin === "owner" && (binding.expectedRevision !== record2.revision || !isDeepStrictEqual3(previous, binding.expectedVisit))) {
+      if (binding.origin === "owner" && (binding.expectedRevision !== record2.revision || !isDeepStrictEqual4(previous, binding.expectedVisit))) {
         throw new RouteMutationError("stale-item", "The item changed; read its latest revision and visit before routing.");
       }
       if (item2.status === "shipped" || item2.status === "ended" || item2.flow?.workstream != null || item2.visits.at(-1)?.leftAt === null || binding.origin === "intake" && (item2.status === "needs" || item2.status === "escalated")) {
@@ -28179,7 +28674,7 @@ var WorkItems = class {
         await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { projectId: item2.projectId, projectPath: item2.projectPath, workstream: outcome.target.workstream });
       }
       const expected = binding.origin === "owner" && (binding.request.mode === "force-rules" ? binding.request.expectedTarget : binding.request.requireResolved && binding.request.target);
-      if (expected && (outcome.outcome !== "routed" || !isDeepStrictEqual3(outcome.target, expected))) {
+      if (expected && (outcome.outcome !== "routed" || !isDeepStrictEqual4(outcome.target, expected))) {
         throw new RouteMutationError("route-conflict", "This route no longer resolves to the reviewed destination. Review the route again.");
       }
       let visitOrdinal = null;
@@ -28273,7 +28768,7 @@ var WorkItems = class {
     const claimed = /* @__PURE__ */ new Set();
     let names;
     try {
-      names = await readdir3(join9(this.dir, "items"));
+      names = await readdir4(join10(this.dir, "items"));
     } catch (error62) {
       if (error62.code === "ENOENT") return claimed;
       throw error62;
@@ -28283,7 +28778,7 @@ var WorkItems = class {
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name3)) continue;
       const basename4 = name3.slice(0, -5);
       if (isWorkItemId(basename4)) claimed.add(basename4);
-      const raw = await readFile4(join9(this.dir, "items", name3), "utf8");
+      const raw = await readFile5(join10(this.dir, "items", name3), "utf8");
       try {
         const parsed = JSON.parse(raw);
         const saved = typeof parsed === "object" && parsed !== null && "recordVersion" in parsed && "item" in parsed ? parsed.item : parsed;
@@ -28299,7 +28794,7 @@ var WorkItems = class {
   async read(id11) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id11}.json`)) return void 0;
     const path2 = workItemFile(this.dir, id11);
-    const raw = await readFile4(path2, "utf8");
+    const raw = await readFile5(path2, "utf8");
     let record2 = null;
     try {
       const parsed = JSON.parse(raw);
@@ -28339,7 +28834,7 @@ var WorkItems = class {
     try {
       const { stateRoot } = this.lockOptions;
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
-        await mkdir3(join9(this.dir, "items"), { recursive: true, mode: 448 });
+        await mkdir4(join10(this.dir, "items"), { recursive: true, mode: 448 });
       }
       if (matches2) {
         for await (const record2 of this.records()) {
@@ -28574,7 +29069,7 @@ var WorkItems = class {
           });
         }
       }
-      if (commit && !gate2 && !open10 && (commit.closeNote === void 0 || !visit5) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual3(normalized2, item2.flow) && isDeepStrictEqual3(nextLaunch, record2.flowLaunch)) return false;
+      if (commit && !gate2 && !open10 && (commit.closeNote === void 0 || !visit5) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record2.flowLaunch)) return false;
       if (nextLaunch) record2.flowLaunch = nextLaunch;
       else delete record2.flowLaunch;
       if (open10 || commit?.closeNote !== void 0) closeVisit(item2, now2, commit?.closeNote);
@@ -28591,7 +29086,7 @@ var WorkItems = class {
           const bound = flowEventSchema.parse({ ...entry, event: { ...entry.event, itemId: id11, projectId: item2.projectId } });
           const previous = outbox.find(({ operationId }) => operationId === bound.operationId);
           if (!previous) outbox.push(bound);
-          else if (!isDeepStrictEqual3(previous, bound)) throw new Error(`Flow event ${bound.operationId} already has a different payload.`);
+          else if (!isDeepStrictEqual4(previous, bound)) throw new Error(`Flow event ${bound.operationId} already has a different payload.`);
         }
       }
       return true;
@@ -28612,7 +29107,7 @@ var WorkItems = class {
     if (!isWorkItemId(claim2.itemId)) return;
     const record2 = await this.read(claim2.itemId);
     if (!record2?.recoveryAcks) return;
-    const index = record2.recoveryAcks.findIndex((prior) => isDeepStrictEqual3(prior, ack));
+    const index = record2.recoveryAcks.findIndex((prior) => isDeepStrictEqual4(prior, ack));
     if (index < 0) return;
     record2.recoveryAcks.splice(index, 1);
     if (!record2.recoveryAcks.length) delete record2.recoveryAcks;
@@ -28633,7 +29128,7 @@ var WorkItems = class {
         const record2 = await this.requireRecord(item2.id);
         const pending = record2.commandAcks;
         if (!pending) continue;
-        const remaining = pending.filter((ack) => !commandAcks.some((prior) => isDeepStrictEqual3(ack, prior)));
+        const remaining = pending.filter((ack) => !commandAcks.some((prior) => isDeepStrictEqual4(ack, prior)));
         if (remaining.length === pending.length) continue;
         if (remaining.length) record2.commandAcks = remaining;
         else delete record2.commandAcks;
@@ -28655,7 +29150,7 @@ var WorkItems = class {
       if (entry.event.kind === "you" && entry.event.action === "reopened") {
         const expected = normalizeEventInput(entry.event);
         const actual = normalizeEventInput(acknowledged);
-        if (!expected.ok || !actual.ok || !isDeepStrictEqual3(expected.value, actual.value) || !acknowledged || typeof acknowledged !== "object" || !("at" in acknowledged) || acknowledged.at !== entry.at) {
+        if (!expected.ok || !actual.ok || !isDeepStrictEqual4(expected.value, actual.value) || !acknowledged || typeof acknowledged !== "object" || !("at" in acknowledged) || acknowledged.at !== entry.at) {
           (this.lockOptions.log ?? console.warn)(`Reopen audit for ${itemId} stays pending: the event log acknowledged a different event for ${entry.operationId}.`);
           continue;
         }
@@ -28665,7 +29160,7 @@ var WorkItems = class {
         const record2 = await this.requireRecord(itemId);
         const pending = record2.flowOutbox;
         const index = pending?.findIndex((row3) => row3.operationId === entry.operationId) ?? -1;
-        if (pending && index !== -1 && isDeepStrictEqual3(pending[index], entry)) {
+        if (pending && index !== -1 && isDeepStrictEqual4(pending[index], entry)) {
           pending.splice(index, 1);
           if (!pending.length) delete record2.flowOutbox;
           await this.write(record2);
@@ -28739,7 +29234,7 @@ var EventLog = class {
   onChange;
   async lines(month) {
     const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
-    const text3 = found ? await readFile5(eventMonthFile(this.dir, month), "utf8") : "";
+    const text3 = found ? await readFile6(eventMonthFile(this.dir, month), "utf8") : "";
     if (!text3) return { lines: [], separator: "" };
     const lines = text3.split("\n");
     const terminated = lines.at(-1) === "";
@@ -28818,7 +29313,7 @@ var EventLog = class {
   }
   async months() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events")) return [];
-    return (await readdir4(join10(this.dir, "events"))).filter((name3) => name3.endsWith(".jsonl") && isEventMonth(name3.slice(0, -6))).map((name3) => name3.slice(0, -6)).sort().reverse();
+    return (await readdir5(join11(this.dir, "events"))).filter((name3) => name3.endsWith(".jsonl") && isEventMonth(name3.slice(0, -6))).map((name3) => name3.slice(0, -6)).sort().reverse();
   }
   // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
   async findOperation(operationId) {
@@ -28852,9 +29347,9 @@ var EventLog = class {
       const { lines, separator } = await this.lines(month);
       if (stopped?.()) return null;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
-        if (stopped) mkdirSync2(join10(this.dir, "events"), { recursive: true, mode: 448 });
+        if (stopped) mkdirSync2(join11(this.dir, "events"), { recursive: true, mode: 448 });
         else {
-          await mkdir4(join10(this.dir, "events"), { recursive: true, mode: 448 });
+          await mkdir5(join11(this.dir, "events"), { recursive: true, mode: 448 });
           if (lease) await syncDirectory(this.dir);
         }
       }
@@ -28882,7 +29377,7 @@ var EventLog = class {
           await file2.close();
         }
       }
-      if (lease) await syncDirectory(join10(this.dir, "events"));
+      if (lease) await syncDirectory(join11(this.dir, "events"));
     } finally {
       await lock?.release();
     }
@@ -29069,7 +29564,7 @@ var FactoryState = class {
   constructor(root, namespace, audit) {
     this.root = root;
     this.namespace = namespace;
-    this.path = join11(root, "factory-state.json");
+    this.path = join12(root, "factory-state.json");
     if (audit) this.audit = audit;
     else {
       const items = new WorkItems(namespace, { stateRoot: root });
@@ -29085,7 +29580,7 @@ var FactoryState = class {
     try {
       validateFactoryPaths(this.root, this.namespace);
       if (!validateStateFile(this.path)) return { ok: true, state: { version: 1, projects: {} } };
-      const state = stateSchema.parse(JSON.parse(await readFile6(this.path, "utf8")));
+      const state = stateSchema.parse(JSON.parse(await readFile7(this.path, "utf8")));
       return { ok: true, state };
     } catch {
       return this.failure("state_unreadable");
@@ -29269,11 +29764,11 @@ var checkpointSchema = external_exports.strictObject({
   }))
 });
 function createQuietReconciler({ dir, items, events, changed }) {
-  const path2 = join12(dir, "quiet-hours.json");
+  const path2 = join13(dir, "quiet-hours.json");
   const hasCheckpoint = () => validateStateFile(path2);
   const reconcile2 = async (projectId3, now2, input4, save, lease, tick = true) => {
     validateFactoryPaths(void 0, dir);
-    const state = validateStateFile(path2) ? checkpointSchema.parse(JSON.parse(await readFile7(path2, "utf8"))) : { version: 1, projects: {} };
+    const state = validateStateFile(path2) ? checkpointSchema.parse(JSON.parse(await readFile8(path2, "utf8"))) : { version: 1, projects: {} };
     let previous = Object.hasOwn(state.projects, projectId3) ? state.projects[projectId3] : void 0;
     let stamped = false;
     const persist = async () => {
@@ -29614,8 +30109,8 @@ Could not load ${problem.part}: ${problem.message}`);
 
 // src/worker/store.ts
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync3 } from "node:fs";
-import { readdir as readdir5, readFile as readFile8, rename as rename3, unlink as unlink4 } from "node:fs/promises";
-import { join as join13 } from "node:path";
+import { readdir as readdir6, readFile as readFile9, rename as rename3, unlink as unlink4 } from "node:fs/promises";
+import { join as join14 } from "node:path";
 
 // src/shared/flow.ts
 var MAX_EVENTS = 400;
@@ -29921,10 +30416,10 @@ var Store = class {
   constructor(dir, report = console.warn) {
     this.dir = dir;
     this.report = report;
-    this.archiveDir = join13(dir, "archive");
+    this.archiveDir = join14(dir, "archive");
     const archive = lstatSync3(this.archiveDir, { throwIfNoEntry: false });
     if (archive && !archive.isDirectory()) throw new Error(`Unsafe Conductor state path: ${this.archiveDir}; use a real directory`);
-    mkdirSync3(join13(dir, "runs"), { recursive: true });
+    mkdirSync3(join14(dir, "runs"), { recursive: true });
     if (!archive) mkdirSync3(this.archiveDir, { recursive: true });
   }
   runs = /* @__PURE__ */ new Map();
@@ -29945,13 +30440,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile8(join13(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile9(join14(this.dir, "index.json"), "utf8")) };
       } catch {
       }
-      for (const name3 of await readdir5(join13(this.dir, "runs")).catch(() => [])) {
+      for (const name3 of await readdir6(join14(this.dir, "runs")).catch(() => [])) {
         if (!name3.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile8(join13(this.dir, "runs", name3), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile9(join14(this.dir, "runs", name3), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -29967,9 +30462,9 @@ var Store = class {
   /** Recovery checks the actual reserved file, not just the store's in-memory index. */
   async readReservedRun(id11) {
     if (!ARCHIVED_RUN_ID.test(id11)) throw new Error("Invalid reserved run id.");
-    const path2 = join13(this.dir, "runs", `${id11}.json`);
+    const path2 = join14(this.dir, "runs", `${id11}.json`);
     if (!validateStateFile(path2)) return await this.readArchived(id11) ?? void 0;
-    const run = normalizeRun(JSON.parse(await readFile8(path2, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile9(path2, "utf8")));
     if (run.id !== id11) throw new Error("The reserved run file has a different identity.");
     return run;
   }
@@ -30055,7 +30550,7 @@ var Store = class {
   }
   create(created) {
     return this.queueRun(created.id, async () => {
-      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join13(this.dir, "runs", `${created.id}.json`))) {
+      if (this.runs.has(created.id) || this.archiveIndex.has(created.id) || validateStateFile(join14(this.dir, "runs", `${created.id}.json`))) {
         throw new Error(`Run ${created.id} already exists.`);
       }
       const lead = this.lead(created.leadAgentId);
@@ -30154,7 +30649,7 @@ var Store = class {
   }
   async save(run) {
     const saved = run.itemId === null ? { ...run, itemId: void 0 } : run;
-    const path2 = join13(this.dir, "runs", `${run.id}.json`);
+    const path2 = join14(this.dir, "runs", `${run.id}.json`);
     try {
       await writeAtomic(path2, JSON.stringify(saved, null, 2) + "\n", void 0, !!run.stop || !!run.pendingAgentEffects?.length);
     } catch (error62) {
@@ -30179,10 +30674,10 @@ var Store = class {
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id11} has pending plan vote events.`);
       if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id11} has pending Stop cleanup.`);
       if (!ARCHIVED_RUN_ID.test(id11)) throw new Error(`Invalid run id: ${id11}`);
-      const path2 = join13(this.archiveDir, `${id11}.json`);
+      const path2 = join14(this.archiveDir, `${id11}.json`);
       if (validateStateFile(path2)) throw new Error(`Run ${id11} is already in the archive.`);
       const row3 = archiveRow(run, this.lead(run.leadAgentId));
-      await rename3(join13(this.dir, "runs", `${id11}.json`), path2);
+      await rename3(join14(this.dir, "runs", `${id11}.json`), path2);
       this.archiveIndex.set(id11, row3);
       this.rememberArchivedRetry(run);
       this.runs.delete(id11);
@@ -30194,10 +30689,10 @@ var Store = class {
   removeArchived(id11) {
     if (!ARCHIVED_RUN_ID.test(id11)) return Promise.reject(new Error(`Invalid run id: ${id11}`));
     return this.queueRun(id11, async () => {
-      if (this.runs.has(id11) || validateStateFile(join13(this.dir, "runs", `${id11}.json`))) {
+      if (this.runs.has(id11) || validateStateFile(join14(this.dir, "runs", `${id11}.json`))) {
         throw new Error(`Run ${id11} is still in runs.`);
       }
-      const path2 = join13(this.archiveDir, `${id11}.json`);
+      const path2 = join14(this.archiveDir, `${id11}.json`);
       if (!validateStateFile(path2) || !this.archiveIndex.get(id11)) throw new Error(`Archived run ${id11} was not found.`);
       await unlink4(path2);
       this.archiveIndex.delete(id11);
@@ -30211,26 +30706,26 @@ var Store = class {
   /** Refuse retention if load skipped or could not account for any run file. */
   async retentionRuns() {
     const archived = this.archivedRuns();
-    const archivedNames = (await readdir5(this.archiveDir)).filter((name3) => name3 !== "index.json" && name3.endsWith(".json"));
+    const archivedNames = (await readdir6(this.archiveDir)).filter((name3) => name3 !== "index.json" && name3.endsWith(".json"));
     if (archivedNames.length !== archived.length || archivedNames.some((name3) => !ARCHIVED_RUN_ID.test(name3.slice(0, -5)) || !this.archiveIndex.get(name3.slice(0, -5)))) {
       throw new Error("Archive contains unreadable or unindexed runs.");
     }
     for (const row3 of archived) {
-      const path2 = join13(this.archiveDir, `${row3.id}.json`);
+      const path2 = join14(this.archiveDir, `${row3.id}.json`);
       if (!validateStateFile(path2)) throw new Error(`Archived run ${row3.id} is missing.`);
-      const raw = JSON.parse(await readFile8(path2, "utf8"));
+      const raw = JSON.parse(await readFile9(path2, "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== row3.id || !("status" in raw) || raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid archived run ${row3.id}.`);
       }
     }
-    const names = (await readdir5(join13(this.dir, "runs"))).filter((name3) => name3.endsWith(".json"));
+    const names = (await readdir6(join14(this.dir, "runs"))).filter((name3) => name3.endsWith(".json"));
     if (names.length !== this.runs.size || names.some((name3) => !ARCHIVED_RUN_ID.test(name3.slice(0, -5)) || !this.runs.has(name3.slice(0, -5)))) {
       throw new Error("Runs contain unreadable or unindexed records.");
     }
     for (const name3 of names) {
       const id11 = name3.slice(0, -5);
-      if (!validateStateFile(join13(this.dir, "runs", name3))) throw new Error(`Run ${id11} is missing.`);
-      const raw = JSON.parse(await readFile8(join13(this.dir, "runs", name3), "utf8"));
+      if (!validateStateFile(join14(this.dir, "runs", name3))) throw new Error(`Run ${id11} is missing.`);
+      const raw = JSON.parse(await readFile9(join14(this.dir, "runs", name3), "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== id11 || !("status" in raw) || raw.status !== "active" && raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid run ${id11}.`);
       }
@@ -30257,19 +30752,19 @@ var Store = class {
   }
   async readArchived(id11) {
     if (!ARCHIVED_RUN_ID.test(id11)) return void 0;
-    const path2 = join13(this.archiveDir, `${id11}.json`);
+    const path2 = join14(this.archiveDir, `${id11}.json`);
     if (!validateStateFile(path2)) return void 0;
-    const run = normalizeRun(JSON.parse(await readFile8(path2, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile9(path2, "utf8")));
     if (run.id !== id11 || run.status !== "closed") throw new Error(`Invalid archived run ${id11}.`);
     return run;
   }
   async loadArchiveIndex() {
-    const path2 = join13(this.archiveDir, "index.json");
-    const ids = new Set((await readdir5(this.archiveDir)).filter((name3) => name3.endsWith(".json")).map((name3) => name3.slice(0, -5)).filter((id11) => ARCHIVED_RUN_ID.test(id11)));
+    const path2 = join14(this.archiveDir, "index.json");
+    const ids = new Set((await readdir6(this.archiveDir)).filter((name3) => name3.endsWith(".json")).map((name3) => name3.slice(0, -5)).filter((id11) => ARCHIVED_RUN_ID.test(id11)));
     let keepRows = false;
     let keepReceipts = false;
     if (validateStateFile(path2)) {
-      const parsed = await readFile8(path2, "utf8").then((text3) => archiveIndexSchema.parse(JSON.parse(text3))).catch(() => void 0);
+      const parsed = await readFile9(path2, "utf8").then((text3) => archiveIndexSchema.parse(JSON.parse(text3))).catch(() => void 0);
       const { rows } = parsed ?? {};
       if (rows?.length === ids.size && new Set(rows.map((row3) => row3.id)).size === ids.size && rows.every((row3) => ids.has(row3.id))) {
         keepRows = true;
@@ -30296,7 +30791,7 @@ var Store = class {
     await this.saveArchiveIndex();
   }
   saveArchiveIndex() {
-    const save = () => writeAtomic(join13(this.archiveDir, "index.json"), JSON.stringify({
+    const save = () => writeAtomic(join14(this.archiveDir, "index.json"), JSON.stringify({
       version: 2,
       rows: [...this.archiveIndex.values()].filter(Boolean),
       retryReceipts: this.archivedRetryReceipts
@@ -30326,7 +30821,7 @@ var Store = class {
     const next = this.indexQueue.catch(() => void 0).then(async () => {
       const draft = { leads: { ...this.index.leads }, members: { ...this.index.members }, launches: { ...this.index.launches }, planners: { ...this.index.planners } };
       if (change(draft) === false) return;
-      await writeAtomic(join13(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n", void 0, durable);
+      await writeAtomic(join14(this.dir, "index.json"), JSON.stringify(draft, null, 2) + "\n", void 0, durable);
       this.index = draft;
       this.onChange(null);
     });
@@ -30527,347 +31022,6 @@ function localStopCleanup(adapter) {
       }
     }
   };
-}
-
-// src/worker/teams.ts
-import { createHash as createHash5 } from "node:crypto";
-import { chmod, lstat as lstat3, mkdir as mkdir5, readdir as readdir6, readFile as readFile9, realpath as realpath4, writeFile } from "node:fs/promises";
-import { basename as basename2, join as join14 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual4 } from "node:util";
-
-// src/worker/command-reference-lock.ts
-import { realpath as realpath3, stat as stat2 } from "node:fs/promises";
-var writes = /* @__PURE__ */ new Map();
-async function withCommandReferences(root, work, expectedKey) {
-  const canonical = await realpath3(root);
-  const identity2 = await stat2(canonical, { bigint: true });
-  if (!identity2.isDirectory()) throw new Error("Invalid project root.");
-  const key6 = `${identity2.dev}:${identity2.ino}`;
-  if (expectedKey !== void 0 && key6 !== expectedKey) throw new Error("Project root changed during discovery.");
-  const recheckRoot = async () => {
-    const current = await stat2(root, { bigint: true });
-    if (current.dev !== identity2.dev || current.ino !== identity2.ino || await realpath3(root) !== canonical) {
-      throw new Error("Project root changed during the operation.");
-    }
-  };
-  const run = async () => {
-    await recheckRoot();
-    return work(recheckRoot);
-  };
-  const previous = writes.get(key6);
-  const next = previous ? previous.then(run, run) : run();
-  writes.set(key6, next);
-  try {
-    return await next;
-  } finally {
-    if (writes.get(key6) === next) writes.delete(key6);
-  }
-}
-
-// src/worker/teams.ts
-var TeamDirectoryReadError = class extends Error {
-};
-async function teamFiles(root) {
-  const dir = join14(root, TEAMS_DIR);
-  let entries;
-  try {
-    for (const path2 of [join14(root, PROJECT_DIR), dir]) {
-      if ((await lstat3(path2)).isSymbolicLink()) throw new Error("Unsafe team directory.");
-    }
-    entries = await readdir6(dir, { withFileTypes: true });
-  } catch (reason2) {
-    const error62 = reason2;
-    if (error62.code === "ENOENT") return [];
-    throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
-  }
-  const files = [];
-  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
-    const { name: name3 } = entry;
-    if (!name3.endsWith(TEAM_SUFFIX)) continue;
-    const file2 = `${TEAMS_DIR}/${name3}`;
-    const title2 = name3.slice(0, -TEAM_SUFFIX.length);
-    let text3;
-    let digest7;
-    try {
-      if (!entry.isFile()) throw new Error("Not a regular file.");
-      const bytes = await readFile9(join14(dir, name3));
-      digest7 = createHash5("sha256").update(bytes).digest("hex");
-      text3 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch (reason2) {
-      const error62 = reason2;
-      if (error62.code !== "ENOENT") files.push({ file: file2, title: title2, team: null, errors: [error62.code ?? error62.message], unreadable: true, digest: null });
-      continue;
-    }
-    const parsed = parseTeam(text3);
-    files.push(parsed.ok ? { file: file2, title: teamTitle(parsed.team, file2), team: parsed.team, errors: [], digest: digest7 } : { file: file2, title: title2, team: null, errors: parsed.errors, digest: digest7 });
-  }
-  return files;
-}
-function findTeamFile(files, name3) {
-  const key6 = name3.toLowerCase();
-  return files.find((candidate) => candidate.file === name3 || candidate.title.toLowerCase() === key6 || candidate.file.toLowerCase().endsWith(`/${key6}${TEAM_SUFFIX}`));
-}
-async function ensureIgnored(root) {
-  const ignore = join14(root, PROJECT_DIR, ".gitignore");
-  await writeFile(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
-}
-async function inspectTeamStarts(root, team, previous) {
-  const problems = startProblems(team).map((problem) => problem.message);
-  const uses = team.roles.filter(({ start }) => start?.kind === "condition" && start.check === "command" && start.command);
-  if (!uses.length) return { problems };
-  const settings = await readFactorySettings(root);
-  if (!settings.ok) return { problems: [...problems, settings.error.message] };
-  for (const { name: name3, start } of uses) {
-    if (start?.kind !== "condition") continue;
-    if (settings.settings.commands.some((command) => command.id === start.command && command.scope === null)) continue;
-    if (previous?.roles.some((role2) => role2.name === name3 && role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command === start.command)) continue;
-    problems.push(`${name3}'s start check uses ${start.command}, which is not a command in this project with Factory scope.`);
-  }
-  return { problems, revision: settings.revision };
-}
-async function projectStartProblems(root, team) {
-  return (await inspectTeamStarts(root, team)).problems;
-}
-async function recheckTeamStarts(root, revision) {
-  if (!revision) return;
-  const latest = await readFactorySettings(root);
-  if (!latest.ok || latest.revision !== revision) throw new Error("Command settings changed while saving the team.");
-}
-async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot = root, checkSelection } = {}) {
-  const checked2 = checkTeam(team);
-  if (!checked2.ok) throw new Error(checked2.errors.join("\n"));
-  return withCommandReferences(projectRoot, async (recheckRoot) => {
-    if (file2 && (file2 !== `${TEAMS_DIR}/${basename2(file2)}` || !file2.endsWith(TEAM_SUFFIX))) throw new Error("Invalid team file.");
-    const checkout = await realpath4(root);
-    const paths = [checkout, join14(checkout, PROJECT_DIR), join14(checkout, TEAMS_DIR)];
-    const identities = [];
-    for (const path3 of paths) {
-      if (path3 !== checkout) await mkdir5(path3).catch((error62) => {
-        if (error62.code !== "EEXIST") throw error62;
-      });
-      const stat11 = await lstat3(path3);
-      if (!stat11.isDirectory()) throw new Error("Unsafe team directory.");
-      identities.push(stat11);
-    }
-    const path2 = file2 && join14(checkout, file2);
-    const identity2 = path2 ? await lstat3(path2, { bigint: true }).catch((error62) => {
-      if (error62.code !== "ENOENT") throw error62;
-    }) : void 0;
-    if (identity2 && !identity2.isFile()) throw new Error("Unsafe team file.");
-    const before = path2 && identity2 ? await readFile9(path2) : void 0;
-    const parsed = before && parseTeam(before.toString("utf8"));
-    const { problems, revision } = await inspectTeamStarts(projectRoot, checked2.team, parsed?.ok ? parsed.team : void 0);
-    if (problems.length) throw new Error(problems.join("\n"));
-    await ensureIgnored(checkout);
-    const text3 = serializeTeam(checked2.team);
-    const recheck = async (relative7) => {
-      await checkSelection?.(checkout, relative7, checked2.team);
-      await recheckRoot();
-      await recheckTeamStarts(projectRoot, revision);
-      if (await realpath4(root) !== checkout) throw new Error("Team checkout changed while saving.");
-      for (const [index, path3] of paths.entries()) {
-        const stat11 = await lstat3(path3);
-        if (!stat11.isDirectory() || stat11.dev !== identities[index].dev || stat11.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
-      }
-    };
-    if (file2 && path2) {
-      if (!identity2 || !before) {
-        await recheck(file2);
-        await writeFile(path2, text3, { flag: "wx" });
-        return file2;
-      }
-      await writeAtomic(path2, text3, async (staged) => {
-        await chmod(staged, Number(identity2.mode & 0o777n));
-        await recheck(file2);
-        const latest = await lstat3(path2, { bigint: true });
-        if (latest.dev !== identity2.dev || latest.ino !== identity2.ino || !before.equals(await readFile9(path2))) {
-          throw new Error("Team file changed while saving.");
-        }
-      });
-      return file2;
-    }
-    const stem = slug2 ?? teamFileName(teamTitle(checked2.team)).slice(0, -TEAM_SUFFIX.length);
-    for (let index = 1; ; index += 1) {
-      const relative7 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
-      await recheck(relative7);
-      try {
-        await writeFile(join14(checkout, relative7), text3, { flag: "wx" });
-        return relative7;
-      } catch (error62) {
-        if (error62.code !== "EEXIST") throw error62;
-      }
-    }
-  });
-}
-var PRESETS_KEY = "presets";
-var StoredPresets = external_exports.strictObject({
-  version: external_exports.literal(1),
-  presets: external_exports.array(external_exports.unknown()),
-  seeded: external_exports.array(external_exports.string().min(1))
-});
-var presetWrites = /* @__PURE__ */ new WeakMap();
-var selections = /* @__PURE__ */ new WeakMap();
-async function withPresetSelection(orca2, work) {
-  const { storage } = orca2;
-  const active = selections.get(storage) ?? /* @__PURE__ */ new Set();
-  selections.set(storage, active);
-  const previous = presetWrites.get(storage) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  active.add(next);
-  try {
-    return await next;
-  } finally {
-    active.delete(next);
-  }
-}
-var PresetStoreError = class extends Error {
-};
-function unpackPresets(value2) {
-  if (value2 == null) return { presets: [], seeded: [] };
-  if (Array.isArray(value2)) return { presets: value2, seeded: [] };
-  const parsed = StoredPresets.safeParse(value2);
-  if (parsed.success) return parsed.data;
-  if (typeof value2 === "object" && "version" in value2 && typeof value2.version === "number" && value2.version !== 1) {
-    throw new PresetStoreError(`The preset store uses unsupported version ${value2.version}. Update Conductor to a version that supports it.`);
-  }
-  const fields2 = parsed.error.issues.map(({ path: path2, message: message3 }) => path2.length ? `${path2.join(".")}: ${message3}` : message3).join("; ");
-  throw new PresetStoreError(`The preset store is malformed (${fields2}). Restore it from a backup before editing presets.`);
-}
-function storedPresetId(entry) {
-  if (entry === null || typeof entry !== "object" || !("id" in entry)) return void 0;
-  const parsed = PresetSchema.shape.id.safeParse(entry.id);
-  return parsed.data;
-}
-async function readPresets(orca2) {
-  const raw = await orca2.storage.get(PRESETS_KEY).catch((cause) => {
-    throw new PresetStoreError(cause instanceof Error ? cause.message : String(cause), { cause });
-  });
-  const { presets } = unpackPresets(raw);
-  return presets.flatMap((entry) => {
-    const parsed = PresetSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  });
-}
-function mutatePresets(orca2, transform2, guard) {
-  const { storage } = orca2;
-  const change = async () => {
-    const stored = unpackPresets(await storage.get(PRESETS_KEY));
-    const presets = [];
-    const originals = /* @__PURE__ */ new Map();
-    const damaged = /* @__PURE__ */ new Map();
-    const damagedIds = /* @__PURE__ */ new Set();
-    for (const [index, raw] of stored.presets.entries()) {
-      const parsed = PresetSchema.safeParse(raw);
-      if (parsed.success) {
-        presets.push(parsed.data);
-        originals.set(parsed.data, raw);
-      } else {
-        damaged.set(index, raw);
-        const id11 = storedPresetId(raw);
-        if (id11 !== void 0) damagedIds.add(id11);
-      }
-    }
-    const update = transform2(presets, stored.seeded, damagedIds);
-    const { deleteId } = update;
-    const deleted = deleteId !== void 0 && (damagedIds.has(deleteId) || presets.some(({ id: id11 }) => id11 === deleteId));
-    if (update.presets || deleted) {
-      const updated = update.presets ?? presets;
-      const remaining = deleted ? updated.filter(({ id: id11 }) => id11 !== deleteId) : updated;
-      const seeded = new Set(stored.seeded);
-      for (const { id: id11 } of presets) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
-      for (const id11 of damagedIds) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
-      const entries = [];
-      const next2 = remaining.values();
-      const push = (preset2) => {
-        if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
-        entries.push(originals.get(preset2) ?? PresetSchema.parse(preset2));
-      };
-      for (let index = 0; index < stored.presets.length; index += 1) {
-        if (damaged.has(index)) {
-          const raw = damaged.get(index);
-          if (deleteId === void 0 || storedPresetId(raw) !== deleteId) entries.push(raw);
-        } else {
-          const preset2 = next2.next();
-          if (!preset2.done) push(preset2.value);
-        }
-      }
-      for (const preset2 of next2) push(preset2);
-      const commit = async () => {
-        if (!isDeepStrictEqual4(stored, unpackPresets(await storage.get(PRESETS_KEY)))) {
-          throw new PresetStoreError("Presets changed while saving. Reload and retry.");
-        }
-        await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
-      };
-      if (guard) await guard(orca2, presets, remaining, commit);
-      else await commit();
-    }
-    return update.result;
-  };
-  const previous = Promise.allSettled([presetWrites.get(storage), ...selections.get(storage) ?? []]);
-  const next = previous.then(change);
-  presetWrites.set(storage, next);
-  const clear = () => {
-    if (presetWrites.get(storage) === next) presetWrites.delete(storage);
-  };
-  void next.then(clear, clear);
-  return next;
-}
-function seedPresets(orca2) {
-  return mutatePresets(orca2, (presets, seeded, damagedIds) => {
-    const present = new Set(presets.map(({ id: id11 }) => id11));
-    const unseeded = PRESET_TEAMS.filter(({ id: id11 }) => !seeded.includes(id11));
-    const additions2 = unseeded.filter(({ id: id11 }) => !present.has(id11) && !damagedIds.has(id11));
-    if (additions2.length) {
-      const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-      return { result: void 0, presets: [...presets, ...additions2.map(({ id: id11, team }) => ({ id: id11, team: structuredClone(team), updatedAt }))] };
-    }
-    return { result: void 0, presets: unseeded.length ? presets : void 0 };
-  });
-}
-async function teamOfLead(orca2, lead) {
-  const source = lead.source;
-  if (source.kind === "file") {
-    const parsed = parseTeam(await readFile9(join14(lead.path, source.file), "utf8").catch(() => ""));
-    if (parsed.ok) return { team: parsed.team, source: source.file };
-    return { team: lead.team, source: `${source.file} (unreadable now; using the copy taken when the session started)` };
-  }
-  if (source.kind === "preset") {
-    const presets = await readPresets(orca2).catch((error62) => {
-      if (!(error62 instanceof PresetStoreError)) throw error62;
-      return null;
-    });
-    if (!presets) return { team: lead.team, source: "an unreadable preset store (using the copy taken when the session started)" };
-    const preset2 = presets.find((entry) => entry.id === source.presetId);
-    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: `the preset "${teamTitle(preset2.team)}"` };
-    return { team: lead.team, source: "a preset that was deleted (using the copy taken when the session started)" };
-  }
-  return { team: lead.team, source: "the team chosen when the session started" };
-}
-var AmbiguousPresetError = class extends Error {
-};
-function namedTeamFile(files, wanted) {
-  const folded = wanted.toLowerCase();
-  const wantedFile = `${TEAMS_DIR}/${folded}${TEAM_SUFFIX}`;
-  return files.find((entry) => entry.file === wanted || entry.file.toLowerCase() === wantedFile) ?? files.find((entry) => entry.title.toLowerCase() === folded);
-}
-async function resolveNamedTeam(orca2, root, name3, defaultTeam) {
-  const files = (await teamFiles(root)).filter((entry) => entry.team);
-  const wanted = (name3 || defaultTeam).trim();
-  if (wanted) {
-    const file2 = namedTeamFile(files, wanted);
-    if (file2) return { team: file2.team, source: { kind: "file", file: file2.file } };
-  }
-  if (!wanted && files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
-  const presets = await readPresets(orca2);
-  if (wanted) {
-    const preset2 = matchPreset(presets, wanted);
-    if (typeof preset2 === "string") throw new AmbiguousPresetError(preset2);
-    if (preset2) return { team: { ...preset2.team, preset: { id: preset2.id, name: teamTitle(preset2.team) } }, source: { kind: "preset", presetId: preset2.id } };
-    if (name3) return null;
-  }
-  if (files.length === 1) return { team: files[0].team, source: { kind: "file", file: files[0].file } };
-  if (!files.length && presets.length === 1) return { team: { ...presets[0].team, preset: { id: presets[0].id, name: teamTitle(presets[0].team) } }, source: { kind: "preset", presetId: presets[0].id } };
-  return null;
 }
 
 // src/worker/stage-runner.ts
@@ -31371,6 +31525,14 @@ var boards = {
     x: 1480,
     y: 9900
   },
+  "FactoryUiTestingStates.dc.html": {
+    h: 5e3,
+    page: "factory",
+    title: "Factory · UI testing states",
+    w: 1400,
+    x: 2960,
+    y: 9900
+  },
   "Main.dc.html": {
     h: 1860,
     page: "panel",
@@ -31741,8 +31903,8 @@ function validatePlan(plan, options = {}) {
   } else if (tasksSection) {
     phases.push({ n: 1, team: teamHeader, entry: [], tasks: readTasks(tasksSection.body, 3, tasksSection.line, labels, 1, report) });
   }
-  const selected = phases[(options.phase ?? 1) - 1];
-  if (phasesSection && (options.phase === void 0 || !selected)) report("PHASE_SELECTION", phasesSection.line, "Select an existing phase number for a plan with Phases.");
+  const selected2 = phases[(options.phase ?? 1) - 1];
+  if (phasesSection && (options.phase === void 0 || !selected2)) report("PHASE_SELECTION", phasesSection.line, "Select an existing phase number for a plan with Phases.");
   if (tasksSection && !phasesSection && options.phase !== void 0) report("PHASE_SELECTION", tasksSection.line, "Do not select a phase for a plan with Tasks.");
   const goals = /* @__PURE__ */ new Map();
   const goalSection = sections.get("Goal");
@@ -31834,20 +31996,20 @@ function validatePlan(plan, options = {}) {
     questionIds.add(id11);
     const targets = blocks === "none" ? [] : refs(blocks);
     if (!targets || targets.some((n) => !labels.has(n))) report("QUESTION_TARGET", row3.line, "A question must name distinct existing tasks, or none.");
-    else if (selected) {
-      const blocked = targets.filter((n) => labels.get(n) === selected.n);
+    else if (selected2) {
+      const blocked = targets.filter((n) => labels.get(n) === selected2.n);
       if (blocked.length) report("PHASE_BLOCKED", row3.line, `Q${id11} blocks tasks ${blocked.join(", ")}: ${question}`);
     }
   }
   const knownRoles = options.roles && new Set(options.roles);
   const canvasBoards = options.canvasBoards ?? CANVAS_BOARDS;
   const tasks = [];
-  const first = selected?.tasks[0]?.n ?? 1;
+  const first = selected2?.tasks[0]?.n ?? 1;
   let reviewRequired = review === "required" || review === "egm-required" || Boolean(phasesSection && phases.length > 1);
   for (const phase of phases) {
     const ancestors = /* @__PURE__ */ new Map();
     for (const [i, task] of phase.tasks.entries()) {
-      if (phase === selected && knownRoles && task.role && !placeholder(task.role) && !knownRoles.has(task.role) && !/^(?:lead|owner)$/i.test(task.role)) {
+      if (phase === selected2 && knownRoles && task.role && !placeholder(task.role) && !knownRoles.has(task.role) && !/^(?:lead|owner)$/i.test(task.role)) {
         report("ROLE_UNKNOWN", task.roleLine, `Unknown fixed role: ${task.role}.`);
       }
       if (task.files.some((file2) => REVIEW_FILES.includes(file2) || file2.toLowerCase().includes("approval"))) reviewRequired = true;
@@ -31879,10 +32041,10 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
       }
       const detail = parts.join("\n\n");
       if (detail.length > MAX_DETAIL) report("DETAIL_SIZE", task.line, `Projected task ${task.n} detail exceeds ${MAX_DETAIL} characters.`);
-      if (phase === selected) tasks.push({ title: task.title, detail, role: task.role, after: task.after.map((n) => n - first + 1), files: task.files });
+      if (phase === selected2) tasks.push({ title: task.title, detail, role: task.role, after: task.after.map((n) => n - first + 1), files: task.files });
     }
   }
-  if (errors.length || !selected) return invalid2();
+  if (errors.length || !selected2) return invalid2();
   return {
     errors,
     selection: {
@@ -31895,7 +32057,7 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
         outOfScope
       },
       tasks,
-      selected,
+      selected: selected2,
       phases: phasesSection ? phases.length : null,
       rounds,
       planApproval,
@@ -31905,7 +32067,7 @@ Level 5: The lead must stop before dispatch and ask the owner for risk-specific 
   };
 }
 function projectPlan(selection) {
-  const { brief, tasks, selected, phases, rounds, planApproval, review, status } = selection;
+  const { brief, tasks, selected: selected2, phases, rounds, planApproval, review, status } = selection;
   const roles = [...new Set(tasks.flatMap(({ role: role2 }) => role2 ? [role2] : []))];
   return {
     brief,
@@ -31913,11 +32075,11 @@ function projectPlan(selection) {
     rounds,
     planApproval,
     tasks,
-    team: selected.team,
-    phase: phases === null ? null : selected.n,
+    team: selected2.team,
+    phase: phases === null ? null : selected2.n,
     phases,
-    labels: selected.tasks.map(({ n }) => n),
-    entry: selected.entry,
+    labels: selected2.tasks.map(({ n }) => n),
+    entry: selected2.entry,
     review,
     status
   };
@@ -32138,9 +32300,9 @@ async function importPlan(input4) {
   }
   const plan = parsePlan(text3);
   const invalid2 = (errors) => ({ ok: false, errors: errors.map((error62) => ({ ...error62, path: file2.path })) });
-  const selected = validatePlan(plan, { phase: input4.phase });
-  if (!selected.selection) return invalid2(selected.errors);
-  const projection = projectPlan(selected.selection);
+  const selected2 = validatePlan(plan, { phase: input4.phase });
+  if (!selected2.selection) return invalid2(selected2.errors);
+  const projection = projectPlan(selected2.selection);
   let team;
   try {
     team = await input4.resolveTeam(projection.team);
@@ -32543,15 +32705,15 @@ function createGateService({ items, state, writer, approvals, project: project4,
       throw new ApprovalError("GRANT_FORBIDDEN");
     }
     await recover();
-    const selected = await project4(projectId3);
-    if (!selected) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
+    const selected2 = await project4(projectId3);
+    if (!selected2) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
     const updated = await items.withFlowLock(async (save, lease) => {
       const snapshot = await items.routeSnapshot(request2.itemId);
       if (!lease) throw new ApprovalError("APPROVAL_UNREADABLE");
       if (!snapshot || snapshot.item.projectId !== projectId3) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
       if (snapshot.gateIntent) throw new ApprovalError("APPROVAL_UNREADABLE", "Recover the pending owner action before changing this gate.");
       const at3 = clock2();
-      const current = selected.reload ? await selected.reload() : selected;
+      const current = selected2.reload ? await selected2.reload() : selected2;
       if (!current) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
       const hold = await startHold({ state, quietHours: current.settings.quietHours }, projectId3, new Date(at3));
       return apply({ save, lease, snapshot, project: current, at: at3, holdReason: hold.held ? hold.reason : void 0 });
@@ -32755,16 +32917,16 @@ function createGateService({ items, state, writer, approvals, project: project4,
     const { itemId, projectId: projectId3, detail, effectId } = request2;
     const before = await items.routeSnapshot(itemId);
     if (!before || before.item.projectId !== projectId3) return;
-    const selected = await project4(projectId3);
-    if (!selected) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
-    const candidate = rejectedPlanTarget(before.item, selected, request2);
+    const selected2 = await project4(projectId3);
+    if (!selected2) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
+    const candidate = rejectedPlanTarget(before.item, selected2, request2);
     if (!candidate) return before.item;
     const checking = planCheckState(before.item, candidate.flow, candidate.workstream, candidate.check.id, clock2(), detail);
-    const reviewed = await review({ ...before.item, flow: checking }, selected);
+    const reviewed = await review({ ...before.item, flow: checking }, selected2);
     const updated = await items.withFlowLock(async (save) => {
       const snapshot = await items.routeSnapshot(itemId);
       if (!snapshot || snapshot.revision !== before.revision) return snapshot?.item;
-      const current = selected.reload ? await selected.reload() : selected;
+      const current = selected2.reload ? await selected2.reload() : selected2;
       if (!current) throw new ApprovalError("APPROVAL_UNREADABLE", "The project's current flow is unavailable.");
       const match = rejectedPlanTarget(snapshot.item, current, request2);
       if (!match || match.gate.id !== candidate.gate.id || match.check.id !== candidate.check.id) return snapshot.item;
@@ -34568,6 +34730,84 @@ function createOwnerRegistry(deps) {
   return new OwnerRegistry(deps);
 }
 
+// src/worker/capability-catalog.ts
+async function capabilityCatalog(adapter, scan) {
+  const ids = await adapter.installedAgents();
+  if (ids === null) throw new Error("Orca could not list installed agents.");
+  const agents = ids.map((id11) => ({ id: id11, agent: id11 === "opencode2" ? "opencode" : id11 }));
+  const unreadable3 = (kind2) => agents.filter(({ agent }) => !scan.scannedAt || scan.cli === "missing" || scan.agents[agent]?.[kind2] !== "ok").map(({ id: id11 }) => id11);
+  const skills = [];
+  const mcp = [];
+  for (const entry of scan.entries) {
+    const kind2 = entry.kind === "mcp" ? "mcp" : "skill";
+    const available = [];
+    const unknownFor = [];
+    for (const { id: id11, agent } of agents) {
+      if (entry.agents.includes(agent)) available.push(id11);
+      if (skillStatus(scan, agent, entry.name, kind2) === "unknown") unknownFor.push(id11);
+    }
+    const row3 = { name: entry.name, agents: available, ...unknownFor.length && { unknownFor } };
+    if (kind2 === "mcp") mcp.push({ ...row3, summary: "Configured in Orca. Workspace settings may restrict access." });
+    else skills.push({ ...row3, source: entry.source });
+  }
+  return {
+    agents: agents.map(({ id: id11, agent }) => ({ id: id11, chat: CHAT_OFFERED.has(agent) })),
+    skills,
+    mcp,
+    unknownAgents: { skills: unreadable3("skills"), mcp: unreadable3("mcp") }
+  };
+}
+function skillsView(scan, project4) {
+  if (!project4) return { scan, entries: scan.entries, givenTo: {}, problems: [] };
+  const { projectId: projectId3, teams, flows, stageTeams } = project4;
+  const givenTo = buildSkillsGivenTo(projectId3, teams, flows);
+  const problems = [];
+  for (const { file: file2, team } of teams) {
+    for (const role2 of team.roles) {
+      const missing = roleSkillWarnings(scan, role2);
+      for (const kind2 of ["skill", "mcp"]) for (const name3 of missing[kind2]) {
+        problems.push({
+          name: name3,
+          kind: kind2,
+          agents: [role2.agent],
+          allMissing: true,
+          label: `${team.name || file2} · ${role2.name}`,
+          route: { tab: "teams", projectId: projectId3, team: file2 }
+        });
+      }
+    }
+  }
+  for (const { id: id11, flow } of flows) {
+    for (const block2 of flow.blocks) {
+      if (block2.kind !== "team" || !block2.skills.length) continue;
+      const team = stageTeams.get(block2.team);
+      if (!team) continue;
+      const agents = [.../* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)])];
+      for (const name3 of block2.skills) {
+        const missing = agents.filter((agent) => skillStatus(scan, agent, name3) === "missing");
+        if (missing.length) problems.push({
+          name: name3,
+          kind: "skill",
+          agents: missing,
+          allMissing: missing.length === agents.length,
+          label: `stage ${block2.title}`,
+          route: { tab: "workstreams", projectId: projectId3, workstream: id11, block: block2.id }
+        });
+      }
+    }
+  }
+  const known = new Set(scan.entries.filter(({ kind: kind2 }) => kind2 !== "mcp").map(({ name: name3 }) => skillNameKey(name3)));
+  const entries = [...scan.entries];
+  for (const { name: name3, kind: kind2 } of problems) {
+    if (kind2 !== "skill") continue;
+    const key6 = skillNameKey(name3);
+    if (known.has(key6)) continue;
+    known.add(key6);
+    entries.push({ name: name3, kind: "skill", source: "", agents: [] });
+  }
+  return { scan, entries, givenTo, problems };
+}
+
 // src/worker/collab.ts
 import { randomUUID as randomUUID8 } from "node:crypto";
 import { readFile as readFile12, stat as stat3 } from "node:fs/promises";
@@ -35574,6 +35814,21 @@ function tabSpec(ctx, aliases, name3, run) {
   return { ...spec, folders: [.../* @__PURE__ */ new Set([...spec.folders, ...covered.flatMap((role2) => role2.folders)])], instructions: [spec.instructions.trim(), ...notes].filter(Boolean).join("\n\n") };
 }
 var headerFor = (spec) => spec.formed ? roleHeader(spec) : "";
+async function withUiCapabilities(run, spec) {
+  const { projectRoot } = await roleCheckLocation(run);
+  if (!projectRoot) throw new Error("Could not resolve the project for UI testing.");
+  const config2 = await readFactorySettings(projectRoot);
+  if (!config2.ok) throw new Error(config2.error.message);
+  const added = uiAdded(spec, resolveM6Settings(config2.settings).uitest);
+  const scan = skillsSnapshot?.();
+  const catalog2 = scan ? await capabilityCatalog(orca(), scan).catch(() => null) : null;
+  return { ...spec, capabilities: capabilityPlan(spec, {
+    skills: catalog2?.skills ?? null,
+    mcp: catalog2?.mcp ?? null,
+    unknownAgents: catalog2?.unknownAgents,
+    added
+  }) };
+}
 function rosterOf(ctx, run, extra = []) {
   const names = [...new Set([...run.members.filter((member) => !member.retired).map((member) => member.role), ...extra.map((spec) => spec.name)].map(key3))];
   return names.map((name3) => tabSpec(ctx, run.tabs ?? {}, name3, run) ?? { name: name3, folders: [], instructions: "" });
@@ -35626,10 +35881,14 @@ async function dispatch(ctx, run, spec, prompt) {
   const leadId = run.leadAgentId;
   const valid = () => admitsAgentWork(run, ctx.lead);
   if (!valid()) throw new Error("The run is no longer admitting members.");
+  if (spec.ui?.on) spec = await withUiCapabilities(run, spec);
   const existing = await reusableMember(leadId, spec);
   if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
-    const sent = await sendMember(existing, prompt, valid);
+    const work = spec.capabilities ? `${prompt}
+
+${currentCapabilityAdvice(spec)}` : prompt;
+    const sent = await sendMember(existing, work, valid);
     if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
     const record3 = store.member(existing);
@@ -35650,7 +35909,7 @@ async function dispatch(ctx, run, spec, prompt) {
   const strictModel = !!run.roleRuntime?.[key3(spec.name)];
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const launchedFor = { runId: run.id, runCreatedAt: run.createdAt, leadCreatedAt: ctx.lead.createdAt, launchId };
-  const skills = spec.skills?.names ?? [];
+  const skills = spec.capabilities?.skills.names.map((entry) => entry.name) ?? spec.skills?.names ?? [];
   const scan = skills.length ? skillsSnapshot?.() ?? null : null;
   const skillsMissing = skills.filter((name3) => skillStatus(scan, spec.agent, name3) === "missing");
   const member = {
@@ -37004,7 +37263,13 @@ async function moveAlong(runId2, depth) {
         const currentMember = current && memberOf(current, agentId3);
         return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current) && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember) && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
-      const sent2 = await sendWhenIdle(agentId3, assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
+      let sent2 = false;
+      try {
+        const header = spec?.ui?.on ? currentCapabilityAdvice(await withUiCapabilities(taken.run, spec)) : spec ? headerFor(spec) : "";
+        sent2 = await sendWhenIdle(agentId3, assignmentPrompt(taken.run, task, header), 8, valid);
+      } catch (error62) {
+        orca().orca.log(`[conductor] could not assign ${task.id}: ${String(error62)}`);
+      }
       if (sent2) continue;
       const stale7 = !valid();
       await store.mutate(runId2, (current) => {
@@ -37777,9 +38042,9 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         resolveTeam: (name3) => resolvePlanTeam(ctx.lead.path, name3, () => readPresets(orca().orca))
       });
       if (!result2.ok) return fail(formatPlanErrors(result2.errors));
-      const selected = result2.team.source;
+      const selected2 = result2.team.source;
       const active = ctx.lead.source;
-      const matches2 = active.kind === "file" ? selected.kind === "file" && selected.file === active.file : active.kind === "preset" ? selected.kind === "preset" && selected.presetId === active.presetId : isDeepStrictEqual6(result2.team.team, ctx.team);
+      const matches2 = active.kind === "file" ? selected2.kind === "file" && selected2.file === active.file : active.kind === "preset" ? selected2.kind === "preset" && selected2.presetId === active.presetId : isDeepStrictEqual6(result2.team.team, ctx.team);
       if (!matches2) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
       const transcript = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
@@ -38204,7 +38469,6 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
       if (!await isIdleAgent(member.agentId, ctx.lead.workspaceId)) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       if (member.limit && (member.retired || memberLimitPending(member))) return fail(`${member.title} cannot receive messages while its usage limit is in effect.`);
       const spec = roleSpec(ctx, member.role, run);
-      const header = spec ? headerFor(spec) : "";
       if (run.mode === "team") {
         let posted = 0;
         const withPost = await store.mutate(run.id, (current) => {
@@ -38217,6 +38481,7 @@ ${errors.map((error62) => `- ${error62}`).join("\n")}
         if (!sent) return leadMail(agent.id, fail(`${member.title} just started working; it gets your message with its next tool result.`));
         await store.mutate(run.id, (current) => markInbox(wakeMembers(current, [member.agentId], now()), member.agentId, Math.max(posted, unread.at(-1)?.seq ?? 0), now()));
       } else {
+        const header = spec?.ui?.on ? currentCapabilityAdvice(await withUiCapabilities(run, spec)) : spec ? headerFor(spec) : "";
         const sent = await sendIfIdle(member.agentId, delegationTaskPrompt(run, header ? `${header}
 
 ${message3}` : message3)).catch(() => false);
@@ -38947,84 +39212,6 @@ async function modelChoices(agent, wait, sources) {
     if (ids.length) return { source: "cli", models: ids.map((id11) => ({ id: id11, label: id11, isDefault: false, efforts: null })), listing };
   }
   return { source: "builtin", models: (MODEL_SUGGESTIONS[name3] ?? []).map((id11) => ({ id: id11, label: id11, isDefault: false, efforts: null })), listing };
-}
-
-// src/worker/capability-catalog.ts
-async function capabilityCatalog(adapter, scan) {
-  const ids = await adapter.installedAgents();
-  if (ids === null) throw new Error("Orca could not list installed agents.");
-  const agents = ids.map((id11) => ({ id: id11, agent: id11 === "opencode2" ? "opencode" : id11 }));
-  const unreadable3 = (kind2) => agents.filter(({ agent }) => !scan.scannedAt || scan.cli === "missing" || scan.agents[agent]?.[kind2] !== "ok").map(({ id: id11 }) => id11);
-  const skills = [];
-  const mcp = [];
-  for (const entry of scan.entries) {
-    const kind2 = entry.kind === "mcp" ? "mcp" : "skill";
-    const available = [];
-    const unknownFor = [];
-    for (const { id: id11, agent } of agents) {
-      if (entry.agents.includes(agent)) available.push(id11);
-      if (skillStatus(scan, agent, entry.name, kind2) === "unknown") unknownFor.push(id11);
-    }
-    const row3 = { name: entry.name, agents: available, ...unknownFor.length && { unknownFor } };
-    if (kind2 === "mcp") mcp.push({ ...row3, summary: "Configured in Orca. Workspace settings may restrict access." });
-    else skills.push({ ...row3, source: entry.source });
-  }
-  return {
-    agents: agents.map(({ id: id11, agent }) => ({ id: id11, chat: CHAT_OFFERED.has(agent) })),
-    skills,
-    mcp,
-    unknownAgents: { skills: unreadable3("skills"), mcp: unreadable3("mcp") }
-  };
-}
-function skillsView(scan, project4) {
-  if (!project4) return { scan, entries: scan.entries, givenTo: {}, problems: [] };
-  const { projectId: projectId3, teams, flows, stageTeams } = project4;
-  const givenTo = buildSkillsGivenTo(projectId3, teams, flows);
-  const problems = [];
-  for (const { file: file2, team } of teams) {
-    for (const role2 of team.roles) {
-      const missing = roleSkillWarnings(scan, role2);
-      for (const kind2 of ["skill", "mcp"]) for (const name3 of missing[kind2]) {
-        problems.push({
-          name: name3,
-          kind: kind2,
-          agents: [role2.agent],
-          allMissing: true,
-          label: `${team.name || file2} · ${role2.name}`,
-          route: { tab: "teams", projectId: projectId3, team: file2 }
-        });
-      }
-    }
-  }
-  for (const { id: id11, flow } of flows) {
-    for (const block2 of flow.blocks) {
-      if (block2.kind !== "team" || !block2.skills.length) continue;
-      const team = stageTeams.get(block2.team);
-      if (!team) continue;
-      const agents = [.../* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)])];
-      for (const name3 of block2.skills) {
-        const missing = agents.filter((agent) => skillStatus(scan, agent, name3) === "missing");
-        if (missing.length) problems.push({
-          name: name3,
-          kind: "skill",
-          agents: missing,
-          allMissing: missing.length === agents.length,
-          label: `stage ${block2.title}`,
-          route: { tab: "workstreams", projectId: projectId3, workstream: id11, block: block2.id }
-        });
-      }
-    }
-  }
-  const known = new Set(scan.entries.filter(({ kind: kind2 }) => kind2 !== "mcp").map(({ name: name3 }) => skillNameKey(name3)));
-  const entries = [...scan.entries];
-  for (const { name: name3, kind: kind2 } of problems) {
-    if (kind2 !== "skill") continue;
-    const key6 = skillNameKey(name3);
-    if (known.has(key6)) continue;
-    known.add(key6);
-    entries.push({ name: name3, kind: "skill", source: "", agents: [] });
-  }
-  return { scan, entries, givenTo, problems };
 }
 
 // src/worker/orca-models.ts
@@ -41773,7 +41960,7 @@ import { stat as stat5 } from "node:fs/promises";
 import { isAbsolute as isAbsolute7 } from "node:path";
 function selections2(flows, files, presets) {
   const readable = files.filter((file2) => file2.team);
-  const selected = [];
+  const selected2 = [];
   const unreadable3 = [];
   for (const { id: id11, flow } of flows) for (const block2 of flow.blocks) {
     if (block2.kind !== "team" || !block2.team.trim()) continue;
@@ -41781,9 +41968,9 @@ function selections2(flows, files, presets) {
     if (namedTeamFile(readable, name3)) continue;
     const preset2 = matchPreset(presets, name3);
     if (typeof preset2 === "string" || !preset2) unreadable3.push(`${flow.name} › ${block2.title}`);
-    else selected.push({ flowId: id11, block: block2.id, preset: preset2 });
+    else selected2.push({ flowId: id11, block: block2.id, preset: preset2 });
   }
-  return { selected, unreadable: unreadable3 };
+  return { selected: selected2, unreadable: unreadable3 };
 }
 async function readCommandDependencies(root, orca2) {
   const [catalog2, files] = await Promise.all([
@@ -41797,8 +41984,8 @@ function projectCommandDependencies(catalog2, files, presets) {
   const flows = catalog2 ? [...catalog2.files, ...catalog2.bad.map(({ id: id11 }) => ({ id: id11, flow: null }))] : [{ id: "workstreams", flow: null }];
   const teams = files ? [...files] : [{ file: TEAMS_DIR, title: TEAMS_DIR, team: null }];
   if (catalog2 && files) {
-    const { selected, unreadable: unreadable3 } = selections2(catalog2.files, files, presets);
-    for (const { flowId, block: block2, preset: preset2 } of selected) {
+    const { selected: selected2, unreadable: unreadable3 } = selections2(catalog2.files, files, presets);
+    for (const { flowId, block: block2, preset: preset2 } of selected2) {
       teams.push({
         file: `preset:${preset2.id}`,
         title: teamTitle(preset2.team),
@@ -41810,9 +41997,9 @@ function projectCommandDependencies(catalog2, files, presets) {
   }
   return { flows, teams };
 }
-function roleCommands(selected) {
+function roleCommands(selected2) {
   const refs2 = /* @__PURE__ */ new Map();
-  for (const { flowId, block: block2, preset: preset2 } of selected) for (const { name: name3, start } of preset2.team.roles) {
+  for (const { flowId, block: block2, preset: preset2 } of selected2) for (const { name: name3, start } of preset2.team.roles) {
     if (start?.kind === "condition" && start.check === "command" && start.command) {
       refs2.set(JSON.stringify([flowId, block2, preset2.id, name3]), start.command);
     }
@@ -42841,12 +43028,12 @@ var CommandResults = class {
         const retired = retiredRecovery?.find((entry) => isDeepStrictEqual8(entry.ack.binding, identity2));
         const row3 = active.find((entry) => isDeepStrictEqual8(entry.recoveryIdentity, identity2));
         if (!retired && (!row3?.dispatching || row3.phase !== "dispatching")) return false;
-        const selected = retired?.ack.outcome ?? row3?.settlement?.outcome;
-        if (ack && (!selected || !isDeepStrictEqual8(ack, retired?.ack ?? recoveryAckFor(identity2, selected)))) {
+        const selected2 = retired?.ack.outcome ?? row3?.settlement?.outcome;
+        if (ack && (!selected2 || !isDeepStrictEqual8(ack, retired?.ack ?? recoveryAckFor(identity2, selected2)))) {
           integrityHold = true;
           return false;
         }
-        if (selected?.kind === "result" && isDeepStrictEqual8(selected.result, observation)) return false;
+        if (selected2?.kind === "result" && isDeepStrictEqual8(selected2.result, observation)) return false;
         if (retired) return this.appendRecoveryObservation(retired.late ??= [], observation);
         if (!row3) return false;
         if (ack && row3.settlement) return this.appendRecoveryObservation(row3.settlement.late ??= [], observation);
@@ -43330,7 +43517,7 @@ var text = (value2) => Array.isArray(value2) ? value2.length ? value2.join(", ")
 var decisionLabels = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 var STUCK_FALLBACK_CHOICES = ["escalate", "hold"];
-var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands" };
+var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands", uitest: "UI testing" };
 var agentNames2 = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 var agentId2 = FactorySettingsSchema.shape.agents.unwrap().keyType;
 var agentSegment = (segment) => agentId2.safeParse(segment).success;
@@ -43384,6 +43571,13 @@ var PATCHABLE_PATHS = [
     }
   },
   ...[
+    [["uitest", "app", "address"], "uitest", "Address", (value2) => text(value2 || null)],
+    [["uitest", "app", "start"], "uitest", "Start it with", (value2) => text(value2 || null)],
+    [["uitest", "app", "waitSeconds"], "uitest", "Wait for the app", (value2) => `${value2 ?? UITEST_DEFAULTS.app.waitSeconds} s`],
+    [["uitest", "testers"], "uitest", "UI testers", (value2) => allTesters({ ...UITEST_DEFAULTS, testers: value2 ?? [] }).map((t) => `${t.id} (${t.kind}, ${t.on ? "offered" : "hidden"})`).join(", ")],
+    [["uitest", "evidence", "screenshots"], "uitest", "Screenshots", (value2) => value2 === "end" ? "End of each test" : value2 === "failures" ? "Failures only" : "Every step"],
+    [["uitest", "evidence", "recording"], "uitest", "Short screen recording when a UI test fails", (value2) => text(value2 ?? false)],
+    [["uitest", "evidence", "onApproval"], "uitest", "Show screenshots on the approval card", (value2) => text(value2 ?? true)],
     [["intake", "github", "enabled"], "intake", "GitHub issues", text],
     [["intake", "github", "label"], "intake", "Label", text],
     [["intake", "github", "repository"], "intake", "Repository", (value2) => value2 ? String(value2) : "(empty)"],
@@ -43474,6 +43668,9 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
     if (!settingsPathEntry(path2, registry2) || seen.has(key6)) return { ok: false, issues: [{ path: [...path2], code: "unknown_path" }] };
     seen.add(key6);
     if (value2 === void 0) return { ok: false, issues: [{ path: [...path2], code: "required" }] };
+    if (samePath(path2, ["uitest", "evidence", "recording"]) && !RECORDING_AVAILABLE) {
+      return { ok: false, issues: [{ path: [...path2], code: "not_allowed" }] };
+    }
     if (samePath(path2, labelPath) && typeof value2 === "string") {
       const label = value2.trim();
       if (label.includes(",")) return { ok: false, issues: [{ path: [...path2], code: "not_allowed" }] };
@@ -43491,6 +43688,25 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
       path: issue3.path.map(String),
       code: settingsIssueCode(issue3)
     })) };
+  }
+  if (patches.some(({ path: path2 }) => path2[0] === "uitest" && (path2[1] === "testers" || path2[2] === "start"))) {
+    const { uitest: uitest2, commands } = parsed.data;
+    const start = uitest2?.app?.start;
+    const hasCommand = (id11) => commands.some((command) => command.id === id11 && command.scope === null);
+    if (start && patches.some(({ path: path3 }) => path3[2] === "start") && !hasCommand(start)) {
+      return { ok: false, issues: [{ path: ["uitest", "app", "start"], code: "not_allowed" }] };
+    }
+    const ids = /* @__PURE__ */ new Set();
+    const path2 = ["uitest", "testers"];
+    for (const { id: id11, kind: kind2 } of uitest2?.testers ?? []) {
+      const key6 = id11.trim().toLowerCase();
+      const builtin = BUILTIN_TESTERS.find((t) => t.id === key6);
+      if (ids.has(key6) || builtin && kind2 !== "orca") return { ok: false, issues: [{ path: path2, code: "duplicate" }] };
+      if (id11 !== id11.trim() || /[\r\n]/.test(id11) || kind2 === "orca" && builtin?.id !== id11 || kind2 === "command" && (id11 === start || !hasCommand(id11))) {
+        return { ok: false, issues: [{ path: path2, code: "not_allowed" }] };
+      }
+      ids.add(key6);
+    }
   }
   return { ok: true, settings: parsed.data };
 }
@@ -43966,9 +44182,9 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
     if (Date.now() >= expiresAt2) throw expired();
   }
   async function current(project4) {
-    const selected = await factoryRoot(adapter);
-    if (!selected.ok || selected.projectId !== project4.projectId) throw new ReviewError("no-project", "Select this project in the sidebar.");
-    if (selected.root !== project4.root) throw new ReviewError("bad-path", "The project root changed.");
+    const selected2 = await factoryRoot(adapter);
+    if (!selected2.ok || selected2.projectId !== project4.projectId) throw new ReviewError("no-project", "Select this project in the sidebar.");
+    if (selected2.root !== project4.root) throw new ReviewError("bad-path", "The project root changed.");
     if (await allProjects()) throw unavailable2();
   }
   async function resolve5(project4, id11, revision) {
@@ -47128,15 +47344,15 @@ function createDigester(deps) {
       }] : dueSlots({ projects, finishedSlots: checkpoint2.finishedSlots, now: now2 });
       let result2 = null;
       for (const next of slots) {
-        const selected = manual ? next.projects : next.projects.filter(({ projectId: projectId3 }) => !Object.hasOwn(checkpoint2.cutoffs, projectId3) || compareTimestamps(next.at, checkpoint2.cutoffs[projectId3]) > 0);
-        const view = await build({ ...next, projects: selected }, checkpoint2, now2, manual);
+        const selected2 = manual ? next.projects : next.projects.filter(({ projectId: projectId3 }) => !Object.hasOwn(checkpoint2.cutoffs, projectId3) || compareTimestamps(next.at, checkpoint2.cutoffs[projectId3]) > 0);
+        const view = await build({ ...next, projects: selected2 }, checkpoint2, now2, manual);
         if (view) {
           await storage.save(view);
           await record2(await publish(view, checkpoint2, now2));
           saved.push(view.id);
           result2 = view;
         } else if (!manual) {
-          finish(checkpoint2, next.id, next.at, selected.map(({ projectId: projectId3 }) => projectId3));
+          finish(checkpoint2, next.id, next.at, selected2.map(({ projectId: projectId3 }) => projectId3));
           await record2();
         }
       }
@@ -47492,22 +47708,22 @@ function createApprovalReads({ adapter, store: store2, workItems, eventLog, rout
     retryModels: options.retryModels,
     clock: options.clock ?? (() => (/* @__PURE__ */ new Date()).toISOString()),
     project: options.project ?? (async (projectId3) => {
-      const selected = await factoryRoot(adapter, { projectId: projectId3 });
-      if (!selected.ok) return null;
-      const [flows, config2] = await Promise.all([listWorkstreamFlows(selected, async () => true), readFactorySettings(selected.root)]);
+      const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+      if (!selected2.ok) return null;
+      const [flows, config2] = await Promise.all([listWorkstreamFlows(selected2, async () => true), readFactorySettings(selected2.root)]);
       if (!flows.ok) throw new Error(flows.error.message);
       if (!config2.ok) throw new Error(config2.error.message);
       return {
-        root: selected.root,
+        root: selected2.root,
         settings: config2.settings,
         flows: Object.fromEntries([...flows.flows.map(({ id: id11, flow }) => [id11, { flow }]), ...flows.bad.map(({ id: id11, message: message3 }) => [id11, { error: message3 }])])
       };
     }),
     targets: async (projectId3) => {
       if (!routing) return [];
-      const selected = await factoryRoot(adapter, { projectId: projectId3 });
-      if (!selected.ok) throw new Error(selected.error.message);
-      return routing.targets(selected);
+      const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+      if (!selected2.ok) throw new Error(selected2.error.message);
+      return routing.targets(selected2);
     }
   });
   async function context(selector3 = {}) {
@@ -47523,9 +47739,9 @@ function createApprovalReads({ adapter, store: store2, workItems, eventLog, rout
     let reason2 = null;
     if (allProjects) projectId3 = null;
     else if (!projectId3 && workspacePath !== void 0) {
-      const selected = await factoryRoot(adapter, { workspacePath });
-      if (selected.ok) projectId3 = selected.projectId;
-      else if (selected.error.code !== "no_project") throw new Error(selected.error.message);
+      const selected2 = await factoryRoot(adapter, { workspacePath });
+      if (selected2.ok) projectId3 = selected2.projectId;
+      else if (selected2.error.code !== "no_project") throw new Error(selected2.error.message);
     } else if (!projectId3) {
       allProjects = parsed.allProjects ?? await adapter.orca.storage.get("panel.allProjects") === true;
       if (!allProjects) {
@@ -47571,6 +47787,7 @@ function createApi(deps) {
   const { adapter, store: store2, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store2.dir);
   const commandResults2 = deps.commandResults ?? new CommandResults(store2.dir, Date.now, deps.stateRoot);
+  const commands = commandReader(adapter, commandResults2, deps.onCommandTrustLost);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store: store2, items: workItems, results: commandResults2 });
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, void 0, commandResults2);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
@@ -47587,9 +47804,9 @@ function createApi(deps) {
     return project4.root;
   }
   async function loadProjectView(id11, selection = factoryRoot(adapter, { projectId: id11 })) {
-    const selected = await selection;
-    if (!selected.ok) return null;
-    const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected, async () => false), readFactorySettings(selected.root)]);
+    const selected2 = await selection;
+    if (!selected2.ok) return null;
+    const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected2, async () => false), readFactorySettings(selected2.root)]);
     if (!catalog2.ok || !config2.ok) return null;
     return { flows: new Map(catalog2.flows.map(({ id: id12, flow }) => [id12, flow])), settings: config2.settings, reworkLimit: config2.settings.gates.reworkLimit };
   }
@@ -48107,7 +48324,25 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     }
   }
   const api = {
-    commands: commandReader(adapter, commandResults2, deps.onCommandTrustLost),
+    commands,
+    async uitest(selector3) {
+      const project4 = await factoryRoot(adapter, factorySelectorSchema.parse(selector3));
+      if (!project4.ok) throw new Error(project4.error.message);
+      const config2 = await readFactorySettings(project4.root);
+      if (!config2.ok) throw new Error(config2.error.message);
+      const scan = deps.skillsScan?.snapshot();
+      const [catalog2, list] = await Promise.all([
+        scan ? capabilityCatalog(adapter, scan).catch(() => null) : null,
+        commands({ projectId: project4.projectId }).catch(() => null)
+      ]);
+      return uiTestView(
+        project4.root,
+        resolveM6Settings(config2.settings).uitest,
+        scan,
+        catalog2,
+        list?.ok && list.root === project4.root && list.revision === config2.revision ? list : null
+      );
+    },
     runCommandMenu: runCommands.menu,
     runCommandStatus: runCommands.status,
     proposeRunCommand: runCommands.propose,
@@ -48319,10 +48554,10 @@ ${prompt}`, focus: false });
       if (allProjects !== void 0 && typeof allProjects !== "boolean" || allProjects && (selector3.projectId !== void 0 || selector3.workspacePath !== void 0)) {
         throw new Error("Select one project or all projects.");
       }
-      const selected = allProjects ? null : await factoryRoot(adapter, selector3);
-      if (selected && !selected.ok) throw new Error(selected.error.message);
+      const selected2 = allProjects ? null : await factoryRoot(adapter, selector3);
+      if (selected2 && !selected2.ok) throw new Error(selected2.error.message);
       const { projects: projects2 } = await orca2.host.call("project.list", {});
-      const readers = selected?.ok ? [{ ...selected, projectName: projects2.find(({ id: id11 }) => id11 === selected.projectId)?.name || baseName(selected.root) }] : projects2.flatMap(({ id: id11, path: path2, hostId, name: name3, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute16(path2) ? [{ ok: true, projectId: id11, root: path2, projectName: name3 || baseName(path2) }] : []);
+      const readers = selected2?.ok ? [{ ...selected2, projectName: projects2.find(({ id: id11 }) => id11 === selected2.projectId)?.name || baseName(selected2.root) }] : projects2.flatMap(({ id: id11, path: path2, hostId, name: name3, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute16(path2) ? [{ ok: true, projectId: id11, root: path2, projectName: name3 || baseName(path2) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
@@ -48696,12 +48931,12 @@ ${prompt}`, focus: false });
       settings: api.factorySettings,
       items: workItems,
       async project(projectId3) {
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        if (!selected.ok) return null;
-        const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected, async () => true), readFactorySettings(selected.root)]);
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        if (!selected2.ok) return null;
+        const [catalog2, config2] = await Promise.all([listWorkstreamFlows(selected2, async () => true), readFactorySettings(selected2.root)]);
         if (!catalog2.ok || !config2.ok) return null;
         return {
-          root: selected.root,
+          root: selected2.root,
           settings: config2.settings,
           flows: Object.fromEntries([
             ...catalog2.flows.map(({ id: id11, flow, problems }) => [id11, { flow, problems }]),
@@ -48737,8 +48972,8 @@ ${prompt}`, focus: false });
         if (!lead || lead.projectId && lead.projectId !== projectId3 || lead.source.kind !== "file") return;
         const { file: file2 } = lead.source;
         if (file2 !== `${TEAMS_DIR}/${baseName(file2)}` || !file2.endsWith(TEAM_SUFFIX)) return;
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        if (selected.ok && existsSync3(join28(selected.root, file2))) return file2;
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        if (selected2.ok && existsSync3(join28(selected2.root, file2))) return file2;
       },
       workspaceExists: existsSync3,
       item: (id11) => workItems.getForArchive(id11),
@@ -48942,10 +49177,10 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
       if (flow.seq !== seq2) return { ok: false, reason: "stale" };
       if (flow.takenOver.cleanup && !flow.takenOver.cleanup.finished) return { ok: false, reason: "cleanup-pending" };
       if (!flow.workstream || !flow.block) return { ok: false, reason: "flow-unavailable" };
-      const selected = capacity ? selectedBefore?.reload ? await selectedBefore.reload() : selectedBefore : await project4(projectId3);
-      if (!selected) return { ok: false, reason: "flow-unavailable" };
+      const selected2 = capacity ? selectedBefore?.reload ? await selectedBefore.reload() : selectedBefore : await project4(projectId3);
+      if (!selected2) return { ok: false, reason: "flow-unavailable" };
       const at3 = clock2();
-      const loaded = selected.flows[flow.workstream];
+      const loaded = selected2.flows[flow.workstream];
       const block2 = loaded && "flow" in loaded && loaded.flow.blocks.find((entry) => entry.id === flow.block);
       const invalid2 = loaded && "flow" in loaded && loaded.problems?.some(({ blockId: blockId2, code }) => blockId2 === flow.block || blockId2 === null && code === "NO_PATH_TO_END");
       const event = { operationId: `owner-return:${itemId}:${seq2}`, at: at3, event: {
@@ -48960,24 +49195,24 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
         return { ok: true, lands: "inbox" };
       }
       const related = await items.all();
-      const caps = readCapacity(selected.settings, Object.keys(selected.flows), []).caps;
+      const caps = readCapacity(selected2.settings, Object.keys(selected2.flows), []).caps;
       if (workstreamBusy(flow.workstream, related, itemId, caps.get(flow.workstream), projectId3)) return { ok: false, reason: "workstream-busy" };
       const entries = await items.engineRouteEntries(projectId3);
-      const candidates = waitingCandidates(related, projectId3, entries, selected.flows);
+      const candidates = waitingCandidates(related, projectId3, entries, selected2.flows);
       const queued = candidates.filter(({ kind: kind2 }) => kind2 === "start").map(({ itemId: itemId2, workstreamId, at: at4 }) => ({ itemId: itemId2, workstream: workstreamId, at: at4 }));
       const denials = /* @__PURE__ */ new Map();
       if (capacity && prepared) for (const candidate of candidates) {
         if (compareAdmissions(candidate, { itemId, at: at3 }) >= 0) break;
         if (candidate.workstreamId !== flow.workstream) continue;
-        const earlier = await checkWaiter(capacity, projectId3, selected, related, candidate, prepared);
+        const earlier = await checkWaiter(capacity, projectId3, selected2, related, candidate, prepared);
         if (!earlier || earlier.ok) return { ok: false, reason: "workstream-busy" };
         if (earlier.limit === "settings") return { ok: false, reason: "flow-unavailable" };
         denials.set(candidate.itemId, earlier);
       }
       const waiters = new Set(candidates.map(({ itemId: itemId2 }) => itemId2));
-      const outcome = step({ ...selected, itemId, projectId: projectId3, at: at3, items: related, queued, caps, denials, waiters }, flow, { type: "returned", at: at3 });
+      const outcome = step({ ...selected2, itemId, projectId: projectId3, at: at3, items: related, queued, caps, denials, waiters }, flow, { type: "returned", at: at3 });
       if (outcome.state === flow) return { ok: false, reason: "workstream-busy" };
-      noteGateWait({ flows: selected.flows, settings: selected.settings, at: at3 }, item2, outcome);
+      noteGateWait({ flows: selected2.flows, settings: selected2.settings, at: at3 }, item2, outcome);
       await save(itemId, outcome.state, outcome.status, at3, {
         expectedRevision: revision,
         ...outcome.visit,
@@ -52226,8 +52461,8 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       mirroring = void 0;
     });
   }
-  async function reconcileQuiet(projectId3, selected, now2, save, lease) {
-    const quietHours = quiet ? await quiet.read(projectId3, selected.root) : selected.settings.quietHours;
+  async function reconcileQuiet(projectId3, selected2, now2, save, lease) {
+    const quietHours = quiet ? await quiet.read(projectId3, selected2.root) : selected2.settings.quietHours;
     if (quiet && !lease) throw new Error("Quiet hours need the live namespace admission lock.");
     const stamped = quiet && await quiet.reconcile(projectId3, now2, quietHours, save, lease, false);
     return { quietHours, stamped };
@@ -52269,13 +52504,13 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     const { item: item2, revision } = snapshot;
     const flow = item2.flow;
     const { projectId: projectId3, trigger, commandId } = binding.context;
-    const selected = await project4(projectId3);
-    if (!selected || trigger === "exit" && stageExitCommand(flow, selected) !== commandId) return false;
+    const selected2 = await project4(projectId3);
+    if (!selected2 || trigger === "exit" && stageExitCommand(flow, selected2) !== commandId) return false;
     const now2 = new Date(clock2());
     const at3 = now2.toISOString();
-    const hold = await startHold({ state, quietHours: selected.settings.quietHours }, projectId3, now2);
+    const hold = await startHold({ state, quietHours: selected2.settings.quietHours }, projectId3, now2);
     const context = {
-      ...selected,
+      ...selected2,
       itemId: item2.id,
       projectId: projectId3,
       at: at3,
@@ -52327,13 +52562,13 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       data: { workstream, limit: denial.limit, used: denial.used, max: denial.max, agent: denial.agent ?? null }
     }, at3];
   }
-  async function transition(id11, selected, input4, onItemsFull) {
+  async function transition(id11, selected2, input4, onItemsFull) {
     const before = capacity && (input4.type === "enter" || input4.type === "handoff-admitted") ? await items.routeSnapshot(id11) : void 0;
     const ownerProject = before?.item.projectId;
     const destination2 = input4.type === "enter" ? input4.workstream : input4.type === "handoff-admitted" ? before?.item.flow?.pendingHandoff?.target.workstream : void 0;
     const prepared = ownerProject && destination2 ? await prepareWaiters(
-      selected,
-      waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected.flows).filter((entry) => entry.workstreamId === destination2),
+      selected2,
+      waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected2.flows).filter((entry) => entry.workstreamId === destination2),
       resolveTeam
     ) : void 0;
     let waitEvent;
@@ -52342,7 +52577,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       if (!snapshot?.item.projectId) return;
       const projectId3 = snapshot.item.projectId;
       const now2 = new Date(clock2());
-      const { quietHours, stamped } = await reconcileQuiet(projectId3, selected, now2, save, lease);
+      const { quietHours, stamped } = await reconcileQuiet(projectId3, selected2, now2, save, lease);
       if (stamped) snapshot = await items.routeSnapshot(id11);
       const { item: item2, revision } = snapshot;
       if (item2.status === "ended" || item2.status === "shipped") return item2;
@@ -52355,7 +52590,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       if (hold.held && (admission || input4.type === "gate-resolved" && input4.decision === "skipped")) return item2;
       const at3 = input4.at ?? now2.toISOString();
       if (input4.type === "skip-plan-gate") {
-        const fresh = selected.reload ? await selected.reload() : selected;
+        const fresh = selected2.reload ? await selected2.reload() : selected2;
         const skipped2 = fresh && skipOpenPlanGate({ ...fresh, itemId: id11, projectId: projectId3, at: at3 }, item2);
         return skipped2 ? commitStep(save, item2, revision, at3, skipped2) : item2;
       }
@@ -52369,15 +52604,15 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       if ((lateCode === "stage-time" || lateCode === "stalled") && input4.type !== "block-removed" && input4.type !== "stage-closed") return item2;
       if (hold.held && input4.type === "decision" && input4.by !== "owner" && effect?.type === "decide" && !effect.started) return item2;
       if (admission || input4.type === "retry" || input4.type === "gate-resolved" || input4.type === "rejected-plan" || input4.type === "decision" && input4.by === "owner") {
-        const fresh = selected.reload ? await selected.reload() : selected;
+        const fresh = selected2.reload ? await selected2.reload() : selected2;
         if (!fresh) return item2;
-        selected = fresh;
+        selected2 = fresh;
       } else if (input4.type === "stage-closed") {
-        selected = interpretVisit(selected, flow);
+        selected2 = interpretVisit(selected2, flow);
       }
       if (input4.type === "rejected-plan") {
         if (!flow || flow.takenOver || flow.awaiting?.runId || effect?.type !== "start-stage" || effect.id !== input4.effectId) return item2;
-        const loaded = selected.flows[effect.workstream];
+        const loaded = selected2.flows[effect.workstream];
         const graph = loaded && "flow" in loaded ? loaded.flow : null;
         const gate2 = graph?.blocks.find((block2) => block2.kind === "gate" && block2.purpose === "plan" && graph.links.some((link3) => link3.from === block2.id && link3.on === "approved" && link3.to === effect.block));
         const check2 = gate2 && graph?.blocks.find((block2) => block2.kind === "decision" && block2.point === "plancheck" && graph.links.some((link3) => link3.from === block2.id && link3.on === "yes" && link3.to === gate2.id));
@@ -52453,18 +52688,18 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         const entries = await items.engineRouteEntries(projectId3);
         if (input4.type === "enter") {
           const entry = entries.find(({ item: item3 }) => item3.id === id11);
-          if (!entry || entry.operationId !== input4.receiptId || entry.target.workstream !== input4.workstream || entryBlock(selected, entry) !== input4.block || entry.item.visits[entry.identity.ordinal]?.at !== input4.at) return item2;
+          if (!entry || entry.operationId !== input4.receiptId || entry.target.workstream !== input4.workstream || entryBlock(selected2, entry) !== input4.block || entry.item.visits[entry.identity.ordinal]?.at !== input4.at) return item2;
         }
-        for (const entry of entries) if (entryBlock(selected, entry)) {
+        for (const entry of entries) if (entryBlock(selected2, entry)) {
           queued.push({ workstream: entry.target.workstream, itemId: entry.item.id, at: entry.item.visits[entry.identity.ordinal].at });
         }
         if (capacity && (input4.type === "enter" || input4.type === "handoff-admitted")) {
           if (!prepared || !related || ownerProject !== projectId3 || input4.type === "handoff-admitted" && (before?.revision !== revision || flow?.visit !== input4.visit || flow.pendingHandoff?.linkId !== input4.linkId)) return item2;
-          const candidates = waitingCandidates(related, projectId3, entries, selected.flows);
+          const candidates = waitingCandidates(related, projectId3, entries, selected2.flows);
           waiters = new Set(candidates.map(({ itemId }) => itemId));
           const current = candidates.find(({ itemId }) => itemId === id11);
           if (!current) return item2;
-          const result3 = await checkWaiter(capacity, projectId3, selected, related, current, prepared);
+          const result3 = await checkWaiter(capacity, projectId3, selected2, related, current, prepared);
           if (!result3) return item2;
           if (!result3.ok) {
             denials.set(id11, result3);
@@ -52474,7 +52709,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
             for (const candidate2 of candidates) {
               if (compareAdmissions(candidate2, current) >= 0) break;
               if (candidate2.workstreamId !== current.workstreamId) continue;
-              const earlier = await checkWaiter(capacity, projectId3, selected, related, candidate2, prepared);
+              const earlier = await checkWaiter(capacity, projectId3, selected2, related, candidate2, prepared);
               if (!earlier) return item2;
               if (!earlier.ok) denials.set(candidate2.itemId, earlier);
             }
@@ -52488,7 +52723,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const next = gateAction?.next;
       const heldRelease = input4.type === "resume" && outcome?.decision === "approved" && gateAction?.kind === "approved" && held && next && gateAction.projectId === projectId3 && gateAction.visit === flow?.visit && outcome.visit === flow.visit && gateAction.workstream === held.source.workstream && gateAction.block === held.source.block && next.workstream === held.target.workstream && next.block === held.target.block && next.linkId === held.linkId ? next.endHere === true : void 0;
       const context = {
-        ...selected,
+        ...selected2,
         itemId: id11,
         projectId: projectId3,
         at: at3,
@@ -52500,7 +52735,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         queued,
         denials,
         waiters,
-        caps: related && readCapacity(selected.settings, Object.keys(selected.flows), []).caps
+        caps: related && readCapacity(selected2.settings, Object.keys(selected2.flows), []).caps
       };
       const previous = input4.type === "stage-closed" && "previous" in input4 ? input4.previous : void 0;
       const observed = input4.type === "stage-closed" && previous && flow?.awaiting?.runId === previous ? { ...flow, awaiting: { ...flow.awaiting, runId: input4.runId } } : flow;
@@ -52561,8 +52796,8 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       }
       const opened = result2.state?.visit !== flow?.visit && result2.status === "needs" && result2.state?.awaiting?.code === "gate-waiting";
       const nextFlow = result2.state;
-      const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : void 0;
-      const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
+      const candidate = opened && nextFlow ? currentBlock(selected2, nextFlow) : void 0;
+      const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected2.settings.gates);
       noteGateWait(context, item2, result2);
       const updated2 = await commitStep(save, item2, revision, at3, result2, input4.type === "stage-closed" ? { attachRunId: input4.runId } : void 0);
       const skipped = skip && skipOpenPlanGate(context, updated2);
@@ -52659,16 +52894,16 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         detail: input4.detail
       });
     }
-    const selected = item2?.projectId ? await project4(item2.projectId) : null;
-    if (!selected) return item2;
-    const updated = await transition(id11, selected, input4);
+    const selected2 = item2?.projectId ? await project4(item2.projectId) : null;
+    if (!selected2) return item2;
+    const updated = await transition(id11, selected2, input4);
     await mirror();
     return updated;
   }
   async function answerOwner(id11, owner) {
-    const selected = await project4(owner.projectId);
-    if (!selected) return;
-    const updated = await transition(id11, selected, { type: "decision", visit: owner.visit, answer: owner.answer, by: "owner", detail: owner.answer, owner });
+    const selected2 = await project4(owner.projectId);
+    if (!selected2) return;
+    const updated = await transition(id11, selected2, { type: "decision", visit: owner.visit, answer: owner.answer, by: "owner", detail: owner.answer, owner });
     await mirror();
     return updated;
   }
@@ -52760,7 +52995,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       await save(id11, item2.flow, item2.status, clock2(), { expectedRevision: revision, launch: { ...launch, receipt: receipt3 } });
     });
   }
-  async function applyLaunch(id11, selected, recoverOnly = false) {
+  async function applyLaunch(id11, selected2, recoverOnly = false) {
     if (!start || inFlight2.has(id11) || pendingCancellations.has(id11)) return;
     inFlight2.add(id11);
     try {
@@ -52770,15 +53005,15 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const pending = before?.item.flow?.pendingEffect;
       const intended = before?.item.flow?.replacement;
       const prepare = before && pending?.type === "start-stage" && (!pending.started || intended?.state === "pending") && (before.launch?.effectId !== pending.id || before.launch.visit !== pending.visit || before.launch.successorRunId !== intended?.successorRunId);
-      const ref = prepare ? stageTeamRef(selected, pending) : void 0;
+      const ref = prepare ? stageTeamRef(selected2, pending) : void 0;
       const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : void 0))?.agent;
-      const demand = prepare ? await resolveDemand(selected.root, ref, resolveTeam, agent) : void 0;
+      const demand = prepare ? await resolveDemand(selected2.root, ref, resolveTeam, agent) : void 0;
       const reservation = await items.withFlowLock(async (save, lease) => {
         let snapshot = await items.routeSnapshot(id11);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const projectId3 = snapshot.item.projectId;
         const now2 = new Date(clock2());
-        const { quietHours, stamped } = await reconcileQuiet(projectId3, selected, now2, save, lease);
+        const { quietHours, stamped } = await reconcileQuiet(projectId3, selected2, now2, save, lease);
         if (stamped) snapshot = await items.routeSnapshot(id11);
         const { item: item2, revision, launch } = snapshot;
         const flow = item2.flow;
@@ -52793,8 +53028,8 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         const recovering = launch?.effectId === effect2.id && launch.visit === effect2.visit && launch.successorRunId === successorRunId;
         const at3 = now2.toISOString();
         if (!recovering && (recoverOnly || (intent2 ? !await replacementReady(save, item2, revision, intent2, now2, quietHours) : !await startAllowed({ state, quietHours }, projectId3, now2)))) return;
-        const current = selected.reload ? await selected.reload() : selected;
-        const invalidSettings = !current && !(await readFactorySettings(selected.root)).ok;
+        const current = selected2.reload ? await selected2.reload() : selected2;
+        const invalidSettings = !current && !(await readFactorySettings(selected2.root)).ok;
         const block2 = current && currentBlock(current, flow);
         const canStart = Boolean(block2 && (effect2.type === "run-command" ? block2.kind === "command" : block2.kind === "team" && (effect2.type === "start-stage" || block2.exit.by === "command")));
         const options = effect2.type === "start-stage" ? { model: intent2?.to ?? effect2.model, cause: intent2?.cause ?? effect2.cause, successorRunId } : {};
@@ -52822,7 +53057,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           if (!recovering) {
             await save(id11, flow, item2.status, at3, { expectedRevision: currentRevision++, launch: { ...seed, admissionWait: waiting } });
           }
-          const request2 = { item: item2, effect: effect2, project: current ?? selected, admittedAt: at3 };
+          const request2 = { item: item2, effect: effect2, project: current ?? selected2, admittedAt: at3 };
           let fenced = !!(recovering && launch.admissionFence);
           const admittedReceipt = await commandAdmission(request2, lease, {
             invocationId: waiting.invocationId,
@@ -52840,7 +53075,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           return { ...request2, recovering: false, canStart, invalidSettings, intent: intent2, admittedReceipt };
         }
         if (recovering) {
-          const interpreted = interpretVisit(current ?? selected, flow);
+          const interpreted = interpretVisit(current ?? selected2, flow);
           const entry = flow.workstream && interpreted.flows[flow.workstream];
           if ((!entry || "error" in entry) && !intent2) return;
           return { item: item2, effect: effect2, project: interpreted, admittedAt: launch.at, recovering, canStart, invalidSettings, intent: intent2, ...options };
@@ -52848,7 +53083,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         if (invalidSettings) return refuseLaunch(save, item2, revision, at3, "flow-problems", "invalid_settings: The factory settings could not be read.", intent2);
         if (!current || !canStart) return;
         if (capacity && effect2.type === "start-stage") {
-          if (!prepare || pending.id !== effect2.id || pending.visit !== effect2.visit || current.root !== selected.root || ref !== stageTeamRef(current, effect2) || agent !== (intent2?.to ?? effect2.model)?.agent || intended?.id !== intent2?.id) return;
+          if (!prepare || pending.id !== effect2.id || pending.visit !== effect2.visit || current.root !== selected2.root || ref !== stageTeamRef(current, effect2) || agent !== (intent2?.to ?? effect2.model)?.agent || intended?.id !== intent2?.id) return;
           if (!intent2) {
             const result2 = await capacity(item2.projectId, effect2.workstream, {
               stage: true,
@@ -52908,7 +53143,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
               let snapshot = await items.routeSnapshot(id11);
               if (!snapshot?.item.projectId) return false;
               const now2 = new Date(clock2());
-              const { quietHours, stamped } = await reconcileQuiet(snapshot.item.projectId, selected, now2, save, lease);
+              const { quietHours, stamped } = await reconcileQuiet(snapshot.item.projectId, selected2, now2, save, lease);
               if (stamped) snapshot = await items.routeSnapshot(id11);
               const flow = snapshot?.item.flow;
               if (!snapshot || !flow || flow.takenOver || flow.held || flow.replacement?.id !== intent.id || flow.replacement.state !== "pending" || flow.visit !== intent.visit || isHeldForOwner(flow.awaiting) || ["escalated", "shipped", "ended"].includes(snapshot.item.status) || intent.predecessorRunId && replacement?.runs.get(intent.predecessorRunId)?.stop) return false;
@@ -53007,16 +53242,16 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     if (!observe) return;
     const snapshot = await items.routeSnapshot(id11);
     if (snapshot?.item.flow?.pendingEffect?.type !== "start-stage" || !snapshot.item.projectId) return;
-    const selected = await project4(snapshot.item.projectId);
-    if (!selected) return;
-    const signal = await observation(snapshot, selected);
+    const selected2 = await project4(snapshot.item.projectId);
+    if (!selected2) return;
+    const signal = await observation(snapshot, selected2);
     if (signal) {
       await mirror();
-      await transition(id11, selected, signal);
+      await transition(id11, selected2, signal);
       await mirror();
     }
   }
-  async function observation(snapshot, selected) {
+  async function observation(snapshot, selected2) {
     let active = snapshot;
     const flow = snapshot.item.flow;
     if (!observe || !flow?.pendingEffect || flow.replacement?.state === "pending" || snapshot.item.status === "escalated" && flow.awaiting?.code !== "stage-time" && flow.awaiting?.code !== "stalled") return null;
@@ -53026,14 +53261,14 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         if (!fresh?.item.projectId) return;
         const projectId3 = fresh.item.projectId;
         const now2 = new Date(clock2());
-        const { quietHours, stamped } = await reconcileQuiet(projectId3, selected, now2, save, lease);
+        const { quietHours, stamped } = await reconcileQuiet(projectId3, selected2, now2, save, lease);
         if (stamped) fresh = await items.routeSnapshot(snapshot.item.id);
         const pending = fresh?.item.flow?.pendingEffect;
         if (!fresh?.item.projectId || fresh.item.status === "escalated" || !fresh.item.flow || pending?.type !== "decide" || pending.id !== flow.pendingEffect?.id || fresh.item.flow.visit !== pending.visit) return;
-        if (pending.started) return { snapshot: fresh, project: selected };
+        if (pending.started) return { snapshot: fresh, project: selected2 };
         const at3 = now2.toISOString();
         if (!await startAllowed({ state, quietHours }, projectId3, now2)) return;
-        const current = selected.reload ? await selected.reload() : selected;
+        const current = selected2.reload ? await selected2.reload() : selected2;
         if (!current || currentBlock(current, fresh.item.flow)?.kind !== "decision") return;
         const item2 = await save(
           fresh.item.id,
@@ -53046,11 +53281,11 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       });
       if (!admitted) return null;
       active = admitted.snapshot;
-      selected = admitted.project;
+      selected2 = admitted.project;
     }
     const stage = flow.pendingEffect.type === "start-stage" && flow.pendingEffect.started;
-    if (!stage && !currentBlock(selected, flow)) return null;
-    return observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    if (!stage && !currentBlock(selected2, flow)) return null;
+    return observe(active.item, stage ? interpretVisit(selected2, flow) : selected2, active.launch);
   }
   function recoverOwnerFence({ flow }) {
     const awaiting = flow?.awaiting;
@@ -53148,28 +53383,28 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     if (replacement) await restoreOwnerFences(all);
     const interrupted = /* @__PURE__ */ new Set();
     for (const { id: id11, projectId: projectId3, flow } of all) {
-      const selected = projectId3 ? projects.get(projectId3) : null;
+      const selected2 = projectId3 ? projects.get(projectId3) : null;
       if (!launchEffect(flow?.pendingEffect) || flow.pendingEffect.started && !flow.replacement) continue;
       if (!await attempt(async () => {
         await retainFencedReceipt(id11);
-        if (selected) await applyLaunch(id11, selected, true);
+        if (selected2) await applyLaunch(id11, selected2, true);
       })) interrupted.add(id11);
     }
     const queuedDecisions = /* @__PURE__ */ new Map();
     for (const { id: id11, projectId: projectId3, flow, status } of all) {
-      const selected = projectId3 ? projects.get(projectId3) : null;
-      if (!selected || !flow || flow.takenOver || status === "ended" || status === "shipped" || interrupted.has(id11)) continue;
+      const selected2 = projectId3 ? projects.get(projectId3) : null;
+      if (!selected2 || !flow || flow.takenOver || status === "ended" || status === "shipped" || interrupted.has(id11)) continue;
       const pending = flow.pendingEffect;
       if (pending?.type === "decide" && !pending.started) queuedDecisions.set(id11, pending.id);
       await attempt(async () => {
         await mirror();
-        if (flow.replacement?.origin === "auto") await applyLaunch(id11, selected);
+        if (flow.replacement?.origin === "auto") await applyLaunch(id11, selected2);
         if (!observe) return;
         const snapshot = await items.routeSnapshot(id11);
         const effect = snapshot?.item.flow?.pendingEffect;
         if (!snapshot || !effect || !effect.started && (effect.type !== "evaluate-exit" || effect.how === "command")) return;
-        const signal = await observation(snapshot, selected);
-        if (signal) await transition(id11, selected, signal);
+        const signal = await observation(snapshot, selected2);
+        if (signal) await transition(id11, selected2, signal);
       });
     }
     const controls = await state.readFactoryState();
@@ -53184,12 +53419,12 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       });
     }
     all = await items.all();
-    for (const [projectId3, selected] of projects) {
+    for (const [projectId3, selected2] of projects) {
       const control = Object.hasOwn(controls.state.projects, projectId3) ? controls.state.projects[projectId3] : void 0;
-      if (!selected || control?.resume) continue;
+      if (!selected2 || control?.resume) continue;
       let allowed = false;
       await attempt(async () => {
-        allowed = await startAllowed({ state, quietHours: selected.settings.quietHours }, projectId3, new Date(clock2()));
+        allowed = await startAllowed({ state, quietHours: selected2.settings.quietHours }, projectId3, new Date(clock2()));
       });
       if (!allowed) continue;
       const contenders = [];
@@ -53212,7 +53447,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         }
       }
       for (const entry of await items.engineRouteEntries(projectId3)) {
-        const block2 = entryBlock(selected, entry);
+        const block2 = entryBlock(selected2, entry);
         if (!block2) continue;
         const at3 = entry.item.visits[entry.identity.ordinal].at;
         contenders.push({ id: entry.item.id, at: at3, input: { type: "enter", receiptId: entry.operationId, workstream: entry.target.workstream, block: block2, at: at3 } });
@@ -53223,21 +53458,21 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         if (itemsFull && input4?.type === "enter") continue;
         await attempt(async () => {
           await mirror();
-          if (input4) await transition(id11, selected, input4, () => {
+          if (input4) await transition(id11, selected2, input4, () => {
             itemsFull = true;
           });
           await mirror();
-          await applyLaunch(id11, selected);
+          await applyLaunch(id11, selected2);
           const queued = queuedDecisions.get(id11);
           if (!queued) return;
           const snapshot = await items.routeSnapshot(id11);
           const effect = snapshot?.item.flow?.pendingEffect;
           if (!snapshot || effect?.type !== "decide" || effect.started || effect.id !== queued) return;
-          const signal = await observation(snapshot, selected);
+          const signal = await observation(snapshot, selected2);
           if (!signal) return;
-          await transition(id11, selected, signal);
+          await transition(id11, selected2, signal);
           await mirror();
-          await applyLaunch(id11, selected);
+          await applyLaunch(id11, selected2);
         });
       }
     }
@@ -53476,10 +53711,10 @@ async function gatePass({ items, writer, project: project4, state, reconcileQuie
     if (!projects.has(projectId3)) {
       projects.set(projectId3, await project4(projectId3));
     }
-    const selected = projects.get(projectId3);
-    if (!selected) return;
+    const selected2 = projects.get(projectId3);
+    if (!selected2) return;
     await items.withFlowLock(async (save, lease) => {
-      const current = selected.reload ? await selected.reload() : selected;
+      const current = selected2.reload ? await selected2.reload() : selected2;
       if (!current) return;
       const at3 = clock2();
       const now2 = new Date(at3);
@@ -53702,9 +53937,9 @@ function exactPark(snapshot, stop) {
 function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: clock2, log, reconcileRoleWait }) {
   const draining = /* @__PURE__ */ new Map();
   function targets(run, lead) {
-    const selected = /* @__PURE__ */ new Map();
+    const selected2 = /* @__PURE__ */ new Map();
     const add = (target5) => {
-      selected.set(stopTargetKey(target5), target5);
+      selected2.set(stopTargetKey(target5), target5);
     };
     for (const member of run.members) {
       if (member.closedAt) continue;
@@ -53754,7 +53989,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
       if (check2.state === "running") add({ kind: "role-check", id: `${role2}:${check2.at}:${check2.tries}`, name: `Role start check: ${role2}`, token: check2.token });
     }
     for (const effect of run.pendingAgentEffects ?? []) add(effect);
-    return [...selected.values()].sort((a, b) => Number(a.kind === "dispatch") - Number(b.kind === "dispatch"));
+    return [...selected2.values()].sort((a, b) => Number(a.kind === "dispatch") - Number(b.kind === "dispatch"));
   }
   function current(runId2) {
     const run = store2.get(runId2);
@@ -53931,9 +54166,9 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
       if (owner.principal.type !== "owner" || owner.principal.via !== "panel" || owner.projectId !== binding.projectId) {
         throw new StopRefused("Verified dashboard owner authority is required for this run.");
       }
-      const { run, binding: selected } = current(binding.runId);
+      const { run, binding: selected2 } = current(binding.runId);
       const { item: bound, ...base2 } = binding;
-      if (!isDeepStrictEqual12(selected, base2) || (run.itemId ?? void 0) !== bound?.id) {
+      if (!isDeepStrictEqual12(selected2, base2) || (run.itemId ?? void 0) !== bound?.id) {
         throw new StopRefused("The run's binding changed. Review it again.");
       }
       await checkWorkspace(binding);
@@ -54173,7 +54408,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
     const targets = projectId3 === void 0 ? rows : rows.filter((row3) => row3.projectId === projectId3);
     if (!targets.length) throw new Error(projectId3 === void 0 ? "There are no local projects to review." : changedProject);
     const roots = /* @__PURE__ */ new Set();
-    const selected = [];
+    const selected2 = [];
     for (const { ambiguous, ...row3 } of targets.sort((a, b) => a.projectId.localeCompare(b.projectId))) {
       if (ambiguous) throw new Error(`The project identity for ${row3.name} is ambiguous.`);
       const root = await realpath12(row3.path).catch(() => {
@@ -54181,11 +54416,11 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
       });
       if (roots.has(root)) throw new Error(`More than one project uses the root ${root}.`);
       roots.add(root);
-      selected.push({ ...row3, root });
+      selected2.push({ ...row3, root });
     }
     const saved = await state.readFactoryState();
     if (!saved.ok) throw new Error(saved.error.message);
-    return selected.map((row3) => {
+    return selected2.map((row3) => {
       const project4 = Object.hasOwn(saved.state.projects, row3.projectId) ? saved.state.projects[row3.projectId] : null;
       if (project4?.resume) throw new Error(`${row3.name} already has a resume in progress.`);
       return {
@@ -56740,9 +56975,9 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       readSettings: readFactorySettings,
       log,
       async project(projectId3) {
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        if (!selected.ok) throw new Error(selected.error.message);
-        return { root: selected.root, workstreams: [] };
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        if (!selected2.ok) throw new Error(selected2.error.message);
+        return { root: selected2.root, workstreams: [] };
       }
     });
     const gates = createGateService({ items: workItems, state: factoryState, writer: factoryWriter, approvals, project: projects.project, clock: clock2, retryModels, runs: store2 });
@@ -56881,9 +57116,9 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       for (const row3 of await commandResults2.verifiedExecutions()) {
         if (!row3.recoveryIdentity || row3.phase !== "dispatching") continue;
         await commandResults2.settleReceiptless(workItems, row3.context.invocationId, async (item2) => {
-          const selected = item2.projectId && await projects.project(item2.projectId);
-          if (!selected) return null;
-          const config2 = await readFactorySettings(selected.root);
+          const selected2 = item2.projectId && await projects.project(item2.projectId);
+          if (!selected2) return null;
+          const config2 = await readFactorySettings(selected2.root);
           return config2.ok ? config2.revision : null;
         }, engine.consumeRecovery);
       }
@@ -56916,8 +57151,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       log,
       readChat: (id11) => lastAssistantMessage(adapter, id11),
       async settings(projectId3) {
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        const config2 = selected.ok ? await readFactorySettings(selected.root) : selected;
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        const config2 = selected2.ok ? await readFactorySettings(selected2.root) : selected2;
         return config2.ok ? config2.settings.stallWatch : null;
       }
     });
@@ -57049,19 +57284,19 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       log,
       github: ({ repository, cwd }) => createGithubClient({ repository, cwd }),
       projectPath: async (projectId3) => {
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        return selected.ok ? selected.root : void 0;
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        return selected2.ok ? selected2.root : void 0;
       },
       readSettings: async (projectId3) => {
-        const selected = await factoryRoot(adapter, { projectId: projectId3 });
-        if (!selected.ok) return void 0;
-        const result2 = await readFactorySettings(selected.root);
+        const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+        if (!selected2.ok) return void 0;
+        const result2 = await readFactorySettings(selected2.root);
         return result2.ok ? result2.settings : void 0;
       },
       quietNow: (projectId3, now2) => quietNow({
         quietHours: async (id11) => {
-          const selected = await factoryRoot(adapter, { projectId: id11 });
-          return selected.ok ? quiet.read(id11, selected.root) : defaultFactorySettings().quietHours;
+          const selected2 = await factoryRoot(adapter, { projectId: id11 });
+          return selected2.ok ? quiet.read(id11, selected2.root) : defaultFactorySettings().quietHours;
         }
       }, projectId3, now2)
     });
@@ -57195,12 +57430,12 @@ function registerGatePass(engine, deps, recoverAudit) {
 function engineProjects(adapter, items, state, clock2, problems) {
   const cache = /* @__PURE__ */ new Map();
   async function prepare(projectId3) {
-    const selected = await factoryRoot(adapter, { projectId: projectId3 });
-    if (!selected.ok) {
-      problems?.set(projectId3, "root-missing", selected.error.message, clock2());
+    const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+    if (!selected2.ok) {
+      problems?.set(projectId3, "root-missing", selected2.error.message, clock2());
       return null;
     }
-    const { root } = selected;
+    const { root } = selected2;
     const presets = await readPresets(adapter.orca);
     const reload = async () => {
       const config2 = await readFactorySettings(root);
@@ -57208,7 +57443,7 @@ function engineProjects(adapter, items, state, clock2, problems) {
         problems?.set(projectId3, "settings-unreadable", config2.error.message, clock2());
         return null;
       }
-      const rows = await listWorkstreamFlows(selected, async (name3) => !!await resolvePlanTeam(root, name3, presets));
+      const rows = await listWorkstreamFlows(selected2, async (name3) => !!await resolvePlanTeam(root, name3, presets));
       if (!rows.ok) {
         problems?.set(projectId3, "flows-unreadable", rows.error.message, clock2());
         return null;
@@ -57234,10 +57469,10 @@ function engineProjects(adapter, items, state, clock2, problems) {
       const reload = await prepare(projectId3);
       if (!reload) return null;
       return async (save) => {
-        const selected = await reload();
-        if (!selected) return null;
-        const { flows: retainedFlows } = await reconcileFlows(projectId3, save, { items, clock: clock2, state, cache, load: async () => selected });
-        return { ...selected, retainedFlows };
+        const selected2 = await reload();
+        if (!selected2) return null;
+        const { flows: retainedFlows } = await reconcileFlows(projectId3, save, { items, clock: clock2, state, cache, load: async () => selected2 });
+        return { ...selected2, retainedFlows };
       };
     }
   };
@@ -57459,11 +57694,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     async ownerSettings(id11) {
       const projectId3 = limitSessionOf(id11)?.projectId;
       if (!projectId3) return void 0;
-      const selected = await factoryRoot(adapter, { projectId: projectId3 });
-      if (!selected.ok && selected.error.code !== "host_failed") return void 0;
-      const config2 = selected.ok ? await readFactorySettings(selected.root) : selected;
+      const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
+      if (!selected2.ok && selected2.error.code !== "host_failed") return void 0;
+      const config2 = selected2.ok ? await readFactorySettings(selected2.root) : selected2;
       if (config2.ok) return config2.settings;
-      const root = selected.ok ? selected.root : projectId3;
+      const root = selected2.ok ? selected2.root : projectId3;
       const now2 = Date.now();
       if (now2 - (limitSettingsErrors.get(root) ?? -Infinity) >= 6e4) {
         limitSettingsErrors.set(root, now2);
@@ -57477,9 +57712,9 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   modelPorts.setLimit(limits.isLimited);
   async function limitSettings(projectId3, path2) {
     if (!projectId3 && !path2) return { ok: true, settings: defaultFactorySettings() };
-    const selected = await factoryRoot(adapter, projectId3 ? { projectId: projectId3 } : { workspacePath: path2 });
-    if (!selected.ok) return !projectId3 && selected.error.code === "no_project" ? { ok: true, settings: defaultFactorySettings() } : { ok: false, message: selected.error.message };
-    const config2 = await readFactorySettings(selected.root);
+    const selected2 = await factoryRoot(adapter, projectId3 ? { projectId: projectId3 } : { workspacePath: path2 });
+    if (!selected2.ok) return !projectId3 && selected2.error.code === "no_project" ? { ok: true, settings: defaultFactorySettings() } : { ok: false, message: selected2.error.message };
+    const config2 = await readFactorySettings(selected2.root);
     return config2.ok ? { ok: true, settings: config2.settings } : { ok: false, message: `${config2.error.path}: ${config2.error.message}` };
   }
   initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join41(pluginRoot, "bin", "agent-team"), kickoff, commands, {
@@ -57571,6 +57806,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardTeamSave",
     "boardTeams",
     "commands",
+    "uitest",
     "capabilityCatalog",
     "capacity",
     "digest",
@@ -57663,6 +57899,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
     const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
+    await checkTesterChange(project4.root, command);
     const row3 = (await projectRows()).find(({ id: id11 }) => id11 === project4.projectId);
     return { command, projectId: project4.projectId, projectName: row3?.name || baseName(project4.root), root: project4.root, file: ".conductor/factory.json", changes };
   }, async ({ command, root }) => {
@@ -57672,7 +57909,10 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     const saved = await updateFactorySettings(root, (current) => {
       const result2 = validateSettingsPatches(current, command.patches);
       return result2.ok ? result2.settings : "invalid_settings";
-    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId) });
+    }, { expectedRevision: command.revision, recheck: async () => {
+      await checkTesterChange(root, command);
+      await recheck();
+    }, audit: storage.audit(command.projectId) });
     if (saved.ok) postChanged();
     return toJson(saved);
   }, commandReviews(adapter, commandResults2, storage, reserved, async (id11) => (await projectRows()).find((row3) => row3.id === id11)?.name, postChanged));

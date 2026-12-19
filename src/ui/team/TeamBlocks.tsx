@@ -1,5 +1,8 @@
 // The stacked team cards: Name, Goal, Collaboration, Lead, Fixed roles and Candidates. The read-only team page and the
 // wizard's Review step draw the same cards; only Review passes an Edit link per card.
+import { useContext } from "react";
+import { uiRoles } from "../../shared/uitest";
+import { EditorProject, UiChips, UiContext, uiText } from "./RoleFields";
 import { surfaceOf, type Surface } from "../../shared/agents";
 import { claudeModelLabel } from "../../shared/limit-model-label";
 import { runtimeLabel } from "../../shared/team";
@@ -7,6 +10,25 @@ import { t } from "../i18n";
 import { AgentAvatar } from "../kit";
 import type { RoleDraft, TeamDraft } from "./draft";
 import type { WizardStep } from "./wizard-model";
+
+export function UiSummary({ team, onEdit, changed = [], review = false }: {
+  team: TeamDraft; onEdit?(step: WizardStep): void; changed?: readonly WizardStep[]; review?: boolean;
+}) {
+  const view = useContext(UiContext);
+  const projectId = useContext(EditorProject);
+  const roles = uiRoles(team);
+  if (!roles.length) return null;
+  const address = view?.settings.app.address;
+  return <Card label={`${uiText("title")} · ${roles.length}`} step="uitest" onEdit={onEdit} changed={changed} review={review}>
+    {roles.map((role, index) => <div key={index} className="tz-row">
+      <AgentAvatar agent={role.agent} model={role.model} size={26} />
+      <strong className="tz-row-name" title={role.name}>{role.name}</strong>
+      <UiChips role={role} />
+    </div>)}
+    <p className={view === null ? "tz-hint tz-hint-warn" : "tz-hint"} role={view === null ? "alert" : undefined}>{view === null ? uiText("failed")
+      : projectId === null ? uiText("chooseFirst") : !view ? t("board.settings.uitest.loading") : address ? uiText(view.settings.evidence.onApproval ? "address" : "reportOnly", { address }) : uiText("noAddress")}</p>
+  </Card>;
+}
 
 /** The collaboration mode with its first letter capitalised, e.g. "Team". */
 export const modeLabel = (mode: string): string => {
@@ -93,5 +115,6 @@ export function TeamBlocks({ team, name, file, changed = [], onEdit, review = fa
         {candidate.notes ? <p className="tz-member-note">{candidate.notes}</p> : null}
       </div>)}</div> : <p className="tz-none">{t("board.teams.none")}</p>}
     </Card>}
+    <UiSummary team={team} onEdit={onEdit} changed={changed} review={review} />
   </div>;
 }

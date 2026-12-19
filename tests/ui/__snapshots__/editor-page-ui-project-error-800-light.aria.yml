@@ -1,0 +1,5 @@
+- group "Project":
+  - strong: Project
+  - alert: Projects could not be read.
+  - button "Retry"
+  - text: For UI testers, Commands and fallback settings in this editor.

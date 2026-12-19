@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardProjectView } from "../../../shared/board-views";
 import type { CapabilityFacts } from "../../../shared/capabilities";
 import { PRESET_TEAMS } from "../../../shared/preset-teams";
@@ -12,6 +12,7 @@ import { decodeTeam, encodeTeam, toDraft, type TeamDraft } from "../../team/draf
 import { TeamBlocks, modeLabel, runtimeMono } from "../../team/TeamBlocks";
 import { Wizard, type WizardResume } from "../../team/Wizard";
 import { StartModal } from "../../team/StartModal";
+import { UiContext, useUiTesting } from "../../team/RoleFields";
 import type { WizardStep } from "../../team/wizard-model";
 import { blankDraft, fromPreset, problemsOf, usedLine, usedText } from "../../team/wizard-model";
 import { projectForAll } from "../board-model";
@@ -55,7 +56,8 @@ function TeamDetail({ entry, files, usage, source, readOnly, onBack, onOpen, onC
   const startRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (confirmDelete && !deleting) keepRef.current?.focus(); }, [confirmDelete, deleting]);
   const team = entry.team;
-  const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team) : null;
+  const ui = useContext(UiContext);
+  const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team, ui?.settings) : null;
   const validity = check && <span className={`tm-valid${check.errors ? " tm-valid-bad" : check.warnings ? " tm-valid-warn" : ""}`}>{check.errors ? `${check.errors} ${check.errors === 1 ? "problem" : "problems"}` : `${t("board.teams.valid")}${check.warnings ? ` · ${check.warnings} ${check.warnings === 1 ? "warning" : "warnings"}` : ""}`}</span>;
   const usedBy = usage !== null && <div className="tm-usedby">
     <span className="tm-usedby-label">{t("board.teams.usedBy")}</span>
@@ -113,6 +115,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const projectId = "projectId" in scope
     ? targetProject && targetProject !== scope.projectId ? null : scope.projectId
     : targetProject ? projects.find((project) => project.projectId === targetProject)?.projectId ?? null : projectForAll(projects, defaultProjectId);
+  const ui = useUiTesting(projectId);
   const previousRefresh = useRef(refreshKey);
   const [openError, setOpenError] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -308,7 +311,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const counts = (team: Team): string => `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"} · ${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}`;
   /** A preset row leaves a zero count out: "2 roles", not "2 roles · 0 candidates". */
   const presetCounts = (team: Team): string => [team.roles.length ? `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"}` : "", team.candidates.length ? `${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}` : ""].filter(Boolean).join(" · ");
-  return <div className="tm-root" ref={pageRef}>
+  return <UiContext.Provider value={ui}><div className="tm-root" ref={pageRef}>
     {"allProjects" in scope && projects.length > 0 && <label className="row tm-project">Project <select className="select" value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
       {!projectId && <option value="" disabled>Select a project</option>}
       {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
@@ -369,5 +372,5 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
         </div>)}</div> : <p>No presets available.</p>}
       </>}
     </>}
-  </div>;
+  </div></UiContext.Provider>;
 }

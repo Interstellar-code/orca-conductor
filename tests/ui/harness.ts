@@ -63,6 +63,76 @@ export async function expectLook(page: Page, target: Locator, name: string | str
   await expect(target).toHaveScreenshot(name);
 }
 
+export async function pickWithIncompleteUsage(page: Page) {
+  await page.getByRole("button", { name: /Edit UI testing/ }).click();
+  const skill = page.getByRole("button", { name: "webapp-testing", exact: true });
+  await skill.click();
+  await expect(skill).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".tz-steps").getByRole("button", { name: /Fixed roles/ }).click();
+  await page.getByRole("button", { name: "Edit tester", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Edit role" });
+  await expect(panel.locator(".tz-chip-skill")).toHaveText("webapp-testing");
+  await expect(panel).not.toContainText("UI testers could not be read.");
+  await page.keyboard.press("Escape");
+}
+
+export async function reviewSoloTeam(page: Page) {
+  const steps = page.locator(".tz-steps");
+  await page.getByRole("button", { name: "Edit team", exact: true }).click();
+  await steps.getByRole("button", { name: /UI testing/ }).click();
+  await page.getByRole("button", { name: "webapp-testing", exact: true }).first().click();
+  await expect(page.locator(".tz-body .te-chip")).toHaveText(["Orca browser", "Orca computer use", "webapp-testing"]);
+  await steps.getByRole("button", { name: /Collaboration/ }).click();
+  await page.getByRole("radio", { name: /^None/ }).check();
+  await expect(steps).not.toContainText("UI testing");
+  await steps.getByRole("button", { name: /Review/ }).click();
+  await expect(page.locator(".tz-body")).toContainText("None starts no members, so the fixed roles are not used.");
+  await expect(page.locator(".tz-wizard")).not.toContainText("UI testing");
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeEnabled();
+}
+
+export async function checkRestoredUiRoles(page: Page) {
+  await page.getByRole("button", { name: "Edit team", exact: true }).click();
+  const steps = page.locator(".tz-steps");
+  await expect(steps).not.toContainText("UI testing");
+  for (const mode of ["Auto", "Team", "Delegation"]) {
+    await steps.getByRole("button", { name: /Collaboration/ }).click();
+    await page.getByRole("radio", { name: new RegExp(`^${mode}`) }).check();
+    await steps.getByRole("button", { name: /UI testing/ }).click();
+    await expect(page.locator(".tz-body .te-chip")).toHaveText(["Orca browser", "Orca computer use", "webapp-testing"]);
+    await expect(page.getByText("Pick a UI tester for qa-missing.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+    await steps.getByRole("button", { name: /Review/ }).click();
+    await expect(page.locator(".tz-body")).toContainText("qa-missing has UI testing on but no UI tester.");
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await steps.getByRole("button", { name: /Collaboration/ }).click();
+    await page.getByRole("radio", { name: /^None/ }).check();
+    await expect(steps).not.toContainText("UI testing");
+  }
+}
+
+export async function expectChipReason(chip: Locator, text: string) {
+  const reason = chip.getByText(text, { exact: true });
+  await expect(reason).toBeVisible();
+  expect(await reason.evaluate(node => {
+    const bounds = node.parentElement!.getBoundingClientRect();
+    const label = node.getBoundingClientRect();
+    return label.left >= bounds.left && label.right <= bounds.right && label.top >= bounds.top &&
+      label.bottom <= bounds.bottom && node.scrollWidth <= node.clientWidth;
+  })).toBe(true);
+}
+
+export async function checkLongTesterAgentChange(panel: Locator) {
+  const agent = panel.getByRole("combobox", { name: "Agent" });
+  await agent.fill("codex"); await agent.press("Enter"); await agent.blur();
+  for (const width of [1400, 360]) {
+    await panel.page().setViewportSize({ width, height: 1200 });
+    await expectChipReason(panel.locator(".te-ui-chip"), "not for Codex");
+    await expectChipReason(panel.locator(".tz-ui-added"), "· not found by Orca");
+    await expectNoSideScroll(panel.page());
+  }
+}
+
 /** Fails when the page scrolls sideways: content wider than the viewport. */
 export async function expectNoSideScroll(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

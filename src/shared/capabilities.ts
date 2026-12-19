@@ -5,12 +5,13 @@ import type { Role, Team } from "./team";
 type CapabilityEntry = { name: string; agents: string[]; unknownFor?: string[] };
 
 export type CapabilityFacts = {
+  added?: { skills: string[]; mcp: string[] };
   skills: CapabilityEntry[] | null;
   mcp: CapabilityEntry[] | null;
   unknownAgents?: Partial<Record<"skills" | "mcp", string[]>>;
 };
 
-export type CapabilityCatalogView = CapabilityFacts & {
+export type CapabilityCatalogView = Pick<CapabilityFacts, "unknownAgents"> & {
   agents: { id: string; chat: boolean }[];
   skills: (CapabilityEntry & { source: string })[] | null;
   mcp: (CapabilityEntry & { summary: string })[] | null;
@@ -35,9 +36,13 @@ export function capabilityPlan(role: CapabilityRole, facts: CapabilityFacts): { 
   const surface = surfaceOf(role);
   const plan = (kind: "skills" | "mcp"): CapabilityPlan => {
     const setting = role[kind];
-    if (!setting) return { mode: "own", level: "own", names: [], note: null };
+    const added = facts.added?.[kind];
+    if (!setting && !added?.length) return { mode: "own", level: "own", names: [], note: null };
+    const mode = setting?.mode ?? "own";
+    const own = setting?.names ?? [];
+    const combined = added?.length ? [...own, ...added.filter(name => !own.some(n => skillNameKey(n) === skillNameKey(name)))] : own;
     const catalog = facts[kind];
-    const names = setting.names.map((name) => {
+    const names = combined.map((name) => {
       if (!catalog || facts.unknownAgents?.[kind]?.includes(role.agent)) return { name, usable: true };
       const key = skillNameKey(name);
       const found = catalog.find((entry) => skillNameKey(entry.name) === key);
@@ -48,8 +53,8 @@ export function capabilityPlan(role: CapabilityRole, facts: CapabilityFacts): { 
       return { name, usable: true };
     });
     const unusable = names.filter((entry) => !entry.usable).map((entry) => entry.name);
-    const level = setting.mode === "add" ? "advice" : (ENFORCEMENT[role.agent] ?? ENFORCEMENT.default)[surface][kind];
-    return { mode: setting.mode, level, names, note: unusable.length ? `Not available for ${role.agent}: ${unusable.join(", ")}.` : null };
+    const level = mode === "only" ? (ENFORCEMENT[role.agent] ?? ENFORCEMENT.default)[surface][kind] : "advice";
+    return { mode, level, names, note: unusable.length ? `Not available for ${role.agent}: ${unusable.join(", ")}.` : null };
   };
   return { skills: plan("skills"), mcp: plan("mcp") };
 }

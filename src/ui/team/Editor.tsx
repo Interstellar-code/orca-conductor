@@ -1,6 +1,7 @@
 // The team editor: a team file as a page of sections (overview, collaboration, lead, roles, candidates), with its own
 // undo history, inline problems, and actions to save the team as a preset or start a session with it.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { UiSummary } from "./TeamBlocks";
 import type { CapabilityFacts } from "../../shared/capabilities";
 import { MODE_SPECS, TEAM_MODES, type TeamMode } from "../../shared/modes";
 import type { SkillsScan } from "../../shared/skills";
@@ -13,7 +14,7 @@ import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, RuntimeEdi
 import type { DocSession } from "./doc";
 import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, type CandidateDraft, type Draft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { useHistory } from "./history";
-import { agentChangeNote, RoleCapabilities, StartsWhenField, type OpenCommands } from "./RoleFields";
+import { agentChangeNote, EditorProject, RoleCapabilities, StartsWhenField, UiContext, UiTestingField, type OpenCommands } from "./RoleFields";
 import { StartModal } from "./StartModal";
 import { Wizard } from "./Wizard";
 import { checkDraft, issuePlace, roleWarningLines, skillAgentName, type Check, type Issue } from "./validate";
@@ -244,6 +245,7 @@ function RoleCard({ role, roles, facts, scan, index, onChange, onDuplicate, onRe
       }} />
       {agentNote ? <p role="status">{agentNote}</p> : null}
       <RoleCapabilities role={role} facts={facts} field={field} warnings={roleWarningLines(scan, role)} onChange={onChange} />
+      <UiTestingField role={role} onChange={next => onChange(next, `${field}.ui`)} />
       <Slot field={`${field}.folders`} label={t("editor.role.folders")} hint={t("editor.role.foldersHint")}>
         <FolderChips folders={role.folders} invalid={hasError(folderIssues)} onChange={(folders) => onChange({ ...role, folders }, `${field}.folders`)} />
       </Slot>
@@ -309,7 +311,11 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   const [readOnly, setReadOnly] = useState(session.readOnly);
   const history = useHistory<TeamDraft>(first.kind === "team" ? first.team : blankDraft());
   const team = history.value;
-  const check = useMemo(() => checkDraft(team, scan), [team, scan]);
+  const ui = useContext(UiContext);
+  const projectId = useContext(EditorProject);
+  const check = useMemo(() => checkDraft(team, scan, ui?.settings), [team, scan, ui]);
+  const uiBlocked = check.issues.some(issue => issue.field === "uitest" && issue.level === "error");
+  const [editUi, setEditUi] = useState(false);
   const toasts = useToasts();
   const push = toasts.push;
   const [starting, setStarting] = useState(false);
@@ -368,11 +374,12 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
 
   // Saves now: flushes the file (or the preset), the same save Orca runs on ⌘S.
   const save = useCallback(() => {
+    if (uiBlocked) return;
     void session.flush().then(
       () => push({ text: t(isPreset ? "editor.presetUpdated" : "editor.saved"), tone: "ok" }),
       (reason: unknown) => push({ text: t(isPreset ? "editor.presetUpdateFailed" : "editor.saveFailed", { error: String((reason as Error)?.message ?? reason) }), tone: "bad" }),
     );
-  }, [session, push, isPreset]);
+  }, [session, push, isPreset, uiBlocked]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -419,7 +426,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
   }, 30);
 
   if (wizard && !isPreset) {
-    return <Wizard initial={team} saved={team} fileName="" facts={capabilityFacts} scan={scan} outside={outside} back={false} openCommands={openCommands}
+    return <Wizard initial={team} saved={team} initialStep={editUi ? "uitest" : "start"} fileName="" facts={capabilityFacts} scan={scan} projectId={projectId ?? undefined} outside={outside} back={false} openCommands={openCommands}
       onReload={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onCancel={() => { wizardOpen.current = false; setWizard(false); setOutside(false); }}
       onSave={async (next) => {
@@ -547,19 +554,19 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
               {readOnly ? <span className="te-ro"><Icon name="lock" size={11} />{t("editor.readOnlyBadge")}</span> : null}
             </div>
             <div className="te-bar-actions">
-              {!isPreset && <Button disabled={readOnly} onClick={() => { wizardOpen.current = true; outsideRef.current = false; setOutside(false); setWizard(true); }}>Edit team</Button>}
+              {!isPreset && <Button disabled={readOnly} onClick={() => { wizardOpen.current = true; outsideRef.current = false; setOutside(false); setEditUi(false); setWizard(true); }}>Edit team</Button>}
               <div className="te-undo">
                 <button type="button" className="te-tool" disabled={!history.canUndo || readOnly} title={t("editor.undoKey")} aria-label={t("editor.undo")} onClick={undo}><Icon name="undo" size={14} /></button>
                 <button type="button" className="te-tool" disabled={!history.canRedo || readOnly} title={t("editor.redoKey")} aria-label={t("editor.redo")} onClick={redo}><Icon name="redo" size={14} /></button>
               </div>
-              <Button icon="save" onClick={save} disabled={readOnly} title={t(isPreset ? "editor.presetSaveKey" : "editor.saveKey")}>{t("editor.save")}</Button>
+              <Button icon="save" onClick={save} disabled={readOnly || uiBlocked} title={t(isPreset ? "editor.presetSaveKey" : "editor.saveKey")}>{t("editor.save")}</Button>
               <Status check={check} team={team} onJump={jumpTo} />
               {isPreset ? null : (
                 <Button icon="star" onClick={savePreset} disabled={!check.team || saving} title={check.team ? t("editor.savePresetHint") : t("editor.fixFirst")}>
                   <span className="te-hide-sm">{t("editor.savePreset")}</span>
                 </Button>
               )}
-              <Button variant="primary" icon="play" onClick={() => setStarting(true)}>
+              <Button variant="primary" icon="play" disabled={uiBlocked} onClick={() => setStarting(true)}>
                 {t("editor.start")}
               </Button>
             </div>
@@ -589,6 +596,12 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
           </nav>
 
           <main className="te-main">
+            {!isPreset && team.mode !== "none" && team.roles.some(role => role.ui?.on) && <div className="te-ui-summary">
+              <UiSummary team={team} onEdit={readOnly ? undefined : () => {
+                wizardOpen.current = true; outsideRef.current = false; setOutside(false); setEditUi(true); setWizard(true);
+              }} />
+              {check.issues.filter(issue => issue.field === "uitest").map((issue, i) => <p key={i} className={issue.level === "error" ? "tz-bad" : "tz-warn"}>{issue.message}</p>)}
+            </div>}
             <fieldset className="te-fieldset" disabled={readOnly || !isPreset}>
               <section className="te-hero" id="te-overview">
                 <div data-field="name">

@@ -1,0 +1,66 @@
+- group:
+  - banner:
+    - heading "Edit team" [level=2]
+    - text: unsaved changes
+    - button "Cancel"
+  - status: No role has UI testing on now, so the UI testing step is gone.
+  - list "Team setup steps":
+    - listitem:
+      - button "1 Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "3 Collaboration"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Fixed roles changed"
+    - listitem:
+      - button "6 Candidates optional"
+    - listitem:
+      - button "7 Review"
+  - heading "Review" [level=3]
+  - paragraph: Check your changes, then save.
+  - paragraph: "reviewer: No instructions: the lead knows only the role's name."
+  - heading "Name" [level=4]
+  - button "Edit Name"
+  - paragraph:
+    - strong: Web app
+  - heading "Goal" [level=4]
+  - button "Edit Goal"
+  - paragraph: "Ship features in the web app end to end: API, UI and tests, with a reviewer checking every change."
+  - heading "Collaboration" [level=4]
+  - button "Edit Collaboration"
+  - paragraph: Auto
+  - heading "Lead" [level=4]
+  - button "Edit Lead"
+  - img
+  - strong: lead
+  - text: claude/opus · high Chat
+  - heading "Fixed roles · 3" [level=4]
+  - text: changed
+  - button "Edit Fixed roles · 3"
+  - img
+  - strong: tester
+  - text: claude/sonnet src/ui
+  - paragraph: Check the UI in the browser.
+  - img
+  - strong: backend
+  - text: codex/gpt-5.5-codex · medium api
+  - paragraph: Owns the HTTP API and the database migrations. Every endpoint gets a test.
+  - img
+  - strong: reviewer
+  - text: claude/opus
+  - heading "Candidates · 2" [level=4]
+  - button "Edit Candidates · 2"
+  - img
+  - strong
+  - text: gemini/gemini-2.5-flash
+  - paragraph: "Good at / suited for: quick research and reading large files Cost or speed: cheap and fast Do not give it: changes to the API"
+  - img
+  - strong: scout
+  - text: claude/haiku
+  - contentinfo:
+    - text: Step 7 of 7
+    - button "← Back"
+    - button "Save changes"

@@ -1,0 +1,21 @@
+.bs-ui { --gap: 12px; }
+.bs-ui .bs-note-box { padding: 14px; }
+.bs-ui .bs-note-box h4 { color: var(--fg); text-transform: none; font-size: 13px; letter-spacing: normal; }
+.bs-ui-app { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin: 10px 0; }
+.bs-ui-app .bs-input { width: 100%; margin-top: 5px; }
+.bs-ui-app input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.bs-ui-app .bs-stepper { margin-top: 6px; }
+.bs-ui-group { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.bs-ui-line { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; }
+.bs-ui-line + .bs-ui-line { margin-top: 8px; }
+.bs-ui-line > .btn { margin-left: auto; }
+.bs-ui-group[data-kind="orca"] { --tester-tone: var(--info); }
+.bs-ui-group[data-kind="skill"] { --tester-tone: var(--c-brief); }
+.bs-ui-group[data-kind="mcp"] { --tester-tone: var(--ok); }
+.bs-ui-group[data-kind="command"] { --tester-tone: var(--warn); }
+.bs-ui-line > svg { color: var(--tester-tone); }
+.bs-ui .kit-switch { margin-inline-start: auto; }
+.bs-ui-line strong, .bs-ui-line .chip { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bs-ui-line .badge { white-space: normal; }
+.bs-ui-action { text-align: right; }
+.bs-ui .seg { flex-wrap: wrap; }

@@ -109,6 +109,14 @@
       "x": 1480,
       "y": 9900
     },
+    "FactoryUiTestingStates.dc.html": {
+      "h": 5000,
+      "page": "factory",
+      "title": "Factory · UI testing states",
+      "w": 1400,
+      "x": 2960,
+      "y": 9900
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -238,6 +246,7 @@
     "capacityDelta",
     "notifyDelta",
     "runCommandDelta",
+    "uiTestingDelta",
     "boardHidden",
     "sfTitle",
     "sfWidth",
@@ -278,6 +287,14 @@
       "w": 340,
       "x": 1480,
       "y": 13880
+    },
+    "uiTestingDelta": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "UI testing: Settings changes require confirmation in the Conductor sidebar; Saved means the worker wrote the change. Fixed roles pick from the project's offered testers. Unknown availability does not disable a tester, and a failed read keeps saved picks. In the standalone editor, choose a project before reading its UI testers, Commands or fallback settings; focusing another workspace does not change that selection.",
+      "w": 340,
+      "x": 2960,
+      "y": 14980
     },
     "boardHidden": {
       "fill": "blue",
@@ -372,6 +389,7 @@
     "FactoryArchiveStates.dc.html",
     "FactoryCommandsStates.dc.html",
     "FactoryRunCommandStates.dc.html",
+    "FactoryUiTestingStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",

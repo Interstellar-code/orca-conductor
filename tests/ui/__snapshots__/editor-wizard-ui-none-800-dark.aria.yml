@@ -1,0 +1,40 @@
+- group:
+  - banner:
+    - heading "Edit team" [level=2]
+    - text: unsaved changes
+    - button "Cancel"
+  - list "Team setup steps":
+    - listitem:
+      - button "Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "Collaboration changed"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Review"
+  - heading "Review" [level=3]
+  - paragraph: Check your changes, then save.
+  - paragraph: "reviewer: No instructions: the lead knows only the role's name."
+  - paragraph: None starts no members, so the fixed roles are not used.
+  - heading "Name" [level=4]
+  - button "Edit Name"
+  - paragraph:
+    - strong: Web app
+  - heading "Goal" [level=4]
+  - button "Edit Goal"
+  - paragraph: "Ship features in the web app end to end: API, UI and tests, with a reviewer checking every change."
+  - heading "Collaboration" [level=4]
+  - text: changed
+  - button "Edit Collaboration"
+  - paragraph: None
+  - heading "Lead" [level=4]
+  - button "Edit Lead"
+  - img
+  - strong: lead
+  - text: claude/opus · high Chat
+  - contentinfo:
+    - text: Step 5 of 5
+    - button "← Back"
+    - button "Save changes"

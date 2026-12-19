@@ -1,0 +1,8 @@
+- heading "Collaboration" [level=2]
+- paragraph: How the lead runs a request. A session can pick another mode when it starts.
+- radiogroup "Collaboration mode":
+  - radio /Auto The orchestrator picks team or delegation mode for each request\. MA-\d+ · MA-\d+ Picked per request Then kept for the session/ [disabled]
+  - radio /Team The orchestrator first works out the requirement with you as the liaison\. Once you confirm the brief, members share a board, claim files and review each other's work\. MA-\d+ Brief agreed first Shared board/ [disabled]
+  - radio /Delegation The orchestrator splits each request; members work alone and report only to it\. MA-\d+ Members work alone Report to the lead/ [disabled]
+  - radio "None No collaboration. The orchestrator works alone and starts no members. No members" [checked] [disabled]
+- text: "The mode is None: the lead works alone, so roles and candidates aren't used."

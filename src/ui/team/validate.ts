@@ -1,5 +1,6 @@
 // Checks a draft with the team schema and maps each problem to the field it belongs to, plus a few warnings that don't
 // make a team invalid but usually mean it won't work as meant.
+import { uiProblems, type UiTestSettings } from "../../shared/uitest";
 import { startProblems } from "../../shared/role-start";
 import { roleSkillWarnings, type SkillsScan } from "../../shared/skills";
 import { TeamSchema, type Team } from "../../shared/team";
@@ -62,8 +63,11 @@ export function roleScanIssues(team: TeamDraft, scan: SkillsScan | null): Issue[
   }))) : [];
 }
 
-export function checkDraft(team: TeamDraft, scan: SkillsScan | null = null): Check {
+export function checkDraft(team: TeamDraft, scan: SkillsScan | null = null, settings: UiTestSettings | null = null): Check {
   const issues: Issue[] = [];
+  const ui = uiProblems(team, settings);
+  for (const message of ui.errors) issues.push({ field: "uitest", level: "error", message });
+  for (const message of ui.warnings) issues.push({ field: "uitest", level: "warning", message });
   const result = TeamSchema.safeParse(team);
   if (!result.success) {
     for (const issue of result.error.issues) {

@@ -1,0 +1,38 @@
+- button "← Teams"
+- combobox "Team":
+  - option "Build · plan-build" [selected]
+  - option "plan-review · plan-review"
+  - option "ui-polish · ui-polish"
+  - option "QA spare · qa-unused"
+  - option "broken · broken"
+- text: 1 stage ✓ Valid · 1 warning
+- button "Edit team"
+- button "Save as preset"
+- button "Start a session"
+- text: Used by
+- button "Development › Build"
+- paragraph: None starts no members, so the fixed roles are not used.
+- heading "Name" [level=3]
+- button "Edit Name"
+- paragraph:
+  - strong: Build
+  - text: ·
+  - code: .conductor/teams/plan-build.team.json
+- heading "Goal" [level=3]
+- button "Edit Goal"
+- paragraph: Implement the requested change.
+- heading "Collaboration" [level=3]
+- button "Edit Collaboration"
+- paragraph: None
+- heading "Lead" [level=3]
+- button "Edit Lead"
+- img
+- strong: lead
+- text: claude/claude-opus-5-5 · medium Chat
+- button "Copy as new team"
+- button "Delete team" [disabled]
+- paragraph:
+  - text: "Delete is off: a stage uses this team. Pick another team for"
+  - button "Development › Build"
+  - text: first.
+- paragraph: The factory reads this file again when a stage starts, so runs already going keep the old team.

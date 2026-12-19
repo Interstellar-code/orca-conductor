@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
 import { modelLabel } from "./limit-model-label";
+import { allTesters, BUILTIN_TESTERS, RECORDING_AVAILABLE, UITEST_DEFAULTS, type UiTester } from "./uitest";
 
 export type SettingsPath = readonly string[];
 export interface SettingsPathEntry {
@@ -13,7 +14,7 @@ const text = (value: unknown): string => Array.isArray(value) ? (value.length ? 
 const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
-export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands" };
+export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands", uitest: "UI testing" };
 const agentNames: Record<string, string> = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", omp: "OMP" };
 const agentId = FactorySettingsSchema.shape.agents.unwrap().keyType;
 const agentSegment = (segment: string) => agentId.safeParse(segment).success;
@@ -48,6 +49,14 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
       return Object.hasOwn(policyValues, policy) ? policyValues[policy]! : text(value);
     } },
   ...([
+    [["uitest", "app", "address"], "uitest", "Address", value => text(value || null)],
+    [["uitest", "app", "start"], "uitest", "Start it with", value => text(value || null)],
+    [["uitest", "app", "waitSeconds"], "uitest", "Wait for the app", value => `${value ?? UITEST_DEFAULTS.app.waitSeconds} s`],
+    [["uitest", "testers"], "uitest", "UI testers", value => allTesters({ ...UITEST_DEFAULTS, testers: (value as UiTester[] | undefined) ?? [] })
+      .map(t => `${t.id} (${t.kind}, ${t.on ? "offered" : "hidden"})`).join(", ")],
+    [["uitest", "evidence", "screenshots"], "uitest", "Screenshots", value => value === "end" ? "End of each test" : value === "failures" ? "Failures only" : "Every step"],
+    [["uitest", "evidence", "recording"], "uitest", "Short screen recording when a UI test fails", value => text(value ?? false)],
+    [["uitest", "evidence", "onApproval"], "uitest", "Show screenshots on the approval card", value => text(value ?? true)],
     [["intake", "github", "enabled"], "intake", "GitHub issues", text],
     [["intake", "github", "label"], "intake", "Label", text],
     [["intake", "github", "repository"], "intake", "Repository", (value: unknown) => value ? String(value) : "(empty)"],
@@ -83,13 +92,11 @@ export function settingsPathEntry(path: SettingsPath, registry: readonly Setting
 }
 const samePath = (a: SettingsPath, b: SettingsPath) => a.length === b.length && a.every((part, i) => part === b[i]);
 
-export const HIDDEN_SECTIONS = {
-  uitest: "F21",
-} as const;
+export const HIDDEN_SECTIONS = {} as const;
 
 export interface SettingsIssue {
   path: string[];
-  code: "required" | "too_short" | "too_long" | "bad_format" | "out_of_range" | "not_allowed" | "unknown_path";
+  code: "required" | "too_short" | "too_long" | "bad_format" | "out_of_range" | "not_allowed" | "unknown_path" | "duplicate";
 }
 
 export const REMOVE = Symbol("remove setting");
@@ -152,6 +159,9 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
     if (!settingsPathEntry(path, registry) || seen.has(key)) return { ok: false, issues: [{ path: [...path], code: "unknown_path" }] };
     seen.add(key);
     if (value === undefined) return { ok: false, issues: [{ path: [...path], code: "required" }] };
+    if (samePath(path, ["uitest", "evidence", "recording"]) && !RECORDING_AVAILABLE) {
+      return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
+    }
     if (samePath(path, labelPath) && typeof value === "string") {
       const label = value.trim();
       if (label.includes(",")) return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
@@ -168,6 +178,26 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
     return { ok: false, issues: parsed.error.issues.map((issue) => ({
       path: issue.path.map(String), code: settingsIssueCode(issue),
     })) };
+  }
+  if (patches.some(({ path }) => path[0] === "uitest" && (path[1] === "testers" || path[2] === "start"))) {
+    const { uitest, commands } = parsed.data as FactorySettings;
+    const start = uitest?.app?.start;
+    const hasCommand = (id: string) => commands.some(command => command.id === id && command.scope === null);
+    if (start && patches.some(({ path }) => path[2] === "start") && !hasCommand(start)) {
+      return { ok: false, issues: [{ path: ["uitest", "app", "start"], code: "not_allowed" }] };
+    }
+    const ids = new Set<string>();
+    const path = ["uitest", "testers"];
+    for (const { id, kind } of uitest?.testers ?? []) {
+      const key = id.trim().toLowerCase();
+      const builtin = BUILTIN_TESTERS.find(t => t.id === key);
+      if (ids.has(key) || (builtin && kind !== "orca")) return { ok: false, issues: [{ path, code: "duplicate" }] };
+      if (id !== id.trim() || /[\r\n]/.test(id) || (kind === "orca" && builtin?.id !== id)
+        || (kind === "command" && (id === start || !hasCommand(id)))) {
+        return { ok: false, issues: [{ path, code: "not_allowed" }] };
+      }
+      ids.add(key);
+    }
   }
   return { ok: true, settings: parsed.data };
 }

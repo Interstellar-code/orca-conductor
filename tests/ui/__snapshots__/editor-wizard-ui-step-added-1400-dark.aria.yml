@@ -1,0 +1,42 @@
+- group:
+  - banner:
+    - heading "Edit team" [level=2]
+    - text: unsaved changes
+    - button "Cancel"
+  - status: UI testing is on, so the step UI testing was added. Pick the testers there.
+  - list "Team setup steps":
+    - listitem:
+      - button "Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "3 Collaboration"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Fixed roles changed"
+    - listitem:
+      - button "6 Candidates optional"
+    - listitem:
+      - button "7 UI testing 1 changed"
+    - listitem:
+      - button "8 Review"
+  - heading "Fixed roles" [level=3]
+  - paragraph: Members with a set job and set folders. The lead starts them when a request needs them. Tap a role to edit it.
+  - button "+ Add role"
+  - button "Edit tester":
+    - img
+    - strong: tester
+    - text: claude/sonnet src/ui
+  - button "Edit backend":
+    - img
+    - strong: backend
+    - text: codex/gpt-5.5-codex · medium api
+  - button "Edit reviewer":
+    - img
+    - strong: reviewer
+    - text: claude/opus
+  - contentinfo:
+    - text: Step 5 of 8
+    - button "← Back"
+    - button "Next →"
