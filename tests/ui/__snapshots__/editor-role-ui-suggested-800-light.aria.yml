@@ -1,0 +1,57 @@
+- dialog "Edit role":
+  - banner:
+    - img
+    - text: FIXED ROLE tester
+    - button "Close"
+  - text: Name
+  - textbox "Name": tester
+  - text: Agent
+  - combobox "Agent": claude
+  - button "Agent"
+  - text: Model
+  - combobox "Model": sonnet
+  - button "Model"
+  - text: Effort
+  - combobox "Effort":
+    - option "Default" [selected]
+    - option "low"
+    - option "medium"
+    - option "high"
+    - option "xhigh"
+    - option "max"
+  - text: Opens as
+  - button "Chat" [pressed]
+  - button "Terminal"
+  - text: Fallback model
+  - combobox "Fallback model":
+    - option "Use the chain in Settings" [selected]
+  - text: The lead will reassign its open tasks after the member stops. Skills Own setup
+  - switch "Assign skills"
+  - paragraph: "Off: claude loads its own skills. This switch adds nothing and holds nothing back. 2 found by Orca."
+  - text: MCP servers Own setup
+  - switch "Assign MCP servers"
+  - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back. 2 found by Orca."
+  - text: UI testing
+  - switch "UI testing"
+  - text: "Off"
+  - paragraph: "Suggested for tester: its folders or instructions point at the app's UI. Turn on if it opens and drives the app."
+  - text: Folders src/ui
+  - button "Remove src/ui"
+  - textbox "Folders":
+    - /placeholder: Add another…
+  - paragraph: "Where it works. Empty: the whole project."
+  - text: Starts when
+  - radiogroup "Starts when":
+    - button "The lead needs it" [pressed]
+    - button "After another role"
+    - button "A condition holds"
+  - paragraph: "No prerequisite: the lead starts this role whenever a request needs it."
+  - text: Instructions
+  - textbox "Instructions":
+    - /placeholder: What this role does, how it should work, and what it must not touch.
+    - text: Check the UI in the browser.
+  - contentinfo:
+    - button "Duplicate"
+    - button "Remove"
+    - button "Discard" [disabled]
+    - button "Apply" [disabled]

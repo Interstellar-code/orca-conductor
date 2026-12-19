@@ -8,11 +8,13 @@ import { join } from "node:path";
 import type { OrcaAdapter } from "../../src/worker/adapter";
 import { createBoardApi } from "../../src/worker/board-api";
 
-async function openEditor(page: Page, query = "file=rich") {
+const project = (page: Page) => page.getByRole("combobox", { name: "Project", exact: true });
+async function openEditor(page: Page, query = "file=rich", selectProject = true) {
   const url = pathToFileURL(resolve("dev/team-harness.html"));
   url.search = query;
   await page.goto(url.href);
   await expect(page.getByRole("textbox", { name: "Name this team" })).toBeVisible();
+  if (selectProject) await project(page).selectOption("p1");
 }
 
 const lastTeam = (page: Page) => page.evaluate(() => {
@@ -415,6 +417,230 @@ for (const width of [800, 480]) for (const theme of ["dark", "light"] as const) 
   await expect(panel).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
   await expectLook(page, panel, `${name}.png`);
   await expectNoSideScroll(page);
+});
+
+const scopedCalls = (page: Page) => page.evaluate(() => {
+  if (!("__calls" in window) || !Array.isArray(window.__calls)) throw new Error("Missing editor request log");
+  return window.__calls.filter(({ name }) => ["api.uitest", "api.commands", "api.factorySettings", "api.openBoard"].includes(name));
+});
+const uiEdit = (page: Page) => page.getByRole("button", { name: /Edit UI testing/ });
+const uiRole = (page: Page) => page.getByRole("dialog", { name: "Edit role" });
+const uiButton = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
+async function openRole(page: Page, name = "tester") {
+  await page.locator(".tz-steps").getByRole("button", { name: /Fixed roles/ }).click();
+  await uiButton(page, `Edit ${name}`).click();
+  await expect(uiRole(page)).toBeVisible();
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const scene of ["page-ui-project", "page-ui-project-none", "page-ui-project-error"]) {
+    test(`editor ${scene} ${theme}`, async ({ page }) => {
+      await openEditor(page, `scenario=${scene}&theme=${theme}`, false);
+      const group = page.getByRole("group", { name: "Project", exact: true });
+      if (scene.endsWith("error")) await expect(group).toContainText("Projects could not be read.");
+      else if (scene.endsWith("none")) await expect(group).toContainText("No local projects are available.");
+      else await expect(project(page)).toHaveValue("");
+      for (const width of [1400, 1100, 800]) {
+        await page.setViewportSize({ width, height: 900 });
+        const name = `editor-${scene}-${width}-${theme}`;
+        await expect(group).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+        await expectLook(page, group, `${name}.png`);
+        await expectNoSideScroll(page);
+      }
+      await expect(page.locator(".te-ui-summary")).toContainText("Choose a project");
+      expect(await scopedCalls(page)).toEqual([]);
+      if (scene.endsWith("error")) {
+        await uiButton(page, "Retry").click();
+        await expect(project(page)).toHaveValue("");
+        await project(page).selectOption("p1");
+        await expect(page.locator(".te-ui-summary")).toContainText("http://localhost:3000");
+      } else {
+        await uiEdit(page).click();
+        await expect(page.locator(".tz-body")).toContainText("Choose a project");
+        await openRole(page);
+        await expect(uiRole(page)).toContainText("The factory's member limit policy could not be read.");
+        await expect(uiRole(page).getByRole("link")).toHaveCount(0);
+        expect(await scopedCalls(page)).toEqual([]);
+      }
+    });
+  }
+
+  for (const scene of ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change",
+    "wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error"]) {
+    test(`editor ${scene} ${theme}`, async ({ page }) => {
+      const role = scene.startsWith("role-");
+      const summary = page.locator(".te-ui-summary");
+      const panel = uiRole(page);
+      const toggle = panel.getByRole("switch", { name: "UI testing" });
+      await openEditor(page, `scenario=${scene}&theme=${theme}`);
+      if (scene === "page-ui-error") await expect(summary).toContainText("UI testers could not be read.");
+      else if (await summary.count()) await expect(summary).toContainText("http://localhost:3000");
+      if (scene === "role-ui-added-caps") {
+        await expect(page.getByText(/Added by UI testing/)).toHaveCount(2);
+        await expect(page.locator(".tz-chip-skill")).toContainText("webapp-testing");
+        await expect(page.locator(".tz-chip-mcp")).toContainText("playwright");
+      }
+      if (scene === "wizard-ui-step-added" || scene === "wizard-ui-step-gone") {
+        await page.clock.install({ time: new Date("2026-12-08T16:59:00Z") });
+        await page.clock.pauseAt(new Date("2026-12-08T17:00:00Z"));
+      }
+      if (role || scene === "wizard-ui-step-added") {
+        await uiButton(page, "Edit team").click();
+        await openRole(page, scene === "role-ui-off" ? "builder" : "tester");
+        if (scene === "wizard-ui-step-added") await page.clock.runFor(250);
+        await expect(panel).toContainText("The lead will reassign");
+        if (scene === "wizard-ui-step-added") {
+          await toggle.click(); await uiButton(page, "Apply").click();
+          await expect(page.getByText(/step UI testing was added/)).toBeVisible();
+        } else {
+          await expect(toggle).toHaveAttribute("aria-checked", String(!["role-ui-off", "role-ui-suggested"].includes(scene)));
+          if (scene === "role-ui-suggested") await expect(panel).toContainText("Suggested for tester");
+          if (scene === "role-ui-on-empty") await expect(panel).toContainText("no UI tester yet");
+          if (scene === "role-ui-on") {
+            await toggle.click(); await toggle.click();
+            await expect(panel).toContainText("Needs Accessibility and Screen Recording permission");
+          }
+          if (scene === "role-ui-added-caps") {
+            await expect(panel.getByText(/Added by UI testing/)).toHaveCount(2);
+            await panel.getByRole("switch", { name: "Assign skills" }).click();
+            await panel.getByRole("tab", { name: "Only these" }).click();
+            await expect(panel.locator(".tz-chip-skill")).toHaveText("webapp-testing");
+            await expect(panel.locator(".tz-chip-mcp")).toHaveText("playwright");
+          }
+          if (scene === "role-ui-agent-change") {
+            const agent = panel.getByRole("combobox", { name: "Agent" });
+            await agent.fill("codex"); await agent.press("Enter"); await agent.blur();
+            await expect(panel).toContainText("UI testers to change: webapp-testing is not for Codex.");
+            await expect(panel.locator(".te-chip.tz-chip-bad")).toContainText("not for Codex");
+          }
+        }
+      } else if (scene.startsWith("wizard-")) {
+        await uiEdit(page).click();
+        await expect(page.locator(".tz-body")).toContainText("started with Start web app");
+        await expect(page.locator(".tz-body")).toContainText("Opens Settings › UI testing on the factory board.");
+        if (scene === "wizard-ui-step-gone") {
+          await uiButton(page, "Turn UI testing off").click();
+          await expect(page.getByText(/No role has UI testing/)).toBeVisible();
+          await expect(page.locator(".tz-steps")).not.toContainText("UI testing");
+        } else if (scene === "wizard-ui-no-tester") {
+          await expect(uiButton(page, "Next →")).toBeDisabled();
+          await expect(page.getByText("Pick a UI tester for tester.")).toBeVisible();
+        }
+      } else {
+        await expect(summary.getByRole("heading")).toHaveText("UI testing · 1");
+        const blocked = scene === "page-ui-problem";
+        for (const action of [/^Start a session/, /^Save the file/]) {
+          if (blocked) await expect(uiButton(page, action)).toBeDisabled();
+          else await expect(uiButton(page, action)).toBeEnabled();
+        }
+        if (blocked) await expect(summary).toContainText("tester has UI testing on but no UI tester.");
+        if (scene === "page-ui-warning") await expect(summary).toContainText("missing-browser is not offered");
+      }
+      const target = role ? panel : scene.startsWith("wizard-") ? page.locator(".tz-wizard") : summary;
+      await expect(target).not.toContainText(/\\bUbuntu\\b|\\bJev\\b|evidence captured/i);
+      for (const width of role ? [1400, 1100, 800, 420, 360] : [1400, 1100, 800]) {
+        await page.setViewportSize({ width, height: 1200 });
+        const name = `editor-${scene}-${width}-${theme}`;
+        await expectNoSideScroll(page);
+        await expect(target).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
+        await expectLook(page, target, `${name}.png`);
+      }
+      if (scene === "wizard-ui-step") {
+        await uiButton(page, "webapp-testing").click();
+        await expect(uiButton(page, "playwright")).toBeDisabled();
+        await uiButton(page, "Next →").click(); await uiButton(page, "Save changes").click();
+        await expect.poll(() => lastTeam(page)).toMatchObject({ roles: expect.arrayContaining([expect.objectContaining({
+          name: "tester", ui: { on: true, testers: ["orca-browser", "orca-computer", "webapp-testing"] },
+        })]) });
+      }
+      if (scene === "page-ui-error") {
+        await uiEdit(page).click();
+        await expect(page.locator(".tz-body")).toContainText("UI testers could not be read.");
+        await expect(page.locator(".tz-body .te-chip")).toHaveText(["Orca browser", "Orca computer use"]);
+      }
+    });
+  }
+}
+
+test("editor project is pinned across focus changes; deliberate changes refresh testers, Commands and fallback", async ({ page }) => {
+  const worker = await pickerWorker(page);
+  try {
+    await openEditor(page, "scenario=page-ui-project&holdProject=1", false);
+    await expect(project(page)).toHaveValue("");
+    expect(await scopedCalls(page)).toEqual([]);
+    await project(page).selectOption("p1");
+    await expect(page.locator(".te-ui-summary")).toContainText("http://localhost:3000");
+    await expect(page.getByText(/Last run: passed/)).toBeVisible();
+    await uiEdit(page).click();
+    await uiButton(page, "webapp-testing").click();
+    await page.evaluate(() => {
+      if ("__focusWebApp" in window && typeof window.__focusWebApp === "function") window.__focusWebApp();
+    });
+    await expect.poll(async () => (await scopedCalls(page)).filter(call => call.name === "api.uitest").length).toBeGreaterThan(1);
+    await expect(project(page)).toHaveValue("p1");
+    await expect(uiButton(page, "webapp-testing")).toHaveAttribute("aria-pressed", "true");
+    await uiButton(page, "Settings › UI testing →").click();
+    await expect.poll(() => worker.opened.length).toBe(2);
+    expect(await worker.api.boardRoute({ projectId: "p1" })).toEqual({ tab: "settings", section: "uitest" });
+    await openRole(page);
+    await expect(uiRole(page)).toContainText("The lead will reassign");
+    await expect(uiRole(page)).toContainText("Last run: passed");
+    await page.keyboard.press("Escape");
+    const prior = await scopedCalls(page);
+    expect(prior.every(call => call.input.projectId === "p1")).toBe(true);
+    await page.locator(".tz-steps").getByRole("button", { name: /UI testing/ }).click();
+    await project(page).selectOption("p2");
+    await page.waitForFunction(() => "__releaseProject" in window);
+    await expect(page.locator(".tz-body")).toContainText("Loading UI testers");
+    await expect(page.locator(".tz-body")).not.toContainText("http://localhost:3000");
+    await expect(uiButton(page, "webapp-testing")).toHaveCount(0);
+    await expect(page.locator(".tz-body .te-chip")).toHaveText(["Orca browser", "Orca computer use", "webapp-testing"]);
+    await page.evaluate(() => {
+      if ("__releaseProject" in window && typeof window.__releaseProject === "function") window.__releaseProject();
+    });
+    await expect(page.locator(".tz-body")).toContainText("https://web-app.example");
+    await expect(uiButton(page, "webapp-testing")).toHaveCount(0);
+    await expect(uiButton(page, "Remove webapp-testing")).toBeVisible();
+    await openRole(page);
+    await expect(uiRole(page)).toContainText("The factory's member limit policy could not be read.");
+    await expect(uiRole(page)).toContainText("/Users/me/code/web-app");
+    await expect(uiRole(page)).not.toContainText("Last run: passed");
+    const after = (await scopedCalls(page)).slice(prior.length);
+    expect(after.map(call => call.name)).toEqual(expect.arrayContaining(["api.uitest", "api.commands", "api.factorySettings"]));
+    expect(after.every(call => call.input.projectId === "p2")).toBe(true);
+    expect(await lastTeam(page)).toBeNull();
+  } finally { await rm(worker.root, { recursive: true, force: true }); }
+});
+
+test("standalone off keeps picks until Save, then clears them from the document and next edit", async ({ page }) => {
+  await openEditor(page, "scenario=role-ui-on");
+  await uiEdit(page).click();
+  await uiButton(page, "Turn UI testing off").click();
+  await openRole(page);
+  const toggle = uiRole(page).getByRole("switch", { name: "UI testing" });
+  await toggle.click();
+  await expect(uiRole(page).locator(".tz-field").filter({ has: page.getByRole("switch", { name: "UI testing" }) }).locator(".te-chip")).toHaveText(["Orca browser", "Orca computer use"]);
+  await toggle.click();
+  await page.keyboard.press("Escape");
+  await page.locator(".tz-steps").getByRole("button", { name: /Review/ }).click();
+  await uiButton(page, "Save changes").click();
+  await expect(uiButton(page, "Edit team")).toBeVisible();
+  const saved = await lastTeam(page);
+  expect(saved).toMatchObject({ roles: expect.arrayContaining([expect.objectContaining({ name: "tester" })]) });
+  expect(saved.roles[0]).not.toHaveProperty("ui");
+  await uiButton(page, "Edit team").click();
+  await openRole(page);
+  await toggle.click();
+  await expect(uiRole(page)).toContainText("no UI tester yet");
+});
+
+test("standalone command read refusal keeps the command id and the selected project", async ({ page }) => {
+  const panel = await standalonePicker(page, "picker-project-unavailable");
+  await expect(panel).toContainText("Select a local project first.");
+  await expect(panel.getByRole("link")).toHaveCount(0);
+  await expect(panel.getByRole("textbox", { name: "Command", exact: true })).toHaveValue("unit");
+  await expect(project(page)).toHaveValue("p1");
+  expect(await lastTeam(page)).toBeNull();
 });
 
 test("read-only files cannot open the wizard", async ({ page }) => {

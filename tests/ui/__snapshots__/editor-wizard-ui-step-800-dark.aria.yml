@@ -1,0 +1,47 @@
+- group:
+  - banner:
+    - heading "Edit team" [level=2]
+    - text: No changes
+    - button "Cancel"
+  - list "Team setup steps":
+    - listitem:
+      - button "1 Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "3 Collaboration"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Fixed roles"
+    - listitem:
+      - button "6 Candidates optional"
+    - listitem:
+      - button "7 UI testing 1"
+    - listitem:
+      - button "8 Review"
+  - heading "UI testing" [level=3]
+  - strong: App under test
+  - paragraph: /http:\/\/localhost:\d+ · started with Start web app · Every step/
+  - paragraph: The same for every team; change it in Settings › UI testing.
+  - paragraph: Opens Settings › UI testing on the factory board.
+  - button "Settings › UI testing →"
+  - img
+  - strong: tester
+  - button "Turn UI testing off"
+  - text: Orca browser Orca computer use
+  - paragraph: Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it.
+  - strong: Orca built-in
+  - button "Orca browser recommended" [pressed]
+  - button "Orca computer use" [pressed]
+  - strong: Agent skill
+  - button "webapp-testing"
+  - strong: MCP server
+  - button "playwright"
+  - strong: Command
+  - button "End-to-end tests"
+  - paragraph: "Up to 3. Only the UI testers offered in Settings › UI testing show here. A common pair: one to explore and a command to confirm."
+  - contentinfo:
+    - text: Step 7 of 8
+    - button "← Back"
+    - button "Next →"
