@@ -35,6 +35,11 @@ html.light {
 .uitest-sheet .bs-input { min-width: 0; }
 .uitest-sheet .te-chip { max-width: 100%; }
 .uitest-sheet .kit-switch { font-size: 12px; }
+@media (min-width: 1001px) {
+  #settings > .samples { row-gap: 10px; }
+  #uitest-usage-incomplete { grid-column: span 2; }
+  .usage-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
 @media (max-width: 1000px) { .samples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .uitest-sheet { padding: 16px; } .samples { grid-template-columns: minmax(0, 1fr); } }
 </style></helmet>
@@ -101,6 +106,17 @@ html.light {
       <article id="uitest-loading"><h3>Tester view loading</h3><div class="card stack"><strong>App under test</strong><p class="muted" role="status">Loading UI testers…</p></div></article>
       <article id="uitest-error"><h3>Tester view failed · retry</h3><div class="card stack"><strong>App under test</strong><p class="small bad" role="alert">UI testers could not be read.</p><div><button class="btn sm">Retry</button></div></div></article>
       <article id="uitest-no-recording"><h3>Recording unavailable · control omitted</h3><div class="card stack"><strong>Evidence</strong><p>Screenshots · Every step</p><p class="tiny muted">Kept on this Mac with the run.</p><div class="row between"><strong>Show screenshots on the approval card</strong><button class="kit-switch" role="switch" aria-checked="true" aria-label="Show screenshots on the approval card"><span></span></button></div></div></article>
+      <article id="uitest-usage-incomplete">
+        <h3>Team inventory incomplete · keep offers and known uses</h3>
+        <div class="card stack">
+          <div class="row wrap between"><strong>UI testers</strong><button class="btn sm">+ Mark a server</button></div>
+          <p class="small warn" role="status">Some team files could not be read. You can mark and pick UI testers, but cannot hide or remove them until all team files can be read.</p>
+          <div class="usage-rows stack">
+            <div class="row between"><div class="stack grow"><strong>Orca browser</strong><p class="tiny muted">Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · usage incomplete</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="true" aria-label="Offer Orca browser to roles" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
+            <div class="row between"><div class="stack grow"><strong>playwright</strong><p class="tiny muted">usage incomplete</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="false" aria-label="Offer playwright to roles"><span></span></button><small class="muted">Hidden</small></div></div>
+          </div>
+        </div>
+      </article>
     </div>
     <h2 class="pad">Sidebar review · committed values</h2>
     <div class="samples">
