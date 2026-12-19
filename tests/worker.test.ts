@@ -40,6 +40,7 @@ import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { capabilityPlan } from "../src/shared/capabilities";
+import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { UITEST_DEFAULTS, uiAdded, type UiTestSettings } from "../src/shared/uitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import type { SkillsScan } from "../src/shared/skills";
@@ -2880,7 +2881,8 @@ describe("delegation through agent-team", () => {
     mkdirSync(join(project, ".conductor"), { recursive: true });
     const host = vi.spyOn(fake.orca.host, "call").mockImplementation(async <T,>(method: string) =>
       (method === "project.list" ? { projects: [{ id: projectId, path: project, hostId: "local" }] } : {}) as T);
-    onTestFinished(() => { host.mockRestore(); });
+    const installed = vi.spyOn(fake, "installedAgents").mockResolvedValue(["claude", "codex"]);
+    onTestFinished(() => { host.mockRestore(); installed.mockRestore(); });
     const session = { ...lead("delegation"), projectId };
     const role = session.team.roles[1];
     role.surface = surface;
@@ -2891,22 +2893,33 @@ describe("delegation through agent-team", () => {
     const settings: UiTestSettings = { ...UITEST_DEFAULTS, testers: [
       { id: "browser-skill", kind: "skill", on: true }, { id: "chrome", kind: "mcp", on: true },
     ] };
+    const scan: SkillsScan = { scannedAt: "2026-12-17T10:00:00Z", cli: "ok", scanning: false, sharedSkillNames: [],
+      agents: { codex: { skills: surface === "chat" ? "unreadable" : "ok", mcp: "ok" }, claude: { skills: "ok", mcp: "ok" } },
+      entries: [{ name: "browser-skill", kind: "skill", source: "test", agents: ["claude"] },
+        { name: "chrome", kind: "mcp", source: "", agents: ["codex", "claude"] }] };
+    initCollaboration(fake, store, async leadSession => ({ team: leadSession.team, source: "the test team" }),
+      "/plugins/conductor/bin/agent-team", undefined, undefined, undefined, () => scan);
     const delegate = async () => {
       writeFileSync(join(project, ".conductor", "factory.json"), JSON.stringify({ version: 1, uitest: settings }));
       const result = await shim("lead1", "delegate", { tasks: [{ role: role.name, task: "Check page" }] });
       expect(result.isError, result.text).toBe(false);
-      return capabilityPlan(role, { skills: null, mcp: null, added: uiAdded(role, settings) });
+      const catalog = await capabilityCatalog(fake, scan);
+      return capabilityPlan(role, { ...catalog, added: uiAdded(role, settings) });
     };
     const panel = await delegate();
     const launch = fake.launched[0];
     expect(launch.surface).toBe(surface);
+    expect(panel.skills.names.find(n => n.name === "browser-skill")?.usable).toBe(surface === "chat");
+    if (surface === "terminal") expect(panel.skills.names.find(n => n.name === "review")?.reason).toBe("not found by Orca");
     expect(launch.prompt).toContain(`Skills for this role: use ${panel.skills.names.map(t => t.name).join(", ")} when`);
     expect(launch.prompt).toContain(`Use only these MCP servers: ${panel.mcp.names.map(t => t.name).join(", ")}.`);
     expect(launch.prompt).not.toContain("missing");
     await shim(launch.terminalId, "report", { result: "Checked" });
     fake.idle(launch.terminalId);
+    scan.agents.codex!.skills = surface === "chat" ? "ok" : "unreadable";
     settings.testers[1].on = false;
     const updated = await delegate();
+    expect(updated.skills.names.find(n => n.name === "browser-skill")?.usable).toBe(surface === "terminal");
     expect(fake.launched).toHaveLength(1);
     const followUp = fake.sent.findLast(row => row.terminalId === launch.terminalId)?.text;
     expect(followUp).toContain(`Use only these MCP servers: ${updated.mcp.names.map(t => t.name).join(", ")}.`);

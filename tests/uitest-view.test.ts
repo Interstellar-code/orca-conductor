@@ -57,6 +57,37 @@ it("keeps independent failures null and uses the catalogue only when MCP scannin
   expect(absent.testers.map(t => t.id)).toEqual(["orca-browser", "orca-computer"]);
 });
 
+it("keeps manually marked and stale tools unknown when their lists cannot be read", async () => {
+  const manual: UiTestSettings = { ...settings, testers: [...settings.testers, { id: "manual", kind: "skill", on: true }] };
+  const failed: SkillsScan = { ...scan, agents: { codex: { skills: "unreadable", mcp: "off" } } };
+  for (const view of [await uiTestView(root, manual, failed, catalog, null), await uiTestView(root, manual, undefined, null, null)]) {
+    expect(view.testers.filter(t => t.kind === "skill" || t.kind === "mcp")).toMatchObject([
+      { id: "browser", agents: [], unavailableFor: [] },
+      { id: "driver", agents: [], unavailableFor: [] },
+      { id: "manual", agents: [], unavailableFor: [] },
+    ]);
+    for (const tester of view.testers.filter(t => t.kind === "orca")) {
+      expect(tester.agents).toContain("codex");
+      expect(tester.unavailableFor).toEqual([]);
+    }
+  }
+});
+
+it("distinguishes confirmed negatives from unreadable agents and uncertain providers per tool", async () => {
+  const ids = ["codex", "claude", "omp", "gemini", "pi"];
+  const mixed: SkillsScan = { ...scan, agents: Object.fromEntries(ids.map(id => [id, {
+    skills: id === "pi" ? "unreadable" : "ok", mcp: "ok",
+  }])) };
+  const view = await uiTestView(root, settings, mixed, {
+    ...catalog, agents: ids.map(id => ({ id, chat: true })),
+    skills: [{ name: "browser", source: "", agents: ["codex", "omp", "pi"], unknownFor: ["gemini"] }],
+    unknownAgents: { skills: ["omp"], mcp: ["claude"] },
+  }, null);
+  expect(view.skills).toBeNull();
+  expect(view.testers.find(t => t.id === "browser")).toMatchObject({ agents: ["codex"], unavailableFor: ["claude"] });
+  expect(view.testers.find(t => t.id === "driver")).toMatchObject({ agents: ["codex"], unavailableFor: ["omp", "gemini", "pi"] });
+});
+
 it("refuses removal, hiding and kind substitution when a team picks the tester during review", async () => {
   const proposal = (value: UiTestSettings["testers"]) => ({ projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value }] });
   await checkTesterChange(root, proposal([]));

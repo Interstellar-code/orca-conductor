@@ -29,6 +29,7 @@ import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Tea
 import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type WorkItem, type WorkItemVisit } from "../shared/work-items";
 import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
 import { capabilityPlan } from "../shared/capabilities";
+import { capabilityCatalog } from "./capability-catalog";
 import { uiAdded } from "../shared/uitest";
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -332,7 +333,11 @@ async function withUiCapabilities(run: Run, spec: MemberSpec): Promise<MemberSpe
   const config = await readFactorySettings(projectRoot);
   if (!config.ok) throw new Error(config.error.message);
   const added = uiAdded(spec, resolveM6Settings(config.settings).uitest);
-  return { ...spec, capabilities: capabilityPlan(spec, { skills: null, mcp: null, added }) };
+  const scan = skillsSnapshot?.();
+  const catalog = scan ? await capabilityCatalog(orca(), scan).catch(() => null) : null;
+  return { ...spec, capabilities: capabilityPlan(spec, {
+    skills: catalog?.skills ?? null, mcp: catalog?.mcp ?? null, unknownAgents: catalog?.unknownAgents, added,
+  }) };
 }
 
 /** The roles of a run as prompts list them: its active members' roles, plus `extra`. */

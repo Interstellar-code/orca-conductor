@@ -11,7 +11,9 @@ export type UiTestView = {
   settings: UiTestSettings;
   testers: {
     id: string; kind: UiKind; name: string; ref: string; what: string; best: string;
-    agents: string[]; offered: boolean; usedBy: string[]; note?: string;
+    /** Agents in neither list have unknown availability, not a confirmed incompatibility. */
+    agents: string[]; unavailableFor: string[];
+    offered: boolean; usedBy: string[]; note?: string;
   }[];
   commands: { id: string; name: string; kind: "terminal" }[] | null;
   skills: { names: string[] } | null;

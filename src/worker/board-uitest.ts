@@ -42,7 +42,7 @@ export async function uiTestView(root: string, settings: UiTestSettings, scan: S
   const mcp = (readable("mcp") || fallback) && catalog?.mcp ? { names: catalog.mcp.filter(s => isUiDriver(s.name, "mcp", s.summary)).map(s => s.name) } : null;
   const everyone = [...new Set([...KNOWN_AGENTS, ...(catalog?.agents.map(a => a.id) ?? []), ...teams.flatMap(team => team.roles.map(r => r.agent))])];
   const testers = allTesters(settings).map(({ id, kind, on }) => {
-    const row = { id, kind, name: id, offered: on, usedBy: testerUses(teams, id), agents: everyone };
+    const row = { id, kind, name: id, offered: on, usedBy: testerUses(teams, id), agents: everyone, unavailableFor: [] };
     if (kind === "orca") {
       const name = BUILTIN_TESTERS.find(t => t.id === id)!.name;
       return id === "orca-browser"
@@ -51,8 +51,20 @@ export async function uiTestView(root: string, settings: UiTestSettings, scan: S
     }
     if (kind === "command") return { ...row, name: commands?.find(c => c.id === id)?.name ?? id, ref: "Settings › Commands", best: "Repeatable pass or fail", what: "Runs the project’s test command and checks its exit code." };
     const skill = kind === "skill";
-    const entry = catalog?.[skill ? "skills" : "mcp"]?.find(e => e.name === id);
-    return { ...row, agents: entry?.agents ?? [], ref: id, best: /desktop/i.test(id) ? "Desktop apps" : "Web apps",
+    const field = skill ? "skills" : "mcp";
+    const entry = catalog?.[field]?.find(e => e.name === id);
+    const agents: string[] = [];
+    const unavailableFor: string[] = [];
+    // A failed scan can retain old entries. Neither stale positives nor missing rows prove availability.
+    if (catalog && entry && scan?.scannedAt && scan.cli === "ok") {
+      for (const { id: agent } of catalog.agents) {
+        const status = scan.agents[agent === "opencode2" ? "opencode" : agent]?.[field];
+        if (status !== "ok" || catalog.unknownAgents?.[field]?.includes(agent) || entry.unknownFor?.includes(agent)) continue;
+        if (entry.agents.includes(agent)) agents.push(agent);
+        else unavailableFor.push(agent);
+      }
+    }
+    return { ...row, agents, unavailableFor, ref: id, best: /desktop/i.test(id) ? "Desktop apps" : "Web apps",
       what: skill ? "The agent follows this skill to test the app." : "The agent calls this server’s tools to test the app." };
   });
   return { settings, testers, skills, mcp, commands, recordingAvailable: RECORDING_AVAILABLE };
