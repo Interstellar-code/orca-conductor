@@ -113,21 +113,28 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
       const selected = decisionId === undefined ? pending : pending.filter(row => row.decisionId === decisionId);
       const existing = new Map(records.map(row => [row.id, row]));
       const initialSize = existing.size;
+      const accepted = new Set<string>();
+      const errors: unknown[] = [];
       for (const value of selected) {
-        // Only the subject's durable copy authorizes publication, never the caller's answer.
-        const receipt = safeReceipt(value, projectId);
-        const { decisionId: id, ...payload } = receipt;
-        const prior = existing.get(id);
-        if (prior) {
-          const { id: _, eventId, undo, ...stored } = prior;
-          if (!isDeepStrictEqual(stored, payload)) throw new Error("conflicting receipt");
-          continue;
+        try {
+          // Only the subject's durable copy authorizes publication, never the caller's answer.
+          const receipt = safeReceipt(value, projectId);
+          const { decisionId: id, ...payload } = receipt;
+          const prior = existing.get(id);
+          if (prior) {
+            const { id: _, eventId, undo, ...stored } = prior;
+            if (!isDeepStrictEqual(stored, payload)) throw new Error("conflicting receipt");
+          } else {
+            const event = await writer.recordOnce(id, decisionEvent(receipt), receipt.at);
+            if (typeof event?.id !== "string" || !event.id.trim()) throw new Error("missing decision event");
+            const row = { ...payload, id, eventId: event.id };
+            existing.set(id, row);
+            records.push(row);
+          }
+          accepted.add(id);
+        } catch (error) {
+          errors.push(error);
         }
-        const event = await writer.recordOnce(id, decisionEvent(receipt), receipt.at);
-        if (typeof event?.id !== "string" || !event.id.trim()) throw new Error("missing decision event");
-        const row = { ...payload, id, eventId: event.id };
-        existing.set(id, row);
-        records.push(row);
       }
       if (existing.size !== initialSize) {
         const kept = retain(records, new Set(pending.map(row => row.decisionId)), clock());
@@ -137,8 +144,16 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
         await writeAtomic(file, `${JSON.stringify(kept)}\n`, undefined, true);
         onChange();
       }
-      // A failure here leaves the receipt discoverable. Replay skips the already durable log and event.
-      for (const receipt of selected) await receipts.complete(projectId, receipt.decisionId);
+      // Acknowledge only durable rows. A failed acknowledgement must not strand unrelated subjects.
+      for (const id of accepted) {
+        try {
+          await receipts.complete(projectId, id);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, "Multiple decision publications failed");
       return decisionId === undefined ? null : existing.get(decisionId) ?? null;
     };
     const next = (queues.get(file) ?? Promise.resolve()).then(work, work);

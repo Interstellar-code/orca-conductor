@@ -33,20 +33,21 @@ function fixture(...committed: AppliedReceipt[]) {
   const pending = new Map(committed.map(r => [r.decisionId, r]));
   const events = new Map<string, DecisionEvent>();
   const onChange = vi.fn();
-  function open(failAfter?: "event" | "log" | "invalid-id") {
+  function open(failAfter?: "event" | "log" | "invalid-id" | "writer", failId = "d1") {
     return createDecisionLog({
       stateRoot: root, clock: () => now, onChange,
       receipts: {
         async pending(projectId) { return [...pending.values()].filter(r => r.projectId === projectId); },
         async complete(projectId, id) {
           expect(pending.get(id)?.projectId).toBe(projectId);
-          if (failAfter === "log") throw new Error("after log");
+          if (id === failId && failAfter === "log") throw new Error("after log");
           pending.delete(id);
         },
       },
       writer: {
         async recordOnce(id, event, at) {
           expect(at).toBe(pending.get(id)?.at);
+          if (id === failId && failAfter === "writer") throw new Error("writer failed");
           if (!events.has(id)) events.set(id, event);
           else expect(event).toEqual(events.get(id));
           if (failAfter === "event") throw new Error("after event");
@@ -78,6 +79,29 @@ it.each(["subject", "event", "log"] as const)("recovers once after %s commit wit
     gone: false, retired: false, pending: false, passedGate: false, shipped: false, reopenedAt: null, releases: [], decisions: rows,
   }, now).state).toBe("available");
   expect(f.onChange).toHaveBeenCalledTimes(1);
+});
+
+it.each(["invalid", "conflict", "writer", "log"] as const)("isolates a middle %s failure across two restarts", async failure => {
+  const first = receipt(1), last = receipt(3);
+  const middle = receipt(2, failure === "invalid" ? { note: "/Users/example/private" } : {});
+  const f = fixture(first, middle, last);
+  const expected = [row(first), row(last)];
+  if (failure === "conflict") {
+    const original = row(receipt(2, { question: "Existing decision" }));
+    await mkdir(join(root, "decisions"));
+    await writeFile(file(), JSON.stringify([original]));
+    expected.push(original);
+  } else if (failure === "log") {
+    expected.push(row(middle));
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const log = f.open(failure === "writer" || failure === "log" ? failure : undefined, middle.decisionId);
+    await expect(log.resume("project")).rejects.toThrow();
+    expect([...f.pending.keys()]).toEqual(["d2"]);
+    expect(new Set(await log.read("project"))).toEqual(new Set(expected));
+    expect(new Set(f.events.keys())).toEqual(new Set(failure === "log" ? ["d1", "d2", "d3"] : ["d1", "d3"]));
+    expect(f.onChange).toHaveBeenCalledTimes(1);
+  }
 });
 
 it("keeps a receipt recoverable when the event acknowledgement has a non-string ID", async () => {
