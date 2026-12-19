@@ -1,3 +1,5 @@
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+
 export type KeychainError = "bad-key" | "not-found" | "denied" | "unavailable";
 type KeychainResult<T = undefined> = { ok: true; value: T } | { ok: false; reason: KeychainError };
 export interface KeychainCommand {
@@ -13,6 +15,33 @@ export interface KeyStore {
   set(key: string, lockFd: number): Promise<KeychainResult>;
   remove(lockFd: number): Promise<KeychainResult>;
 }
+export function securityRunner(launch: (file: string, args: string[], options: SpawnOptions) => ChildProcess = spawn): KeychainRunner {
+  return ({ args, stdin, lockFd, capture }) => new Promise(resolve => {
+    const child = launch("/usr/bin/security", args, {
+      shell: false, stdio: [stdin === undefined ? "ignore" : "pipe", capture ? "pipe" : "ignore", "pipe", ...(lockFd === undefined ? [] : [lockFd])],
+    });
+    let stdout = "", stderr = "", failed = false;
+    const stop = () => { failed = true; child.kill("SIGKILL"); };
+    const timeout = setTimeout(stop, 5000);
+    timeout.unref();
+    child.on("error", () => { failed = true; });
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stdout.length + chunk.length > 8192) stop();
+      else stdout += chunk;
+    });
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length + chunk.length > 8192) stop();
+      else stderr += chunk;
+    });
+    child.once("close", code => {
+      clearTimeout(timeout);
+      resolve(failed ? { code: null, stdout: "", stderr: "" } : { code, stdout, stderr });
+    });
+    child.stdin?.on("error", stop);
+    child.stdin?.end(stdin);
+  });
+}
+
 export const validJevKey = (value: string): boolean => /^[A-Za-z0-9._~+/=-]{16,512}$/.test(value);
 const ok = { ok: true, value: undefined } as const;
 const failure = (reason: KeychainError) => ({ ok: false, reason } as const);

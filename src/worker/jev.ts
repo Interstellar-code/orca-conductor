@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { FactorySettings } from "../shared/factory-settings";
 import { buildJevRequest, isJevPoint, type DecisionModel, type JevReason, type JevRequest, type JevResult } from "../shared/jev";
 import { createJevLeases } from "./jev-lease";
+import { JevResponseTooLarge, TYPESAFE_ORIGIN } from "./jev-https";
 import { validJevKey, type KeyStore } from "./keychain";
 
 export const none = (reason: JevReason) => ({ kind: "none", reason } as const);
@@ -28,7 +29,6 @@ function bounded(request: JevRequest, result: Reply): JevResult {
     ? { kind: "answer", choice, score } : none("invalid-answer");
 }
 
-const apiBase = "https://api.typesafe.ai";
 const aliases: Readonly<Record<string, string>> = { "jev-latest": "jev-1.14.0", "jev-preview": "jev-1.16.0" };
 const fixedQuestion: JevRequest = {
   text: "What color is the sky in this statement?",
@@ -60,7 +60,7 @@ function decodeResponse(body: unknown, model: string, request: JevRequest): Repl
     ? { kind: "answer", choice, score } : none("invalid-answer");
 }
 
-export function createTypeSafe(fetch: typeof globalThis.fetch, now: () => number, baseUrl = apiBase) {
+export function createTypeSafe(fetch: typeof globalThis.fetch, now: () => number, baseUrl = TYPESAFE_ORIGIN) {
   async function send<T>(key: string, signal: AbortSignal, path: string, decode: (body: unknown) => T, body?: string) {
     if (signal.aborted) return none("timeout");
     let response: Response;
@@ -70,7 +70,7 @@ export function createTypeSafe(fetch: typeof globalThis.fetch, now: () => number
         headers: { Authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         body,
       });
-    } catch { return none(signal.aborted ? "timeout" : "unreachable"); }
+    } catch (error) { return none(signal.aborted ? "timeout" : error instanceof JevResponseTooLarge ? "invalid-answer" : "unreachable"); }
     if (!response.ok) {
       try { await response.body?.cancel(); } catch { /* The body transport already failed. */ }
       if (response.status === 401 || response.status === 403) return { ...none("refused"), rejected: true };
@@ -596,7 +596,7 @@ export function createJev(deps: JevDeps) {
   function schedule(delay = 0) {
     if (!scheduled || stopped || refreshing) return;
     if (tick !== undefined) clearTimer(tick);
-    tick = timer(() => { tick = undefined; void runScheduler(); }, delay);
+    tick = timer(() => { tick = undefined; void runScheduler(); }, Math.min(delay, 2_147_483_647));
   }
 
   async function runScheduler(): Promise<void> {
@@ -735,21 +735,27 @@ export function createJev(deps: JevDeps) {
       return "value" in result ? { kind: "models" as const, ...result.value } : { kind: result.issue, names: [], freshness: "missing" as const };
     },
     async status(projectId: string) {
-      const config = (await settings(projectId))?.jev;
-      const enabled = config?.enabled === true;
-      const name = config?.model?.trim() ?? "";
-      const off = !enabled || !name || name === "rules";
+      const getConfig = async () => {
+        const config = (await settings(projectId))?.jev;
+        const model = config?.model?.trim() || undefined;
+        const enabled = config?.enabled === true;
+        return { model, enabled, off: !enabled || !model || model === "rules" };
+      };
       const result = await locked(async state => {
+        const { model, enabled, off } = await getConfig();
         const has = await keychain.has().catch(() => undefined);
+        const name = model ?? "";
         const live = connected(state, name);
         const mode = off ? "off" : state.rejected ? "key-rejected" : live ? "on" : "not-connected";
-        return { keySaved: has?.ok === true, connected: live, enabled, mode, model: name || undefined,
+        return { keySaved: has?.ok === true, connected: live, enabled, mode, model,
           freshness: fresh(state) ? "fresh" : state.catalog ? "expired" : "missing", generation: state.generation,
           lastTest: Object.hasOwn(state.tests, name) ? state.tests[name] : undefined,
           blocked: state.key === "uncertain" ? "mutation" : state.flight ? "flight" : undefined } as const;
       });
-      return "value" in result ? result.value : { keySaved: false, connected: false, enabled, mode: off ? "off" : "not-connected",
-        model: name || undefined, freshness: "missing", generation: undefined, lastTest: undefined, blocked: "state" } as const;
+      if ("value" in result) return result.value;
+      const { model, enabled, off } = await getConfig();
+      return { keySaved: false, connected: false, enabled, mode: off ? "off" : "not-connected",
+        model, freshness: "missing", generation: undefined, lastTest: undefined, blocked: "state" } as const;
     },
     async live(projectId: string) {
       if (stopped) return false;

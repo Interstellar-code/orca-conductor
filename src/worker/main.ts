@@ -73,6 +73,9 @@ import { createLimits, type LimitSession } from "./limits";
 import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
 import { createGithubClient } from "./github";
+import { createJev, type JevDeps } from "./jev";
+import { createJevHttps } from "./jev-https";
+import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
 import { createNotifier } from "./notify";
 import { createStallWatch } from "./stall-watch";
 import { orcaConversation } from "./transcripts";
@@ -110,6 +113,7 @@ type ActivateOptions = {
   /** Only a host with verified endpoint identity and interruption receipts may supply this port. */
   stopCleanup?: StopCleanupPort | null;
   resultRuntime?: Parameters<typeof createCommandResultFiles>[0]["runtime"];
+  jevPorts?: { run?: KeychainRunner; transport?: Pick<JevDeps, "fetch" | "startTransport"> };
   /** Installed hosts do not yet supply independent command-journal currency proof. */
   commandJournalProof?: JournalBootstrapProof;
   automatedRecovery?: AutomatedRecoveryCapability;
@@ -119,7 +123,7 @@ type ActivateOptions = {
   };
 };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime, commandJournalProof, runCommandProof, automatedRecovery }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime, commandJournalProof, runCommandProof, automatedRecovery, jevPorts }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -182,6 +186,22 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     await store.recoverPlanVotes(eventLog);
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
+    const jev = createJev({
+      root, username: userInfo().username,
+      keychain: createKeychain({ run: jevPorts?.run ?? securityRunner() }),
+      ...(jevPorts?.transport ?? createJevHttps()),
+      projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),
+      settings: async (projectId) => {
+        const project = await factoryRoot(adapter, { projectId });
+        if (!project.ok) return undefined;
+        const config = await readFactorySettings(project.root);
+        return config.ok ? config.settings : undefined;
+      },
+      event: ({ operationId, at, ...event }) => factoryWriter.recordOnce(`jev:${operationId}`, {
+        ...event, text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected",
+      }, new Date(at).toISOString()),
+    });
+    closers.push(() => { void jev.stop(); });
     const routing = createRouting({
       items: workItems, writer: factoryWriter, log,
       clock: () => new Date().toISOString(),
@@ -595,9 +615,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
     }, roleCommands, { commandResults, manualCommands, storage, commandJournalAvailable: !!commandJournalProof, runCommandProof: commandJournalProof ? runCommandProof : undefined }, stop, workstreamEdits,
-    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, intakePorts);
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
+    jev.start();
     const previousEventChange = eventLog.onChange;
     eventLog.onChange = (event) => {
       previousEventChange?.(event);
@@ -780,7 +801,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     storage: ReturnType<typeof commandStorage>; runCommandProof?: ActivateOptions["runCommandProof"]; commandJournalAvailable: boolean },
   stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
-  skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService, intakePorts?: ActivateOptions["intakePorts"]) {
+  skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService,
+  jev: ReturnType<typeof createJev>, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = () => factoryProjectRows(orca);
   const listProjects = () => localFactoryProjects(orca);
@@ -991,7 +1013,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan, runCommands,
     approvalReads: approvalQueue.reads, resolveStageTeam,
-    retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
+    jev, retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
@@ -1002,7 +1024,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands",
     "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
+    "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "proposeRunCommand", "routeTargets", "routing", "runCommandMenu", "runCommandStatus", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
@@ -1054,8 +1076,11 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const saved = await updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
-    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId) });
-    if (saved.ok) postChanged();
+    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection });
+    if (saved.ok) {
+      jev.settingsChanged();
+      postChanged();
+    }
     return toJson(saved);
   }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged));
   const inbox = createBoardInboxActions(store.dir, {
@@ -1232,6 +1257,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   }
   const owner = createOwnerRegistry({
     approvals, store, commandRunNow: commandRuns.owner,
+    // This host supplies no independently verified Jev owner authority.
+    jev: { panelOnly: true, actions: {
+      jevSetKey: jev.setKey, jevRefreshModels: jev.refreshModels, jevTest: jev.test, jevDisconnect: jev.disconnect, jevRecover: jev.recover,
+    } },
     workspace: (selector) => approvalWorkspace(adapter, selector),
     resolveTeam: (root, name) => resolvePlanTeam(root, name, () => readPresets(orca)),
     notify: (id, text) => adapter.send(id, text),

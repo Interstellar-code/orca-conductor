@@ -1,5 +1,32 @@
+import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { createKeychain, type KeychainRunner } from "../src/worker/keychain";
+import { createKeychain, securityRunner, type KeychainRunner } from "../src/worker/keychain";
+
+it.runIf(process.platform === "darwin")("spawns without a shell, pipes the command and inherits the lock descriptor", async () => {
+  const key = "fixture-key-fed-only-to-stdin";
+  const fd = openSync("/dev/null", "r");
+  const launch = vi.fn<NonNullable<Parameters<typeof securityRunner>[0]>>((file, args, options) => {
+    expect(file).toBe("/usr/bin/security");
+    expect(args).toEqual(["-i"]);
+    expect(options).toMatchObject({ shell: false, stdio: ["pipe", "pipe", "pipe", fd] });
+    return spawn(process.execPath, ["-e", `
+      const fs = require("node:fs");
+      if (!fs.fstatSync(3).isCharacterDevice()) process.exit(1);
+      const input = fs.readFileSync(0, "utf8");
+      if (!/^add-generic-password -U -s orca-conductor\\.jev -a default -w fixture-key-fed-only-to-stdin\\n$/.test(input)) process.exit(2);
+    `], options);
+  });
+  try {
+    expect(await createKeychain({ run: securityRunner(launch) }).set(key, fd)).toEqual({ ok: true, value: undefined });
+    expect(launch).toHaveBeenCalledTimes(1);
+  } finally { closeSync(fd); }
+});
+
+it("bounds oversized child output without echoing it to the caller", async () => {
+  const run = securityRunner((_file, _args, options) => spawn(process.execPath, ["-e", "process.stdout.write('a'.repeat(9000))"], options));
+  expect(await run({ args: ["find-generic-password"], capture: true })).toEqual({ code: null, stdout: "", stderr: "" });
+});
 
 it("uses stdin only for set and passes the held fd only for mutations", async () => {
   const key = "fake-canary+/_valid=";

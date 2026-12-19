@@ -151,7 +151,7 @@ interface RegistryDeps {
   jev?: {
     panelOnly: true;
     /** Positive host proof, bound to this sidebar caller, project and action. Never inspect input for proof. */
-    verify(context: unknown, projectId: string, action: JevOwnerName): boolean | Promise<boolean>;
+    verify?(context: unknown, projectId: string, action: JevOwnerName): boolean | Promise<boolean>;
     actions: { [N in JevOwnerName]: (input: JevOwnerInput<N>) => Promise<JevOwnerReply> };
   };
   commandRunNow?: {
@@ -320,7 +320,7 @@ export class OwnerRegistry {
         if (!parsed.success) return this.refusal(denied, undefined, false);
         const request = parsed.data as JevOwnerInput<N>;
         try {
-          if (await jev.verify(context, request.projectId, action) !== true) return this.refusal(denied, undefined, false);
+          if (await jev.verify?.(context, request.projectId, action) !== true) return this.refusal(denied, undefined, false);
           const target = await this.deps.workspace({ projectId: request.projectId });
           if (target.projectId !== request.projectId || Boolean(identity.signal?.aborted) || this.disposed) return this.refusal(denied, undefined, false);
           return await jev.actions[action](request);

@@ -33,7 +33,10 @@ import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
 import { quietNow } from "../src/worker/start-hold";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
-import { dataDir, workItemFile } from "../src/shared/paths";
+import { conductorStateRoot, dataDir, workItemFile } from "../src/shared/paths";
+import { createJev, JEV_OWNER_SCHEMAS } from "../src/worker/jev";
+import { createKeychain, type KeychainRunner } from "../src/worker/keychain";
+import type { PatchProposal, SettingsReview } from "../src/shared/settings-review";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
 import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, markMemberLimit, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
@@ -4736,6 +4739,161 @@ describe("live workstream approval", () => {
     const review = delivery?.[1] as WorkstreamReview;
     return { result, review };
   }
+
+  it.runIf(process.platform === "darwin")("Jev: serves only cached Board reads and guards actual confirmed settings saves", async () => {
+    const key = "fixture-provider-key-01";
+    let present = false;
+    let holdKeychain: { entered(): void; wait: Promise<void> } | undefined;
+    const run = vi.fn<KeychainRunner>(async ({ args }) => {
+      if (args[0] === "-i") {
+        holdKeychain?.entered();
+        await holdKeychain?.wait;
+        present = true;
+      }
+      return { code: 0, stdout: args.includes("-w") && present ? key : "", stderr: "" };
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(async url => {
+      expect(new URL(String(url)).pathname).toBe("/v1/models");
+      return Response.json({ models: [{ name: "jev-latest" }, { name: "jev-preview" }] });
+    });
+    const call = (name: string, input: unknown = {}, panel = board) => commands.get(`api.${name}`)!(input, panel);
+    const selector = { projectId };
+    let clock = Date.now();
+    const provision = createJev({
+      root: conductorStateRoot(realpathSync(root)), fetch, keychain: createKeychain({ run }), now: () => clock,
+      settings: async () => {
+        const current = await factorySettingsModule.readFactorySettings(dirname(dirname(settingsFile)));
+        return current.ok ? current.settings : undefined;
+      }, projects: () => [projectId],
+    });
+    const request = () => ({ ...selector, operationId: randomUUID() });
+    const model = (value: string) => ({ path: ["jev", "model"], value });
+    const clear = { path: ["jev", "model"], remove: true } as const;
+    async function proposeSettings(patches: PatchProposal["patches"]) {
+      const current = await call("factorySettings", selector) as { revision: string };
+      post.mockClear();
+      const request = Promise.resolve(call("settingsReview", { ...selector, revision: current.revision, patches }));
+      void request.catch(() => {});
+      await vi.waitFor(async () => expect(await call("settingsReview", {}, dashboard)).toBe(true));
+      const review = post.mock.calls.findLast(([name]) => name === "settings-review")?.[1] as SettingsReview;
+      return async () => {
+        const answer = await call("answerSettingsReview", { ...selector, token: review.token, approve: true }, dashboard);
+        expect(await request).toEqual(answer);
+        return answer;
+      };
+    }
+    const save = async (...patches: PatchProposal["patches"]) => (await proposeSettings(patches))();
+    const clearModel = () => ({ ...clear, path: [...clear.path] });
+    const writeSettings = (jev: FactorySettings["jev"]) => writeFileSync(settingsFile, JSON.stringify({ version: 1, jev }));
+    try {
+      await activateWorker(host, { scheduledIntake: false, jevPorts: { run, transport: { fetch } } });
+      expect(await call("jevStatus", selector)).toMatchObject({ enabled: false, connected: false, mode: "off" });
+      expect(await call("jevModels")).toEqual({ kind: "models", names: [], freshness: "missing" });
+      const reads = run.mock.calls.length;
+      for (const name of Object.keys(JEV_OWNER_SCHEMAS)) {
+        const input = {
+          ...request(), ...(name === "jevSetKey" ? { key } : name === "jevTest" ? { model: "jev-latest" }
+            : name === "jevRecover" ? { generation: randomUUID() } : {}),
+        };
+        expect(await call(name, input)).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
+        expect(await call(name, input, dashboard)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
+      }
+      expect(run).toHaveBeenCalledTimes(reads);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await save(model("jev-latest"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+
+      expect(await provision.setKey({ ...request(), key })).toMatchObject({ result: { kind: "saved" } });
+      // The confirmed callback may read an expired catalog but cannot use it to authorize a new name.
+      clock -= 2 * 86_400_000;
+      await provision.refreshModels(request());
+      expect(await call("jevModels")).toMatchObject({ freshness: "expired", names: ["jev-latest", "jev-preview"] });
+      expect(await save(model("jev-latest"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      expect(await save({ path: ["capacity", "itemsInFlight"], value: 7 })).toMatchObject({ ok: true });
+      expect(await save(model("rules"))).toMatchObject({ ok: true, settings: { jev: { model: "rules" } } });
+      expect(await call("jevStatus", selector)).toMatchObject({ mode: "off", model: "rules" });
+      expect(await save(clearModel())).toMatchObject({ ok: true });
+      expect(await call("jevStatus", selector)).not.toHaveProperty("model");
+      writeSettings({ enabled: true, model: "rules" });
+      const current = await call("factorySettings", selector) as { revision: string };
+      for (const patch of [clearModel(), { path: ["jev", "enabled"], value: false }, { path: ["decisions", "route", "mode"], value: "off" }]) {
+        await expect(call("settingsReview", { ...selector, revision: current.revision, patches: [patch] })).rejects.toThrow("settings changes are invalid");
+      }
+      expect(await call("jevStatus", selector)).toMatchObject({ enabled: true, mode: "off", model: "rules" });
+
+      clock = Date.now();
+      await provision.refreshModels(request());
+      expect(await save(model("not-published"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      expect(await save(model("jev-latest"))).toMatchObject({ ok: true, settings: { jev: { model: "jev-latest" } } });
+      const confirmStale = await proposeSettings([model("jev-preview")]);
+      writeSettings({ enabled: false, model: "jev-latest" });
+      expect(await confirmStale()).toMatchObject({ ok: false, error: { code: "stale_revision" } });
+      const confirmDuringRotation = await proposeSettings([model("jev-preview")]);
+      let release!: () => void, entered!: () => void;
+      const rotating = new Promise<void>(resolve => { entered = resolve; });
+      holdKeychain = { entered, wait: new Promise<void>(resolve => { release = resolve; }) };
+      const replacement = provision.setKey({ ...request(), key: "fixture-provider-key-02" });
+      const hostCall = host.host.call;
+      let checking!: () => void;
+      const confirming = new Promise<void>(resolve => { checking = resolve; });
+      try {
+        await rotating;
+        host.host.call = (method, input) => {
+          if (method === "workspace.readContext") checking();
+          return hostCall(method, input);
+        };
+        const result = confirmDuringRotation();
+        await confirming;
+        release();
+        expect(await result).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      } finally { host.host.call = hostCall; release(); await replacement; }
+      expect(await call("jevStatus", selector)).toMatchObject({ mode: "off", model: "jev-latest", connected: false });
+      expect(await save(model("jev-preview"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(run.mock.calls.filter(([{ args }]) => args.includes("-w"))).toHaveLength(1); // Only fixture provisioning reads the credential.
+    } finally { await provision.stop(); }
+  });
+
+  it.runIf(process.platform === "darwin")("Jev: starts and cancels an eligible catalog flight with worker lifecycle", async () => {
+    const rootState = conductorStateRoot(realpathSync(root));
+    const key = "fixture-provider-key-01";
+    const run = vi.fn<KeychainRunner>(async ({ args }) => ({ code: 0, stdout: args.includes("-w") ? key : "", stderr: "" }));
+    const model = "jev-latest";
+    const names = { models: [{ name: model }] };
+    const config = { ...defaultFactorySettings(), jev: { enabled: true, model } };
+    writeFileSync(settingsFile, JSON.stringify(config));
+    const fixture = createJev({
+      root: rootState, keychain: createKeychain({ run }), settings: () => config, projects: () => [projectId],
+      now: () => Date.now() - 2 * 86_400_000,
+      fetch: async url => String(url).endsWith("/models") ? Response.json(names)
+        : Response.json({ model, answers: { choice: { type: "choice", choice: "blue", probabilities: { blue: 0.9 } } } }),
+    });
+    const request = () => ({ projectId, operationId: randomUUID() });
+    try {
+      await fixture.setKey({ ...request(), key });
+      await fixture.refreshModels(request());
+      expect(await fixture.test({ ...request(), model })).toMatchObject({ result: { kind: "answer" } });
+    } finally { await fixture.stop(); }
+    let started!: () => void, aborted!: () => void, settle!: (response: Response) => void;
+    const sending = new Promise<void>(resolve => { started = resolve; });
+    const abort = new Promise<void>(resolve => { aborted = resolve; });
+    const fetch = vi.fn<typeof globalThis.fetch>((url, init) => new Promise(resolve => {
+      expect(new URL(String(url)).pathname).toBe("/v1/models");
+      settle = resolve;
+      init?.signal?.addEventListener("abort", aborted, { once: true });
+      started();
+    }));
+    try {
+      await activateWorker(host, { scheduledIntake: false, jevPorts: { run, transport: { fetch } } });
+      await sending;
+      deactivateWorker();
+      await abort;
+      const path = join(rootState, "jev-state.json");
+      expect(JSON.parse(readFileSync(path, "utf8"))).toHaveProperty("flight.kind", "auto");
+      settle(Response.json(names));
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("flight"));
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { settle?.(Response.json(names)); }
+  });
 
   it("enables sidebar review by default and leaves files intact until the dashboard approves each save or delete", async () => {
     await activateWorker(host, { scheduledIntake: false });
