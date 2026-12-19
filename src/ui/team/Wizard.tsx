@@ -1,23 +1,55 @@
-// The seven-step team wizard: Start, Goal, Collaboration, Lead, Fixed roles, Candidates, Review. It also serves the
+// Team setup, including the conditional UI testing step. It also serves the
 // `.team.json` editor tab (`back={false}`, no file name, saved set). The host owns persistence and the leave guard; this
 // component never writes a file.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { uiRoles } from "../../shared/uitest";
 import { surfaceOf } from "../../shared/agents";
 import type { CapabilityFacts } from "../../shared/capabilities";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import type { SkillsScan } from "../../shared/skills";
 import { candidateHandle, runtimeLabel, type Preset } from "../../shared/team";
 import { t } from "../i18n";
-import { AgentAvatar, Button, Field, Icon } from "../kit";
+import { AgentAvatar, Button, Chip, Field, Icon } from "../kit";
 import { RuntimeEditor } from "./controls";
 import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type CandidateDraft, type RoleDraft, type TeamDraft } from "./draft";
 import { RolePanel, type PanelState } from "./Panel";
-import type { CommandRoute } from "./RoleFields";
+import { UiChips, UiContext, uiText, type CommandRoute } from "./RoleFields";
 import { TeamBlocks, modeLabel, runtimeMono } from "./TeamBlocks";
-import { roleScanIssues } from "./validate";
+import { roleScanIssues, skillAgentName } from "./validate";
 import { blankDraft, changedSteps, fileStem, fileNameProblem, fromPreset, problemsOf, startCards, stepProblem, stepsFor, teamForSave, type WizardStep } from "./wizard-model";
 
-const labels: Record<WizardStep, string> = { start: "Start", goal: "Goal", collab: "Collaboration", lead: "Lead", roles: "Fixed roles", cands: "Candidates", review: "Review" };
+const labels: Record<WizardStep, string> = { start: "Start", goal: "Goal", collab: "Collaboration", lead: "Lead", roles: "Fixed roles", cands: "Candidates", uitest: uiText("title"), review: "Review" };
+
+function UiPicker({ role, onChange }: { role: RoleDraft; onChange(testers: string[]): void }) {
+  const view = useContext(UiContext);
+  const picks = role.ui!.testers;
+  const offered = view?.testers.filter(row => row.offered) ?? [];
+  const remove = (id: string) => onChange(picks.filter(item => item !== id));
+  return <>
+    <UiChips role={role} />
+    {view && <>
+      {picks.filter(id => !offered.some(t => t.id === id)).map(id => <Button key={id} size="sm" onClick={() => remove(id)}>{uiText("remove", { tester: id })}</Button>)}
+      {(["orca", "skill", "mcp", "command"] as const).map(kind => {
+        const rows = offered.filter(row => row.kind === kind);
+        if (!rows.length) return null;
+        return <div key={kind} className="tz-row"><strong>{t(`board.settings.uitest.${kind}`)}</strong>
+          {rows.map(row => {
+            const picked = picks.includes(row.id);
+            const unavailable = !row.agents.includes(role.agent);
+            const full = picks.length >= 3;
+            return <Chip key={row.id} pressed={picked} on={picked} disabled={!picked && (unavailable || full)}
+              title={unavailable ? uiText("unavailable", { agent: skillAgentName(role.agent) }) : full && !picked ? uiText("limit") : row.name}
+              onClick={() => picked ? remove(row.id) : onChange([...picks, row.id])}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "22ch" }}>{row.name}</span>
+              {row.id === "orca-browser" && <small>{uiText("recommended")}</small>}
+            </Chip>;
+          })}
+        </div>;
+      })}
+      <p className="tz-hint">{uiText("limit")}</p>
+    </>}
+  </>;
+}
 
 /** Each mode's card: the icon, the line under the name, and its two chips. The words come from the board's mock. */
 const MODE_CARDS: Record<TeamMode, { icon: string; text: string; chips: readonly string[] }> = {
@@ -35,11 +67,11 @@ export interface WizardResume {
   fileEdited: boolean;
   step: WizardStep;
   visited: WizardStep[];
-  panel: PanelState;
+  panel: PanelState | null;
   source: string;
   dirty: boolean;
   panelDirty: boolean;
-  focus: "new" | "manage";
+  focus?: "new" | "manage";
 }
 
 /** The host owns persistence, navigation and its leave guard; this component never writes a file. */
@@ -104,6 +136,15 @@ export function Wizard({
   const saving = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const steps = stepsFor(team);
+  const ui = useContext(UiContext);
+  const roles = uiRoles(team);
+  const app = ui?.settings.app;
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 2600);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const index = Math.max(0, steps.indexOf(step));
   const dirty = JSON.stringify(team) !== JSON.stringify(saved ?? initial) || fileName !== initialFile;
   const changed = saved ? changedSteps(saved, team) : [];
@@ -113,6 +154,11 @@ export function Wizard({
   const panelDirty = !!panel && JSON.stringify(panel.draft) !== JSON.stringify(panelOriginal);
   useLayoutEffect(() => { onDirtyChange?.(dirty || panelDirty); }, [dirty, panelDirty, onDirtyChange]);
   const update = (next: TeamDraft, file = fileName) => {
+    const hasUi = uiRoles(next).length > 0;
+    if (hasUi !== !!roles.length) {
+      setNotice(uiText(hasUi ? "added" : "gone"));
+      if (!hasUi && step === "uitest") navigate("review");
+    }
     setTeam(next);
     setFileName(file);
   };
@@ -251,6 +297,7 @@ export function Wizard({
     {confirmReload ? <div className="tz-leave" role="alert"><span>{t("board.teams.reloadConfirm")}</span><Button onClick={() => setConfirmReload(false)}>{t("board.teams.keepEditing")}</Button><Button onClick={onReload}>{t("board.teams.loadFile")}</Button></div> : null}
     {confirmLeave ? <div className="tz-leave" role="alert"><span>Discard your changes to {team.name || fileName || "this team"}?</span><span className="tz-bar-spacer" /><Button onClick={() => setConfirmLeave(false)}>Keep editing</Button><Button onClick={onCancel}>Discard</Button></div> : null}
     {swap ? <div className="tz-leave" role="alert"><span>Start from {swap.title}? It replaces what you set up so far.</span><span className="tz-bar-spacer" /><Button onClick={() => setSwap(null)}>Keep mine</Button><Button variant="primary" onClick={() => choose(swap)}>Replace</Button></div> : null}
+    {notice && <p className="tz-leave" role="status">{notice}</p>}
     <ol className="tz-steps" aria-label="Team setup steps">
       {steps.map((id, at) => {
         const reached = !!saved || visited.includes(id);
@@ -263,6 +310,7 @@ export function Wizard({
             <span className="tz-num">{done ? <Icon name="check" size={12} /> : at + 1}</span>
             <span className="tz-step-label">{id === "start" && saved ? "Name" : labels[id]}</span>
             {id === "cands" ? <small>optional</small> : null}
+            {id === "uitest" && <span className={notice ? "tz-pill-amber" : "tz-chip"}>{roles.length}</span>}
             {changed.includes(id) ? <><span className="tz-dot" title="Changed" aria-hidden /><span className="sr-only">changed</span></> : null}
           </button>
         </li>;
@@ -359,11 +407,36 @@ export function Wizard({
           <span className="tz-chev" aria-hidden>›</span>
         </button>)}</div> : <div className="tz-empty">{t(team.roles.length ? "board.teams.wizard.noCands" : "board.teams.wizard.noMembers")}</div>}
       </section> : null}
+      {step === "uitest" && <section className="tz-sec">
+        <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>{uiText("title")}</h3>
+        <div className="tz-sum">
+          <strong>{t("board.settings.uitest.app")}</strong>
+          {ui && app ? <>
+            <p style={{ overflowWrap: "anywhere" }}>{app.address || uiText("noAddress")} · {app.start
+              ? uiText("start", { command: ui.commands?.find(c => c.id === app.start)?.name ?? app.start })
+              : uiText("noStart")} · {t(`board.settings.uitest.${ui.settings.evidence.screenshots}`)}</p>
+            <p className="tz-hint">{uiText("same")}</p>
+          </> : <p role={ui === null ? "alert" : "status"}>{ui === null ? uiText("failed") : t("board.settings.uitest.loading")}</p>}
+          {projectId ? <button className="tz-edit" type="button" autoFocus={resume?.step === "uitest"} onClick={async () => {
+            try {
+              await openCommands({ tab: "settings", section: "uitest" }, projectId, { team, fileName, fileEdited, step, visited, panel, source, dirty, panelDirty });
+            } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+          }}>{uiText("settings")}</button> : <p className="tz-hint">{uiText("editor")}</p>}
+        </div>
+        {roles.map((role, at) => {
+          const change = (on: boolean, testers: string[]) => update({ ...team, roles: team.roles.map(item => item === role ? { ...role, ui: { on, testers } } : item) });
+          return <section className="tz-sum" key={at}>
+            <div className="tz-sum-h"><AgentAvatar agent={role.agent} model={role.model} size={26} /><strong className="tz-row-name" title={role.name}>{role.name}</strong>
+              <Button size="sm" onClick={() => change(false, role.ui.testers)}>{uiText("offAction")}</Button></div>
+            <div className="tz-sum-body"><UiPicker role={role} onChange={testers => change(true, testers)} /></div>
+          </section>;
+        })}
+      </section>}
       {step === "review" ? <section className="tz-sec">
         <h3 className="tz-step-title" ref={stepHeading} tabIndex={-1}>Review</h3>
         <p className="tz-sec-hint">{saved ? "Check your changes, then save." : "Check the team, then create it. It shows as unused until a workstream stage picks it."}</p>
         {solo ? <p className="tz-hint">{t("board.teams.wizard.soloCandidate", { name: candidateHandle(team.lead) })}</p> : null}
-        {[...problemsOf(team).issues, ...roleScanIssues(team, scan)].filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
+        {[...problemsOf(team, ui?.settings).issues, ...roleScanIssues(team, scan)].filter((issue) => !(solo && issue.field === "roles" && issue.level === "error")).map((issue, at) => <p className={issue.level === "error" ? "tz-bad" : "tz-warn"} key={at}>{problemPlace(team, issue.field)}{issue.message}</p>)}
         <TeamBlocks team={team} name={team.name} file={saved ? undefined : file ?? undefined} changed={changed} review onEdit={(id) => {
           focusStep.current = true;
           navigate(id);
@@ -391,7 +464,7 @@ export function Wizard({
       <span className="tz-bar-spacer" />
       <span className="tz-of">Step {index + 1} of {steps.length}</span>
       <Button disabled={index === 0 || !!panel} onClick={previous}>← Back</Button>
-      {step === "cands" && !team.candidates.length ? <Button disabled={!!panel || !!problem} onClick={() => navigate("review")}>Skip</Button> : null}
+      {step === "cands" && !team.candidates.length ? <Button disabled={!!panel || !!problem} onClick={next}>Skip</Button> : null}
       {step === "review"
         ? <Button variant="primary" disabled={busy || !!outside || !!problem || !!panel} onClick={() => void save()}>{busy ? "Saving…" : saved ? "Save changes" : "Create team"}</Button>
         : <Button variant="primary" disabled={!!problem || !!panel} onClick={next}>Next →</Button>}

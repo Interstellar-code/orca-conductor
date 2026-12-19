@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardProjectView } from "../../../shared/board-views";
 import type { CapabilityFacts } from "../../../shared/capabilities";
 import { PRESET_TEAMS } from "../../../shared/preset-teams";
@@ -56,7 +56,8 @@ function TeamDetail({ entry, files, usage, source, readOnly, onBack, onOpen, onC
   const startRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (confirmDelete && !deleting) keepRef.current?.focus(); }, [confirmDelete, deleting]);
   const team = entry.team;
-  const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team) : null;
+  const ui = useContext(UiContext);
+  const check = team ? problemsOf(toDraft(team as unknown as Record<string, unknown>).team, ui?.settings) : null;
   const validity = check && <span className={`tm-valid${check.errors ? " tm-valid-bad" : check.warnings ? " tm-valid-warn" : ""}`}>{check.errors ? `${check.errors} ${check.errors === 1 ? "problem" : "problems"}` : `${t("board.teams.valid")}${check.warnings ? ` · ${check.warnings} ${check.warnings === 1 ? "warning" : "warnings"}` : ""}`}</span>;
   const usedBy = usage !== null && <div className="tm-usedby">
     <span className="tm-usedby-label">{t("board.teams.usedBy")}</span>

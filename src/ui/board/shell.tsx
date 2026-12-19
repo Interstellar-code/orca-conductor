@@ -100,7 +100,7 @@ export function BoardShell({ registry, initialRoute, subscribeNavigation, subscr
       }
     };
     if (action.type === "go" && action.from === "teams" && route.tab === "teams"
-      && action.route.tab === "settings" && action.route.section === "commands" && isTeamReturn(action.snapshot)) {
+      && action.route.tab === "settings" && (action.route.section === "commands" || action.route.section === "uitest") && isTeamReturn(action.snapshot)) {
       if (!moving.current && "projectId" in scope && scope.projectId === action.snapshot.wizard.projectId) navigate();
       return;
     }
