@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkLongTesterAgentChange, expectChipReason, expectLook, expectNoSideScroll } from "./harness";
+import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, reviewSoloTeam } from "./harness";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -466,7 +466,7 @@ for (const theme of ["dark", "light"] as const) {
   }
 
   for (const scene of ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change", "role-ui-long",
-    "wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error"]) {
+    "wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "wizard-ui-none", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error", "page-ui-none"]) {
     test(`editor ${scene} ${theme}`, async ({ page }) => {
       const role = scene.startsWith("role-");
       const summary = page.locator(".te-ui-summary");
@@ -514,6 +514,12 @@ for (const theme of ["dark", "light"] as const) {
             await expect(panel.locator(".te-chip.tz-chip-bad")).toContainText("not for Codex");
           }
         }
+      } else if (scene === "wizard-ui-none") {
+        await reviewSoloTeam(page);
+      } else if (scene === "page-ui-none") {
+        await expect(summary).toHaveCount(0);
+        await expect(page.locator("#te-collab")).toContainText("The mode is None: the lead works alone");
+        await expect(page.getByText("qa-missing has UI testing on but no UI tester.")).toHaveCount(0);
       } else if (scene.startsWith("wizard-")) {
         await uiEdit(page).click();
         await expect(page.locator(".tz-body")).toContainText("started with Start web app");
@@ -537,7 +543,7 @@ for (const theme of ["dark", "light"] as const) {
         if (blocked) await expect(summary).toContainText("tester has UI testing on but no UI tester.");
         if (scene === "page-ui-warning") await expect(summary).toContainText("missing-browser is not offered");
       }
-      const target = role ? panel : scene.startsWith("wizard-") ? page.locator(".tz-wizard") : summary;
+      const target = role ? panel : scene.startsWith("wizard-") ? page.locator(".tz-wizard") : scene === "page-ui-none" ? page.locator("#te-collab") : summary;
       await expect(target).not.toContainText(/\bUbuntu\b|\bJev\b|evidence captured/i);
       for (const width of role ? [1400, 1100, 800, 420, 360] : [1400, 1100, 800]) {
         await page.setViewportSize({ width, height: 1200 });
@@ -553,6 +559,15 @@ for (const theme of ["dark", "light"] as const) {
         await expectLook(page, target, `${name}.png`);
       }
       if (scene === "role-ui-long") await checkLongTesterAgentChange(panel);
+      if (scene === "wizard-ui-none") {
+        await uiButton(page, "Save changes").click();
+        await expect.poll(() => lastTeam(page)).toMatchObject({ mode: "none", roles: expect.arrayContaining([
+          expect.objectContaining({ name: "tester", ui: { on: true, testers: ["orca-browser", "orca-computer", "webapp-testing"] } }),
+          expect.objectContaining({ name: "qa-missing", ui: { on: true, testers: [] } }),
+        ]) });
+        await expect(summary).toHaveCount(0);
+        await checkRestoredUiRoles(page);
+      }
       if (scene === "wizard-ui-step") {
         await uiButton(page, "webapp-testing").click();
         await expect(uiButton(page, "playwright")).toBeDisabled();

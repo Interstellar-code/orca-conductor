@@ -1,0 +1,38 @@
+- group:
+  - button "← Teams"
+  - heading "Edit team" [level=2]
+  - code: .conductor/teams/plan-build.team.json
+  - text: unsaved changes
+  - button "Cancel"
+  - list "Team setup steps":
+    - listitem:
+      - button "Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "Collaboration changed"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Review"
+  - heading "Review" [level=3]
+  - paragraph: Check your changes, then save.
+  - paragraph: None starts no members, so the fixed roles are not used.
+  - heading "Name" [level=4]
+  - button "Edit Name"
+  - paragraph:
+    - strong: Build
+  - heading "Goal" [level=4]
+  - button "Edit Goal"
+  - paragraph: Implement the requested change.
+  - heading "Collaboration" [level=4]
+  - text: changed
+  - button "Edit Collaboration"
+  - paragraph: None
+  - heading "Lead" [level=4]
+  - button "Edit Lead"
+  - img
+  - strong: lead
+  - text: claude/claude-opus-5-5 · medium Chat Step 5 of 5
+  - button "← Back"
+  - button "Save changes"

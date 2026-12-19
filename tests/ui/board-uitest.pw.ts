@@ -2,17 +2,17 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { boardTeamsFixture } from "../../dev/board-fixtures";
-import { uiFixture, uiRole } from "../../dev/board-uitest-fixtures";
+import { uiFixture, uiTeamFixture } from "../../dev/board-uitest-fixtures";
 import { uiTestView } from "../../src/worker/board-uitest";
 import { readBoardTeamFile, saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { checkLongTesterAgentChange, expectChipReason, expectLook, expectNoSideScroll } from "./harness";
+import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, reviewSoloTeam } from "./harness";
 import { setup } from "./settings-review-setup";
 import { COMPUTER_USE_NOTE } from "../../src/shared/uitest";
 
 const settings = ["uitest", "uitest-defaults", "uitest-no-app", "uitest-bad-address", "uitest-start-missing", "uitest-mark-skill", "uitest-mark-unlisted", "uitest-in-use", "uitest-computer-note", "uitest-save-fails", "uitest-read-fails", "uitest-long-text", "uitest-loading", "uitest-error", "uitest-no-recording"] as const;
 const panels = ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change", "role-ui-long"] as const;
-const teams = ["wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error"] as const;
+const teams = ["wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "wizard-ui-none", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error", "page-ui-none"] as const;
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const proposals = (page: Page) => page.evaluate(() => {
   if ("__uitestRequests" in window && Array.isArray(window.__uitestRequests)) return window.__uitestRequests;
@@ -180,6 +180,12 @@ for (const theme of ["dark", "light"] as const) {
           await expect(role.locator(".te-chip.tz-chip-bad")).toContainText("not for Codex");
         }
       }
+    } else if (scene === "wizard-ui-none") {
+      await reviewSoloTeam(page);
+    } else if (scene === "page-ui-none") {
+      await expect(page.locator(".tm-root")).toContainText("None starts no members, so the fixed roles are not used.");
+      await expect(page.locator(".tm-root")).not.toContainText("UI testing");
+      await expect(button(page, "Start a session")).toBeEnabled();
     } else if (scene.startsWith("wizard-")) {
       await button(page, /Edit UI testing/).click();
       await expect(page.getByText(/started with Start web app/)).toBeVisible();
@@ -225,7 +231,7 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as const) {
+for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error", "wizard-ui-none"] as const) {
   test(`UI team file: save and reopen ${scene}`, async ({ page }, info) => {
     const root = info.outputPath("project");
     await mkdir(root, { recursive: true });
@@ -233,7 +239,7 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as
     const context = { project, lockDir: join(root, "locks") };
     const file = ".conductor/teams/plan-build.team.json";
     const team = boardTeamsFixture.files.find(entry => entry.file === file)!.team!;
-    const text = JSON.stringify({ ...team, roles: team.roles.map((role, i) => i ? role : { ...role, ...uiRole(scene) }) });
+    const text = JSON.stringify(uiTeamFixture(scene, team));
     const seed = await saveBoardTeamFile(context, { file, text, create: true });
     if (!seed.ok) throw new Error(JSON.stringify(seed));
     let entry = seed.entry;
@@ -267,11 +273,20 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as
       const saved = JSON.parse(await readFile(join(root, file), "utf8"));
       await page.reload();
       await open();
-      return saved.roles[0];
+      return saved;
     };
     await open();
     const edit = button(page, /Edit UI testing/);
-    if (scene === "role-ui-suggested") {
+    if (scene === "wizard-ui-none") {
+      await reviewSoloTeam(page);
+      const saved = await saveAndReopen();
+      expect(saved).toMatchObject({ mode: "none", roles: expect.arrayContaining([
+        expect.objectContaining({ name: "tester", ui: { on: true, testers: ["orca-browser", "orca-computer", "webapp-testing"] } }),
+        expect.objectContaining({ name: "qa-missing", ui: { on: true, testers: [] } }),
+      ]) });
+      await expect(edit).toHaveCount(0);
+      await checkRestoredUiRoles(page);
+    } else if (scene === "role-ui-suggested") {
       await button(page, "Edit team").click();
       await button(page, /Fixed roles/).click();
       await button(page, "Edit tester").click();
@@ -282,11 +297,11 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as
       await expect(button(page, "Save changes")).toBeDisabled();
       await steps.getByRole("button", { name: /UI testing/ }).click();
       await button(page, "webapp-testing").click();
-      expect((await saveAndReopen()).ui).toEqual({ on: true, testers: ["webapp-testing"] });
+      expect((await saveAndReopen()).roles[0].ui).toEqual({ on: true, testers: ["webapp-testing"] });
       await edit.click();
       await expect(button(page, "webapp-testing")).toHaveAttribute("aria-pressed", "true");
       await button(page, "Turn UI testing off").click();
-      expect(await saveAndReopen()).not.toHaveProperty("ui");
+      expect((await saveAndReopen()).roles[0]).not.toHaveProperty("ui");
       await expect(edit).toHaveCount(0);
       await button(page, "Edit team").click();
       await expect(steps).not.toContainText("UI testing");
@@ -303,8 +318,8 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as
       await expect(page.locator(".tz-body .te-chip")).toHaveText(stale ? picks : ["Orca browser", "Orca computer use"]);
       await page.locator(".tz-steps").getByRole("button", { name: /Name/ }).click();
       await page.getByLabel("Team name").fill("Build UI checks");
-      const role = await saveAndReopen();
-      expect(role.ui).toEqual({ on: true, testers: picks });
+      const saved = await saveAndReopen();
+      expect(saved.roles[0].ui).toEqual({ on: true, testers: picks });
       await expect(page.getByText(message)).toBeVisible();
       await expect(button(page, "Start a session")).toBeEnabled();
     }
