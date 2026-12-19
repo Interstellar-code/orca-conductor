@@ -176,7 +176,8 @@
 .te-chip > svg { color: var(--tone, var(--primary)); }
 .te-chip.te-ui-chip { padding-inline: 8px; }
 .te-ui-summary { margin-bottom: 20px; }
-.tz-ui-added > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.te-ui-chip > span:first-child, .tz-ui-added > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.te-ui-chip > span + span, .tz-ui-added > span + span { flex: none; white-space: nowrap; }
 .te-chip > .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .te-chip.empty { border-color: var(--bad); }
 .te-capability { display: grid; gap: 8px; min-width: 0; }

@@ -25,7 +25,7 @@ export function UiSummary({ team, onEdit, changed = [], review = false }: {
       <strong className="tz-row-name" title={role.name}>{role.name}</strong>
       <UiChips role={role} />
     </div>)}
-    <p className="tz-hint" role={view === null ? "alert" : undefined}>{view === null ? uiText("failed")
+    <p className={view === null ? "tz-hint tz-hint-warn" : "tz-hint"} role={view === null ? "alert" : undefined}>{view === null ? uiText("failed")
       : projectId === null ? uiText("chooseFirst") : !view ? t("board.settings.uitest.loading") : address ? uiText(view.settings.evidence.onApproval ? "address" : "reportOnly", { address }) : uiText("noAddress")}</p>
   </Card>;
 }

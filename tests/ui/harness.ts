@@ -63,6 +63,28 @@ export async function expectLook(page: Page, target: Locator, name: string | str
   await expect(target).toHaveScreenshot(name);
 }
 
+export async function expectChipReason(chip: Locator, text: string) {
+  const reason = chip.getByText(text, { exact: true });
+  await expect(reason).toBeVisible();
+  expect(await reason.evaluate(node => {
+    const bounds = node.parentElement!.getBoundingClientRect();
+    const label = node.getBoundingClientRect();
+    return label.left >= bounds.left && label.right <= bounds.right && label.top >= bounds.top &&
+      label.bottom <= bounds.bottom && node.scrollWidth <= node.clientWidth;
+  })).toBe(true);
+}
+
+export async function checkLongTesterAgentChange(panel: Locator) {
+  const agent = panel.getByRole("combobox", { name: "Agent" });
+  await agent.fill("codex"); await agent.press("Enter"); await agent.blur();
+  for (const width of [1400, 360]) {
+    await panel.page().setViewportSize({ width, height: 1200 });
+    await expectChipReason(panel.locator(".te-ui-chip"), "not for Codex");
+    await expectChipReason(panel.locator(".tz-ui-added"), "· not found by Orca");
+    await expectNoSideScroll(panel.page());
+  }
+}
+
 /** Fails when the page scrolls sideways: content wider than the viewport. */
 export async function expectNoSideScroll(page: Page): Promise<void> {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

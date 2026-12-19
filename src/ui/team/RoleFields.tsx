@@ -37,7 +37,7 @@ export function UiChips({ role }: { role: RoleDraft }) {
       const name = row?.name ?? BUILTIN_TESTERS.find(t => t.id === id)?.name ?? id;
       const unavailable = row?.unavailableFor.includes(role.agent);
       return <span key={id} className={`te-chip te-ui-chip${unavailable ? " tz-chip-bad" : ""}`} title={name}>
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
+        <span>{name}</span>
         {unavailable && <span>{uiText("unavailable", { agent: skillAgentName(role.agent) })}</span>}
       </span>;
     }) : <span style={{ color: "var(--bad)" }}>{uiText("empty")}</span>}</div>
@@ -84,7 +84,8 @@ export function useRolePlan(role: RoleDraft, facts: CapabilityFacts, kind: Kind)
         const label = entry.usable ? entry.name : `${entry.name} · ${entry.reason}`;
         return <span key={entry.name} title={label}
           className={`tz-chip tz-ui-added ${entry.usable ? kind === "skills" ? "tz-chip-skill" : "tz-chip-mcp" : "tz-chip-bad"}`}>
-          <span>{label}</span>
+          <span>{entry.name}</span>
+          {!entry.usable && <span>· {entry.reason}</span>}
         </span>;
       })}</div>
     </div>}

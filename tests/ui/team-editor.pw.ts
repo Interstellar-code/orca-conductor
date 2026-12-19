@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { checkLongTesterAgentChange, expectChipReason, expectLook, expectNoSideScroll } from "./harness";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -473,7 +473,7 @@ for (const theme of ["dark", "light"] as const) {
       const panel = uiRole(page);
       const toggle = panel.getByRole("switch", { name: "UI testing" });
       await openEditor(page, `scenario=${scene}&theme=${theme}`);
-      if (scene === "page-ui-error") await expect(summary).toContainText("UI testers could not be read.");
+      if (scene === "page-ui-error") await expect(summary.getByRole("alert").filter({ hasText: "UI testers could not be read." })).toContainClass("tz-hint-warn");
       else if (await summary.count()) await expect(summary).toContainText("http://localhost:3000");
       if (scene === "role-ui-added-caps") {
         await expect(page.getByText(/Added by UI testing/)).toHaveCount(2);
@@ -544,14 +544,15 @@ for (const theme of ["dark", "light"] as const) {
         if (scene === "role-ui-long") {
           const chip = panel.locator(".tz-ui-added");
           await expect(chip).toHaveAttribute("title", /webapp-(integration-){6}/);
-          await expect(chip.locator("span")).toHaveCSS("text-overflow", "ellipsis");
-          expect(await chip.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+          await expect(chip.locator("span").first()).toHaveCSS("text-overflow", "ellipsis");
+          await expectChipReason(chip, "· not found by Orca");
         }
         const name = `editor-${scene}-${width}-${theme}`;
         await expectNoSideScroll(page);
         await expect(target).toMatchAriaSnapshot({ name: `${name}.aria.yml` });
         await expectLook(page, target, `${name}.png`);
       }
+      if (scene === "role-ui-long") await checkLongTesterAgentChange(panel);
       if (scene === "wizard-ui-step") {
         await uiButton(page, "webapp-testing").click();
         await expect(uiButton(page, "playwright")).toBeDisabled();
@@ -562,7 +563,7 @@ for (const theme of ["dark", "light"] as const) {
       }
       if (scene === "page-ui-error") {
         await uiEdit(page).click();
-        await expect(page.locator(".tz-body")).toContainText("UI testers could not be read.");
+        await expect(page.locator(".tz-body").getByRole("alert").filter({ hasText: "UI testers could not be read." })).toContainClass("tz-hint-warn");
         await expect(page.locator(".tz-body .te-chip")).toHaveText(["Orca browser", "Orca computer use"]);
       }
     });

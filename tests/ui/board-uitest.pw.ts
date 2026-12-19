@@ -6,7 +6,7 @@ import { uiFixture, uiRole } from "../../dev/board-uitest-fixtures";
 import { uiTestView } from "../../src/worker/board-uitest";
 import { readBoardTeamFile, saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { checkLongTesterAgentChange, expectChipReason, expectLook, expectNoSideScroll } from "./harness";
 import { setup } from "./settings-review-setup";
 import { COMPUTER_USE_NOTE } from "../../src/shared/uitest";
 
@@ -198,18 +198,23 @@ for (const theme of ["dark", "light"] as const) {
       else await expect(button(page, "Start a session")).toBeEnabled();
       if (scene === "page-ui-problem") await expect(page.getByText("tester has UI testing on but no UI tester.")).toBeVisible();
       if (scene === "page-ui-warning") await expect(page.getByText(/missing-browser is not offered/)).toBeVisible();
-      if (scene === "page-ui-error") await expect(page.getByText("UI testers could not be read.")).toBeVisible();
+      if (scene === "page-ui-error") {
+        const warning = page.getByRole("alert").filter({ hasText: "UI testers could not be read." });
+        await expect(warning).toBeVisible();
+        await expect(warning).toContainClass("tz-hint-warn");
+      }
     }
     for (const width of panel ? [...BOARD_WIDTHS, 420, 360] : BOARD_WIDTHS) {
       await page.setViewportSize({ width, height: 1200 });
       if (scene === "role-ui-long") {
         const chip = role.locator(".tz-ui-added");
         await expect(chip).toHaveAttribute("title", /webapp-(integration-){6}/);
-        await expect(chip.locator("span")).toHaveCSS("text-overflow", "ellipsis");
-        expect(await chip.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+        await expect(chip.locator("span").first()).toHaveCSS("text-overflow", "ellipsis");
+        await expectChipReason(chip, "· not found by Orca");
       }
       await capture(page, panel ? role : page.locator(".tm-root"), `${scene}-${theme}-${width}`);
     }
+    if (scene === "role-ui-long") await checkLongTesterAgentChange(role);
     if (scene === "wizard-ui-step") {
       await button(page, "webapp-testing").click(); await expect(button(page, "playwright")).toBeDisabled();
       await button(page, "Settings › UI testing →").click(); await expect(page.locator(".bs-ui")).toBeVisible();
@@ -290,7 +295,10 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as
       const message = stale ? /missing-browser is not offered/ : /UI testers could not be read/;
       await expect(page.getByText(message)).toBeVisible();
       await edit.click();
-      if (!stale) await expect(page.getByText(message)).toBeVisible();
+      if (!stale) {
+        await expect(page.getByText(message)).toBeVisible();
+        await expect(page.getByText(message)).toContainClass("tz-hint-warn");
+      }
       const picks = stale ? ["missing-browser"] : ["orca-browser", "orca-computer"];
       await expect(page.locator(".tz-body .te-chip")).toHaveText(stale ? picks : ["Orca browser", "Orca computer use"]);
       await page.locator(".tz-steps").getByRole("button", { name: /Name/ }).click();

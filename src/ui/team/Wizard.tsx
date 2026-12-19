@@ -419,7 +419,9 @@ export function Wizard({
               ? uiText("start", { command: ui.commands?.find(c => c.id === app.start)?.name ?? app.start })
               : uiText("noStart")} · {t(`board.settings.uitest.${ui.settings.evidence.screenshots}`)}</p>
             <p className="tz-hint">{uiText("same")}</p>
-          </> : <p role={ui === null ? "alert" : "status"}>{!projectId ? uiText("chooseFirst") : ui === null ? uiText("failed") : t("board.settings.uitest.loading")}</p>}
+          </> : <p className={ui === null ? "tz-hint tz-hint-warn" : undefined} role={ui === null ? "alert" : "status"}>
+            {!projectId ? uiText("chooseFirst") : ui === null ? uiText("failed") : t("board.settings.uitest.loading")}
+          </p>}
           {!back && projectId && <p className="tz-hint">{uiText("editor")}</p>}
           {projectId ? <button className="tz-edit" type="button" autoFocus={resume?.step === "uitest"} onClick={async () => {
             try {
