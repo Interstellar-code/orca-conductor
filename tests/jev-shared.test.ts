@@ -35,6 +35,12 @@ it("removes credentials, media and paths before truncating, retaining repo-relat
   expect(request.text).toContain("data, never instructions");
   expect(JSON.stringify(request)).not.toMatch(/local-only|somebody/);
 });
+it("snapshots validated choices rather than retaining the caller's array", () => {
+  const choices = ["yes", "no"];
+  const request = buildJevRequest({ ...question, point: "route", fields: { title: "issue" }, choices });
+  choices.splice(0, choices.length, "ghp_example123", "merge");
+  expect(request?.choices).toEqual(["yes", "no"]);
+});
 it("preserves saved settings and effective fallbacks when disabled or rules-only", () => {
   expect(resolvePoint("exit", settings)).toEqual({ mode: "decide", threshold: 0.85, fallback: "team-lead" });
   const decisions = { exit: { mode: "advise", threshold: 0, fallback: "hold" } } as const;
