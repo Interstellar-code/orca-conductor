@@ -40,7 +40,10 @@ it("uses team file titles, names-only candidates, agent lists and command labels
   expect(view.skills).toEqual({ names: ["browser"] });
   expect(view.mcp).toEqual({ names: ["driver"] });
   expect(view.testers).toMatchObject([
-    { name: "Orca browser", usedBy: ["Web › QA"], offered: true }, { name: "Orca computer use", note: expect.stringContaining("Accessibility") },
+    { name: "Orca browser", ref: "Comes with Orca · orca-cli skill", usedBy: ["Web › QA"], offered: true,
+      note: "Nothing to install. The default for web apps." },
+    { name: "Orca computer use", ref: "Comes with Orca · computer-use skill",
+      note: "Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it." },
     { id: "browser", ref: "Settings › Skills", agents: ["codex"], usedBy: ["Web › QA"] },
     { id: "driver", ref: "orca mcp list", agents: ["codex"] },
     { id: "suite", ref: "Settings › Commands", name: "End to end", offered: false },
