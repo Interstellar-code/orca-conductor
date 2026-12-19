@@ -72,6 +72,8 @@ It is for people who already run several coding agents in Orca and want planning
 
 ### Addresses and publishing
 
+0. Changed by the owner on 2026-12-19: the site goes live at `conductor.zi0n.space` on the owner's own server, without waiting for v1.0 and without GitHub Pages. Where the points below differ, this one counts.
+
 1. The site works both at `interstellar-code.github.io/orca-conductor/` and on its own domain. The address is one setting.
 2. A GitHub workflow runs the site's checks on pull requests that touch `site/`, the screens the demo uses or their sample data in `dev/` and `tests/fixtures/`.
 3. Publishing starts by hand only. After v1.0 the owner can allow it on every merge to `main`.
