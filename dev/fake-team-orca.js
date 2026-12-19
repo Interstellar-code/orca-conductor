@@ -58,6 +58,7 @@ import { uiFixture, uiRole } from "./board-uitest-fixtures";
   }
   if (uiScene) {
     Object.assign(roleTeam.roles[0], uiRole(scenario));
+    if (scenario.startsWith("page-ui-project")) roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (picker) {
     roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (roleScenario) {
@@ -128,7 +129,11 @@ import { uiFixture, uiRole } from "./board-uitest-fixtures";
     docListeners.forEach((fn) => fn(doc));
   };
 
-  const focused = params.get("nofocus") === "1" ? null : { workspaceId: "ws-1", name: "proj", branch: "main", path: "/private/tmp/orca-new/proj", agents: [] };
+  let focused = params.get("nofocus") === "1" ? null : { workspaceId: "ws-1", name: "proj", branch: "main", path: "/private/tmp/orca-new/proj", agents: [] };
+  window.__focusWebApp = () => {
+    focused = { workspaceId: "ws-2", name: "web-app", branch: "main", path: "/Users/me/code/web-app", agents: [] };
+    window.dispatchEvent(new Event("focus"));
+  };
   const unknownScan = scenario === "role-unknown-scan";
   const entries = [
     { name: "impeccable", kind: "skill", source: "personal", agents: ["codex"] },
@@ -142,18 +147,36 @@ import { uiFixture, uiRole } from "./board-uitest-fixtures";
     },
     entries, sharedSkillNames: [],
   };
+  let firstList = true;
   const fixtures = {
-    "api.uitest": () => {
+    "api.boardProjects": () => {
+      if (scenario === "page-ui-project-none") return [];
+      if (scenario === "page-ui-project-error" && firstList) {
+        firstList = false;
+        throw new Error("Projects unavailable.");
+      }
+      return [{ projectId: "p1", name: "proj" }, { projectId: "p2", name: "web-app" }];
+    },
+    "api.uitest": ({ projectId }) => {
       if (scenario === "page-ui-error") throw new Error("Cannot read testers.");
-      return uiFixture(scenario ?? "uitest-defaults");
+      const view = uiFixture(scenario ?? "uitest-defaults");
+      if (projectId === "p2") {
+        view.settings.app.address = "https://web-app.example";
+        view.settings.testers = [];
+        view.testers = view.testers.filter(row => row.kind === "orca");
+        if (params.get("holdProject") === "1") return new Promise(resolve => {
+          window.__releaseProject = () => resolve(view);
+        });
+      }
+      return view;
     },
     "api.commands": (input) => {
       if (window.__commandsWorker) return window.__commandsWorker("api.commands", input);
-      const projectId = input.projectId ?? (focused ? "p1" : null);
+      const projectId = input.projectId;
       if (!projectId || scenario === "picker-project-unavailable") return { ok: false, error: { code: "no_project", message: "Select a local project first." } };
       return { ok: true, projectId, root: projectId === "p2" ? "/Users/me/code/web-app" : "/private/tmp/orca-new/proj",
         revision: "fixture", live: false, capabilities: { runNow: false, runNowReason: "unauthorized", resultFile: false },
-        commands: [{ id: "unit", name: "Unit tests", line: "npm run unit", scope: null, timeoutMinutes: 10,
+        commands: [{ id: projectId === "p2" ? "lint" : "unit", name: projectId === "p2" ? "Lint" : "Unit tests", line: "npm run unit", scope: null, timeoutMinutes: 10,
           options: { judge: "exit", resultFile: false }, running: null, usedBy: [], last: scenario === "picker-last-run-none" ? null :
             { ok: true, outcome: "passed", exitCode: 0, durationMs: 9000, at: "2026-12-08T15:00:00Z", trigger: "manual", actor: "user", from: "settings" } }] };
     },
@@ -181,14 +204,16 @@ import { uiFixture, uiRole } from "./board-uitest-fixtures";
         ? { source: "orca", listing: false, models: [{ id: "group/auto-gpt-sol", label: "GPT Sol · routing group", isDefault: true, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] }] }
         : { source: "builtin", listing: false, models: [] }),
     "api.installedAgents": () => [],
-    "api.factorySettings": () => scenario === "role-fallback-settings-error"
+    "api.factorySettings": ({ projectId }) => scenario === "role-fallback-settings-error" || projectId === "p2"
       ? { ok: false, error: { code: "invalid_json", message: "The settings could not be read." } }
       : { ok: true, memberLimitStrategy: fallbackScenario && scenario !== "role-fallback-lead-reassign" ? "replace" : "lead-reassign",
         settings: { agents: fallbackScenario ? { codex: { on: false } } : {} } },
     "api.capabilityCatalog": () => roleScenario ? ({
       agents: [],
-      skills: [{ name: "impeccable", source: "personal", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
-      mcp: [{ name: "codegraph", summary: "Orca MCP server", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] }],
+      skills: [{ name: "impeccable", source: "personal", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] },
+        ...(uiScene ? [{ name: "webapp-testing", source: "personal", agents: ["claude"] }] : [])],
+      mcp: [{ name: "codegraph", summary: "Orca MCP server", ...(unknownScan && { unknownFor: ["claude"] }), agents: ["codex"] },
+        ...(uiScene ? [{ name: "playwright", summary: "Orca MCP server", agents: ["claude", "codex"] }] : [])],
       unknownAgents: unknownScan ? { skills: ["claude"], mcp: ["claude"] } : {},
     }) : ({
       agents: [], skills: null,

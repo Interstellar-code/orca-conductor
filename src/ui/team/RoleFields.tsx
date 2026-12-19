@@ -17,9 +17,10 @@ import type { RoleDraft } from "./draft";
 
 export const uiText = (key: string, values?: Record<string, string>) => t(`board.teams.ui.${key}`, values);
 export const UiContext = createContext<UiTestView | null | undefined>(undefined);
+export const EditorProject = createContext<string | null | undefined>(undefined);
 
-export function useUiTesting(projectId?: string | null) {
-  const { value, error, retry } = usePolled(projectId === undefined ? "editor" : projectId, () => call("uitest", { projectId: projectId ?? undefined }), 15_000);
+export function useUiTesting(projectId: string | null) {
+  const { value, error, retry } = usePolled(projectId, () => call("uitest", { projectId: projectId! }), 15_000);
   useEffect(() => {
     window.addEventListener("focus", retry);
     return () => window.removeEventListener("focus", retry);
@@ -92,7 +93,7 @@ export function CapabilityField({ kind, role, facts, field, warnings, onChange }
   const [saved, setSaved] = useState<Setting>({ mode: "add", names: [] });
   const [name, setName] = useState("");
   const setting = role[kind];
-  const plan = capabilityPlan(role, facts)[kind];
+  const { plan, own, tools } = useRolePlan(role, facts, kind);
   const title = kind === "skills" ? "Skills" : "MCP servers";
   const singular = kind === "skills" ? "skill" : "MCP server";
   const limit = kind === "skills" ? 3 : 4;
@@ -113,13 +114,14 @@ export function CapabilityField({ kind, role, facts, field, warnings, onChange }
           {(["add", "only"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={setting.mode === mode} onClick={() => onChange({ ...setting, mode })}>{mode === "add" ? "Add to its own" : "Only these"}</button>)}
         </div>
         <div className="te-chips">
-          {plan.names.map((entry) => <span key={entry.name} className={`te-chip${entry.usable ? "" : " empty"}`} title={entry.reason}>{kind === "mcp" ? "⧉ " : ""}{entry.name} <button type="button" aria-label={`Remove ${singular} ${entry.name}`} onClick={() => onChange({ ...setting, names: setting.names.filter((item) => item !== entry.name) })}>×</button></span>)}
+          {own.map((entry) => <span key={entry.name} className={`te-chip${entry.usable ? "" : " empty"}`} title={entry.reason}>{kind === "mcp" ? "⧉ " : ""}{entry.name} <button type="button" aria-label={`Remove ${singular} ${entry.name}`} onClick={() => onChange({ ...setting, names: setting.names.filter((item) => item !== entry.name) })}>×</button></span>)}
         </div>
         {setting.names.length < limit && (options === null ? <div><label>{kind === "skills" ? "Skill name" : "MCP server name"}<input value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(name); } }} /></label><button type="button" onClick={() => add(name)}>Add {kind === "skills" ? "skill" : "server"}</button></div> : <label>+ {kind === "skills" ? "skill" : "server"}<select value="" onChange={(event) => add(event.target.value)}><option value="">Choose {singular}</option>{options.filter((entry) => !setting.names.some((item) => item.toLowerCase() === entry.name.toLowerCase())).map((entry) => <option key={entry.name} value={entry.name} disabled={!entry.agents.includes(role.agent)} title={!entry.agents.includes(role.agent) ? `Not available for ${role.agent}` : undefined}>{entry.name}</option>)}</select></label>)}
         {options === null ? <p>Orca could not list {title.toLowerCase()}; names are not checked.</p> : null}
         <p>{plan.mode === "add" ? "The member keeps everything it has and is told to use these." : plan.level === "enforced" ? "Only these are held at launch." : `Told to use only these, but ${role.agent} has no launch setting to hold the others back: not enforced.`} {kind === "mcp" ? "The team file keeps server names only; commands, URLs and sign-ins stay in Orca." : ""}</p>
       </>}
       {warnings ? <p className="tz-hint tz-hint-warn">{warnings}</p> : null}
+      {tools}
       <FieldIssues field={`${field}.names`} />
     </div>
   </Slot>;
@@ -141,8 +143,9 @@ export function RoleCommands({ id, projectId, open, focus }: { id?: string; proj
   const generation = useRef(0);
   const restore = useRef(focus);
   const registered = isRegistered("commands");
+  const standalone = useContext(EditorProject) !== undefined;
   useEffect(() => {
-    if (!registered) return;
+    if (!registered || !projectId) return;
     const refresh = () => {
       const current = ++generation.current;
       void call("commands", { projectId }).then(result => {
@@ -161,24 +164,15 @@ export function RoleCommands({ id, projectId, open, focus }: { id?: string; proj
     return () => { ++generation.current; off(); window.removeEventListener("focus", refresh); };
   }, [registered, projectId]);
   if (!registered) return null;
-  if (!view || projectId && projectId !== view.projectId) return <p className="tz-hint" role="status">{error || t("board.settings.commands.loading")}</p>;
+  if (!projectId) return <p className="tz-hint">{uiText("chooseFirst")}</p>;
+  if (!view || projectId !== view.projectId) return <p className="tz-hint" role="status">{error || t("board.settings.commands.loading")}</p>;
   const command = view.commands.find(row => row.id === id);
   const navigate = async (route: CommandRoute) => {
     if (busy) return;
     setError("");
     setBusy(true);
     try {
-      if (!projectId) {
-        const current = generation.current;
-        const fresh = await call("commands", {});
-        if (generation.current !== current) return;
-        if (!fresh.ok || fresh.projectId !== view.projectId || fresh.root !== view.root) {
-          setView(fresh.ok ? fresh : undefined);
-          setError(fresh.ok ? t("board.settings.commands.projectChanged") : fresh.error.message);
-          return;
-        }
-      }
-      await open(route, view.projectId);
+      await open(route, projectId);
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   };
@@ -196,13 +190,14 @@ export function RoleCommands({ id, projectId, open, focus }: { id?: string; proj
     }}>{t(create ? "board.settings.commands.pickerNew" : "board.settings.commands.manage")}</a>;
   return <div className="tz-field">
     {command?.last && <span className="tz-hint">{t("board.settings.commands.last")}: {resultChipText(command.last)}</span>}
-    {!projectId && <span className="tz-hint" title={view.root} style={{ overflowWrap: "anywhere" }}>{t("board.settings.commands.project", { root: view.root })}</span>}
+    {standalone && <span className="tz-hint" title={view.root} style={{ overflowWrap: "anywhere" }}>{t("board.settings.commands.project", { root: view.root })}</span>}
     <div className="row wrap">{link(true)}{link(false)}</div>
     {error && <span className="tz-hint tz-hint-warn" role="alert">{error}</span>}
   </div>;
 }
 
 export function StartsWhenField({ role, roles, field, onChange, openCommands }: { role: RoleDraft; roles: RoleDraft[]; field: string; onChange(start: Start | undefined): void; openCommands: OpenCommands }) {
+  const projectId = useContext(EditorProject);
   const start = role.start ?? { kind: "lead" as const };
   const others = roles.filter((entry) => entry !== role);
   return <Slot field={field} label="Starts when">
@@ -220,7 +215,7 @@ export function StartsWhenField({ role, roles, field, onChange, openCommands }: 
       <label>Condition <textarea value={start.text} onChange={(event) => onChange({ ...start, text: event.target.value })} /></label>
       <label>Checked by <select value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></label>
       {start.check === "command" ? <label>Command <input value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></label> : null}
-      {start.check === "command" && <RoleCommands id={start.command} open={openCommands} />}
+      {start.check === "command" && <RoleCommands key={projectId} projectId={projectId ?? undefined} id={start.command} open={openCommands} />}
     </> : null}
   </Slot>;
 }

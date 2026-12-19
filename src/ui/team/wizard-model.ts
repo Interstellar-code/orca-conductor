@@ -70,6 +70,13 @@ export function problemsOf(team: TeamDraft, settings?: UiTestSettings): Check {
 
 /** Materialize the required dormant member only in the saved version of a solo team. */
 export function teamForSave(team: TeamDraft): TeamDraft {
+  if (team.roles.some(role => role.ui?.on === false)) {
+    return { ...team, roles: team.roles.map(role => {
+      if (role.ui?.on !== false) return role;
+      const { ui, ...saved } = role;
+      return saved;
+    }) };
+  }
   if (team.mode !== "none" || team.roles.length || team.candidates.length) return team;
   const candidate = { ...newCandidate(team), model: team.lead.model, effort: team.lead.effort };
   return { ...team, candidates: [{ ...candidate, name: candidateHandle(candidate) }] };

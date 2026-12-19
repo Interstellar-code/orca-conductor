@@ -2,7 +2,7 @@
 // wizard's Review step draw the same cards; only Review passes an Edit link per card.
 import { useContext } from "react";
 import { uiRoles } from "../../shared/uitest";
-import { UiChips, UiContext, uiText } from "./RoleFields";
+import { EditorProject, UiChips, UiContext, uiText } from "./RoleFields";
 import { surfaceOf, type Surface } from "../../shared/agents";
 import { claudeModelLabel } from "../../shared/limit-model-label";
 import { runtimeLabel } from "../../shared/team";
@@ -15,6 +15,7 @@ export function UiSummary({ team, onEdit, changed = [], review = false }: {
   team: TeamDraft; onEdit?(step: WizardStep): void; changed?: readonly WizardStep[]; review?: boolean;
 }) {
   const view = useContext(UiContext);
+  const projectId = useContext(EditorProject);
   const roles = uiRoles(team);
   if (!roles.length) return null;
   const address = view?.settings.app.address;
@@ -25,7 +26,7 @@ export function UiSummary({ team, onEdit, changed = [], review = false }: {
       <UiChips role={role} />
     </div>)}
     <p className="tz-hint" role={view === null ? "alert" : undefined}>{view === null ? uiText("failed")
-      : !view ? t("board.settings.uitest.loading") : address ? uiText(view.settings.evidence.onApproval ? "address" : "reportOnly", { address }) : uiText("noAddress")}</p>
+      : projectId === null ? uiText("chooseFirst") : !view ? t("board.settings.uitest.loading") : address ? uiText(view.settings.evidence.onApproval ? "address" : "reportOnly", { address }) : uiText("noAddress")}</p>
   </Card>;
 }
 

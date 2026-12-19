@@ -416,12 +416,13 @@ export function Wizard({
               ? uiText("start", { command: ui.commands?.find(c => c.id === app.start)?.name ?? app.start })
               : uiText("noStart")} · {t(`board.settings.uitest.${ui.settings.evidence.screenshots}`)}</p>
             <p className="tz-hint">{uiText("same")}</p>
-          </> : <p role={ui === null ? "alert" : "status"}>{ui === null ? uiText("failed") : t("board.settings.uitest.loading")}</p>}
+          </> : <p role={ui === null ? "alert" : "status"}>{!projectId ? uiText("chooseFirst") : ui === null ? uiText("failed") : t("board.settings.uitest.loading")}</p>}
+          {!back && projectId && <p className="tz-hint">{uiText("editor")}</p>}
           {projectId ? <button className="tz-edit" type="button" autoFocus={resume?.step === "uitest"} onClick={async () => {
             try {
               await openCommands({ tab: "settings", section: "uitest" }, projectId, { team, fileName, fileEdited, step, visited, panel, source, dirty, panelDirty });
             } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-          }}>{uiText("settings")}</button> : <p className="tz-hint">{uiText("editor")}</p>}
+          }}>{uiText("settings")}</button> : null}
         </div>
         {roles.map((role, at) => {
           const change = (on: boolean, testers: string[]) => update({ ...team, roles: team.roles.map(item => item === role ? { ...role, ui: { on, testers } } : item) });
