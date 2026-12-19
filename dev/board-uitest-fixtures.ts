@@ -3,6 +3,16 @@ import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from 
 import { allTesters, BUILTIN_TESTERS, COMPUTER_USE_NOTE, RECORDING_AVAILABLE } from "../src/shared/uitest";
 import { commandDefinitions } from "./board-commands-fixtures";
 
+export function uiRole(scene: string) {
+  const on = !["role-ui-off", "role-ui-suggested", "wizard-ui-step-added"].includes(scene);
+  const testers = ["role-ui-on-empty", "wizard-ui-no-tester", "page-ui-problem"].includes(scene) ? []
+    : scene === "page-ui-warning" ? ["missing-browser"]
+    : scene === "role-ui-added-caps" || scene === "role-ui-agent-change" ? ["webapp-testing", "playwright"]
+    : ["orca-browser", "orca-computer"];
+  return { name: scene === "role-ui-off" ? "builder" : "tester", agent: "claude", model: "sonnet",
+    folders: ["src/ui"], instructions: "Check the UI in the browser.", ...(on && { ui: { on, testers } }) };
+}
+
 export function uiSettings(scene: string, base = defaultFactorySettings()): FactorySettings {
   const commands = [...commandDefinitions(scene), { id: "dev", name: "Start web app", line: "npm run dev", scope: null, timeoutMinutes: 10 }];
   if (scene === "uitest-defaults") return { ...base, commands };

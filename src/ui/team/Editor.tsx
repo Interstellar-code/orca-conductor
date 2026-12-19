@@ -13,7 +13,7 @@ import { FieldIssues, FolderChips, GrowText, hasError, IssuesContext, RuntimeEdi
 import type { DocSession } from "./doc";
 import { cleanRuntime, newCandidate, newRole, toDraft, uniqueName, takenNames, type CandidateDraft, type Draft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { useHistory } from "./history";
-import { agentChangeNote, RoleCapabilities, StartsWhenField, type OpenCommands } from "./RoleFields";
+import { agentChangeNote, RoleCapabilities, StartsWhenField, UiTestingField, type OpenCommands } from "./RoleFields";
 import { StartModal } from "./StartModal";
 import { Wizard } from "./Wizard";
 import { checkDraft, issuePlace, roleWarningLines, skillAgentName, type Check, type Issue } from "./validate";
@@ -244,6 +244,7 @@ function RoleCard({ role, roles, facts, scan, index, onChange, onDuplicate, onRe
       }} />
       {agentNote ? <p role="status">{agentNote}</p> : null}
       <RoleCapabilities role={role} facts={facts} field={field} warnings={roleWarningLines(scan, role)} onChange={onChange} />
+      <UiTestingField role={role} onChange={next => onChange(next, `${field}.ui`)} />
       <Slot field={`${field}.folders`} label={t("editor.role.folders")} hint={t("editor.role.foldersHint")}>
         <FolderChips folders={role.folders} invalid={hasError(folderIssues)} onChange={(folders) => onChange({ ...role, folders }, `${field}.folders`)} />
       </Slot>

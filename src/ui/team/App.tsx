@@ -7,8 +7,10 @@ import type { CapabilityFacts } from "../../shared/capabilities";
 import type { SkillsScan } from "../../shared/skills";
 import { openDocument, type DocSession } from "./doc";
 import { Editor } from "./Editor";
+import { UiContext, useUiTesting } from "./RoleFields";
 
 export function App() {
+  const ui = useUiTesting();
   const [session, setSession] = useState<DocSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [capabilityFacts, setCapabilityFacts] = useState<CapabilityFacts>();
@@ -40,5 +42,5 @@ export function App() {
       </div>
     );
   }
-  return <Editor session={session} capabilityFacts={capabilityFacts} scan={scan} />;
+  return <UiContext.Provider value={ui}><Editor session={session} capabilityFacts={capabilityFacts} scan={scan} /></UiContext.Provider>;
 }

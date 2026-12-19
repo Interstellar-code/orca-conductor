@@ -4,6 +4,7 @@
 //        &scenario=role-skill-missing|role-mcp-missing|role-agent-changed-missing|role-unknown-scan
 // Inspect from the page: window.__edits (texts the editor sent), window.__calls (worker requests),
 // window.__outside(text) (an outside change), window.__lastTeam() (the last edit, parsed).
+import { uiFixture, uiRole } from "./board-uitest-fixtures";
 (function () {
   const params = new URLSearchParams(location.search);
   document.documentElement.className = params.get("theme") || "dark";
@@ -45,7 +46,8 @@
   const scenario = params.get("scenario");
   const roleScenarios = ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"];
   const picker = scenario?.startsWith("picker-");
-  const roleScenario = picker || roleScenarios.includes(scenario);
+  const uiScene = /^(role|page|wizard)-ui/.test(scenario);
+  const roleScenario = picker || uiScene || roleScenarios.includes(scenario);
   window.__commandRequests = [];
   const fallbackScenario = scenario?.startsWith("role-fallback");
   const roleTeam = JSON.parse(FILES.rich);
@@ -54,7 +56,9 @@
     role.model = scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5";
     if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
   }
-  if (picker) {
+  if (uiScene) {
+    Object.assign(roleTeam.roles[0], uiRole(scenario));
+  } else if (picker) {
     roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (roleScenario) {
     const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
@@ -139,6 +143,10 @@
     entries, sharedSkillNames: [],
   };
   const fixtures = {
+    "api.uitest": () => {
+      if (scenario === "page-ui-error") throw new Error("Cannot read testers.");
+      return uiFixture(scenario ?? "uitest-defaults");
+    },
     "api.commands": (input) => {
       if (window.__commandsWorker) return window.__commandsWorker("api.commands", input);
       const projectId = input.projectId ?? (focused ? "p1" : null);

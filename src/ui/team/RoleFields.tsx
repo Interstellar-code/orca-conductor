@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import type { UiTestView } from "../../shared/board-views";
+import { BUILTIN_TESTERS, COMPUTER_USE_NOTE, suggestUi } from "../../shared/uitest";
+import { Switch } from "../kit";
+import { usePolled } from "../panel/use-polled";
 import type { BoardRoute, CommandsView } from "../../shared/board-views";
 import { resultChipText } from "../../shared/command-result";
 import { isRegistered } from "../board/settings/sections";
@@ -8,6 +12,48 @@ import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../sha
 import type { Start } from "../../shared/team";
 import { FieldIssues, Slot } from "./controls";
 import type { RoleDraft } from "./draft";
+
+export const uiText = (key: string, values?: Record<string, string>) => t(`board.teams.ui.${key}`, values);
+export const UiContext = createContext<UiTestView | null | undefined>(undefined);
+
+export function useUiTesting(projectId?: string | null) {
+  const { value, error, retry } = usePolled(projectId === undefined ? "editor" : projectId, () => call("uitest", { projectId: projectId ?? undefined }), 15_000);
+  useEffect(() => {
+    window.addEventListener("focus", retry);
+    return () => window.removeEventListener("focus", retry);
+  }, [retry]);
+  return error ? null : value ?? undefined;
+}
+
+export function UiChips({ role }: { role: RoleDraft }) {
+  const view = useContext(UiContext);
+  const picks = role.ui?.testers ?? [];
+  return <>
+    <div className="te-chips">{picks.length ? picks.map(id => {
+      const row = view?.testers.find(t => t.id === id);
+      const name = row?.name ?? BUILTIN_TESTERS.find(t => t.id === id)?.name ?? id;
+      return <span key={id} className="te-chip" style={{ maxWidth: "100%" }} title={name}><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span></span>;
+    }) : <span style={{ color: "var(--bad)" }}>{uiText("empty")}</span>}</div>
+    {picks.includes("orca-computer") && <p className="tz-hint">{COMPUTER_USE_NOTE}</p>}
+  </>;
+}
+
+export function UiTestingField({ role, onChange }: { role: RoleDraft; onChange(role: RoleDraft): void }) {
+  const view = useContext(UiContext);
+  const enabled = !!role.ui?.on;
+  return <div className="tz-field">
+    <div className="row" style={{ fontSize: 12 }}>
+      <span className="tz-label">{uiText("title")}</span>
+      <Switch label={uiText("title")} checked={enabled} onChange={on => onChange({ ...role, ui: { on, testers: role.ui?.testers ?? [] } })} />
+      {uiText(enabled ? "on" : "off")}
+    </div>
+    {enabled ? <>
+      <UiChips role={role} />
+      {view === null && <p role="alert" className="tz-hint tz-hint-warn">{uiText("failed")}</p>}
+      <p className="tz-hint">{uiText("next")}</p>
+    </> : suggestUi(role) && <p className="tz-hint">{uiText("suggestion", { role: role.name })}</p>}
+  </div>;
+}
 
 type Kind = "skills" | "mcp";
 type Setting = NonNullable<RoleDraft[Kind]>;

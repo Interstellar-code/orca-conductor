@@ -2239,6 +2239,15 @@ export const STRINGS = {
     "unavailable": "Undo is available in sidebar Approvals."
    },
    "teams": {
+    "ui": {
+     "title": "UI testing",
+     "on": "On",
+     "off": "Off",
+     "empty": "no UI tester yet",
+     "failed": "UI testers could not be read.",
+     "suggestion": "Suggested for {{role}}: its folders or instructions point at the app's UI. Turn on if it opens and drives the app.",
+     "next": "→ You pick or change its UI testers in the next step, UI testing: Orca built-ins, agent skills, MCP servers or commands."
+    },
     "listIntroBefore": "The Conductor teams in",
     "teamsPath": ".conductor/teams/",
     "listIntroAfter": "Workstream stages pick from these. Open one to see it.",

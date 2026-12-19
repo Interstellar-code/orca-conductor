@@ -17,7 +17,7 @@ import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 import { commandRoute, commandNow } from "./board-commands-fixtures";
 import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
 import { fakeBoardUiTest } from "./fake-board-uitest";
-import { uiFixture } from "./board-uitest-fixtures";
+import { uiFixture, uiRole } from "./board-uitest-fixtures";
 import { manualCommandRow, runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -236,13 +236,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
   const pickerRole = requested === "picker-links-role-start";
-  const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
+  const uiTeam = /^(role|page|wizard)-ui/.test(requested);
+  const roleAssignment = uiTeam ? uiRole(requested) : pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
+  const skillsTeams = uiTeam || pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -361,6 +362,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           const answer = uiHost(name, input);
           if (answer !== undefined) return answer;
         }
+        if (name === "api.uitest" && requested === "page-ui-error") throw new Error("Cannot read testers.");
         if (name === "api.uitest") return uiFixture(requested ?? "uitest-defaults");
         const commandCall = commandMethods.has(name);
         if (commandCall || input?.command) commandRequests.push({ name, input });

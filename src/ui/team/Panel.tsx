@@ -11,7 +11,7 @@ import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../ki
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
 import { cleanRuntime, withRoleFallback, withRoleRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
 import { RoleFallback } from "./role/fallback";
-import { RoleCommands, type OpenCommands } from "./RoleFields";
+import { RoleCommands, UiTestingField, type OpenCommands } from "./RoleFields";
 import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
@@ -173,6 +173,7 @@ export function RolePanel(props: PanelProps) {
         <RoleFallback role={panel.draft} projectId={projectId} onChange={(fallback) => onChange(withRoleFallback(panel.draft, fallback))} />
         <CapabilityRow kind="skills" role={panel.draft} facts={facts} warnings={warnings?.skills} onChange={onChange} />
         <CapabilityRow kind="mcp" role={panel.draft} facts={facts} warnings={warnings?.mcp} onChange={onChange} />
+        <UiTestingField role={panel.draft} onChange={onChange} />
         <div className="tz-field">
           <span className="tz-label">Folders</span>
           <FolderChips folders={panel.draft.folders} onChange={(folders) => onChange({ ...panel.draft, folders })} />

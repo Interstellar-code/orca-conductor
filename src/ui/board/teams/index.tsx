@@ -12,6 +12,7 @@ import { decodeTeam, encodeTeam, toDraft, type TeamDraft } from "../../team/draf
 import { TeamBlocks, modeLabel, runtimeMono } from "../../team/TeamBlocks";
 import { Wizard, type WizardResume } from "../../team/Wizard";
 import { StartModal } from "../../team/StartModal";
+import { UiContext, useUiTesting } from "../../team/RoleFields";
 import type { WizardStep } from "../../team/wizard-model";
 import { blankDraft, fromPreset, problemsOf, usedLine, usedText } from "../../team/wizard-model";
 import { projectForAll } from "../board-model";
@@ -113,6 +114,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const projectId = "projectId" in scope
     ? targetProject && targetProject !== scope.projectId ? null : scope.projectId
     : targetProject ? projects.find((project) => project.projectId === targetProject)?.projectId ?? null : projectForAll(projects, defaultProjectId);
+  const ui = useUiTesting(projectId);
   const previousRefresh = useRef(refreshKey);
   const [openError, setOpenError] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -308,7 +310,7 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
   const counts = (team: Team): string => `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"} · ${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}`;
   /** A preset row leaves a zero count out: "2 roles", not "2 roles · 0 candidates". */
   const presetCounts = (team: Team): string => [team.roles.length ? `${team.roles.length} ${team.roles.length === 1 ? "role" : "roles"}` : "", team.candidates.length ? `${team.candidates.length} ${team.candidates.length === 1 ? "candidate" : "candidates"}` : ""].filter(Boolean).join(" · ");
-  return <div className="tm-root" ref={pageRef}>
+  return <UiContext.Provider value={ui}><div className="tm-root" ref={pageRef}>
     {"allProjects" in scope && projects.length > 0 && <label className="row tm-project">Project <select className="select" value={projectId ?? ""} onChange={(event) => go({ tab: "teams", projectId: event.target.value })}>
       {!projectId && <option value="" disabled>Select a project</option>}
       {projects.map(({ projectId, name }) => <option key={projectId} value={projectId}>{name}</option>)}
@@ -369,5 +371,5 @@ export function TeamsTab({ scope, route, go, refreshKey, projects, defaultProjec
         </div>)}</div> : <p>No presets available.</p>}
       </>}
     </>}
-  </div>;
+  </div></UiContext.Provider>;
 }
