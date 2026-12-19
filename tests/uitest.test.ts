@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FactorySettingsSchema, resolveM6Settings } from "../src/shared/factory-settings";
-import { TeamSchema } from "../src/shared/team";
+import { serializeTeam, TeamSchema } from "../src/shared/team";
 import { isUiDriver, offeredTesters, RECORDING_AVAILABLE, suggestUi, TESTER_AVAILABLE, testerKind, testerSource, testerUses, uiAdded, uiProblems, uiRoles, UITEST_DEFAULTS, type UiTestSettings } from "../src/shared/uitest";
 
 const settings: UiTestSettings = { ...UITEST_DEFAULTS, testers: [
@@ -58,6 +58,20 @@ describe("project UI testing", () => {
     expect(suggestUi({ ...qa, folders: [], instructions: "Drive a browser" })).toBe(true);
     expect(uiRoles(team)).toEqual([qa]);
     expect(testerUses([team], "chrome")).toEqual(["Build › qa-live"]);
+  });
+
+  it.each(["auto", "team", "delegation"] as const)("restores dormant picks and validation when None changes to %s", mode => {
+    const dormant = TeamSchema.parse({ ...team, mode: "none", roles: [qa, { ...review, ui: { on: true, testers: [] } }] });
+    expect(uiRoles(dormant)).toEqual([]);
+    expect(uiProblems(dormant, UITEST_DEFAULTS)).toEqual({ errors: [], warnings: [] });
+    const reopened = TeamSchema.parse(JSON.parse(serializeTeam(dormant)));
+    expect(reopened.mode).toBe("none");
+    expect(reopened.roles.map(role => role.ui)).toEqual([qa.ui, { on: true, testers: [] }]);
+    expect(testerUses([reopened], "chrome")).toEqual(["Build › qa-live"]);
+    reopened.mode = mode;
+    expect(uiRoles(reopened)).toEqual(reopened.roles);
+    expect(uiProblems(reopened, settings)).toEqual({ errors: ["review has UI testing on but no UI tester."], warnings: [] });
+    expect(uiProblems(reopened, UITEST_DEFAULTS).warnings).toContain("qa-live: UI tester chrome is not offered in Settings › UI testing.");
   });
 
   it("selects the first offered non-command source in role order; only offered tools add names", () => {

@@ -35,12 +35,14 @@ export function suggestUi(role: Pick<Role, "name" | "folders" | "instructions">)
     && /dev\/|src\/ui|harness|browser|screen|\bui\b/i.test([...role.folders, role.instructions].join(" "));
 }
 
-export function uiRoles<T extends NamedRole>(team: { roles: T[] }) {
+export function uiRoles<T extends NamedRole>(team: { mode?: Team["mode"]; roles: T[] }) {
+  if (team.mode === "none") return [];
   return team.roles.filter((role): role is T & { ui: NonNullable<Role["ui"]> } => !!role.ui?.on);
 }
 
 export function testerUses(teams: Pick<Team, "name" | "roles">[], id: string): string[] {
-  return teams.flatMap(team => uiRoles(team).filter(role => role.ui.testers.includes(id)).map(role => `${team.name} › ${role.name}`));
+  // Dormant roles still own their saved picks when collaboration is disabled.
+  return teams.flatMap(team => team.roles.filter(role => role.ui?.on && role.ui.testers.includes(id)).map(role => `${team.name} › ${role.name}`));
 }
 
 /** Built-ins are implicit. Only an explicit off entry hides one. */
@@ -80,11 +82,13 @@ export function uiAdded(role: UiRole, settings: UiTestSettings) {
   return added;
 }
 
-export function uiProblems(team: { roles: NamedRole[] }, settings: UiTestSettings | null) {
+export function uiProblems(team: { mode?: Team["mode"]; roles: NamedRole[] }, settings: UiTestSettings | null) {
   const errors: string[] = [];
   const warnings: string[] = [];
+  const roles = uiRoles(team);
+  if (!roles.length) return { errors, warnings };
   const offered = settings && offeredTesters(settings);
-  for (const { name, ui } of uiRoles(team)) {
+  for (const { name, ui } of roles) {
     if (!ui.testers.length) errors.push(`${name} has UI testing on but no UI tester.`);
     for (const id of ui.testers) {
       if (!offered || offered.some(t => t.id === id)) continue;

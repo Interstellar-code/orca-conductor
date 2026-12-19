@@ -25,8 +25,8 @@ beforeEach(async () => {
   await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, uitest: settings }));
 });
 
-async function pickTesters() {
-  await writeFile(join(root, ".conductor", "teams", "Web.team.json"), JSON.stringify({ version: 1, lead: { agent: "omp" },
+async function pickTesters(mode = "auto") {
+  await writeFile(join(root, ".conductor", "teams", "Web.team.json"), JSON.stringify({ version: 1, mode, lead: { agent: "omp" },
     roles: [{ agent: "codex", name: "QA", ui: { on: true, testers: ["browser", "orca-browser"] } }] }));
 }
 
@@ -92,10 +92,12 @@ it("distinguishes confirmed negatives from unreadable agents and uncertain provi
   expect(view.testers.find(t => t.id === "driver")).toMatchObject({ agents: ["codex"], unavailableFor: ["omp", "gemini", "pi"] });
 });
 
-it("refuses removal, hiding and kind substitution when a team picks the tester during review", async () => {
+it.each(["auto", "none"])("protects picked testers from removal, hiding and kind substitution during review in %s mode", async mode => {
   const proposal = (value: UiTestSettings["testers"]) => ({ projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value }] });
   await checkTesterChange(root, proposal([]));
-  await pickTesters();
+  await pickTesters(mode);
+  const view = await uiTestView(root, settings, scan, catalog, null);
+  expect(view.testers.find(t => t.id === "browser")?.usedBy).toEqual(["Web › QA"]);
   for (const value of [[], [{ id: "browser", kind: "mcp", on: true }], [{ id: "browser", kind: "skill", on: false }],
     [...settings.testers, { id: "orca-browser", kind: "orca", on: false }]] satisfies UiTestSettings["testers"][]) {
     await expect(checkTesterChange(root, proposal(value))).rejects.toThrow("A team uses this UI tester");
