@@ -502,11 +502,13 @@ export function createJev(deps: JevDeps) {
               state.tests[flight.model] = { at: now(), result: { kind: "answer", choice: reply.choice, score: reply.score } };
               state.rejected = false;
               state.cooldown = 0;
-              state.retryAt = 0;
             } else if (reply.kind === "none") {
               if (kind === "test") state.tests[flight.model] = { at: now(), result: none(reply.reason) };
               if ("rejected" in reply && reply.rejected) state.rejected = true;
-              if (kind !== "test") state.retryAt = now() + Math.max(MIN_REFRESH_WAIT, "retryAfter" in reply ? reply.retryAfter ?? 0 : 0);
+              if (kind !== "test") {
+                const delay = Math.max(MIN_REFRESH_WAIT, "retryAfter" in reply ? reply.retryAfter ?? 0 : 0);
+                state.retryAt = Math.max(state.retryAt, now() + delay);
+              }
             }
           }
           const result = current ? (reply.kind === "none" ? none(reply.reason) : reply) : none("not-connected");

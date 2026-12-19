@@ -130,6 +130,37 @@ mac("refreshes at expiry, backs off after throttling and stops on rejection", as
   expect(f.fetch).toHaveBeenCalledTimes(6);
 });
 
+it.runIf(process.platform === "darwin").each(["successful test", "shorter refresh failure"])(
+  "honors an early catalog Retry-After despite a %s",
+  async (later) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const j = f.make();
+    f.select("p", "jev-1.14.0");
+    await j.setKey(fakeKey);
+    await j.refreshModels("p");
+    await j.test("p", "jev-1.14.0");
+    j.start();
+    await vi.advanceTimersByTimeAsync(DAY - 1000);
+
+    f.fetch.mockResolvedValueOnce(new Response("", { status: 429, headers: { "Retry-After": "1200" } }));
+    expect(await j.refreshModels("p")).toEqual({ kind: "none", reason: "rate-limited" });
+    if (later === "successful test") {
+      expect(await j.test("p", "jev-1.14.0")).toMatchObject({ kind: "answer" });
+    } else {
+      f.fetch.mockResolvedValueOnce(new Response("", { status: 500 }));
+      expect(await j.refreshModels("p")).toEqual({ kind: "none", reason: "unreachable" });
+    }
+    expect(await j.live("p")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_200_000 - 1);
+    expect(await j.live("p")).toBe(false);
+    expect(f.fetch).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.fetch).toHaveBeenCalledTimes(5);
+    expect(await j.live("p")).toBe(true);
+  },
+);
+
 mac("does not refresh an expired list for disabled projects; eligibility wakes the scheduler", async () => {
   vi.useFakeTimers();
   const f = fixture();
