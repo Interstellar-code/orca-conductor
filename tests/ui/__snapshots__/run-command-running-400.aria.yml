@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - status: Running unit in R08D3B5E2's worktree…
+  - button "Open worktree"

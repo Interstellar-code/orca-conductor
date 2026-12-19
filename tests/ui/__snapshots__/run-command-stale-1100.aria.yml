@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: The command or run changed. Request it again.
+  - button "Open worktree"

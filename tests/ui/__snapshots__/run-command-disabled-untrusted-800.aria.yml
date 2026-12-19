@@ -1,0 +1,17 @@
+- menu "Run a command in this run":
+  - strong: Run a command in this run
+  - paragraph: From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.
+  - status: Run commands are unavailable until owner verification and recovery are supported.
+  - menuitem "unit npm run unit printf '%s\\n' 'unit complete'" [disabled]:
+    - strong: unit
+    - code: npm run unit printf '%s\n' 'unit complete'
+  - menuitem "lint npm run lint" [disabled]:
+    - strong: lint
+    - code: npm run lint
+  - menuitem "typecheck npm run typecheck" [disabled]:
+    - strong: typecheck
+    - code: npm run typecheck
+  - menuitem "build npm run build" [disabled]:
+    - strong: build
+    - code: npm run build
+  - menuitem "Manage commands in Settings →"

@@ -27,6 +27,8 @@ export interface RunCommandStatus {
   startedAt: string | null;
   terminalOpen: boolean;
   reason: RunCommandRefusal | null;
+  /** Sanitized host refusal detail, persisted with the status. */
+  reasonDetail: string | null;
   timeoutMinutes: number;
   resultEvent: boolean;
 }
@@ -52,7 +54,7 @@ function durationText(ms: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-export function runCommandStatusText(status: RunCommandStatus, detail = ""): string {
+export function runCommandStatusText(status: RunCommandStatus): string {
   const { state, name, runId, durationMs, exitCode, timeoutMinutes, terminalOpen, reason } = status;
   const retained = terminalOpen ? " Its terminal is still open." : "";
   switch (state) {
@@ -64,7 +66,7 @@ export function runCommandStatusText(status: RunCommandStatus, detail = ""): str
     case "unclear": return `${name} ended with no result.${retained}`;
     case "cancelled": return `${name} was stopped because the run ended.`;
     case "interrupted": return `${name} was interrupted when the worker restarted.`;
-    case "refused": return runCommandRefusalText(reason!, detail);
+    case "refused": return runCommandRefusalText(reason!, status.reasonDetail ?? "");
     case "held": return runCommandRefusalText("held");
     case "declined": return "Command declined.";
     case "expired": return "Approval expired. Request it again.";

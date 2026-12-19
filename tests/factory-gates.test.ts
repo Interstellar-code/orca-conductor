@@ -1,20 +1,24 @@
 // The flow test for F9's gates: both preset graphs, real engine, gate service and GatePass, with a fake
 // Orca host and a fake clock. It covers the gate decisions, timeout, Retry, pause and resume end to end.
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { step } from "../src/shared/engine";
+import { createRun } from "../src/shared/collab";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import { currentVisit, type WorkItem } from "../src/shared/work-items";
 import { ApprovalService } from "../src/worker/approvals";
+import { CommandResults } from "../src/worker/command-results";
+import { CommandRunner, type CommandContext } from "../src/worker/commands";
 import { createEngine, type EngineDeps, type EngineProject, type LaunchRequest } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { gatePass } from "../src/worker/gate-pass";
+import { Store } from "../src/worker/store";
 import { createGateService } from "../src/worker/gates";
 import { WorkItems } from "../src/worker/work-items";
 
@@ -65,12 +69,15 @@ beforeEach(async () => {
   project = { root, settings: defaultFactorySettings(), flows: {
     development: { flow: devFlow }, support: { flow: supportFlow }, run: { flow: runFlow },
   } };
+  await mkdir(join(root, ".conductor"));
   project.settings.commands = [
     { id: "unit", name: "Unit tests", line: "npm test", timeoutMinutes: 5, scope: null },
     { id: "e2e", name: "E2E", line: "npm run e2e", timeoutMinutes: 5, scope: null },
     { id: "release", name: "Verify release", line: "npm run typecheck", timeoutMinutes: 5, scope: null },
     { id: "links", name: "Link check", line: "npm run links", timeoutMinutes: 5, scope: null },
   ];
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
+  await new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true }).initialize();
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
@@ -81,8 +88,41 @@ function engine(overrides: Partial<EngineDeps> = {}) {
       ? { kind: "stage", leadId: `lead-${starts.length}`, workspacePath: root, runId: `R${String(starts.length).padStart(8, "0")}` }
       : commandReceipt(request.effect.type === "run-command" ? request.effect.line : "stage exit command");
   };
-  return createEngine({ items, state, writer, project: async () => project, clock: () => now, start, ...overrides });
+  const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+  const runner = new CommandRunner({ runInTerminal: async () => "cmd-terminal", readTerminal: async () => [],
+    terminalAlive: async () => true, closeTerminal: async () => {} }, () => Date.parse(now), journal);
+  const commandAdmission: NonNullable<EngineDeps["commandAdmission"]> = async (request, lease, admission) => {
+    if (request.effect.type === "start-stage" || admission.state === "reconcile") return null;
+    const effect = request.effect;
+    const commandId = effect.type === "run-command" ? effect.command : "release";
+    const context: CommandContext = { projectId, commandId, invocationId: admission.invocationId,
+      trigger: effect.type === "run-command" ? "block" : "exit", actor: "conductor", resultPolicy: "exit-only" };
+    const claim = { kind: "engine" as const, itemId: request.item.id, effectId: effect.id, visit: effect.visit };
+    await journal.prepareFlowDispatch(context, claim, root, lease, admission.state);
+    const handle = await runner.startAdmittedFlow({ path: root, projectRoot: root, commandId, context }, {
+      reserveTarget: target => journal.reserveTarget(context, target, lease),
+      dispatch: () => journal.fenceFlowDispatch(context, claim, lease, admission.state === "waiting"
+        ? { state: "waiting", persistFence: admission.persistFence } : { state: "fenced" }),
+      authorized: () => true, accepted: handle => journal.acceptFlowReceipt(context, handle, lease),
+    });
+    starts.push(request);
+    return { kind: "command", handle };
+  };
+  return createEngine({ items, state, writer, project: async () => project, clock: () => now, start, commandAdmission, ...overrides });
 }
+
+it("starts a named command once without an admission port and does not relaunch after restart", async () => {
+  const item = await enter("run", "verify");
+  await engine({ commandAdmission: undefined }).tick();
+  const launched = (await items.routeSnapshot(item.id))!.launch!;
+  expect(launched.admissionWait).toBeUndefined();
+  expect(launched.receipt).toMatchObject({ kind: "command", handle: { line: "npm run e2e" } });
+  expect(starts.map(({ item: started }) => started.id)).toEqual([item.id]);
+  reopen();
+  await engine({ commandAdmission: undefined }).tick();
+  expect((await items.routeSnapshot(item.id))!.launch).toEqual(launched);
+  expect(starts.map(({ item: started }) => started.id)).toEqual([item.id]);
+});
 
 function gates() {
   const approvals = new ApprovalService(namespace, { stateRoot: root, writer, clock: () => now,
@@ -219,6 +259,84 @@ describe("gate timeout", () => {
     expect(await items.get(other.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
   });
 
+  it.each([
+    ["before floor", 1, 3, 4, 0],
+    ["crossing floor", 2, 6, 4, 2],
+    ["after floor", 5, 7, 4, 2],
+    ["contains floor", 1, 8, 4, 4],
+  ] as const)("excludes persisted role wait %s without resetting the quiet floor", async (_label, start, end, floor, excluded) => {
+    project.settings.gates.escalateAfterHours = 1;
+    const item = await enter("support", "fix");
+    await engine().tick();
+    const active = (await items.get(item.id))!;
+    const runId = currentVisit(active)!.runId!;
+    let runs = new Store(namespace);
+    await runs.load();
+    const base = Date.parse(initial);
+    await runs.create({ ...createRun({ id: runId, mode: "team", workspaceId: "w", leadAgentId: "lead", title: "Stage", now: initial,
+      factoryLink: { itemId: item.id, projectId, workstream: "support", block: "fix", reworkRound: 1 } }),
+      startChecks: { tester: { state: "pass", tries: 1, at: new Date(base + start * HOUR).toISOString(), detail: "wait", boardSeq: 0,
+        token: JSON.stringify({ admission: { invocationId: "op", commandId: "unit", until: base + end * HOUR } }) } } });
+    await items.setFlowState(item.id, { ...active.flow!, clockFrom: new Date(base + floor * HOUR).toISOString() }, active.status, initial);
+    runs = new Store(namespace);
+    await runs.load();
+    const deps = { items, writer, project: async () => project, clock: () => now, state, runs };
+    now = new Date(base + (floor + excluded + 1) * HOUR).toISOString();
+    await gatePass(deps);
+    expect((await items.get(item.id))!.status).not.toBe("escalated");
+    now = new Date(Date.parse(now) + 1).toISOString();
+    await gatePass(deps);
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+  });
+
+  it("does not escalate a stage when its referenced run is unavailable", async () => {
+    const item = await enter("support", "fix");
+    await engine().tick();
+    const runs = new Store(namespace);
+    await runs.load();
+    now = new Date(Date.parse(initial) + 10 * DAY).toISOString();
+    await expect(gatePass({ items, writer, project: async () => project, clock: () => now, state, runs })).rejects.toThrow("Stage run is unavailable");
+    expect((await items.get(item.id))!.status).toBe("working");
+  });
+
+  it("times an owner gate after a fenced role wait, but not an open wait", async () => {
+    const item = await enter("development", "pgate");
+    const runId = "R00000001";
+    const flow = item.flow!;
+    await items.setFlowState(item.id, { ...flow, awaiting: { ...flow.awaiting!, runId } }, item.status, initial);
+    let runs = new Store(namespace);
+    await runs.load();
+    await runs.create({ ...createRun({ id: runId, mode: "team", workspaceId: "w", leadAgentId: "lead", title: "Stage", now: initial,
+      factoryLink: { itemId: item.id, projectId, workstream: "development", block: "pgate", reworkRound: 1 } }),
+      startChecks: { tester: { state: "running", tries: 1, at: initial, detail: "wait", boardSeq: 0,
+        token: JSON.stringify({ admission: { invocationId: "op", commandId: "unit" } }) } } });
+    const deps = () => ({ items, writer, project: async () => project, clock: () => now, state, runs });
+    now = new Date(Date.parse(initial) + 10 * DAY).toISOString();
+    await gatePass(deps());
+    expect((await items.get(item.id))!.status).toBe("needs");
+    await runs.mutate(runId, run => ({ ...run, startChecks: { ...run.startChecks, tester: { ...run.startChecks!.tester!,
+      token: JSON.stringify({ admission: { invocationId: "op", commandId: "unit", until: Date.parse(initial) + HOUR } }) } } }));
+    runs = new Store(namespace);
+    await runs.load();
+    await gatePass(deps());
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "gate-timeout" } } });
+  });
+
+  it("does not reset a stage deadline for a failed manual command on the same item and run", async () => {
+    const item = await enter("support", "fix");
+    await engine().tick();
+    const runId = currentVisit((await items.get(item.id))!)!.runId!;
+    expect(runId).toBeTruthy();
+    await log.append({ kind: "command", action: "finished", actor: "user", projectId, itemId: item.id, runId,
+      text: "Manual command failed", data: { trigger: "manual", from: "runs", commandId: "unit",
+        invocationId: "manual-deadline", outcome: "failed", exitCode: 1, durationMs: 1 } }, initial);
+    now = new Date(Date.parse(initial) + 10 * DAY).toISOString();
+    reopen();
+    await gatePass({ items, writer, project: async () => project, clock: () => now, state });
+    expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+    expect((await actions(item.id)).filter(({ action }) => action === "escalated")).toHaveLength(1);
+  });
+
   it("escalates a Development Plan gate after ten days and never approves it, once", async () => {
     const item = await enter("development", "pgate");
     const deps = { items, writer, project: async () => project, clock: () => now, state };
@@ -264,6 +382,11 @@ describe("Retry of a stopped command across Pause, restart and Resume", () => {
     expect(starts.filter(({ effect }) => effect.type === "run-command")).toHaveLength(1);
 
     // Stop the command, then pause: the Retry is authenticated during the pause.
+    const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+    const handle = (await items.routeSnapshot(item.id))!.launch!.receipt!;
+    if (handle.kind !== "command" || !handle.handle.context) throw new Error("Missing command receipt");
+    await journal.finish(handle.handle.context, { exitCode: 1, timedOut: false, durationMs: 10 }, "failed");
+    await journal.cleanup(handle.handle, true);
     await state.setPaused(projectId, true, now);
     const first = (await items.get(item.id))!.flow!.pendingEffect!;
     const stopped = await driver.handle(item.id, { type: "command-result", effectId: first.id, visit: first.visit,

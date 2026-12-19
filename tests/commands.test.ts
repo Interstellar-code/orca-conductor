@@ -75,6 +75,51 @@ describe("CommandRunner", () => {
     expect(adapter.runInTerminal).not.toHaveBeenCalled();
   });
 
+  it("holds the admitted handoff through dispatch, host launch and durable receipt without reserving twice", async () => {
+    const sequence: string[] = [];
+    const adapter = { runInTerminal: vi.fn(async () => { sequence.push("host"); return "terminal"; }),
+      readTerminal: vi.fn(async () => []), terminalAlive: vi.fn(async () => true), closeTerminal: vi.fn(async () => {}) };
+    const reserve = vi.fn(async () => { sequence.push("reserve-again"); });
+    const runner = new CommandRunner(adapter, () => 1000, { reserve });
+    const context = { invocationId: "inv", projectId: "repo", commandId: "verify", actor: "user" as const,
+      trigger: "manual" as const, resultPolicy: "exit-only" as const, runId: "R00000001", from: "runs" as const };
+    const handle = await runner.startAdmitted({ path, projectRoot, commandId: "verify", context,
+      checked: { id: "verify", name: "Frozen", line: "echo frozen", scope: null, timeoutMinutes: 1 } }, {
+      dispatch: async () => { sequence.push("dispatch"); },
+      authorized: () => true,
+      accepted: async receipt => { expect(receipt.context).toEqual(context); sequence.push("accepted"); },
+    });
+    expect(handle.terminalId).toBe("terminal");
+    expect(sequence).toEqual(["dispatch", "host", "accepted"]);
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it.each(["registry", "recovery"] as const)("refuses host dispatch when %s proof is revoked after the durable fence", async (revoked) => {
+    const { runner, adapter } = setup();
+    let registry = true;
+    let recovery = true;
+    const context = { invocationId: "inv", projectId: "repo", commandId: "verify", actor: "user" as const,
+      trigger: "manual" as const, resultPolicy: "exit-only" as const, runId: "R00000001", from: "runs" as const };
+    await expect(runner.startAdmitted({ path, projectRoot, commandId: "verify", context,
+      checked: { id: "verify", name: "Frozen", line: "echo frozen", scope: null, timeoutMinutes: 1 } }, {
+      dispatch: async () => { if (revoked === "registry") registry = false; else recovery = false; },
+      authorized: () => registry && recovery,
+      accepted: async () => { throw new Error("Unexpected receipt"); },
+    })).rejects.toMatchObject({ code: "launch-cancelled" });
+    expect(adapter.runInTerminal).not.toHaveBeenCalled();
+  });
+
+  it("does not report admitted success when receipt persistence fails", async () => {
+    const { runner, adapter } = setup();
+    const context = { invocationId: "inv", projectId: "repo", commandId: "verify", actor: "user" as const,
+      trigger: "manual" as const, resultPolicy: "exit-only" as const, runId: "R00000001", from: "runs" as const };
+    await expect(runner.startAdmitted({ path, projectRoot, commandId: "verify", context,
+      checked: { id: "verify", name: "Frozen", line: "echo frozen", scope: null, timeoutMinutes: 1 } }, {
+      dispatch: async () => {}, authorized: () => true, accepted: async () => { throw new Error("receipt unavailable"); },
+    })).rejects.toThrow("receipt unavailable");
+    expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+  });
+
   it("runs a one-off command without resolving it as an id", async () => {
     const { runner, adapter } = setup();
     await runner.start({ path, projectRoot, oneOff: "printf one-off" });

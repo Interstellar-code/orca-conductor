@@ -22,6 +22,8 @@ import { FactoryWriter } from "../../src/worker/factory-writer";
 import { registerSettingsReview, settingsReviewChanges } from "../../src/worker/settings-review";
 import { Store } from "../../src/worker/store";
 import { WorkItems } from "../../src/worker/work-items";
+import { createRunCommands } from "../../src/worker/run-command";
+import type { Run } from "../../src/shared/collab";
 
 type Surface = "board" | "sidebar" | "another-board";
 
@@ -33,6 +35,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   await mkdir(join(root, ".conductor"), { recursive: true });
   await mkdir(namespace, { mode: 0o700 });
   const file = join(root, ".conductor", "factory.json");
+  const worktree = join(home, "run-worktree");
+  await mkdir(worktree);
   await writeFile(file, JSON.stringify({ version: 1, commands: [
     { id: "unit", name: "Unit tests", line: multiline, timeoutMinutes: 10, scope: null, judge: "exit-then-jev" },
     { id: "file-check", name: "File check", line: "exit 0", timeoutMinutes: 5, scope: null, resultFile: true },
@@ -80,7 +84,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   const terminal: { path: string; line: string; title: string }[] = [];
   const adapter = Object.assign(new OrcaAdapter(worker), {
     focusedWorkspace: async () => ({ workspaceId: "root-workspace" }),
-    listWorkspaces: async () => [{ id: "root-workspace", path: root, projectId, hostId: "local" }],
+    listWorkspaces: async () => [{ id: "root-workspace", path: root, projectId, hostId: "local" },
+      { id: "run-workspace", path: worktree, projectId, hostId: "local", kind: "worktree" }],
     trustedCommandOwner: () => trusted,
     async runInTerminal(path: string, line: string, title: string) {
       terminal.push({ path, line, title });
@@ -94,7 +99,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     },
     readTerminal: async () => output,
     terminalAlive: async () => terminalAlive,
-    closeTerminal: async () => { terminalAlive = false; },
+    closeTerminal: async () => { if (closeFails) { closeFails = false; throw new Error("close failed"); } terminalAlive = false; },
   });
   const log = new EventLog(namespace, { stateRoot: home });
   const items = new WorkItems(namespace, { stateRoot: home });
@@ -102,7 +107,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   const files = fileRuntime ? await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
     checkouts: async () => [root], verifyRun: async () => false }) : undefined;
   if (fileRuntime && !files) throw new Error("Verified test child was not available.");
-  let results = new CommandResults(namespace, Date.now, home, files);
+  let results = new CommandResults(namespace, Date.now, home, files, { bootstrap: async () => true });
+  await results.initialize();
   const changed = () => emit("changed", { runs: [] });
   const createManual = (state: CommandResults) => new ManualCommands(state, new CommandRunner(adapter, Date.now, state), writer, changed);
   let manual = createManual(results);
@@ -124,6 +130,21 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       return validation.ok ? validation.settings : "invalid_settings";
     }, { expectedRevision: command.revision, recheck });
   }, commandReviews(adapter, results, storage, reserved, async () => "web", changed));
+  const run = { id: "R08D3B5E2", status: "active", workspaceId: "run-workspace", projectId } as Run;
+  const runStore = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (value: Run) => unknown) => work(run) } as unknown as Store;
+  const runResults = results;
+  let available = true;
+  let terminated = false;
+  let closeFails = false;
+  const discovery = {
+    available: () => available,
+    find: async () => null,
+    launch: async (_identity: unknown, path: string, line: string, title: string) => adapter.runInTerminal(path, line, title),
+    terminate: async () => {}, terminated: async () => terminated,
+  };
+  const runService = createRunCommands({ adapter, store: runStore, items, results: runResults,
+    runner: new CommandRunner(adapter), writer, changed, discovery,
+    review: { trusted: () => trusted, generation: () => 1, enqueue: snapshot => runs.enqueueRun(snapshot) } });
   const owners = createOwnerRegistry({
     approvals: new ApprovalService(namespace, { stateRoot: home, writer, clock: () => commandNow, openVisit: async () => null }),
     store: new Store(namespace),
@@ -146,6 +167,9 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       return current.ok ? { ...current, projectId, root, decisions: resolveDecisionPoints(current.settings), memberLimitStrategy: SWAP_STRATEGY } : current;
     }
     if (name === "api.commands") return read(input as Parameters<typeof read>[0]);
+    if (name === "api.runCommandMenu") return runService.menu(input as Parameters<typeof runService.menu>[0]);
+    if (name === "api.runCommandStatus") return runService.status(input as Parameters<typeof runService.status>[0]);
+    if (name === "api.proposeRunCommand") return runService.propose(input as Parameters<typeof runService.propose>[0], via === "board" ? "runs" : "report");
     if (name === "api.openConductorPanel") { opened++; return null; }
     const handler = handlers.get(name);
     if (!handler) throw new Error(`Unexpected review handler ${name}.`);
@@ -154,7 +178,17 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     return reply;
   }
   return {
-    file, root, namespace, terminal, requests, get opened() { return opened; }, request,
+    file, root, worktree, namespace, terminal, requests, get opened() { return opened; }, request,
+    runService, runResults,
+    setRunCapability(value: boolean) { available = value; },
+    setRunTerminated(value: boolean) { terminated = value; },
+    failNextClose() { closeFails = true; },
+    async completeRun(exitCode: number) {
+      const handle = (await runResults.verifiedExecutions()).find(({ context }) => context.trigger === "manual")?.handle;
+      if (!handle) throw new Error("Missing accepted run terminal handle.");
+      output = [`[conductor:cmd:${handle.token}] exit ${exitCode}`];
+      await runService.recover();
+    },
     get preview() { return currentPreview; },
     async runProposal(id: string) {
       const current = await read({ projectId });
@@ -180,7 +214,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     async restartCommandHandlers() {
       runs.stop();
       manual.stop();
-      results = new CommandResults(namespace, Date.now, home, files);
+      results = new CommandResults(namespace, Date.now, home, files, { bootstrap: async () => true });
       manual = createManual(results);
       await manual.recover();
       runs = registerCommandRuns(adapter, results, manual, commandStorage(results, writer), reserved, fromBoard, allProjects, changed);

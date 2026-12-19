@@ -54,6 +54,7 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
   const temp = await realpath(await mkdtemp(join(tmpdir(), "board-commands-ui-")));
   const bundle = join(temp, "commands-host.mjs");
   let host: Awaited<ReturnType<typeof commandsWorkerFixture>> | undefined;
+  const requests = new Set<Promise<unknown>>();
   try {
     buildSync({ entryPoints: ["tests/ui/commands-worker-fixture.ts"], outfile: bundle, bundle: true, platform: "node",
       format: "esm", logLevel: "silent", define: { "Date.now": "__conductorCommandFixtureNow" },
@@ -74,18 +75,25 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
         if (event === "changed") window.dispatchEvent(new Event("focus"));
       }, { event, value }).catch(() => {});
     }, { used, fileRuntime });
+    const request = async (name: string, input: unknown, surface: "board" | "sidebar") => {
+      const work = host!.request(name, input, surface);
+      requests.add(work);
+      try { return await work; } finally { requests.delete(work); }
+    };
     const bind = (page: Page, surface: "board" | "sidebar") =>
-      page.exposeFunction("__settingsWorker", (name: string, input: unknown) => host!.request(name, input, surface));
+      page.exposeFunction("__settingsWorker", (name: string, input: unknown) => request(name, input, surface));
     await bind(board, "board");
     await bind(sidebar, "sidebar");
     // Command proposals are a typed branch of the settings review; launch handlers still have a distinct authority.
-    await sidebar.exposeFunction("__commandsWorker", (name: string, input: unknown) => host!.request(name, input, "sidebar"));
+    await sidebar.exposeFunction("__commandsWorker", (name: string, input: unknown) => request(name, input, "sidebar"));
     await openSidebar(sidebar, { params: { review: "settings" }, width: sidebarWidth, theme });
     const errors = await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "commands-open", width, theme, production: true });
     const fixture = host;
     return { host: fixture, errors, sidebarErrors, setTime(seconds: number) { module.setWorkerTime(Date.parse(commandNow) + seconds * 1000); },
-      async close() { fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
+      async close() { await Promise.all([board.close(), sidebar.close()]); await Promise.allSettled(requests); fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
   } catch (error) {
+    await Promise.all([board.close(), sidebar.close()]);
+    await Promise.allSettled(requests);
     host?.stop();
     await rm(temp, { recursive: true, force: true });
     throw error;

@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command" [disabled]
+  - text: Commands run only in live runs. This run has ended.
+  - button "Open worktree"

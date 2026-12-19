@@ -1,0 +1,7 @@
+- toolbar "Run actions":
+  - button "Run command" [disabled]
+  - text: Commands run only in live runs. This run has ended.
+  - status:
+    - text: unit was stopped because the run ended.
+    - button "See it in Activity →"
+  - button "Open worktree"

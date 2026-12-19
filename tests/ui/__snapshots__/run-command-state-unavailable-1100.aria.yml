@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: Command state is unavailable. Restore it before running commands.
+  - button "Open worktree"

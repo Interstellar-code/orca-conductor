@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,6 +18,11 @@ import { quietNow } from "../src/worker/start-hold";
 import { createStallWatch } from "../src/worker/stall-watch";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { createRoleStartCheck, roleWaitTiming } from "../src/worker/role-start-check";
+import { CommandResults, createRoleCommandAdmission } from "../src/worker/command-results";
+import { CommandRunner } from "../src/worker/commands";
+import { readFactorySettings } from "../src/worker/factory-settings";
+import { addTasks } from "../src/shared/collab";
 
 const projectId = "repo";
 const workstream = "delivery";
@@ -95,15 +100,75 @@ async function stallEvents() {
     (row.action === "escalated" && row.data?.code === "stalled"));
 }
 
-it("does not reset the running stage's silence clock when a separate Settings command completes", async () => {
+it.each([false, true])("preserves the silence budget across overlapping role waits and restart (member progress=%s)", async (progress) => {
+  const minute = 60_000;
+  const roles = await runs.mutate(runId, run => ({ ...addTasks(run, [
+    { title: "Review", role: "review" }, { title: "Test", role: "qa" },
+  ], "lead", now).run, roleStart: {
+    review: { kind: "condition", check: "command", text: "ready", command: "verify" },
+    qa: { kind: "condition", check: "command", text: "ready", command: "verify" },
+  } }));
+  await runs.mutate(runId, run => upsertMember(run, { role: "Builder", agentId: "member-terminal", title: "Builder", task: "Build" }, now));
+  let output = "working";
+  readScreen.mockImplementation(async id => id === "member-terminal" ? [output] : ["lead"]);
+  await mkdir(join(root, ".conductor"));
+  settings.commands.push({ id: "verify", name: "Verify", line: "true", timeoutMinutes: 10, scope: null });
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify(settings));
+  const journal = new CommandResults(dir, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const runInTerminal = vi.fn(async () => { throw new Error("Role WAIT must not launch"); });
+  const runner = new CommandRunner({ runInTerminal, readTerminal: async () => [], terminalAlive: async () => false,
+    closeTerminal: async () => {} }, () => Date.parse(now), journal);
+  const admit = createRoleCommandAdmission(items, journal, runner, true);
+  const commands = Object.assign(runner, { startAdmittedRole: async (...args: Parameters<typeof admit>) => {
+    const claim = "claim" in args[0] ? args[0].claim : undefined;
+    if (claim?.kind === "role" && !runs.get(runId)?.startReleased?.includes(claim.role)) {
+      return items.withFlowLock(async () => admit(...args));
+    }
+    return admit(...args);
+  } });
+  const checks = () => createRoleStartCheck({ store: runs, now: () => Date.parse(now), advance: async () => {},
+    settings: readFactorySettings, commands });
+  const location = { path: root, projectRoot: root };
+  let tick = watch();
+  await tick();
+  await advance(tick, 3);
+  await items.withFlowLock(async () => { await checks().evaluate(roles, "review", location); });
+  await advance(tick, 2);
+  await items.withFlowLock(async () => { await checks().evaluate(roles, "qa", location); });
+  await advance(tick, 12);
+  runs = new Store(dir);
+  await runs.load();
+  tick = watch();
+  await tick();
+  await runs.mutate(runId, run => ({ ...run, startReleased: ["review"] }));
+  await checks().poll(runs.get(runId)!, location);
+  await advance(tick, 2);
+  if (progress) output = "member produced a result";
+  await advance(tick, 1);
+  expect(await stallEvents()).toEqual([]);
+  await runs.mutate(runId, run => ({ ...run, startReleased: ["review", "qa"] }));
+  await checks().poll(runs.get(runId)!, location);
+  expect(roleWaitTiming(runs.get(runId)!, base, base + 20 * minute)).toEqual({ waiting: false, excludedMs: 17 * minute });
+  expect(runInTerminal).not.toHaveBeenCalled();
+  const remaining = progress ? 5 : 2;
+  await advance(tick, remaining - 1);
+  expect(sendIfIdle).not.toHaveBeenCalled();
+  await advance(tick, 1);
+  expect(sendIfIdle).toHaveBeenCalledTimes(1);
+  await advance(tick, 10);
+  expect(await items.get(itemId)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stalled" } } });
+});
+
+it("does not reset the stage's silence clock when a manual command fails on the same run", async () => {
   const tick = watch();
   await tick();
   await advance(tick, 4);
   const before = await items.get(itemId);
   for (const action of ["started", "finished"] as const) {
-    await events.append({ kind: "command", action, actor: "user", projectId, text: "Manual command", data: {
-      trigger: "manual", commandId: "verify", from: "settings", invocationId: "manual-a",
-      ...(action === "finished" && { outcome: "passed", exitCode: 0, durationMs: 25 }),
+    await events.append({ kind: "command", action, actor: "user", projectId, itemId, runId, text: "Manual command", data: {
+      trigger: "manual", commandId: "verify", from: "runs", invocationId: "manual-a",
+      ...(action === "finished" && { outcome: "failed", exitCode: 1, durationMs: 25 }),
     } }, now);
   }
   expect(sendIfIdle).not.toHaveBeenCalled();

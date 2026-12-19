@@ -15,7 +15,9 @@ import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { conductorStateRoot, dataDir } from "../src/shared/paths";
 import { FlowSchema } from "../src/shared/workstream-flow";
-import type { OrcaWorker } from "../src/worker/adapter";
+import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
+import { createRun } from "../src/shared/collab";
+import type { CommandRunPreview } from "../src/shared/board-views";
 import { EventLog } from "../src/worker/event-log";
 import activate, { deactivate } from "../src/worker/main";
 import { Store } from "../src/worker/store";
@@ -195,6 +197,148 @@ it.skipIf(process.platform === "win32")("default activation without host runtime
       .toBe(false);
     expect(runtimeControl.child.mock.calls.filter(([file, args]) => file === process.execPath && args[0] === "-e")).toEqual([]);
     await expect(readFile(wouldLaunch)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    deactivate();
+    vi.unstubAllEnvs();
+  }
+});
+
+it.skipIf(process.platform === "win32").each(["named", "inline"] as const)("registered automated command without journal proof starts once: %s", async mode => {
+  const home = await fresh(join(root, "home"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const namespace = dataDir(await realpath(fileURLToPath(new URL("../src", import.meta.url))), process.platform, home);
+  const stateRoot = conductorStateRoot(home);
+  const at = "2026-03-01T10:00:00.000Z";
+  const point = { x: 0, y: 0 };
+  const flow = FlowSchema.parse({ version: 1, name: "Verify", color: "#123456",
+    blocks: [{ ...point, id: "in", kind: "start", title: "Intake", sub: "" },
+      { ...point, id: "test", kind: "command", title: "Verify", mode: "run", ...(mode === "named" ? { command: "verify" } : { oneOff: "exit 0" }), onFail: "stop" },
+      { ...point, id: "out", kind: "end", title: "Done", sub: "" }],
+    links: [{ id: "first", from: "in", to: "test", on: "next" }, { id: "last", from: "test", to: "out", on: "next" }] });
+  await mkdir(join(checkout, ".conductor", "workstreams"));
+  await writeFile(join(checkout, ".conductor", "workstreams", "verify.flow.json"), JSON.stringify(flow));
+  await writeFile(join(checkout, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: [
+    { id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 1, resultFile: false },
+  ] }));
+  await mkdir(stateRoot, { mode: 0o700 });
+  await new Store(namespace).load();
+  const retainedAt = new Date().toISOString();
+  await writeFile(join(namespace, "retention-state.json"), JSON.stringify({
+    lastRunAt: retainedAt, lastOkAt: retainedAt, removed: 0, bytes: 0, error: null,
+  }), { mode: 0o600 });
+  const items = new WorkItems(namespace, { stateRoot });
+  const item = await items.create({ projectId: "p1", title: "Verify changes", kind: "bug", source: "manual" }, at);
+  const settings = { ...defaultFactorySettings(), commands: [
+    { id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 1, scope: null, resultFile: false },
+  ] };
+  const entered = step({ settings, flows: { verify: { flow } }, at, itemId: item.id, projectId: "p1" },
+    null, { type: "enter", receiptId: "enter-verify", workstream: "verify", block: "test", at });
+  if (!entered.state) throw new Error("Missing command flow state.");
+  await items.setFlowState(item.id, { ...entered.state, workspacePath: worktree }, entered.status, at, {
+    expectedRevision: 0, openVisit: { workstream: "verify", stage: "test" },
+  });
+  const cli = join(root, "fixture-orca-cli");
+  await writeFile(cli, `if [ "$1 $2" = "terminal create" ]; then printf 'T-fixture\\n'; else printf '{}\\n'; fi`, { mode: 0o700 });
+  const registry = new Map<string, (input: unknown, context: unknown) => unknown>();
+  const subscription = () => ({ dispose() {} });
+  const host: OrcaWorker = {
+    api: { major: 1, minor: 9 },
+    host: { has: () => true, call: async <T,>(method: string) => {
+      if (method === "project.list") return { projects: [{ id: "p1", path: checkout, hostId: "local", kind: "folder" }] } as T;
+      if (method === "workspace.list") return { workspaces: [{ id: "ws", path: worktree, hostId: "local", projectId: "p1", kind: "worktree" }] } as T;
+      if (method === "workspace.readContext") return { workspaceId: "ws" } as T;
+      return {} as T;
+    } },
+    storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
+    panels: { post() {}, handle(name, handler) {
+      registry.set(name, (input, context) => handler(input, context as Parameters<typeof handler>[1]));
+      return { dispose() { registry.delete(name); } };
+    } },
+    hooks: { on: subscription }, events: { on: subscription }, commands: { register: subscription }, log() {},
+  };
+  const launch = vi.spyOn(OrcaAdapter.prototype, "runInTerminal").mockResolvedValue("T-fixture");
+  try {
+    await activate(host, { cliPath: cli, scheduledIntake: false, stopCleanup: null });
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    const snapshot = await items.routeSnapshot(item.id);
+    expect(snapshot?.launch?.admissionWait).toBeUndefined();
+    expect(launch).toHaveBeenCalledTimes(1);
+  } finally { launch.mockRestore(); deactivate(); vi.unstubAllEnvs(); }
+});
+
+it.skipIf(process.platform === "win32").each(["report", "runs"] as const)("registered worker command path: %s", async mode => {
+  const home = await fresh(join(root, "home"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const namespace = dataDir(await realpath(fileURLToPath(new URL("../src", import.meta.url))), process.platform, home);
+  const stateRoot = conductorStateRoot(home);
+  const at = "2026-03-01T10:00:00.000Z";
+  const point = { x: 0, y: 0 };
+  const flow = FlowSchema.parse({ version: 1, name: "Verify", color: "#123456",
+    blocks: [{ ...point, id: "in", kind: "start", title: "Intake", sub: "" },
+      { ...point, id: "test", kind: "command", title: "Verify", mode: "run", command: "verify", onFail: "stop" },
+      { ...point, id: "out", kind: "end", title: "Done", sub: "" }],
+    links: [{ id: "first", from: "in", to: "test", on: "next" }, { id: "last", from: "test", to: "out", on: "next" }] });
+  await mkdir(join(checkout, ".conductor", "workstreams"));
+  await writeFile(join(checkout, ".conductor", "workstreams", "verify.flow.json"), JSON.stringify(flow));
+  await mkdir(stateRoot, { mode: 0o700 });
+  const store = new Store(namespace);
+  await store.load();
+  await store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "ws", mode: "team", title: "Run", now: at }), projectId: "p1" });
+  const retainedAt = new Date().toISOString();
+  await writeFile(join(namespace, "retention-state.json"), JSON.stringify({
+    lastRunAt: retainedAt, lastOkAt: retainedAt, removed: 0, bytes: 0, error: null,
+  }), { mode: 0o600 });
+  await new WorkItems(namespace, { stateRoot }).create({ projectId: "p1", title: "Verify changes", kind: "bug", source: "manual" }, at);
+  const cli = join(root, "fixture-orca-cli");
+  const registry = new Map<string, (input: unknown, context: unknown) => unknown>();
+  const subscription = () => ({ dispose() {} });
+  const host: OrcaWorker = {
+    api: { major: 1, minor: 9 },
+    host: { has: () => true, call: async <T,>(method: string) => {
+      if (method === "project.list") return { projects: [{ id: "p1", path: checkout, hostId: "local", kind: "folder" }] } as T;
+      if (method === "workspace.list") return { workspaces: [{ id: "ws", path: worktree, hostId: "local", projectId: "p1", kind: "worktree" }] } as T;
+      if (method === "workspace.readContext") return { workspaceId: "ws" } as T;
+      return {} as T;
+    } },
+    storage: { get: async () => null, set: async () => undefined }, settings: { get: async () => null },
+    panels: { post() {}, handle(name, handler) {
+      registry.set(name, (input, context) => handler(input, context as Parameters<typeof handler>[1]));
+      return { dispose() { registry.delete(name); } };
+    } },
+    hooks: { on: subscription }, events: { on: subscription }, commands: { register: subscription }, log() {},
+  };
+  try {
+    const launch = vi.spyOn(OrcaAdapter.prototype, "runInTerminal").mockResolvedValue("T-fixture");
+      const trust = vi.spyOn(OrcaAdapter.prototype, "trustedCommandOwner").mockReturnValue(false);
+      try {
+        await activate(host, { cliPath: cli, scheduledIntake: false, stopCleanup: null,
+          commandJournalProof: async () => true, runCommandProof: { trusted: () => true, generation: () => 1,
+            discovery: { available: () => true, find: async () => null, launch: (_identity, path, line, title) => launch(path, line, title),
+              terminate: async () => {}, terminated: async () => false } } });
+        const source = { panel: { id: "editor", surface: "editor", contributionId: mode === "report" ? "run" : "factory-board" } };
+        const sidebar = { panel: { id: "sidebar", surface: "panel", contributionId: "dashboard" } };
+        const call = (name: string, value: unknown, caller: unknown) => registry.get(`api.${name}`)!(value, caller);
+        const menu = await call("runCommandMenu", { runId }, source) as { menu: { revision: string } };
+        const proposal = { runId, commandId: "verify", expectedRevision: menu.menu.revision, operationId: randomUUID() };
+        expect(await call("proposeRunCommand", proposal, source)).toMatchObject({ ok: false, error: { code: "disabled-untrusted" } });
+        expect(await call("pendingCommandRun", {}, sidebar)).toBeNull();
+        trust.mockReturnValue(true);
+        expect(await call("proposeRunCommand", { ...proposal, from: mode }, source)).toMatchObject({ ok: false });
+        expect(await call("proposeRunCommand", proposal, source)).toMatchObject({ ok: true });
+        const preview = await call("pendingCommandRun", {}, sidebar) as CommandRunPreview;
+        expect(preview).toMatchObject({ cwd: worktree, requestId: proposal.operationId });
+        const answer = { projectId: preview.projectId, requestId: preview.requestId, token: preview.token, approve: true };
+        expect(await call("commandRunNow", answer, source)).toMatchObject({ ok: false });
+        expect(launch).not.toHaveBeenCalled();
+        expect(await call("commandRunNow", answer, sidebar)).toMatchObject({ ok: true });
+        expect(launch).toHaveBeenCalledOnce();
+        expect(await call("runCommandStatus", { runId }, source)).toMatchObject({ ok: true, status: { from: mode, state: "running" } });
+        expect((await new EventLog(namespace, { stateRoot }).list({ runId })).events).toContainEqual(expect.objectContaining({
+          kind: "command", action: "started", data: expect.objectContaining({ from: mode, invocationId: proposal.operationId }),
+        }));
+    } finally { trust.mockRestore(); launch.mockRestore(); }
   } finally {
     deactivate();
     vi.unstubAllEnvs();

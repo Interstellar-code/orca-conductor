@@ -9,6 +9,8 @@ import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { currentVisit } from "../src/shared/work-items";
 import { FlowSchema } from "../src/shared/workstream-flow";
 import { ApprovalService } from "../src/worker/approvals";
+import { CommandResults } from "../src/worker/command-results";
+import { CommandRunner, type CommandContext } from "../src/worker/commands";
 import { createEngine, createStageObserver, type EngineDeps, type EngineProject, type LaunchRequest } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
@@ -69,6 +71,7 @@ beforeEach(async () => {
   settings.capacity.perWorkstream[workstream] = 4;
   project = { root, settings, flows: { [workstream]: { flow } } };
   reopen();
+  await new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true }).initialize();
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
@@ -83,7 +86,27 @@ function engine(overrides: Partial<EngineDeps> = {}) {
     }
     return { kind: "command", handle: { terminalId: `cmd-${starts.length}`, line: "printf done", token: "token", startedAt: 0, timeoutMinutes: 10 } };
   };
-  const driver = createEngine({ ...deps, quiet: { read: async () => project.settings.quietHours, roots: async () => [{ projectId, root }], reconcile }, start, ...overrides });
+  const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+  const runner = new CommandRunner({ runInTerminal: async () => `cmd-${starts.length + 1}`, readTerminal: async () => [],
+    terminalAlive: async () => true, closeTerminal: async () => {} }, () => Date.parse(now), journal);
+  const commandAdmission: NonNullable<EngineDeps["commandAdmission"]> = async (request, lease, admission) => {
+    if (request.effect.type !== "run-command" || request.effect.source !== "inline" || admission.state === "reconcile") return null;
+    const effect = request.effect;
+    const context: CommandContext = { projectId, commandId: `inline:${effect.id}`, invocationId: admission.invocationId,
+      trigger: "block", actor: "conductor", resultPolicy: "exit-only" };
+    const claim = { kind: "engine" as const, itemId: request.item.id, effectId: effect.id, visit: effect.visit };
+    const cwd = await realpath(root);
+    await journal.prepareFlowDispatch(context, claim, cwd, lease, admission.state, true);
+    const handle = await runner.startAdmittedFlow({ path: cwd, projectRoot: root, oneOff: effect.line, context }, {
+      reserveTarget: target => journal.reserveTarget(context, target, lease),
+      dispatch: () => journal.fenceFlowDispatch(context, claim, lease, admission.state === "waiting"
+        ? { state: "waiting", persistFence: admission.persistFence } : { state: "fenced" }),
+      authorized: () => true, accepted: handle => journal.acceptFlowReceipt(context, handle, lease),
+    });
+    starts.push(request);
+    return { kind: "command", handle };
+  };
+  const driver = createEngine({ ...deps, quiet: { read: async () => project.settings.quietHours, roots: async () => [{ projectId, root }], reconcile }, start, commandAdmission, ...overrides });
   driver.onTick("gate-pass", () => gatePass({ ...deps, reconcileQuiet: reconcile }));
   return driver;
 }
@@ -126,7 +149,8 @@ it("starts queued stages and commands together in visit-time then item-id order 
   }));
   await writer.recordOnce(receipt.auditKey, receipt.event, receipt.at);
   await items.acknowledgeRoute(receipt);
-  const tied = await Promise.all([enter("cmd", local(1, 23)), enter("team", local(1, 23))]);
+  // Same visit time and distinct item ids; stage them sequentially so neither setup write contends on the namespace lock.
+  const tied = [await enter("cmd", local(1, 23)), await enter("team", local(1, 23))];
   const driver = engine();
   await driver.tick();
   expect(starts).toEqual([]);
@@ -138,6 +162,93 @@ it("starts queued stages and commands together in visit-time then item-id order 
   await restarted.tick();
   await restarted.tick();
   expect(starts.map(({ item }) => item.id)).toEqual([...tied.map(({ id }) => id).sort(), late.id]);
+});
+
+it.each([
+  ["wait ends inside quiet", local(1, 21, 30), local(2, 6), 0],
+  ["wait crosses quiet end", local(2, 6), local(2, 8), 1],
+  ["wait contains quiet", local(1, 21, 30), local(2, 8), 1],
+  ["wait after quiet", local(2, 8), local(2, 9), 1],
+] as const)("preserves real quiet reset with role %s across restart", async (_label, start, end, excludedHours) => {
+  const item = await enter("team");
+  const driver = engine();
+  await driver.tick();
+  const active = (await items.get(item.id))!;
+  const runId = currentVisit(active)!.runId!;
+  let runs = new Store(namespace);
+  await runs.load();
+  await runs.create({ ...createRun({ id: runId, mode: "team", workspaceId: "w", leadAgentId: "lead", title: "Stage", now,
+    factoryLink: { itemId: item.id, projectId, workstream, block: "team", reworkRound: 1 } }),
+    startChecks: { tester: { state: "running", tries: 1, at: start, detail: "wait", boardSeq: 0,
+      token: JSON.stringify({ admission: { invocationId: "op", commandId: "unit", until: Date.parse(end) } }) } } });
+  now = local(2, 3);
+  await driver.tick();
+  reopen();
+  runs = new Store(namespace);
+  await runs.load();
+  const reconcile = createQuietReconciler({ dir: namespace, items, events });
+  const deps = { items, writer, state, project: async () => project, clock: () => now, reconcileQuiet: reconcile, runs };
+  now = new Date(Date.parse(local(2, 7)) + (2 + excludedHours) * 3_600_000).toISOString();
+  await gatePass(deps);
+  expect(await items.get(item.id)).toMatchObject({ status: "working", flow: { clockFrom: local(2, 7) } });
+  now = new Date(Date.parse(now) + 1).toISOString();
+  await gatePass(deps);
+  expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+});
+
+it("keeps an open role admission wait past the quiet reset across restart", async () => {
+  const item = await enter("team");
+  const driver = engine();
+  await driver.tick();
+  const runId = currentVisit((await items.get(item.id))!)!.runId!;
+  let runs = new Store(namespace);
+  await runs.load();
+  await runs.create({ ...createRun({ id: runId, mode: "team", workspaceId: "w", leadAgentId: "lead", title: "Stage", now,
+    factoryLink: { itemId: item.id, projectId, workstream, block: "team", reworkRound: 1 } }),
+    startChecks: { tester: { state: "running", tries: 1, at: local(1, 21, 30), detail: "wait", boardSeq: 0,
+      token: JSON.stringify({ admission: { invocationId: "op", commandId: "unit" } }) } } });
+  now = local(2, 3);
+  await driver.tick();
+  reopen();
+  runs = new Store(namespace);
+  await runs.load();
+  const reconcile = createQuietReconciler({ dir: namespace, items, events });
+  now = local(2, 12);
+  await gatePass({ items, writer, state, project: async () => project, clock: () => now, reconcileQuiet: reconcile, runs });
+  expect(await items.get(item.id)).toMatchObject({ status: "working", flow: { clockFrom: local(2, 7) } });
+  expect(runs.get(runId)?.startChecks?.tester.state).toBe("running");
+});
+
+it("times a gate from the real quiet floor plus only the fenced part of a role wait after it", async () => {
+  const item = await enter("gate");
+  const runId = "R00000001";
+  await items.setFlowState(item.id, { ...item.flow!, awaiting: { ...item.flow!.awaiting!, runId } }, item.status, now);
+  let runs = new Store(namespace);
+  await runs.load();
+  const token = (until?: number) => JSON.stringify({ admission: { invocationId: "op", commandId: "unit", until } });
+  await runs.create({ ...createRun({ id: runId, mode: "team", workspaceId: "w", leadAgentId: "lead", title: "Stage", now,
+    factoryLink: { itemId: item.id, projectId, workstream, block: "gate", reworkRound: 1 } }),
+    startChecks: { tester: { state: "running", tries: 1, at: local(2, 6), detail: "wait", boardSeq: 0, token: token() } } });
+  const check = () => gatePass({ items, writer, state, project: async () => project, clock: () => now, runs,
+    reconcileQuiet: createQuietReconciler({ dir: namespace, items, events }) });
+  now = local(2, 6);
+  await check();
+  reopen();
+  runs = new Store(namespace);
+  await runs.load();
+  now = local(2, 8);
+  await check();
+  expect(await items.get(item.id)).toMatchObject({ status: "needs", flow: { clockFrom: local(2, 7) } });
+  await runs.mutate(runId, run => ({ ...run, startChecks: { tester: { ...run.startChecks!.tester!, token: token(Date.parse(now)) } } }));
+  reopen();
+  runs = new Store(namespace);
+  await runs.load();
+  now = new Date(Date.parse(local(2, 10)) - 1).toISOString();
+  await check();
+  expect((await items.get(item.id))?.status).toBe("needs");
+  now = local(2, 10);
+  await check();
+  expect(await items.get(item.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "gate-timeout" } } });
 });
 
 it.each([true, false])("stamps actual expiry once before timing gates and stages (worker saw quiet entry: %s)", async (sawEntry) => {
@@ -340,12 +451,17 @@ it("polls an admitted command and a closed team's PR check during quiet hours wi
   }));
   const driver = engine({ observe: createStageObserver({ runs, terminalAlive: async () => true, commands: { poll }, pollChecks }) });
   await driver.tick();
+  const receipt = (await items.routeSnapshot(cmd.id))!.launch!.receipt!;
+  if (receipt.kind !== "command" || !receipt.handle.context) throw new Error("Missing inline receipt");
   now = local(2, 1);
   finish = true;
   expect(await factoryStaffingAllowed(items, state, runs.get(runId)!, now)).toBe(true);
   await runs.mutate(runId, (run) => endRun(run, { endReason: "lead-closed", now, lead: { outcome: "done", note: "PR ready" } }));
   await driver.tick();
   await driver.tick();
+  const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+  await journal.finish(receipt.handle.context, { exitCode: 0, timedOut: false, durationMs: 200 }, "passed");
+  await journal.cleanup(receipt.handle, true);
   expect(poll.mock.calls.length).toBeGreaterThan(0);
   expect(pollChecks.mock.calls.map(([item]) => item.id)).toEqual([stage.id]);
   expect(await items.get(cmd.id)).toMatchObject({ flow: { held: { reason: "quiet-hours", next: { block: "end" } } } });

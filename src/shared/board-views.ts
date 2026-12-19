@@ -95,6 +95,7 @@ export interface BoardProjectView {
 export interface ActivityQuery {
   filter?: ActivityFilter;
   itemId?: string;
+  runId?: string;
   before?: string;
   through?: string;
   limit?: number;

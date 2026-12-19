@@ -2,16 +2,22 @@ import { randomUUID } from "node:crypto";
 import { commandDetail, commandVerdict } from "../shared/command-block";
 import { addPost, taskReady, type Run } from "../shared/collab";
 import { resolveCommand } from "../shared/factory-settings";
-import { CommandRefused, CommandStartDeferred, type CommandHandle, type CommandRunner } from "./commands";
+import { CommandRefused, CommandStartDeferred, RoleAdmissionCancelled, type CommandClaim, type CommandContext, type CommandHandle, type CommandRunner } from "./commands";
 import type { readFactorySettings } from "./factory-settings";
 import type { Store } from "./store";
 
 type Location = { path: string; projectRoot?: string };
 type Check = NonNullable<Run["startChecks"]>[string];
-type Receipt = { handle?: CommandHandle; done: string[]; lastPost?: string; previous?: Check };
+type Interval = [from: number, to: number];
+type Admission = { invocationId: string; commandId: string; until?: number };
+type Receipt = { handle?: CommandHandle; done: string[]; lastPost?: string; previous?: Check; admission?: Admission; history?: Interval[]; restored?: Check };
+type AdmitRole = (input: Parameters<CommandRunner["start"]>[0], admission: {
+  state: "waiting" | "fenced";
+  persistFence(): Promise<boolean>;
+}) => Promise<CommandHandle | null>;
 type Dependencies = {
   store: Pick<Store, "get" | "mutate"> & Partial<Pick<Store, "lead">>;
-  commands: Pick<CommandRunner, "start" | "poll" | "close" | "roleProject">;
+  commands: Pick<CommandRunner, "start" | "poll" | "close" | "roleProject"> & { startAdmittedRole?: AdmitRole };
   settings: typeof readFactorySettings;
   advance: (runId: string) => Promise<void>;
   now?: () => number;
@@ -30,8 +36,101 @@ function receipt(token: string | undefined): Receipt | undefined {
   try { return JSON.parse(token) as Receipt; } catch { return undefined; }
 }
 
+export function isRoleAdmissionWaiting(check: Check): boolean {
+  const token = receipt(check.token);
+  return check.state === "running" && !!token?.admission && token.admission.until === undefined;
+}
+
+export function isRoleAdmissionUnreceipted(check: Check): boolean {
+  const token = receipt(check.token);
+  return check.state === "running" && !!token?.admission && !token.handle;
+}
+
+function union(intervals: Interval[]): Interval[] {
+  const merged: Interval[] = [];
+  for (const [from, to] of intervals.sort((a, b) => a[0] - b[0])) {
+    if (!(to > from)) continue;
+    const last = merged.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged;
+}
+
+function cancelWait(current: Run, role: string, check: Check, token: Receipt, now: number): Run {
+  const prior: Check = token.restored ?? { ...check, state: "fail", tries: 0, detail: "" };
+  const history = union([...(token.history ?? []), [Date.parse(check.at), now]]);
+  return { ...current, startChecks: { ...current.startChecks, [role]: { ...prior,
+    token: JSON.stringify({ ...receipt(prior.token), admission: undefined, restored: undefined, history }) } } };
+}
+
+type StopCancellation = (context: CommandContext, claim: CommandClaim, settle: () => Promise<boolean>) => Promise<boolean>;
+export function createStoppedRoleWaitReconciler(store: Pick<Store, "get" | "mutate">, withCancellation: StopCancellation, now = Date.now) {
+  return async (runId: string, role: string, stopOperationId: string): Promise<boolean> => {
+    const run = store.get(runId);
+    const check = run?.startChecks?.[role];
+    const token = receipt(check?.token);
+    if (!run || run.stop?.operationId !== stopOperationId || !run.projectId || !check || !isRoleAdmissionWaiting(check) || !token?.admission) return false;
+    const admission = token.admission;
+    const targetId = `${role}:${check.at}:${check.tries}`;
+    if (!run.stop.targets.some(target => target.kind === "role-check" && target.id === targetId)) return false;
+    const context: CommandContext = { invocationId: admission.invocationId, commandId: admission.commandId, projectId: run.projectId,
+      trigger: "rolestart", actor: "conductor", runId, resultPolicy: "configured" };
+    const claim: CommandClaim = { kind: "role", runId, role, tries: check.tries, at: check.at };
+    return withCancellation(context, claim, async () => {
+      let settled = false;
+      await store.mutate(runId, current => {
+        const latest = current.startChecks?.[role];
+        if (current.stop?.operationId !== stopOperationId || !latest || !isRoleAdmissionWaiting(latest)
+          || latest.at !== check.at || latest.tries !== check.tries
+          || receipt(latest.token)?.admission?.invocationId !== admission.invocationId
+          || !current.stop.targets.some(target => target.kind === "role-check" && target.id === targetId)) return current;
+        settled = true;
+        const next = cancelWait(current, role, latest, receipt(latest.token)!, now());
+        return { ...next, stop: { ...current.stop, targets: current.stop.targets.map(target =>
+          target.kind === "role-check" && target.id === targetId && !target.receipt
+            ? { ...target, receipt: "gone" as const, failure: undefined } : target) } };
+      }, { stopOperationId });
+      return settled;
+    });
+  };
+}
+
+function roleWaitState(run: Run, from: number, to: number): { waiting: boolean; intervals: Interval[] } {
+  const intervals: Interval[] = [];
+  let waiting = false;
+  const add = (start: number, end: number) => intervals.push([Math.max(start, from), Math.min(end, to)]);
+  for (const check of Object.values(run.startChecks ?? {})) {
+    const token = receipt(check.token);
+    if (!token) continue;
+    for (const [start, end] of token.history ?? []) add(start, end);
+    if (!token.admission) continue;
+    const start = Date.parse(check.at);
+    if (check.state === "running" && !token.handle) waiting ||= start <= to;
+    add(start, token.admission.until ?? to);
+  }
+  return { waiting, intervals: union(intervals) };
+}
+
+export function roleWaitIntervals(run: Run, from: number, to: number): [number, number][] {
+  return roleWaitState(run, from, to).intervals;
+}
+
+export function roleWaitTiming(run: Run, from: number, to: number): { waiting: boolean; excludedMs: number } {
+  const { waiting, intervals } = roleWaitState(run, from, to);
+  return { waiting, excludedMs: intervals.reduce((total, [start, end]) => total + end - start, 0) };
+}
+
+function eligible(run: Run, role: string): string | undefined {
+  const start = run.roleStart?.[role];
+  if (run.status !== "active" || run.stop || start?.kind !== "condition" || start.check !== "command"
+    || run.startReleased?.some((released) => key(released) === role)) return;
+  if (run.mode === "team" && !run.tasks.some((task) => task.role && key(task.role) === role && taskReady(run, task))) return;
+  return start.command;
+}
+
 export function createRoleStartCheck({ store, commands, settings, advance, now = Date.now, log = console.warn }: Dependencies) {
-  // A claim without a receipt belongs to a launch in progress, unless this worker restarted.
+  // Durable claims survive restart; these sets only serialize this worker's callbacks.
   const launching = new Set<string>();
   const polling = new Set<string>();
   const pendingCancellations = new Set<string>();
@@ -47,14 +146,20 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
     return "team-lead";
   }
 
-  async function finish(runId: string, role: string, expected: Check, state: "pass" | "fail" | "unclear", detail: string, root: string | undefined, handle?: CommandHandle): Promise<void> {
+  async function finish(runId: string, role: string, expected: Check, state: "pass" | "fail" | "unclear", detail: string, root: string | undefined, handle?: CommandHandle, unsent = false): Promise<void> {
     const choice = state === "unclear" ? await fallback(root) : undefined;
     let changed = false;
     await store.mutate(runId, (run) => {
       const current = run.startChecks?.[role];
       if (!current || current.state !== "running" || current.tries !== expected.tries || current.at !== expected.at) return run;
+      if (unsent && (!isRoleAdmissionWaiting(current)
+        || receipt(current.token)?.admission?.invocationId !== receipt(expected.token)?.admission?.invocationId)) return run;
       changed = true;
-      const updated: Check = { ...current, state, detail };
+      const token = receipt(current.token);
+      const updated: Check = { ...current, state, detail,
+        ...(token?.admission && token.admission.until === undefined && {
+          token: JSON.stringify({ ...token, admission: { ...token.admission, until: now() } }),
+        }) };
       let next: Run = { ...run, startChecks: { ...run.startChecks, [role]: updated } };
       if (choice) {
         const text = choice === "hold" ? `Role start check for ${role} was unclear (${detail}); the role is held.` : `Role start check for ${role} was unclear (${detail}); the team lead decides when it starts.`;
@@ -66,17 +171,15 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
     if (changed) await advance(runId);
   }
 
-  async function evaluate(run: Run, name: string, location: Location): Promise<void> {
-    const role = key(name);
+  async function evaluateReleased(run: Run, role: string, location: Location): Promise<void> {
     const lock = idFor(run.id, role);
     if (launching.has(lock) || pendingCancellations.has(lock)) return;
     launching.add(lock);
     try {
       const claim: { check?: Check; commandId: string } = { commandId: "" };
       await store.mutate(run.id, (current) => {
-        const start = current.roleStart?.[role];
-        if (current.status !== "active" || !start || start.kind !== "condition" || start.check !== "command" || !start.command || current.startReleased?.some((released) => key(released) === role)) return current;
-        if (current.mode === "team" && !current.tasks.some((task) => task.role && key(task.role) === role && taskReady(current, task))) return current;
+        const commandId = eligible(current, role);
+        if (!commandId) return current;
         const previous = current.startChecks?.[role];
         if (previous && previous.state !== "fail") return current;
         if (previous) {
@@ -88,7 +191,7 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
             || doneTasks(current).some((task) => !completed.has(task));
           if (!changed) return current;
         }
-        claim.commandId = start.command;
+        claim.commandId = commandId;
         claim.check = { state: "running", tries: (previous?.tries ?? 0) + 1, at: new Date(now()).toISOString(), detail: "Starting command", boardSeq: seq(current), token: JSON.stringify({ done: doneTasks(current), lastPost: lastPost(current), previous }) };
         return { ...current, startChecks: { ...current.startChecks, [role]: claim.check } };
       });
@@ -182,15 +285,131 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
     } finally { launching.delete(lock); }
   }
 
+  async function evaluate(run: Run, name: string, location: Location): Promise<void> {
+    const role = key(name);
+    // Exact durable admission waits (including those written with a journal) stay fenced and fail closed
+    // even when this restart has no admission runner; a new role check uses the released path instead.
+    if (!commands.startAdmittedRole && !Object.values(run.startChecks ?? {}).some((check) => {
+      const token = receipt(check?.token);
+      return check?.state === "running" && !!token?.admission && !token.handle;
+    })) return evaluateReleased(run, role, location);
+    const lock = idFor(run.id, role);
+    if (launching.has(lock)) return;
+    launching.add(lock);
+    try {
+      let claimed: Check | undefined;
+      const cancel = (current: Run, check: Check, token: Receipt): Run => cancelWait(current, role, check, token, now());
+      await store.mutate(run.id, (current) => {
+        const commandId = eligible(current, role);
+        const previous = current.startChecks?.[role];
+        const token = receipt(previous?.token);
+        if (previous?.state === "running" && token?.admission && !token.handle) {
+          claimed = previous;
+          return current;
+        }
+        if (!commandId || (previous && previous.state !== "fail")) return current;
+        const prior = previous;
+        if (prior?.tries) {
+          const snapshot = token;
+          if (now() - (snapshot?.admission?.until ?? Date.parse(prior.at)) < 60_000 || prior.tries >= 5) return current;
+          const post = lastPost(current);
+          const completed = new Set(snapshot?.done?.map((task) => task.includes("\0") ? task : `${task}\0${0}`));
+          if (seq(current) <= prior.boardSeq && (post === undefined || post === snapshot?.lastPost)
+            && !doneTasks(current).some((task) => !completed.has(task))) return current;
+        }
+        const at = new Date(now()).toISOString();
+        const history = token?.admission?.until === undefined ? token?.history
+          : union([...(token.history ?? []), [Date.parse(previous!.at), token.admission.until]]);
+        claimed = { state: "running", tries: (previous?.tries ?? 0) + 1, at, detail: "Waiting to start command", boardSeq: seq(current),
+          token: JSON.stringify({ done: doneTasks(current), lastPost: lastPost(current), history,
+            restored: prior?.tries ? { ...prior, at: new Date(token?.admission?.until ?? Date.parse(prior.at)).toISOString(),
+              token: JSON.stringify({ done: token?.done, lastPost: token?.lastPost, handle: token?.handle }) } : undefined,
+            admission: { invocationId: randomUUID(), commandId } }) };
+        return { ...current, startChecks: { ...current.startChecks, [role]: claimed } };
+      });
+      if (!claimed || !commands.startAdmittedRole) return;
+      const admit = commands.startAdmittedRole;
+      const check = claimed;
+      const token = receipt(check.token)!;
+      const admission = token.admission!;
+      const waiting = admission.until === undefined;
+      const match = (value: Check | undefined): value is Check => value?.state === "running"
+        && value.tries === check.tries && value.at === check.at && receipt(value.token)?.admission?.invocationId === admission.invocationId;
+      const projectId = run.projectId ?? store.lead?.(run.leadAgentId)?.projectId
+        ?? (location.projectRoot && await commands.roleProject?.(location.path, location.projectRoot));
+      if (!projectId || (waiting && !location.projectRoot)) return;
+      if (waiting && location.projectRoot && !(await settings(location.projectRoot)).ok) return;
+      const valid = async () => {
+        const current = store.get(run.id);
+        return !!current && match(current.startChecks?.[role]) && eligible(current, role) === admission.commandId;
+      };
+      try {
+        const handle = await admit({ path: location.path, projectRoot: location.projectRoot ?? "",
+          commandId: admission.commandId, workstream: run.workstream, beforeLaunch: valid,
+          claim: { kind: "role", runId: run.id, role, tries: check.tries, at: check.at },
+          context: { invocationId: admission.invocationId, commandId: admission.commandId, projectId,
+            trigger: "rolestart", actor: "conductor", runId: run.id, resultPolicy: "configured" },
+        }, {
+          state: waiting ? "waiting" : "fenced",
+          persistFence: async () => {
+            if (!waiting) return false;
+            let fenced = false;
+            const updated = await store.mutate(run.id, (current) => {
+              const latest = current.startChecks?.[role];
+              if (!match(latest) || !isRoleAdmissionWaiting(latest)) return current;
+              if (eligible(current, role) !== admission.commandId) return current;
+              fenced = true;
+              return { ...current, startChecks: { ...current.startChecks, [role]: { ...latest, detail: "Command dispatch fenced",
+                token: JSON.stringify({ ...token, admission: { ...admission, until: now() } }) } } };
+            });
+            return fenced && !updated.stop;
+          },
+        });
+        if (!handle) return;
+        if (handle.context?.invocationId !== admission.invocationId || handle.context.runId !== run.id
+          || handle.context.projectId !== projectId || handle.context.commandId !== admission.commandId
+          || handle.context.trigger !== "rolestart") throw new Error("Wrong role command receipt");
+        const record = (current: Run): Run => {
+          const latest = current.startChecks?.[role];
+          if (!match(latest) || isRoleAdmissionWaiting(latest) || receipt(latest.token)?.handle) return current;
+          const token = JSON.stringify({ ...receipt(latest.token), handle });
+          const stop = current.stop;
+          return { ...current, startChecks: { ...current.startChecks, [role]: { ...latest, detail: "Command running", token } },
+            ...(stop && { stop: { ...stop, targets: stop.targets.map(target => target.kind === "role-check"
+              && target.id === `${role}:${check.at}:${check.tries}` ? { ...target, token } : target) } }) };
+        };
+        const operationId = store.get(run.id)?.stop?.operationId;
+        const recorded = await store.mutate(run.id, record, { stopOperationId: operationId });
+        if (recorded.stop && recorded.stop.operationId !== operationId) {
+          await store.mutate(run.id, record, { stopOperationId: recorded.stop.operationId });
+        }
+      } catch (error) {
+        if (waiting && error instanceof RoleAdmissionCancelled) {
+          await store.mutate(run.id, (current) => {
+            const latest = current.startChecks?.[role];
+            return !current.stop && match(latest) && isRoleAdmissionWaiting(latest)
+              ? cancel(current, latest, receipt(latest.token)!) : current;
+          });
+        } else if (waiting && error instanceof CommandRefused && error.code === "unknown-command") {
+          await finish(run.id, role, check, "unclear", `Unknown command ${admission.commandId}`, location.projectRoot, undefined, true);
+        } else {
+          log(`[conductor] Role start admission for ${role} is pending: ${String(error)}`);
+        }
+      }
+    } finally { launching.delete(lock); }
+  }
+
   async function poll(run: Run, location: Location): Promise<void> {
     for (const [role, check] of Object.entries(run.startChecks ?? {})) {
       if (check.state !== "running") continue;
       const lock = idFor(run.id, role);
-      if (launching.has(lock) || polling.has(lock) || pendingCancellations.has(lock)) continue;
+      if (launching.has(lock) || polling.has(lock)) continue;
       polling.add(lock);
       try {
-        const handle = receipt(check.token)?.handle;
+        const token = receipt(check.token);
+        const handle = token?.handle;
         if (!handle) {
+          if (token?.admission) continue;
           // Orca creates the terminal and returns its identity in one operation; it has no replay key.
           await finish(run.id, role, check, "unclear", "Command launch outcome unknown after restart; a terminal may still be running", location.projectRoot);
           continue;
@@ -207,7 +426,8 @@ export function createRoleStartCheck({ store, commands, settings, advance, now =
         log(`[conductor] Could not poll role start check for ${role}; retrying.`);
       } finally { polling.delete(lock); }
     }
-    for (const role of Object.keys(run.roleStart ?? {})) await evaluate(run, role, location);
+    const roles = new Set([...Object.keys(run.roleStart ?? {}), ...Object.keys(run.startChecks ?? {})]);
+    for (const role of roles) await evaluate(run, role, location);
   }
   return { evaluate, poll, fallback };
 }

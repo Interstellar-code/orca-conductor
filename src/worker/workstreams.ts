@@ -1,5 +1,6 @@
 import type { Run } from "../shared/collab";
 import { qualifiedBlockKey } from "../shared/item-flow";
+import { isManualCommandEvent } from "../shared/run-command";
 import type { Preset } from "../shared/team";
 import type { WorkstreamBlockView, WorkstreamLiveState, WorkstreamRunningItem, WorkstreamsView, WorkstreamTeamUsage } from "../shared/views";
 import type { FlowBlock } from "../shared/workstream-flow";
@@ -50,7 +51,7 @@ async function commandResults(projectId: string, deps: WorkstreamsDeps, items: R
   do {
     const page = await deps.eventLog.list({ scope: { projectId }, kind: ["command"], limit: 200, before });
     for (const event of page.events) {
-      if (event.action !== "finished") continue;
+      if (event.action !== "finished" || isManualCommandEvent(event)) continue;
       const key = commandDestination(event, items, blocks);
       if (!key || !blocks.has(key)) continue;
       const previous = results.get(key);

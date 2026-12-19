@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
-import { itemFlowSchema, modelRefSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
+import { isHeldForOwner, itemFlowSchema, modelRefSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
 import { compareTimestamps, currentVisit, FACTORY_EVENT_ACTIONS, isTimestamp, newWorkItemId, normalizeCreateInput, normalizeEventInput, normalizeStageInput, normalizeWorkItem, REOPEN_NOTES_MAX, REOPEN_RUN_ID, trimReopenNote, WORK_ITEM_STATUSES, type AppendFactoryEventInput, type CreateWorkItemInput, type SetWorkItemStageInput, type WorkItem, type WorkItemStatus, type WorkItemVisitIdentity } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
-import { commandHandleSchema } from "./commands";
+import { commandHandleSchema, recoveryAckSchema, type RecoveryAck, type RecoveryBinding } from "./commands";
 import type { FactoryWriteEvent } from "./factory-writer";
 import { acquireWorkLock, assertWorkstreamWriteAdmitted, WorkLockBusyError, type WorkLock, type WorkLockOptions } from "./work-lock";
 
@@ -104,11 +104,13 @@ const flowLaunchSchema = z.strictObject({
   effectId: id, visit: id, at: z.string().refine(isTimestamp), successorRunId: id.optional(),
   earlyLeadLimit: leadLimitedSchema.optional(),
   kickoffAgents: z.array(id).optional(),
+  admissionWait: z.strictObject({ invocationId: id, since: z.string().refine(isTimestamp) }).optional(),
+  admissionFence: z.strictObject({ invocationId: id, since: z.string().refine(isTimestamp), admittedAt: z.string().refine(isTimestamp).optional() }).optional(),
   receipt: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("stage"), leadId: id, workspacePath: id, runId: id.optional(), skillWarnings: id.optional() }),
     z.strictObject({ kind: z.literal("command"), handle: commandHandleSchema }),
   ]).optional(),
-});
+}).refine(launch => !(launch.admissionWait && (launch.admissionFence || launch.receipt)));
 export type FlowLaunch = z.infer<typeof flowLaunchSchema>;
 
 export interface FlowCommit {
@@ -120,6 +122,7 @@ export interface FlowCommit {
   launch?: FlowLaunch;
   cancelCommandLaunch?: Pick<FlowLaunch, "effectId" | "visit" | "at">;
   attachRunId?: string | null;
+  recoveryAck?: RecoveryAck;
   gate?: { kind: "prepare"; intent: GateActionIntent } | { kind: "complete"; receipt: GateActionReceipt } | { kind: "abort"; operationId: string };
 }
 
@@ -146,6 +149,7 @@ const itemRecordSchema = z.looseObject({
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
   commandAcks: z.array(commandAckSchema).optional(),
+  recoveryAcks: z.array(recoveryAckSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
   gateIntent: gateIntentSchema.optional(),
   gateActions: z.record(id, gateActionSchema).optional(),
@@ -169,6 +173,20 @@ export interface RouteSnapshot {
   gateIntent?: GateActionIntent;
   gateActions?: Readonly<Record<string, GateActionReceipt>>;
   lastGateAction?: string;
+}
+
+/** Checks only persisted item identity; the journal also verifies workspace and config. */
+export function matchesRecoveryFence({ item, launch, gateIntent }: RouteSnapshot, { context, claim, target }: RecoveryBinding): boolean {
+  const flow = item.flow;
+  const effect = flow?.pendingEffect;
+  return item.id === claim.itemId && item.projectId === context.projectId && !gateIntent && !isHeldForOwner(flow?.awaiting)
+    && !["ended", "shipped", "escalated"].includes(item.status) && !!flow && !flow.takenOver && !flow.held && !flow.terminal
+    && !flow.pendingHandoff && !flow.replacement && flow.visit === claim.visit && effect?.id === claim.effectId
+    && effect.visit === claim.visit && !effect.started && launch?.effectId === claim.effectId && launch.visit === claim.visit
+    && !launch.receipt && launch.admissionFence?.invocationId === context.invocationId
+    && (context.trigger === "block" ? effect.type === "run-command" && effect.line === target.line
+      && (effect.source === "inline" ? `inline:${effect.id}` : effect.command) === context.commandId
+      : effect.type === "evaluate-exit" && effect.how === "command" && effect.runId === context.runId);
 }
 
 export interface QueuedRouteEntry {
@@ -426,7 +444,8 @@ export class WorkItems {
   private write(record: ItemRecord, durable = false): Promise<void> {
     const { id } = record.item;
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", `${id}.json`);
-    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`, undefined, durable || record.item.flow?.takenOver?.reason === "stopped");
+    return writeAtomic(workItemFile(this.dir, id), `${JSON.stringify(record, null, 2)}\n`, undefined,
+      durable || !!record.recoveryAcks?.length || record.item.flow?.takenOver?.reason === "stopped");
   }
 
   /**
@@ -727,6 +746,22 @@ export class WorkItems {
       const matches = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
       if (commit?.launch && !matches) throw new Error("The launch does not belong to the current effect and visit.");
       const nextLaunch = matches ? flowLaunchSchema.parse(launch) : undefined;
+      if (commit?.recoveryAck) {
+        const ack = recoveryAckSchema.parse(commit.recoveryAck);
+        const { binding, operationId, outcome } = ack;
+        const completion = commit.events?.filter(entry => entry.operationId === operationId);
+        const event = completion?.[0]?.event;
+        if (gate || matches || commit.launch || outcome.kind !== "result" || completion?.length !== 1
+          || !matchesRecoveryFence({ item, revision: record.revision, visit: visitIdentity(item), launch: record.flowLaunch,
+            gateIntent: record.gateIntent }, binding)
+          || event?.kind !== "command" || event.actor !== "conductor" || event.data?.recovered !== true
+          || event.action !== (outcome.result.timedOut ? "timed-out" : "finished")
+          || event.data?.exitCode !== outcome.result.exitCode || event.data?.durationMs !== outcome.result.durationMs
+          || record.recoveryAcks?.some(prior => prior.binding.context.invocationId === binding.context.invocationId)) {
+          throw new FlowRevisionMismatchError();
+        }
+        (record.recoveryAcks ??= []).push(ack);
+      }
       // The exact receipt and its completion leave the item in the same atomic replacement.
       const prior = record.flowLaunch;
       const effect = item.flow?.pendingEffect;
@@ -767,7 +802,35 @@ export class WorkItems {
         }
       }
       return true;
-    });
+    }, !!(commit?.launch?.admissionWait || commit?.launch?.admissionFence || commit?.launch?.receipt));
+  }
+
+  private requireRecoveryLease(lease: FlowLease): void {
+    if (!holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("Recovery acknowledgment needs the live namespace lock.");
+  }
+
+  async recoveryAck(itemId: string, invocationId: string, lease: FlowLease): Promise<RecoveryAck | undefined> {
+    this.requireRecoveryLease(lease);
+    if (!isWorkItemId(itemId)) return;
+    const record = await this.read(itemId);
+    return record?.recoveryAcks?.find(ack => ack.binding.context.invocationId === invocationId);
+  }
+
+  async clearRecoveryAck(ack: RecoveryAck, lease: FlowLease): Promise<void> {
+    this.requireRecoveryLease(lease);
+    const { claim } = recoveryAckSchema.parse(ack).binding;
+    if (!isWorkItemId(claim.itemId)) return;
+    const record = await this.read(claim.itemId);
+    if (!record?.recoveryAcks) return;
+    const index = record.recoveryAcks.findIndex(prior => isDeepStrictEqual(prior, ack));
+    if (index < 0) return;
+    record.recoveryAcks.splice(index, 1);
+    if (!record.recoveryAcks.length) delete record.recoveryAcks;
+    await this.write(record, true);
+  }
+
+  async *pendingRecoveryAcks(): AsyncGenerator<RecoveryAck> {
+    for await (const { recoveryAcks } of this.records()) yield* recoveryAcks ?? [];
   }
 
   async replayCommandAcks(settle: (ack: CommandAcknowledgment) => Promise<void>): Promise<void> {

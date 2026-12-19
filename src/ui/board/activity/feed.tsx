@@ -7,29 +7,30 @@ import { agoText } from "../../run/common";
 import { groupByDay, shortWhen } from "./model";
 import type { ActivityState } from "./use-activity";
 
-export function Feed({ data, filter, item, onFilter, onItem, go, scrollTop, onScroll }: {
-  data: ActivityState; filter: ActivityFilter; item?: string; onFilter(filter: ActivityFilter): void; onItem(item?: string): void;
+export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go, scrollTop, onScroll }: {
+  data: ActivityState; filter: ActivityFilter; item?: string; run?: string; onClearRun(): void; onFilter(filter: ActivityFilter): void; onItem(item?: string): void;
   go: BoardGo; scrollTop: number; onScroll(top: number): void;
 }) {
   const now = useNow();
   const list = useRef<HTMLDivElement>(null);
-  const pendingScroll = useRef({ filter, item, top: scrollTop, applied: false });
+  const pendingScroll = useRef({ filter, item, run, top: scrollTop, applied: false });
   useLayoutEffect(() => {
     const pending = pendingScroll.current;
-    if (pending.filter !== filter || pending.item !== item) {
-      pendingScroll.current = { filter, item, top: 0, applied: true };
+    if (pending.filter !== filter || pending.item !== item || pending.run !== run) {
+      pendingScroll.current = { filter, item, run, top: 0, applied: true };
       if (list.current) list.current.scrollTop = 0;
     } else if (data.page && !pending.applied && list.current) {
       pending.applied = true;
       list.current.scrollTop = pending.top;
     }
-  }, [filter, item, data.page]);
+  }, [filter, item, run, data.page]);
   const groups = groupByDay(data.page?.rows ?? [], now);
   const itemLabel = data.page?.item?.label ?? item;
   return <section className="activity-feed">
-    <h3>{t("board.activity.events")}</h3>
+    <h3>{run && data.page?.count != null ? t("runCommand.activityCount", { count: data.page.count }) : t("board.activity.events")}</h3>
     <div className="activity-filters">{ACTIVITY_FILTERS.map((kind) => <button type="button" className="activity-pill" aria-pressed={kind === filter} key={kind} onClick={() => onFilter(kind)}>{t(`board.activity.filters.${kind}`)}</button>)}
       {item && <button type="button" className="activity-pill activity-item" aria-label={t("board.activity.showAllItems")} onClick={() => onItem()}>{t("board.activity.onlyItem", { item: data.page?.item?.label ?? item })}</button>}
+      {run && <button type="button" className="activity-pill activity-item" onClick={onClearRun}>{t("runCommand.showAllRuns")}</button>}
     </div>
     <div className="activity-list" ref={list} onScroll={(event) => onScroll(event.currentTarget.scrollTop)}>
       {data.loading && <div role="status" className="row"><Spinner />{t("board.activity.loading")}</div>}

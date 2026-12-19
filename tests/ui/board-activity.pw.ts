@@ -3,6 +3,38 @@ import type { BoardScenario } from "../../dev/board-fixtures";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 
+test("run-scoped commands include itemless events and count all run activity", async ({ page }) => {
+  const errors = await openBoardPage(page, { scenario: "runcmd-activity-row" as BoardScenario, tab: "activity", feature: "activity" });
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity.getByRole("heading", { name: "Activity for this run · 1" })).toBeVisible();
+  await expect(activity.getByRole("button", { name: "Commands", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(activity.getByText("unit passed · exit 0 · 52s", { exact: true })).toBeVisible();
+  await expect(activity.getByText("R08D3B5E2 · run by you from Runs", { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const host = window as unknown as { __boardRequests: { name: string; input: { runId?: string; filter?: string; itemId?: string } }[] };
+    return host.__boardRequests.some(({ name, input }) =>
+      name === "api.boardActivity" && input.runId === "R08D3B5E2" && input.filter === "command" && !input.itemId);
+  })).toBe(true);
+  await activity.getByRole("button", { name: "Show activity for all runs" }).click();
+  await expect(activity.getByRole("heading", { name: "Factory events" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const host = window as unknown as { __boardRequests: { name: string; input: { runId?: string } }[] };
+    return host.__boardRequests.some(({ name, input }) => name === "api.boardActivity" && !input.runId);
+  })).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("choosing a handoff run does not filter project activity", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", scenario: "board" });
+  const activity = page.getByRole("region", { name: "Activity" });
+  await activity.getByRole("button", { name: /Pick a run/ }).click();
+  await page.getByRole("menuitem", { name: /#52 Dark mode for the settings page/ }).click();
+  await expect(activity.getByText("No hand-offs in this run yet", { exact: true })).toBeVisible();
+  await expect(activity.getByRole("heading", { name: "Factory events" })).toBeVisible();
+  await expect(activity.getByText("Factory paused", { exact: true })).toBeVisible();
+  await expect(activity.getByRole("button", { name: "Show activity for all runs" })).toHaveCount(0);
+});
+
 for (const theme of ["dark", "light"] as const) for (const width of BOARD_WIDTHS) {
   for (const [scenario, text, absent] of [
     ["stage-skill-warned", "Started Build with skills not installed on this Mac: codegraph", "could not check OMP"],

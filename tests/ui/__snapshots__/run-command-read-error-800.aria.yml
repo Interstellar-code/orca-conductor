@@ -1,0 +1,7 @@
+- menu "Run a command in this run":
+  - strong: Run a command in this run
+  - paragraph: From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.
+  - alert:
+    - text: Could not read the run.
+    - button "Retry"
+  - menuitem "Manage commands in Settings →"

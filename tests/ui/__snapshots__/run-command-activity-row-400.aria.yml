@@ -1,0 +1,23 @@
+- region "Activity":
+  - heading "Activity" [level=2]
+  - paragraph: "What happened in the factory: the conductor, its automations, GitHub and you on the left; every hand-off inside a run on the right."
+  - heading "Activity for this run · 1" [level=3]
+  - button "All"
+  - button "Conductor"
+  - button "Commands" [pressed]
+  - button "Automations"
+  - button "GitHub"
+  - button "Team"
+  - button "You"
+  - button "Show activity for all runs"
+  - heading "Today" [level=4]
+  - text: Command
+  - strong: /unit passed · exit 0 · \d+[hmsp]+/
+  - text: R08D3B5E2 · run by you from Runs
+  - time: just now
+  - heading "Hand-offs in a run" [level=3]
+  - text: one-off team
+  - button "Verify the release candidate →"
+  - button "Pick a run ▾" [disabled]
+  - strong: No hand-offs in this run yet
+  - text: They show here as the team works.

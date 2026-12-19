@@ -2,6 +2,7 @@ import type { BoardOverviewView, OverviewGroup, OverviewTeam, OverviewTeamState 
 import type { FactorySettings } from "../shared/factory-settings";
 import { defaultFactorySettings } from "../shared/factory-settings";
 import { classifyEdges } from "../shared/overview-edges";
+import { isManualCommandEvent } from "../shared/run-command";
 import type { ApprovalCounts, EventsQuery, FactoryEventPage, FactoryStartHoldView, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { projectDirectRuns, type BoardRunRow } from "./board-runs-api";
@@ -34,13 +35,16 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 async function dayEvents(deps: OverviewDeps, projectId: string, since: string) {
   const events: FactoryEvent[] = [];
   let before: string | undefined;
-  for (let page = 0; page < 20; page++) {
+  do {
     const result = await deps.events({ scope: { projectId }, since, limit: 200, ...(before ? { before } : {}) });
-    events.push(...result.events);
-    if (!result.nextBefore) return { events, truncated: false };
-    before = result.nextBefore;
-  }
-  return { events, truncated: true };
+    for (const event of result.events) {
+      if (isManualCommandEvent(event)) continue;
+      if (events.length === 4000) return { events, truncated: true };
+      events.push(event);
+    }
+    before = result.nextBefore ?? undefined;
+  } while (before);
+  return { events, truncated: false };
 }
 
 function groupsOf(view: WorkstreamsView, projectId: string, runs: readonly Run[], history: readonly FactoryEvent[], items: readonly WorkItem[]): OverviewGroup[] {

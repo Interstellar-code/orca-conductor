@@ -1,0 +1,6 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - status:
+    - text: /unit passed · exit 0 · \d+[hmsp]+\./
+    - button "See it in Activity →"
+  - button "Open worktree"

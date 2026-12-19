@@ -14,6 +14,7 @@ import type { OrcaAdapter } from "./adapter";
 import { writeAtomic } from "./atomic-write";
 import type { EventLog } from "./event-log";
 import type { FactoryState } from "./factory-state";
+import { roleWaitTiming } from "./role-start-check";
 import { readPause } from "./start-hold";
 import type { Store } from "./store";
 import type { RouteSnapshot, WorkItems } from "./work-items";
@@ -138,7 +139,8 @@ export function createStallWatch({ dir, items, runs, events, state, settings, ad
       const freshRun = runs.get(run.id);
       if (!snapshot || pause.paused || pause.resume || !freshRun || progressSignature(freshRun) !== record.signature) return false;
       const fresh = teamVisit(freshRun, snapshot);
-      if (!fresh) return false;
+      const now = Date.parse(clock());
+      if (!fresh || roleWaitTiming(freshRun, now, now).waiting) return false;
       const minutes = (config.maxNudges + 1) * config.silentMinutes;
       const reason = record.nudges === config.maxNudges
         ? `No progress for ${minutes} min; ${record.nudges} ${record.nudges === 1 ? "nudge" : "nudges"} got no answer.`
@@ -211,18 +213,23 @@ export function createStallWatch({ dir, items, runs, events, state, settings, ad
         const signature = current || !previous ? progressSignature(run) : previous.signature;
         const effective = resolveStallWatch(config ?? undefined);
         const input = { signature, now, watched: !!current, settings: effective, episodeId: randomUUID };
-        let { state: step, action } = stallStep(previous ? { ...previous, nudges: previous.lastNudge } : null, input);
+        const wait = current ? roleWaitTiming(run, previous?.lastTickAt ?? now, now) : undefined;
+        // stallStep already excludes unwatched ticks and worker downtime; don't count the overlap twice.
+        const excluded = current && previous?.watched && now - previous.lastTickAt <= 120_000 ? wait?.excludedMs ?? 0 : 0;
+        let { state: step, action } = stallStep(previous ? { ...previous, nudges: previous.lastNudge,
+          progressAt: previous.progressAt + excluded } : null, input);
         const sameEpisode = previous?.episodeId === step.episodeId;
         let record: RecordState = { ...step, lastNudge: step.nudges, nudges: sameEpisode ? previous!.nudges : 0,
           screenHash: previous?.screenHash ?? {}, unreadable: previous?.unreadable ?? false, escalatedAt: null,
           after: sameEpisode ? previous!.after : progressLabel(run, previous, previous?.progressAt ?? now) };
         records.set(key, record);
         if (!current || !config) continue;
-        if (record.watched && now - record.progressAt >= config.silentMinutes * 30_000 && await screenChanges(run, record)) {
+        if (record.watched && (wait?.waiting || now - record.progressAt >= config.silentMinutes * 30_000) && await screenChanges(run, record)) {
           ({ state: step, action } = stallStep(null, input));
           record = { ...record, ...step, lastNudge: 0, after: undefined };
           records.set(key, record);
         }
+        if (wait?.waiting) continue;
         if (action?.kind === "escalate") {
           if (await escalate(run, record, at, config)) record.escalatedAt = at;
         } else if (action?.kind === "nudge") {
@@ -236,7 +243,9 @@ export function createStallWatch({ dir, items, runs, events, state, settings, ad
             const snapshot = await items.routeSnapshot(run.itemId!);
             const pause = await readPause(state, projectId);
             const fresh = runs.get(run.id);
-            if (!fresh || pause.paused || pause.resume || progressSignature(fresh) !== record.signature || !teamVisit(fresh, snapshot)) {
+            const checkedAt = Date.parse(clock());
+            if (!fresh || pause.paused || pause.resume || progressSignature(fresh) !== record.signature || !teamVisit(fresh, snapshot)
+              || roleWaitTiming(fresh, checkedAt, checkedAt).waiting) {
               delete record.pending;
               continue;
             }

@@ -3,7 +3,7 @@ import { isManualCommandEvent, runCommandRefusalText, runCommandStatusText, type
 
 const status: RunCommandStatus = {
   runId: "R8D3B5E2", invocationId: "invocation", commandId: "unit", name: "unit", from: "runs",
-  state: "running", exitCode: null, durationMs: null, startedAt: null, terminalOpen: false, reason: null,
+  state: "running", exitCode: null, durationMs: null, startedAt: null, terminalOpen: false, reason: null, reasonDetail: null,
   timeoutMinutes: 10, resultEvent: false,
 };
 
@@ -55,6 +55,12 @@ describe("run command views and text", () => {
     ["disabled-untrusted", "Run commands are unavailable until owner verification and recovery are supported."],
   ])("formats %s refusal", (reason, expected) => {
     expect(runCommandRefusalText(reason, "unavailable")).toBe(expected);
+  });
+
+  it("renders persisted host refusal detail after a status round trip", () => {
+    const saved: RunCommandStatus = { ...status, state: "refused", reason: "host", reasonDetail: "Terminal unavailable" };
+    const restored: RunCommandStatus = JSON.parse(JSON.stringify(saved));
+    expect(runCommandStatusText(restored)).toBe("Orca could not open a terminal: Terminal unavailable.");
   });
 
   it("identifies only manual command events", () => {

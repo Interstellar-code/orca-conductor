@@ -18,11 +18,16 @@ import { factoryRoot, type FactoryProject } from "./factory-root";
 import { readFactorySettings, recoverRemovalAudit, removalAuditProjects, updateFactorySettings, type SettingsWriteOptions } from "./factory-settings";
 import type { FactoryWriter } from "./factory-writer";
 import { ReviewError, type registerSettingsReview } from "./settings-review";
+import { WorkLockBusyError } from "./work-lock";
 
 const selector = z.strictObject({ projectId: z.string().min(1).optional(), workspacePath: z.string().refine(isAbsolute).optional() })
   .refine(input => !(input.projectId && input.workspacePath));
 const failure = (code: string, message: string): CommandFailure => ({ ok: false, error: { code, message } });
 const stale = () => new ReviewError("stale", "Factory settings changed. Reload and review the command again.");
+const busy = () => new ReviewError("busy", "Command state is busy. Try again.");
+const unavailableState = () => new ReviewError("command-state-unavailable", "Command state is unavailable. Restore it before running commands.");
+const stateError = (error: unknown) => error instanceof WorkLockBusyError ? busy() : unavailableState();
+const staleRecheck = (error: unknown): never => { throw error instanceof WorkLockBusyError ? busy() : stale(); };
 const invalid = () => new ReviewError("invalid", "Check the command fields and try again.");
 const trusted = (adapter: OrcaAdapter) => adapter.trustedCommandOwner?.() === true;
 
@@ -48,10 +53,14 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
         const config = await readFactorySettings(root);
         if (!config.ok) return failure("file", config.error.message);
         const { revision, settings } = config;
-        const [dependencies, state] = await Promise.all([
-          readCommandDependencies(root, adapter.orca),
-          consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id)),
-        ]);
+        if (results.witnessed) {
+          try { await results.verifiedExecutions(); }
+          catch (error) { return stateError(error).failure(); }
+        }
+        const dependencies = await readCommandDependencies(root, adapter.orca);
+        let state: Awaited<ReturnType<CommandResults["snapshot"]>>;
+        try { state = await (consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id))); }
+        catch (error) { return stateError(error).failure(); }
         await recheck();
         const refs = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);
@@ -63,7 +72,10 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
               ...(row?.guarded && { guarded: row.guarded }), usedBy: commandUses(command.id, refs) };
           }) };
       });
-    } catch (error) { return failure("error", error instanceof Error ? error.message : "Could not read the command history."); }
+    } catch (error) {
+      if (error instanceof WorkLockBusyError) return busy().failure();
+      return failure("error", error instanceof Error ? error.message : "Could not read the command history.");
+    }
   };
 }
 
@@ -148,6 +160,10 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
   projectName: (projectId: string) => Promise<string | undefined>, changed: () => void): ReviewPort {
   const identities = new WeakMap<CommandProposal, Awaited<ReturnType<typeof directory>>>();
   async function inspect(root: string, proposal: CommandProposal) {
+    if (results.witnessed) {
+      try { await results.verifiedExecutions(); }
+      catch (error) { throw stateError(error); }
+    }
     const config = await readFactorySettings(root);
     if (!config.ok) throw new ReviewError("file", config.error.message);
     if (config.revision !== proposal.revision) throw stale();
@@ -174,6 +190,10 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
           const { revision } = command;
           const identity = identities.get(command);
           if (!isDeepStrictEqual(identity, await directory(root))) throw stale();
+          if (results.witnessed) {
+            try { await results.verifiedExecutions(); }
+            catch (error) { throw stateError(error); }
+          }
           await storage.recover({ ok: true, projectId, root });
           const { plan, deps, settings } = await inspect(root, command);
           const removal = !plan.after ? { commandId: plan.id, operationId: randomUUID() } : undefined;
@@ -181,13 +201,13 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
             const result = await updateFactorySettings(root, current => ({ ...current, commands: plan.next }), {
               expectedRevision: revision, audit: { ...storage.audit(projectId), removal },
               async recheck() {
-                await recheck().catch(() => { throw stale(); });
+                await recheck().catch(staleRecheck);
                 const latest = await readCommandDependencies(root, adapter.orca);
                 if (!isDeepStrictEqual(deps, latest)) {
                   planChange(command, settings, latest, !!results.files);
                   throw stale();
                 }
-                await checkRoot().catch(() => { throw stale(); });
+                await checkRoot().catch(staleRecheck);
               },
             });
             if (!result.ok) {
@@ -210,7 +230,11 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
         });
       } catch (error) {
         if (error instanceof ReviewError) throw error;
+        if (error instanceof WorkLockBusyError) throw busy();
         if (error instanceof CommandRefused) throw new ReviewError("in_use", error.message);
+        if (error instanceof Error && error.message === "Command state is unavailable. Restore it before running commands.") {
+          throw new ReviewError("command-state-unavailable", error.message);
+        }
         throw new ReviewError("error", error instanceof Error ? error.message : "Command save failed.");
       }
     },
@@ -225,6 +249,10 @@ const expired = () => new ReviewError("expired", "This command request expired. 
 const notFound = () => failure("not_found", "This command request is not available.");
 function launchError(error: unknown) {
   if (error instanceof ReviewError) return error;
+  if (error instanceof WorkLockBusyError) return busy();
+  if (error instanceof Error && error.message === "Command state is unavailable. Restore it before running commands.") {
+    return new ReviewError("command-state-unavailable", error.message);
+  }
   if (error instanceof CommandRefused) return new ReviewError(error.code, error.message);
   return new ReviewError("error", "Could not verify or start the command.");
 }
@@ -233,8 +261,16 @@ type RunSnapshot = FactoryProject & {
   requestId: string; revision: string; command: FactoryCommand; identity: Awaited<ReturnType<typeof directory>>;
   expiresAt: number; resultPath: string | null; generation: number;
 };
+export type RunCommandReview = {
+  projectId: string; root: string; requestId: string; revision: string; command: FactoryCommand; cwd: string; expiresAt: number;
+  authorized(): boolean;
+  decide(approve: boolean, stillAuthorized: () => boolean): Promise<CommandRunDecision>;
+  refuse(reason: string): void;
+};
 type PendingRun = {
-  snapshot: RunSnapshot; board: string; tokens: Map<string, string>; clear(): void;
+  snapshot: RunSnapshot; board: string; tokens: Map<string, string>; clear(): void; kind: "settings";
+} | {
+  snapshot: RunCommandReview; tokens: Map<string, string>; clear(): void; kind: "run";
 };
 type BoardRequest = { board: string; projectId: string; status: CommandRunStatus };
 
@@ -249,7 +285,8 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
   function refuse(entry: PendingRun, reason: string) {
     const { requestId, projectId } = entry.snapshot;
     entry.clear();
-    records.set(requestId, { board: entry.board, projectId, status: { state: "refused", reason } });
+    if (entry.kind === "run") entry.snapshot.refuse(reason);
+    else records.set(requestId, { board: entry.board, projectId, status: { state: "refused", reason } });
     reserved.delete(projectId);
     changed();
   }
@@ -319,6 +356,10 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     try {
       const project = await factoryRoot(adapter, { projectId });
       if (!project.ok) throw new ReviewError("no-project", project.error.message);
+      if (results.witnessed) {
+        try { await results.verifiedExecutions(); }
+        catch (error) { throw stateError(error); }
+      }
       const identity = Object.freeze(await directory(project.root));
       const command = await withCommandReferences(project.root, async checkRoot => {
         await storage.recover(project);
@@ -334,7 +375,7 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
       const snapshot: RunSnapshot = Object.freeze({ ...project, requestId, revision, identity, command, expiresAt, generation, resultPath });
       const timeout = setTimeout(() => refuse(entry, "expired"), expiresAt - Date.now());
       timeout.unref?.();
-      const entry: PendingRun = { snapshot, board, tokens: new Map(), clear() {
+      const entry: PendingRun = { kind: "settings", snapshot, board, tokens: new Map(), clear() {
         clearTimeout(timeout);
         pending.delete(projectId);
         entry.tokens.clear();
@@ -347,21 +388,32 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     finally { abort(); }
   });
 
-  const preview = panels.handle("api.pendingCommandRun", async (input, context): Promise<CommandRunPreview | null> => {
+  const preview = panels.handle("api.pendingCommandRun", async (input, context): Promise<CommandRunPreview | CommandFailure | null> => {
     const sidebar = panelId(context?.panel);
     if (!sidebar || !fromPanel(context) || !z.strictObject({}).safeParse(input).success || !authority() || !pending.size) return null;
     const project = await factoryRoot(adapter);
     if (!project.ok || await allProjects()) return null;
     const entry = pending.get(project.projectId);
     if (!entry) return null;
-    const { requestId, projectId, command, identity, resultPath, expiresAt, root } = entry.snapshot;
+    if (entry.kind === "settings" && results.witnessed) {
+      try { await results.verifiedExecutions(); }
+      catch (error) {
+        if (error instanceof WorkLockBusyError) return busy().failure();
+        refuse(entry, "command-state-unavailable");
+        return null;
+      }
+    }
+    if (entry.kind === "run" && !entry.snapshot.authorized()) { refuse(entry, "unauthorized"); return null; }
+    const { requestId, projectId, command, expiresAt, root } = entry.snapshot;
     if (!authority()) return null;
     if (expiresAt <= Date.now()) { refuse(entry, "expired"); return null; }
     if (root !== project.root) { refuse(entry, "bad-path"); return null; }
     const token = randomUUID();
     entry.tokens.set(sidebar, token);
     const { name, line, scope, timeoutMinutes } = command;
-    return { requestId, projectId, token, expiresAt, name, line, scope, timeoutMinutes, cwd: identity.cwd, resultPath };
+    const cwd = entry.kind === "run" ? entry.snapshot.cwd : entry.snapshot.identity.cwd;
+    const resultPath = entry.kind === "run" ? null : entry.snapshot.resultPath;
+    return { requestId, projectId, token, expiresAt, name, line, scope, timeoutMinutes, cwd, resultPath };
   });
 
   // Called synchronously by the owner registry. No await between matching the caller and consuming all tokens.
@@ -369,7 +421,29 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     const { projectId, requestId, token, approve } = answer;
     const entry = pending.get(projectId);
     if (!authority() || !entry || entry.snapshot.requestId !== requestId || entry.tokens.get(sidebar) !== token) return null;
+    if (entry.kind === "run" && !entry.snapshot.authorized()) { refuse(entry, "unauthorized"); return null; }
     entry.clear();
+    if (entry.kind === "run") {
+      const claimedGeneration = generation;
+      const stillAuthorized = () => generation === claimedGeneration && authority()
+        && Date.now() < entry.snapshot.expiresAt && entry.snapshot.authorized();
+      return async (): Promise<CommandRunDecision> => {
+        try {
+          checkAuthority(entry.snapshot.expiresAt);
+          await current({ ok: true, projectId: entry.snapshot.projectId, root: entry.snapshot.root });
+          checkAuthority(entry.snapshot.expiresAt);
+          if (!stillAuthorized()) throw unavailable();
+          return await entry.snapshot.decide(approve, stillAuthorized);
+        } catch (error) {
+          const { code, message } = launchError(error);
+          entry.snapshot.refuse(code);
+          return { ok: false, code, error: message };
+        } finally {
+          reserved.delete(projectId);
+          changed();
+        }
+      };
+    }
     const { snapshot } = entry;
     const record = records.get(requestId)!;
     return async (): Promise<CommandRunDecision> => {
@@ -383,6 +457,10 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
         }
         const accepted = await withCommandReferences(snapshot.root, async () => {
           await revalidate(snapshot);
+          if (results.witnessed) {
+            try { await results.verifiedExecutions(); }
+            catch (error) { throw stateError(error); }
+          }
           await storage.recover(snapshot);
           return manual.runCommandManual({ projectId, requestId, command: snapshot.command, cwd: snapshot.identity.cwd,
             resultPath: snapshot.resultPath, beforeLaunch: async verifyTarget => { await revalidate(snapshot, verifyTarget); return true; } });
@@ -413,8 +491,10 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     const found = lookup(input, context?.panel);
     if (!found) return notFound();
     const { record, requestId } = found;
-    if (record.status.state === "running") return await manual.status(requestId) ?? notFound();
-    return record.status;
+    try {
+      if (results.witnessed) await results.verifiedExecutions();
+      return record.status.state === "running" ? await manual.status(requestId) ?? notFound() : record.status;
+    } catch (error) { return stateError(error).failure(); }
   });
   const cancel = panels.handle("api.cancelCommandRun", (input, context) => {
     const found = lookup(input, context?.panel);
@@ -423,7 +503,22 @@ export function registerCommandRuns(adapter: OrcaAdapter, results: CommandResult
     refuse(entry, "cancelled");
     return { ok: true };
   });
-  return { owner, invalidate, stop() {
+  function enqueueRun(review: RunCommandReview): boolean {
+    if (!authority() || !review.authorized() || review.expiresAt <= Date.now() || reserved.has(review.projectId)) return false;
+    const snapshot: RunCommandReview = Object.freeze({ ...review, command: Object.freeze({ ...review.command }) });
+    reserved.add(snapshot.projectId);
+    const timeout = setTimeout(() => refuse(entry, "expired"), snapshot.expiresAt - Date.now());
+    timeout.unref?.();
+    const entry: PendingRun = { kind: "run", snapshot, tokens: new Map(), clear() {
+      clearTimeout(timeout);
+      pending.delete(snapshot.projectId);
+      entry.tokens.clear();
+    } };
+    pending.set(snapshot.projectId, entry);
+    changed();
+    return true;
+  }
+  return { owner, invalidate, enqueueRun, stop() {
     stopped = true;
     for (const abort of inspecting) abort();
     for (const entry of pending.values()) refuse(entry, "expired");

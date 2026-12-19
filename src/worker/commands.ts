@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { commandTimedOut, commandVerdict, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
 import { resolveCommand, type FactoryCommand } from "../shared/factory-settings";
@@ -7,6 +8,10 @@ import { CommandLaunchRejected, type OrcaAdapter } from "./adapter";
 import { resultTarget, type CommandResultFiles } from "./command-result-file";
 import { readFactorySettings, type FactorySettingsErrorCode } from "./factory-settings";
 import { WorkLockBusyError } from "./work-lock";
+
+export class RoleAdmissionCancelled extends Error {
+  constructor() { super("Role command admission cancelled before dispatch."); }
+}
 
 export class CommandStartDeferred extends Error {
   constructor(private cancelPrepared?: () => Promise<void>, private readonly persistRole?: (work: () => Promise<void>) => Promise<void>) {
@@ -60,11 +65,64 @@ export const commandClaimSchema = z.discriminatedUnion("kind", [
 ]);
 export type CommandClaim = z.infer<typeof commandClaimSchema>;
 
+/** Immutable inputs frozen before a receiptless command can be dispatched. */
+export const reserveBindingSchema = z.strictObject({
+  version: z.literal(1),
+  context: commandContextSchema,
+  claim: commandClaimSchema.refine((claim): claim is Extract<CommandClaim, { kind: "engine" }> => claim.kind === "engine"),
+  cwd: id.refine(isAbsolute),
+  token: id.regex(/^[a-zA-Z0-9_-]+$/),
+  target: z.strictObject({
+    command: id,
+    line: id,
+    configRevision: id,
+    resultFile: commandHandleSchema.shape.resultLocator.unwrap().extend({
+      base: id.refine(isAbsolute),
+      segments: z.array(id.refine(value => value !== "." && value !== ".." && !/[\\/\0]/.test(value))).min(1),
+    }).optional(),
+  }),
+}).refine(({ context, target }) => context.actor === "conductor" && !context.from
+  && (context.trigger === "block" || context.trigger === "exit")
+  && target.command === context.commandId
+  && (!target.resultFile || context.resultPolicy === "configured"));
+export type ReserveBinding = z.infer<typeof reserveBindingSchema>;
+
+export const recoveryBindingSchema = reserveBindingSchema.safeExtend({ generation: id });
+export type RecoveryBinding = z.infer<typeof recoveryBindingSchema>;
+export const commandObservationSchema = z.strictObject({
+  exitCode: z.int().nullable(), timedOut: z.boolean(), durationMs: z.number().nonnegative(), completedAt: z.iso.datetime(),
+  fileVerdict: z.enum(["pass", "fail", "unclear"]).optional(), summary: z.string().max(2000).optional(),
+});
+export const recoveryOutcomeSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("terminated"), finalEvidenceAbsent: z.literal(true) }),
+  z.strictObject({ kind: z.literal("result"), result: commandObservationSchema }),
+]);
+export function matchesRecoveryResult(binding: RecoveryBinding, result: CommandResult): boolean {
+  return binding.target.resultFile ? result.fileVerdict !== undefined : result.fileVerdict === undefined && result.summary === undefined;
+}
+export function recoveryOperationId({ context, claim }: ReserveBinding): string {
+  return JSON.stringify(["command-recovery", context.projectId, claim.itemId, claim.effectId, claim.visit, context.invocationId]);
+}
+export const recoveryAckSchema = z.strictObject({
+  version: z.literal(1), binding: recoveryBindingSchema, outcome: recoveryOutcomeSchema, operationId: id,
+}).refine(({ binding, outcome, operationId }) => operationId === recoveryOperationId(binding)
+  && (outcome.kind !== "result" || matchesRecoveryResult(binding, outcome.result)));
+export type RecoveryAck = z.infer<typeof recoveryAckSchema>;
+
 type CommandInput = { path: string; projectRoot: string; beforeLaunch?: (verifyTarget?: () => Promise<void>) => Promise<boolean>; keepTerminal?: "on-fail" } & (
   { commandId: string; workstream?: string; oneOff?: never; context?: CommandContext; checked?: FactoryCommand; claim?: CommandClaim;
     resultPath?: string | null; onDispatch?: () => void }
-  | { oneOff: string; commandId?: never; context?: never; checked?: never }
+  | { oneOff: string; commandId?: never; context?: CommandContext; checked?: never }
 );
+
+type CommandHandoff = {
+  dispatch(): Promise<void>;
+  authorized(): boolean;
+  accepted(handle: CommandHandle): Promise<void>;
+  reserveTarget?(target: string): Promise<void>;
+  token?: string;
+  launch?(path: string, line: string, title: string): Promise<string>;
+};
 
 interface Hooks {
   files?: CommandResultFiles;
@@ -121,12 +179,61 @@ export class CommandRunner {
     return handle;
   }
 
-  private async launch(input: CommandInput, invoking: () => void): Promise<CommandHandle> {
+  /** The caller owns the admission lease through durable dispatch and receipt publication. */
+  async startAdmitted(input: CommandInput & { commandId: string; context: CommandContext; checked: FactoryCommand }, transaction: CommandHandoff): Promise<CommandHandle> {
+    if (input.context.commandId !== input.commandId || input.context.trigger !== "manual"
+      || input.context.resultPolicy !== "exit-only" || input.checked.id !== input.commandId) throw new Error("Invalid run command admission.");
+    return this.handoff(input, transaction);
+  }
+
+  async startAdmittedFlow(input: CommandInput & { context: CommandContext }, transaction: CommandHandoff): Promise<CommandHandle> {
+    if ((input.context.trigger !== "block" && input.context.trigger !== "exit")
+      || (input.commandId === undefined ? input.context.resultPolicy !== "exit-only" : input.context.commandId !== input.commandId)) {
+      throw new Error("Invalid automated command admission.");
+    }
+    return this.handoff(input, transaction);
+  }
+
+  async startAdmittedRoleHandoff(input: CommandInput & { context: CommandContext }, transaction: CommandHandoff): Promise<CommandHandle> {
+    if (input.context.trigger !== "rolestart" || input.commandId !== input.context.commandId) throw new Error("Invalid role command admission.");
+    return this.handoff(input, transaction);
+  }
+
+  /** The injected host uses the exact reserved binding; no terminal receipt is manufactured. */
+  async dispatchRecoverableFlow(input: CommandInput & { context: CommandContext }, transaction: {
+    claim: ReserveBinding["claim"];
+    reserveTarget(target: string): Promise<void>;
+    prepare(binding: ReserveBinding): Promise<RecoveryBinding>;
+    dispatch(binding: RecoveryBinding): Promise<void>;
+    launch(binding: RecoveryBinding): Promise<void>;
+    authorized(): boolean;
+  }): Promise<void> {
+    await this.launch(input, () => {}, {
+      reserveTarget: transaction.reserveTarget,
+      authorized: transaction.authorized,
+      dispatch: async () => { throw new Error("Unbound recovery dispatch."); },
+      accepted: async () => { throw new Error("Unexpected recovery receipt."); },
+    }, transaction);
+  }
+
+  private async handoff(input: CommandInput, transaction: CommandHandoff): Promise<CommandHandle> {
+    const handle = await this.launch(input, () => {}, transaction);
+    await transaction.accepted(handle);
+    return handle;
+  }
+
+  private async launch(input: CommandInput, invoking: () => void, transaction?: CommandHandoff): Promise<CommandHandle>;
+  private async launch(input: CommandInput & { context: CommandContext }, invoking: () => void, transaction: CommandHandoff,
+    recovery: Parameters<CommandRunner["dispatchRecoverableFlow"]>[1]): Promise<void>;
+  private async launch(input: CommandInput, invoking: () => void, transaction?: CommandHandoff,
+    recovery?: Parameters<CommandRunner["dispatchRecoverableFlow"]>[1]): Promise<CommandHandle | void> {
     const { path, projectRoot, commandId, context, keepTerminal } = input;
     let line: string;
     let title: string;
     let timeoutMinutes: number;
     let resultLocator: CommandHandle["resultLocator"];
+    const config = recovery || (commandId !== undefined && !input.checked) ? await readFactorySettings(projectRoot) : undefined;
+    if (config && !config.ok) throw new CommandRefused(config.error.code, commandId ?? "", config.error.message);
     const preparationFailed = (error: unknown): never => {
       if (error instanceof WorkLockBusyError && context && context.trigger !== "manual"
         && input.commandId !== undefined && this.hooks.cancelPrepared) {
@@ -143,18 +250,17 @@ export class CommandRunner {
       let command = input.checked;
       if (command && (context?.trigger !== "manual" || command.id !== commandId)) throw new Error("Invalid checked command.");
       if (!command) {
-        const config = await readFactorySettings(projectRoot);
-        if (!config.ok) throw new CommandRefused(config.error.code, commandId, config.error.message);
-        command = resolveCommand(config.settings.commands, commandId, input.workstream ?? "");
+        command = resolveCommand(config!.settings.commands, commandId, input.workstream ?? "");
       }
       if (!command) throw new CommandRefused("unknown-command", commandId, "Command is not defined for this workstream.");
       if (command.resultFile && context?.resultPolicy !== "exit-only") {
-        if (!context || !this.files || !this.hooks.reserveTarget || !this.hooks.ownsTarget) {
+        const reserve = transaction ? transaction.reserveTarget : context && this.hooks.reserveTarget?.bind(this.hooks, context);
+        if (!context || !this.files || !reserve || !this.hooks.ownsTarget) {
           throw new CommandRefused("file-unavailable", commandId, "Command result files are unavailable.");
         }
         try {
           resultLocator = await this.files.prepare(context, path, input.resultPath,
-            target => this.hooks.reserveTarget!(context, target).catch(preparationFailed));
+            target => reserve(target).catch(preparationFailed));
         } catch (error) {
           if (error instanceof CommandRefused || error instanceof CommandStartDeferred) throw error;
           throw new CommandRefused("file-unavailable", commandId, "The command result file could not be prepared safely.");
@@ -162,9 +268,26 @@ export class CommandRunner {
       }
       ({ line, name: title, timeoutMinutes } = command);
     }
-    const token = randomUUID();
+    if (recovery) {
+      if (!context || !config?.ok || input.checked || (commandId !== undefined && commandId !== context.commandId)) {
+        throw new Error("Recovery requires exact resolved command settings.");
+      }
+      if (resultLocator) await this.files!.verify(context, resultLocator);
+      const binding = reserveBindingSchema.parse({ version: 1, context, claim: recovery.claim, cwd: path,
+        token: context.invocationId, target: { command: context.commandId, line, configRevision: config.revision,
+          ...(resultLocator && { resultFile: resultLocator }) } });
+      const prepared = recoveryBindingSchema.parse(await recovery.prepare(binding));
+      const { generation: _, ...reserved } = prepared;
+      if (!isDeepStrictEqual(binding, reserved)) throw new Error("Recovery reservation changed.");
+      if (!recovery.authorized()) throw new Error("Recovery launch authorization expired.");
+      await recovery.dispatch(prepared);
+      if (!recovery.authorized()) throw new Error("Recovery launch authorization expired after fencing.");
+      return recovery.launch(prepared);
+    }
+    const token = transaction?.token ?? randomUUID();
     const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"));
-    if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
+    if (transaction) await transaction.dispatch();
+    else if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
     const verify = context && resultLocator ? () => this.files!.verify(context, resultLocator) : undefined;
     let checked = false;
     if (input.beforeLaunch && !await input.beforeLaunch(verify ? async () => { await verify(); checked = true; } : undefined)) {
@@ -173,8 +296,9 @@ export class CommandRunner {
     if (verify && !checked) await verify();
     const startedAt = this.now();
     if (input.commandId !== undefined) input.onDispatch?.();
+    if (transaction && !transaction.authorized()) throw new CommandRefused("launch-cancelled", commandId ?? "", "Command authorization expired.");
     invoking();
-    const terminalId = await this.adapter.runInTerminal(path, wrapped, title);
+    const terminalId = transaction?.launch ? await transaction.launch(path, wrapped, title) : await this.adapter.runInTerminal(path, wrapped, title);
     return { terminalId, token, line, startedAt, timeoutMinutes, ...(context && { context }), ...(keepTerminal && { keepTerminal }),
       ...(resultLocator && { resultLocator }) };
   }

@@ -223,6 +223,15 @@ describe("factory event log", () => {
     expect(await events.countItem(itemId, { allProjects: true }, include)).toBe(3);
   });
 
+  it("counts run events across months, including itemless events and project scope", async () => {
+    await events.append(eventInput({ runId: "R11111111", projectId: "app" }), T1);
+    await events.append(eventInput({ runId: "R11111111", itemId: "W00000001", projectId: "app" }), NEXT_MONTH);
+    await events.append(eventInput({ runId: "R11111111", projectId: "other" }), NEXT_MONTH);
+    await events.append(eventInput({ runId: "R22222222", projectId: "app" }), NEXT_MONTH);
+    expect(await events.countRun("R11111111", { projectId: "app" }, () => true)).toBe(2);
+    expect(await events.countRun("R11111111", { allProjects: true }, () => true)).toBe(3);
+  });
+
   it("filters by itemId, runId and kind, rejects unknown before, and pages from a filtered-out valid cursor", async () => {
     const older = await events.append(eventInput({ kind: "team", itemId: "W00000001", runId: "R11111111", text: "Older" }), T1);
     const cursor = await events.append(eventInput({ kind: "github", itemId: "W00000002", runId: "R22222222", text: "Middle" }), T2);

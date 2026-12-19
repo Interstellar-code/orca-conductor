@@ -21,6 +21,8 @@ import { createCommandResultFiles } from "../src/worker/command-result-file";
 import { CommandResults } from "../src/worker/command-results";
 import { commandReader, commandReviews, commandStorage, registerCommandRuns } from "../src/worker/commands-api";
 import { CommandRunner } from "../src/worker/commands";
+import { createRunCommands } from "../src/worker/run-command";
+import type { Run } from "../src/shared/collab";
 import { EventLog } from "../src/worker/event-log";
 import { factoryRoot } from "../src/worker/factory-root";
 import * as config from "../src/worker/factory-settings";
@@ -29,6 +31,7 @@ import { registerSettingsReview, settingsReviewChanges } from "../src/worker/set
 import { StageRunner } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { acquireWorkLock } from "../src/worker/work-lock";
 
 const at = "2026-03-01T10:00:00.000Z";
 const line = "  printf '%s\\n' \"it's ready\"\n\n  printf 'done\\n'  ";
@@ -110,7 +113,8 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     checkouts: async () => Object.values(roots), verifyRun: async () => false,
   }) : undefined;
   if (fileMode && !files) throw new Error("Verified test child unavailable.");
-  const results = new CommandResults(ns, () => Date.now(), dir, files);
+  const results = new CommandResults(ns, () => Date.now(), dir, files, { bootstrap: async () => true });
+  if (!restarting) await results.initialize();
   const runner = new CommandRunner(adapter, () => Date.now(), results);
   const change = vi.fn();
   const manual = new ManualCommands(results, runner, writer, change);
@@ -188,7 +192,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     terminalId: null, workspaceId: null, userDataPath: null, cwd: root });
   return { root, second, ns, roots, call, view, reads, request, preview, expectPreview, respond, status, propose, reviewAnswer,
     commandProposal, adapter, terminal, terminalAlive, output, trust, results, runner, manual, storage, events, get, set, list, api,
-    cli, registry, clientRequest, change, scope,
+    cli, registry, clientRequest, change, scope, runs,
     focus: (projectId: keyof typeof roots) => { focus = projectId; }, all: (value: boolean) => { all = value; },
     trustAs: (value: boolean) => { trusted = value; },
     close() { review.stop(); runs.stop(); manual.stop(); registry.dispose(); },
@@ -225,6 +229,122 @@ async function remember(commandId: string, projectId = "a") {
   return h.results.lastResult(projectId, commandId);
 }
 
+it.each(["no-proof", "lost"] as const)("refuses removal review with %s journal and a held command", async kind => {
+  const proposal = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
+  const before = await bytes(h.root);
+  const context = { invocationId: randomUUID(), projectId: "a", commandId: unit.id, trigger: "block" as const,
+    actor: "conductor" as const, resultPolicy: "exit-only" as const };
+  await h.results.reserve(context);
+  await h.results.dispatch(context);
+  await h.results.startFailed(context, false, true);
+  if (kind === "lost") await rm(join(h.ns, "command-results.json"));
+  else vi.spyOn(h.results, "verifiedExecutions").mockRejectedValue(new Error("No independent proof"));
+  expect(await h.propose(proposal).done).toMatchObject(refused("command-state-unavailable"));
+  expect(await bytes(h.root)).toBe(before);
+  if (kind === "lost") await expect(readFile(join(h.ns, "command-results.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(h.terminal).not.toHaveBeenCalled();
+});
+
+it("refuses removal if command currency is lost after sidebar review", async () => {
+  const proposal = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
+  const before = await bytes(h.root);
+  const pending = h.propose(proposal);
+  const review = await pending.preview();
+  await rm(join(h.ns, "command-results.json"));
+  expect(await h.reviewAnswer(review)).toMatchObject(refused("command-state-unavailable"));
+  expect(await pending.done).toMatchObject(refused("command-state-unavailable"));
+  expect(await bytes(h.root)).toBe(before);
+  await expect(readFile(join(h.ns, "command-results.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(h.terminal).not.toHaveBeenCalled();
+});
+
+it("blocks Settings reads, previews and approval when witnessed command state disappears", async () => {
+  const view = await h.view();
+  const requested = await h.request();
+  const preview = await h.expectPreview();
+  await rm(join(h.ns, "command-results.json"));
+  expect(await h.reads({ projectId: "a" })).toMatchObject(refused("command-state-unavailable"));
+  expect(await h.call("commandRunStatus", { projectId: "a", requestId: preview.requestId })).toMatchObject(refused("command-state-unavailable"));
+  expect(await h.respond(preview)).toMatchObject({ ok: false, code: "command-state-unavailable" });
+  expect(h.terminal).not.toHaveBeenCalled();
+  expect(await h.call("requestCommandRun", requestInput("a", view.revision))).toMatchObject(refused("command-state-unavailable"));
+  expect(await h.preview()).toBeNull();
+  expect(requested).toEqual({ requestId: preview.requestId });
+});
+
+it("reports Settings lock contention without cancelling a pending preview", async () => {
+  const { revision } = await h.view();
+  const proposal = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
+  const withLock = async (check: () => Promise<void>) => {
+    const lock = await acquireWorkLock(h.ns, { stateRoot: dirname(h.ns) });
+    try { await check(); } finally { await lock.release(); }
+  };
+  const busy = { ok: false, error: { code: "busy", message: "Command state is busy. Try again." } };
+  await withLock(async () => {
+    expect(await h.reads({ projectId: "a" })).toEqual(busy);
+    expect(await h.call("requestCommandRun", requestInput("a", revision))).toEqual(busy);
+    expect(await h.propose(proposal).done).toEqual(busy);
+  });
+  expect(await h.reads({ projectId: "a" })).toMatchObject({ ok: true, revision });
+  await h.request();
+  const preview = await h.expectPreview();
+  await withLock(async () => {
+    expect(await h.status(preview)).toEqual(busy);
+    expect(await h.preview()).toEqual(busy);
+  });
+  expect(await h.status(preview)).toEqual({ state: "pending" });
+  await withLock(async () => {
+    expect(await h.respond(preview)).toEqual({ ok: false, code: "busy", error: busy.error.message });
+  });
+  expect(await h.status(preview)).toEqual({ state: "refused", reason: "busy" });
+  expect(h.terminal).not.toHaveBeenCalled();
+  const before = await bytes(h.root);
+  const pending = h.propose(proposal);
+  const review = await pending.preview();
+  await withLock(async () => {
+    expect(await h.reviewAnswer(review)).toEqual(busy);
+    expect(await pending.done).toEqual(busy);
+  });
+  expect(await bytes(h.root)).toBe(before);
+  const fresh = h.propose(proposal);
+  expect(await h.reviewAnswer(await fresh.preview())).toMatchObject({ ok: true });
+  expect(await fresh.done).toMatchObject({ ok: true });
+});
+
+it("reports busy if the Settings launch reservation contends after approval checks", async () => {
+  await h.request();
+  const preview = await h.expectPreview();
+  const reserve = h.results.reserveSettings.bind(h.results);
+  const contention = vi.spyOn(h.results, "reserveSettings").mockImplementationOnce(async (...args) => {
+    const lock = await acquireWorkLock(h.ns, { stateRoot: dirname(h.ns) });
+    try { return await reserve(...args); } finally { await lock.release(); }
+  });
+  expect(await h.respond(preview)).toMatchObject({ ok: false, code: "busy" });
+  expect(contention).toHaveBeenCalledOnce();
+  expect(await h.status(preview)).toEqual({ state: "refused", reason: "busy" });
+  expect(await h.respond(preview)).toMatchObject({ ok: false, code: "unauthorized" });
+  expect(h.terminal).not.toHaveBeenCalled();
+  expect(await h.results.verifiedExecutions()).toEqual([]);
+  await h.request();
+  expect(await h.respond(await h.expectPreview())).toMatchObject({ ok: true });
+  expect(h.terminal).toHaveBeenCalledOnce();
+});
+
+it("does not turn command save recheck contention into a stale revision", async () => {
+  const before = await bytes(h.root);
+  const pending = h.propose(await h.commandProposal("a", { kind: "edit", id: unit.id, expect: unit, value: { ...unit, name: "Unit checks" } }));
+  const review = await pending.preview();
+  h.scope.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+    // The audited save holds work.lock when it rechecks scope.
+    const lock = await acquireWorkLock(h.ns, { stateRoot: dirname(h.ns) });
+    await lock.release();
+    return false;
+  });
+  expect(await h.reviewAnswer(review)).toMatchObject(refused("busy"));
+  expect(await pending.done).toMatchObject(refused("busy"));
+  expect(await bytes(h.root)).toBe(before);
+});
+
 async function namespaceSnapshot(ns: string) {
   return Promise.all((await readdir(ns)).sort().map(async name => {
     const path = join(ns, name);
@@ -233,6 +353,342 @@ async function namespaceSnapshot(ns: string) {
   }));
 }
 
+describe("run command sidebar review", () => {
+  const discovery = { available: () => true, find: async () => null, launch: (_identity: unknown, path: string, line: string, title: string) => h.adapter.runInTerminal(path, line, title),
+    terminate: async () => {}, terminated: async () => false };
+  it("persists sidebar decline and expires an orphaned proposal on restart", async () => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const changed = vi.fn();
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter),
+      writer: new FactoryWriter(items, h.events, () => at), changed,
+      discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const operationId = randomUUID();
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId })).toMatchObject({ ok: true });
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: operationId, state: "pending-approval" } });
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId })).toMatchObject(refused("busy"));
+    await service.recover();
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: operationId, state: "pending-approval" } });
+    const preview = await h.expectPreview();
+    expect(await h.respond(preview, false)).toMatchObject({ ok: true, declined: true });
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: operationId, state: "declined" } });
+    expect(changed).toHaveBeenCalledTimes(2);
+    const failed = randomUUID();
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId: failed })).toMatchObject({ ok: true });
+    const failingPreview = await h.expectPreview();
+    vi.spyOn(results, "settleRunProposal").mockRejectedValueOnce(new Error("journal unavailable"));
+    expect(await h.respond(failingPreview, false)).toMatchObject({ ok: false, code: "command-state-unavailable" });
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: failed, state: "pending-approval" } });
+    await service.recover();
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: failed, state: "declined" } });
+    const next = randomUUID();
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId: next })).toMatchObject({ ok: true });
+    const restarted = createRunCommands({ adapter: h.adapter, store, items, results, changed });
+    await restarted.recover();
+    expect(await restarted.status({ runId: run.id })).toMatchObject({ status: { invocationId: next, state: "expired" } });
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it.each(["enqueue", "preview", "claim", "dispatch"] as const)("rejects revoked capability at %s", async boundary => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    let available = true;
+    const capability = { ...discovery, available: () => available };
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter), discovery: capability,
+      writer: new FactoryWriter(items, h.events, () => at), review: { trusted: () => true, generation: () => 1,
+        enqueue: snapshot => { if (boundary === "enqueue") available = false; return h.runs.enqueueRun(snapshot); } } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const query = { runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId: randomUUID() };
+    const proposed = await service.propose(query);
+    if (boundary === "enqueue") {
+      expect(proposed).toMatchObject(refused("busy"));
+      expect(await h.preview()).toBeNull();
+    } else {
+      expect(proposed).toMatchObject({ ok: true });
+      if (boundary === "preview") {
+        available = false;
+        expect(await h.preview()).toBeNull();
+      } else {
+        const preview = await h.expectPreview();
+        if (boundary === "claim") available = false;
+        else vi.spyOn(results, "dispatch").mockImplementationOnce(async (...args) => {
+          await CommandResults.prototype.dispatch.apply(results, args);
+          available = false;
+        });
+        expect(await h.respond(preview)).toMatchObject({ ok: false });
+      }
+    }
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it("preserves the accepted operation when distinct proposals race on one run", async () => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter),
+      writer: new FactoryWriter(items, h.events, () => at), discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const operations = [randomUUID(), randomUUID()];
+    const proposals = await Promise.all(operations.map(operationId => service.propose({ runId: run.id, commandId: unit.id,
+      expectedRevision: menu.menu.revision!, operationId })));
+    expect(proposals.filter(result => result.ok)).toHaveLength(1);
+    const accepted = operations[proposals.findIndex(result => result.ok)]!;
+    expect(await h.respond(await h.expectPreview())).toMatchObject({ ok: true, invocationId: accepted });
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: accepted, state: "running" } });
+    expect(h.terminal).toHaveBeenCalledOnce();
+    const [row] = await results.verifiedExecutions();
+    await results.finish(row!.context, { exitCode: 0, timedOut: false, durationMs: 1 }, "passed");
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: accepted, state: "passed" } });
+  });
+
+  it("rejects a delayed proposal without replacing a running command", async () => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const entered = barrier();
+    const resume = barrier();
+    const proposeRun = results.proposeRun.bind(results);
+    const first = randomUUID(), second = randomUUID();
+    vi.spyOn(results, "proposeRun").mockImplementation(async (projectId, status) => {
+      if (status.invocationId === second) { entered.release(); await resume.reached; }
+      return proposeRun(projectId, status);
+    });
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter),
+      writer: new FactoryWriter(items, h.events, () => at), discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const query = { runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision };
+    const delayed = service.propose({ ...query, operationId: second });
+    await entered.reached;
+    expect(await service.propose({ ...query, operationId: first })).toMatchObject({ ok: true });
+    expect(await h.respond(await h.expectPreview())).toMatchObject({ ok: true, invocationId: first });
+    resume.release();
+    expect(await delayed).toMatchObject(refused("busy"));
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: first, state: "running" } });
+    const [row] = await results.verifiedExecutions();
+    await results.finish(row!.context, { exitCode: 0, timedOut: false, durationMs: 1 }, "passed");
+    if (!row!.handle) throw new Error("Missing run receipt");
+    await results.markRunTerminalClosed(row!.context, row!.handle);
+    await service.recoverEvents();
+    await items.withFlowLock(async (_save, lease) => {
+      if (!lease || !row!.handle) throw new Error("Missing run receipt");
+      expect(await results.releaseRun(row!.context, row!.handle, async () => true, lease)).toBe(true);
+    });
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: first, state: "passed" } });
+    expect(h.terminal).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the original approval live after a duplicate operation retry", async () => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter),
+      writer: new FactoryWriter(items, h.events, () => at), discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const query = { runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId: randomUUID() };
+    expect(await service.propose(query)).toMatchObject({ ok: true });
+    expect(await service.propose(query)).toMatchObject(refused("busy"));
+    await service.recover();
+    const preview = await h.expectPreview();
+    expect(await h.respond(preview)).toMatchObject({ ok: true, invocationId: query.operationId });
+    expect(h.terminal).toHaveBeenCalledOnce();
+    expect(await service.status({ runId: run.id })).toMatchObject({ status: { invocationId: query.operationId, state: "running" } });
+  });
+
+  it.each(["stopped", "inactive", "missing"] as const)("refuses %s after sidebar preview", async state => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    let current: Run | undefined = run;
+    const store = { readReservedRun: async () => current, withActiveRun: async (_id: string, work: (r: Run) => unknown) => {
+      if (!current || current.status !== "active" || current.stop) throw new Error("Run is no longer active.");
+      return work(current);
+    } } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const writer = new FactoryWriter(items, h.events, () => at);
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter, Date.now), writer,
+      discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId: randomUUID() })).toMatchObject({ ok: true });
+    const preview = await h.expectPreview();
+    current = state === "missing" ? undefined : state === "inactive" ? { ...run, status: "closed" } : { ...run, stop: {} as Run["stop"] };
+    expect(await h.respond(preview)).toMatchObject({ ok: false, code: "ended" });
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it.each(["busy", "held", "command-state-unavailable", "removal", "consumed"] as const)("refuses %s through sidebar preview and claim", async reason => {
+    const cwd = join(h.root, "worktree");
+    await mkdir(cwd);
+    vi.spyOn(h.adapter, "listWorkspaces").mockResolvedValue([{ id: "a::run", projectId: "a", kind: "worktree", hostId: "local", path: cwd }] as never);
+    const run = { id: "R00000001", status: "active", workspaceId: "a::run", projectId: "a" } as Run;
+    const store = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (r: Run) => unknown) => work(run) } as unknown as Store;
+    const items = new WorkItems(h.ns, { stateRoot: dir });
+    const results = new CommandResults(h.ns, Date.now, dir, undefined, { bootstrap: async () => true });
+    await results.initialize();
+    const writer = new FactoryWriter(items, h.events, () => at);
+    const service = createRunCommands({ adapter: h.adapter, store, items, results, runner: new CommandRunner(h.adapter, Date.now), writer,
+      discovery, review: { trusted: () => true, generation: () => 1, enqueue: h.runs.enqueueRun } });
+    const menu = await service.menu({ runId: run.id });
+    if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+    const operationId = randomUUID();
+    expect(await service.propose({ runId: run.id, commandId: unit.id, expectedRevision: menu.menu.revision, operationId })).toMatchObject({ ok: true });
+    const preview = await h.expectPreview();
+    const context = { projectId: "a", commandId: unit.id, invocationId: randomUUID(), trigger: "block" as const,
+      actor: "conductor" as const, resultPolicy: "exit-only" as const };
+    if (reason === "command-state-unavailable") await rm(join(h.ns, "command-results.json"));
+    else if (reason === "removal") await results.prepareRemoval("a", unit.id, menu.menu.revision);
+    else if (reason === "consumed") {
+      const manual = { ...context, invocationId: operationId, trigger: "manual" as const, actor: "user" as const, runId: run.id, from: "runs" as const };
+      await items.withFlowLock(async (_save, lease) => {
+        if (!lease) throw new Error("Missing flow lease");
+        await results.reserveRun(manual, cwd, { runId: run.id, invocationId: operationId, commandId: unit.id, name: unit.name,
+          from: "runs", state: "pending-approval", exitCode: null, durationMs: null, startedAt: null, terminalOpen: false,
+          reason: null, reasonDetail: null, timeoutMinutes: unit.timeoutMinutes, resultEvent: false }, lease);
+        await results.cancelPreparedRun(manual, lease);
+      });
+    } else {
+      await results.reserve(context);
+      if (reason === "held") { await results.dispatch(context); await results.startFailed(context, false, true); }
+    }
+    expect(await h.respond(preview)).toMatchObject({ ok: false, code: reason === "removal" || reason === "consumed" ? "busy" : reason });
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it.each(["before-preview", "after-preview"] as const)("expires a run review %s without dispatch", async boundary => {
+    const decide = vi.fn(async () => ({ ok: true as const, invocationId: "operation" }));
+    const refuse = vi.fn();
+    const now = Date.now();
+    expect(h.runs.enqueueRun({ projectId: "a", root: h.root, requestId: randomUUID(), revision: "revision",
+      command: unit, cwd: `${h.root}/worktree`, expiresAt: now + 60_000, authorized: () => true, decide, refuse })).toBe(true);
+    const preview = boundary === "after-preview" ? await h.expectPreview() : undefined;
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(now + 60_001);
+      if (preview) expect(await h.respond(preview)).toMatchObject({ ok: false, code: "expired" });
+      else expect(await h.preview()).toBeNull();
+      expect(decide).not.toHaveBeenCalled();
+      expect(h.terminal).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("previews the frozen run snapshot and consumes only the matching sidebar token", async () => {
+    const decide = vi.fn(async () => ({ ok: true as const, invocationId: "operation" }));
+    const refuse = vi.fn();
+    const manual = vi.spyOn(h.manual, "runCommandManual");
+    const command = { ...unit };
+    expect(h.runs.enqueueRun({ projectId: "a", root: h.root, requestId: randomUUID(), revision: "revision",
+      command, cwd: `${h.root}/worktree`, expiresAt: Date.now() + 60_000, authorized: () => true, decide, refuse })).toBe(true);
+    command.line = "changed after enqueue";
+    expect(await h.preview(fakeSidebar)).toBeNull();
+    const preview = await h.expectPreview();
+    expect(preview).toMatchObject({ line, cwd: `${h.root}/worktree`, resultPath: null });
+    expect(await h.respond(preview, true, anotherSidebar)).toMatchObject(unauthorized);
+    const [first, second] = await Promise.all([h.respond(preview), h.respond(preview)]);
+    expect(first).toEqual({ ok: true, invocationId: "operation" });
+    expect(second).toMatchObject(unauthorized);
+    expect(decide).toHaveBeenCalledExactlyOnceWith(true, expect.any(Function));
+    expect(manual).not.toHaveBeenCalled();
+    expect(h.terminal).not.toHaveBeenCalled();
+    expect(refuse).not.toHaveBeenCalled();
+  });
+
+  it("withholds previews and invalidates issued tokens when recovery proof is revoked", async () => {
+    let proof = true;
+    const decide = vi.fn(async () => ({ ok: true as const, invocationId: "operation" }));
+    const refuse = vi.fn();
+    const review = () => ({ projectId: "a", root: h.root, requestId: randomUUID(), revision: "revision",
+      command: unit, cwd: `${h.root}/worktree`, expiresAt: Date.now() + 60_000, authorized: () => proof, decide, refuse });
+    proof = false;
+    expect(h.runs.enqueueRun(review())).toBe(false);
+    proof = true;
+    expect(h.runs.enqueueRun(review())).toBe(true);
+    proof = false;
+    expect(await h.preview()).toBeNull();
+    expect(refuse).toHaveBeenLastCalledWith("unauthorized");
+    proof = true;
+    expect(h.runs.enqueueRun(review())).toBe(true);
+    const preview = await h.expectPreview();
+    proof = false;
+    expect(await h.respond(preview)).toMatchObject(unauthorized);
+    expect(decide).not.toHaveBeenCalled();
+    expect(h.terminal).not.toHaveBeenCalled();
+    expect(refuse).toHaveBeenCalledTimes(2);
+  });
+
+  it("revokes the dispatch guard when the registry is invalidated during an async decision", async () => {
+    const entered = barrier();
+    const resume = barrier();
+    expect(h.runs.enqueueRun({ projectId: "a", root: h.root, requestId: randomUUID(), revision: "revision",
+      command: unit, cwd: `${h.root}/worktree`, expiresAt: Date.now() + 60_000, authorized: () => true,
+      async decide(_approve, stillAuthorized) {
+        entered.release();
+        await resume.reached;
+        if (!stillAuthorized()) return { ok: false, code: "unauthorized", error: "Review invalidated." };
+        await h.adapter.runInTerminal(h.root, line, unit.name);
+        return { ok: true, invocationId: "operation" };
+      }, refuse: vi.fn() })).toBe(true);
+    const response = h.respond(await h.expectPreview());
+    await Promise.race([entered.reached, response]);
+    h.runs.invalidate();
+    resume.release();
+    expect(await response).toMatchObject(unauthorized);
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it("routes decline to the run callback and refuses pending runs when trust is lost", async () => {
+    const decide = vi.fn(async () => ({ ok: true as const, declined: true as const }));
+    const refuse = vi.fn();
+    const review = () => ({ projectId: "a", root: h.root, requestId: randomUUID(), revision: "revision",
+      command: unit, cwd: `${h.root}/worktree`, expiresAt: Date.now() + 60_000, authorized: () => true, decide, refuse });
+    expect(h.runs.enqueueRun(review())).toBe(true);
+    expect(h.runs.enqueueRun(review())).toBe(false);
+    const preview = await h.expectPreview();
+    expect(await h.respond(preview, false)).toEqual({ ok: true, declined: true });
+    expect(decide).toHaveBeenCalledExactlyOnceWith(false, expect.any(Function));
+    expect(h.runs.enqueueRun(review())).toBe(true);
+    h.trustAs(false);
+    expect(await h.preview()).toBeNull();
+    expect(refuse).toHaveBeenCalledExactlyOnceWith("unauthorized");
+    expect(h.runs.enqueueRun(review())).toBe(false);
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+});
 describe("Settings Run now", () => {
   it("shows exact shell text and canonical cwd, then atomically consumes one confirmation for a correlated result", async () => {
     const earlier = await remember("unit");
@@ -722,7 +1178,7 @@ describe("removal audit recovery", () => {
     expect(await h.reviewAnswer(await pending.preview())).toMatchObject(refused("error"));
     expect(await pending.done).toMatchObject(refused("error"));
     expect(JSON.parse(await bytes(h.root)).commands ?? []).toEqual([]);
-    expect(await h.reads({ projectId: "a" })).toMatchObject(refused("error"));
+    expect(await h.reads({ projectId: "a" })).toMatchObject(refused("command-state-unavailable"));
     const [projectId, id, committed, operationId] = acknowledge.mock.calls[0]!;
     expect([projectId, id, committed]).toEqual(["a", "unit", true]);
     await expect(settle(projectId, id, true, randomUUID())).rejects.toThrow();
@@ -732,7 +1188,7 @@ describe("removal audit recovery", () => {
     const journalPath = join(h.ns, journalName);
     const original = JSON.parse(await readFile(journalPath, "utf8"));
     const writer = new FactoryWriter(new WorkItems(h.ns), h.events, () => at);
-    const restarted = new CommandResults(h.ns, () => Date.now(), dir);
+    const restarted = new CommandResults(h.ns, () => Date.now(), dir, undefined, { bootstrap: async () => true });
     const recovery = commandStorage(restarted, writer);
     const log = vi.fn();
     await writeFile(journalPath, JSON.stringify({ ...original, operationId: randomUUID() }));

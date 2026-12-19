@@ -63,6 +63,7 @@ import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstrea
 import { checkFlowSelection, checkTeamSelection, guardPresetWrite, withCommandReferences } from "./command-references";
 import { CommandResults } from "./command-results";
 import { commandReader } from "./commands-api";
+import { createRunCommands } from "./run-command";
 import { createBoardApi } from "./board-api";
 import { deleteBoardTeamFile, readBoardTeamFile, saveBoardTeamFile } from "./team-board-files";
 import { projectKey } from "./project-protection-lock";
@@ -96,6 +97,7 @@ export interface ApiDeps {
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   commandResults?: CommandResults;
+  runCommands?: ReturnType<typeof createRunCommands>;
   onCommandTrustLost?: () => void;
   stateRoot?: string;
   factoryState?: FactoryState;
@@ -496,6 +498,7 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
   const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
+  const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
@@ -1049,6 +1052,9 @@ export function createApi(deps: ApiDeps) {
 
   const api = {
     commands: commandReader(adapter, commandResults, deps.onCommandTrustLost),
+    runCommandMenu: runCommands.menu,
+    runCommandStatus: runCommands.status,
+    proposeRunCommand: runCommands.propose,
     state,
     approvals: approvalReads.read,
     openApprovalLink,

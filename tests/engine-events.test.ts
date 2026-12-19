@@ -1,20 +1,26 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decisionsOf } from "../src/shared/archive-detail";
+import { createRun } from "../src/shared/collab";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { currentVisit } from "../src/shared/work-items";
+import { workItemFile } from "../src/shared/paths";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
+import * as atomicWrite from "../src/worker/atomic-write";
+import type { OrcaAdapter, OrcaWorker } from "../src/worker/adapter";
 import { createCommandResultFiles } from "../src/worker/command-result-file";
 import { CommandResults } from "../src/worker/command-results";
-import { CommandRunner, type CommandContext } from "../src/worker/commands";
+import { CommandRefused, CommandRunner, type CommandContext } from "../src/worker/commands";
 import { createEngine, createStageObserver, type EngineDeps, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
+import { factoryRoot } from "../src/worker/factory-root";
 import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
+import { Store } from "../src/worker/store";
 import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 import { WorkItems } from "../src/worker/work-items";
 import { readWorkstreams } from "../src/worker/workstreams";
@@ -109,6 +115,48 @@ const cmdLaunch = (): LaunchReceipt => ({
   handle: { terminalId: "term-1", token: "tok-1", line: "echo ok", startedAt: Date.parse(initial), timeoutMinutes: 5 },
 });
 
+function witnessedAdmission(journal: CommandResults, runner: CommandRunner, cwd: string): NonNullable<EngineDeps["commandAdmission"]> {
+  return async ({ item, effect, project }, lease, admission) => {
+    if (effect.type === "start-stage" || !item.projectId) throw new Error("Expected a command effect");
+    const claim = { kind: "engine" as const, itemId: item.id, effectId: effect.id, visit: effect.visit };
+    try { await journal.verifiedExecutions(lease); } catch { return null; }
+    if (admission.state !== "waiting") {
+      const handle = await journal.reconcileFlowReceipt(item.projectId, admission.invocationId, claim, lease);
+      if (handle || admission.state === "reconcile") return handle ? { kind: "command", handle } : null;
+    }
+    const inline = effect.type === "run-command" && effect.source === "inline" ? effect : null;
+    const commandId = inline ? `inline:${effect.id}` : "verify";
+    const runId = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item)?.runId;
+    const context: CommandContext = { projectId: item.projectId, commandId, invocationId: admission.invocationId,
+      trigger: effect.type === "run-command" ? "block" : "exit", actor: "conductor",
+      resultPolicy: inline ? "exit-only" : "configured", ...(runId && { runId }) };
+    try { await journal.prepareFlowDispatch(context, claim, cwd, lease, admission.state, !!inline); }
+    catch (error) {
+      if (error instanceof CommandRefused && error.code === "already-running") return null;
+      throw error;
+    }
+    const scope = { path: cwd, projectRoot: project.root, context };
+    const handle = await runner.startAdmittedFlow(inline ? { ...scope, oneOff: inline.line }
+      : { ...scope, commandId, workstream: item.flow?.workstream ?? undefined }, {
+      reserveTarget: target => journal.reserveTarget(context, target, lease),
+      dispatch: () => journal.fenceFlowDispatch(context, claim, lease, admission.state === "fenced"
+        ? { state: "fenced" } : { state: "waiting", persistFence: admission.persistFence }),
+      authorized: () => true,
+      accepted: handle => journal.acceptFlowReceipt(context, handle, lease),
+    });
+    return { kind: "command", handle };
+  };
+}
+
+async function ledgerEngine() {
+  const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const runner = new CommandRunner({ runInTerminal: async () => "term-1", readTerminal: async () => [],
+    terminalAlive: async () => true, closeTerminal: async () => {} }, () => Date.parse(now), journal);
+  return createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(),
+    start: async () => cmdLaunch(), commandAdmission: witnessedAdmission(journal, runner, root) });
+}
+
 async function pendingOf(itemId: string) {
   const item = await items.get(itemId);
   const effect = item?.flow?.pendingEffect;
@@ -121,7 +169,7 @@ async function eventsOf(itemId: string, kind: string, action: string) {
 }
 
 it("Settings command activity cannot consume a running stage command or move its visit", async () => {
-  const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+  const engine = await ledgerEngine();
   const item = await route("alpha", "cmd");
   await engine.tick();
   const before = await items.get(item.id);
@@ -142,6 +190,147 @@ it("Settings command activity cannot consume a running stage command or move its
   expect(await items.get(item.id)).toMatchObject({ flow: { awaiting: { kind: "gate" } } });
 });
 
+it("starts a named command once without an admission port and does not relaunch after restart", async () => {
+  const item = await route("alpha", "cmd");
+  const project = async () => makeProject();
+  const start = vi.fn(async () => cmdLaunch());
+  await createEngine({ items, state, writer, project, start, clock: () => now }).tick();
+  expect((await items.routeSnapshot(item.id))?.launch?.admissionWait).toBeUndefined();
+  expect(start).toHaveBeenCalledOnce();
+  const restarted = new WorkItems(namespace, { stateRoot: root });
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now }).tick();
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it("persists an unsent command wait with an admission port and resumes it after restart", async () => {
+  const item = await route("alpha", "cmd");
+  const project = async () => makeProject();
+  const start = vi.fn(async () => cmdLaunch());
+  const hold: NonNullable<EngineDeps["commandAdmission"]> = async () => null;
+  await createEngine({ items, state, writer, project, start, clock: () => now, commandAdmission: hold }).tick();
+  const wait = (await items.routeSnapshot(item.id))?.launch?.admissionWait;
+  expect(wait).toMatchObject({ since: initial });
+  const restarted = new WorkItems(namespace, { stateRoot: root });
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now, commandAdmission: hold }).tick();
+  expect((await restarted.routeSnapshot(item.id))?.launch?.admissionWait).toEqual(wait);
+  expect(start).not.toHaveBeenCalled();
+  const admission: NonNullable<EngineDeps["commandAdmission"]> = async (_request, _lease, entry) => {
+    await entry.persistFence();
+    const receipt = cmdLaunch() as Extract<LaunchReceipt, { kind: "command" }>;
+    return { ...receipt, handle: { ...receipt.handle, context: { projectId, commandId: "verify", invocationId: entry.invocationId,
+      actor: "conductor", trigger: "block", resultPolicy: "exit-only" } } };
+  };
+  now = later;
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now, commandAdmission: admission }).tick();
+  expect((await restarted.routeSnapshot(item.id))?.launch?.receipt?.kind).toBe("command");
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("preserves a durable unsent wait across pause and shifts only its elapsed stage budget", async () => {
+  const item = await route("alpha", "cmd");
+  const project = async () => makeProject();
+  const start = vi.fn(async () => cmdLaunch());
+  let ready = false;
+  const admission = vi.fn<NonNullable<EngineDeps["commandAdmission"]>>(async (_request, _lease, entry) => {
+    if (!ready || entry.state === "reconcile") return null;
+    await entry.persistFence();
+    const base = cmdLaunch() as Extract<LaunchReceipt, { kind: "command" }>;
+    return { ...base, handle: { ...base.handle, context: { projectId, commandId: "verify", invocationId: entry.invocationId,
+      actor: "conductor", trigger: "block", resultPolicy: "exit-only" } } };
+  });
+  await createEngine({ items, state, writer, project, start, clock: () => now, commandAdmission: admission }).tick();
+  const initialSnapshot = await items.routeSnapshot(item.id);
+  expect(initialSnapshot?.launch?.admissionWait?.since).toBe(initial);
+  await state.setPaused(projectId, true, now);
+  now = later;
+  ready = true;
+  const restarted = new WorkItems(namespace, { stateRoot: root });
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now, commandAdmission: admission }).tick();
+  expect(admission).toHaveBeenCalledTimes(1);
+  expect((await restarted.routeSnapshot(item.id))?.launch?.admissionWait).toEqual(initialSnapshot?.launch?.admissionWait);
+  await state.setPaused(projectId, false, now);
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now, commandAdmission: admission }).tick();
+  const settled = await restarted.routeSnapshot(item.id);
+  expect(settled?.item.flow?.clockFrom).toBe(later);
+  expect(settled?.launch?.receipt?.kind).toBe("command");
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("persists a fenced receipt without project config and settles it after a paused restart", async () => {
+  const item = await route("alpha", "cmd");
+  let available = true;
+  const project = async () => available ? makeProject() : null;
+  const start = vi.fn(async () => cmdLaunch());
+  let receipt: Extract<LaunchReceipt, { kind: "command" }> | undefined;
+  const admission: NonNullable<EngineDeps["commandAdmission"]> = async (_request, _lease, entry) => {
+    if (entry.state === "reconcile") return receipt ?? null;
+    if (entry.state === "waiting") {
+      await entry.persistFence();
+      const base = cmdLaunch() as Extract<LaunchReceipt, { kind: "command" }>;
+      receipt = { ...base, handle: { ...base.handle, context: { projectId, commandId: "verify", invocationId: entry.invocationId,
+        actor: "conductor", trigger: "block", resultPolicy: "exit-only" } } };
+      throw new Error("Simulated crash after durable receipt");
+    }
+    throw new Error("Unexpected redispatch");
+  };
+  await expect(createEngine({ items, state, writer, project, start, clock: () => now, commandAdmission: admission }).tick()).rejects.toThrow();
+  const fence = (await items.routeSnapshot(item.id))?.launch?.admissionFence;
+  expect(fence).toMatchObject({ since: initial, admittedAt: initial });
+  await state.setPaused(projectId, true, now);
+  now = later;
+  available = false;
+  const restarted = new WorkItems(namespace, { stateRoot: root });
+  const commandReconcile = vi.fn<NonNullable<EngineDeps["commandReconcile"]>>(async request =>
+    request.invocationId === receipt?.handle.context?.invocationId ? receipt! : null);
+  await createEngine({ items: restarted, state, writer, project, start, clock: () => now, commandAdmission: admission, commandReconcile }).tick();
+  const retained = await restarted.routeSnapshot(item.id);
+  expect(retained?.launch).toMatchObject({ receipt, admissionFence: fence });
+  expect(retained?.item.flow?.pendingEffect?.started).not.toBe(true);
+  available = true;
+  const afterRestore = new WorkItems(namespace, { stateRoot: root });
+  const lookup = vi.fn(async () => ({ status: "indeterminate" as const }));
+  const noAdmission = vi.fn(async () => null);
+  await createEngine({ items: afterRestore, state, writer, project, start, lookup, clock: () => now, commandAdmission: noAdmission, commandReconcile }).tick();
+  expect(await afterRestore.routeSnapshot(item.id)).toMatchObject({ launch: { receipt, admissionFence: fence },
+    item: { flow: { pendingEffect: { started: true } } } });
+  expect(commandReconcile).toHaveBeenCalledOnce();
+  expect(noAdmission).not.toHaveBeenCalled();
+  expect(lookup).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("reopens an exact WAIT before fencing the same invocation under the flow lease", async () => {
+  const item = await route("alpha", "cmd");
+  const currency = { bootstrap: async () => true };
+  const journal = new CommandResults(namespace, () => Date.parse(now), root, undefined, currency);
+  await journal.initialize();
+  const project = async () => makeProject();
+  const start = vi.fn(async () => cmdLaunch());
+  const unavailable: NonNullable<EngineDeps["commandAdmission"]> = async () => null;
+  await createEngine({ items, state, writer, project, start, clock: () => now, commandAdmission: unavailable }).tick();
+  const waiting = (await items.routeSnapshot(item.id))?.launch?.admissionWait;
+  expect(waiting).toMatchObject({ since: initial });
+  expect(await journal.executions()).toEqual([]);
+  const reopened = new WorkItems(namespace, { stateRoot: root });
+  const reopenedJournal = new CommandResults(namespace, () => Date.parse(now), root, undefined, currency);
+  const lookup = vi.fn();
+  now = later;
+  const commandAdmission: NonNullable<EngineDeps["commandAdmission"]> = async (request, lease, admission) => {
+    const context: CommandContext = { projectId, commandId: "verify", invocationId: admission.invocationId,
+      actor: "conductor", trigger: "block", resultPolicy: "exit-only" };
+    if (admission.state === "reconcile") return null;
+    await reopenedJournal.fenceFlowDispatch(context, {
+      kind: "engine", itemId: request.item.id, effectId: request.effect.id, visit: request.effect.visit,
+    }, lease, admission.state === "waiting" ? { state: "waiting", persistFence: admission.persistFence } : { state: "fenced" });
+    return null; // Simulates stopping before handoff; DISPATCHING must not be sent again.
+  };
+  await createEngine({ items: reopened, state, writer, project, start, lookup, clock: () => now, commandAdmission }).tick();
+  expect((await reopened.routeSnapshot(item.id))?.launch).toMatchObject({ admissionFence: waiting });
+  expect(await reopenedJournal.executions()).toMatchObject([{ phase: "dispatching", context: { invocationId: waiting?.invocationId } }]);
+  expect(start).not.toHaveBeenCalled();
+  expect(lookup).not.toHaveBeenCalled();
+});
+
 it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer completion and does not reread a reused terminal", async trigger => {
   const block = trigger === "block" ? { ...cmdRun, oneOff: undefined, command: "verify", onFail: "stop" }
     : { ...work, exit: { by: "command", command: "verify" } };
@@ -158,17 +347,13 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
     terminalAlive: vi.fn(async () => false),
     closeTerminal: vi.fn(async () => {}),
   };
-  const reopenResults = () => new CommandResults(namespace, () => Date.parse(now), root);
+  const reopenResults = () => new CommandResults(namespace, () => Date.parse(now), root, undefined, { bootstrap: async () => true });
   const aResults = reopenResults();
+  await aResults.initialize();
   const aRunner = new CommandRunner(adapter, () => Date.parse(now), aResults);
-  const command: CommandContext = { projectId, commandId: "verify", invocationId: "original", trigger,
-    actor: "conductor", resultPolicy: "exit-only", ...(trigger === "exit" && { runId: "R00000001" }) };
-  const start = vi.fn<NonNullable<EngineDeps["start"]>>(async ({ item, effect }) => {
-    if (effect.type === "start-stage") return stageLaunch();
-    return { kind: "command", handle: await aRunner.start({ path: root, projectRoot: root, commandId: "verify", context: command,
-      claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit } }) };
-  });
-  const driver = createEngine({ items, state, writer, project: async () => project, clock: () => now, start });
+  const start = vi.fn<NonNullable<EngineDeps["start"]>>(async () => stageLaunch());
+  const driver = createEngine({ items, state, writer, project: async () => project, clock: () => now, start,
+    commandAdmission: witnessedAdmission(aResults, aRunner, root) });
   const item = await route("restart", block.id);
   await driver.tick();
   if (trigger === "exit") {
@@ -178,7 +363,9 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
   }
   const receipt = (await items.routeSnapshot(item.id))?.launch?.receipt;
   if (receipt?.kind !== "command") throw new Error("Missing original command receipt.");
-  expect(receipt.handle.context).toEqual(command);
+  const command = receipt.handle.context;
+  if (!command) throw new Error("Missing original command context");
+  expect(command).toMatchObject({ projectId, commandId: "verify", trigger, actor: "conductor" });
   adapter.readTerminal.mockResolvedValueOnce([`[conductor:cmd:${receipt.handle.token}] exit 0`]);
   now = later;
   expect(await aRunner.poll(receipt.handle)).toMatchObject({ exitCode: 0 });
@@ -209,7 +396,7 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
   expect(adapter.closeTerminal).toHaveBeenCalledTimes(2);
 
   const settle = vi.fn(async (ack: Parameters<CommandResults["acknowledge"]>[0]) => {
-    expect(ack).toMatchObject({ itemId: item.id, projectId, invocationId: "original", commandId: "verify" });
+    expect(ack).toMatchObject({ itemId: item.id, projectId, invocationId: command.invocationId, commandId: "verify" });
     await reopenResults().acknowledge(ack);
   });
   await expect(recoveredItems.replayCommandAcks(async ack => {
@@ -224,18 +411,16 @@ it.each(["block", "exit"] as const)("resumes the actual %s branch after a newer 
   expect(await reopenResults().lastResult(projectId, "verify")).toMatchObject(newest);
 });
 
-for (const trigger of ["block", "exit"] as const) {
-  it.each(["reserve", "target", "dispatch", "dispatch cleanup", "stale intent", "restart during cleanup", "host"] as const)(
-    `${trigger} command: keeps lock contention at %s distinct from launch acceptance`,
-    async boundary => {
+for (const trigger of ["block", "inline", "exit"] as const) {
+  const boundaries = ["external lock", "WAIT write", "prepare", "item fence", "dispatch", "stale identity", "host reply", "receipt", "receipt committed", "witness pending", "journal write", "journal committed", "witness committed"] as const;
+  it.each(trigger === "exit" ? [...boundaries, "target" as const] : boundaries)(
+    `${trigger} command: preserves durable identity at %s`, async boundary => {
       const stage = trigger === "exit" ? { ...work, exit: { by: "command", command: "verify" } }
-        : { ...cmdRun, oneOff: undefined, command: "verify", onFail: "stop" };
-      const flow = FlowSchema.parse({ version: 1, name: "Contention", color: "#123456",
-        blocks: [intake, stage, gate, end],
+        : trigger === "inline" ? cmdRun : { ...cmdRun, oneOff: undefined, command: "verify", onFail: "stop" };
+      const flow = FlowSchema.parse({ version: 1, name: "Contention", color: "#123456", blocks: [intake, stage, gate, end],
         links: [link("in", stage.id), link(stage.id, gate.id), link(gate.id, end.id, "approved"), link(gate.id, stage.id, "changes")] });
       const project = makeProject({ contention: { flow } });
       const resultFile = boundary === "target";
-      const delaysCleanup = boundary === "dispatch cleanup" || boundary === "stale intent" || boundary === "restart during cleanup";
       project.settings.commands = [{ id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 5, scope: null,
         ...(resultFile && { resultFile }) }];
       const runId = "R00000001";
@@ -244,8 +429,8 @@ for (const trigger of ["block", "exit"] as const) {
       await mkdir(worktree, { mode: 0o700 });
       await mkdir(namespace, { mode: 0o700 });
       await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
-      const files = resultFile && await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
-        checkouts: async () => [root], verifyRun: async (context, path) => context.runId === runId && path === worktree });
+      const files = resultFile ? await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
+        checkouts: async () => [root], verifyRun: async (context, path) => context.runId === runId && path === worktree }) : undefined;
       if (resultFile && !files) throw new Error("Pinned result-file capability unavailable on the test host.");
       const adapter = {
         runInTerminal: vi.fn(async () => "verify-terminal"),
@@ -253,148 +438,171 @@ for (const trigger of ["block", "exit"] as const) {
         terminalAlive: async () => true,
         closeTerminal: async () => {},
       };
-      const open = () => {
+      const open = (admit: boolean | "hold" = true) => {
         const saved = new WorkItems(namespace, { stateRoot: root });
-        const journal = new CommandResults(namespace, () => Date.parse(now), root, files || undefined);
+        const journal = new CommandResults(namespace, () => Date.parse(now), root, files, { bootstrap: async () => true });
         const runner = new CommandRunner(adapter, () => Date.parse(now), journal);
         const engine = createEngine({ items: saved, state: new FactoryState(root, namespace), writer: new FactoryWriter(saved, log, () => now),
           project: async () => project, clock: () => now,
-          lookup: async () => ({ status: "indeterminate" }),
           observe: createStageObserver({ runs: { allRuns: () => [], get: () => undefined, lead: () => undefined },
             terminalAlive: adapter.terminalAlive, commands: runner }),
-          start: async ({ item, effect }) => {
+          start: async ({ effect }) => {
             if (effect.type === "start-stage") return { ...stageLaunch(), workspacePath: worktree };
-            const claim = { kind: "engine" as const, itemId: item.id, effectId: effect.id, visit: effect.visit };
-            const context: CommandContext = { projectId, commandId: "verify", invocationId: randomUUID(), trigger,
-              actor: "conductor", resultPolicy: "configured", runId };
-            return { kind: "command", handle: await runner.start({ path: worktree, projectRoot: root, commandId: "verify", context, claim }) };
+            throw new Error("Unfenced command launch");
           },
+          commandAdmission: admit === "hold" ? async () => null : admit ? witnessedAdmission(journal, runner, worktree) : undefined,
         });
         return { saved, journal, engine };
       };
-      const first = open();
-      if (boundary === "host") {
-        // Even a lock error received from inside runInTerminal must not become safe-to-retry.
-        adapter.runInTerminal.mockRejectedValueOnce(new WorkLockBusyError(join(namespace, "work.lock"), process.pid));
-      } else {
-        const whileLocked = async (attempt: () => Promise<void>) => {
-          const lock = await acquireWorkLock(namespace, { stateRoot: root });
-          try { await attempt(); } finally { await lock.release(); }
-        };
-        if (boundary === "reserve") {
-          const reserve = first.journal.reserve.bind(first.journal);
-          vi.spyOn(first.journal, "reserve").mockImplementationOnce((context, claim) => whileLocked(() => reserve(context, claim)));
-        } else if (boundary === "target") {
-          const reserveTarget = first.journal.reserveTarget.bind(first.journal);
-          vi.spyOn(first.journal, "reserveTarget").mockImplementationOnce((context, target) => whileLocked(() => reserveTarget(context, target)));
-        } else {
-          const dispatch = first.journal.dispatch.bind(first.journal);
-          vi.spyOn(first.journal, "dispatch").mockImplementationOnce(context => whileLocked(() => dispatch(context)));
-        }
-        if (delaysCleanup) {
-          const cancel = first.journal.cancelPrepared.bind(first.journal);
-          vi.spyOn(first.journal, "cancelPrepared")
-            .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)))
-            .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)));
-        }
-      }
+      const first = open("hold");
+      await first.journal.initialize();
       const item = await route("contention", stage.id);
-      if (trigger === "exit") {
+      const reachWait = async () => {
         await first.engine.tick();
-        await first.engine.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId,
-          outcome: "done", by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at: now });
+        if (trigger === "exit") {
+          await first.engine.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId,
+            outcome: "done", by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at: now });
+          await first.engine.tick();
+        }
+      };
+      if (boundary === "WAIT write") {
+        let failures = 0;
+        const atomic = atomicWrite.writeAtomic;
+        const write = vi.spyOn(atomicWrite, "writeAtomic").mockImplementation(async (...args) => {
+          if (args[0] === workItemFile(namespace, item.id) && JSON.parse(String(args[1])).flowLaunch?.admissionWait) {
+            failures++;
+            throw new Error("WAIT write interrupted");
+          }
+          return atomic(...args);
+        });
+        try { await expect(reachWait()).rejects.toThrow("WAIT write interrupted"); }
+        finally { write.mockRestore(); }
+        expect(failures).toBe(1);
+        const interrupted = (await first.saved.routeSnapshot(item.id))!;
+        expect(interrupted.launch?.admissionWait).toBeUndefined();
+        expect(interrupted.item.flow?.pendingEffect?.started).toBeFalsy();
+        expect(await first.journal.verifiedExecutions()).toEqual([]);
+        expect(adapter.runInTerminal).not.toHaveBeenCalled();
+        const restarted = open();
+        await restarted.engine.tick();
+        const receipt = (await restarted.saved.routeSnapshot(item.id))!.launch?.receipt;
+        expect(receipt?.kind).toBe("command");
+        expect(adapter.runInTerminal).toHaveBeenCalledOnce();
+        expect(await eventsOf(item.id, "command", "started")).toHaveLength(1);
+        return;
       }
-      if (boundary === "host") await expect(first.engine.tick()).rejects.toThrow("Command launch outcome unknown");
-      else await first.engine.tick();
+      await reachWait();
+      const waiting = (await first.saved.routeSnapshot(item.id))!;
+      const invocationId = waiting.launch!.admissionWait!.invocationId;
       const pending = await pendingOf(item.id);
+      const attempting = open();
+      const fault = new Error(`Fault at ${boundary}`);
+      let hit = 0;
+      const fail = () => { hit++; throw fault; };
+      const atomic = atomicWrite.writeAtomic;
+      const journalFile = join(namespace, "command-results.json");
+      let journalDispatchWritten = false;
+      const write = vi.spyOn(atomicWrite, "writeAtomic").mockImplementation(async (...args) => {
+        const [path, body] = args;
+        if (hit === 0 && boundary === "item fence" && path === workItemFile(namespace, item.id)
+          && JSON.parse(String(body)).flowLaunch?.admissionFence?.invocationId === invocationId) return fail();
+        const dispatchWrite = path === journalFile && JSON.parse(String(body)).active.some((row: { context: CommandContext; phase: string }) =>
+          row.context.invocationId === invocationId && row.phase === "dispatching");
+        if (dispatchWrite && hit === 0 && boundary === "journal write") return fail();
+        if (dispatchWrite && hit === 0 && boundary === "journal committed") { await atomic(...args); return fail(); }
+        if (dispatchWrite) journalDispatchWritten = true;
+        if (hit === 0 && journalDispatchWritten && path.startsWith(join(root, "command-witness-"))
+          && JSON.parse(String(body)).state === "committed") {
+          if (boundary === "witness pending") return fail();
+          if (boundary === "witness committed") { await atomic(...args); return fail(); }
+        }
+        return atomic(...args);
+      });
+      try {
+        if (boundary === "external lock") {
+          const lock = await acquireWorkLock(namespace, { stateRoot: root });
+          try { await expect(attempting.engine.tick()).rejects.toBeInstanceOf(WorkLockBusyError); }
+          finally { await lock.release(); }
+        } else {
+          if (boundary === "prepare") vi.spyOn(attempting.journal, "prepareFlowDispatch").mockImplementationOnce(async () => fail());
+          if (boundary === "target") vi.spyOn(attempting.journal, "reserveTarget").mockImplementationOnce(async () => fail());
+          if (boundary === "dispatch" || boundary === "stale identity") vi.spyOn(attempting.journal, "dispatch").mockImplementationOnce(async () => fail());
+          if (boundary === "receipt") vi.spyOn(attempting.journal, "acceptFlowReceipt").mockImplementationOnce(async () => fail());
+          if (boundary === "receipt committed") {
+            const accept = attempting.journal.acceptFlowReceipt.bind(attempting.journal);
+            vi.spyOn(attempting.journal, "acceptFlowReceipt").mockImplementationOnce(async (...args) => { await accept(...args); fail(); });
+          }
+          if (boundary === "host reply") adapter.runInTerminal.mockImplementationOnce(async () => fail());
+          await expect(attempting.engine.tick()).rejects.toThrow(boundary === "target"
+            ? "The command result file could not be prepared safely." : fault.message);
+          expect(hit).toBe(1);
+        }
+      } finally { write.mockRestore(); }
+      const durable = (await attempting.saved.routeSnapshot(item.id))!;
+      const fenced = ["dispatch", "stale identity", "host reply", "receipt", "receipt committed", "witness pending", "journal write", "journal committed", "witness committed"].includes(boundary);
+      expect(durable.launch).toMatchObject({ [fenced ? "admissionFence" : "admissionWait"]: { invocationId } });
+      expect(durable.launch?.receipt).toBeUndefined();
+      expect(await pendingOf(item.id)).toEqual(pending);
       expect(await eventsOf(item.id, "command", "started")).toEqual([]);
       expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
-      if (delaysCleanup) {
-        expect((await first.saved.routeSnapshot(item.id))?.launch).toMatchObject(pending);
-        expect(await first.journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
-      }
+      const calls = ["host reply", "receipt", "receipt committed"].includes(boundary) ? 1 : 0;
+      expect(adapter.runInTerminal).toHaveBeenCalledTimes(calls);
 
-      if (boundary === "host") {
-        const restarted = open();
-        await restarted.engine.tick();
-        await restarted.engine.tick();
-        expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
-        expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
-        expect((await restarted.journal.snapshot(projectId)).get("verify")).toMatchObject({
-          guarded: true, running: null, last: { ok: false, outcome: "interrupted" },
-        });
-        return;
-      }
-
-      expect(adapter.runInTerminal).not.toHaveBeenCalled();
-      expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
-      expect(await first.journal.lastResult(projectId, "verify")).toBeNull();
-      if (boundary === "restart during cleanup") {
-        const restarted = open();
-        await restarted.engine.tick();
-        await restarted.engine.tick();
-        expect(adapter.runInTerminal).not.toHaveBeenCalled();
-        expect(await restarted.journal.lastResult(projectId, "verify")).toBeNull();
-        expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([
-          expect.objectContaining({ text: expect.stringMatching(/acceptance is indeterminate/i) }),
-        ]);
-        return;
-      }
-      if (delaysCleanup) {
-        const latest = await first.saved.routeSnapshot(item.id);
-        if (!latest?.launch || !latest.item.flow) throw new Error("Missing fenced launch during cleanup.");
-        if (boundary === "stale intent") {
-          // Simulate a newer write of the same identity and admission time; the revision is the only fence.
-          await first.saved.setFlowState(item.id, { ...latest.item.flow, clockFrom: later }, latest.item.status, now, {
-            expectedRevision: latest.revision, launch: latest.launch,
-          });
-          expect((await first.saved.routeSnapshot(item.id))?.revision).toBe(latest.revision + 1);
-        }
-        await state.setPaused(projectId, true, now);
-        await first.engine.tick(); // A second cancellation attempt still meets a real lock.
-        expect((await first.saved.routeSnapshot(item.id))?.launch).toEqual(latest.launch);
-        expect(await first.journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
-        expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
-        await first.engine.tick(); // Lock is now available; no fresh admission while paused.
-        if (boundary === "stale intent") {
-          expect(adapter.runInTerminal).not.toHaveBeenCalled();
-          expect(await first.journal.lastResult(projectId, "verify")).toBeNull();
-          await open().engine.tick();
-          expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([
-            expect.objectContaining({ text: expect.stringMatching(/acceptance is indeterminate/i) }),
-          ]);
-          return;
-        }
-      }
-      expect(await pendingOf(item.id)).toEqual(pending);
-      expect((await first.saved.routeSnapshot(item.id))?.launch).toBeUndefined();
-      expect(await first.journal.executions()).toEqual([]);
-
-      await state.setPaused(projectId, true, now);
       const restarted = open();
+      if (["witness pending", "journal write", "journal committed"].includes(boundary)) {
+        await expect(restarted.journal.verifiedExecutions()).rejects.toThrow(/unavailable/i);
+        await restarted.engine.tick();
+        expect(await restarted.saved.routeSnapshot(item.id)).toEqual(durable);
+        expect(adapter.runInTerminal).not.toHaveBeenCalled();
+        return;
+      }
+      const rows = await restarted.journal.verifiedExecutions();
+      const held = (calls === 1 && boundary !== "receipt committed") || boundary === "witness committed";
+      if (boundary === "receipt committed") expect(rows).toMatchObject([{ context: { invocationId }, phase: "accepted", handle: { context: { invocationId } } }]);
+      else if (boundary === "external lock" || boundary === "prepare") expect(rows).toEqual([]);
+      else expect(rows).toMatchObject([{ context: { invocationId }, phase: held ? "dispatching" : "prepared", dispatching: held }]);
+      expect(await restarted.journal.lastResult(projectId, "verify")).toBeNull();
+      if (held || boundary === "stale identity") {
+        if (held) {
+          for (let tick = 0; tick < 2; tick++) await expect(restarted.engine.tick()).rejects.toThrow("preparation could not be verified");
+          expect(await restarted.saved.routeSnapshot(item.id)).toEqual(durable);
+        } else {
+          const flow = durable.item.flow!;
+          await restarted.saved.setFlowState(item.id, { ...flow, pendingEffect: { ...flow.pendingEffect!, id: `${pending.effectId}-changed` } },
+            durable.item.status, now, { expectedRevision: durable.revision });
+          await restarted.engine.tick();
+          expect(await restarted.journal.verifiedExecutions()).toEqual(rows);
+        }
+        expect(adapter.runInTerminal).toHaveBeenCalledTimes(calls);
+        expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
+        expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
+        expect(await restarted.journal.lastResult(projectId, "verify")).toBeNull();
+        return;
+      }
+      await state.setPaused(projectId, true, now);
       await restarted.engine.recover();
       await restarted.engine.tick();
-      expect(adapter.runInTerminal).not.toHaveBeenCalled();
+      expect(adapter.runInTerminal).toHaveBeenCalledTimes(calls);
       await state.setPaused(projectId, false, now);
       now = later;
       await restarted.engine.tick();
       const receipt = (await restarted.saved.routeSnapshot(item.id))?.launch?.receipt;
-      if (receipt?.kind !== "command") throw new Error("Missing command receipt after fresh admission.");
+      if (receipt?.kind !== "command") throw new Error("Missing recovered command receipt.");
+      expect(receipt.handle.context?.invocationId).toBe(invocationId);
       if (resultFile) {
-        if (!receipt.handle.resultLocator) throw new Error("Missing configured file target after fresh admission.");
+        if (!receipt.handle.resultLocator) throw new Error("Missing configured result target.");
         await writeFile(join(worktree, ...receipt.handle.resultLocator.segments, "result.json"), '{"ok":true}');
       }
-      adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${receipt.handle.token}] exit 0\n`]);
+      adapter.readTerminal.mockResolvedValue([`[conductor:cmd:${receipt.handle.token}] exit 0`]);
       await restarted.engine.tick();
-      expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+      expect(adapter.runInTerminal).toHaveBeenCalledOnce();
       expect(await eventsOf(item.id, "command", "started")).toHaveLength(1);
       expect(await eventsOf(item.id, "command", "finished")).toEqual([
         expect.objectContaining({ data: expect.objectContaining({ exitCode: 0, ...(resultFile && { fileVerdict: "pass" }) }) }),
       ]);
       expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
       expect(await restarted.saved.get(item.id)).toMatchObject({ flow: { block: gate.id, awaiting: { kind: "gate" } } });
-    },
-  );
+    });
 }
 
 const verdictCases = [
@@ -406,8 +614,10 @@ const verdictCases = [
   { name: "legacy exit 7", exitCode: 7 },
 ] as const;
 
-for (const trigger of ["block", "exit"] as const) {
-  it.each(verdictCases)(`${trigger} command: projects $name through the event readers`, async scenario => {
+const verdictTests = (["block", "exit"] as const).flatMap(trigger => verdictCases.map(scenario => ({ trigger, scenario,
+  label: trigger === "block" && "fileVerdict" in scenario ? "block (synthetic run binding)" : trigger, name: scenario.name })));
+it.each([...verdictTests, { trigger: "runless" as const, label: "ordinary runless block", scenario: verdictCases[0], name: "refuses file mode without a run" }])(
+  "$label command: $name", async ({ trigger, scenario }) => {
     const fileVerdict = "fileVerdict" in scenario ? scenario.fileVerdict : undefined;
     const { exitCode } = scenario;
     const expected = fileVerdict ?? (exitCode === 0 ? "pass" : "fail");
@@ -429,10 +639,40 @@ for (const trigger of ["block", "exit"] as const) {
     await writeFile(join(flows, "verdicts.flow.json"), JSON.stringify(flow));
     await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, commands: project.settings.commands }));
 
+    const item = await route("verdicts", trigger === "exit" ? stage.id : check.id);
+    const store = new Store(namespace);
+    await store.load();
+    const workspace = { id: "check-worktree", name: "Check", branch: "check", path: worktree, projectId, kind: "worktree", hostId: "local" } as const;
+    const host: Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace"> = {
+      orca: { host: { call: async () => ({ projects: [{ id: projectId, path: root, hostId: "local" }] }) } } as unknown as OrcaWorker,
+      listWorkspaces: async () => [workspace], focusedWorkspace: async () => null,
+    };
+    if (fileVerdict && trigger !== "runless") {
+      const leadAgentId = "lead-1";
+      await store.setLead({ terminalId: leadAgentId, workspaceId: workspace.id, path: worktree, projectId,
+        projectName: "Verdicts", source: { kind: "inline" }, team: team.team, mode: "team", locked: "team",
+        roles: [], brief: null, agentSessionId: null, createdAt: initial, endedAt: null });
+      await store.create(createRun({ id: runId, mode: "team", workspaceId: workspace.id, leadAgentId, title: "Verify", now: initial,
+        factoryLink: { itemId: item.id, projectId, workstream: "verdicts", block: trigger === "exit" ? stage.id : check.id, reworkRound: 1 } }));
+      await store.load();
+      // Synthetic visit binding: routing a command block does not attach a run in production.
+      if (trigger === "block") await items.attachRun(item.id, runId, now);
+    }
     const files = fileVerdict && await createCommandResultFiles({ dir: namespace, runtime: { nodeExecutable: process.execPath, supportsEval: true },
-      checkouts: async () => [root], verifyRun: async (context, path) => context.runId === runId && path === worktree });
+      checkouts: async () => [root, worktree], async verifyRun(context, cwd) {
+        const run = context.runId && store.get(context.runId);
+        if (!run || run.id !== context.runId || run.projectId !== context.projectId) return false;
+        const lead = store.lead(run.leadAgentId);
+        if (lead?.path !== cwd || lead.projectId !== context.projectId) return false;
+        const project = await factoryRoot(host, { workspacePath: cwd });
+        if (!project.ok || project.projectId !== context.projectId) return false;
+        const [workspace, ...duplicates] = (await host.listWorkspaces()).filter(row => row.id === run.workspaceId);
+        return !duplicates.length && workspace?.kind === "worktree" && workspace.path === cwd
+          && workspace.projectId === context.projectId && workspace.hostId === "local";
+      } });
     if (fileVerdict && !files) throw new Error("Pinned result-file capability unavailable on the test host.");
-    const results = new CommandResults(namespace, () => Date.parse(now), root, files);
+    const results = new CommandResults(namespace, () => Date.parse(now), root, files, { bootstrap: async () => true });
+    await results.initialize();
     let screen = "";
     const adapter = {
       runInTerminal: vi.fn(async (cwd: string, line: string) => {
@@ -447,15 +687,16 @@ for (const trigger of ["block", "exit"] as const) {
     const engine = createEngine({ items, state, writer, project: async () => project, clock: () => now,
       observe: createStageObserver({ runs: { allRuns: () => [], get: () => undefined, lead: () => undefined },
         terminalAlive: adapter.terminalAlive, commands: runner }),
-      start: async ({ item, effect }) => {
-        if (effect.type === "start-stage") return { ...stageLaunch(), workspacePath: worktree };
-        return { kind: "command", handle: await runner.start({ path: worktree, projectRoot: root, commandId: "verify",
-          workstream: "verdicts", context: { projectId, commandId: "verify", invocationId: effect.id, trigger, runId,
-            actor: "conductor", resultPolicy: "configured" },
-          claim: { kind: "engine", itemId: item.id, effectId: effect.id, visit: effect.visit } }) };
-      },
+      start: async () => ({ ...stageLaunch(), workspacePath: worktree }),
+      commandAdmission: witnessedAdmission(results, runner, worktree),
     });
-    const item = await route("verdicts", trigger === "exit" ? stage.id : check.id);
+    if (trigger === "runless") {
+      expect(currentVisit((await items.get(item.id))!)?.runId).toBeNull();
+      await expect(engine.tick()).rejects.toMatchObject({ code: "file-unavailable" });
+      expect(adapter.runInTerminal).not.toHaveBeenCalled();
+      expect(await eventsOf(item.id, "command", "finished")).toEqual([]);
+      return;
+    }
     await engine.tick();
     if (trigger === "exit") {
       await engine.handle(item.id, { ...await pendingOf(item.id), type: "stage-closed", runId,
@@ -463,25 +704,43 @@ for (const trigger of ["block", "exit"] as const) {
       await engine.tick();
     }
     expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+    const pending = await items.routeSnapshot(item.id);
+    await writer.recordOnce(`manual:${trigger}:finished`, {
+      kind: "command", action: "finished", actor: "user", projectId, runId, itemId: item.id,
+      text: "Manual verify failed", data: { trigger: "manual", from: "runs", commandId: "verify", exitCode: 1,
+        durationMs: 42, workstream: "verdicts", blockId: check.id },
+    }, initial);
+    await engine.tick();
+    expect(await items.routeSnapshot(item.id)).toEqual(pending);
+    expect(adapter.runInTerminal).toHaveBeenCalledTimes(1);
+    expect(await eventsOf(item.id, "conductor", "escalated")).toEqual([]);
+    expect((await eventsOf(item.id, "command", "finished")).map(({ data }) => data?.trigger)).toEqual(["manual"]);
+
     now = later;
     await engine.tick();
 
     const label = trigger === "block" ? check.title : "verify";
     const text = fileVerdict ? `${label} result file: ${expected} (exit ${exitCode})` : `${label} exited ${exitCode}`;
-    const completed = await eventsOf(item.id, "command", "finished");
+    const completed = (await eventsOf(item.id, "command", "finished")).filter(({ actor }) => actor === "conductor");
     expect(completed).toHaveLength(1);
     expect(completed[0]).toMatchObject({ text, data: { exitCode }, ...(trigger === "exit" && { runId }) });
     if (fileVerdict) expect(completed[0]?.data?.fileVerdict).toBe(fileVerdict);
     else expect(completed[0]?.data).not.toHaveProperty("fileVerdict");
     expect(decisionsOf(completed)).toEqual([{ at: later, text, result: expected, by: fileVerdict ? "result file" : "exit code" }]);
 
+    const manual = { ...completed[0]!, id: "manual-result", at: new Date(Date.parse(later) + 1_000).toISOString(),
+      text: "Manual command failed", data: { ...completed[0]!.data, trigger: "manual", exitCode: 1,
+        workstream: "verdicts", blockId: check.id } };
+    const eventLog = { list: async (...args: Parameters<typeof log.list>) => {
+      const page = await log.list(...args);
+      return { ...page, events: [manual, ...page.events] };
+    } };
     const { workstreams: [projected] } = await readWorkstreams({ ok: true, root, projectId, projectName: "Verdicts" },
-      { items: [(await items.get(item.id))!], runs: [], presets: [{ ...team, updatedAt: initial }], eventLog: log });
+      { items: [(await items.get(item.id))!], runs: [], presets: [{ ...team, updatedAt: initial }], eventLog });
     expect(projected?.problems).toEqual([]);
     expect(projected?.blocks.find(({ id }) => id === check.id)?.last)
       .toEqual(trigger === "block" ? { ok: expected === "pass", text, at: later } : null);
   });
-}
 
 describe("F8 event ledger (table-driven per Design events table)", () => {
   type Row = {
@@ -633,7 +892,7 @@ describe("F8 event ledger (table-driven per Design events table)", () => {
       action: "started",
       actor: "conductor",
       trigger: async () => {
-        const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+        const engine = await ledgerEngine();
         const item = await route("alpha", "cmd");
         await engine.tick();
         return { itemId: item.id, replay: () => engine.tick() };
@@ -645,7 +904,7 @@ describe("F8 event ledger (table-driven per Design events table)", () => {
       action: "finished",
       actor: "conductor",
       trigger: async () => {
-        const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+        const engine = await ledgerEngine();
         const item = await route("alpha", "cmd");
         await engine.tick();
         const done = { ...await pendingOf(item.id), type: "command-result", exitCode: 0, timedOut: false, durationMs: 42 } as const;
@@ -659,7 +918,7 @@ describe("F8 event ledger (table-driven per Design events table)", () => {
       action: "timed-out",
       actor: "conductor",
       trigger: async () => {
-        const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+        const engine = await ledgerEngine();
         const item = await route("alpha", "cmd");
         await engine.tick();
         const timedOut = { ...await pendingOf(item.id), type: "command-result", exitCode: null, timedOut: true, durationMs: 300_000 } as const;
@@ -673,7 +932,7 @@ describe("F8 event ledger (table-driven per Design events table)", () => {
       action: "warned",
       actor: "conductor",
       trigger: async () => {
-        const engine = createEngine({ items, state, writer, clock: () => now, project: async () => makeProject(), start: async () => cmdLaunch() });
+        const engine = await ledgerEngine();
         const item = await route("alpha", "cmd");
         await engine.tick();
         const warned = { ...await pendingOf(item.id), type: "command-result", exitCode: 1, timedOut: false, durationMs: 55 } as const;

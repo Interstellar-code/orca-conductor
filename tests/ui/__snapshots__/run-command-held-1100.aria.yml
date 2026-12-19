@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: This command is on hold until its previous process is confirmed stopped.
+  - button "Open worktree"
