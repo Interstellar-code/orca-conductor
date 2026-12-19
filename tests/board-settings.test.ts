@@ -15,7 +15,20 @@ import type { OrcaWorker } from "../src/worker/adapter";
 import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
 import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
 
+const capture = vi.hoisted(() => ({ available: true }));
+vi.mock("../src/shared/uitest", async original => ({
+  ...await original<object>(),
+  get RECORDING_AVAILABLE() { return capture.available; },
+}));
+
 const reviewValues: [string[], [unknown, string][], string?][] = [
+  [["uitest", "app", "address"], [[undefined, "None"], ["https://example.com", "https://example.com"]]],
+  [["uitest", "app", "start"], [["", "None"], ["dev", "dev"]]],
+  [["uitest", "app", "waitSeconds"], [[undefined, "60 s"], [10, "10 s"]]],
+  [["uitest", "testers"], [[[{ id: "chrome", kind: "mcp", on: false }], "orca-browser (orca, offered), orca-computer (orca, offered), chrome (mcp, hidden)"]]],
+  [["uitest", "evidence", "screenshots"], [[undefined, "Every step"], ["failures", "Failures only"], ["end", "End of each test"]]],
+  [["uitest", "evidence", "recording"], [[undefined, "Off"], [true, "On"]]],
+  [["uitest", "evidence", "onApproval"], [[undefined, "On"], [false, "Off"]]],
   [["intake", "github", "enabled"], [[true, "On"], [false, "Off"]]],
   [["intake", "github", "label"], [["factory", "factory"]]],
   [["intake", "github", "repository"], [[null, "(empty)"], ["owner/repo", "owner/repo"]]],
@@ -72,6 +85,15 @@ describe("Settings patches", () => {
     [["commands"], [], "unknown_path"],
     [["commands", "0", "line"], "exit 0", "unknown_path"],
     [["uitest", "evidence", "jevReads"], true, "unknown_path"],
+    [["uitest", "oneAtATime"], false, "unknown_path"],
+    [["uitest", "app", "address"], "ftp://example.com", "not_allowed"],
+    [["uitest", "app", "waitSeconds"], 9, "out_of_range"],
+    [["uitest", "app", "waitSeconds"], 301, "out_of_range"],
+    [["uitest", "app", "start"], "missing", "not_allowed"],
+    [["uitest", "testers"], [{ id: "x", kind: "skill", on: true }, { id: "X", kind: "mcp", on: false }], "duplicate"],
+    [["uitest", "testers"], [{ id: "orca-browser", kind: "skill", on: true }], "duplicate"],
+    [["uitest", "testers"], [{ id: "unknown", kind: "orca", on: true }], "not_allowed"],
+    [["uitest", "evidence", "screenshots"], "always", "not_allowed"],
     [["gates", "reworkLimit"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 13, "out_of_range"],
@@ -84,6 +106,24 @@ describe("Settings patches", () => {
     expect(validateSettingsPatch(defaultFactorySettings(), path, value)).toEqual({
       ok: false, issues: [{ path, code }],
     });
+  });
+
+  it("rejects unknown tester kinds at the entry without exposing schema text", () => {
+    expect(validateSettingsPatch(defaultFactorySettings(), ["uitest", "testers"], [{ id: "x", kind: "other", on: true }]))
+      .toEqual({ ok: false, issues: [{ path: ["uitest", "testers", "0", "kind"], code: "not_allowed" }] });
+  });
+
+  it("accepts a measured recording change but refuses even removal when capture is unavailable", () => {
+    const path = ["uitest", "evidence", "recording"];
+    expect(validateSettingsPatch(defaultFactorySettings(), path, true)).toMatchObject({ ok: true, settings: { uitest: { evidence: { recording: true } } } });
+    capture.available = false;
+    try {
+      for (const value of [true, false, REMOVE]) {
+        expect(validateSettingsPatch(defaultFactorySettings(), path, value)).toEqual({ ok: false, issues: [{ path, code: "not_allowed" }] });
+      }
+    } finally {
+      capture.available = true;
+    }
   });
 
   it("stores an empty repository as null to use the project's origin", () => {
@@ -418,7 +458,7 @@ describe("Settings registration and messages", () => {
   });
 
   it.each([
-    "required", "too_short", "too_long", "bad_format", "out_of_range", "not_allowed", "unknown_path",
+    "required", "too_short", "too_long", "bad_format", "out_of_range", "not_allowed", "unknown_path", "duplicate",
   ] as const)("provides a localization key for %s", (code: SettingsIssue["code"]) => {
     expect(settingsMessage({ path: ["intake", "github", "label"], code }).key).toBe(`board.settings.err.${code}`);
   });

@@ -1607,6 +1607,7 @@ export const STRINGS = {
      "unknown_path": "This setting can’t be changed here.",
      "phrase_length": "Use 6 to 120 characters.",
      "phrase_count": "Use at most 20 phrases per agent.",
+     "duplicate": "That UI tester is already listed.",
      "phrase_duplicate": "That phrase is already listed for this agent.",
      "chain_count": "Use at most 2 fallbacks.",
      "chain_duplicate": "Choose a different model that isn’t already in this chain."
