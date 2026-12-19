@@ -41,8 +41,9 @@ it("uses team file titles, names-only candidates, agent lists and command labels
   expect(view.mcp).toEqual({ names: ["driver"] });
   expect(view.testers).toMatchObject([
     { name: "Orca browser", usedBy: ["Web › QA"], offered: true }, { name: "Orca computer use", note: expect.stringContaining("Accessibility") },
-    { id: "browser", agents: ["codex"], usedBy: ["Web › QA"] }, { id: "driver", agents: ["codex"] },
-    { id: "suite", name: "End to end", offered: false },
+    { id: "browser", ref: "Settings › Skills", agents: ["codex"], usedBy: ["Web › QA"] },
+    { id: "driver", ref: "orca mcp list", agents: ["codex"] },
+    { id: "suite", ref: "Settings › Commands", name: "End to end", offered: false },
   ]);
   expect(JSON.stringify(view)).not.toContain("private");
 });

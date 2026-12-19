@@ -64,7 +64,7 @@ export async function uiTestView(root: string, settings: UiTestSettings, scan: S
         else unavailableFor.push(agent);
       }
     }
-    return { ...row, agents, unavailableFor, ref: id, best: /desktop/i.test(id) ? "Desktop apps" : "Web apps",
+    return { ...row, agents, unavailableFor, ref: skill ? "Settings › Skills" : "orca mcp list", best: /desktop/i.test(id) ? "Desktop apps" : "Web apps",
       what: skill ? "The agent follows this skill to test the app." : "The agent calls this server’s tools to test the app." };
   });
   return { settings, testers, skills, mcp, commands, recordingAvailable: RECORDING_AVAILABLE };
