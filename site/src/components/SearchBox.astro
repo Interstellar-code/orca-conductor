@@ -1,0 +1,16 @@
+---
+/** Finds pages and sections with Pagefind, whose index is made after the site is built. Hidden without JavaScript. */
+import { withBase } from "../lib/url";
+---
+
+<div class="cd-search js-only" data-search data-index={withBase("/pagefind/pagefind.js")}>
+  <input type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search the site" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-list" />
+  <div class="cd-results" hidden>
+    <div id="search-list" role="listbox" aria-label="Search results"></div>
+    <p class="search-status cd-muted" role="status"></p>
+  </div>
+</div>
+
+<script>
+  import "../scripts/search";
+</script>

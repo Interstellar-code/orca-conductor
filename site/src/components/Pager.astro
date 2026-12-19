@@ -1,0 +1,19 @@
+---
+/** The pages before and after this one, in the order of the menu. */
+import { withBase } from "../lib/url";
+import { SITE } from "../site.config";
+
+interface Props {
+  path: string;
+}
+
+const pages = SITE.menu.flatMap((group) => group.entries);
+const index = pages.findIndex((page) => page.path === Astro.props.path);
+const previous = pages[index - 1];
+const next = index < 0 ? undefined : pages[index + 1];
+---
+
+<nav class="cd-pager" aria-label="Previous and next page" data-pagefind-ignore>
+  {previous ? <a href={withBase(previous.path)}><small>Previous</small>{previous.label}</a> : <span></span>}
+  {next && <a class="next" href={withBase(next.path)}><small>Next</small>{next.label}</a>}
+</nav>

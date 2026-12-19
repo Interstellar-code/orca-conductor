@@ -1,0 +1,15 @@
+---
+/** A command or a step to another page. `main` is the one orange button of a screen, `small` sits inside a section. */
+import type { HTMLAttributes } from "astro/types";
+import { withBase } from "../lib/url";
+
+interface Props extends Omit<HTMLAttributes<"button">, "type"> {
+  href?: string;
+  kind?: "main" | "plain" | "small";
+}
+
+const { href, kind = "plain", class: extra, ...rest } = Astro.props;
+const classes = ["cd-button", kind !== "plain" && kind, extra];
+---
+
+{href ? <a class:list={classes} href={withBase(href)}><slot /></a> : <button type="button" class:list={classes} {...rest}><slot /></button>}

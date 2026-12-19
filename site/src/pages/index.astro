@@ -1,0 +1,116 @@
+---
+import planApproval from "../assets/start/plan-approval.png";
+import runBoards from "../assets/start/run-boards.png";
+import workstreamRoute from "../assets/start/workstream-route.png";
+import Button from "../components/Button.astro";
+import CellGrid from "../components/CellGrid.astro";
+import CloseUp from "../components/CloseUp.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import DecisionBar from "../components/DecisionBar.astro";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import NightTimeline from "../components/NightTimeline.astro";
+import StageCard from "../components/StageCard.astro";
+import TimeSteps from "../components/TimeSteps.astro";
+import { LAST_STEP, NIGHT_STEPS, stageTone, waitingText } from "../data/night";
+import PageLayout from "../layouts/PageLayout.astro";
+import { withBase } from "../lib/url";
+
+const now = NIGHT_STEPS[LAST_STEP];
+const stages = [
+  { name: "Plan approval", who: "you", text: "You read the plan and approve that exact version." },
+  { name: "Build", who: "plan-build", text: "Builders share one task board and claim the files they edit." },
+  { name: "Tests", who: "your command", text: "Your own test command decides whether work moves on." },
+  { name: "QA", who: "qa-live", text: "A separate team tries the change and records what it saw." },
+  { name: "Release gate", who: "you", text: "Nothing moves past this point until you answer." },
+];
+---
+
+<PageLayout
+  title="Start"
+  description="Conductor is a software factory inside Orca. Teams of coding agents plan, build and check each item, and the plugin holds the work at every gate until you answer."
+  path="/"
+  header={false}
+  pager={false}
+  toc={[
+    { id: "fit", label: "Is it for you?" },
+    { id: "night", label: "One night" },
+    { id: "proof", label: "One real run" },
+    { id: "who", label: "Who does what" },
+    { id: "inside", label: "Inside the factory" },
+  ]}
+>
+  <section class="hero">
+    <div>
+      <h1 class="cd-display">Leave the work running, keep the final say</h1>
+      <p class="cd-lead">Conductor is a software factory inside Orca. Teams of coding agents plan, build and check each item. The plugin holds the work at every gate until you answer.</p>
+      <div class="actions"><Button kind="main" href="/install/">Install in Orca</Button><Button href="/workstreams/">See how it works</Button></div>
+      <p class="fine">Open source under MIT. Works with Claude, Codex, Gemini, OpenCode and more.</p>
+    </div>
+    <NightTimeline step={LAST_STEP} />
+  </section>
+
+  <section>
+    <h2 id="fit">Is it for you?</h2>
+    <CellGrid items={[
+      { title: "Yes, if you already run several agents", text: "You use Orca, your agents wait on each other or on you, and you want planning, building and checking kept apart." },
+      { title: "Not yet, if one agent is enough", text: "For a small change in one chat, skip the factory. Come back when one request needs a plan, a build and a separate check." },
+    ]} />
+  </section>
+
+  <section class="night">
+    <h2 id="night">One request in the evening, one decision in the morning</h2>
+    <CodeBlock code={'orca-conductor intake add "Export reports to CSV"'} label="the command that adds a request" prompt />
+    <div class="play js-only"><Button kind="small" data-play>Play the night</Button><span>or choose a time</span></div>
+    <TimeSteps label="Times of the example night" steps={NIGHT_STEPS} current={LAST_STEP} />
+    <div class="now"><h3 aria-live="polite" data-night-title>{now.title}</h3><p data-night-text>{now.text}</p></div>
+    <div class="cd-stages">
+      {stages.map(({ name, who, text }, stage) => <StageCard name={name} who={who} state={now.stages[stage]} tone={stageTone(LAST_STEP, stage)}>{text}</StageCard>)}
+    </div>
+    <DecisionBar count={now.waiting} text={waitingText(now.waiting)} />
+    <p class="fine">An example night with made-up times.</p>
+  </section>
+
+  <section>
+    <h2 id="proof">What one real run handed over</h2>
+    <p class="sub">A Conductor team built Conductor's own archive screen on December 9, 2026. The figures come from its run report.</p>
+    <CellGrid items={[
+      { figure: "6 of 6", text: "tasks done" },
+      { figure: "5", text: "members on two agent CLIs" },
+      { figure: "4", text: "rounds of work and review" },
+      { figure: "65", text: "posts on the team board" },
+      { figure: "4.7 h", text: "from start to close" },
+    ]} />
+    <CloseUp image={runBoards} alt="Task board and team board in the run report" title="Every hand-off is on record">The task board shows what is finished. The team board keeps what the agents told each other.</CloseUp>
+  </section>
+
+  <section>
+    <h2 id="who">Three seats in every team run</h2>
+    <CellGrid items={[
+      { title: "The lead", text: "Talks to you, splits the work and hands it out. Members report back when they finish." },
+      { title: "The members", text: "Each has a role, a model and a terminal of its own. Reviewers can run on a different model from the builders." },
+      { title: "You", text: "Approve the plan, answer the gates, then merge and release." },
+    ]} />
+  </section>
+
+  <section>
+    <h2 id="inside">Inside the factory</h2>
+    <p class="sub">Two things you will use most. Both pictures show sample data. You can also <a href={withBase("/demo/")}>try the board and sidebar in the demo</a>.</p>
+    <CloseUp image={planApproval} alt="Plan approval card with Approve, Send back and Open buttons" title="Decide from the sidebar">Each card says what is waiting and why. Approve it, send it back with a note, or open the full plan.</CloseUp>
+    <CloseUp image={workstreamRoute} alt="A workstream with a plan approval gate before the Build stage" title="See where an item stands">The route lights up as work moves. Here an item waits at your gate, and Build starts once you approve.</CloseUp>
+    <DefinitionRows items={[
+      { term: "Workstreams", text: "Your route from request to release, drawn on a canvas and saved as a file." },
+      { term: "Approvals", text: "Every plan, gate and stuck item that needs you, in one list." },
+      { term: "Runs", text: "A live report for each team: brief, tasks, messages and file claims." },
+      { term: "Activity", text: "A log of what the factory started, stopped and decided." },
+    ]} />
+  </section>
+
+  <section class="closing">
+    <div><h2 id="start-start-with-one-small-issue">Start with one small issue</h2><p>Needs Orca 1.4.259 or newer. The factory runs on macOS.</p></div>
+    <Button kind="main" href="/install/">Go to install</Button>
+  </section>
+</PageLayout>
+
+<script>
+  import "../scripts/night";
+</script>

@@ -1,0 +1,60 @@
+---
+/** The sidebar: logo, menu and the open page. Behind a Menu button below 900px. */
+import { withBase } from "../lib/url";
+import { SITE, type IconName } from "../site.config";
+
+interface Props {
+  path: string;
+  /** Section links, shown below Start while Start is open. */
+  sections?: { id: string; label: string }[];
+}
+
+const { path, sections = [] } = Astro.props;
+const icons: Record<IconName, string> = {
+  start: "M3 11l9-8 9 8v10h-6v-6H9v6H3z",
+  install: "M12 3v12M7 10l5 5 5-5M4 20h16",
+  demo: "M7 4l13 8-13 8z",
+  workstreams: "M4 6h6v5H4zM14 13h6v5h-6zM10 8.5h4a3 3 0 0 1 3 3V13",
+  teams: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 4a4 4 0 0 1 0 7M18 14c3 1 4 4 4 7",
+  gates: "M6 21V4M6 5h12l-3 4 3 4H6",
+  repo: "M3 6h7l2 3h9v11H3z",
+  commands: "M4 6l6 6-6 6M12 19h8",
+  questions: "M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 18v.5M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z",
+};
+---
+
+<aside class="side">
+  <div class="side-in">
+    <div class="brand">
+      <img src={withBase("/favicon.png")} width="40" height="40" alt="" />
+      <span><strong>{SITE.name}</strong><small>for Orca, version {SITE.version}</small></span>
+      <button type="button" class="cd-button small menu-button js-only" aria-expanded="false" aria-controls="site-menu">Menu</button>
+    </div>
+    <div class="menu" id="site-menu">
+      <slot name="search" />
+      <nav class="cd-nav" aria-label="Site">
+        {SITE.menu.map((group) => (
+          <div>
+            <span>{group.label}</span>
+            {group.entries.map((entry) => (
+              <>
+                <a href={withBase(entry.path)} aria-current={entry.path === path ? "page" : undefined}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d={icons[entry.icon]} /></svg>
+                  {entry.label}
+                </a>
+                {entry.path === "/" && path === "/" && sections.length > 0 && (
+                  <div class="subs">{sections.map(({ id, label }) => <a href={`#${id}`}>{label}</a>)}</div>
+                )}
+              </>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div class="side-foot"><a href={SITE.links.repository}>GitHub</a><slot name="foot" /></div>
+    </div>
+  </div>
+</aside>
+
+<script>
+  import "../scripts/menu";
+</script>
