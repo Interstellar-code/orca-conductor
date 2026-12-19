@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { POINT_SPECS } from "../shared/decide-question";
 import type { FactorySettings } from "../shared/factory-settings";
 import { buildJevRequest, isJevPoint, type DecisionModel, type JevReason, type JevRequest, type JevResult } from "../shared/jev";
 import { createJevLeases } from "./jev-lease";
@@ -17,7 +18,7 @@ export interface RequestPath {
   clearTimer?: typeof clearTimeout;
   username?: string;
   admit(project: string): Promise<Admission | undefined>;
-  dispatch(project: string, ticket: Admission, request: JevRequest, signal: AbortSignal): Promise<Reply>;
+  dispatch(project: string, ticket: Admission, request: JevRequest, signal: AbortSignal, containsCredential: (key: string) => boolean): Promise<Reply>;
   finish(project: string, ticket: Admission, result: Reply, cooldown?: number): Promise<boolean>;
   test: DecisionModel["test"];
 }
@@ -77,7 +78,7 @@ export function createTypeSafe(fetch: typeof globalThis.fetch, now: () => number
       if (response.status === 429) {
         const hint = response.headers.get("retry-after");
         const ms = hint && /^\d+$/.test(hint) ? Number(hint) * 1000 : hint ? Date.parse(hint) - now() : NaN;
-        return { ...none("rate-limited"), ...(Number.isFinite(ms) && ms > 0 ? { retryAfter: ms } : {}) };
+        return { ...none("rate-limited"), retryAfter: Number.isFinite(ms) && ms > 0 ? ms : 30_000 };
       }
       return none(response.status >= 500 ? "unreachable" : "invalid-answer");
     }
@@ -119,6 +120,12 @@ export function decisionModel(path: RequestPath): DecisionModel {
         if (!isJevPoint(question.point)) return none("not-askable");
         const project = question.projectId;
         const request = buildJevRequest(question, path.username);
+        // Keep only local string references, before admission yields and before any truncation.
+        // Never attach originals to the serializable request.
+        const raw = request ? [question.text, ...POINT_SPECS[question.point].flatMap(name => {
+          const value = question.fields[name];
+          return Object.hasOwn(question.fields, name) && typeof value === "string" ? [value] : [];
+        })] : [];
         const ticket = await path.admit(project);
         if (!ticket) return none("not-connected");
         if (!ticket.model.trim() || ticket.model.trim() === "rules") return none("off");
@@ -127,13 +134,18 @@ export function decisionModel(path: RequestPath): DecisionModel {
         if (!request) return none("no-input");
         if (signal?.aborted) return none("timeout");
         const controller = new AbortController();
-        const abort = () => controller.abort();
+        let callerCancelled = false;
+        const abort = () => {
+          if (controller.signal.aborted) return;
+          callerCancelled = true;
+          controller.abort();
+        };
         signal?.addEventListener("abort", abort, { once: true });
-        const timeout = (path.timer ?? setTimeout)(abort, 20_000);
+        const timeout = (path.timer ?? setTimeout)(() => controller.abort(), 20_000);
         let reply: Reply;
         try {
           const cancelled = new Promise<Reply>(resolve => controller.signal.addEventListener("abort", () => resolve(none("timeout")), { once: true }));
-          reply = await Promise.race([cancelled, path.dispatch(project, ticket, request, controller.signal)]);
+          reply = await Promise.race([cancelled, path.dispatch(project, ticket, request, controller.signal, key => raw.some(value => value.includes(key)))]);
         } catch {
           reply = none("unreachable");
         } finally {
@@ -141,8 +153,10 @@ export function decisionModel(path: RequestPath): DecisionModel {
           signal?.removeEventListener("abort", abort);
         }
         if (reply.kind === "answer") reply = bounded(request, reply);
-        const cooldown = reply.kind === "answer" ? 0 : reply.reason === "timeout" || reply.reason === "unreachable"
-          ? path.now() + 30_000 : reply.reason === "rate-limited" ? path.now() + (reply.retryAfter ?? 30_000) : undefined;
+        const cooldown = callerCancelled ? undefined
+          : reply.kind === "answer" ? 0
+          : reply.reason === "timeout" || reply.reason === "unreachable" ? path.now() + 30_000
+          : reply.reason === "rate-limited" && reply.retryAfter !== undefined ? path.now() + reply.retryAfter : undefined;
         return await path.finish(project, ticket, reply, cooldown) ? (reply.kind === "none" ? none(reply.reason) : reply) : none("not-connected");
       } catch { return none("not-connected"); }
     },
@@ -151,6 +165,7 @@ export function decisionModel(path: RequestPath): DecisionModel {
 
 const DAY = 86_400_000;
 const MIN_REFRESH_WAIT = 900_000;
+const SCHEDULER_CONTENTION_WAIT = 30_000;
 const leaseSchema = z.strictObject({ token: z.uuid(), dev: z.string().regex(/^\d+$/), ino: z.string().regex(/^\d+$/) });
 const publishedModel = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/i);
 const testReply = z.discriminatedUnion("kind", [
@@ -289,6 +304,7 @@ export function createJev(deps: JevDeps) {
   let scheduled = false;
   let tick: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
+  let settingsDirty = false;
 
   async function locked<T>(fn: (state: State, fd: number, receipts: Receipts) => T | Promise<T>, attempts = 5): Promise<{ value: T } | { issue: LockIssue }> {
     const previous = queues.get(root);
@@ -548,15 +564,16 @@ export function createJev(deps: JevDeps) {
       const result = await locked(state => ({ model: name, generation: state.generation, connected: connected(state, name), cooldown: state.cooldown }));
       return "value" in result ? result.value : undefined;
     },
-    dispatch(project, ticket, request, signal) {
-      return track(dispatchAsk(project, ticket, request, signal));
+    dispatch(project, ticket, request, signal, containsCredential) {
+      return track(dispatchAsk(project, ticket, request, signal, containsCredential));
     },
     async finish(project, ticket, reply, cooldown) {
       const result = await locked(async state => {
         if (state.generation !== ticket.generation || await selected(project) !== ticket.model || !connected(state, ticket.model)) return false;
-        if (reply.rejected || cooldown !== undefined) {
+        const nextCooldown = cooldown === 0 ? 0 : Math.max(state.cooldown, cooldown ?? 0);
+        if (reply.rejected || nextCooldown !== state.cooldown) {
           if (reply.rejected) state.rejected = true;
-          if (cooldown !== undefined) state.cooldown = cooldown;
+          state.cooldown = nextCooldown;
           saveState(state);
         }
         return true;
@@ -567,7 +584,7 @@ export function createJev(deps: JevDeps) {
     async test() { return none("refused"); },
   });
 
-  async function dispatchAsk(project: string, ticket: Admission, request: JevRequest, signal: AbortSignal): Promise<Reply> {
+  async function dispatchAsk(project: string, ticket: Admission, request: JevRequest, signal: AbortSignal, containsCredential: (key: string) => boolean): Promise<Reply> {
     if (stopped) return none("not-connected");
     const controller = new AbortController();
     controllers.add(controller);
@@ -584,6 +601,7 @@ export function createJev(deps: JevDeps) {
         if (key.kind !== "key") return key;
         if (await selected(project) !== ticket.model || !connected(state, ticket.model)) return none("not-connected");
         if (controller.signal.aborted || stopped) return none("timeout");
+        if (containsCredential(key.value)) return none("no-input");
         const send = begin(() => provider.ask(key.value, ticket.model, request, controller.signal));
         await send.started;
         return { send: send.result };
@@ -604,24 +622,37 @@ export function createJev(deps: JevDeps) {
     refreshing = true;
     let delay: number | undefined;
     try {
+      const candidates: [project: string, model: string][] = [];
+      for (const project of await deps.projects()) {
+        const config = (await settings(project))?.jev;
+        const model = config?.model?.trim();
+        if (config?.enabled && model && model !== "rules") candidates.push([project, model]);
+      }
+      if (!candidates.length || stopped) return;
       const result = await locked(async state => {
-        for (const project of await deps.projects()) {
-          const model = await selected(project);
+        for (const [project, model] of candidates) {
           if (!await autoEligible(state, project, model)) continue;
           if (fresh(state)) return { delay: state.catalog!.at + DAY - now() };
-          if (state.flight || state.retryAt > now()) return { delay: state.flight ? 100 : state.retryAt - now() };
+          if (state.flight || state.retryAt > now()) {
+            return { delay: Math.max(state.flight ? SCHEDULER_CONTENTION_WAIT : 0, state.retryAt - now()) };
+          }
           return { project, model, generation: state.generation };
         }
         return {};
       });
-      if ("issue" in result) delay = 100;
+      if ("issue" in result) delay = result.issue === "busy" ? SCHEDULER_CONTENTION_WAIT : MIN_REFRESH_WAIT;
       else if (result.value.project !== undefined) {
         const reply = await startFlight("auto", result.value.project, result.value.model, result.value.generation);
-        delay = reply.result.kind === "busy" || reply.result.kind === "state-unreadable" ? 100 : 0;
+        delay = reply.result.kind === "busy" ? SCHEDULER_CONTENTION_WAIT : reply.result.kind === "state-unreadable" ? MIN_REFRESH_WAIT : 0;
       } else delay = result.value.delay;
+    } catch {
+      delay = MIN_REFRESH_WAIT;
     } finally {
       refreshing = false;
-      if (delay !== undefined) schedule(delay);
+      if (settingsDirty) {
+        settingsDirty = false;
+        schedule();
+      } else if (delay !== undefined) schedule(delay);
     }
   }
 
@@ -782,7 +813,10 @@ export function createJev(deps: JevDeps) {
       return result.value.value;
     },
     start() { scheduled = true; schedule(); },
-    settingsChanged() { schedule(); },
+    settingsChanged() {
+      if (refreshing) settingsDirty = true;
+      else schedule();
+    },
     stop() {
       if (shutdown) return shutdown;
       stopped = true;

@@ -97,6 +97,71 @@ mac("requires catalog, selected model and a fixed test for each project generati
   expect((await j.status("q")).generation).not.toBe(generation);
 });
 
+it.runIf(process.platform === "darwin").each(["local refusal", "provider failure"])(
+  "does not shorten a long Retry-After with a concurrent %s",
+  async (later) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    let enter!: () => void;
+    let resume!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const held = new Promise<void>(resolve => { resume = resolve; });
+    let count = 0;
+    const j = f.make({ beforeDispatch: async kind => {
+      if (later === "local refusal" && kind === "ask" && ++count === 1) {
+        enter();
+        await held;
+      }
+    } });
+    f.select("p", "jev-1.14.0");
+    await j.setKey(fakeKey);
+    await j.refreshModels("p");
+    await j.test("p", "jev-1.14.0");
+    if (later === "provider failure") {
+      f.fetch.mockImplementationOnce(async () => {
+        enter();
+        await held;
+        return new Response("", { status: 500 });
+      });
+    }
+    const input = { ...question, projectId: "p" };
+    const pending = j.model.ask(input);
+    await entered;
+    f.fetch.mockResolvedValueOnce(new Response("", { status: 429, headers: { "Retry-After": "3600" } }));
+    try {
+      expect(await j.model.ask(input)).toMatchObject({ kind: "none", reason: "rate-limited" });
+    } finally { resume(); }
+    expect(await pending).toMatchObject({ kind: "none", reason: later === "local refusal" ? "rate-limited" : "unreachable" });
+    const countAfterCooldown = f.fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_599_999);
+    expect(await j.model.ask(input)).toMatchObject({ kind: "none", reason: "rate-limited" });
+    expect(f.fetch).toHaveBeenCalledTimes(countAfterCooldown);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await j.model.ask(input)).toMatchObject({ kind: "answer" });
+  },
+);
+
+mac("does not poll unreadable state while off and backs off after enabling", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  const j = f.make();
+  writeFileSync(join(f.root, "jev-state.json"), "{corrupt", { mode: 0o600 });
+  j.start();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(timer.mock.calls.map(([, delay]) => delay)).toEqual([0]);
+
+  f.select("p", "jev-1.14.0");
+  j.settingsChanged();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(timer.mock.calls.map(([, delay]) => delay)).toEqual([0, 0, 900_000]);
+  expect(f.fetch).not.toHaveBeenCalled();
+  expect(f.get).not.toHaveBeenCalled();
+  await j.stop();
+  await vi.advanceTimersByTimeAsync(900_000);
+  expect(timer).toHaveBeenCalledTimes(3);
+});
+
 mac("refreshes at expiry, backs off after throttling and stops on rejection", async () => {
   vi.useFakeTimers();
   const f = fixture();

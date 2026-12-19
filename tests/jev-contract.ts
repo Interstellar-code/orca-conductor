@@ -63,7 +63,7 @@ export function contract(send: (result: Reply, signal: AbortSignal) => Promise<R
     expect(await other.ask(question)).toEqual(none("rate-limited"));
     expect(transport).toHaveBeenCalledTimes(2);
   });
-  it.each([true, false])("bounds abort=%s without retries and enforces cooldown", async caller => {
+  it.each([true, false])("bounds abort=%s without retries and cools down only after deadline", async caller => {
     vi.useFakeTimers();
     const { ask, transport } = setup();
     const controller = new AbortController();
@@ -73,10 +73,13 @@ export function contract(send: (result: Reply, signal: AbortSignal) => Promise<R
     if (caller) controller.abort();
     expect(await result).toEqual(none("timeout"));
     expect(transport.mock.calls[0]![1].aborted).toBe(true);
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(await ask(question)).toEqual(none("rate-limited"));
     expect(transport).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await ask(question)).toEqual(answer);
+    if (!caller) {
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(await ask(question)).toEqual(none("rate-limited"));
+      expect(transport).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(await ask({ ...question, projectId: "another-project" })).toEqual(answer);
   });
 }
