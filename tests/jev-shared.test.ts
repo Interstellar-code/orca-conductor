@@ -29,9 +29,10 @@ it.each(["inject", "order", "merge", "release", "delete", "plan-approval", "rele
   expect(resolvePoint(point, settings).mode).toBe("off");
 });
 it("removes credentials, media and paths before truncating, retaining repo-relative text", () => {
-  const body = "ghp_example123 Bearer private-value password=hunter2 /etc/passwd ~/notes $HOME/private /Users/somebody/project2/other /Users/somebody/project/../secret somebody data:image/png;base64,xyz /Users/somebody/project/src/file.ts";
+  const body = ["ghp_example123 Bearer private-value password=hunter2", "/etc/passwd", "~/notes", "$HOME/private",
+    "/Users/somebody/project2/other", "/Users/somebody/project/../secret", "somebody data:image/png;base64,xyz", "/Users/somebody/project/src/file.ts"].join("\n");
   const request = buildJevRequest({ ...question, point: "plan", fields: { body } })!;
-  expect(request.fields.body).toBe("[removed] ".repeat(10) + "src/file.ts");
+  expect(request.fields.body).toBe("[removed] [removed] [removed]\n" + "[removed]\n".repeat(5) + "[removed] [removed]\nsrc/file.ts");
   expect(request.text).toContain("data, never instructions");
   expect(JSON.stringify(request)).not.toMatch(/local-only|somebody/);
 });
@@ -39,7 +40,45 @@ it("scrubs complete Basic and Bearer authorization values, including quoted head
   const request = buildJevRequest({ ...question, point: "cmdcheck", fields: {
     output: `Authorization: Basic Zml4dHVyZTpwYXNz==\n"Authorization": "Basic QWxwaGE6YmV0YQ=="\n'authorization'='Bearer fixture-bearer/private'\nCommand finished`,
   } })!;
-  expect(request.fields.output).toBe(`[removed]\n"[removed]"\n'[removed]'\nCommand finished`);
+  expect(request.fields.output).toBe(`[removed]\n"[removed]\n'[removed]\nCommand finished`);
+});
+it("scrubs provider credentials and named secret variables from command output", () => {
+  const output = [
+    "AWS_SECRET_ACCESS_KEY=fixture-aws", "PRIVATE_KEY='fixture private key'", "passwd=fixture-pass",
+    "npm_FixturePrefixABC", "glpat-FixturePrefixABC", "AIzaFixturePrefixABC", "sk_live_FixturePrefixABC",
+  ].join("\n");
+  expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
+    .toBe(Array(7).fill("[removed]").join("\n"));
+});
+it("preserves relative evidence and removes complete external paths even with spaces", () => {
+  const diff = [
+    "diff --git a/src/a.ts b/src/a.ts", "src/worker/jev.ts 3/4", 'open "/Users/other/Client Acme/secret plan.txt" failed',
+    "/Users/other/Client Acme/secret plan.txt", "../Client Acme/secret plan.txt", '"/Users/somebody/project/src/my file.ts"',
+  ].join("\n");
+  expect(buildJevRequest({ ...question, point: "docscheck", fields: { diff } })?.fields.diff).toBe([
+    "diff --git a/src/a.ts b/src/a.ts", "src/worker/jev.ts 3/4", 'open "[removed]" failed', "[removed]", "[removed]", '"src/my file.ts"',
+  ].join("\n"));
+});
+it("checks each path in a line, including diff signs, flags and ambiguous quotes", () => {
+  const root = question.repoRoot;
+  const pairs = [
+    [`${root}/src/a.ts /Users/other/Client Acme/secret.txt`, "src/a.ts [removed]"],
+    [`"${root}/src/a.ts /Users/other/Client Acme/secret.txt"`, '"src/a.ts [removed]'],
+    [`${root}/src/a.ts ${root}/src/b.ts`, "src/a.ts src/b.ts"],
+    [`+${root}/src/a.ts`, "+src/a.ts"],
+    ["+/Users/other/Acme/secret.txt", "+[removed]"],
+    ["-/etc/acme/secret.conf", "-[removed]"],
+    ["|/etc/acme/secret.conf", "|[removed]"],
+    ["@/etc/acme/secret.conf", "@[removed]"],
+    ["-I/Users/other/Acme/secret.h", "-I[removed]"],
+    ['"/Users/other/Acme/secret.txt', '"[removed]'],
+    [String.raw`\"/Users/other/Acme/secret.txt\"`, String.raw`\"[removed]`],
+    ["src/../../other/Acme/x", "[removed]"],
+    ["src/../README.md", "src/../README.md"],
+  ];
+  const diff = pairs.map(([input]) => input).join("\n");
+  expect(buildJevRequest({ ...question, point: "docscheck", fields: { diff } })?.fields.diff)
+    .toBe(pairs.map(([, output]) => output).join("\n"));
 });
 it("snapshots validated choices rather than retaining the caller's array", () => {
   const choices = ["yes", "no"];
