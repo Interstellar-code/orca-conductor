@@ -1,0 +1,21 @@
+---
+import DefinitionRows from "../components/DefinitionRows.astro";
+import Demo from "../components/Demo.astro";
+import PageLayout from "../layouts/PageLayout.astro";
+---
+
+<PageLayout
+  title="Try the demo"
+  description="Open the real Conductor board and sidebar in your browser with sample data. Approve a card, send one back and look around."
+  path="/demo/"
+  crumb="Get started"
+  lead="The Conductor sidebar and the Factory Board, in your browser. You do not need to install anything.">
+  <Demo>
+    <DefinitionRows items={[
+      { term: "Decide", text: "Open Approvals in the sidebar. Approve a card, or send it back with a note, then undo it." },
+      { term: "Look around", text: "Press Open factory in the sidebar and go through the tabs of the board." },
+      { term: "Change a route", text: "Open Workstreams on the board, press Edit flow and preview what saving would affect." },
+      { term: "Everything else", text: "A button that saves, starts or opens something says that it works in the installed plugin." },
+    ]} />
+  </Demo>
+</PageLayout>

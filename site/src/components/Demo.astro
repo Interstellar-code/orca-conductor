@@ -1,0 +1,59 @@
+---
+/** The real sidebar and board with sample data. Their files load only after "Open the demo". */
+import picture from "../assets/demo/sidebar-approvals.png";
+import Button from "./Button.astro";
+import { withBase } from "../lib/url";
+
+// `feature=inbox` gives the sample settings the repository of the sample issues, so that "Send to factory" can be pressed.
+const screens = [
+  { name: "board", title: "Factory Board, sample data", src: "/demo-app/board.html?scenario=direct-demo&tab=overview&feature=inbox&theme=dark" },
+  { name: "sidebar", title: "Conductor sidebar, sample data", src: "/demo-app/panel.html?sidebar=runs-none&overview=board&demo=1&theme=dark" },
+];
+---
+
+<section class="demo" data-demo data-view="sidebar">
+  <p class="demo-note">This is the real interface with sample data. Nothing is saved, and it resets when you reload.</p>
+  <div class="split" data-start>
+    <div>
+      <Button kind="main" class="js-only" data-open>Open the demo</Button>
+      <noscript><p>The demo needs JavaScript</p></noscript>
+      <slot />
+    </div>
+    <img class="shot tall" src={picture.src} width={picture.width} height={picture.height} alt="Approvals tab in the Orca sidebar, sample data" />
+  </div>
+  <div class="demo-live" data-live role="group" aria-label="Demo" tabindex="-1" hidden>
+    <div class="demo-bar">
+      <div class="demo-views" role="group" aria-label="Screen">
+        <Button kind="small" data-show="sidebar" aria-pressed="true">Sidebar</Button>
+        <Button kind="small" data-show="board" aria-pressed="false">Board</Button>
+      </div>
+      <p role="status" data-status></p>
+      <Button kind="small" data-reset>Reset</Button>
+    </div>
+    <div class="demo-panes" data-theme="dark">
+      {screens.map(({ name, title, src }) => (
+        <div class="demo-pane" data-pane={name} data-title={title} data-src={withBase(src)}>
+          <p class="demo-loading">Loading the sample data</p>
+          <div class="demo-failed" role="alert" data-failed hidden>
+            <p>The demo did not load</p>
+            <Button kind="small" data-retry>Try again</Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<script>
+  import { mountDemo } from "../demo/host.mjs";
+
+  const root = document.querySelector<HTMLElement>("[data-demo]")!;
+  const live = root.querySelector<HTMLElement>("[data-live]")!;
+  root.querySelector("[data-open]")!.addEventListener("click", () => {
+    root.querySelector<HTMLElement>("[data-start]")!.hidden = true;
+    live.hidden = false;
+    root.classList.add("open");
+    mountDemo(root);
+    live.focus({ preventScroll: true });
+  }, { once: true });
+</script>
