@@ -93,3 +93,13 @@ html:not(.js) .js-only{display:none!important}
 .demo-loading{color:var(--muted)}.demo-failed{z-index:1;background:var(--page)}
 @media(max-width:899.98px){[data-view=board] [data-pane=sidebar],[data-view=sidebar] [data-pane=board]{visibility:hidden}.demo-bar [role=status]:not(:empty){flex:1 0 100%;order:1}}
 @media(min-width:900px){.demo-views{display:none}.demo-panes{grid-template-columns:minmax(0,1fr) 420px}.demo-pane{grid-area:auto}.demo-pane+.demo-pane{border-left:1px solid var(--line)}}
+
+/* Docs section */
+.cd .cd-nav [aria-current=true]{font-weight:600}.cd-nav [aria-current=true] svg{color:var(--ink)}
+.cd .cd-nav .subs [aria-current=page]{background:none;color:var(--ink);font-weight:600}
+.prose{max-width:100%}.prose>:is(p,ul,ol){max-width:720px}.prose>:first-child{margin-top:0}
+.prose h2{margin:48px 0 0;padding-top:32px;border-top:1px solid var(--line)}.prose>h2:first-child{padding-top:0;border-top:0}.prose h3{margin:32px 0 0}.prose h4{margin:24px 0 0;font-size:16px;font-weight:600}
+.prose :is(p,ul,ol,.cd-code,.table,blockquote){margin:12px 0 0}.prose :is(ul,ol){padding-left:24px}.prose li{margin-top:8px}.prose li>:first-child{margin-top:0}
+.prose code{overflow-wrap:anywhere}.prose blockquote{padding-left:16px;border-left:1px solid var(--control-line);color:var(--muted)}
+.cd-code.plain pre{padding-right:20px}
+.table{overflow-x:auto;border:1px solid var(--line)}.table table{width:100%;border-collapse:collapse;font-size:14px}.table :is(th,td){padding:8px 12px;text-align:left;vertical-align:top;min-width:110px}.table th{font-weight:600;background:var(--raised)}.table tr+tr td,.table tbody td{border-top:1px solid var(--line)}

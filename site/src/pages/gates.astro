@@ -14,7 +14,8 @@ const page = (await getEntry("pages", "gates"))!.data;
   description={page.description}
   path="/gates/"
   crumb={page.crumb}
-  lead={page.lead}>
+  lead={page.lead}
+  details={{ label: "Limits and alerts", path: "/docs/limits-and-alerts/" }}>
   <section class="split">
     <div>
       <h2 id="gates-what-waits-for-you">What waits for you</h2>

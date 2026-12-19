@@ -20,7 +20,8 @@ const items = (entry.body ?? "")
   description={page.description}
   path="/questions/"
   crumb={page.crumb}
-  lead={page.lead}>
+  lead={page.lead}
+  details={{ label: "Troubleshooting", path: "/docs/troubleshooting/" }}>
   <section>
     <Disclosure items={items} />
   </section>

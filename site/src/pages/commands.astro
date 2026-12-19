@@ -19,6 +19,7 @@ const groups = [...new Set(COMMANDS.map(({ group }) => group))].map((group) => (
   path="/commands/"
   crumb={page.crumb}
   lead={page.lead}
+  details={{ label: "Command reference", path: "/docs/commands/" }}
   toc={[
     { id: "commands-run-a-team", label: "Run a team" },
     { id: "commands-feed-the-factory", label: "Feed the factory" },

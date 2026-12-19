@@ -1,14 +1,15 @@
 ---
-/** The pages before and after this one, in the order of the menu. */
+/** The pages before and after this one: in the order of the menu, or of `pages` when given. */
 import { withBase } from "../lib/url";
 import { SITE } from "../site.config";
 
 interface Props {
   path: string;
+  pages?: { label: string; path: string }[];
 }
 
-const pages = SITE.menu.flatMap((group) => group.entries);
-const index = pages.findIndex((page) => page.path === Astro.props.path);
+const { path, pages = SITE.menu.flatMap((group) => group.entries) } = Astro.props;
+const index = pages.findIndex((page) => page.path === path);
 const previous = pages[index - 1];
 const next = index < 0 ? undefined : pages[index + 1];
 ---

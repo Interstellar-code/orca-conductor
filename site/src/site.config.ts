@@ -1,6 +1,6 @@
 import root from "../../package.json";
 
-export type IconName = "start" | "install" | "demo" | "workstreams" | "teams" | "gates" | "repo" | "commands" | "questions";
+export type IconName = "start" | "install" | "demo" | "workstreams" | "teams" | "gates" | "repo" | "commands" | "questions" | "docs";
 export interface MenuEntry { label: string; path: string; icon: IconName }
 export interface MenuGroup { label: string; entries: MenuEntry[] }
 
@@ -21,6 +21,7 @@ const menu: MenuGroup[] = [
     { label: "Your repo", path: "/repo/", icon: "repo" },
     { label: "Commands", path: "/commands/", icon: "commands" },
     { label: "Questions", path: "/questions/", icon: "questions" },
+    { label: "Docs", path: "/docs/", icon: "docs" },
   ] },
 ];
 

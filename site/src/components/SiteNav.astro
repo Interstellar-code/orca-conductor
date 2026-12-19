@@ -7,9 +7,11 @@ interface Props {
   path: string;
   /** Section links, shown below Start while Start is open. */
   sections?: { id: string; label: string }[];
+  /** The docs pages, shown below Docs while one of them is open. */
+  docs?: { label: string; path: string }[];
 }
 
-const { path, sections = [] } = Astro.props;
+const { path, sections = [], docs = [] } = Astro.props;
 const icons: Record<IconName, string> = {
   start: "M3 11l9-8 9 8v10h-6v-6H9v6H3z",
   install: "M12 3v12M7 10l5 5 5-5M4 20h16",
@@ -19,6 +21,7 @@ const icons: Record<IconName, string> = {
   gates: "M6 21V4M6 5h12l-3 4 3 4H6",
   repo: "M3 6h7l2 3h9v11H3z",
   commands: "M4 6l6 6-6 6M12 19h8",
+  docs: "M12 6c-2-2-5-2-9-2v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2zM12 6v14",
   questions: "M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 18v.5M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z",
 };
 ---
@@ -38,10 +41,13 @@ const icons: Record<IconName, string> = {
             <span>{group.label}</span>
             {group.entries.map((entry) => (
               <>
-                <a href={withBase(entry.path)} aria-current={entry.path === path ? "page" : undefined}>
+                <a href={withBase(entry.path)} aria-current={entry.path === path ? "page" : entry.path === "/docs/" && docs.length > 0 ? "true" : undefined}>
                   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d={icons[entry.icon]} /></svg>
                   {entry.label}
                 </a>
+                {entry.path === "/docs/" && docs.length > 0 && (
+                  <div class="subs">{docs.map((page) => <a href={withBase(page.path)} aria-current={page.path === path ? "page" : undefined}>{page.label}</a>)}</div>
+                )}
                 {entry.path === "/" && path === "/" && sections.length > 0 && (
                   <div class="subs">{sections.map(({ id, label }) => <a href={`#${id}`}>{label}</a>)}</div>
                 )}

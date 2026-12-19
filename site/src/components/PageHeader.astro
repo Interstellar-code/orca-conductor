@@ -1,19 +1,24 @@
 ---
 /** Opens every page except Start. */
+import { withBase } from "../lib/url";
+
 interface Props {
   crumb?: string;
   title: string;
   lead?: string;
   toc?: { id: string; label: string }[];
+  /** The docs page that covers this subject in detail. */
+  details?: { label: string; path: string };
 }
 
-const { crumb, title, lead, toc = [] } = Astro.props;
+const { crumb, title, lead, toc = [], details } = Astro.props;
 ---
 
 <header class="cd-header">
   {crumb && <span class="cd-small cd-muted" data-pagefind-ignore>{crumb}</span>}
   <h1 class="cd-display">{title}</h1>
   {lead && <p class="cd-lead">{lead}</p>}
+  {details && <p class="cd-small cd-muted" data-pagefind-ignore>In detail: <a href={withBase(details.path)}>{details.label}</a></p>}
   {toc.length > 0 && (
     <nav class="cd-toc" aria-label="On this page" data-pagefind-ignore>
       <span class="cd-muted">On this page</span>

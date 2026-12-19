@@ -13,4 +13,15 @@ const pages = defineCollection({
   }),
 });
 
-export const collections = { pages };
+/** The detailed Docs section, one Markdown file per page. */
+const docs = defineCollection({
+  loader: glob({ pattern: "*.md", base: "./src/content/docs" }),
+  schema: z.object({
+    title: z.string(),
+    description: z.string(),
+    lead: z.string(),
+    order: z.number(),
+  }),
+});
+
+export const collections = { pages, docs };
