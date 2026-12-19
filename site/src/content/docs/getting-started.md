@@ -9,7 +9,7 @@ order: 1
 
 1. Orca 1.4.259 or later. Older versions cannot load the plugin.
 2. Node.js on your PATH. The `agent-team` command that agents use needs it. If Node is missing, Conductor falls back to the runtime bundled with Orca.
-3. At least one agent CLI that Orca can launch, such as Claude or Codex, installed and signed in.
+3. The agent CLIs your team uses, installed and signed in. The included teams in this guide use Claude, Codex and Gemini. To use fewer, copy a preset and change its agents first.
 4. A workspace on your own machine. SSH and remote Orca servers are not supported.
 5. macOS, Linux or Windows for teams. On Windows, set Orca's terminal shell to Git Bash.
 6. macOS for the software factory. Teams work without it.
@@ -56,7 +56,7 @@ A team is a file, or one of the eight included presets. This run needs no setup 
    orca-conductor say <lead> "The test is in tests/login.test.ts"
    ```
 
-4. Confirm the brief. When `wait` says a brief waits, read it with `orca-conductor status <lead>`, then confirm it. You can also use **Confirm** in the sidebar.
+4. Confirm the brief. When `wait` says a brief waits, read it with `orca-conductor status <lead>`, then confirm it. You can also use **Confirm and start** in the sidebar.
 
    ```sh
    orca-conductor confirm <lead>
@@ -69,6 +69,8 @@ A team is a file, or one of the eight included presets. This run needs no setup 
    orca-conductor report <lead> --open
    ```
 
+Members that Conductor starts in a terminal run with full access, for example `--dangerously-skip-permissions` for Claude and `--dangerously-bypass-approvals-and-sandbox` for Codex. They do not ask before they run commands or edit files. A chat uses the permission set for that agent in Orca, Settings, Agents.
+
 What you should see: after you confirm, members start in their own Orca terminals or chats, and the run report shows the task board filling in. At the end, `report` lists the brief, the tasks and what each member did. `--open` shows it in an Orca tab.
 
 When you are done with the session, `orca-conductor end <lead>` ends it. The agents keep running in Orca.
@@ -80,17 +82,19 @@ On macOS, the factory sends requests through a [workstream](/docs/workstreams/),
 1. Copy the Development flow into your project, and see what it still needs.
 
    ```sh
+   cd ~/code/app
    orca-conductor workstreams presets
    orca-conductor workstreams install development
    orca-conductor workstreams check development
    ```
 
-   The first command lists Development, Support and Docs with the teams and commands each needs. The second writes `.conductor/workstreams/development.flow.json` and never overwrites an existing file. The third lists problems, such as missing teams and commands.
+   The first command lists Development, Support and Docs with the teams and commands each needs. The second writes `.conductor/workstreams/development.flow.json` and never overwrites an existing file. The third lists problems, such as missing commands.
 
-2. Supply what is missing. Development needs the teams `plan-review`, `plan-build`, `qa-live` and `release`: in the Conductor sidebar, open Teams and use **Copy to project** on each. It also needs the commands `unit` and `release`: define them in `.conductor/factory.json`. [Settings](/docs/settings/) shows the format. Run `workstreams check development` again until it reports no problem.
+2. Supply what is missing. The teams Development uses are included presets, so they work without copying. Use **Copy to project** only to change one. It also needs the commands `unit` and `release`: define them in `.conductor/factory.json`. [Settings](/docs/settings/) shows the format. Run `workstreams check development` again until it reports no problem.
 3. Queue a request.
 
    ```sh
+   cd ~/code/app
    orca-conductor intake add "Export reports to CSV" --kind feature
    orca-conductor intake pending
    ```

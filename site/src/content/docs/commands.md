@@ -10,7 +10,7 @@ The short introduction is [Commands](/commands/). The commands talk to the Condu
 1. Add `--json` to any command for JSON. It works for `help` and `version` too.
 2. `<path>` is a project or workspace folder that Orca knows. `orca-conductor projects` lists them.
 3. `<lead>` is the id that `start` printed. A prefix is enough.
-4. `--project <id|path>` picks a project by id or folder. Without it, the command uses the project that holds the current directory.
+4. `--project <id|path>` picks a project by id or folder. Without it, most project commands use the project that holds the current directory. `runs`, `items` and `events` cover all projects, and `--project` on `runs` and `items` takes a path only.
 5. `orca-conductor help`, `--help`, `-h` or no arguments print the help. `orca-conductor version` or `--version` prints the version of this command. Both work without Orca running.
 
 Commands marked owner need an interactive terminal outside an Orca agent session, and the one-time code from the Conductor sidebar. See [Procedures](/docs/procedures/).
@@ -73,7 +73,7 @@ orca-conductor start <workspace> --plan <file> [--phase <k>] [--entry <ref>] [<r
 
 ### Options of `wait` and `runs`
 
-1. `wait --timeout` is in seconds. The default is 540.
+1. `wait --timeout` is in seconds. The default is 540 and the range is 5 to 3600. When the time runs out, it prints `Still working after <n> s (the lead or its members): wait again.` and still exits 0.
 2. `runs --scope` is `live` (the default), `archived` or `all`. `--status` is `active` or `closed`. `--outcome` takes a comma list. `--limit` is 1 to 200 and the default is 50. `--cursor` continues from the cursor the last line printed.
 
 ## Plan approval records
@@ -102,9 +102,9 @@ orca-conductor approvals undo
 ```
 
 1. `approvals` and `approvals show` only read. All the others are owner commands.
-2. `--filter` changes which cards are shown, not the counts. `plans` includes briefs, gates, decisions and routes. `escalations` includes escalation cards. `ui` is reserved for a later feature. `--limit` is 1 to 200.
+2. `--filter` changes which cards are shown, not the counts. `plans` includes briefs, gates, decisions and routes. `escalations` includes escalation cards. `ui` shows UI check cards, which this version does not create. `--limit` is 1 to 200.
 3. Without `--project` or `--all-projects`, the command uses the project of the current directory, or all projects if it cannot find one. Do not give both.
-4. `--revision` requires the revision that `show` printed.
+4. `--revision` works on every card action except `undo` and requires the revision that `show` printed. Put all options after the action word.
 5. `send-back` needs a note, and works only on a gate with a changes link. `--note -` prompts for it.
 6. `retry --model` takes an eligible model. A model that is not allowed, is switched off or is limited is refused.
 7. `take-over` stops factory work on the item and returns its worktree path.
@@ -173,12 +173,16 @@ orca-conductor workstreams show [<id>] [--project <id|path> | --all-projects] [-
 
 See [Workstreams](/docs/workstreams/). `install` never overwrites an existing file.
 
+## Skills
+
+The built-in help does not list this command: `orca-conductor skills [rescan] [--project <id|path>] [--json]`. It lists the installed skills and the MCP servers registered in Orca, which agents can use each, and which roles or stages name them. `rescan` scans again first, for example after you install a skill. See [Limits and alerts](/docs/limits-and-alerts/).
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. For `intake pending` and `factory pending`: work is waiting. For `intake sweep`: it completed, even with nothing to do. |
-| 1 | An error: `gh` missing or signed out, no repository, a network or rate-limit failure, damaged state, a busy lock, invalid input, or a partly failed sweep or send. |
+| 1 | An error: `gh` missing or signed out, no repository, a network or rate-limit failure, damaged state, a busy lock, invalid input, or a partly failed sweep or send. `workstreams check` also exits 1 when it finds a problem. |
 | 2 | Orca with the Conductor plugin is not running. |
 | 3 | The plugin stopped answering during the command. |
 | 4 | No work, or skipped: nothing waiting, paused, quiet hours, intake off, or another sweep running. |

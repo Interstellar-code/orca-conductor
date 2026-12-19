@@ -97,6 +97,8 @@ The lead, every role and every candidate share these.
 
 Suggested agents are `claude`, `claude-agent-teams`, `codex`, `omp`, `gemini`, `opencode`, `pi`, `copilot`, `cursor`, `kimi`, `qwen-code`, `droid`, `grok`, `kiro`, `hermes`, `codebuddy`, `antigravity`, `dsh` and `zcode`. Agents with no chat client, and a few whose chat does not work, always use a terminal whatever `surface` says. In the team editor each runtime has an **Opens as** choice. When Orca refuses a chat, the agent starts in a terminal and the run says so.
 
+Members that Conductor starts in a terminal run with full access, for example `--dangerously-skip-permissions` for Claude and `--dangerously-bypass-approvals-and-sandbox` for Codex. They do not ask before they run commands or edit files. A chat uses the permission set for that agent in Orca, Settings, Agents.
+
 ### Role fields
 
 | Field | Type | Meaning |
@@ -105,7 +107,7 @@ Suggested agents are `claude`, `claude-agent-teams`, `codex`, `omp`, `gemini`, `
 | `folders` | list | Areas the role owns. Default empty. |
 | `instructions` | text | Standing instructions. Default empty. |
 | `ownTab` | true or false | Keeps the role out of a shared tab. |
-| `start` | object | When the role starts: `{ "kind": "lead" }` (default) or `{ "kind": "after", "roles": ["builder"], "result": "done" }`. `result` is `done` or `passed`. |
+| `start` | object | When the role starts: `{ "kind": "lead" }` (default) or `{ "kind": "after", "roles": ["builder"], "result": "done" }`. `result` is `done` or `passed`. Or `{ "kind": "condition", "text": "...", "check": "command", "command": "<id>" }`, where the command needs Factory scope. |
 | `skills` | object | `mode` is `add` or `only`; `names` has up to 3 skills. `only` needs a name. |
 | `mcp` | object | The same, with up to 4 names. |
 | `fallback` | object | `agent` and `model` to try before the project's fallback chain. It must differ from the role's own model. |
@@ -125,7 +127,7 @@ Roles own stable areas. Candidates are a pool: the lead gives them work by readi
 
 Both switches are on when the block is absent. Set either to `false` to get a tab per role, with every role started at kickoff.
 
-1. `shareTabs`: fixed roles with the same agent, model, effort and surface share one tab, led by the first of them in the file. That member does each role's tasks. Roles that differ in any of the four keep separate tabs. Give a role `"ownTab": true` for a reviewer that runs on the same model as the builders, or it reviews from the builders' own context. Delegation keeps one member per role.
+1. `shareTabs`: fixed roles with the same agent, model, effort and surface share one tab, led by the first of them in the file. That member does each role's tasks. Roles that differ in any of the four keep separate tabs. A role with its own `skills`, `mcp`, or a `start` other than `lead` never shares a tab. Give a role `"ownTab": true` for a reviewer that runs on the same model as the builders, or it reviews from the builders' own context. Delegation keeps one member per role.
 2. `lazyStart`: kickoff opens only the roles with a ready task. A role that waits for others opens when its first task is ready.
 
 The run records the sharing when it starts, so editing the file mid-run changes the next run.

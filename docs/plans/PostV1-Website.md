@@ -1,6 +1,6 @@
 # Conductor website (notes)
 
-Status: in progress since 2026-12-19, goes public after v1.0. These are the early notes; build from the [plan](./2026-12-19-website.md) and the [design](./2026-12-19-website-design.md), which also settle the open decisions below.
+Status: in progress since 2026-12-19. By Decision 00 of the plan it goes live at https://conductor.zi0n.space/ once it is built, tested, reviewed and approved by the owner, without waiting for v1.0. These are the early notes; build from the [plan](./2026-12-19-website.md) and the [design](./2026-12-19-website-design.md), which also settle the open decisions below.
 
 ## Model
 
@@ -33,7 +33,7 @@ Do not copy the building-site theme, the text, or the size (12 main sheets plus 
    - Orca installs from the `install` branch, which holds only `INSTALL_PATHS`, so plugin users do not download the site.
    - The demo is built from this repository's real screens and sample data; a separate repository would need copies that go stale.
    - The repository is public, so GitHub Pages can host it.
-3. Publishing: a GitHub Action that runs only when `site/` or the screens the demo uses change.
+3. Publishing: a script run by hand, `site/scripts/publish.mjs` (Decision 00 of the plan), that checks, builds and copies `site/dist/` to the owner's server. A GitHub workflow, `site-check.yml`, only checks pull requests that touch `site/` or the files the demo reads.
 4. Move to a separate repository only if the site covers several products or needs editors without access to the plugin code.
 
 ## Design
@@ -42,7 +42,7 @@ The draft mockup (Night line) and its design system are in [`docs/designs/websit
 
 ## Open decisions
 
-1. Domain name.
-2. Hosting: GitHub Pages (suggested) or another host.
-3. Whether the live demo can run without its local server.
-4. Which real factory run supplies the front page's results, and whether its details may be public.
+1. Domain name: settled, `conductor.zi0n.space` (Decision 00).
+2. Hosting: settled, the owner's own server, not GitHub Pages (Decision 00).
+3. Whether the live demo can run without its local server: settled, it is a static copy of the real screens with a guard (`site/src/demo/`).
+4. Which real factory run supplies the front page's results, and whether its details may be public: open for v1.0; the pages now show the December 9 run and say so (`site/LAUNCH.md`).

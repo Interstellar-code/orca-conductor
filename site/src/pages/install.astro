@@ -39,7 +39,7 @@ const [plugin, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
     <h2 id="install-choose-a-workstream">Choose a workstream</h2>
     <p class="sub">Install the Development flow into your project, then check what it still needs.</p>
     <CodeBlock code={workstreams} label="the commands that install and check the Development flow" />
-    <p class="sub more">The check lists any missing teams and commands. Copy preset teams from the Teams tab, and add your own test and release commands in Settings.</p>
+    <p class="sub more">The check lists what is missing. The included teams work as they are. Add your own test and release commands in Settings.</p>
   </section>
 
   <section>
@@ -53,5 +53,6 @@ const [plugin, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
     <h2 id="install-just-want-a-team-not-a-factory">Just want a team, not a factory?</h2>
     <p class="sub">Start one team on one request. No workstream is needed.</p>
     <CodeBlock code={team} label="the command that starts one team" />
+    <p class="sub more">Members started in a terminal run with full access: they do not ask before they run commands or edit files.</p>
   </section>
 </PageLayout>

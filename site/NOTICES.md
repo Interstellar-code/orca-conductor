@@ -20,6 +20,8 @@ Bundled in the demo screens:
 | @xyflow/system | 1.0.1 | https://www.npmjs.com/package/@xyflow/system | MIT |
 | classcat | 5.0.5 | https://www.npmjs.com/package/classcat | MIT |
 | react-compiler-runtime | 1.0.0 | https://www.npmjs.com/package/react-compiler-runtime | MIT |
+| zod | 4.6.7 | https://www.npmjs.com/package/zod | MIT |
+| @lobehub/icons-static-svg (brand marks) | 1.104.0 | https://www.npmjs.com/package/@lobehub/icons-static-svg | MIT |
 | zustand | 5.1.0 | https://www.npmjs.com/package/zustand | MIT |
 | d3-color | 3.1.1 | https://www.npmjs.com/package/d3-color | ISC |
 | d3-dispatch | 3.0.2 | https://www.npmjs.com/package/d3-dispatch | ISC |

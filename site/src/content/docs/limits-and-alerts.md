@@ -9,7 +9,7 @@ The plugin applies these rules, not the agents, so an agent that forgets its ins
 
 ## Rework and time limits
 
-1. **Rework limit.** A machine-driven loop, such as a failed check sending the item back to Build, may run a limited number of rounds. The limit is the link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default 2, from 1 to 5). Past it the item escalates as `rework-limit`. **Retry** adds exactly one extra round on top of the base limit. Your own send-back at a gate is counted, never blocked.
+1. **Rework limit.** A machine-driven loop, such as a failed check sending the item back to Build, may run a limited number of rounds. The first run counts as round 1, so a limit of 2 allows one rework. The limit is the link's `max`, else the block's `reworkMax`, else `gates.reworkLimit` (default 2, from 1 to 5). Past it the item escalates as `rework-limit`. **Retry** adds exactly one extra round on top of the base limit. Your own send-back at a gate is never blocked, but it uses up a round too.
 2. **Escalate after.** `gates.escalateAfterHours` (default 4, from 1 to 168) is how long an item may sit in one stage. Then the engine escalates it once as `stage-time`. The team is not stopped, and the escalation waits for you.
 3. **Gate timeout.** A gate has its own `timeoutHours` (default 24). A gate past it escalates as `gate-timeout`. It never approves on its own, and you can still approve or send it back.
 4. **Plan approval switch.** With `gates.planApproval` set to `false`, gates whose purpose is `plan` are skipped and a `gate-skipped` event records why. Release and review gates ignore the switch.
@@ -27,14 +27,14 @@ Three caps limit how much runs at the same time. The lowest wins.
 | Items in flight, one workstream | `capacity.perWorkstream.<id>` | 0 to 6 | 1 |
 | Sessions of one agent at once | `agents.<agent>.atOnce` | 0 to 6 | no cap |
 
-Item caps do not count one-off runs. Agent sessions are counted across this Mac, and `atOnce` is checked when a stage starts. A cap of 0 on a workstream or an agent prevents new starts. The header and Overview show use as **N of M slots**. Lowering a cap stops nothing already running: new starts wait. Items held by a cap show under **Waiting to start** in Workstreams, with the reason. If `factory.json` cannot be read, the factory starts nothing in that project, and Settings shows the read error without changing the file.
+Item caps do not count one-off runs. Agent sessions are counted across this Mac, and `atOnce` is checked when a stage starts. If no session of that agent is running, one team may start even when it needs more sessions than the cap, unless the cap is 0. A cap of 0 on a workstream or an agent prevents new starts. The header and Overview show use as **N of M slots**. Lowering a cap stops nothing already running: new starts wait. Items held by a cap show under **Waiting to start** in Workstreams, with the reason. If `factory.json` cannot be read, the factory starts nothing in that project, and Settings shows the read error without changing the file.
 
 ## Model limits
 
 Conductor watches the visible terminal screen or the latest assistant message when a lead or member stops working. It matches phrases built in for Claude, Codex, Gemini, OpenCode and OMP, taken from captured or documented CLI messages. For Claude and Codex, only a failed turn counts, never a successful one. Two failed member starts on the same model within 30 minutes also flag a limit. That is a guess, not proof that credits ran out.
 
 1. A model limit affects that model. An account limit affects every model of the account.
-2. A limit ends at the reset time the CLI reported. If none is known, Conductor assumes the model is free 60 minutes after the last hit.
+2. A limit ends at the reset time the CLI reported. If none is known, Conductor assumes the model is free 60 minutes after the last hit. For Claude and Codex, a later successful turn on that model also clears it.
 3. Limits are shared by every project on this Mac and survive restarts.
 4. Add your own phrases in `agents.<agent>.limitPhrases`. Each is 6 to 120 characters, with up to 20 per agent. Settings, Agents has a **Limit messages** list for this.
 

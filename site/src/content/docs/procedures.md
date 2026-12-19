@@ -5,7 +5,7 @@ lead: "The jobs you repeat most, each with when to use it, the steps, and how to
 order: 2
 ---
 
-Owner actions, such as approving a gate, need proof that you are the one asking. In the terminal that means an interactive shell outside an Orca agent session, and a one-time code from the Conductor sidebar. The first procedure that needs it explains the steps once. The sidebar needs no code: you click, and it asks you to confirm.
+Owner actions, such as approving a gate, need proof that you are the one asking. In the terminal that means an interactive shell outside an Orca agent session, and a one-time code from the Conductor sidebar. The first procedure that needs it explains the steps once. The sidebar needs no code. **Approve**, **Confirm and start**, **Retry**, an answer of yes or no and a picked route act on the first click, so read the card first. **Send back** asks for a note, and **Take over** asks you to confirm. You can undo a gate approval or send-back until the next block starts.
 
 ## Add work
 
@@ -41,8 +41,9 @@ Use this when a team in team mode has restated your request and recorded a brief
    orca-conductor say <lead> "Keep the toggle in Appearance"
    ```
 
-4. Confirm the brief when it is right. In the sidebar, use **Confirm** on the brief. From the shell, `orca-conductor confirm <lead>` confirms a team-mode brief of an ad hoc session.
-How to know it worked: members start, and `status <lead>` no longer shows a pending brief. `wait <lead>` waits up to 540 seconds by default for the lead to reply, a brief to wait, or a permission to be needed.
+4. Confirm the brief when it is right. In the sidebar, use **Confirm and start** on the brief. From the shell, `orca-conductor confirm <lead>` confirms a team-mode brief of an ad hoc session.
+
+How to know it worked: members start, and `status <lead>` no longer shows a pending brief. `wait <lead>` waits up to 540 seconds by default for the lead to reply, a brief to wait, or a permission to be needed. `--timeout` changes that, from 5 to 3600 seconds. When the time runs out it prints `Still working after <n> s (the lead or its members): wait again.` and still exits 0.
 
 ## Approve or send back
 
@@ -65,6 +66,8 @@ Use this when an item waits at a gate or a card is open in Approvals. The queue 
 
    `--note -` prompts for the note instead. A send-back needs a note, and only a gate that has a changes link accepts it. Add `--revision <r>` to approve only the revision you read.
 3. The command stops and asks for a code. Open the Conductor sidebar, check the details of the request and read the six-digit code. Type it at the prompt within 120 seconds. You have three attempts.
+
+While a terminal request is open, the sidebar shows a **Terminal request** badge on every tab. Click it to see what the terminal asks to do, the code and the seconds left. Requests appear above the Approvals queue whatever project you selected, and they do not count as waiting cards. If you did not start the request, choose **Deny**.
 
 How to know it worked: the command prints the result, and the item moves on. An approval follows the gate's approved link, and a send-back follows its changes link, which in the included flows leads back to an earlier stage for another round. In the sidebar you can click **Undo** until the next block starts.
 
@@ -104,11 +107,24 @@ Use this when an item shows an escalation card or does not move. An escalation n
    ```
 
    A retry after `rework-limit` adds exactly one extra round. A stalled team gets Take over, not Retry.
-4. After Take over, use **Open in editor** or **Copy path** on the card. Take over stops factory work on the item and hands you its worktree path. It does not change or delete files there.
+4. After Take over, use **Open in editor** or **Copy path** on the card. Take over stops factory work on the item and hands you its worktree path. It does not change or delete files there. It also ends the run and closes the team's terminals. Agents that run as chats are normally not closed: stop them yourself before you edit the worktree.
+5. To hand the item back to the factory, use **Return to factory** in sidebar Approvals.
 
 How to know it worked: after Retry the item shows its stage running again, and the item is no longer parked. After Take over the card shows the worktree path, and the item no longer runs on its own. To look deeper, `orca-conductor events --item <id>` lists what happened to one item, newest first.
 
 If a model limit is blocking the item, `orca-conductor limits` lists the active limits. See [Limits and alerts](/docs/limits-and-alerts/).
+
+## Stop a run
+
+Use this when a run should not go on, for example because the request was wrong.
+
+1. In the sidebar, open Runs. **Stop** appears when Conductor can verify the run's own agent terminals.
+2. Click **Stop**, then click again to confirm. Conductor closes those terminals, keeps the worktree and parks a linked factory item.
+3. If a terminal could not be confirmed closed, close the listed agents yourself. Then use **I closed these agents**, and click again to confirm.
+
+Other runs show **End**. It forgets the session while its agents keep running, as `orca-conductor end <lead>` does.
+
+How to know it worked: the sidebar shows `Stopped. Its worktree stays.` To continue a parked item, use **Return to factory** in Approvals.
 
 ## Read a run report
 
@@ -124,6 +140,16 @@ Use this to see what a team did: the brief, the task board, each member's result
    Without `--open` it prints the report as text.
 
 How to know it worked: an Orca tab opens with the report. A run records why it ended (`lead-closed`, `replaced` or `lead-gone`) and an outcome: `done`, `partial`, `failed` or `cancelled`, derived from the task board. Runs past the newest 80 closed ones move to the archive, where reports are read-only.
+
+The Factory Board's **Archive** tab lists ended runs. Open a run there for these actions:
+
+1. **Open full report** opens the run report.
+2. **Export** gives a Markdown summary or the whole run as JSON.
+3. **Reopen item** sends the item back to the Inbox with the run's closing note. It asks you to confirm.
+4. **Draft follow-up** writes a text you can copy into a new run. It starts nothing.
+5. **Follow-up run** opens a new lead from the same team. It asks you to confirm, and members wait until you confirm the brief.
+
+**Reopen item** and **Follow-up run** are off when they do not apply, for example when the item already shipped. The page says why.
 
 ## Release
 

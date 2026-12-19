@@ -1,0 +1,86 @@
+# Checks the website in site/ on pull requests that can change it or the demo it is built from.
+#
+# This check is informational for pull requests outside site/. It must not be made a required check
+# (branch protection), because plugin work changes the files the demo reads. From the v1.0 freeze until
+# the release, a failure here is noted and fixed afterwards; it never holds up a v1.0 pull request.
+#
+# GitHub does not know the private names, so the rule that checks for them (SITE_PRIVATE_NAMES) is not
+# run here. It runs on the owner's machine, in site/scripts/publish.mjs, before each publish.
+name: site-check
+
+on:
+  pull_request:
+    paths:
+      - "site/**"
+      - "src/ui/**"
+      - "src/shared/**"
+      # The files of src/worker/ that the demo screens import.
+      - "src/worker/capability-catalog.ts"
+      - "src/worker/board-runs-api.ts"
+      - "dev/**"
+      - "dist/panel.html"
+      - "tests/fixtures/**"
+      - ".conductor/factory.json"
+      - "orca-plugin.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/site-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      # The demo build reads the plugin's own sources and needs its packages.
+      - name: Install the plugin's packages
+        run: npm ci
+      - name: Install the site's packages
+        run: npm ci
+        working-directory: site
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+        working-directory: site
+      - name: Type check
+        run: npm run check
+        working-directory: site
+      - name: Build
+        run: npm run build
+        working-directory: site
+      - name: Static checks
+        run: npm run test:static
+        working-directory: site
+      - name: Browser tests
+        run: npm run test:ui
+        working-directory: site
+      # The same site under another address, to catch a link or file that ignores the base path.
+      - name: Build under /sub/
+        run: npm run build
+        working-directory: site
+        env:
+          SITE_URL: https://example.com
+          BASE_PATH: /sub/
+      - name: Static checks under /sub/
+        run: npm run test:static
+        working-directory: site
+        env:
+          SITE_URL: https://example.com
+          BASE_PATH: /sub/

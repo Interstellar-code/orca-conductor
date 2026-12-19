@@ -53,7 +53,7 @@ No team or preset "<name>" for <project>. Teams: <list>; presets: <list>.
 
 Why: the name matches no team file in the project and no preset.
 
-Do: use a name from the lists in the message, or from `orca-conductor projects`. If several presets share a title, the message lists their titles and ids: use an id.
+Do: use a name from the lists in the message, or from `orca-conductor projects`. With `--preset`, the message is `No preset "<name>". Presets: <list>.` If several presets share a title, the message lists their titles and ids: use an id.
 
 ### Conflicting start options
 
@@ -86,10 +86,11 @@ Do: drop the extra option, or pass `--plan` with a workspace Orca knows.
 | You see | Why | Do |
 | --- | --- | --- |
 | `The factory is paused, so the sweep waits.` | The project is paused. | Resume it, see [Procedures](/docs/procedures/). |
+| `Nothing waiting.` | No request is queued. | Nothing to do. |
 | `The factory is in quiet hours.` | A quiet hours window is open. | Wait for it to end, or change it in Settings. |
 | `Intake is off for this project.` | Both intake sources are off. | Switch one on in `intake` settings. |
 | `An intake sweep is already running.` | Another sweep holds the project. | Run it again in a moment. |
-| `The intake sweep is not enabled yet: routing is not wired, so waiting work stays queued.` | Intake is on but routing is not ready. | Check the plugin version and restart it. |
+| `The intake sweep is not enabled yet: routing is not wired, so waiting work stays queued.` | Intake is on but routing is not ready. This should not appear in a released version. | Check the plugin version and restart it. |
 
 Code 4 means no work or skipped, never a GitHub failure. If `gh` is missing or signed out, or there is no repository, the command exits 1 and names the cause. Install `gh` and run `gh auth login`. Set `intake.github.repository` if it is missing.
 
@@ -103,7 +104,7 @@ Do: pick a route for it in sidebar Approvals, or add a rule. Test the rule first
 
 Why: the item has no project, or names an unknown workstream, a flow that fails validation, or a block that is not in the flow. The reason is on the item, for example `Unknown workstream: <id>` or `No project for this item`.
 
-Do: run `orca-conductor workstreams check`, repair the flow or the rule, then retry the item.
+Do: run `orca-conductor workstreams check`, and repair the flow or the rule. If the card offers **Pick a route**, choose one.
 
 ### The Board says an Inbox action is running
 
@@ -116,12 +117,10 @@ You see `An Inbox action is already running for this project.` Only one review c
 You see:
 
 ```text
-Use an interactive owner terminal to run orca-conductor approvals approve.
-Use an interactive owner terminal outside an Orca agent session.
-Route overrides require a verified owner. Run orca-conductor intake route in an interactive owner terminal.
+GRANT_FORBIDDEN: Use an interactive owner terminal outside an Orca agent session.
 ```
 
-The first line names the command you ran, so `approvals send-back`, `factory resume` and `factory pause --owner` show the same sentence with their own name.
+If you see `Use an interactive owner terminal to run orca-conductor approvals approve.` in an ordinary terminal, put the options after the action: `approvals approve <card-id> --project <id|path>`.
 
 Why: owner actions need proof that a person is asking. A script, a pipe, or an agent session cannot give it.
 
@@ -129,10 +128,13 @@ Do: open an ordinary terminal that is not inside an Orca agent session, run the 
 
 ### The code is refused
 
+In the terminal, most of these messages start with a code such as `GRANT_CODE_INVALID: `.
+
 | You see | Why | Do |
 | --- | --- | --- |
 | `The code was not accepted. Check the code in the Conductor panel.` | A wrong code. | Read it again. You have three attempts. |
 | `The approval request ended. Open a new request and check the Conductor panel.` | The 120 seconds passed. | Run the command again. |
+| `GRANT_REQUEST_EXPIRED: No code was entered. Open a new request if needed.` | No code within 120 seconds. | Run the command again. |
 | `Too many owner requests or wrong codes. Wait a few minutes, then open a new request.` | Five wrong codes lock requests for 30 seconds, doubling up to 15 minutes. | Wait, then start again. |
 | `Owner actions work in the Conductor sidebar panel. Open it from the Conductor icon in Orca's sidebar.` | The action came from somewhere else. | Open the sidebar and act there. |
 | `Only the owner can do this.` | The caller is not the owner. | Use the sidebar or an owner terminal. |
@@ -168,8 +170,8 @@ An escalation shows a code on the item's card. Nothing is lost: the item stays w
 | `stage-time` | The item sat in one stage past `escalateAfterHours`. | **Take over**. The team keeps running meanwhile. |
 | `lead-never-started` | The stage's lead did not start. | **Take over**. |
 | `command-stopped` | A command block failed with `onFail` at `stop`. | Fix the cause, then **Retry**, or **Take over**. |
-| `flow-problems` | The flow has problems. | No action on the card. Run `workstreams check` and fix the flow. |
-| `out-of-credits` | A model hit its limit and no fallback was free. | **Retry**, optionally on another model, or **Take over**. |
+| `flow-problems` | The flow has problems. | No action on the card. Run `workstreams check` and fix the flow or `factory.json`. The item then resumes by itself, unless an `escalate` fallback caused the card. |
+| `out-of-credits` | A model hit its limit and no fallback was free. | **Retry** when the card offers it, or **Take over**. With no free model there is no Retry: wait for a reset or add a fallback. |
 | `agent-off` | An agent of the team is off in settings. | Switch it on, then **Retry**. |
 | `skill-missing` | A stage skill is missing for every agent. | Install it, **Rescan**, then **Retry**. |
 | `stalled` | No progress for the full silence window. | **Take over**. Retry is not offered. |
@@ -198,7 +200,7 @@ Missing teams and missing commands are listed as problems too. Add the team file
 
 ### A plan is refused
 
-An import prints the first problems with a line number. Common ones:
+An import prints each problem as `<path>:<line> [CODE]: <message>`. The line is left out when none applies. Common ones:
 
 1. `Plan exceeds 262144 bytes.`
 2. `Missing Review header.` or another `Missing <name> header.`, and `Missing <name> section.`
@@ -222,6 +224,7 @@ Settings shows a read error, and the factory starts nothing in that project. Ope
 
 1. `This host cannot verify result files. This command cannot run here.` A saved command has `resultFile` set to `true`, and installed Orca versions cannot verify result files. Set it to `false`, so the exit code decides.
 2. **Run now** and **Run command** are disabled on current Orca installs. Commands used by flows and exit checks still run.
+3. A command shows **interrupted** with the warning `The command may still be running. Its outcome is unknown.` Orca could not confirm how it ended. While the warning shows, Run now, workstream commands, stage exits and role starts cannot run it again, and you cannot remove it. Closing a terminal yourself does not clear the warning. An **interrupted** result without the warning is only history.
 
 ### Limits unknown
 
@@ -231,12 +234,14 @@ The Board header shows **Limits unknown** and Retry when the limits file cannot 
 
 ### A write fails and names work.lock
 
-Why: Conductor was interrupted in the middle of a write, such as a power loss, and left a `work.lock` folder behind. It never removes a stale lock itself.
+You see `The Conductor state lock <path> is held by another worker (pid <n>).`, sometimes without the pid. Try again first: a running worker may hold it for a moment.
+
+Why, if it stays: Conductor was interrupted in the middle of a write, such as a power loss, and left a `work.lock` folder behind. It never removes a stale lock itself.
 
 Do, only when no Conductor worker is running against that data folder:
 
-1. Find the folder under `~/.orca-conductor/` named in the worker's ready log, after `data `.
-2. Delete only its `work.lock` folder. Keep `command-results.json` and everything else.
+1. Quit Orca, and check that no process with that pid is running. The message gives the exact path of the lock.
+2. Delete only that `work.lock` folder. Keep `command-results.json` and everything else.
 3. Restart Conductor and let it reconcile the records.
 
 ### Agents cannot find agent-team

@@ -28,6 +28,9 @@ The macOS Software Factory routes manual requests and labelled GitHub issues thr
 | `src/ui/limits/` | Limit data and display models shared across frames |
 | `tests/`, `dev/` | Vitest suites and separate browser harnesses with fake Orca APIs |
 | `dist/` | Tracked install artifacts; regenerate from source, never hand-edit |
+| `site/` | The project website (Astro, static) with its own `package.json`; see `site/README.md` |
+
+`site/` needs Node 22.23.4 or newer (or Node 24) and the root `npm ci`, because its demo is built from `src/`, `dev/`, `dist/panel.html` and `tests/fixtures/`. From `site/`: `npm run check`, `npm run build`, `npm run test:static` (`tests/*.check.mjs`), `npm run test:ui` (Playwright, `tests/*.pw.ts`), `npm run launch-check` (exits 1 while stand-in pictures remain) and, by hand only, `npm run publish:site` (see `site/LAUNCH.md`). Its tests are named so the root `npm test` never runs them. Never add `site/` to `INSTALL_PATHS` in `scripts/publish-install.mjs`.
 
 ## Development Commands
 

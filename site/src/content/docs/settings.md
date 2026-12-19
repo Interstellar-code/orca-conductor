@@ -7,7 +7,7 @@ order: 9
 
 ## Project files
 
-Conductor keeps a project's own files in `.conductor/`. There is one layout, and Conductor never falls back to `.agents/`. A checkout is either moved or not: a build that expects the new layout finds no teams in an unmoved checkout. The README has the [move steps](https://github.com/Interstellar-code/orca-conductor/blob/main/README.md#project-files-conductor). The short introduction is [Your repo](/repo/).
+Conductor keeps a project's own files in `.conductor/`. The short introduction is [Your repo](/repo/).
 
 | Path | What it holds | Shared |
 | --- | --- | --- |
@@ -27,8 +27,6 @@ Everything else is machine state in `~/.orca-conductor/`, outside your repositor
 3. Unknown keys are refused. A file that is invalid JSON or breaks a rule below counts as damaged: Settings shows the error, and the factory starts nothing in that project until it is fixed.
 4. Gate settings and routing rules apply at the next check, with no restart.
 5. In the Factory Board, **Open factory.json** opens the file in the project-root workspace, even when its contents are invalid. A Settings change is proposed there and confirmed in the Conductor sidebar. Sections at their defaults are left out when settings are saved.
-6. Older Conductor builds refuse a file that contains the capacity, limit, quiet hours, stall watch, digest, notification and skills sections.
-
 A small file:
 
 ```json
@@ -83,9 +81,13 @@ Merge and release, and one item per worktree, are always on. See [Limits and ale
 | --- | --- | --- | --- |
 | `decisions.<point>.fallback` | text | `send-to-owner`, `team-lead`, `escalate`, `hold` | per point |
 
-1. `send-to-owner` parks a decision card for you. `escalate` escalates the item. `hold` holds it for you. `team-lead` lets the team lead decide, and only `exit` and `rolestart` accept it.
-2. `rolestart` accepts only `team-lead` and `hold`.
-3. The points `plan`, `review` and `order` have no fallback to set.
+1. `send-to-owner` parks a decision card that you answer in Approvals. This is the safe choice for flow decisions.
+2. `escalate` on a flow decision, stage exit or command check raises a `flow-problems` card with no buttons, and the item does not resume by itself.
+3. `hold` parks the item without a card, until the `gates.escalateAfterHours` limit raises one with **Take over**.
+4. `stuck` is different: `escalate` raises `out-of-credits` and `hold` shows **Held for you**. Both cards have actions.
+5. `team-lead` lets the team lead decide, and only `exit` and `rolestart` accept it.
+6. `rolestart` accepts only `team-lead` and `hold`.
+7. The points `plan`, `review` and `order` have no fallback to set.
 
 | Point | Name | Default fallback |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ Merge and release, and one item per worktree, are always on. See [Limits and ale
 | `stuck` | Stuck or out of credits | `escalate` |
 | `plan`, `review`, `order` | Plan advice, Review verdict, Approvals order | none |
 
-The file also accepts `mode` (`off`, `advise` or `decide`) and `threshold` (0 to 1) on a point, except `inject` and `order`. They only prepare the file format and do nothing yet.
+The file also accepts `mode` (`off`, `advise` or `decide`) and `threshold` (0 to 1) on a point, except `inject` and `order`. They have no effect in this version.
 
 ### commands
 
@@ -117,7 +119,7 @@ A list of named commands. Ids are unique. See [Workstreams](/docs/workstreams/) 
 | `resultFile` | boolean | true or false | false |
 | `judge` | text | `exit`, `exit-then-jev`, `jev` | `exit` |
 
-The script runs as typed in a new POSIX `sh` terminal on this Mac. A failing line does not necessarily stop the next. `judge` is reserved: only `exit` has an effect. `resultFile` works only on a host that can verify result files, which installed Orca versions cannot today. A command cannot be removed while a workstream step, exit check or role start still uses it, and narrowing its scope is refused if a use would fall outside it.
+The script runs as typed in a new POSIX `sh` terminal on this Mac. A failing line does not necessarily stop the next. For `judge`, only `exit` has an effect in this version. `resultFile` works only on a host that can verify result files, which installed Orca versions cannot today. A command cannot be removed while a workstream step, exit check or role start still uses it, and narrowing its scope is refused if a use would fall outside it.
 
 ### agents, fallbacks and onLimit
 
@@ -173,8 +175,8 @@ An agent id is lower case letters, digits, dots, hyphens and underscores. A chai
 | `archive.keepAtLeast` | integer | 50 to 2000 | 200 |
 | `archive.evidence` | text | `"30"`, `"90"`, `"keep"` | `"keep"` when absent |
 
-When `keepDays` is set, archived runs older than that many days can be removed, never below `keepAtLeast` runs, and never the archived runs of an open item. A null `keepDays` removes nothing. `evidence` is reserved and has no effect yet.
+When `keepDays` is set, archived runs older than that many days can be removed, never below `keepAtLeast` runs, and never the archived runs of an open item. A null `keepDays` removes nothing. `evidence` has no effect in this version.
 
 ### Reserved: uitest and jev
 
-The file accepts a `uitest` section (app address and start command, readiness wait of 10 to 300 seconds with 60 as the default, up to 8 testers, screenshot and recording choices) and a `jev` section (`enabled` and a `model`). Both are stored as written and do nothing in this version. Do not set them yet.
+The file accepts a `uitest` section (app address and start command, readiness wait of 10 to 300 seconds with 60 as the default, up to 8 testers, screenshot and recording choices) and a `jev` section (`enabled` and a `model`). Both are stored as written and have no effect in this version.

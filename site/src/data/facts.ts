@@ -71,14 +71,14 @@ export const ROUTES: {
 export const INSTALL_COMMANDS: string[] = [
   "orca plugin install https://github.com/Interstellar-code/orca-conductor",
   "orca-conductor projects",
-  "orca-conductor workstreams install development\norca-conductor workstreams check development",
-  'orca-conductor intake add "Export reports to CSV" --kind feature\norca-conductor intake pending',
+  "cd ~/code/app\norca-conductor workstreams install development\norca-conductor workstreams check development",
+  'cd ~/code/app\norca-conductor intake add "Export reports to CSV" --kind feature\norca-conductor intake pending',
   'orca-conductor start ~/code/app --preset "Bug fix team" "Fix the flaky login test"',
 ];
 
 /** The limits of the Gates page; defaults come from src/shared/factory-settings.ts and item-flow.ts. */
 export const LIMITS: { name: string; text: string }[] = [
-  { name: "Rework rounds", text: "2 by default, up to 5. Past the limit, the item comes to you." },
+  { name: "Rework rounds", text: "2 by default, up to 5, and the first run counts as round 1. Past the limit, the item comes to you." },
   { name: "Time in a stage", text: "4 hours by default, then Conductor alerts you. The team keeps running." },
   { name: "Items at once", text: "Set one cap for the project, one per workstream and one per agent. The lowest wins." },
   { name: "Quiet hours", text: "Pick a window when no new stages start. Running teams finish." },

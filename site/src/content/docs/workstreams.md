@@ -14,10 +14,10 @@ Every block has an `id`, a `title` (up to 80 characters), and a position `x` and
 | Kind | What it does | Own fields |
 | --- | --- | --- |
 | `start` | Where an item enters. | `sub` |
-| `team` | Runs a team on the item. | `team`, `skills`, `exit` |
-| `decision` | Answers yes or no. | `question`, `by`, `rule` |
-| `gate` | Waits for you. | `who`, `timeoutHours`, `purpose` |
-| `command` | Runs a project command. | `mode`, `command`, `onFail` |
+| `team` | Runs a team on the item. | `team`, `skills`, `exit`, `reworkMax` |
+| `decision` | Answers yes or no. | `question`, `by`, `rule`, `point` |
+| `gate` | Waits for you. | `who` (always `owner`), `timeoutHours`, `purpose` |
+| `command` | Runs a project command. | `mode`, `command` or `oneOff`, `onFail` |
 | `end` | Ends the flow; the item counts as shipped. | `sub` |
 
 ### Team blocks
@@ -28,13 +28,12 @@ A team block runs the named team as one stage. The item gets one worktree, creat
 
 | Value | The stage passes when |
 | --- | --- |
-| `checks` | The lead closed with outcome `done` and every task that was not dropped is `done`. |
+| `checks`, `checks-then-jev` | The lead closed with outcome `done` and every task that was not dropped is `done`. |
 | `lead` | The lead's close outcome says so. |
 | `command` | The command named in `exit.command` passes. |
 | `pr-checks` | The CI checks on the branch's pull request pass. With no pull request or no checks yet, it waits up to two minutes after the stage closes, then uses the fallback. |
-| `checks-then-jev` | A definite result decides; an unclear one uses the fallback. |
 
-The included flows use `checks-then-jev`. The judge in its name is off and not available yet, so in practice the checks decide and the fallback covers an unclear result. A team block can also set `reworkMax`, a rework limit from 1 to 5. Conductor writes a `stage` number such as `1` or `2a` itself.
+When the check fails, the same stage runs again as the next round. An unclear result uses the `exit` fallback, or `cmdcheck` when `exit.by` is `command`. The included flows use `checks-then-jev`, which behaves the same as `checks` in this version. A team block can also set `reworkMax`, a rework limit from 1 to 5. Conductor writes a `stage` number such as `1` or `2a` itself.
 
 ### Decision blocks
 
@@ -50,7 +49,7 @@ A decision block asks a yes or no question. `by` is `rules-then-jev` or `lead`. 
 
 Each entry in `when` can hold `labels`, `kinds` (`feature`, `bug` or `chore`) and `filesUnder`, with the matching rules from [Intake and routing](/docs/intake-and-routing/). When a condition matches, the answer is `answer`; otherwise it is `otherwise`, which can also be `undecided`. In the included Support flow, a `ui` label or a file under `src/ui/` answers no, which leads to the UI fix stage.
 
-An undecided rule, and a block without a rule, uses the fallback of its decision point (`point` in the block, for example `route` or `plancheck`). The fallback is `send-to-owner`, which parks a decision card for you, `escalate`, or `hold`. The `plancheck` point does not use a rule: it runs the plan importer on the plan the stage wrote, see [Plans](/docs/plans/). [Settings](/docs/settings/) lists every decision point and its default.
+An undecided rule, and a block without a rule, uses the fallback of its decision point (`point` in the block, for example `route` or `plancheck`). `point` is required unless `by` is `lead`. The fallback is `send-to-owner`, which parks a decision card for you, `escalate`, or `hold`. Prefer `send-to-owner`: the other two leave you no answer buttons. The `plancheck` point does not use a rule: it runs the plan importer on the plan the stage wrote, see [Plans](/docs/plans/). [Settings](/docs/settings/) lists every decision point and its default.
 
 ### Gate blocks
 
@@ -95,7 +94,7 @@ A link can have a `label` (up to 40 characters). A link may not point at a Start
 
 ## Rework
 
-A loop that goes backwards, such as a failed check returning to Build, is rework. Conductor counts rounds per workstream and block. The limit is the `max` of the link the item entered by, else the block's `reworkMax`, else `gates.reworkLimit` (default 2). A loop that fails past the limit escalates the item instead of looping again. Your own send-back at a gate is counted but never blocked. **Retry** on a `rework-limit` escalation adds one extra round.
+A loop that goes backwards, such as a failed check returning to Build, is rework. Conductor counts rounds per workstream and block. The first run counts as round 1, so a limit of 2 allows one rework. The limit is the `max` of the link the item entered by, else the block's `reworkMax`, else `gates.reworkLimit` (default 2). A loop that fails past the limit escalates the item instead of looping again. Your own send-back at a gate is never blocked, but it uses up a round too. **Retry** on a `rework-limit` escalation adds one extra round.
 
 ## How items move
 
@@ -115,9 +114,11 @@ Three flows ship with the plugin. Install one with `workstreams install`.
 
 Preset commands are not created for you. Define them in `factory.json` and the matching problems go away.
 
+QA in Development and Support expects the skill `orca-cli`, and UI fix in Support expects `impeccable`. Install them first, or set `skills.stageCheck` to `warn`. Otherwise the item can stop with `skill-missing`.
+
 ## A small flow
 
-This flow writes docs, waits for your review, and sends the item back to Write if you ask for changes. It is valid as it stands, provided a `docs-write` team exists in the project.
+This flow writes docs, waits for your review, and sends the item back to Write if you ask for changes. It is valid as it stands, because `docs-write` is an included preset.
 
 ```json
 {

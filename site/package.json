@@ -15,7 +15,8 @@
     "preview": "astro preview",
     "test:static": "node --test \"tests/*.check.mjs\"",
     "test:ui": "playwright test",
-    "launch-check": "node scripts/launch-check.mjs"
+    "launch-check": "node scripts/launch-check.mjs",
+    "publish:site": "node scripts/publish.mjs"
   },
   "dependencies": {
     "astro": "^7.5.2",

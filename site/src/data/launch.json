@@ -43,6 +43,13 @@
       "replaceWith": "v1-sidebar-approvals.png"
     },
     {
+      "id": "demo-sidebar-approvals",
+      "kind": "picture",
+      "file": "src/assets/demo/sidebar-approvals.png",
+      "status": "stand-in",
+      "replaceWith": "v1-sidebar-approvals.png"
+    },
+    {
       "id": "start-proof",
       "kind": "figures",
       "file": "src/pages/index.astro",

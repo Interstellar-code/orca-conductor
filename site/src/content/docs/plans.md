@@ -14,7 +14,7 @@ The file starts with a title and a header block, then the sections in a fixed se
 | Header | Value |
 | --- | --- |
 | `Template` | `conductor-plan v1` |
-| `Status` | `draft` or `approved`, optionally with a note in brackets. Informational only. |
+| `Status` | `draft`, or `approved` with an optional note in brackets. Informational only. |
 | `Review` | `required` or `optional` |
 | `Mode` | `team` |
 | `Rounds` | A whole number from 1 to 3. The template uses 2. |
@@ -35,7 +35,7 @@ The sections are `Goal`, `Requirements`, `Decisions`, `Design`, `Constraints`, `
    ```
 
    A question that blocks a task of the selected phase refuses the start and names the question. A question with `blocks: none` is advisory.
-6. `Tasks` holds numbered task headings and fields. A plan has at most 30 tasks.
+6. `Tasks` holds numbered task headings and fields. A task list, or each phase, has at most 30 tasks.
 
 ### Tasks
 
@@ -51,7 +51,7 @@ The sections are `Goal`, `Requirements`, `Decisions`, `Design`, `Constraints`, `
 2. `After` lists earlier tasks of the same phase, or `none`.
 3. `Files` lists repository-relative paths, or `none` for a review task. Two tasks that change the same file must wait for each other or share a role.
 4. `Done when` names a command or something you can observe. A bare "done" or "works" is refused.
-5. `Screens` and `Detail` are optional. A task that builds a screen needs `Screens`, naming the states to capture and a board of the design canvas.
+5. `Screens` and `Detail` are optional, with one exception: `Screens` is required when the role is `builder-ui` or `ui-verifier`, or a file is under `src/ui` or `docs/designs`. It must name the states to capture and a board of Conductor's own design canvas.
 
 Task numbers run through the whole plan in order, starting at 1.
 
@@ -154,7 +154,9 @@ A plan has one `## Tasks` list or one `## Phases` list. With phases, each phase 
 
 ## The review gate
 
-A plan marked `Review: required` imports only after one passing review by someone who did not write it. Review is forced on when the plan has more than one phase, or when a task touches a shared contract file or a path with `approval` in it, even if the header says `optional`. Plans of factory Development flows must always be reviewed.
+A plan marked `Review: required` imports only after one passing review by someone who did not write it. Review is forced on when the plan has more than one phase, or when a path contains `approval`, even if the header says `optional`.
+
+In a factory flow the plan must use `Tasks`, not `Phases`, say `Review: required`, have a passing verdict for its exact bytes, and name the Build stage's team in `Team`. If not, the plan check answers no. The stage must add or change exactly one plan under `docs/plans/`. With none or several, the result is unclear and the fallback applies.
 
 The verdict is one line in `<plan>.review.jsonl`, next to the plan:
 
@@ -162,8 +164,7 @@ The verdict is one line in `<plan>.review.jsonl`, next to the plan:
 {"type":"verdict","reviewer":"review","result":"pass","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 ```
 
-The digest is the SHA-256 of the exact plan bytes, as 64 lowercase hex characters. The one above is made up. A verdict for older bytes does not count, a failed verdict blocks, and a blocker or major finding must be resolved first. Conductor checks the recorded verdict, not who wrote it. Plans that say `Review: egm-required` are read as `required`, but their old passes never count, so they need a new review.
-
+The digest is the SHA-256 of the exact plan bytes, as 64 lowercase hex characters. The one above is made up. A verdict for older bytes does not count, a failed verdict blocks, and a blocker or major finding must be resolved first. Conductor checks the recorded verdict, not who wrote it.
 ## Approval records
 
 You can approve a plan ahead of time with a signed record that works once, instead of confirming in chat. The primary way is the Conductor sidebar: click **Approve plan** on a pending plan brief. The record is bound to the project, the plan path, the phase and the SHA-256 digest of the plan.

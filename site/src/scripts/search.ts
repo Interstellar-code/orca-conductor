@@ -80,8 +80,19 @@ if (root) {
     const hits = pages.flatMap((page) => page.sub_results.map((hit) => ({
       title: hit.title, url: hit.url, page: hit.url.includes("#") ? page.meta.title ?? "" : "Page",
     })));
-    // Sections and pages with the words in their title come first.
-    const ordered = [...hits.filter(named), ...hits.filter((hit) => !named(hit))].slice(0, LIMIT);
+    // Sections and pages with the words in their title come first. Other hits count once per page, so that six hits
+    // from one long page cannot push the other pages out of the list.
+    const seen = new Set<string>();
+    const ordered = [...hits.filter(named), ...hits.filter((hit) => !named(hit))].filter((hit) => {
+      const key = hit.url.split("#")[0];
+      if (named(hit)) {
+        seen.add(key);
+        return true;
+      }
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, LIMIT);
     render(ordered, ordered.length ? "" : "Nothing found.");
   };
 

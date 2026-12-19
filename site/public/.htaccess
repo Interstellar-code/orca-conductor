@@ -1,0 +1,53 @@
+# Apache settings for the static site, served from the root of its own subdomain (base path /).
+# Every directive sits in an IfModule, so a server without that module ignores it instead of failing.
+# There is no content security policy here on purpose.
+
+# Plain http goes to https. Certificate renewal under /.well-known/ is left alone.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{REQUEST_URI} !^/\.well-known/
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>
+
+# The 404 page.
+<IfModule core.c>
+  ErrorDocument 404 /404.html
+</IfModule>
+
+# No folder listings.
+<IfModule mod_autoindex.c>
+  Options -Indexes
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType font/woff2 .woff2
+</IfModule>
+
+<IfModule mod_deflate.c>
+  <IfModule mod_filter.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/plain application/javascript text/javascript application/json image/svg+xml
+  </IfModule>
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  # Pages of this site may be framed by this site only: the demo shows its own pages in frames.
+  Header always set X-Frame-Options "SAMEORIGIN"
+
+  # HTML, the demo's files and the search index are checked with the server on every visit, so a new publish shows at once.
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+  <IfModule mod_setenvif.c>
+    SetEnvIf Request_URI "^/(demo-app|pagefind)/" CHECK_AGAIN
+    Header set Cache-Control "no-cache, must-revalidate" env=CHECK_AGAIN
+  </IfModule>
+
+  # Files under /_astro/ and /fonts/ have names that change with their content or never change.
+  <IfModule mod_setenvif.c>
+    SetEnvIf Request_URI "^/(_astro|fonts)/" LONG_CACHE
+    Header set Cache-Control "public, max-age=31536000, immutable" env=LONG_CACHE
+  </IfModule>
+</IfModule>
