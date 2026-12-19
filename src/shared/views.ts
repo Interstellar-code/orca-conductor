@@ -2,6 +2,7 @@
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
 import type { BoardRoute } from "./board-views";
 import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
+import type { DecisionRecord, UndoVerdict } from "./decision-log";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -19,6 +20,51 @@ import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
 export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
+export interface DecisionView extends Pick<DecisionRecord,
+  "id" | "revision" | "projectId" | "itemId" | "runId" | "taskId" | "point" | "pointLabel"
+  | "question" | "answer" | "answerText" | "score" | "note" | "outcome" | "at"> {
+  itemLabel: string;
+  undo: UndoVerdict;
+}
+
+export interface DecisionsQuery {
+  scope: { projectId: string } | { allProjects: true };
+  outcome?: DecisionRecord["outcome"];
+  since?: string;
+  limit?: number;
+  before?: string;
+}
+
+export interface DecisionCounts {
+  day: string;
+  decided: number;
+  adviceOnly: number;
+  sentToYou: number;
+  noAnswer: number;
+  undone: number;
+  undoable: number;
+}
+
+export interface RoundTrip extends Pick<DecisionRecord,
+  "id" | "at" | "point" | "question" | "answer" | "score" | "note" | "outcome" | "latencyMs"> {
+  itemLabel: string;
+}
+
+export interface Advice extends Pick<DecisionRecord, "point" | "note" | "eventId"> {
+  answer: string;
+  score: number;
+  text: string;
+}
+
+export interface DecisionsPage {
+  enabled: boolean;
+  rows: DecisionView[];
+  total: number;
+  nextBefore: string | null;
+  counts: DecisionCounts;
+  roundTrips: RoundTrip[];
+}
 
 export interface DigestCounts {
   shipped: number;
