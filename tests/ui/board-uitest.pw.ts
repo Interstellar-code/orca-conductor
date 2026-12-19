@@ -1,4 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { boardTeamsFixture } from "../../dev/board-fixtures";
+import { uiRole } from "../../dev/board-uitest-fixtures";
+import { readBoardTeamFile, saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
 import { setup } from "./settings-review-setup";
@@ -162,6 +167,107 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error"] as const) {
+  test(`UI team file: save and reopen ${scene}`, async ({ page }, info) => {
+    const root = info.outputPath("project");
+    await mkdir(root, { recursive: true });
+    const project = { ok: true as const, root, projectId: "web" };
+    const context = { project, lockDir: join(root, "locks") };
+    const file = ".conductor/teams/plan-build.team.json";
+    const team = boardTeamsFixture.files.find(entry => entry.file === file)!.team!;
+    const text = JSON.stringify({ ...team, roles: team.roles.map((role, i) => i ? role : { ...role, ...uiRole(scene) }) });
+    const seed = await saveBoardTeamFile(context, { file, text, create: true });
+    if (!seed.ok) throw new Error(JSON.stringify(seed));
+    let entry = seed.entry;
+    await page.exposeFunction("uiTeamFile", async (name: string, input: Parameters<typeof saveBoardTeamFile>[1] & { projectId: string }) => {
+      expect(input.projectId).toBe(project.projectId);
+      if (name === "api.boardTeams") return { files: [entry], usage: {}, presets: [] };
+      expect(input.file).toBe(file);
+      if (name === "api.boardTeamRead") return readBoardTeamFile(project, file);
+      const result = await saveBoardTeamFile(context, input);
+      if (result.ok) entry = result.entry;
+      return result;
+    });
+    await page.addInitScript(() => {
+      let bridge: typeof window.orca;
+      Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+        bridge = value;
+        const request = value.plugin.request.bind(value.plugin);
+        value.plugin.request = (name: string, input: unknown) => {
+          if (["api.boardTeams", "api.boardTeamRead", "api.boardTeamSave"].includes(name)
+            && "uiTeamFile" in window && typeof window.uiTeamFile === "function") return window.uiTeamFile(name, input);
+          return request(name, input);
+        };
+      } });
+    });
+    const errors = await openBoardPage(page, { scenario: scene, production: true, tab: "teams" });
+    const open = () => button(page, /plan-build.*Build/).click();
+    const saveAndReopen = async () => {
+      await page.locator(".tz-steps").getByRole("button", { name: /Review/ }).click();
+      await button(page, "Save changes").click();
+      await expect(page.getByRole("combobox", { name: "Team" })).toBeVisible();
+      const saved = JSON.parse(await readFile(join(root, file), "utf8"));
+      await page.reload();
+      await open();
+      return saved.roles[0];
+    };
+    await open();
+    const edit = button(page, /Edit UI testing/);
+    if (scene === "role-ui-suggested") {
+      await button(page, "Edit team").click();
+      await button(page, /Fixed roles/).click();
+      await button(page, "Edit tester").click();
+      await page.getByRole("switch", { name: "UI testing" }).click();
+      await button(page, "Apply").click();
+      const steps = page.locator(".tz-steps");
+      await steps.getByRole("button", { name: /Review/ }).click();
+      await expect(button(page, "Save changes")).toBeDisabled();
+      await steps.getByRole("button", { name: /UI testing/ }).click();
+      await button(page, "webapp-testing").click();
+      expect((await saveAndReopen()).ui).toEqual({ on: true, testers: ["webapp-testing"] });
+      await edit.click();
+      await expect(button(page, "webapp-testing")).toHaveAttribute("aria-pressed", "true");
+      await button(page, "Turn UI testing off").click();
+      expect(await saveAndReopen()).not.toHaveProperty("ui");
+      await expect(edit).toHaveCount(0);
+      await button(page, "Edit team").click();
+      await expect(steps).not.toContainText("UI testing");
+    } else {
+      const stale = scene === "page-ui-warning";
+      const message = stale ? /missing-browser is not offered/ : /UI testers could not be read/;
+      await expect(page.getByText(message)).toBeVisible();
+      await edit.click();
+      if (!stale) await expect(page.getByText(message)).toBeVisible();
+      const picks = stale ? ["missing-browser"] : ["orca-browser", "orca-computer"];
+      await expect(page.locator(".tz-body .te-chip")).toHaveText(stale ? picks : ["Orca browser", "Orca computer use"]);
+      await page.locator(".tz-steps").getByRole("button", { name: /Name/ }).click();
+      await page.getByLabel("Team name").fill("Build UI checks");
+      const role = await saveAndReopen();
+      expect(role.ui).toEqual({ on: true, testers: picks });
+      await expect(page.getByText(message)).toBeVisible();
+      await expect(button(page, "Start a session")).toBeEnabled();
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a confirmed incompatibility disables only that agent's tester, with a reason", async ({ page }) => {
+  await openBoardPage(page, { scenario: "wizard-ui-no-tester", production: true, tab: "teams" });
+  await button(page, /plan-build.*Build/).click();
+  await button(page, /Edit UI testing/).click();
+  const skill = button(page, "webapp-testing");
+  await expect(skill).toBeEnabled();
+  await button(page, /Fixed roles/).click();
+  await button(page, "Edit tester").click();
+  const agent = page.getByRole("dialog").getByRole("combobox", { name: "Agent" });
+  await agent.fill("codex"); await agent.press("Enter"); await agent.blur();
+  await button(page, "Apply").click();
+  await page.locator(".tz-steps").getByRole("button", { name: /UI testing/ }).click();
+  await expect(skill).toBeDisabled();
+  await expect(skill).toHaveAttribute("title", "not for Codex");
+  await expect(button(page, "playwright")).toBeEnabled();
+});
+
 test("each UI testing control proposes one path, switches wait for commit", async ({ page }) => {
   await openBoardPage(page, { scenario: "uitest", production: true });
   const approve = async (path: string) => {
@@ -229,6 +335,8 @@ test("unreadable scan: approved manual skill stays selectable without a compatib
   await button(page, "Teams").click();
   await button(page, /plan-build.*Build/).click();
   await button(page, /Edit UI testing/).click();
+  await expect(button(page, "custom-browser")).toBeEnabled();
+  await expect(button(page, "custom-browser")).toHaveAttribute("title", "custom-browser");
   await button(page, "custom-browser").click();
   await expect(button(page, "custom-browser")).toHaveAttribute("aria-pressed", "true");
   await button(page, /Fixed roles/).click();
