@@ -1,0 +1,12 @@
+<!-- @dsCard height=320 -->
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&family=JetBrains+Mono:wght@400;600&display=swap"><link rel="stylesheet" href="../../tokens.css"><link rel="stylesheet" href="../../components/bundle.css"><style>
+body{margin:0;background:var(--page);width:960px;height:320px;position:relative;overflow:hidden}svg{position:absolute;inset:0}
+.done{fill:var(--data-bar)}.ink{fill:var(--ink)}.yours{fill:var(--signal)}.hour{stroke:var(--line);stroke-width:1}
+.t{position:absolute;left:32px;bottom:32px;width:440px}.t b{display:block;font:600 80px/.95 var(--font-sans);font-stretch:75%;color:var(--ink)}.t span{display:block;margin-top:16px;font:400 14px/1.6 var(--font-sans);color:var(--muted)}
+</style></head><body>
+<!-- blocks: data-bar 200x80 and 80x80, ink 40x80, signal 240x160
+arrangement: the night timeline, stepping down and right until work stops at the owner's gate and runs off the edge
+pattern: five hour hairlines in line; "Orange means your turn" gives signal the last and largest block
+scales: 80px rows (2 x space-40), 40px steps, radius-surface corners -->
+<svg width="960" height="320" viewBox="0 0 960 320" aria-hidden="true"><path class="hour" d="M560 0V320M640 0V320M720 0V320M800 0V320M880 0V320"/><rect class="done" x="480" y="0" width="200" height="80"/><rect class="ink" x="680" y="80" width="40" height="80"/><rect class="done" x="640" y="160" width="80" height="80"/><rect class="yours" x="720" y="160" width="240" height="160"/></svg>
+<div class="t"><b>Conductor</b><span>Leave the work running, keep the final say</span></div></body></html>

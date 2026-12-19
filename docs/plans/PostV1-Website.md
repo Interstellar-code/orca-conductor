@@ -36,6 +36,10 @@ Do not copy the building-site theme, the text, or the size (12 main sheets plus 
 3. Publishing: a GitHub Action that runs only when `site/` or the screens the demo uses change.
 4. Move to a separate repository only if the site covers several products or needs editors without access to the plugin code.
 
+## Design
+
+The draft mockup (Night line) and its design system are in [`docs/designs/website/`](../designs/website/README.md). Build the Astro site from them.
+
 ## Open decisions
 
 1. Domain name.
