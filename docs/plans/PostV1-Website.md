@@ -1,6 +1,6 @@
-# Conductor website (notes, parked until v1.0)
+# Conductor website (notes)
 
-Status: parked by the owner on 2026-12-19. These are notes, not a `conductor-plan v1` plan: do not build from this file. Write and review a plan first.
+Status: in progress since 2026-12-19, goes public after v1.0. These are the early notes; build from the [plan](./2026-12-19-website.md) and the [design](./2026-12-19-website-design.md), which also settle the open decisions below.
 
 ## Model
 
