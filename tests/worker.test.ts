@@ -40,6 +40,7 @@ import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
 import { capabilityPlan } from "../src/shared/capabilities";
+import * as prompts from "../src/shared/prompt";
 import { capabilityCatalog } from "../src/worker/capability-catalog";
 import { UITEST_DEFAULTS, uiAdded, type UiTestSettings } from "../src/shared/uitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
@@ -2882,7 +2883,10 @@ describe("delegation through agent-team", () => {
     const host = vi.spyOn(fake.orca.host, "call").mockImplementation(async <T,>(method: string) =>
       (method === "project.list" ? { projects: [{ id: projectId, path: project, hostId: "local" }] } : {}) as T);
     const installed = vi.spyOn(fake, "installedAgents").mockResolvedValue(["claude", "codex"]);
-    onTestFinished(() => { host.mockRestore(); installed.mockRestore(); });
+    // Prompt text lists names even when unusable. Observe the resolved plans at both prompt boundaries.
+    const start = vi.spyOn(prompts, "memberStartPrompt");
+    const reuse = vi.spyOn(prompts, "currentCapabilityAdvice");
+    onTestFinished(() => { host.mockRestore(); installed.mockRestore(); start.mockRestore(); reuse.mockRestore(); });
     const session = { ...lead("delegation"), projectId };
     const role = session.team.roles[1];
     role.surface = surface;
@@ -2904,11 +2908,19 @@ describe("delegation through agent-team", () => {
       const result = await shim("lead1", "delegate", { tasks: [{ role: role.name, task: "Check page" }] });
       expect(result.isError, result.text).toBe(false);
       const catalog = await capabilityCatalog(fake, scan);
-      return capabilityPlan(role, { ...catalog, added: uiAdded(role, settings) });
+      const added = uiAdded(role, settings);
+      const panel = capabilityPlan(role, { ...catalog, added });
+      if (scan.agents.codex!.skills === "ok") {
+        expect(panel.skills.names.find(n => n.name === "browser-skill")).toMatchObject({ usable: false, reason: "not available for codex" });
+        expect(panel).not.toEqual(capabilityPlan(role, { skills: null, mcp: null, added }));
+      }
+      return panel;
     };
     const panel = await delegate();
     const launch = fake.launched[0];
     expect(launch.surface).toBe(surface);
+    expect(start.mock.lastCall?.[1].capabilities).toEqual(panel);
+    for (const [, member] of start.mock.calls) expect(member.capabilities).toEqual(panel);
     expect(panel.skills.names.find(n => n.name === "browser-skill")?.usable).toBe(surface === "chat");
     if (surface === "terminal") expect(panel.skills.names.find(n => n.name === "review")?.reason).toBe("not found by Orca");
     expect(launch.prompt).toContain(`Skills for this role: use ${panel.skills.names.map(t => t.name).join(", ")} when`);
@@ -2922,6 +2934,7 @@ describe("delegation through agent-team", () => {
     expect(updated.skills.names.find(n => n.name === "browser-skill")?.usable).toBe(surface === "terminal");
     expect(fake.launched).toHaveLength(1);
     const followUp = fake.sent.findLast(row => row.terminalId === launch.terminalId)?.text;
+    expect(reuse.mock.lastCall?.[0].capabilities).toEqual(updated);
     expect(followUp).toContain(`Use only these MCP servers: ${updated.mcp.names.map(t => t.name).join(", ")}.`);
     expect(followUp).toContain(`Skills for this role: use ${updated.skills.names.map(t => t.name).join(", ")} when`);
     expect(followUp).not.toContain("chrome");
