@@ -1,0 +1,69 @@
+- region "UI testing":
+  - heading "UI testing" [level=3]
+  - paragraph: Tools that open the app and drive its UI. Roles with UI testing on pick from the tools offered here.
+  - heading "App under test" [level=4]
+  - strong: Address
+  - textbox "Address": /http:\/\/localhost:\d+/
+  - text: The page UI testers open first.
+  - strong: Start it with
+  - combobox "Start it with":
+    - option "None"
+    - option "Unit tests"
+    - option "End-to-end tests"
+    - option "Check links"
+    - option "Lint"
+    - option "Start web app" [selected]
+  - button "+ New command in Settings…"
+  - text: /Runs in the item's worktree before the first UI test\. Ready when the address answers, within \d+ s\./
+  - button "Decrease Wait for the app": −
+  - text: /\d+ s/
+  - button "Increase Wait for the app": +
+  - text: "Desktop apps: leave the address empty and name the app in the role's instructions; Orca computer use or agent-desktop finds its window."
+  - heading "UI testers 4 offered" [level=4]
+  - status: Some team files could not be read. You can mark and pick UI testers, but cannot hide or remove them until all team files can be read.
+  - strong: Orca built-in
+  - text: Come with Orca; always listed.
+  - strong: Orca browser
+  - text: Web apps Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots. Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · usage incomplete · Nothing to install. The default for web apps.
+  - switch "Offer Orca browser to roles" [checked] [disabled]
+  - text: Offered · in use
+  - strong: Orca computer use
+  - text: "Desktop apps, Chrome or Safari windows Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots. Comes with Orca · computer-use skill · every agent · usage incomplete · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it."
+  - switch "Offer Orca computer use to roles" [checked] [disabled]
+  - text: Offered
+  - strong: Agent skill
+  - text: "From Settings › Skills: skills that teach the agent to drive a UI."
+  - button "+ Mark a skill"
+  - strong: webapp-testing
+  - text: Web apps The agent follows this skill to test the app. Settings › Skills · Claude · usage incomplete
+  - switch "Offer webapp-testing to roles" [checked] [disabled]
+  - text: Offered
+  - strong: MCP server
+  - text: "From orca mcp list: servers the agent calls step by step."
+  - button "+ Mark a server"
+  - strong: playwright
+  - text: Web apps The agent calls this server’s tools to test the app. orca mcp list · Claude, Codex, Gemini · usage incomplete
+  - switch "Offer playwright to roles"
+  - text: Hidden
+  - strong: Command
+  - text: "From Settings › Commands: fixed test suites, pass or fail by exit code."
+  - button "+ Mark a command"
+  - strong: End-to-end tests
+  - text: Repeatable pass or fail Runs the project’s test command and checks its exit code. Settings › Commands · every agent · usage incomplete
+  - switch "Offer End-to-end tests to roles" [checked] [disabled]
+  - text: Offered
+  - heading "Evidence" [level=4]
+  - strong: Screenshots Kept on this Mac with the run.
+  - tablist:
+    - tab "Every step" [selected]
+    - tab "Failures only"
+    - tab "End of each test"
+  - strong: Short screen recording when a UI test fails
+  - switch "Short screen recording when a UI test fails"
+  - strong: Show screenshots on the approval card
+  - switch "Show screenshots on the approval card" [checked]
+  - heading "Sharing the app" [level=4]
+  - paragraph: One UI-testing run per project uses the app at a time; the others wait.
+- status: No changes.
+- button "Discard" [disabled]
+- button "Review changes" [disabled]

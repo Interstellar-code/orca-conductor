@@ -1,0 +1,32 @@
+{
+  "name": "orca-conductor-site",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "check": "astro check",
+    "demo:build": "node scripts/build-demo.mjs",
+    "build": "npm run demo:build && astro build && pagefind --site dist && node scripts/trim-search.mjs",
+    "preview": "astro preview",
+    "test:static": "node --test \"tests/*.check.mjs\"",
+    "test:ui": "playwright test",
+    "launch-check": "node scripts/launch-check.mjs",
+    "publish:site": "node scripts/publish.mjs"
+  },
+  "dependencies": {
+    "astro": "^7.5.2",
+    "pagefind": "^1.6.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "1.65.2",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3"
+  }
+}

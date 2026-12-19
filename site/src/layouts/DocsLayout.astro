@@ -1,0 +1,21 @@
+---
+/** A page of the docs section: the docs pages in the sidebar, the text in one reading column. */
+import PageLayout from "./PageLayout.astro";
+import { docsPages } from "../lib/docs";
+
+interface Props {
+  title: string;
+  description: string;
+  path: string;
+  lead: string;
+  toc?: { id: string; label: string }[];
+}
+
+const docs = (await docsPages()).map(({ label, path }) => ({ label, path }));
+---
+
+<PageLayout {...Astro.props} crumb={Astro.props.path === "/docs/" ? "Reference" : "Docs"} docs={docs}><slot /></PageLayout>
+
+<script>
+  import "../scripts/copy";
+</script>

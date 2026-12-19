@@ -1,0 +1,42 @@
+/* Conductor website design system: compiled from tokens.json */
+:root, [data-theme="dark"] {
+  --page: #0b0d10;
+  --sheet: #12151a;
+  --raised: #191d23;
+  --line: #2c323b;
+  --control-line: #6b7480;
+  --ink: #f4f1e8;
+  --muted: #b4bbc5;
+  --signal: #ff8a3d;
+  --signal-text: #ff8a3d;
+  --on-signal: #12151a;
+  --data-bar: #c9c6bc;
+}
+[data-theme="light"] {
+  --page: #e9e8e4;
+  --sheet: #fbfaf7;
+  --raised: #f1efe9;
+  --line: #d5d2c9;
+  --control-line: #7f7d74;
+  --ink: #15181d;
+  --muted: #4d545f;
+  --signal: #ff8a3d;
+  --signal-text: #a84300;
+  --on-signal: #12151a;
+  --data-bar: #b9b5a8;
+}
+:root {
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --radius-control: 4px;
+  --radius-surface: 0px;
+  --font-sans: Archivo, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", Menlo, monospace;
+}

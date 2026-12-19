@@ -45,6 +45,7 @@ import { createEngine, createStageObserver, stageExitCommand, type EngineDeps, t
 import { EventLog } from "./event-log";
 import { createOverviewHistory } from "./board-overview-history";
 import { factoryRoot } from "./factory-root";
+import { checkTesterChange } from "./board-uitest";
 import { createCommandResultFiles } from "./command-result-file";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
@@ -1022,7 +1023,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const boardMethods = new Set<string>([
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
-    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands",
+    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands", "uitest",
     "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "proposeRunCommand", "routeTargets", "routing", "runCommandMenu", "runCommandStatus", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
@@ -1067,6 +1068,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
     const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
+    await checkTesterChange(project.root, command);
     const row = (await projectRows()).find(({ id }) => id === project.projectId);
     return { command, projectId: project.projectId, projectName: row?.name || baseName(project.root), root: project.root, file: ".conductor/factory.json", changes };
   }, async ({ command, root }) => {
@@ -1076,7 +1078,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const saved = await updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
-    }, { expectedRevision: command.revision, recheck, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection });
+    }, { expectedRevision: command.revision, recheck: async () => {
+      await checkTesterChange(root, command);
+      await recheck();
+    }, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection });
     if (saved.ok) {
       jev.settingsChanged();
       postChanged();

@@ -1,0 +1,13 @@
+---
+/** One stage of an item: name, who does it, what happens (the slot) and its state in words. */
+interface Props {
+  name: string;
+  who: string;
+  state: string;
+  tone?: "" | "working" | "waiting" | "held";
+}
+
+const { name, who, state, tone = "" } = Astro.props;
+---
+
+<div class:list={["cd-stage", tone]} data-stage><h3 class="cd-title">{name}</h3><span>{who}</span><p><slot /></p><strong>{state}</strong></div>

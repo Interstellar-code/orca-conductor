@@ -1,0 +1,60 @@
+{
+  "items": [
+    {
+      "id": "start-run-boards",
+      "kind": "picture",
+      "file": "src/assets/start/run-boards.png",
+      "status": "stand-in",
+      "replaceWith": "v1-run-report.png"
+    },
+    {
+      "id": "start-plan-approval",
+      "kind": "picture",
+      "file": "src/assets/start/plan-approval.png",
+      "status": "stand-in",
+      "replaceWith": "a crop of v1-factory-approvals.png"
+    },
+    {
+      "id": "start-workstream-route",
+      "kind": "picture",
+      "file": "src/assets/start/workstream-route.png",
+      "status": "stand-in",
+      "replaceWith": "a crop of v1-factory-workstreams.png"
+    },
+    {
+      "id": "pages-workstream-canvas",
+      "kind": "picture",
+      "file": "src/assets/pages/workstream-canvas.png",
+      "status": "stand-in",
+      "replaceWith": "v1-factory-workstreams.png"
+    },
+    {
+      "id": "pages-workstream-route",
+      "kind": "picture",
+      "file": "src/assets/pages/workstream-route.png",
+      "status": "stand-in",
+      "replaceWith": "a crop of v1-factory-workstreams.png"
+    },
+    {
+      "id": "pages-sidebar-approvals",
+      "kind": "picture",
+      "file": "src/assets/pages/sidebar-approvals.png",
+      "status": "stand-in",
+      "replaceWith": "v1-sidebar-approvals.png"
+    },
+    {
+      "id": "demo-sidebar-approvals",
+      "kind": "picture",
+      "file": "src/assets/demo/sidebar-approvals.png",
+      "status": "stand-in",
+      "replaceWith": "v1-sidebar-approvals.png"
+    },
+    {
+      "id": "start-proof",
+      "kind": "figures",
+      "file": "src/pages/index.astro",
+      "status": "stand-in",
+      "replaceWith": "the figures of one real run of the v1.0 backlog week, picked by the owner"
+    }
+  ]
+}

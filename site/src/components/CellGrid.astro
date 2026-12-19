@@ -1,0 +1,18 @@
+---
+/** Two to five facts of equal weight. Give `figure` instead of `title` when a cell leads with a number. */
+interface Props {
+  items: { title?: string; figure?: string; text: string }[];
+}
+
+const { items } = Astro.props;
+const figures = items.every((item) => item.figure);
+---
+
+<div class:list={["cd-cells", { figures, pair: items.length === 2 }]}>
+  {items.map(({ title, figure, text }) => (
+    <div>
+      {figure ? <b class="cd-figure">{figure}</b> : <h3 class="cd-title">{title}</h3>}
+      <p>{text}</p>
+    </div>
+  ))}
+</div>

@@ -1,0 +1,36 @@
+---
+import { getEntry } from "astro:content";
+import sidebar from "../assets/pages/sidebar-approvals.png";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import { LIMITS } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "gates"))!.data;
+
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/gates/"
+  crumb={page.crumb}
+  lead={page.lead}
+  details={{ label: "Limits and alerts", path: "/docs/limits-and-alerts/" }}>
+  <section class="split">
+    <div>
+      <h2 id="gates-what-waits-for-you">What waits for you</h2>
+      <DefinitionRows items={[
+        { term: "Plans", text: "Plan approval is on by default. The approval covers one exact version of the plan." },
+        { term: "Releases", text: "The Release gate holds until you answer. A gate that times out is escalated to you, never approved." },
+        { term: "Stuck work", text: "Items that failed too often, ran too long or ran out of credits." },
+        { term: "Send back", text: "Return an item with a note. The team gets the note with its next round." },
+      ]} />
+    </div>
+    <img class="shot tall" src={sidebar.src} width={sidebar.width} height={sidebar.height} alt="Approvals tab in the Orca sidebar, sample data" loading="lazy" />
+  </section>
+
+  <section>
+    <h2 id="gates-limits-that-stop-a-runaway-night">Limits that stop a runaway night</h2>
+    <DefinitionRows items={LIMITS.map(({ name, text }) => ({ term: name, text }))} />
+  </section>
+</PageLayout>

@@ -1,0 +1,94 @@
+---
+/** The signature picture: one example night, drawn once for wide screens and once for phones. */
+import Button from "./Button.astro";
+import { chartClass, NIGHT_STEPS } from "../data/night";
+
+interface Props {
+  step: number;
+}
+
+const { step } = Astro.props;
+const at = (part: string) => chartClass(part, step);
+---
+
+<div class="cd-chart">
+  <svg class="wide" viewBox="0 0 500 348" role="img" aria-label="Timeline of an example night: build, failed tests, a second build, QA, then a hold at the Release gate from 01:35 until 07:10">
+    <path d="M90 40V304" stroke="var(--line)"/>
+    <text x="90" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">21:00</text>
+    <path d="M164 40V304" stroke="var(--line)"/>
+    <text x="164" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">23:00</text>
+    <path d="M238 40V304" stroke="var(--line)"/>
+    <text x="238" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">01:00</text>
+    <path d="M312 40V304" stroke="var(--line)"/>
+    <text x="312" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">03:00</text>
+    <path d="M386 40V304" stroke="var(--line)"/>
+    <text x="386" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">05:00</text>
+    <path d="M460 40V304" stroke="var(--line)"/>
+    <text x="460" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">07:00</text>
+    <text x="0" y="80" font-size="14" font-weight="600" fill="var(--ink)">Build</text>
+    <path d="M0 106H500" stroke="var(--line)"/>
+    <text x="0" y="146" font-size="14" font-weight="600" fill="var(--ink)">Tests</text>
+    <path d="M0 172H500" stroke="var(--line)"/>
+    <text x="0" y="212" font-size="14" font-weight="600" fill="var(--ink)">QA</text>
+    <path d="M0 238H500" stroke="var(--line)"/>
+    <text x="0" y="278" font-size="14" font-weight="600" fill="var(--ink)">Your gates</text>
+    <path d="M0 304H500" stroke="var(--line)"/>
+    <rect x="115.3" y="62" width="80.8" height="26" rx="2" fill="var(--data-bar)" class={at("s2")} data-night="s2"/>
+    <text x="122.3" y="80" font-size="13" fill="#0f1115" class={at("t2")} data-night="t2" font-weight="600">First build</text>
+    <rect x="200.4" y="62" width="29.6" height="26" rx="2" fill="var(--data-bar)" class={at("s3")} data-night="s3"/>
+    <text x="205.4" y="80" font-size="13" fill="#0f1115" class={at("t3")} data-night="t3" font-weight="600">Fix</text>
+    <rect x="196.1" y="128" width="7" height="26" fill="none" stroke="var(--ink)" stroke-width="1.5" class={at("s2")} data-night="s2"/>
+    <text x="188.1" y="146" font-size="13" fill="var(--muted)" class={at("t2")} data-night="t2" text-anchor="end">failed</text>
+    <rect x="230" y="128" width="6" height="26" rx="2" fill="var(--data-bar)" class={at("s3")} data-night="s3"/>
+    <text x="244" y="146" font-size="13" fill="var(--muted)" class={at("t3")} data-night="t3">passed</text>
+    <rect x="236" y="194" width="23.6" height="26" rx="2" fill="var(--data-bar)" class={at("s4")} data-night="s4"/>
+    <text x="267.6" y="212" font-size="13" fill="var(--muted)" class={at("t4")} data-night="t4">evidence saved</text>
+    <path d="M114.7 260l10 13-10 13-10-13z" fill="var(--signal-text)"/>
+    <text x="130.7" y="278" font-size="13" fill="var(--ink)" class={at("t0")} data-night="t0">Plan approved</text>
+    <rect x="259.6" y="260" width="206.6" height="26" rx="2" fill="var(--signal)" class={at("s5")} data-night="s5"/>
+    <text x="267.6" y="278" font-size="13" fill="#0f1115" class={at("t5")} data-night="t5" font-weight="600">Held for you since 01:35</text>
+    <path d="M114.7 40V304" stroke="var(--signal-text)" stroke-width="2" class={at("l0")} data-night="l0"/>
+    <path d="M115.3 40V304" stroke="var(--ink)" stroke-width="2" class={at("l1")} data-night="l1"/>
+    <path d="M196.1 40V304" stroke="var(--ink)" stroke-width="2" class={at("l2")} data-night="l2"/>
+    <path d="M230 40V304" stroke="var(--ink)" stroke-width="2" class={at("l3")} data-night="l3"/>
+    <path d="M259.6 40V304" stroke="var(--signal-text)" stroke-width="2" class={at("l4")} data-night="l4"/>
+    <path d="M466.2 40V304" stroke="var(--signal-text)" stroke-width="2" class={at("l5")} data-night="l5"/>
+    <text x="500" y="338" text-anchor="end" font-size="14" font-weight="600" class={at("clock")} data-night="clock">{NIGHT_STEPS[step].clock}</text>
+  </svg>
+  <svg class="slim" viewBox="0 0 330 350" role="img" aria-label="Timeline of an example night: build, failed tests, a second build, QA, then a hold at the Release gate from 01:35 until 07:10">
+    <path d="M20 40V306" stroke="var(--line)"/>
+    <text x="20" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">21:00</text>
+    <path d="M107 40V306" stroke="var(--line)"/>
+    <text x="107" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">00:00</text>
+    <path d="M194 40V306" stroke="var(--line)"/>
+    <text x="194" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">03:00</text>
+    <path d="M281 40V306" stroke="var(--line)"/>
+    <text x="281" y="28" text-anchor="middle" font-size="13" fill="var(--muted)">06:00</text>
+    <text x="0" y="60" font-size="13" font-weight="600" fill="var(--ink)">Build</text>
+    <text x="0" y="128" font-size="13" font-weight="600" fill="var(--ink)">Tests</text>
+    <text x="0" y="196" font-size="13" font-weight="600" fill="var(--ink)">QA</text>
+    <text x="0" y="264" font-size="13" font-weight="600" fill="var(--ink)">Your gates</text>
+    <rect x="39.8" y="66" width="63.3" height="26" rx="2" fill="var(--data-bar)" class={at("s2")} data-night="s2"/>
+    <text x="46.8" y="84" font-size="13" fill="#0f1115" class={at("t2")} data-night="t2" font-weight="600">First</text>
+    <rect x="106.5" y="66" width="23.2" height="26" rx="2" fill="var(--data-bar)" class={at("s3")} data-night="s3"/>
+    <text x="109.5" y="84" font-size="13" fill="#0f1115" class={at("t3")} data-night="t3" font-weight="600">Fix</text>
+    <rect x="103.1" y="134" width="7" height="26" fill="none" stroke="var(--ink)" stroke-width="1.5" class={at("s2")} data-night="s2"/>
+    <text x="95.1" y="152" font-size="13" fill="var(--muted)" class={at("t2")} data-night="t2" text-anchor="end">failed</text>
+    <rect x="129.7" y="134" width="6" height="26" rx="2" fill="var(--data-bar)" class={at("s3")} data-night="s3"/>
+    <text x="143.7" y="152" font-size="13" fill="var(--muted)" class={at("t3")} data-night="t3">passed</text>
+    <rect x="135.7" y="202" width="17.2" height="26" rx="2" fill="var(--data-bar)" class={at("s4")} data-night="s4"/>
+    <text x="160.9" y="220" font-size="13" fill="var(--muted)" class={at("t4")} data-night="t4">evidence saved</text>
+    <path d="M39.3 270l10 13-10 13-10-13z" fill="var(--signal-text)"/>
+    <text x="55.3" y="288" font-size="13" fill="var(--ink)" class={at("t0")} data-night="t0">Approved</text>
+    <rect x="152.9" y="270" width="161.9" height="26" rx="2" fill="var(--signal)" class={at("s5")} data-night="s5"/>
+    <text x="160.9" y="288" font-size="13" fill="#0f1115" class={at("t5")} data-night="t5" font-weight="600">Held since 01:35</text>
+    <path d="M39.3 40V306" stroke="var(--signal-text)" stroke-width="2" class={at("l0")} data-night="l0"/>
+    <path d="M39.8 40V306" stroke="var(--ink)" stroke-width="2" class={at("l1")} data-night="l1"/>
+    <path d="M103.1 40V306" stroke="var(--ink)" stroke-width="2" class={at("l2")} data-night="l2"/>
+    <path d="M129.7 40V306" stroke="var(--ink)" stroke-width="2" class={at("l3")} data-night="l3"/>
+    <path d="M152.9 40V306" stroke="var(--signal-text)" stroke-width="2" class={at("l4")} data-night="l4"/>
+    <path d="M314.8 40V306" stroke="var(--signal-text)" stroke-width="2" class={at("l5")} data-night="l5"/>
+    <text x="330" y="340" text-anchor="end" font-size="14" font-weight="600" class={at("clock")} data-night="clock">{NIGHT_STEPS[step].clock}</text>
+  </svg>
+  <div class="play js-only"><Button kind="small" data-play>Play the night</Button><span data-night-title>{NIGHT_STEPS[step].title}</span></div>
+</div>

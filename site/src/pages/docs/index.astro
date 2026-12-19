@@ -1,0 +1,15 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { docsPages } from "../../lib/docs";
+import { withBase } from "../../lib/url";
+
+const pages = await docsPages();
+---
+
+<DocsLayout title="Docs" path="/docs/" description="The detailed documentation of Conductor: procedures, file formats, every command and every setting." lead="How to work with Conductor in detail: daily procedures, file formats, every command and every setting.">
+  <section>
+    <dl class="cd-rows">
+      {pages.map(({ entry, label, path }) => <div><dt><a href={withBase(path)}>{label}</a></dt><dd>{entry.data.description}</dd></div>)}
+    </dl>
+  </section>
+</DocsLayout>

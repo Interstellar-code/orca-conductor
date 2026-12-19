@@ -1,0 +1,37 @@
+---
+import { getEntry } from "astro:content";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import { COMMANDS } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "commands"))!.data;
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const groups = [...new Set(COMMANDS.map(({ group }) => group))].map((group) => ({
+  group,
+  id: "commands-" + slug(group),
+  items: COMMANDS.filter((command) => command.group === group).map(({ usage, text }) => ({ term: usage, text })),
+}));
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/commands/"
+  crumb={page.crumb}
+  lead={page.lead}
+  details={{ label: "Command reference", path: "/docs/commands/" }}
+  toc={[
+    { id: "commands-run-a-team", label: "Run a team" },
+    { id: "commands-feed-the-factory", label: "Feed the factory" },
+    { id: "commands-decide", label: "Decide" },
+    { id: "commands-keep-watch", label: "Keep watch" },
+  ]}
+>
+  {groups.map(({ group, id, items }) => (
+    <section>
+      <h2 id={id}>{group}</h2>
+      <DefinitionRows mono items={items} />
+      {group === "Decide" && <p class="fine">Decisions from the shell ask for a one-time code shown in the Conductor panel, so an agent cannot approve its own work.</p>}
+    </section>
+  ))}
+</PageLayout>

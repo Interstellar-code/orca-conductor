@@ -5,6 +5,23 @@ import type { FactoryEventKind, WorkItemStatus } from "./work-items";
 import type { LastResult } from "./command-result";
 import type { UsedBy } from "./command-uses";
 import type { FactoryCommand, resolveCommandOptions } from "./factory-settings";
+import type { UiKind, UiTestSettings } from "./uitest";
+
+export type UiTestView = {
+  settings: UiTestSettings;
+  /** Known uses are retained, but an empty usedBy list cannot prove a tester is unused. */
+  usageIncomplete?: true;
+  testers: {
+    id: string; kind: UiKind; name: string; ref: string; what: string; best: string;
+    /** Agents in neither list have unknown availability, not a confirmed incompatibility. */
+    agents: string[]; unavailableFor: string[];
+    offered: boolean; usedBy: string[]; note?: string;
+  }[];
+  commands: { id: string; name: string; kind: "terminal" }[] | null;
+  skills: { names: string[] } | null;
+  mcp: { names: string[] } | null;
+  recordingAvailable: boolean;
+};
 
 export type CommandView = FactoryCommand & {
   options: ReturnType<typeof resolveCommandOptions>;

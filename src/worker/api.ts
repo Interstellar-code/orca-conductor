@@ -7,7 +7,8 @@ import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import type { ActivityQuery, ArchiveRow } from "../shared/board-views";
 import { excerpt, stopSummary, taskOf, type PendingBrief, type Run } from "../shared/collab";
-import { resolveDecisionPoints, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { resolveDecisionPoints, resolveM6Settings, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
+import { uiTestView } from "./board-uitest";
 import { escalationWhy, reworkState } from "../shared/gates";
 import { effectiveMode, isTeamMode, PLUGIN_MESSAGE_PREFIX, type TeamMode } from "../shared/modes";
 import * as P from "../shared/prompt";
@@ -500,6 +501,7 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
   const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
+  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
@@ -1056,7 +1058,20 @@ export function createApi(deps: ApiDeps) {
   }
 
   const api = {
-    commands: commandReader(adapter, commandResults, deps.onCommandTrustLost),
+    commands,
+    async uitest(selector: ProjectSelector) {
+      const project = await factoryRoot(adapter, factorySelectorSchema.parse(selector));
+      if (!project.ok) throw new Error(project.error.message);
+      const config = await readFactorySettings(project.root);
+      if (!config.ok) throw new Error(config.error.message);
+      const scan = deps.skillsScan?.snapshot();
+      const [catalog, list] = await Promise.all([
+        scan ? capabilityCatalog(adapter, scan).catch(() => null) : null,
+        commands({ projectId: project.projectId }).catch(() => null),
+      ]);
+      return uiTestView(project.root, resolveM6Settings(config.settings).uitest, scan, catalog,
+        list?.ok && list.root === project.root && list.revision === config.revision ? list : null);
+    },
     runCommandMenu: runCommands.menu,
     runCommandStatus: runCommands.status,
     proposeRunCommand: runCommands.propose,
