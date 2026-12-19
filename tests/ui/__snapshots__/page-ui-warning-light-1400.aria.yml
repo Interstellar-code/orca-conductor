@@ -1,0 +1,57 @@
+- button "← Teams"
+- combobox "Team":
+  - option "Build · plan-build" [selected]
+  - option "plan-review · plan-review"
+  - option "ui-polish · ui-polish"
+  - option "QA spare · qa-unused"
+  - option "broken · broken"
+- text: 1 stage ✓ Valid · 1 warning
+- button "Edit team"
+- button "Save as preset"
+- button "Start a session"
+- text: Used by
+- button "Development › Build"
+- paragraph: "tester: UI tester missing-browser is not offered in Settings › UI testing."
+- heading "Name" [level=3]
+- button "Edit Name"
+- paragraph:
+  - strong: Build
+  - text: ·
+  - code: .conductor/teams/plan-build.team.json
+- heading "Goal" [level=3]
+- button "Edit Goal"
+- paragraph: Implement the requested change.
+- heading "Collaboration" [level=3]
+- button "Edit Collaboration"
+- paragraph: Team
+- heading "Lead" [level=3]
+- button "Edit Lead"
+- img
+- strong: lead
+- text: claude/claude-opus-5-5 · medium Chat
+- heading "Fixed roles · 2" [level=3]
+- button "Edit Fixed roles · 2"
+- img
+- strong: tester
+- text: claude/sonnet · medium src/ui
+- paragraph: Check the UI in the browser.
+- img
+- strong: reviewer
+- text: claude/claude-fable-5-2 · max
+- paragraph: Check correctness and regression coverage.
+- heading "Candidates · 0" [level=3]
+- button "Edit Candidates · 0"
+- paragraph: None.
+- heading "UI testing · 1" [level=3]
+- button "Edit UI testing · 1"
+- img
+- strong: tester
+- text: missing-browser
+- paragraph: /Tests http:\/\/localhost:\d+\. Screenshots go to the run report and the approval card\./
+- button "Copy as new team"
+- button "Delete team" [disabled]
+- paragraph:
+  - text: "Delete is off: a stage uses this team. Pick another team for"
+  - button "Development › Build"
+  - text: first.
+- paragraph: The factory reads this file again when a stage starts, so runs already going keep the old team.

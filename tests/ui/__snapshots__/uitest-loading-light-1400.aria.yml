@@ -1,0 +1,35 @@
+- region "UI testing":
+  - heading "UI testing" [level=3]
+  - paragraph: Tools that open the app and drive its UI. Roles with UI testing on pick from the tools offered here.
+  - heading "App under test" [level=4]
+  - strong: Address
+  - textbox "Address": /http:\/\/localhost:\d+/
+  - text: The page UI testers open first.
+  - strong: Start it with
+  - combobox "Start it with":
+    - option "None"
+    - option "Unit tests"
+    - option "End-to-end tests"
+    - option "Check links"
+    - option "Lint"
+    - option "Start web app" [selected]
+  - button "+ New command in Settings…"
+  - text: /Runs in the item's worktree before the first UI test\. Ready when the address answers, within \d+ s\./
+  - button "Decrease Wait for the app": −
+  - text: /\d+ s/
+  - button "Increase Wait for the app": +
+  - text: "Desktop apps: leave the address empty and name the app in the role's instructions; Orca computer use or agent-desktop finds its window."
+  - status: Loading UI testers…
+  - heading "Evidence" [level=4]
+  - strong: Screenshots Kept on this Mac with the run.
+  - tablist:
+    - tab "Every step" [selected]
+    - tab "Failures only"
+    - tab "End of each test"
+  - strong: Show screenshots on the approval card
+  - switch "Show screenshots on the approval card" [checked]
+  - heading "Sharing the app" [level=4]
+  - paragraph: One UI-testing run per project uses the app at a time; the others wait.
+- status: No changes.
+- button "Discard" [disabled]
+- button "Review changes" [disabled]
