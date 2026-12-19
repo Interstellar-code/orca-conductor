@@ -236,7 +236,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
   const pickerRole = requested === "picker-links-role-start";
-  const uiTeam = /^(role|page|wizard)-ui/.test(requested);
+  const uiTeam = /^(role|page|wizard)-ui/.test(requested) || requested === "uitest-mark-unlisted";
+  if (uiTeam) skillsView.scan.entries.push(
+    { kind: "skill", name: "webapp-testing", agents: ["claude"], source: "personal" },
+    { kind: "mcp", name: "playwright", agents: ["claude", "codex", "gemini"], source: "project" },
+  );
   const roleAssignment = uiTeam ? uiRole(requested) : pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
@@ -429,7 +433,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             emit("changed", { runs: [] });
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
           }
-          case "api.capabilityCatalog": return capabilityCatalog({ installedAgents: async () => ["claude", "codex", "gemini", "opencode", "omp"] }, skillsView.scan);
+          case "api.capabilityCatalog": return requested === "uitest-mark-unlisted" ? { agents: [], skills: null, mcp: null }
+            : capabilityCatalog({ installedAgents: async () => ["claude", "codex", "gemini", "opencode", "omp"] }, skillsView.scan);
           case "api.workstreamDraft": {
             if (window.__requestWorkstreamDraft) return window.__requestWorkstreamDraft(input);
             const key = `fake.workstreamDraft/${input.projectId}`;

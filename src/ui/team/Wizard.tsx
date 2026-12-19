@@ -35,7 +35,7 @@ function UiPicker({ role, onChange }: { role: RoleDraft; onChange(testers: strin
         return <div key={kind} className="tz-row"><strong>{t(`board.settings.uitest.${kind}`)}</strong>
           {rows.map(row => {
             const picked = picks.includes(row.id);
-            const unavailable = !row.agents.includes(role.agent);
+            const unavailable = row.unavailableFor.includes(role.agent);
             const full = picks.length >= 3;
             return <Chip key={row.id} pressed={picked} on={picked} disabled={!picked && (unavailable || full)}
               title={unavailable ? uiText("unavailable", { agent: skillAgentName(role.agent) }) : full && !picked ? uiText("limit") : row.name}

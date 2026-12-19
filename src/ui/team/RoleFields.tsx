@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { UiTestView } from "../../shared/board-views";
-import { BUILTIN_TESTERS, COMPUTER_USE_NOTE, suggestUi } from "../../shared/uitest";
+import { BUILTIN_TESTERS, COMPUTER_USE_NOTE, suggestUi, uiAdded } from "../../shared/uitest";
+import { skillNameKey } from "../../shared/skills";
+import { skillAgentName } from "./validate";
 import { Switch } from "../kit";
 import { usePolled } from "../panel/use-polled";
 import type { BoardRoute, CommandsView } from "../../shared/board-views";
@@ -32,7 +34,11 @@ export function UiChips({ role }: { role: RoleDraft }) {
     <div className="te-chips">{picks.length ? picks.map(id => {
       const row = view?.testers.find(t => t.id === id);
       const name = row?.name ?? BUILTIN_TESTERS.find(t => t.id === id)?.name ?? id;
-      return <span key={id} className="te-chip" style={{ maxWidth: "100%" }} title={name}><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span></span>;
+      const unavailable = row?.unavailableFor.includes(role.agent);
+      return <span key={id} className={`te-chip${unavailable ? " tz-chip-bad" : ""}`} style={{ maxWidth: "100%" }} title={name}>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
+        {unavailable && <span>{uiText("unavailable", { agent: skillAgentName(role.agent) })}</span>}
+      </span>;
     }) : <span style={{ color: "var(--bad)" }}>{uiText("empty")}</span>}</div>
     {picks.includes("orca-computer") && <p className="tz-hint">{COMPUTER_USE_NOTE}</p>}
   </>;
@@ -41,6 +47,7 @@ export function UiChips({ role }: { role: RoleDraft }) {
 export function UiTestingField({ role, onChange }: { role: RoleDraft; onChange(role: RoleDraft): void }) {
   const view = useContext(UiContext);
   const enabled = !!role.ui?.on;
+  const unavailable = enabled && view?.testers.filter(row => role.ui?.testers.includes(row.id) && row.unavailableFor.includes(role.agent));
   return <div className="tz-field">
     <div className="row" style={{ fontSize: 12 }}>
       <span className="tz-label">{uiText("title")}</span>
@@ -49,6 +56,9 @@ export function UiTestingField({ role, onChange }: { role: RoleDraft; onChange(r
     </div>
     {enabled ? <>
       <UiChips role={role} />
+      {unavailable && unavailable.length > 0 && <p className="tz-hint tz-hint-warn" role="status">{uiText("change", {
+        names: unavailable.map(row => uiText("notFor", { name: row.name, agent: skillAgentName(role.agent) })).join(" "),
+      })}</p>}
       {view === null && <p role="alert" className="tz-hint tz-hint-warn">{uiText("failed")}</p>}
       <p className="tz-hint">{uiText("next")}</p>
     </> : suggestUi(role) && <p className="tz-hint">{uiText("suggestion", { role: role.name })}</p>}
@@ -57,6 +67,26 @@ export function UiTestingField({ role, onChange }: { role: RoleDraft; onChange(r
 
 type Kind = "skills" | "mcp";
 type Setting = NonNullable<RoleDraft[Kind]>;
+
+export function useRolePlan(role: RoleDraft, facts: CapabilityFacts, kind: Kind) {
+  const view = useContext(UiContext);
+  const added = view && role.ui?.on ? uiAdded(role, view.settings) : undefined;
+  const plan = capabilityPlan(role, added ? { ...facts, added } : facts)[kind];
+  const brought = added?.[kind];
+  const extra = brought?.length ? plan.names.filter(entry => brought.some(name => skillNameKey(name) === skillNameKey(entry.name))) : [];
+  const own = extra.length ? plan.names.filter(entry => role[kind]?.names.includes(entry.name)) : plan.names;
+  const tools = role.ui?.on && <>
+    <p className="tz-hint">{uiText("tools")}</p>
+    {extra.length > 0 && <div>
+      <p className="tz-hint">{uiText("addedCaps")}</p>
+      <div className="tz-row">{extra.map(entry => <span key={entry.name} title={entry.reason ?? entry.name}
+        className={`tz-chip ${entry.usable ? kind === "skills" ? "tz-chip-skill" : "tz-chip-mcp" : "tz-chip-bad"}`}>
+        {entry.name}{!entry.usable && ` · ${entry.reason}`}
+      </span>)}</div>
+    </div>}
+  </>;
+  return { plan, own, tools };
+}
 
 export function CapabilityField({ kind, role, facts, field, warnings, onChange }: { kind: Kind; role: RoleDraft; facts: CapabilityFacts; field: string; warnings?: string; onChange(setting: Setting | undefined): void }) {
   const [saved, setSaved] = useState<Setting>({ mode: "add", names: [] });

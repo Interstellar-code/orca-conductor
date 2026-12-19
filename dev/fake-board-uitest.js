@@ -1,4 +1,5 @@
 import { validateSettingsPatches } from "../src/shared/board-settings";
+import { resolveCommandOptions } from "../src/shared/factory-settings";
 import { uiFixture, uiSettings } from "./board-uitest-fixtures";
 
 export function fakeBoardUiTest(scene, base, changed) {
@@ -8,6 +9,7 @@ export function fakeBoardUiTest(scene, base, changed) {
   let failure = scene === "uitest-save-fails";
   let unreadable = scene === "uitest-error";
   let loading = scene === "uitest-loading";
+  if (unreadable) window.__recoverUiTest = () => { unreadable = false; };
   window.__answerUiTest = outcome => {
     if (!pending) throw new Error("No pending UI testing proposal");
     const { resolve, settings } = pending;
@@ -20,7 +22,7 @@ export function fakeBoardUiTest(scene, base, changed) {
   return (name, input) => {
     if (name === "api.uitest") {
       if (loading) { loading = false; return new Promise(resolve => { window.__loadUiTest = () => resolve(uiFixture(scene, view.settings)); }); }
-      if (unreadable) { unreadable = false; throw new Error("Team files unavailable."); }
+      if (unreadable) throw new Error("Team files unavailable.");
       return uiFixture(scene, view.settings);
     }
     if (name === "api.settingsReview") requests.push(input);
@@ -28,7 +30,8 @@ export function fakeBoardUiTest(scene, base, changed) {
     if (name === "api.factorySettings") return view;
     if (name === "api.commands") {
       if (scene === "uitest-read-fails") throw new Error("Commands unavailable");
-      return { ...view, commands: view.settings.commands };
+      return { ...view, live: false, capabilities: { runNow: false, runNowReason: "unauthorized", resultFile: false },
+        commands: view.settings.commands.map(command => ({ ...command, options: resolveCommandOptions(command), last: null, running: null, usedBy: [] })) };
     }
     if (name === "api.cancelSettingsReview") { window.__answerUiTest("cancelled"); return { ok: true }; }
     if (name !== "api.settingsReview" || !input.patches) return;

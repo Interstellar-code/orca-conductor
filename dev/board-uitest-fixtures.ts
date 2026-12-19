@@ -30,7 +30,8 @@ export function uiFixture(scene: string, base = uiSettings(scene)): UiTestView {
     const browser = id === "orca-browser";
     const name = BUILTIN_TESTERS.find(t => t.id === id)?.name ?? commands?.find(c => c.id === id)?.name ?? id;
     return { id, kind, name, offered: on, ref: kind === "orca" ? "Comes with Orca" : id,
-      agents: kind === "skill" ? ["claude"] : ["claude", "codex", "gemini"],
+      agents: kind === "skill" ? scene === "uitest-mark-unlisted" ? [] : ["claude"] : ["claude", "codex", "gemini"],
+      unavailableFor: kind === "skill" && scene !== "uitest-mark-unlisted" ? ["codex"] : [],
       best: id === "orca-computer" ? "Desktop apps, Chrome or Safari windows" : kind === "command" ? "Repeatable pass or fail" : "Web apps",
       what: browser ? "Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots." : id === "orca-computer" ? "Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots." : kind === "skill" ? "The agent follows this skill to test the app." : kind === "mcp" ? "The agent calls this server’s tools to test the app." : "Runs the project’s test command and checks its exit code.",
       ...(id === "orca-computer" && { note: COMPUTER_USE_NOTE }),
