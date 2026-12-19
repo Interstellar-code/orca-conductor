@@ -70,8 +70,8 @@ html.light {
         <h4 id="defaults-testers" class="row">UI testers <span class="badge">2 offered</span></h4>
         <div class="bs-ui-group stack">
           <p><strong>Orca built-in</strong> <small class="muted">Come with Orca; always listed.</small></p>
-          <div class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca browser</strong><span class="badge">Web apps</span></p><p class="tiny muted">Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots.</p><p class="tiny muted">Comes with Orca · every agent · used by qa-live › tester</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca browser to roles" aria-checked="true" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
-          <div id="uitest-computer-note" class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca computer use</strong><span class="badge">Desktop apps, Chrome or Safari windows</span></p><p class="tiny muted">Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots.</p><p class="tiny muted">Comes with Orca · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca computer use to roles" aria-checked="true"><span></span></button><small class="muted">Offered</small></div></div>
+          <div class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca browser</strong><span class="badge">Web apps</span></p><p class="tiny muted">Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots.</p><p class="tiny muted">Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · Nothing to install. The default for web apps.</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca browser to roles" aria-checked="true" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
+          <div id="uitest-computer-note" class="row between"><div class="stack grow"><p class="row wrap"><strong>Orca computer use</strong><span class="badge">Desktop apps, Chrome or Safari windows</span></p><p class="tiny muted">Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots.</p><p class="tiny muted">Comes with Orca · computer-use skill · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy &amp; Security). Conductor cannot check it.</p></div><div class="stack"><button class="kit-switch" role="switch" aria-label="Offer Orca computer use to roles" aria-checked="true"><span></span></button><small class="muted">Offered</small></div></div>
         </div>
         <div class="bs-ui-group bs-ui-line"><strong>Agent skill</strong> <small class="muted">From Settings › Skills: skills that teach the agent to drive a UI.</small><button class="btn sm">+ Mark a skill</button></div>
         <div class="bs-ui-group bs-ui-line"><strong>MCP server</strong> <small class="muted">From orca mcp list: servers the agent calls step by step.</small><button class="btn sm">+ Mark a server</button></div>
@@ -121,16 +121,18 @@ html.light {
       <div class="stack">
         <article id="role-ui-agent-change"><h3>Agent changed · incompatible pick retained</h3><div class="card stack specimen"><label class="field">Agent<select class="bs-input"><option>codex</option></select></label><p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p><p><span class="tz-chip tz-chip-bad">webapp-testing · not for Codex</span></p><p class="small warn">UI testers to change: webapp-testing is not for Codex.</p></div></article>
         <article id="role-ui-long">
-          <h3>Long added skill · both chips truncate</h3>
+          <h3>Long added skill · names truncate, reasons stay visible</h3>
           <div class="card stack specimen">
             <div class="row between"><strong>Skills</strong><span class="small muted">Own setup</span></div>
             <p class="tz-hint">UI testers bring their own tools on top.</p>
             <div>
               <p class="tz-hint">Added by UI testing, whatever this switch says (also with Only these):</p>
-              <div class="tz-row"><span class="tz-chip tz-ui-added tz-chip-bad" title="webapp-integration-integration-integration-integration-integration-integration- · not found by Orca"><span>webapp-integration-integration-integration-integration-integration-integration- · not found by Orca</span></span></div>
+              <div class="tz-row"><span class="tz-chip tz-ui-added tz-chip-bad" title="webapp-integration-integration-integration-integration-integration-integration- · not found by Orca"><span>webapp-integration-integration-integration-integration-integration-integration-</span><span>· not found by Orca</span></span></div>
             </div>
             <p class="row">UI testing <button class="kit-switch" role="switch" aria-label="UI testing" aria-checked="true"><span></span></button> On</p>
-            <div class="te-chips"><span class="te-chip te-ui-chip" title="webapp-integration-integration-integration-integration-integration-integration-"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">webapp-integration-integration-integration-integration-integration-integration-</span></span></div>
+            <div class="te-chips"><span class="te-chip te-ui-chip" title="webapp-integration-integration-integration-integration-integration-integration-"><span>webapp-integration-integration-integration-integration-integration-integration-</span></span></div>
+            <p class="tz-hint">After changing Agent to Codex</p>
+            <div class="te-chips"><span class="te-chip te-ui-chip tz-chip-bad" title="webapp-integration-integration-integration-integration-integration-integration-"><span>webapp-integration-integration-integration-integration-integration-integration-</span><span>not for Codex</span></span></div>
           </div>
         </article>
       </div>
