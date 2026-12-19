@@ -184,17 +184,36 @@ test.describe("the screens opened by their own address", () => {
 test("walking through all tabs of both screens causes no page error and no refusal", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Names every refused request and the step it came in, from the first one the screens send.
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    let demo: { refused(name: string): void } | undefined;
+    Object.assign(window, { refusals: seen, step: "opening" });
+    Object.defineProperty(window, "__conductorDemo", {
+      configurable: true,
+      get: () => demo,
+      set: (next: { refused(name: string): void }) => {
+        const { refused } = next;
+        next.refused = (name) => { seen.push((window as unknown as { step: string }).step + ": " + name); refused(name); };
+        demo = next;
+      },
+    });
+  });
+  const step = (name: string) => page.evaluate((value) => { Object.assign(window, { step: value }); }, name);
   await openDemo(page);
   for (const name of ["Overview", "Inbox", "Approvals", "Runs"]) {
+    await step("sidebar " + name);
     await sidebar(page).locator("button").filter({ hasText: new RegExp("^" + name) }).first().click();
     await page.waitForTimeout(150);
   }
   for (const name of ["Overview", "Inbox", "Approvals", "Workstreams", "Teams", "Runs", "Archive", "Activity", "Settings"]) {
+    await step("board " + name);
     await tab(page, name).click();
     await expect(tab(page, name)).toHaveAttribute("aria-current", "page");
     await page.waitForTimeout(150);
   }
   expect(errors).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { refusals: string[] }).refusals), "refused requests").toEqual([]);
   await expect(status(page)).toHaveText("");
   for (const screen of [sidebar(page), board(page)]) await expect(screen.getByText(INSTALLED)).toHaveCount(0);
 });
