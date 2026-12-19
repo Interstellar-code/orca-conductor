@@ -38,7 +38,9 @@
   - text: MCP servers Own setup
   - switch "Assign MCP servers"
   - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back. 1 found by Orca."
-  - text: Folders web/src
+  - text: UI testing
+  - switch "UI testing"
+  - text: Off Folders web/src
   - button "Remove web/src"
   - text: web/public
   - button "Remove web/public"
