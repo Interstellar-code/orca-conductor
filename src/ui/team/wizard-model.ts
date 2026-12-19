@@ -15,7 +15,7 @@ export const STEPS = [
   { id: "roles", value: (team: TeamDraft) => team.roles, visible: withMembers },
   { id: "cands", value: (team: TeamDraft) => team.candidates, visible: withMembers },
   { id: "uitest", value: (team: TeamDraft) => uiRoles(team).map(role => role.ui),
-    visible: (team: Partial<Pick<TeamDraft, "roles">>) => !!team.roles && uiRoles({ roles: team.roles }).length > 0 },
+    visible: ({ mode, roles }: Pick<TeamDraft, "mode"> & Partial<Pick<TeamDraft, "roles">>) => !!roles && uiRoles({ mode, roles }).length > 0 },
   { id: "review" },
 ] as const;
 

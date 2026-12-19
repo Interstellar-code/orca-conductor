@@ -17,7 +17,7 @@ import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 import { commandRoute, commandNow } from "./board-commands-fixtures";
 import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
 import { fakeBoardUiTest } from "./fake-board-uitest";
-import { uiFixture, uiRole } from "./board-uitest-fixtures";
+import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
 import { manualCommandRow, runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -241,13 +241,15 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     { kind: "skill", name: "webapp-testing", agents: ["claude"], source: "personal" },
     { kind: "mcp", name: "playwright", agents: ["claude", "codex", "gemini"], source: "project" },
   );
-  const roleAssignment = uiTeam ? uiRole(requested) : pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
+  const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = uiTeam || pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
+  const skillsTeams = uiTeam || pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) =>
+    index !== 0 || !entry.team ? entry : { ...entry, team: uiTeam ? uiTeamFixture(requested, entry.team) :
+      { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";

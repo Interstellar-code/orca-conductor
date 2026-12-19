@@ -1,19 +1,25 @@
 import type { UiTestView } from "../src/shared/board-views";
+import type { Team } from "../src/shared/team";
 import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from "../src/shared/factory-settings";
 import { allTesters, BUILTIN_TESTERS, COMPUTER_USE_NOTE, RECORDING_AVAILABLE } from "../src/shared/uitest";
 import { commandDefinitions } from "./board-commands-fixtures";
 
 const longSkill = "webapp-" + "integration-".repeat(6);
 
-export function uiRole(scene: string) {
+export function uiTeamFixture(scene: string, team: Team) {
   const on = !["role-ui-off", "role-ui-suggested", "wizard-ui-step-added"].includes(scene);
   const testers = ["role-ui-on-empty", "wizard-ui-no-tester", "page-ui-problem"].includes(scene) ? []
     : scene === "page-ui-warning" ? ["missing-browser"]
     : scene === "role-ui-long" ? [longSkill]
     : scene === "role-ui-added-caps" || scene === "role-ui-agent-change" ? ["webapp-testing", "playwright"]
     : ["orca-browser", "orca-computer"];
-  return { name: scene === "role-ui-off" ? "builder" : "tester", agent: "claude", model: "sonnet",
+  const roles = [...team.roles];
+  roles[0] = { ...roles[0]!, name: scene === "role-ui-off" ? "builder" : "tester", agent: "claude", model: "sonnet",
     folders: ["src/ui"], instructions: "Check the UI in the browser.", ...(on && { ui: { on, testers } }) };
+  if (scene === "page-ui-none" || scene === "wizard-ui-none") {
+    roles.push({ ...roles[0], name: "qa-missing", ui: { on: true, testers: [] } });
+  }
+  return { ...team, mode: scene === "page-ui-none" ? "none" : team.mode, roles };
 }
 
 export function uiSettings(scene: string, base = defaultFactorySettings()): FactorySettings {

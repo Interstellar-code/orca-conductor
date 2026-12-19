@@ -4,7 +4,7 @@
 //        &scenario=role-skill-missing|role-mcp-missing|role-agent-changed-missing|role-unknown-scan
 // Inspect from the page: window.__edits (texts the editor sent), window.__calls (worker requests),
 // window.__outside(text) (an outside change), window.__lastTeam() (the last edit, parsed).
-import { uiFixture, uiRole } from "./board-uitest-fixtures";
+import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
 (function () {
   const params = new URLSearchParams(location.search);
   document.documentElement.className = params.get("theme") || "dark";
@@ -57,7 +57,7 @@ import { uiFixture, uiRole } from "./board-uitest-fixtures";
     if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
   }
   if (uiScene) {
-    Object.assign(roleTeam.roles[0], uiRole(scenario));
+    Object.assign(roleTeam, uiTeamFixture(scenario, roleTeam));
     if (scenario.startsWith("page-ui-project")) roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (picker) {
     roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };

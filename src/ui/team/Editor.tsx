@@ -596,7 +596,7 @@ export function Editor({ session, variant = "file", onBack, capabilityFacts = UN
           </nav>
 
           <main className="te-main">
-            {!isPreset && team.roles.some(role => role.ui?.on) && <div className="te-ui-summary">
+            {!isPreset && team.mode !== "none" && team.roles.some(role => role.ui?.on) && <div className="te-ui-summary">
               <UiSummary team={team} onEdit={readOnly ? undefined : () => {
                 wizardOpen.current = true; outsideRef.current = false; setOutside(false); setEditUi(true); setWizard(true);
               }} />

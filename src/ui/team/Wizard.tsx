@@ -155,7 +155,8 @@ export function Wizard({
   useLayoutEffect(() => { onDirtyChange?.(dirty || panelDirty); }, [dirty, panelDirty, onDirtyChange]);
   const update = (next: TeamDraft, file = fileName) => {
     const hasUi = uiRoles(next).length > 0;
-    if (hasUi !== !!roles.length) {
+    if (next.mode !== team.mode) setNotice("");
+    else if (hasUi !== !!roles.length) {
       setNotice(uiText(hasUi ? "added" : "gone"));
       if (!hasUi && step === "uitest") {
         focusStep.current = true;
