@@ -36,7 +36,7 @@ html.light {
 .uitest-sheet .te-chip { max-width: 100%; }
 .uitest-sheet .kit-switch { font-size: 12px; }
 @media (min-width: 1001px) {
-  #settings > .samples { row-gap: 10px; }
+  #settings > .samples { row-gap: 8px; }
   #uitest-usage-incomplete { grid-column: span 2; }
   .usage-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
@@ -109,11 +109,11 @@ html.light {
       <article id="uitest-usage-incomplete">
         <h3>Team inventory incomplete · keep offers and known uses</h3>
         <div class="card stack">
-          <div class="row wrap between"><strong>UI testers</strong><button class="btn sm">+ Mark a server</button></div>
+          <div class="row wrap between"><p class="row"><strong>UI testers</strong> <span class="badge">4 offered</span></p><button class="btn sm">+ Mark a server</button></div>
           <p class="small warn" role="status">Some team files could not be read. You can mark and pick UI testers, but cannot hide or remove them until all team files can be read.</p>
           <div class="usage-rows stack">
-            <div class="row between"><div class="stack grow"><strong>Orca browser</strong><p class="tiny muted">Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · usage incomplete</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="true" aria-label="Offer Orca browser to roles" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
-            <div class="row between"><div class="stack grow"><strong>playwright</strong><p class="tiny muted">usage incomplete</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="false" aria-label="Offer playwright to roles"><span></span></button><small class="muted">Hidden</small></div></div>
+            <div class="row between"><div class="stack grow"><strong>Orca browser</strong><p class="tiny muted">Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · usage incomplete · Nothing to install. The default for web apps.</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="true" aria-label="Offer Orca browser to roles" disabled><span></span></button><small class="muted">Offered · in use</small></div></div>
+            <div class="row between"><div class="stack grow"><strong>playwright</strong><p class="tiny muted">orca mcp list · Claude, Codex, Gemini · usage incomplete</p></div><div class="stack"><button class="kit-switch" role="switch" aria-checked="false" aria-label="Offer playwright to roles"><span></span></button><small class="muted">Hidden</small></div></div>
           </div>
         </div>
       </article>
