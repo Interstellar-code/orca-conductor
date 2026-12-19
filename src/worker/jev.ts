@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { POINT_SPECS } from "../shared/decide-question";
 import type { FactorySettings } from "../shared/factory-settings";
 import { buildJevRequest, isJevPoint, type DecisionModel, type JevReason, type JevRequest, type JevResult } from "../shared/jev";
 import { createJevLeases } from "./jev-lease";
@@ -119,13 +118,10 @@ export function decisionModel(path: RequestPath): DecisionModel {
       try {
         if (!isJevPoint(question.point)) return none("not-askable");
         const project = question.projectId;
-        const request = buildJevRequest(question, path.username);
-        // Keep only local string references, before admission yields and before any truncation.
-        // Never attach originals to the serializable request.
-        const raw = request ? [question.text, ...POINT_SPECS[question.point].flatMap(name => {
-          const value = question.fields[name];
-          return Object.hasOwn(question.fields, name) && typeof value === "string" ? [value] : [];
-        })] : [];
+        // Capture the exact values before sizing, including changes made by the privacy scrubber.
+        // Keep them local; the provider sees only the bounded request.
+        const uncapped: string[] = [];
+        const request = buildJevRequest(question, path.username, value => uncapped.push(value));
         const ticket = await path.admit(project);
         if (!ticket) return none("not-connected");
         if (!ticket.model.trim() || ticket.model.trim() === "rules") return none("off");
@@ -145,7 +141,7 @@ export function decisionModel(path: RequestPath): DecisionModel {
         let reply: Reply;
         try {
           const cancelled = new Promise<Reply>(resolve => controller.signal.addEventListener("abort", () => resolve(none("timeout")), { once: true }));
-          reply = await Promise.race([cancelled, path.dispatch(project, ticket, request, controller.signal, key => raw.some(value => value.includes(key)))]);
+          reply = await Promise.race([cancelled, path.dispatch(project, ticket, request, controller.signal, key => uncapped.some(value => value.includes(key)))]);
         } catch {
           reply = none("unreachable");
         } finally {

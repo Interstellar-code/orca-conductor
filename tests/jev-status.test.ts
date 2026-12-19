@@ -97,6 +97,26 @@ mac("requires catalog, selected model and a fixed test for each project generati
   expect((await j.status("q")).generation).not.toBe(generation);
 });
 
+mac("does not dispatch when normalized command output would truncate a stored key", async () => {
+  const f = fixture();
+  const j = f.make();
+  const model = "jev-1.14.0";
+  const key = "fixture-normalized-active-key-01";
+  f.select("p", model);
+  await j.setKey(key);
+  await j.refreshModels("p");
+  await j.test("p", model);
+
+  const ask = (output: string) => j.model.ask({ ...question, projectId: "p", point: "cmdcheck", fields: { output } });
+  const padding = "x".repeat(3980);
+  expect(await ask(padding + "\x1b[31m" + "unrelated-output".repeat(4))).toMatchObject({ kind: "answer" });
+  const calls = f.fetch.mock.calls.length;
+  expect(JSON.parse(String(f.fetch.mock.lastCall?.[1]?.body)).state.output).toBe((padding + "unrelated-output".repeat(4)).slice(0, 4000));
+
+  expect(await ask(padding + key.slice(0, 10) + "\x1b[31m" + key.slice(10))).toEqual({ kind: "none", reason: "no-input" });
+  expect(f.fetch).toHaveBeenCalledTimes(calls);
+});
+
 it.runIf(process.platform === "darwin").each(["local refusal", "provider failure"])(
   "does not shorten a long Retry-After with a concurrent %s",
   async (later) => {
