@@ -32,18 +32,22 @@ function MarkPicker({ kind, view, start, listed, add, disabled }: {
   </>;
 }
 
-function TesterRow({ row, next, disabled, update }: { row: Row; next?: UiTester; disabled: boolean; update(on?: boolean): void }) {
+function TesterRow({ row, next, disabled, incomplete, update }: {
+  row: Row; next?: UiTester; disabled: boolean; incomplete?: boolean; update(on?: boolean): void;
+}) {
   const used = row.usedBy.length > 0;
+  const protectedTester = used || incomplete;
+  const usage = used ? text("used", { roles: row.usedBy.join(", ") }) : text(incomplete ? "incomplete" : "unused");
   const agents = row.kind === "orca" || row.kind === "command" ? text("every") : row.agents.map(skillAgentName).join(", ") || text("unknown");
   return <div><div>
     <div className="bs-ui-line"><strong title={row.name}>{row.name}</strong><Badge>{row.best}</Badge></div>
     <small>{row.what}</small>
-    <small>{row.ref} · {agents} · {used ? text("used", { roles: row.usedBy.join(", ") }) : text("unused")}{row.note && ` · ${row.note}`}</small>
+    <small>{row.ref} · {agents} · {usage}{used && incomplete && ` · ${text("incomplete")}`}{row.note && ` · ${row.note}`}</small>
   </div><div className="bs-ui-action">
-    <Switch label={text("offer", { name: row.name })} checked={row.offered} disabled={disabled || used && row.offered || !next} onChange={() => update(!next?.on)} />
+    <Switch label={text("offer", { name: row.name })} checked={row.offered} disabled={disabled || protectedTester && row.offered || !next} onChange={() => update(!next?.on)} />
     <small>{text(row.offered ? used ? "inUse" : "offered" : "hidden")}</small>
     {next?.on !== row.offered && <small>{text("pending", { value: text(!next ? "remove" : next.on ? "offered" : "hidden") })}</small>}
-    {row.kind !== "orca" && !used && next && <button className="btn sm bs-link" type="button" aria-label={text("removeLabel", { name: row.name })} disabled={disabled} onClick={() => update()}>{text("remove")}</button>}
+    {row.kind !== "orca" && !protectedTester && next && <button className="btn sm bs-link" type="button" aria-label={text("removeLabel", { name: row.name })} disabled={disabled} onClick={() => update()}>{text("remove")}</button>}
   </div></div>;
 }
 
@@ -65,13 +69,15 @@ export function TestersBox({ view, draft, settings, disabled }: SettingsSectionP
     setAdding(null);
   }
   return <section className="bs-note-box"><h4>{text("testers")} <span className="bs-badge">{text("count", { number: String(view.testers.filter(t => t.offered).length) })}</span></h4>
+    {view.usageIncomplete && <p className="bs-warning" role="status">{text("incompleteHelp")}</p>}
     {testers.length > 8 ? <small role="alert" className="bs-field-error">{text("limit")}</small> : <FieldError draft={draft} path={path} />}
     {(["orca", "skill", "mcp", "command"] as const).map(kind => <div key={kind} className="bs-ui-group" data-kind={kind}>
       <div className="bs-ui-line"><Icon name={icons[kind]} /><strong>{text(kind)}</strong><small>{text(`source.${kind}`)}</small>
         {kind !== "orca" && <button ref={node => { marks.current[kind] = node; }} className="btn sm" type="button" aria-expanded={adding === kind} disabled={disabled} onClick={() => setAdding(adding === kind ? null : kind)}>{text(`mark.${kind}`)}</button>}
       </div>
       {adding === kind && <MarkPicker kind={kind} view={view} listed={listed} disabled={disabled} start={String(draft.read(["uitest", "app", "start"]) ?? "")} add={id => update(id, kind, true)} />}
-      <div className="bs-rows">{view.testers.filter(row => row.kind === kind).map(row => <TesterRow key={row.id} row={row} next={listed.find(t => t.id === row.id)} disabled={disabled} update={on => update(row.id, kind, on)} />)}</div>
+      <div className="bs-rows">{view.testers.filter(row => row.kind === kind).map(row => <TesterRow key={row.id} row={row} next={listed.find(t => t.id === row.id)}
+        disabled={disabled} incomplete={view.usageIncomplete} update={on => update(row.id, kind, on)} />)}</div>
       {listed.filter(t => t.kind === kind && !view.testers.some(row => row.id === t.id)).map(({ id }) => {
         const name = kind === "command" ? view.commands?.find(command => command.id === id)?.name ?? id : id;
         return <div className="bs-ui-line" key={id}><small>{text("pending", { value: name })}</small>

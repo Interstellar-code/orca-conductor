@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, reviewSoloTeam } from "./harness";
+import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, pickWithIncompleteUsage, reviewSoloTeam } from "./harness";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -633,6 +633,18 @@ test("editor project is pinned across focus changes; deliberate changes refresh 
     expect(after.every(call => call.input.projectId === "p2")).toBe(true);
     expect(await lastTeam(page)).toBeNull();
   } finally { await rm(worker.root, { recursive: true, force: true }); }
+});
+
+test("standalone uitest-usage-incomplete still allows picking and saving a UI tester", async ({ page }) => {
+  await openEditor(page, "scenario=uitest-usage-incomplete");
+  await pickWithIncompleteUsage(page);
+  await page.locator(".tz-steps").getByRole("button", { name: /Review/ }).click();
+  await uiButton(page, "Save changes").click();
+  await expect.poll(() => lastTeam(page)).toMatchObject({ roles: expect.arrayContaining([
+    expect.objectContaining({ name: "tester", ui: { on: true, testers: ["orca-browser", "orca-computer", "webapp-testing"] } }),
+  ]) });
+  await uiEdit(page).click();
+  await expect(uiButton(page, "webapp-testing")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("standalone off keeps picks until Save, then clears them from the document and next edit", async ({ page }) => {

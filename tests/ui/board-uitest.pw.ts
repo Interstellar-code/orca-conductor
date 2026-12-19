@@ -6,11 +6,11 @@ import { uiFixture, uiTeamFixture } from "../../dev/board-uitest-fixtures";
 import { uiTestView } from "../../src/worker/board-uitest";
 import { readBoardTeamFile, saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, reviewSoloTeam } from "./harness";
+import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, pickWithIncompleteUsage, reviewSoloTeam } from "./harness";
 import { setup } from "./settings-review-setup";
 import { COMPUTER_USE_NOTE } from "../../src/shared/uitest";
 
-const settings = ["uitest", "uitest-defaults", "uitest-no-app", "uitest-bad-address", "uitest-start-missing", "uitest-mark-skill", "uitest-mark-unlisted", "uitest-in-use", "uitest-computer-note", "uitest-save-fails", "uitest-read-fails", "uitest-long-text", "uitest-loading", "uitest-error", "uitest-no-recording"] as const;
+const settings = ["uitest", "uitest-defaults", "uitest-no-app", "uitest-bad-address", "uitest-start-missing", "uitest-mark-skill", "uitest-mark-unlisted", "uitest-in-use", "uitest-usage-incomplete", "uitest-computer-note", "uitest-save-fails", "uitest-read-fails", "uitest-long-text", "uitest-loading", "uitest-error", "uitest-no-recording"] as const;
 const panels = ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change", "role-ui-long"] as const;
 const teams = ["wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "wizard-ui-none", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error", "page-ui-none"] as const;
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
@@ -103,6 +103,15 @@ for (const theme of ["dark", "light"] as const) {
         await expect(section).toContainText("Only skills that drive a UI are listed.");
       }
     }
+    if (scene === "uitest-usage-incomplete") {
+      await expect(section.getByRole("status")).toContainText("Some team files could not be read.");
+      await expect(section).toContainText("used by qa-live › tester · usage incomplete");
+      await expect(section.getByText(/usage incomplete/)).toHaveCount(5);
+      await expect(section).not.toContainText("not used yet");
+      await expect(section.getByRole("button", { name: /Remove UI tester/ })).toHaveCount(0);
+      await expect(section.locator(".bs-ui-group [role=switch]:disabled")).toHaveCount(4);
+      await expect(section.getByRole("switch", { name: "Offer playwright to roles" })).toBeEnabled();
+    }
     if (scene === "uitest-in-use") {
       await expect(section.getByRole("switch", { name: /webapp-testing/ })).toBeDisabled();
       await expect(button(page, "Remove UI tester webapp-testing")).toHaveCount(0);
@@ -128,6 +137,24 @@ for (const theme of ["dark", "light"] as const) {
         expect(Math.max(...offsets)).toBeLessThan(1);
       }
       await capture(page, page.locator(".bs-panel"), `${scene}-${theme}-${width}`);
+    }
+    if (scene === "uitest-usage-incomplete") {
+      await button(page, "+ Mark a skill").click();
+      await button(page, "playwright-skill").click();
+      await button(page, "Undo marking playwright-skill").click();
+      await expect(review).toBeDisabled();
+      await button(page, "+ Mark a skill").click();
+      await button(page, "playwright-skill").click();
+      await section.getByRole("switch", { name: "Offer playwright to roles" }).click();
+      await review.click();
+      await expect(page.locator(".bs-bar")).toContainText("Waiting for your confirmation");
+      expect(await proposals(page)).toHaveLength(1);
+      await page.evaluate(() => {
+        if ("__answerUiTest" in window && typeof window.__answerUiTest === "function") window.__answerUiTest("approved");
+      });
+      await expect(section.getByRole("switch", { name: "Offer playwright-skill to roles" })).toBeDisabled();
+      await expect(section.getByRole("switch", { name: "Offer playwright to roles" })).toBeChecked();
+      await expect(section).not.toContainText("not used yet");
     }
     if (scene === "uitest-error") {
       await page.evaluate(() => {
@@ -231,7 +258,7 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error", "wizard-ui-none"] as const) {
+for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error", "wizard-ui-none", "uitest-usage-incomplete"] as const) {
   test(`UI team file: save and reopen ${scene}`, async ({ page }, info) => {
     const root = info.outputPath("project");
     await mkdir(root, { recursive: true });
@@ -265,7 +292,10 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error", "w
       } });
     });
     const errors = await openBoardPage(page, { scenario: scene, production: true, tab: "teams" });
-    const open = () => button(page, /plan-build.*Build/).click();
+    const open = async () => {
+      if (scene === "uitest-usage-incomplete") await button(page, "Teams").click();
+      await button(page, /plan-build.*Build/).click();
+    };
     const saveAndReopen = async () => {
       await page.locator(".tz-steps").getByRole("button", { name: /Review/ }).click();
       await button(page, "Save changes").click();
@@ -277,7 +307,13 @@ for (const scene of ["role-ui-suggested", "page-ui-warning", "page-ui-error", "w
     };
     await open();
     const edit = button(page, /Edit UI testing/);
-    if (scene === "wizard-ui-none") {
+    if (scene === "uitest-usage-incomplete") {
+      await pickWithIncompleteUsage(page);
+      const saved = await saveAndReopen();
+      expect(saved.roles[0].ui).toEqual({ on: true, testers: ["orca-browser", "orca-computer", "webapp-testing"] });
+      await edit.click();
+      await expect(button(page, "webapp-testing")).toHaveAttribute("aria-pressed", "true");
+    } else if (scene === "wizard-ui-none") {
       await reviewSoloTeam(page);
       const saved = await saveAndReopen();
       expect(saved).toMatchObject({ mode: "none", roles: expect.arrayContaining([

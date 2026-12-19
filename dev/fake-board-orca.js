@@ -236,7 +236,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
   const pickerRole = requested === "picker-links-role-start";
-  const uiTeam = /^(role|page|wizard)-ui/.test(requested) || requested === "uitest-mark-unlisted";
+  const uiTeam = /^(role|page|wizard)-ui/.test(requested) || requested === "uitest-mark-unlisted" || requested === "uitest-usage-incomplete";
   if (uiTeam) skillsView.scan.entries.push(
     { kind: "skill", name: "webapp-testing", agents: ["claude"], source: "personal" },
     { kind: "mcp", name: "playwright", agents: ["claude", "codex", "gemini"], source: "project" },

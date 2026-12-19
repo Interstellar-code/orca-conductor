@@ -46,7 +46,7 @@ import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
   const scenario = params.get("scenario");
   const roleScenarios = ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"];
   const picker = scenario?.startsWith("picker-");
-  const uiScene = /^(role|page|wizard)-ui/.test(scenario);
+  const uiScene = /^(role|page|wizard)-ui/.test(scenario) || scenario === "uitest-usage-incomplete";
   const roleScenario = picker || uiScene || roleScenarios.includes(scenario);
   window.__commandRequests = [];
   const fallbackScenario = scenario?.startsWith("role-fallback");

@@ -63,6 +63,19 @@ export async function expectLook(page: Page, target: Locator, name: string | str
   await expect(target).toHaveScreenshot(name);
 }
 
+export async function pickWithIncompleteUsage(page: Page) {
+  await page.getByRole("button", { name: /Edit UI testing/ }).click();
+  const skill = page.getByRole("button", { name: "webapp-testing", exact: true });
+  await skill.click();
+  await expect(skill).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".tz-steps").getByRole("button", { name: /Fixed roles/ }).click();
+  await page.getByRole("button", { name: "Edit tester", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Edit role" });
+  await expect(panel.locator(".tz-chip-skill")).toHaveText("webapp-testing");
+  await expect(panel).not.toContainText("UI testers could not be read.");
+  await page.keyboard.press("Escape");
+}
+
 export async function reviewSoloTeam(page: Page) {
   const steps = page.locator(".tz-steps");
   await page.getByRole("button", { name: "Edit team", exact: true }).click();

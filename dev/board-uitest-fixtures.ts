@@ -28,7 +28,7 @@ export function uiSettings(scene: string, base = defaultFactorySettings()): Fact
   return { ...base, commands, uitest: {
     app: { address: scene === "uitest-no-app" ? "" : "http://localhost:3000", start: scene === "uitest-start-missing" ? "gone" : scene === "uitest-no-app" ? "" : "dev" },
     testers: [{ id: scene === "uitest-long-text" || scene === "role-ui-long" ? longSkill : "webapp-testing", kind: "skill", on: true },
-      { id: "playwright", kind: "mcp", on: true }, { id: "e2e", kind: "command", on: true }],
+      { id: "playwright", kind: "mcp", on: scene !== "uitest-usage-incomplete" }, { id: "e2e", kind: "command", on: true }],
   } };
 }
 
@@ -49,6 +49,7 @@ export function uiFixture(scene: string, base = uiSettings(scene)): UiTestView {
       usedBy: browser || scene === "uitest-in-use" && kind === "skill" ? ["qa-live › tester"] : [] };
   });
   return { settings, testers, commands, recordingAvailable: scene !== "uitest-no-recording" && RECORDING_AVAILABLE,
+    ...(scene === "uitest-usage-incomplete" && { usageIncomplete: true }),
     skills: scene === "uitest-mark-unlisted" ? null : { names: ["webapp-testing", "playwright-skill", "agent-desktop"] },
     mcp: scene === "uitest-read-fails" ? null : { names: ["playwright", "browser-tools"] } };
 }

@@ -1414,6 +1414,8 @@ export const STRINGS = {
      "unknown": "agent availability unknown",
      "used": "used by {{roles}}",
      "unused": "not used yet",
+     "incomplete": "usage incomplete",
+     "incompleteHelp": "Some team files could not be read. You can mark and pick UI testers, but cannot hide or remove them until all team files can be read.",
      "offer": "Offer {{name}} to roles",
      "offered": "Offered",
      "inUse": "Offered · in use",
