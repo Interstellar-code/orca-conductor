@@ -20,7 +20,7 @@ It is for people who already run several coding agents in Orca and want planning
 ## Non-goals
 
 1. No blog, accounts, forms, analytics, CMS, database or server.
-2. No page for every command option; the README stays the full reference.
+2. The README is not removed or shortened. (Changed by the owner on 2026-12-19: the site gets its own detailed Docs section, see "Pages and parts".)
 3. No changes to the plugin's own screens or worker.
 4. No building-site theme and no text taken from Topping Out.
 
@@ -29,7 +29,7 @@ It is for people who already run several coding agents in Orca and want planning
 1. Astro with static output, in `site/`, with its own `package.json` and lockfile.
 2. Plain CSS from the design system's tokens. React only where a part is interactive enough to need it.
 3. The Night line look: orange only for "your turn", dark first, light theme by button.
-4. Eight reading pages: Start, Install, Workstreams, Teams, Gates and limits, Your repo, Commands, Questions. The live demo is a ninth page.
+4. Eight reading pages: Start, Install, Workstreams, Teams, Gates and limits, Your repo, Commands, Questions. The live demo is a ninth page. A Docs section with ten detailed pages was added by the owner on 2026-12-19.
 
 ## What I checked
 
@@ -58,6 +58,8 @@ It is for people who already run several coding agents in Orca and want planning
 4. The pages read without JavaScript. Scripts add the theme button, copy buttons, search, the night timeline controls and the demo.
 5. Search uses a small index made at build time. No search service.
 6. Fonts are served from the site instead of Google, so a visit contacts no other company.
+
+7. Docs section, `/docs/`: getting started, daily procedures, workstreams, teams, plans, intake and routing, limits and alerts, command reference, project files and settings, troubleshooting. The text is written for the site from the README and the code, so two texts must stay in step; checks compare commands and settings with the code.
 
 ### Live demo
 
