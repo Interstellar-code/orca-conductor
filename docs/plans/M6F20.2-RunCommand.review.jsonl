@@ -1,0 +1,9 @@
+{"round":"original","reviewer":"review","finding":"B1–B5, M1–M7","outcome":"fixed","evidence":"Original preflight failed; dispositions and evidence recorded in plan preflight history; final independent review post 43 closes B and M findings."}
+{"round":2,"reviewer":"review","finding":"R1–R6, N1–N5: unprojected amendment, authorization, HOLD, ownership, contention and UI gaps","outcome":"fixed","evidence":"Independent review post 43 closes R and N findings."}
+{"round":5,"reviewer":"review","finding":"S1–S6, T1–T6: conflicting authority, event writes, HOLD recovery, UI states, acceptance and admission matrix","outcome":"fixed","evidence":"Independent review post 43 closes S and T findings; W1 and W5 remain non-blocking wording."}
+{"round":6,"reviewer":"review","finding":"V1–V3: stall-watch escalation, recordOnce and contention contradictions","outcome":"fixed","evidence":"Independent review post 43 closes V findings."}
+{"round":8,"reviewer":"review","finding":"X1–X2: inline admission and missing file ownership","outcome":"fixed","evidence":"Independent review post 43 closes X findings."}
+{"round":11,"reviewer":"review","finding":"Y1: missing or damaged command journal and lost HOLD; previous pass withdrawn","outcome":"fixed","evidence":"Independent review post 43 closes Y finding; withdrawn receipt is not a verdict."}
+{"round":13,"reviewer":"review","finding":"Z1: unavailable-state missing from closed acceptance lists; stale backups require currency verification","outcome":"fixed","evidence":"Independent review post 43 closes Z1 and stale-backup findings."}
+{"round":15,"reviewer":"review","finding":"W1 requirement ordering and W5 obsolete no-principal fixture wording","outcome":"deferred","reason":"Independent reviewer judged both wording-only and non-blocking; plan bytes frozen for digest-bound pass."}
+{"type":"verdict","reviewer":"review","result":"pass","digest":"sha256:4294675a80023551bb9bd5ddcce48155ef1199ccf0bddff5b388085b8c21bea9"}
