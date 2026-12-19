@@ -109,8 +109,9 @@ export function buildJevRequest(q: JevQuestion, username?: string, inspect?: (va
     const text = value
       .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-_]/g, "")
       // Quotes and punctuation can be malformed userinfo, so stop only at whitespace.
-      // Start once per scheme-like run to avoid quadratic retries on hostile text.
-      .replace(/(?<![a-z0-9+._-])[a-z0-9+._-]+:\/\/\S*/gi, url => url.includes("@") ? removed : url)
+      // Match the separator even when the scheme is absent or supplied by a placeholder.
+      // Scan a scheme-like run only from its start to avoid quadratic retries.
+      .replace(/(?:(?<![a-z0-9+._-])[a-z0-9+._-]+)?:\/\/\S*/gi, url => url.includes("@") ? removed : url)
       .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, removed)
       .replace(/data:(?:image|video|audio)\/\S+/gi, removed)
       .replace(/\b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA|eyJ|npm_|glpat-|AIza)[\w.+/=-]+/g, removed);

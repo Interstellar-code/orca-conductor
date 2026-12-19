@@ -94,9 +94,15 @@ it("scrubs URLs with userinfo, local file URLs, and paths or credentials in term
     .toBe([...Array(12).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs",
       '{"url":"https://example.invalid/a/b"}', "src/home/x.ts"].join("\n"));
 });
+it("removes URL credentials without relying on a conventional scheme", () => {
+  const prefixes = ["${PROTO}", "<scheme>", "", "é"];
+  const output = prefixes.map(prefix => `${prefix}://bob:fixture-pass@host.invalid/x`).join("\n");
+  expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
+    .toBe(prefixes.map(prefix => `${prefix}[removed]`).join("\n"));
+});
 it("bounds large hostile logs without skipping credential redaction", () => {
-  for (const fragment of ["a-", "a.", "a://", "x_"]) {
-    const padding = fragment.repeat(64_000 / fragment.length);
+  for (const fragment of ["a-", "a.", "a://", "x_", "://", "}://"]) {
+    const padding = fragment.repeat(Math.ceil(64_000 / fragment.length)).slice(0, 64_000);
     const output = `PASSWORD=fixture-secret https://bob:hun/ter@host.invalid/x ${padding}`;
     expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
       .toBe(("[removed] [removed] " + padding).slice(0, 4000));
