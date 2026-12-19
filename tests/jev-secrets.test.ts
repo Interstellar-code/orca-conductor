@@ -105,10 +105,13 @@ function fixture() {
   };
   const logs = ["debug", "log", "info", "warn", "error"].map(level =>
     vi.spyOn(console, level as "log").mockImplementation(() => {}));
-  function assertClean() {
+  function assertClean(...commandCredentials: string[]) {
     const observed = JSON.stringify({ runnerLog, fetchLog, flights, replies, events: event.mock.calls, disk: disk(),
       logs: logs.flatMap(log => log.mock.calls.map(args => args.map(arg => arg instanceof Error ? String(arg) : arg))) });
     expect(observed.includes(key), "credential outside Keychain stdin or the Authorization header").toBe(false);
+    for (const credential of commandCredentials) {
+      expect(observed.includes(credential), "command output credential escaped into captured observations").toBe(false);
+    }
     for (const header of inputChannels.authorization) expect(header).toBe(`Bearer ${key}`);
     for (const stdin of inputChannels.stdin) expect(stdin).toBe(`add-generic-password -U -s orca-conductor.jev -a default -w ${key}\n`);
   }
@@ -150,7 +153,7 @@ mac("confines the credential through the owner registry, flight, request and rec
     expect.objectContaining({ action: "jev-disconnected", data: { model } }),
   ]);
   expect(f.disk()).toContain("jev-operation-receipts.json");
-  f.assertClean();
+  f.assertClean(basic, quotedBasic, bearer);
 });
 
 mac.each([
