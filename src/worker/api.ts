@@ -78,6 +78,7 @@ import { createCapacityApi, type ResolveStageTeam } from "./capacity";
 import { createOverviewHistory, overviewSweep } from "./board-overview-history";
 import { createBoardRunsApi } from "./board-runs-api";
 import { createDigestReader } from "./digest";
+import type { createJev } from "./jev";
 
 export interface ApiDeps {
   /** An agent's state, events first, then a probe of its terminal. */
@@ -96,6 +97,7 @@ export interface ApiDeps {
   /** Optional so a caller that never serves intake need not stub it; handlers then reject. */
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
+  jev?: Pick<ReturnType<typeof createJev>, "status" | "models">;
   commandResults?: CommandResults;
   runCommands?: ReturnType<typeof createRunCommands>;
   onCommandTrustLost?: () => void;
@@ -594,7 +596,10 @@ export function createApi(deps: ApiDeps) {
   }
 
   async function settingsView(project: FactoryProject, result: FactorySettingsSaveResult): Promise<FactorySettingsView> {
-    if (!result.ok) return result;
+    if (!result.ok) {
+      const { code, ...error } = result.error;
+      return { ok: false, error: { ...error, code: code === "jev_model_unavailable" ? "invalid_settings" : code } };
+    }
     const state = await factoryState.isPaused(project.projectId);
     const hold = await factoryStatusHold(project.projectId, state, result.settings, factoryHeldCount(await workItems.all(), project.projectId));
     return {
@@ -1158,6 +1163,13 @@ export function createApi(deps: ApiDeps) {
       const project = await factoryRoot(adapter, selector);
       return project.ok ? settingsView(project, await readFactorySettings(project.root)) : project;
     },
+    async jevStatus(input: { projectId: string }) {
+      const parsed = z.strictObject({ projectId: z.string().min(1) }).safeParse(input);
+      if (!parsed.success || !deps.jev) return { kind: "unavailable" } as const;
+      const project = await factoryRoot(adapter, parsed.data);
+      return project.ok ? deps.jev.status(project.projectId) : { kind: "unavailable" } as const;
+    },
+    jevModels: () => deps.jev?.models() ?? Promise.resolve({ kind: "unavailable", names: [], freshness: "missing" } as const),
     async notifications(input: { projectId: string }) {
       const parsed = z.strictObject({ projectId: z.string().min(1) }).safeParse(input);
       if (!parsed.success) return { ok: false as const, error: "Select one Orca project by id." };

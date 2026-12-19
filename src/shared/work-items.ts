@@ -36,7 +36,7 @@ export const FACTORY_EVENT_ACTIONS = {
     "request-added", "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over",
     "undone", "paused", "resumed", "settings-changed", "approval-requested", "approval-granted",
     "approval-undone", "approval-revoked", "reopened", "follow-up-started", "returned-to-factory",
-    "workstream-saved", "workstream-renamed", "workstream-deleted", "stopped",
+    "workstream-saved", "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected",
   ],
 } as const satisfies Record<FactoryEventKind, readonly string[]>;
 

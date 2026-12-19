@@ -1,4 +1,5 @@
 import { fork, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
@@ -43,7 +44,13 @@ function fixture() {
   function make(extra: Partial<Parameters<typeof createJev>[0]> = {}) {
     const service = createJev({ root, fetch, keychain, settings: p => stores.get(p), projects: () => [...stores.keys()], ...extra });
     active.push(service);
-    return service;
+    const scope = (projectId = "p") => ({ projectId, operationId: randomUUID() });
+    return { ...service,
+      setKey: async (key: string) => (await service.setKey({ ...scope(), key })).result,
+      refreshModels: async (projectId: string) => (await service.refreshModels(scope(projectId))).result,
+      test: async (projectId: string, model: string) => (await service.test({ ...scope(projectId), model })).result,
+      disconnect: async () => (await service.disconnect(scope())).result,
+    };
   }
   cleanup.add(async () => {
     await Promise.all(active.map(v => v.stop()));
@@ -169,10 +176,10 @@ mac("prevents Keychain mutation if durable invalidation fails and blocks after d
   const j = f.make();
   await j.setKey(fakeKey);
   const fail = f.make({ write: () => { throw new Error("disk"); } });
-  expect(await fail.disconnect()).toEqual({ kind: "state-unreadable" });
+  expect(await fail.disconnect()).toEqual({ kind: "uncertain" });
   expect(f.remove).not.toHaveBeenCalled();
   f.remove.mockRejectedValueOnce(new Error("unavailable"));
-  expect(await j.disconnect()).toEqual({ kind: "state-unreadable" });
+  expect(await j.disconnect()).toEqual({ kind: "unavailable" });
   const restart = f.make();
   expect(await restart.status("p")).toMatchObject({ blocked: "mutation", connected: false, keySaved: true });
   expect(await restart.refreshModels("p")).toEqual({ kind: "none", reason: "not-connected" });
@@ -183,6 +190,7 @@ type WorkerKind = "ask" | "test" | "refresh" | "auto";
 let bundle: Promise<string> | undefined;
 const workerCode = `
 import { existsSync, writeFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createJev } from "./src/worker/jev";
 import { defaultFactorySettings } from "./src/shared/factory-settings";
@@ -233,22 +241,23 @@ const service = createJev({
 });
 process.on("message", async ({ id, command, argument }) => {
   let result;
+  const scope = () => ({ projectId: "p", operationId: randomUUID() });
   switch (command) {
     case "setup":
-      await service.setKey(fakeKey);
-      await service.refreshModels("p");
-      result = await service.test("p", "jev-1.14.0");
+      await service.setKey({ ...scope(), key: fakeKey });
+      await service.refreshModels(scope());
+      result = (await service.test({ ...scope(), model: "jev-1.14.0" })).result;
       break;
     case "admit": admission(); break;
     case "wire": beforeWire(); break;
     case "reply": response(argument); break;
     case "ask": result = await service.model.ask({ projectId: "p", point: "route", repoRoot: "/repo", text: "Which?", choices: ["a", "b"], fields: { title: "title" } }); break;
-    case "test": result = await service.test("p", "jev-1.14.0"); break;
-    case "refresh": result = await service.refreshModels("p"); break;
+    case "test": result = (await service.test({ ...scope(), model: "jev-1.14.0" })).result; break;
+    case "refresh": result = (await service.refreshModels(scope())).result; break;
     case "auto": now += ${DAY}; service.start(); break;
     case "hold": hold = argument; break;
-    case "disconnect": result = await service.disconnect(); break;
-    case "rotate": result = await service.setKey("fixture-provider-key-02"); break;
+    case "disconnect": result = (await service.disconnect(scope())).result; break;
+    case "rotate": result = (await service.setKey({ ...scope(), key: "fixture-provider-key-02" })).result; break;
     case "status": result = await service.status("p"); break;
     case "counts": result = { reads, sends, waits }; break;
   }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { FactorySettings } from "../shared/factory-settings";
 import { buildJevRequest, isJevPoint, type DecisionModel, type JevReason, type JevRequest, type JevResult } from "../shared/jev";
 import { createJevLeases } from "./jev-lease";
-import type { KeyStore } from "./keychain";
+import { validJevKey, type KeyStore } from "./keychain";
 
 export const none = (reason: JevReason) => ({ kind: "none", reason } as const);
 export type Reply = JevResult & { retryAfter?: number; rejected?: boolean };
@@ -152,33 +152,66 @@ export function decisionModel(path: RequestPath): DecisionModel {
 const DAY = 86_400_000;
 const MIN_REFRESH_WAIT = 900_000;
 const leaseSchema = z.strictObject({ token: z.uuid(), dev: z.string().regex(/^\d+$/), ino: z.string().regex(/^\d+$/) });
-const testSchema = z.strictObject({ at: z.number(), result: z.discriminatedUnion("kind", [
+const publishedModel = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/i);
+const testReply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("answer"), choice: z.enum(["blue", "green"]), score: z.number().min(0).max(1) }),
   z.strictObject({ kind: z.literal("none"), reason: z.enum([
     "not-askable", "off", "not-connected", "no-key", "no-input", "keychain", "timeout", "unreachable", "refused", "rate-limited", "invalid-answer",
   ]) }),
-]) });
+]);
+const testSchema = z.strictObject({ at: z.number(), result: testReply });
+const operationScope = { projectId: z.string().min(1), operationId: z.uuid() };
+export const JEV_OWNER_SCHEMAS = {
+  jevSetKey: z.strictObject({ ...operationScope, key: z.string().max(1024) }),
+  jevRefreshModels: z.strictObject(operationScope),
+  jevTest: z.strictObject({ ...operationScope, model: publishedModel }),
+  jevDisconnect: z.strictObject(operationScope),
+};
+export type JevOwnerName = keyof typeof JEV_OWNER_SCHEMAS;
+type OperationScope = z.infer<typeof JEV_OWNER_SCHEMAS.jevRefreshModels>;
+export type JevOwnerInput<N extends JevOwnerName> = z.infer<(typeof JEV_OWNER_SCHEMAS)[N]>;
+const ownerAction = z.strictObject({ action: z.enum(["set", "refresh", "test", "disconnect"]), projectId: operationScope.projectId, model: publishedModel.optional() });
+type ReceiptAction = z.infer<typeof ownerAction>;
+const ownerOutcome = z.union([
+  testReply,
+  z.strictObject({ kind: z.literal("models"), names: z.array(publishedModel) }),
+  z.strictObject({ kind: z.enum(["saved", "disconnected", "bad-key", "denied", "unavailable", "abandoned"]) }),
+]);
+const outcomeSchema = z.strictObject({ result: ownerOutcome, eventFailed: z.literal(true).optional() });
+type Outcome = z.infer<typeof outcomeSchema>;
+const receiptRecord = z.strictObject({ input: ownerAction, lease: leaseSchema, outcome: outcomeSchema.optional() });
+const receiptsSchema = z.record(z.uuid(), receiptRecord);
+type Receipts = z.infer<typeof receiptsSchema>;
+type OwnerError = "busy" | "state-unreadable" | "stopping" | "id-used" | "uncertain";
+export type JevOwnerReply = Outcome | { result: { kind: OwnerError } };
+type OwnerReply = JevOwnerReply;
+export type JevEvent = {
+  kind: "you"; action: "jev-connected" | "jev-disconnected"; actor: "user";
+  projectId: string; operationId: string; data: { model: string }; at: number;
+};
 const stateSchema = z.strictObject({
   generation: z.uuid(),
   key: z.enum(["absent", "ready", "uncertain"]),
   rejected: z.boolean(),
   cooldown: z.number(),
   retryAt: z.number(),
-  catalog: z.strictObject({ at: z.number(), names: z.array(z.string()) }).optional(),
-  tests: z.record(z.string(), testSchema),
-  flight: z.strictObject({ lease: leaseSchema, generation: z.uuid(), project: z.string(), kind: z.enum(["test", "refresh", "auto"]), model: z.string() }).optional(),
+  catalog: z.strictObject({ at: z.number(), names: z.array(publishedModel) }).optional(),
+  tests: z.record(publishedModel, testSchema),
+  outcomes: z.record(z.uuid(), outcomeSchema),
+  flight: z.strictObject({ lease: leaseSchema, generation: z.uuid(), project: z.string(), kind: z.enum(["test", "refresh", "auto"]), model: z.string(), operationId: z.uuid().optional() }).optional(),
 });
 type State = z.infer<typeof stateSchema>;
 type Flight = NonNullable<State["flight"]>;
 type LockIssue = "busy" | "state-unreadable";
-type LifeError = LockIssue | "stopping" | "bad-key" | "denied" | "unavailable";
-type LifeResult<T> = T | { kind: LifeError };
-interface JevDeps {
+type Completed = { outcome: Outcome; event?: JevEvent };
+type OperationLease = z.infer<typeof leaseSchema> & { release(): void };
+export interface JevDeps {
   root: string;
   keychain: KeyStore;
   fetch: typeof globalThis.fetch;
-  settings(project: string): FactorySettings | undefined;
-  projects(): readonly string[];
+  settings(project: string): FactorySettings | undefined | Promise<FactorySettings | undefined>;
+  projects(): readonly string[] | Promise<readonly string[]>;
+  event?(event: JevEvent): Promise<unknown>;
   now?: () => number;
   timer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
@@ -219,7 +252,7 @@ function readPrivate(file: string): unknown {
   } finally { closeSync(fd); }
 }
 
-const emptyState = (): State => ({ generation: randomUUID(), key: "absent", rejected: false, cooldown: 0, retryAt: 0, tests: {} });
+const emptyState = (): State => ({ generation: randomUUID(), key: "absent", rejected: false, cooldown: 0, retryAt: 0, tests: {}, outcomes: {} });
 type Timed<T> = { result: Promise<T>; started: Promise<void> };
 
 export function createJev(deps: JevDeps) {
@@ -240,7 +273,7 @@ export function createJev(deps: JevDeps) {
   let tick: ReturnType<typeof setTimeout> | undefined;
   let refreshing = false;
 
-  async function locked<T>(fn: (state: State, fd: number) => T | Promise<T>): Promise<{ value: T } | { issue: LockIssue }> {
+  async function locked<T>(fn: (state: State, fd: number, receipts: Receipts) => T | Promise<T>): Promise<{ value: T } | { issue: LockIssue }> {
     const previous = queues.get(root);
     const operation = (async (): Promise<{ value: T } | { issue: LockIssue }> => {
       if (previous) await previous;
@@ -263,10 +296,10 @@ export function createJev(deps: JevDeps) {
             write(root, receiptFile, {});
             write(root, stateFile, emptyState());
           }
-          if (!record(readPrivate(receiptFile))) break;
+          const receipts = receiptsSchema.parse(readPrivate(receiptFile));
           const state = stateSchema.parse(readPrivate(stateFile));
           if (cache?.generation !== state.generation || state.key !== "ready" || state.rejected) cache = undefined;
-          return { value: await fn(state, held.lock.fd) };
+          return { value: await fn(state, held.lock.fd, receipts) };
         } catch { break; }
         finally { held.lock.release(); }
       }
@@ -281,13 +314,16 @@ export function createJev(deps: JevDeps) {
   function saveState(state: State) {
     write(root, stateFile, state);
   }
-  const selected = (project: string) => settings(project)?.jev?.model?.trim() ?? "";
+  const selected = async (project: string) => (await settings(project))?.jev?.model?.trim() ?? "";
   const fresh = (state: State) => !!state.catalog && now() >= state.catalog.at && now() - state.catalog.at < DAY;
   const tested = (state: State, model: string) => Object.hasOwn(state.tests, model) && state.tests[model].result.kind === "answer";
   const member = (state: State, model: string) => fresh(state) && state.catalog!.names.includes(model);
   const connected = (state: State, model: string) => state.key === "ready" && !state.rejected && member(state, model) && tested(state, model);
-  const autoEligible = (state: State, project: string, model: string) => !!model && model !== "rules" && selected(project) === model
-    && settings(project)?.jev?.enabled === true && state.key === "ready" && !state.rejected && tested(state, model);
+  async function autoEligible(state: State, project: string, model: string) {
+    if (!model || model === "rules" || state.key !== "ready" || state.rejected || !tested(state, model)) return false;
+    const config = (await settings(project))?.jev;
+    return config?.enabled === true && config.model?.trim() === model;
+  }
 
   async function credential(state: State) {
     if (cache?.generation === state.generation) return { kind: "key", value: cache.key } as const;
@@ -306,69 +342,124 @@ export function createJev(deps: JevDeps) {
     return active;
   }
 
-  async function startFlight(kind: Flight["kind"], project: string, name: string | undefined, admittedGeneration?: string)
-    : Promise<LifeResult<Reply | CatalogReply>> {
-    if (stopped) return { kind: "stopping" };
+  function replay(receiptsLeft: Receipts, operationId: string, input: ReceiptAction): OwnerReply | undefined {
+    const prior = receiptsLeft[operationId];
+    if (!prior) return undefined;
+    if (prior.input.action !== input.action || prior.input.projectId !== input.projectId || prior.input.model !== input.model) return { result: { kind: "id-used" } };
+    if (!prior.outcome) return { result: { kind: "uncertain" } };
+    return input.action === "set" ? { result: { kind: "id-used" } } : prior.outcome;
+  }
+
+  function reserveOperation(rows: Receipts, operationId: string, input: ReceiptAction, lease: z.infer<typeof leaseSchema>) {
+    rows[operationId] = { input, lease };
+    write(root, receiptFile, rows);
+  }
+
+  function recordOutcome(state: State, rows: Receipts, operationId: string | undefined, completed: Completed) {
+    if (operationId) state.outcomes[operationId] = completed.event ? { ...completed.outcome, eventFailed: true } : completed.outcome;
+    saveState(state);
+    if (operationId && !completed.event) {
+      rows[operationId].outcome = completed.outcome;
+      write(root, receiptFile, rows);
+    }
+  }
+
+  async function afterEvent(operationId: string | undefined, token: string, { outcome, event }: Completed): Promise<OwnerReply> {
+    if (!event || !operationId) return outcome;
+    let settled: Outcome;
+    try {
+      if (!deps.event) throw new Error("event writer unavailable");
+      await deps.event(event);
+      settled = outcome;
+    } catch { settled = { ...outcome, eventFailed: true }; }
+    const final = await locked((state, _fd, rows) => {
+      const row = rows[operationId];
+      if (!row || row.lease.token !== token || row.outcome) return false;
+      state.outcomes[operationId] = settled;
+      saveState(state);
+      row.outcome = settled;
+      write(root, receiptFile, rows);
+      return true;
+    });
+    return "value" in final && final.value ? settled : { result: { kind: "uncertain" } };
+  }
+
+  async function startFlight(kind: Flight["kind"], project: string, name: string | undefined, admittedGeneration?: string, operationId?: string)
+    : Promise<OwnerReply> {
+    if (stopped) return { result: { kind: "stopping" } };
+    const input: ReceiptAction | undefined = kind === "auto" ? undefined : { action: kind, projectId: project, ...(name && { model: name }) };
     const controller = new AbortController();
     const timeout = timer(() => controller.abort(), 20_000);
     try {
       let generation = admittedGeneration;
       if (!generation) {
         const admitted = await locked(state => state.generation);
-        if ("issue" in admitted) return { kind: admitted.issue };
+        if ("issue" in admitted) return { result: { kind: admitted.issue } };
         generation = admitted.value;
       }
       await deps.beforeDispatch?.(kind);
-      const started = await locked(async state => {
-        if (stopped || controller.signal.aborted) return none("timeout");
-        const model = selected(project);
-        if (state.key !== "ready" || state.generation !== generation) return none("not-connected");
-        if (kind === "test" && (model !== name || !member(state, model))) return none("not-connected");
-        if (kind === "auto" && (model !== name || !autoEligible(state, project, model) || fresh(state) || now() < state.retryAt)) return none("not-connected");
-        if (state.flight) return { kind: "busy" } as const;
+      const started = await locked(async (state, _fd, rows): Promise<OwnerReply | { flight: Flight; release(): void; transport: Promise<Reply | CatalogReply> }> => {
+        if (operationId && input) {
+          const prior = replay(rows, operationId, input);
+          if (prior) return prior;
+        }
+        if (stopped || controller.signal.aborted) return { result: none("timeout") };
+        const model = await selected(project);
+        if (state.key !== "ready" || state.generation !== generation) return { result: none("not-connected") };
+        if (kind === "test" && (model !== name || !member(state, model))) return { result: none("not-connected") };
+        if (kind === "auto" && (model !== name || !await autoEligible(state, project, model) || fresh(state) || now() < state.retryAt)) return { result: none("not-connected") };
+        if (state.flight) return { result: { kind: "busy" } } as const;
         const held = leases.reserve();
-        if (held.kind !== "held") return { kind: "state-unreadable" } as const;
+        if (held.kind !== "held") return { result: { kind: "state-unreadable" } } as const;
         const { token, dev, ino, release } = held.lock;
         const lease = { token, dev, ino };
         try {
-          const flight: Flight = { lease, project, model, generation: state.generation, kind };
+          if (operationId && input) reserveOperation(rows, operationId, input, lease);
+          const flight: Flight = { lease, project, model, generation: state.generation, kind, operationId };
           state.flight = flight;
           saveState(state);
           const key = await credential(state);
           let send: Timed<Reply | CatalogReply>;
           if (key.kind !== "key") send = { started: Promise.resolve(), result: Promise.resolve(key) };
-          else if (stopped || controller.signal.aborted || (kind === "test" && (selected(project) !== model || !member(state, model)))
-            || (kind === "auto" && !autoEligible(state, project, model))) {
-            send = { started: Promise.resolve(), result: Promise.resolve(none(controller.signal.aborted ? "timeout" : "not-connected")) };
-          } else {
+          else {
+            const eligible = kind === "test" ? await selected(project) === model && member(state, model)
+              : kind === "auto" ? await autoEligible(state, project, model) : true;
+            if (stopped || controller.signal.aborted || !eligible) {
+              return { flight, release, transport: Promise.resolve(none(controller.signal.aborted ? "timeout" : "not-connected")) };
+            }
             send = begin<Reply | CatalogReply>(controller, () => kind === "test"
               ? provider.test(key.value, model, controller.signal) : provider.list(key.value, controller.signal));
           }
-          await send.started.catch(() => controller.abort());
-          return { kind: "pending", flight, release, result: send.result } as const;
+          // The injected boundary may be deferred. Do not unlock on the timeout signal.
+          await send.started;
+          return { flight, release, transport: send.result } as const;
         } catch {
           release();
           // The write may have reached rename. Keep the lease file for owner recovery.
           throw new Error("Jev flight admission failed");
         }
       });
-      if ("issue" in started) return { kind: started.issue };
+      if ("issue" in started) return { result: { kind: started.issue } };
       const pending = started.value;
-      if (pending.kind !== "pending") return pending;
+      if (!("transport" in pending)) return pending;
       const { flight } = pending;
       try {
-        let reply = await pending.result.catch(() => none("unreachable"));
+        let reply = await pending.transport.catch(() => none("unreachable"));
         if (controller.signal.aborted) reply = none("timeout");
-        const final = await locked(state => {
-          if (state.flight?.lease.token !== flight.lease.token) return none("not-connected");
+        const final = await locked(async (state, _fd, rows): Promise<Completed | undefined> => {
+          if (state.flight?.lease.token !== flight.lease.token) return undefined;
           state.flight = undefined;
-          const current = state.generation === flight.generation && (kind === "refresh" || selected(project) === flight.model)
-            && (kind !== "test" || member(state, flight.model)) && (kind !== "auto" || autoEligible(state, project, flight.model));
+          const current = state.generation === flight.generation && (kind === "refresh" || await selected(project) === flight.model)
+            && (kind !== "test" || member(state, flight.model)) && (kind !== "auto" || await autoEligible(state, project, flight.model));
+          let event: JevEvent | undefined;
           if (current) {
             if (reply.kind === "models") {
               state.catalog = { at: now(), names: reply.names };
               state.retryAt = 0;
             } else if (reply.kind === "answer" && (reply.choice === "blue" || reply.choice === "green")) {
+              if (operationId && !connected(state, flight.model)) {
+                event = { kind: "you", action: "jev-connected", actor: "user", projectId: project, operationId, data: { model: flight.model }, at: now() };
+              }
               state.tests[flight.model] = { at: now(), result: { kind: "answer", choice: reply.choice, score: reply.score } };
               state.rejected = false;
               state.cooldown = 0;
@@ -379,13 +470,18 @@ export function createJev(deps: JevDeps) {
               if (kind !== "test") state.retryAt = now() + Math.max(MIN_REFRESH_WAIT, "retryAfter" in reply ? reply.retryAfter ?? 0 : 0);
             }
           }
-          saveState(state);
-          return current ? (reply.kind === "none" ? none(reply.reason) : reply) : none("not-connected");
+          const result = current ? (reply.kind === "none" ? none(reply.reason) : reply) : none("not-connected");
+          const completed: Completed = { outcome: { result: ownerOutcome.parse(result) }, event };
+          recordOutcome(state, rows, operationId, completed);
+          return completed;
         });
-        return "value" in final ? final.value : { kind: final.issue };
+        if ("issue" in final) return { result: { kind: operationId ? "uncertain" : final.issue } };
+        return final.value ? await afterEvent(operationId, flight.lease.token, final.value) : { result: none("not-connected") };
       } finally {
         pending.release();
-        await locked(state => { if (state.flight?.lease.token !== flight.lease.token) leases.remove(flight.lease); });
+        await locked((state, _fd, rows) => {
+          if (state.flight?.lease.token !== flight.lease.token && (!operationId || rows[operationId]?.outcome)) leases.remove(flight.lease);
+        });
         schedule();
       }
     } finally { clearTimer(timeout); }
@@ -394,7 +490,7 @@ export function createJev(deps: JevDeps) {
   const model = decisionModel({
     now, timer, clearTimer, username: deps.username,
     async admit(project) {
-      const name = selected(project);
+      const name = await selected(project);
       if (!name || name === "rules") return { model: name, generation: "", cooldown: 0, connected: false };
       if (stopped) return undefined;
       const result = await locked(state => ({ model: name, generation: state.generation, connected: connected(state, name), cooldown: state.cooldown }));
@@ -408,15 +504,15 @@ export function createJev(deps: JevDeps) {
       try {
         await deps.beforeDispatch?.("ask");
         const dispatch = await locked(async state => {
-          if (stopped || state.generation !== ticket.generation || selected(project) !== ticket.model || !connected(state, ticket.model)) return none("not-connected");
+          if (stopped || state.generation !== ticket.generation || await selected(project) !== ticket.model || !connected(state, ticket.model)) return none("not-connected");
           if (state.cooldown > now()) return none("rate-limited");
           if (controller.signal.aborted) return none("timeout");
           const key = await credential(state);
           if (key.kind !== "key") return key;
+          if (await selected(project) !== ticket.model || !connected(state, ticket.model)) return none("not-connected");
           if (controller.signal.aborted || stopped) return none("timeout");
-          if (selected(project) !== ticket.model || !connected(state, ticket.model)) return none("not-connected");
           const send = begin(controller, () => provider.ask(key.value, ticket.model, request, controller.signal));
-          await send.started.catch(() => controller.abort());
+          await send.started;
           return { send: send.result };
         });
         if ("issue" in dispatch) return none("not-connected");
@@ -424,8 +520,8 @@ export function createJev(deps: JevDeps) {
       } finally { signal.removeEventListener("abort", abort); }
     },
     async finish(project, ticket, reply, cooldown) {
-      const result = await locked(state => {
-        if (state.generation !== ticket.generation || selected(project) !== ticket.model || !connected(state, ticket.model)) return false;
+      const result = await locked(async state => {
+        if (state.generation !== ticket.generation || await selected(project) !== ticket.model || !connected(state, ticket.model)) return false;
         if (reply.rejected || cooldown !== undefined) {
           if (reply.rejected) state.rejected = true;
           if (cooldown !== undefined) state.cooldown = cooldown;
@@ -435,7 +531,8 @@ export function createJev(deps: JevDeps) {
       });
       return "value" in result && result.value;
     },
-    async test() { return none("not-connected"); },
+    // A provider handle cannot authorize a fixed test. The owner action binds project, generation and receipt.
+    async test() { return none("refused"); },
   });
 
   function schedule(delay = 0) {
@@ -449,10 +546,10 @@ export function createJev(deps: JevDeps) {
     refreshing = true;
     let delay: number | undefined;
     try {
-      const result = await locked(state => {
-        for (const project of deps.projects()) {
-          const model = selected(project);
-          if (!autoEligible(state, project, model)) continue;
+      const result = await locked(async state => {
+        for (const project of await deps.projects()) {
+          const model = await selected(project);
+          if (!await autoEligible(state, project, model)) continue;
           if (fresh(state)) return { delay: state.catalog!.at + DAY - now() };
           if (state.flight || state.retryAt > now()) return { delay: state.flight ? 100 : state.retryAt - now() };
           return { project, model, generation: state.generation };
@@ -462,7 +559,7 @@ export function createJev(deps: JevDeps) {
       if ("issue" in result) delay = 100;
       else if (result.value.project !== undefined) {
         const reply = await startFlight("auto", result.value.project, result.value.model, result.value.generation);
-        delay = reply.kind === "busy" || reply.kind === "state-unreadable" ? 100 : 0;
+        delay = reply.result.kind === "busy" || reply.result.kind === "state-unreadable" ? 100 : 0;
       } else delay = result.value.delay;
     } finally {
       refreshing = false;
@@ -470,23 +567,51 @@ export function createJev(deps: JevDeps) {
     }
   }
 
-  async function mutate(action: "set" | "disconnect", key?: string): Promise<LifeResult<{ kind: "saved" | "disconnected" }>> {
-    if (stopped) return { kind: "stopping" };
-    const result = await locked(async (state, fd) => {
-      if (stopped) return { kind: "stopping" } as const;
-      const invalidated: State = { ...emptyState(), key: "uncertain", flight: state.flight };
-      cache = undefined;
-      saveState(invalidated);
-      const changed = action === "set" ? await keychain.set(key!, fd) : await keychain.remove(fd);
-      if (changed.ok || (action === "disconnect" && changed.reason === "not-found")) {
-        invalidated.key = action === "set" ? "ready" : "absent";
+  async function mutate(input: OperationScope, action: "set" | "disconnect", key?: string): Promise<OwnerReply> {
+    if (stopped) return { result: { kind: "stopping" } };
+    const { projectId, operationId } = input;
+    let lease: OperationLease | undefined;
+    try {
+      const result = await locked(async (state, fd, rows): Promise<OwnerReply | { completed: Completed }> => {
+        if (stopped) return { result: { kind: "stopping" } };
+        const identity: ReceiptAction = { action, projectId };
+        const prior = replay(rows, operationId, identity);
+        if (prior) return prior;
+        if (action === "set" && !validJevKey(key!.trim())) return { result: { kind: "bad-key" } };
+        const held = leases.reserve();
+        if (held.kind !== "held") return { result: { kind: "state-unreadable" } };
+        const { token, dev, ino, release } = held.lock;
+        lease = { token, dev, ino, release };
+        reserveOperation(rows, operationId, identity, { token, dev, ino });
+        const invalidated: State = { ...emptyState(), key: "uncertain", flight: state.flight, outcomes: state.outcomes };
+        cache = undefined;
         saveState(invalidated);
-        return { kind: action === "set" ? "saved" : "disconnected" } as const;
+        const changed = await (action === "set" ? keychain.set(key!, fd) : keychain.remove(fd)).catch(() => ({ ok: false, reason: "unavailable" } as const));
+        let outcome: Outcome;
+        if (changed.ok || (action === "disconnect" && changed.reason === "not-found")) {
+          invalidated.key = action === "set" ? "ready" : "absent";
+          outcome = { result: { kind: action === "set" ? "saved" : "disconnected" } };
+        } else {
+          outcome = { result: { kind: changed.reason === "not-found" ? "unavailable" : changed.reason } };
+        }
+        const previous = await selected(projectId);
+        const previousModel = tested(state, previous) ? previous : Object.keys(state.tests).find(name => tested(state, name));
+        const event: JevEvent | undefined = state.key === "ready" && previousModel
+          ? { kind: "you", action: "jev-disconnected", actor: "user", operationId, projectId, data: { model: previousModel }, at: now() } : undefined;
+        const completed = { outcome, event };
+        recordOutcome(invalidated, rows, operationId, completed);
+        return { completed };
+      });
+      if ("issue" in result) return { result: { kind: lease ? "uncertain" : result.issue } };
+      return "completed" in result.value ? await afterEvent(operationId, lease!.token, result.value.completed) : result.value;
+    } finally {
+      if (lease) {
+        lease.release();
+        const identity = lease;
+        await locked((_state, _fd, rows) => { if (rows[operationId]?.outcome) leases.remove(identity); });
       }
-      return { kind: changed.reason === "not-found" ? "unavailable" : changed.reason } as const;
-    });
-    schedule();
-    return "value" in result ? result.value : { kind: result.issue };
+      schedule();
+    }
   }
 
   return {
@@ -496,8 +621,9 @@ export function createJev(deps: JevDeps) {
       return "value" in result ? { kind: "models" as const, ...result.value } : { kind: result.issue, names: [], freshness: "missing" as const };
     },
     async status(projectId: string) {
-      const enabled = settings(projectId)?.jev?.enabled === true;
-      const name = selected(projectId);
+      const config = (await settings(projectId))?.jev;
+      const enabled = config?.enabled === true;
+      const name = config?.model?.trim() ?? "";
       const off = !enabled || !name || name === "rules";
       const result = await locked(async state => {
         const has = await keychain.has().catch(() => undefined);
@@ -512,14 +638,28 @@ export function createJev(deps: JevDeps) {
         model: name || undefined, freshness: "missing", generation: undefined, lastTest: undefined, blocked: "state" } as const;
     },
     async live(projectId: string) {
-      if (stopped || settings(projectId)?.jev?.enabled !== true) return false;
-      const result = await locked(state => connected(state, selected(projectId)));
+      if (stopped) return false;
+      const result = await locked(async state => {
+        const config = (await settings(projectId))?.jev;
+        return config?.enabled === true && connected(state, config.model?.trim() ?? "");
+      });
       return "value" in result && result.value;
     },
-    setKey: (key: string) => mutate("set", key),
-    refreshModels: (projectId: string) => startFlight("refresh", projectId, undefined),
-    test: (projectId: string, name: string) => startFlight("test", projectId, name),
-    disconnect: () => mutate("disconnect"),
+    setKey: (input: JevOwnerInput<"jevSetKey">) => mutate(input, "set", input.key),
+    refreshModels: (input: JevOwnerInput<"jevRefreshModels">) => startFlight("refresh", input.projectId, undefined, undefined, input.operationId),
+    test: (input: JevOwnerInput<"jevTest">) => startFlight("test", input.projectId, input.model, undefined, input.operationId),
+    disconnect: (input: JevOwnerInput<"jevDisconnect">) => mutate(input, "disconnect"),
+    async withModelSelection<T>(name: string, commit: (current: () => boolean) => Promise<T>): Promise<T | undefined> {
+      // Settings owns the enclosing write lock; keep the generation stable through file replacement.
+      const result = await locked(async state => {
+        const current = () => !stopped && state.key === "ready" && !state.rejected && member(state, name);
+        if (!current()) return undefined;
+        try { return { value: await commit(current) }; } catch (error) { return { error }; }
+      });
+      if ("issue" in result || !result.value) return undefined;
+      if ("error" in result.value) throw result.value.error;
+      return result.value.value;
+    },
     start() { scheduled = true; schedule(); },
     settingsChanged() { schedule(); },
     async stop() {

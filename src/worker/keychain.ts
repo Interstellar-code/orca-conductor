@@ -13,7 +13,7 @@ export interface KeyStore {
   set(key: string, lockFd: number): Promise<KeychainResult>;
   remove(lockFd: number): Promise<KeychainResult>;
 }
-const validKey = /^[A-Za-z0-9._~+/=-]{16,512}$/;
+export const validJevKey = (value: string): boolean => /^[A-Za-z0-9._~+/=-]{16,512}$/.test(value);
 const ok = { ok: true, value: undefined } as const;
 const failure = (reason: KeychainError) => ({ ok: false, reason } as const);
 
@@ -36,7 +36,7 @@ export function createKeychain({ run, service = "orca-conductor.jev", account = 
       const result = await invoke({ args: ["find-generic-password", ...item, "-w"], capture: true });
       if (!result.ok) return result;
       const value = result.value.trim();
-      return validKey.test(value) ? { ok: true, value } : failure("unavailable");
+      return validJevKey(value) ? { ok: true, value } : failure("unavailable");
     },
     async has() {
       const result = await invoke({ args: ["find-generic-password", ...item] });
@@ -44,7 +44,7 @@ export function createKeychain({ run, service = "orca-conductor.jev", account = 
     },
     async set(key, lockFd) {
       const value = key.trim();
-      if (!validKey.test(value)) return failure("bad-key");
+      if (!validJevKey(value)) return failure("bad-key");
       // Security's interactive interpreter handles the command; conservative names need no quoting.
       if (!item.every(arg => /^[\w.-]+$/.test(arg))) return failure("unavailable");
       const result = await invoke({ args: ["-i"], stdin: `add-generic-password -U ${item.join(" ")} -w ${value}\n`, lockFd, capture: true });
