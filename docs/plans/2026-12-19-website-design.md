@@ -29,7 +29,7 @@ It is for people who already run several coding agents in Orca and want planning
 1. Astro with static output, in `site/`, with its own `package.json` and lockfile.
 2. Plain CSS from the design system's tokens. React only where a part is interactive enough to need it.
 3. The Night line look: orange only for "your turn", dark first, light theme by button.
-4. Eight pages: Start, Install, Workstreams, Teams, Gates and limits, Your repo, Commands, Questions.
+4. Eight reading pages: Start, Install, Workstreams, Teams, Gates and limits, Your repo, Commands, Questions. The live demo is a ninth page.
 
 ## What I checked
 
@@ -40,8 +40,7 @@ It is for people who already run several coding agents in Orca and want planning
 5. The repository is public and has no GitHub Pages site and no workflows yet.
 6. Astro 7.5.2 is the current release and needs Node 22.23.4 or newer, which is higher than this repository's own 22.12 minimum.
 7. Plugin installs take a fixed list of paths, and `site/` is not on it. The root type check does not include `site/`. The root `npm test` has no folder limit, so a Vitest file under `site/` would be picked up by it.
-8. Conductor's plan import asks for a plugin design board on every `builder-ui` or `ui-verifier` task, and on any task that lists files under `src/ui` or `docs/designs`. The website has no such board. This no longer matters, because the website is not built as a Conductor run.
-9. From December 30, 12:00 until the v1.0 release, only blocker fixes and a few named release files may merge to `main` ([M7F23.3](./M7F23.3-FixTriage.md), Requirement 15). `site/` is not among them.
+8. From December 30, 12:00 until the v1.0 release, only blocker fixes and a few named release files may merge to `main` ([M7F23.3](./M7F23.3-FixTriage.md), Requirement 15). `site/` is not among them.
 
 ## Ways to build the demo
 
