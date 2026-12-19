@@ -26,6 +26,16 @@ Do not copy the building-site theme, the text, or the size (12 main sheets plus 
 2. Location: a `site/` folder in this repository. It stays out of `INSTALL_PATHS`, so plugin installs do not download it.
 3. Order: a home page mockup for the owner's approval, then a reviewed plan, then build and publish with v1.0.
 
+## Stack and location
+
+1. Stack: Astro (Markdown and components built into plain HTML), React only for interactive parts such as the live demo, and plain CSS with the design system's tokens. No database, server or CMS.
+2. Same repository, in `site/`, with its own `package.json` so Astro never becomes a plugin dependency. Reasons:
+   - Orca installs from the `install` branch, which holds only `INSTALL_PATHS`, so plugin users do not download the site.
+   - The demo is built from this repository's real screens and sample data; a separate repository would need copies that go stale.
+   - The repository is public, so GitHub Pages can host it.
+3. Publishing: a GitHub Action that runs only when `site/` or the screens the demo uses change.
+4. Move to a separate repository only if the site covers several products or needs editors without access to the plugin code.
+
 ## Open decisions
 
 1. Domain name.
