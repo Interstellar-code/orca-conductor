@@ -35,6 +35,24 @@ const pathStart = /(?<![\w./-])([+-](?=\/)|-(?:isystem|iquote|idirafter|include|
 const parents = /(?:^|\/)\.\.(?:\/|$)/;
 export type JevRequest = Pick<JevQuestion, "text" | "choices" | "fields">;
 
+function scrubCredentials(text: string) {
+  // Start only at the beginning of a name, not at every character of a hostile long token.
+  const assignments = /(?<![\w-])([\w-]+)["']?[ \t]*[:=][ \t]*/g;
+  const secretName = /(?:token|password|passwd|secret|(?:api|access|private)[_-]?key)(?:[_-][\w-]+)?$|^authorization$/i;
+  const value = /(?:"(?:[^\\"\r\n]|\\[^\r\n])*"?|'(?:[^\\'\r\n]|\\[^\r\n])*'?|(?:(?:bearer|basic)[ \t]+)?[^\s,;"']+)/iy;
+  let result = "";
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = assignments.exec(text))) {
+    if (!secretName.test(match[1]!)) continue;
+    value.lastIndex = assignments.lastIndex;
+    if (!value.test(text)) continue;
+    result += text.slice(cursor, match.index) + removed;
+    assignments.lastIndex = cursor = value.lastIndex;
+  }
+  return (result + text.slice(cursor)).replace(/\bbearer[ \t]+[^\s,;"']+/gi, removed);
+}
+
 function escapesRepo(path: string) {
   let depth = 0;
   for (const part of path.split("/")) {
@@ -90,12 +108,12 @@ export function buildJevRequest(q: JevQuestion, username?: string, inspect?: (va
   function scrub(value: string) {
     const text = value
       .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-_]/g, "")
-      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#<>"'`@]+@[^\s<>"'`]+/gi, removed)
+      // An @ anywhere in a URL can delimit userinfo after a malformed, unescaped slash.
+      .replace(/\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s<>"'`]+/gi, url => url.includes("@") ? removed : url)
       .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, removed)
       .replace(/data:(?:image|video|audio)\/\S+/gi, removed)
-      .replace(/\b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA|eyJ|npm_|glpat-|AIza)[\w.+/=-]+/g, removed)
-      .replace(/\b(?:[\w-]*(?:token|password|passwd|secret|(?:api|access|private)[_-]?key)(?:[_-][\w-]+)?|authorization)["']?[ \t]*[:=][ \t]*(?:"(?:[^\\"\r\n]|\\[^\r\n])*"?|'(?:[^\\'\r\n]|\\[^\r\n])*'?|(?:(?:bearer|basic)[ \t]+)?[^\s,;"']+)|\bbearer[ \t]+[^\s,;"']+/gi, removed)
-    const pathsScrubbed = scrubPaths(text, root);
+      .replace(/\b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA|eyJ|npm_|glpat-|AIza)[\w.+/=-]+/g, removed);
+    const pathsScrubbed = scrubPaths(scrubCredentials(text), root);
     return user ? pathsScrubbed.replaceAll(user, removed) : pathsScrubbed;
   }
   function scrubInput(value: string) {
@@ -109,9 +127,14 @@ export function buildJevRequest(q: JevQuestion, username?: string, inspect?: (va
   let remaining = 16000 - text.length - choices.reduce((n, c) => n + c.length, 0);
   const fields: Record<string, string> = {};
   for (const name of POINT_SPECS[q.point]) {
-    if (remaining <= 0) break;
+    if (remaining <= 0 && !inspect) break;
     const value = q.fields[name];
     if (typeof value !== "string" || !value.trim() || !Object.hasOwn(q.fields, name)) continue;
+    if (remaining <= 0) {
+      // The field will not be sent, so there is no normalized value to inspect.
+      inspect?.(value);
+      continue;
+    }
     const limit = /^(?:candidate\d)?title$/i.test(name) ? 200 : /body$/i.test(name) ? 2000 : name === "note" ? 500 : 4000;
     fields[name] = scrubInput(value).slice(0, Math.min(limit, remaining));
     remaining -= fields[name].length;

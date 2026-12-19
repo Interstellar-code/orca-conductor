@@ -83,12 +83,21 @@ it("checks each path in a line, including diff signs, flags and ambiguous quotes
 it("scrubs URLs with userinfo, local file URLs, and paths or credentials in terminal output", () => {
   const output = [
     "postgres://admin:fixture-pass@db.invalid/app", "https://bob:fixture-pass@example.invalid/x",
+    "postgres://bob:hun/ter2pass@host.invalid/x",
     "\x1b[31m/Users/other/Acme/x\x1b[0m", "gl\x1b[31mpat-FixturePrefixABC\x1b[0m",
     "file://localhost/Users/other/Acme/x", "//Users/other/Acme/x", "cc -isystem/Users/other/Acme/include",
     "https://example.invalid/docs", "src/home/x.ts",
   ].join("\n");
   expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
-    .toBe([...Array(6).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs", "src/home/x.ts"].join("\n"));
+    .toBe([...Array(7).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs", "src/home/x.ts"].join("\n"));
+});
+it("bounds large hostile logs without skipping credential redaction", () => {
+  for (const fragment of ["a-", "a."]) {
+    const padding = fragment.repeat(32_000);
+    const output = `PASSWORD=fixture-secret https://bob:hun/ter@host.invalid/x ${padding}`;
+    expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
+      .toBe(("[removed] [removed] " + padding).slice(0, 4000));
+  }
 });
 it("snapshots validated choices rather than retaining the caller's array", () => {
   const choices = ["yes", "no"];
