@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema } from "../src/shared/factory-settings";
 import { buildJevRequest, isJevPoint, JEV_POINTS, resolvePoint, type JevPoint } from "../src/shared/jev";
 
 const question = { projectId: "local-only", repoRoot: "/Users/somebody/project", text: "Choose", choices: ["yes", "no"] };
@@ -54,4 +54,26 @@ it("preserves saved settings and effective fallbacks when disabled or rules-only
     expect(resolvePoint("exit", { ...settings, jev, decisions })).toEqual({ mode: "off", threshold: 0, fallback: "hold" });
   }
   expect(resolvePoint("exit", { ...settings, decisions })).toEqual({ mode: "advise", threshold: 0, fallback: "hold" });
+});
+
+it("consumes the merged factory.json schema without changing saved modes, thresholds or fallbacks", () => {
+  const document = {
+    version: 1,
+    decisions: {
+      route: { mode: "off", threshold: 1, fallback: "hold" },
+      cmdcheck: { mode: "decide", threshold: 0, fallback: "send-to-owner" },
+      plan: { mode: "decide", threshold: 0.6 },
+    },
+  };
+  const enabled = FactorySettingsSchema.parse({ ...document, jev: { enabled: true, model: "jev-latest" } });
+  expect(resolvePoint("route", enabled)).toEqual({ mode: "off", threshold: 1, fallback: "hold" });
+  expect(resolvePoint("cmdcheck", enabled)).toEqual({ mode: "decide", threshold: 0, fallback: "send-to-owner" });
+  expect(resolvePoint("plan", enabled)).toEqual({ mode: "advise", threshold: 0.6, fallback: null });
+  expect(resolvePoint("stuck", enabled)).toEqual({ mode: "decide", threshold: 0.85, fallback: "escalate" });
+
+  const rules = FactorySettingsSchema.parse({ ...document, jev: { enabled: true, model: "rules" } });
+  const legacy = FactorySettingsSchema.parse({ version: 1, decisions: { route: { fallback: "hold" } } });
+  expect(resolvePoint("cmdcheck", rules)).toEqual({ mode: "off", threshold: 0, fallback: "send-to-owner" });
+  expect(resolvePoint("route", rules).fallback).toBe(resolvePoint("route", legacy).fallback);
+  expect(rules.decisions).toEqual(document.decisions);
 });
