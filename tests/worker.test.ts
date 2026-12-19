@@ -685,6 +685,78 @@ beforeEach(async () => {
 });
 afterEach(() => restoreInventoryCli());
 
+it("keeps UI tester review and commit fail-closed when team usage becomes incomplete", async () => {
+  const home = realpathSync(root);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  const projectId = "web";
+  const checkout = join(home, "checkout");
+  const broken = join(checkout, ".conductor", "teams", "broken.team.json");
+  const factory = join(checkout, ".conductor", "factory.json");
+  mkdirSync(dirname(broken), { recursive: true });
+  const tester = { id: "browser", kind: "skill", on: true };
+  const hidden = { id: "driver", kind: "mcp", on: false };
+  const bytes = JSON.stringify({ version: 1, uitest: { testers: [tester, hidden] } });
+  writeFileSync(factory, bytes);
+  type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
+  type Context = Parameters<Handler>[1];
+  const handlers = new Map<string, Handler>();
+  const post = vi.fn<OrcaWorker["panels"]["post"]>();
+  const host: OrcaWorker = { ...worker, host: {
+    has: () => false,
+    call: async <T,>(method: string) => (method === "project.list"
+      ? { projects: [{ id: projectId, name: "Web", path: checkout, hostId: "local" }] } : {}) as T,
+  }, panels: { post, handle(name, handler) { handlers.set(name, handler); return { dispose() {} }; } } };
+  const board = { panel: { id: "board", surface: "editor", contributionId: "factory-board" } } as unknown as Context;
+  const sidebar = { panel: { id: "sidebar", surface: "panel", contributionId: "dashboard" } } as unknown as Context;
+  const call = async (name: string, input: unknown, context = board) => handlers.get(`api.${name}`)!(input, context);
+  const focus = vi.spyOn(OrcaAdapter.prototype, "focusedWorkspace").mockResolvedValue({ workspaceId: "w", displayName: "Web", branch: "main", terminals: [] });
+  const workspaces = vi.spyOn(OrcaAdapter.prototype, "listWorkspaces").mockResolvedValue([
+    { id: "w", kind: "folder", name: "Web", projectId, path: checkout, branch: null, hostId: "local" },
+  ]);
+  try {
+    await activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false });
+    const current = await factorySettingsModule.readFactorySettings(checkout);
+    if (!current.ok) throw new Error(current.error.message);
+    const propose = (value: unknown[]) => call("settingsReview", {
+      projectId, revision: current.revision, patches: [{ path: ["uitest", "testers"], value }],
+    });
+    const approve = async () => {
+      await vi.waitFor(async () => expect(await call("settingsReview", {}, sidebar)).toBe(true));
+      const { token } = post.mock.calls.findLast(([name]) => name === "settings-review")![1] as { token: string };
+      return call("answerSettingsReview", { projectId, token, approve: true }, sidebar);
+    };
+    for (const change of [[], [{ ...tester, on: false }], [{ ...tester, kind: "mcp" }]]) {
+      const proposed = propose([...change, hidden]);
+      const refused = expect(proposed).rejects.toThrow("Could not check which teams");
+      await vi.waitFor(() => expect(post).toHaveBeenCalledWith("settings-review-changed", null));
+      writeFileSync(broken, "{");
+      await expect(approve()).rejects.toThrow("Could not check which teams");
+      await refused;
+      await expect(propose([...change, hidden])).rejects.toThrow("Could not check which teams");
+      expect(readFileSync(factory, "utf8")).toBe(bytes);
+      rmSync(broken);
+      post.mockClear();
+    }
+    writeFileSync(broken, "{");
+    const additions = [tester, { ...hidden, on: true }, { id: "extra", kind: "skill", on: true }];
+    const proposed = propose(additions);
+    await approve();
+    await expect(proposed).resolves.toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(factory, "utf8")).uitest.testers).toEqual(additions);
+    expect(await call("uitest", { projectId })).toMatchObject({ usageIncomplete: true });
+    writeFileSync(factory, "{");
+    const damaged = await factorySettingsModule.readFactorySettings(checkout);
+    if (damaged.ok) throw new Error("Expected damaged factory settings");
+    await expect(call("uitest", { projectId })).rejects.toThrow(damaged.error.message);
+  } finally {
+    deactivateWorker();
+    focus.mockRestore();
+    workspaces.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
 it("serves one background skills scan to the Board, the catalogue and concurrent rescans", async () => {
   const home = realpathSync(root);
   vi.stubEnv("HOME", home);
