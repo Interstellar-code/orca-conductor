@@ -3,16 +3,24 @@ import type { CapabilityCatalogView } from "../shared/capabilities";
 import { resolveM6Settings } from "../shared/factory-settings";
 import type { PatchProposal } from "../shared/settings-review";
 import type { SkillsScan } from "../shared/skills";
-import { KNOWN_AGENTS } from "../shared/team";
+import { KNOWN_AGENTS, type Team } from "../shared/team";
 import { allTesters, BUILTIN_TESTERS, COMPUTER_USE_NOTE, isUiDriver, RECORDING_AVAILABLE, testerUses, type UiTestSettings, type UiTester } from "../shared/uitest";
 import { readFactorySettings } from "./factory-settings";
-import { teamFiles } from "./teams";
+import { TeamDirectoryReadError, teamFiles } from "./teams";
 
 async function projectTeams(root: string) {
-  return (await teamFiles(root)).map(({ team, title }) => {
-    if (!team) throw new Error("Could not check which teams use UI testers. Check the project’s team files.");
-    return team.name === title ? team : { ...team, name: title };
-  });
+  const teams: Pick<Team, "name" | "roles">[] = [];
+  let files;
+  try {
+    files = await teamFiles(root);
+  } catch (error) {
+    if (!(error instanceof TeamDirectoryReadError)) throw error;
+    return { teams, incomplete: true };
+  }
+  for (const { team, title } of files) {
+    if (team) teams.push({ name: title, roles: team.roles });
+  }
+  return { teams, incomplete: teams.length !== files.length };
 }
 
 /** A role can pick a tester after review opens, without changing the settings revision. */
@@ -26,14 +34,15 @@ export async function checkTesterChange(root: string, command: PatchProposal) {
   const next = allTesters({ ...settings, testers: "remove" in patch ? [] : patch.value as UiTester[] });
   const removed = allTesters(settings).filter(old => !next.some(t => t.id === old.id && t.kind === old.kind && (!old.on || t.on)));
   if (!removed.length) return;
-  const teams = await projectTeams(root);
+  const { teams, incomplete } = await projectTeams(root);
+  if (incomplete) throw new Error("Could not check which teams use UI testers. Check the project’s team files.");
   for (const { id } of removed) {
     if (testerUses(teams, id).length) throw new Error("A team uses this UI tester. Change its picks before hiding or removing it.");
   }
 }
 
 export async function uiTestView(root: string, settings: UiTestSettings, scan: SkillsScan | undefined, catalog: CapabilityCatalogView | null, list: CommandsView | null): Promise<UiTestView> {
-  const teams = await projectTeams(root);
+  const { teams, incomplete } = await projectTeams(root);
   const commands = list?.ok ? list.commands.filter(c => c.scope === null).map(({ id, name }) => ({ id, name, kind: "terminal" as const })) : null;
   const states = Object.values(scan?.agents ?? {});
   const readable = (kind: "skills" | "mcp") => scan?.scannedAt && scan.cli === "ok" && states.some(a => a?.[kind] === "ok") && !states.some(a => a?.[kind] === "unreadable");
@@ -67,5 +76,5 @@ export async function uiTestView(root: string, settings: UiTestSettings, scan: S
     return { ...row, agents, unavailableFor, ref: skill ? "Settings › Skills" : "orca mcp list", best: /desktop/i.test(id) ? "Desktop apps" : "Web apps",
       what: skill ? "The agent follows this skill to test the app." : "The agent calls this server’s tools to test the app." };
   });
-  return { settings, testers, skills, mcp, commands, recordingAvailable: RECORDING_AVAILABLE };
+  return { settings, testers, skills, mcp, commands, recordingAvailable: RECORDING_AVAILABLE, ...(incomplete && { usageIncomplete: true }) };
 }

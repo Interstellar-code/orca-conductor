@@ -9,6 +9,8 @@ import type { UiKind, UiTestSettings } from "./uitest";
 
 export type UiTestView = {
   settings: UiTestSettings;
+  /** Known uses are retained, but an empty usedBy list cannot prove a tester is unused. */
+  usageIncomplete?: true;
   testers: {
     id: string; kind: UiKind; name: string; ref: string; what: string; best: string;
     /** Agents in neither list have unknown availability, not a confirmed incompatibility. */

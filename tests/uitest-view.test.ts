@@ -92,6 +92,39 @@ it("distinguishes confirmed negatives from unreadable agents and uncertain provi
   expect(view.testers.find(t => t.id === "driver")).toMatchObject({ agents: ["codex"], unavailableFor: ["omp", "gemini", "pi"] });
 });
 
+it("keeps known uses and picker choices when a sibling team is malformed, then recovers after repair", async () => {
+  await pickTesters("none");
+  const file = join(root, ".conductor", "teams", "Broken.team.json");
+  await writeFile(file, "{");
+  const view = await uiTestView(root, settings, scan, catalog, null);
+  expect(view.usageIncomplete).toBe(true);
+  expect(view.testers.find(t => t.id === "browser")).toMatchObject({ offered: true, usedBy: ["Web › QA"] });
+  expect(view.testers.find(t => t.id === "driver")).toMatchObject({ offered: true, agents: ["codex"], usedBy: [] });
+  expect(view.skills).toEqual({ names: ["browser"] });
+  const proposal = (value: UiTestSettings["testers"]) => ({ projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value }] });
+  const [browser, driver, command] = settings.testers;
+  await checkTesterChange(root, proposal([...settings.testers, { id: "extra", kind: "skill", on: true }]));
+  for (const change of [[], [{ ...driver, on: false }], [{ ...driver, kind: "skill" as const }]]) {
+    await expect(checkTesterChange(root, proposal([browser, ...change, command]))).rejects.toThrow("Could not check which teams");
+  }
+  await writeFile(file, JSON.stringify({ version: 1, lead: { agent: "omp" }, roles: [{ name: "Review", agent: "codex" }] }));
+  expect((await uiTestView(root, settings, scan, catalog, null)).usageIncomplete).toBeUndefined();
+  await checkTesterChange(root, proposal([browser, command]));
+  await expect(checkTesterChange(root, proposal([driver, command]))).rejects.toThrow("A team uses this UI tester");
+});
+
+it("distinguishes an unreadable team directory from an absent one", async () => {
+  const dir = join(root, ".conductor", "teams");
+  await rm(dir, { recursive: true });
+  expect((await uiTestView(root, settings, scan, catalog, null)).usageIncomplete).toBeUndefined();
+  await writeFile(dir, "not a directory");
+  const view = await uiTestView(root, settings, scan, catalog, null);
+  expect(view.usageIncomplete).toBe(true);
+  expect(view.testers.find(t => t.id === "browser")?.offered).toBe(true);
+  await expect(checkTesterChange(root, { projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value: [] }] }))
+    .rejects.toThrow("Could not check which teams");
+});
+
 it.each(["auto", "none"])("protects picked testers from removal, hiding and kind substitution during review in %s mode", async mode => {
   const proposal = (value: UiTestSettings["testers"]) => ({ projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value }] });
   await checkTesterChange(root, proposal([]));
