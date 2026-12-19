@@ -23,11 +23,11 @@
   - strong: Orca built-in
   - text: Come with Orca; always listed.
   - strong: Orca browser
-  - text: Web apps Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots. Comes with Orca · every agent · used by qa-live › tester
+  - text: Web apps Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots. Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · Nothing to install. The default for web apps.
   - switch "Offer Orca browser to roles" [checked] [disabled]
   - text: Offered · in use
   - strong: Orca computer use
-  - text: "Desktop apps, Chrome or Safari windows Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots. Comes with Orca · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it."
+  - text: "Desktop apps, Chrome or Safari windows Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots. Comes with Orca · computer-use skill · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it."
   - switch "Offer Orca computer use to roles" [checked]
   - text: Offered
   - strong: Agent skill

@@ -23,11 +23,11 @@
   - strong: Orca built-in
   - text: Come with Orca; always listed.
   - strong: Orca browser
-  - text: Web apps Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots. Comes with Orca · every agent · used by qa-live › tester
+  - text: Web apps Opens the app in Orca’s browser to visit pages, click, fill forms and take screenshots. Comes with Orca · orca-cli skill · every agent · used by qa-live › tester · Nothing to install. The default for web apps.
   - switch "Offer Orca browser to roles" [checked] [disabled]
   - text: Offered · in use
   - strong: Orca computer use
-  - text: "Desktop apps, Chrome or Safari windows Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots. Comes with Orca · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it."
+  - text: "Desktop apps, Chrome or Safari windows Drives a real app window through its accessibility tree: clicks, typing, menus, dialogs and screenshots. Comes with Orca · computer-use skill · every agent · not used yet · Needs Accessibility and Screen Recording permission for Orca on this Mac (System Settings › Privacy & Security). Conductor cannot check it."
   - switch "Offer Orca computer use to roles" [checked]
   - text: Offered
   - strong: Agent skill
@@ -38,7 +38,7 @@
   - button "Mark" [disabled]
   - alert: That UI tester is already listed.
   - strong: webapp-testing
-  - text: Web apps The agent follows this skill to test the app. webapp-testing · agent availability unknown · not used yet
+  - text: Web apps The agent follows this skill to test the app. Settings › Skills · agent availability unknown · not used yet
   - switch "Offer webapp-testing to roles" [checked]
   - text: Offered
   - button "Remove UI tester webapp-testing"
@@ -46,7 +46,7 @@
   - text: "From orca mcp list: servers the agent calls step by step."
   - button "+ Mark a server"
   - strong: playwright
-  - text: Web apps The agent calls this server’s tools to test the app. playwright · claude, codex, gemini · not used yet
+  - text: Web apps The agent calls this server’s tools to test the app. orca mcp list · Claude, Codex, Gemini · not used yet
   - switch "Offer playwright to roles" [checked]
   - text: Offered
   - button "Remove UI tester playwright"
@@ -54,7 +54,7 @@
   - text: "From Settings › Commands: fixed test suites, pass or fail by exit code."
   - button "+ Mark a command"
   - strong: End-to-end tests
-  - text: Repeatable pass or fail Runs the project’s test command and checks its exit code. e2e · every agent · not used yet
+  - text: Repeatable pass or fail Runs the project’s test command and checks its exit code. Settings › Commands · every agent · not used yet
   - switch "Offer End-to-end tests to roles" [checked]
   - text: Offered
   - button "Remove UI tester End-to-end tests"

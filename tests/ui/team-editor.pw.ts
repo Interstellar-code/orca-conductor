@@ -465,7 +465,7 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 
-  for (const scene of ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change",
+  for (const scene of ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change", "role-ui-long",
     "wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error"]) {
     test(`editor ${scene} ${theme}`, async ({ page }) => {
       const role = scene.startsWith("role-");
@@ -520,6 +520,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(page.locator(".tz-body")).toContainText("Opens Settings › UI testing on the factory board.");
         if (scene === "wizard-ui-step-gone") {
           await uiButton(page, "Turn UI testing off").click();
+          await expect(page.getByRole("heading", { name: "Review", exact: true })).toBeFocused();
           await expect(page.getByText(/No role has UI testing/)).toBeVisible();
           await expect(page.locator(".tz-steps")).not.toContainText("UI testing");
         } else if (scene === "wizard-ui-no-tester") {
@@ -537,9 +538,15 @@ for (const theme of ["dark", "light"] as const) {
         if (scene === "page-ui-warning") await expect(summary).toContainText("missing-browser is not offered");
       }
       const target = role ? panel : scene.startsWith("wizard-") ? page.locator(".tz-wizard") : summary;
-      await expect(target).not.toContainText(/\\bUbuntu\\b|\\bJev\\b|evidence captured/i);
+      await expect(target).not.toContainText(/\bUbuntu\b|\bJev\b|evidence captured/i);
       for (const width of role ? [1400, 1100, 800, 420, 360] : [1400, 1100, 800]) {
         await page.setViewportSize({ width, height: 1200 });
+        if (scene === "role-ui-long") {
+          const chip = panel.locator(".tz-ui-added");
+          await expect(chip).toHaveAttribute("title", /webapp-(integration-){6}/);
+          await expect(chip.locator("span")).toHaveCSS("text-overflow", "ellipsis");
+          expect(await chip.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+        }
         const name = `editor-${scene}-${width}-${theme}`;
         await expectNoSideScroll(page);
         await expect(target).toMatchAriaSnapshot({ name: `${name}.aria.yml` });

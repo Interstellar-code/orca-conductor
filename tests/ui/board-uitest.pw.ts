@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { boardTeamsFixture } from "../../dev/board-fixtures";
-import { uiRole } from "../../dev/board-uitest-fixtures";
+import { uiFixture, uiRole } from "../../dev/board-uitest-fixtures";
+import { uiTestView } from "../../src/worker/board-uitest";
 import { readBoardTeamFile, saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
@@ -10,7 +11,7 @@ import { setup } from "./settings-review-setup";
 import { COMPUTER_USE_NOTE } from "../../src/shared/uitest";
 
 const settings = ["uitest", "uitest-defaults", "uitest-no-app", "uitest-bad-address", "uitest-start-missing", "uitest-mark-skill", "uitest-mark-unlisted", "uitest-in-use", "uitest-computer-note", "uitest-save-fails", "uitest-read-fails", "uitest-long-text", "uitest-loading", "uitest-error", "uitest-no-recording"] as const;
-const panels = ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change"] as const;
+const panels = ["role-ui-off", "role-ui-suggested", "role-ui-on", "role-ui-on-empty", "role-ui-added-caps", "role-ui-agent-change", "role-ui-long"] as const;
 const teams = ["wizard-ui-step", "wizard-ui-step-added", "wizard-ui-step-gone", "wizard-ui-no-tester", "page-ui", "page-ui-problem", "page-ui-warning", "page-ui-error"] as const;
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const proposals = (page: Page) => page.evaluate(() => {
@@ -25,6 +26,36 @@ async function capture(page: Page, target: Locator, name: string) {
   await expectLook(page, target, `${name}.png`);
 }
 
+test("tester references, notes and descriptions match the worker projection", async ({}, info) => {
+  const root = info.outputPath("project");
+  await mkdir(join(root, ".conductor", "teams"), { recursive: true });
+  const fixture = uiFixture("uitest");
+  const live = await uiTestView(root, fixture.settings, undefined, null, null);
+  const copy = (view: typeof live) => view.testers.map(({ id, ref, note, what, best }) => ({ id, ref, note, what, best }));
+  expect(copy(fixture)).toEqual(copy(live));
+});
+
+test("undoing a proposed mark preserves other draft changes and recovers from the eight-tester limit", async ({ page }) => {
+  await openBoardPage(page, { scenario: "uitest-mark-unlisted", production: true });
+  const mark = button(page, "+ Mark a skill");
+  const review = button(page, "Review changes");
+  for (let n = 1; n <= 6; n++) {
+    await mark.click();
+    await page.getByLabel("Name", { exact: true }).fill(`browser-${n}`);
+    await button(page, "Mark").press("Enter");
+    await expect(mark).toBeFocused();
+  }
+  await expect(page.getByRole("alert")).toContainText("List up to 8 UI testers.");
+  await expect(review).toBeDisabled();
+  await button(page, "Undo marking browser-6").click();
+  await expect(mark).toBeFocused();
+  await expect(page.locator(".bs-ui")).toContainText("Proposed: browser-5");
+  await expect(review).toBeEnabled();
+  for (let n = 5; n > 0; n--) await button(page, `Undo marking browser-${n}`).click();
+  await expect(review).toBeDisabled();
+  expect(await proposals(page)).toEqual([]);
+});
+
 for (const theme of ["dark", "light"] as const) {
   for (const scene of settings) test(`${scene} ${theme}`, async ({ page }) => {
     const errors = await openBoardPage(page, { scenario: scene, production: true, theme });
@@ -32,6 +63,13 @@ for (const theme of ["dark", "light"] as const) {
     const address = page.getByRole("textbox", { name: "Address" });
     const review = button(page, "Review changes");
     await expect(section.getByText("App under test")).toBeVisible();
+    await expect(address).toHaveCSS("font-family", /monospace/);
+    if (scene === "uitest") {
+      await expect(section).toContainText("Settings › Skills · Claude");
+      await expect(section).toContainText("orca mcp list · Claude, Codex, Gemini");
+      const colors = await section.locator(".bs-ui-group > .bs-ui-line > svg").evaluateAll(icons => icons.map(icon => getComputedStyle(icon).color));
+      expect(new Set(colors).size).toBe(4);
+    }
     if (scene === "uitest-loading") await expect(section.getByText("Loading UI testers…")).toBeVisible();
     else if (scene === "uitest-error") await expect(section.getByRole("alert")).toContainText("UI testers could not be read.");
     else {
@@ -60,7 +98,10 @@ for (const theme of ["dark", "light"] as const) {
         await section.getByLabel("Name", { exact: true }).fill("WEBAPP-testing");
         await expect(button(page, "Mark")).toBeDisabled();
         await expect(section).toContainText("already listed");
-      } else await expect(button(page, "playwright-skill")).toBeVisible();
+      } else {
+        await expect(button(page, "playwright-skill")).toBeVisible();
+        await expect(section).toContainText("Only skills that drive a UI are listed.");
+      }
     }
     if (scene === "uitest-in-use") {
       await expect(section.getByRole("switch", { name: /webapp-testing/ })).toBeDisabled();
@@ -81,6 +122,11 @@ for (const theme of ["dark", "light"] as const) {
     expect(await proposals(page)).toHaveLength(scene === "uitest-save-fails" ? 1 : 0);
     for (const width of BOARD_WIDTHS) {
       await page.setViewportSize({ width, height: 1900 });
+      if (scene === "uitest") {
+        const offsets = await section.getByRole("switch").evaluateAll(switches => switches.map(node =>
+          Math.abs(node.parentElement!.getBoundingClientRect().right - node.getBoundingClientRect().right)));
+        expect(Math.max(...offsets)).toBeLessThan(1);
+      }
       await capture(page, page.locator(".bs-panel"), `${scene}-${theme}-${width}`);
     }
     if (scene === "uitest-error") {
@@ -139,6 +185,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByText(/started with Start web app/)).toBeVisible();
       if (scene === "wizard-ui-step-gone") {
         await button(page, "Turn UI testing off").click();
+        await expect(page.getByRole("heading", { name: "Review", exact: true })).toBeFocused();
         await expect(page.getByText(/No role has UI testing/)).toBeVisible();
         await expect(page.locator(".tz-steps")).not.toContainText("UI testing");
       } else if (scene === "wizard-ui-no-tester") {
@@ -155,6 +202,12 @@ for (const theme of ["dark", "light"] as const) {
     }
     for (const width of panel ? [...BOARD_WIDTHS, 420, 360] : BOARD_WIDTHS) {
       await page.setViewportSize({ width, height: 1200 });
+      if (scene === "role-ui-long") {
+        const chip = role.locator(".tz-ui-added");
+        await expect(chip).toHaveAttribute("title", /webapp-(integration-){6}/);
+        await expect(chip.locator("span")).toHaveCSS("text-overflow", "ellipsis");
+        expect(await chip.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+      }
       await capture(page, panel ? role : page.locator(".tm-root"), `${scene}-${theme}-${width}`);
     }
     if (scene === "wizard-ui-step") {
@@ -305,12 +358,15 @@ test("each UI testing control proposes one path, switches wait for commit", asyn
     await expect(toggle).toBeChecked({ checked: !checked });
   }
   await button(page, "Remove UI tester playwright").click();
+  await expect(button(page, "+ Mark a server")).toBeFocused();
   await approve("testers");
   await expect(button(page, "Remove UI tester playwright")).toHaveCount(0);
   for (const [kind, name] of [["server", "browser-tools"], ["skill", "playwright-skill"], ["command", "Lint"]]) {
     await button(page, `+ Mark a ${kind}`).click();
     if (kind === "command") await expect(button(page, "Unit tests")).toHaveCount(0);
     await button(page, name).click();
+    await expect(button(page, `+ Mark a ${kind}`)).toBeFocused();
+    await expect(page.locator(".bs-ui")).toContainText(`Proposed: ${name}`);
     await approve("testers");
     await expect(page.getByRole("switch", { name: `Offer ${name} to roles` })).toBeChecked();
   }
