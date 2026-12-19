@@ -1,0 +1,68 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, expect, it, onTestFinished } from "vitest";
+import type { CapabilityCatalogView } from "../src/shared/capabilities";
+import type { SkillsScan } from "../src/shared/skills";
+import { UITEST_DEFAULTS, type UiTestSettings } from "../src/shared/uitest";
+import { checkTesterChange, uiTestView } from "../src/worker/board-uitest";
+
+const scan: SkillsScan = { scannedAt: "2026-12-17T10:00:00Z", cli: "ok", scanning: false, sharedSkillNames: [], entries: [],
+  agents: { codex: { skills: "ok", mcp: "ok" } } };
+const catalog: CapabilityCatalogView = {
+  agents: [{ id: "codex", chat: true }],
+  skills: [{ name: "browser", agents: ["codex"], source: "private source" }, { name: "docs", agents: [], source: "" }],
+  mcp: [{ name: "driver", agents: ["codex"], summary: "click on a page" }],
+};
+const settings: UiTestSettings = { ...UITEST_DEFAULTS, testers: [
+  { id: "browser", kind: "skill", on: true }, { id: "driver", kind: "mcp", on: true }, { id: "suite", kind: "command", on: false },
+] };
+let root: string;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "uitest-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, ".conductor", "teams"), { recursive: true });
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1, uitest: settings }));
+});
+
+async function pickTesters() {
+  await writeFile(join(root, ".conductor", "teams", "Web.team.json"), JSON.stringify({ version: 1, lead: { agent: "omp" },
+    roles: [{ agent: "codex", name: "QA", ui: { on: true, testers: ["browser", "orca-browser"] } }] }));
+}
+
+it("uses team file titles, names-only candidates, agent lists and command labels", async () => {
+  await pickTesters();
+  const view = await uiTestView(root, settings, scan, catalog, { ok: true, root, projectId: "p", revision: "1", live: false,
+    capabilities: { resultFile: false, runNow: false, runNowReason: "unauthorized" },
+    commands: [{ id: "suite", name: "End to end", scope: null, line: "private command", timeoutMinutes: 5,
+      options: { judge: "exit", resultFile: false }, last: null, running: null, usedBy: [] }] });
+  expect(view.commands).toEqual([{ id: "suite", name: "End to end", kind: "terminal" }]);
+  expect(view.skills).toEqual({ names: ["browser"] });
+  expect(view.mcp).toEqual({ names: ["driver"] });
+  expect(view.testers).toMatchObject([
+    { name: "Orca browser", usedBy: ["Web › QA"], offered: true }, { name: "Orca computer use", note: expect.stringContaining("Accessibility") },
+    { id: "browser", agents: ["codex"], usedBy: ["Web › QA"] }, { id: "driver", agents: ["codex"] },
+    { id: "suite", name: "End to end", offered: false },
+  ]);
+  expect(JSON.stringify(view)).not.toContain("private");
+});
+
+it("keeps independent failures null and uses the catalogue only when MCP scanning is off", async () => {
+  const off = { ...scan, agents: { codex: { skills: "unreadable", mcp: "off" } } } as const;
+  expect(await uiTestView(root, settings, off, catalog, null)).toMatchObject({ skills: null, commands: null, mcp: { names: ["driver"] } });
+  const failed = { ...scan, agents: { codex: { skills: "ok", mcp: "unreadable" } } } as const;
+  expect(await uiTestView(root, settings, failed, catalog, null)).toMatchObject({ skills: { names: ["browser"] }, mcp: null });
+  const absent = await uiTestView(root, UITEST_DEFAULTS, undefined, null, null);
+  expect(absent).toMatchObject({ skills: null, mcp: null, commands: null });
+  expect(absent.testers.map(t => t.id)).toEqual(["orca-browser", "orca-computer"]);
+});
+
+it("refuses removal, hiding and kind substitution when a team picks the tester during review", async () => {
+  const proposal = (value: UiTestSettings["testers"]) => ({ projectId: "p", revision: "rev", patches: [{ path: ["uitest", "testers"], value }] });
+  await checkTesterChange(root, proposal([]));
+  await pickTesters();
+  for (const value of [[], [{ id: "browser", kind: "mcp", on: true }], [{ id: "browser", kind: "skill", on: false }],
+    [...settings.testers, { id: "orca-browser", kind: "orca", on: false }]] satisfies UiTestSettings["testers"][]) {
+    await expect(checkTesterChange(root, proposal(value))).rejects.toThrow("A team uses this UI tester");
+  }
+});

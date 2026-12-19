@@ -39,6 +39,8 @@ import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, mar
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
+import { capabilityPlan } from "../src/shared/capabilities";
+import { UITEST_DEFAULTS, uiAdded, type UiTestSettings } from "../src/shared/uitest";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import type { SkillsScan } from "../src/shared/skills";
 import { checkTeam, type Team } from "../src/shared/team";
@@ -786,6 +788,9 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     expect(await call("capabilityCatalog")).toMatchObject({
       skills: [{ name: "available", source: "Tools", agents: ["claude"] }], mcp: [],
     });
+    expect(await call("uitest", selector)).toMatchObject({
+      settings: UITEST_DEFAULTS, testers: [{ id: "orca-browser" }, { id: "orca-computer" }], skills: { names: [] }, recordingAvailable: true,
+    });
     const mcpStatus = view.scan.agents.claude?.mcp;
     const mcpOff = mcpStatus === "off";
     if (!mcpOff) {
@@ -799,6 +804,7 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     expect(scans).toBe(2);
     expect(failed).toMatchObject({ scan: { agents: { claude: { skillsError: { kind: "unreadable" } } }, entries: [{ name: "available" }] }, problems: [] });
     expect(await call("capabilityCatalog")).toMatchObject({ unknownAgents: { skills: ["claude", "codex"] } });
+    expect(await call("uitest", selector)).toMatchObject({ skills: null, mcp: null });
     expect(failed.scan.agents.claude?.mcp).toBe(mcpStatus);
     const scanFile = join(home, ".orca-conductor", "skills-scan.json");
     const persistedScan = readFileSync(scanFile, "utf8");
@@ -2868,6 +2874,45 @@ describe("agent-team for terminals outside a team", () => {
 });
 
 describe("delegation through agent-team", () => {
+  it.each(["chat", "terminal"] as const)("matches panel capability lists on %s launch and re-reads them on reuse", async surface => {
+    const projectId = "ui-project";
+    const project = join(root, "project");
+    mkdirSync(join(project, ".conductor"), { recursive: true });
+    const host = vi.spyOn(fake.orca.host, "call").mockImplementation(async <T,>(method: string) =>
+      (method === "project.list" ? { projects: [{ id: projectId, path: project, hostId: "local" }] } : {}) as T);
+    onTestFinished(() => { host.mockRestore(); });
+    const session = { ...lead("delegation"), projectId };
+    const role = session.team.roles[1];
+    role.surface = surface;
+    role.ui = { on: true, testers: ["browser-skill", "chrome", "missing"] };
+    if (surface === "terminal") role.skills = { mode: "add", names: ["review"] };
+    role.mcp = { mode: "only", names: ["docs"] };
+    await store.setLead(session);
+    const settings: UiTestSettings = { ...UITEST_DEFAULTS, testers: [
+      { id: "browser-skill", kind: "skill", on: true }, { id: "chrome", kind: "mcp", on: true },
+    ] };
+    const delegate = async () => {
+      writeFileSync(join(project, ".conductor", "factory.json"), JSON.stringify({ version: 1, uitest: settings }));
+      const result = await shim("lead1", "delegate", { tasks: [{ role: role.name, task: "Check page" }] });
+      expect(result.isError, result.text).toBe(false);
+      return capabilityPlan(role, { skills: null, mcp: null, added: uiAdded(role, settings) });
+    };
+    const panel = await delegate();
+    const launch = fake.launched[0];
+    expect(launch.surface).toBe(surface);
+    expect(launch.prompt).toContain(`Skills for this role: use ${panel.skills.names.map(t => t.name).join(", ")} when`);
+    expect(launch.prompt).toContain(`Use only these MCP servers: ${panel.mcp.names.map(t => t.name).join(", ")}.`);
+    expect(launch.prompt).not.toContain("missing");
+    await shim(launch.terminalId, "report", { result: "Checked" });
+    fake.idle(launch.terminalId);
+    settings.testers[1].on = false;
+    const updated = await delegate();
+    expect(fake.launched).toHaveLength(1);
+    const followUp = fake.sent.findLast(row => row.terminalId === launch.terminalId)?.text;
+    expect(followUp).toContain(`Use only these MCP servers: ${updated.mcp.names.map(t => t.name).join(", ")}.`);
+    expect(followUp).toContain(`Skills for this role: use ${updated.skills.names.map(t => t.name).join(", ")} when`);
+    expect(followUp).not.toContain("chrome");
+  });
   it("starts members on their own agents and models, takes their reports, and gives them to the lead", async () => {
     await store.setLead(lead("delegation"));
     const status = await shim("lead1", "status");

@@ -8,6 +8,15 @@ const facts = { skills: [{ name: "review", agents: ["claude"] }], mcp: [{ name: 
 const team = () => TeamSchema.parse({ version: 1, lead: { agent: "claude" }, roles: [role] });
 
 describe("role capabilities", () => {
+  it.each(["own", "add", "only"] as const)("joins UI testers to %s without duplicate advice or enforcement", mode => {
+    const configured = mode === "own" ? role : { ...role, skills: { mode, names: ["review"] }, mcp: { mode, names: ["linear"] } };
+    const plan = capabilityPlan(configured, { ...facts, added: { skills: ["REVIEW", "browser"], mcp: ["LINEAR", "chrome"] } });
+    expect(plan.skills.names.map(n => n.name)).toEqual([mode === "own" ? "REVIEW" : "review", "browser"]);
+    expect(plan.mcp.names.map(n => n.name)).toEqual([mode === "own" ? "LINEAR" : "linear", "chrome"]);
+    expect(plan.skills).toMatchObject({ mode, level: "advice" });
+    expect(plan.mcp).toMatchObject({ mode, level: "advice" });
+    expect(capabilityPlan(configured, { ...facts, added: { skills: [], mcp: [] } })).toEqual(capabilityPlan(configured, facts));
+  });
   it("preserves old teams without capability keys and trims names", () => {
     expect(serializeTeam(team())).not.toMatch(/"(?:skills|mcp)"/);
     expect(RoleSchema.parse({ ...role, skills: { mode: "add", names: [" review "] } }).skills?.names).toEqual(["review"]);

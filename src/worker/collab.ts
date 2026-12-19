@@ -27,7 +27,9 @@ import { closableMembers, openRole, roleGate, waitingOnRole } from "../shared/ro
 import { skillStatus, type SkillsScan } from "../shared/skills";
 import { parseTeam, runtimeLabel, sessionsOf, startSummary, tabAliases, type Team } from "../shared/team";
 import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type WorkItem, type WorkItemVisit } from "../shared/work-items";
-import { defaultFactorySettings, type FactorySettings } from "../shared/factory-settings";
+import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
+import { capabilityPlan } from "../shared/capabilities";
+import { uiAdded } from "../shared/uitest";
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -324,6 +326,15 @@ function tabSpec(ctx: LeadContext, aliases: Record<string, string>, name: string
 
 const headerFor = (spec: MemberSpec) => (spec.formed ? P.roleHeader(spec) : "");
 
+async function withUiCapabilities(run: Run, spec: MemberSpec): Promise<MemberSpec> {
+  const { projectRoot } = await roleCheckLocation(run);
+  if (!projectRoot) throw new Error("Could not resolve the project for UI testing.");
+  const config = await readFactorySettings(projectRoot);
+  if (!config.ok) throw new Error(config.error.message);
+  const added = uiAdded(spec, resolveM6Settings(config.settings).uitest);
+  return { ...spec, capabilities: capabilityPlan(spec, { skills: null, mcp: null, added }) };
+}
+
 /** The roles of a run as prompts list them: its active members' roles, plus `extra`. */
 function rosterOf(ctx: LeadContext, run: Run, extra: readonly MemberSpec[] = []): RoleNote[] {
   const names = [...new Set([...run.members.filter((member) => !member.retired).map((member) => member.role), ...extra.map((spec) => spec.name)].map(key))];
@@ -403,12 +414,14 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   const leadId = run.leadAgentId;
   const valid = () => admitsAgentWork(run, ctx.lead);
   if (!valid()) throw new Error("The run is no longer admitting members.");
+  if (spec.ui?.on) spec = await withUiCapabilities(run, spec);
   const existing = await reusableMember(leadId, spec);
   if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
     // Through sendMember, so a reused member's dispatch stops speaking for its next turn: a typed new task leaves the
     // old dispatch settled, and reading it would finish the member before it started.
-    const sent = await sendMember(existing, prompt, valid);
+    const work = spec.capabilities ? `${prompt}\n\n${P.currentCapabilityAdvice(spec)}` : prompt;
+    const sent = await sendMember(existing, work, valid);
     if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
     const record = store.member(existing);
@@ -423,7 +436,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   const strictModel = !!run.roleRuntime?.[key(spec.name)];
   const model = spec.model && spec.agent === "pi" ? await resolveModel(spec.model) : spec.model;
   const launchedFor = { runId: run.id, runCreatedAt: run.createdAt, leadCreatedAt: ctx.lead.createdAt, launchId };
-  const skills = spec.skills?.names ?? [];
+  const skills = spec.capabilities?.skills.names.map(entry => entry.name) ?? spec.skills?.names ?? [];
   const scan = skills.length ? skillsSnapshot?.() ?? null : null;
   const skillsMissing = skills.filter((name) => skillStatus(scan, spec.agent, name) === "missing");
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort,
@@ -1780,7 +1793,13 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
           && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember)
           && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
-      const sent = await sendWhenIdle(agentId, P.assignmentPrompt(taken.run, task, spec ? headerFor(spec) : ""), 8, valid).catch(() => false);
+      let sent = false;
+      try {
+        const header = spec?.ui?.on ? P.currentCapabilityAdvice(await withUiCapabilities(taken.run, spec)) : spec ? headerFor(spec) : "";
+        sent = await sendWhenIdle(agentId, P.assignmentPrompt(taken.run, task, header), 8, valid);
+      } catch (error) {
+        orca().orca.log(`[conductor] could not assign ${task.id}: ${String(error)}`);
+      }
       if (sent) continue;
       const stale = !valid();
       await store.mutate(runId, (current) => {
@@ -3072,7 +3091,6 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!(await isIdleAgent(member.agentId, ctx.lead.workspaceId))) return fail(`${member.title} is still working: end your turn and send it once it has reported (the plugin tells you), so the message doesn't interrupt it. In team mode, a board post reaches it in its next command output.`);
       if (member.limit && (member.retired || memberLimitPending(member))) return fail(`${member.title} cannot receive messages while its usage limit is in effect.`);
       const spec = roleSpec(ctx, member.role, run);
-      const header = spec ? headerFor(spec) : "";
       if (run.mode === "team") {
         let posted = 0;
         const withPost = await store.mutate(run.id, (current) => {
@@ -3085,6 +3103,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (!sent) return leadMail(agent.id, fail(`${member.title} just started working; it gets your message with its next tool result.`));
         await store.mutate(run.id, (current) => markInbox(wakeMembers(current, [member.agentId], now()), member.agentId, Math.max(posted, unread.at(-1)?.seq ?? 0), now()));
       } else {
+        const header = spec?.ui?.on ? P.currentCapabilityAdvice(await withUiCapabilities(run, spec)) : spec ? headerFor(spec) : "";
         const sent = await sendIfIdle(member.agentId, P.delegationTaskPrompt(run, header ? `${header}\n\n${message}` : message)).catch(() => false);
         if (!sent) return leadMail(agent.id, fail(`${member.title} just started working: end your turn and send it once it has reported.`));
         await store.mutate(run.id, (current) => {
