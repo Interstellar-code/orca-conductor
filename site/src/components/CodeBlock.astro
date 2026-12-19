@@ -1,0 +1,19 @@
+---
+/** A command or file that people copy. `label` says what is copied, for screen readers; `prompt` shows a $ that is not copied. */
+interface Props {
+  code: string;
+  label: string;
+  prompt?: boolean;
+}
+
+const { code, label, prompt = false } = Astro.props;
+---
+
+<div class:list={["cd-code", { prompt }]} data-code>
+  <pre tabindex="0">{code}</pre>
+  <button type="button" class="js-only" data-copy><span aria-live="polite">Copy</span><span class="sr-only"> {label}</span></button>
+</div>
+
+<script>
+  import "../scripts/copy";
+</script>

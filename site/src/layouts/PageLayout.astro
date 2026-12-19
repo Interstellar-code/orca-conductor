@@ -1,0 +1,44 @@
+---
+/** A page of the site: sidebar, one sheet with header and pager, footer. */
+import BaseLayout from "./BaseLayout.astro";
+import Footer from "../components/Footer.astro";
+import PageHeader from "../components/PageHeader.astro";
+import Pager from "../components/Pager.astro";
+import SearchBox from "../components/SearchBox.astro";
+import SiteNav from "../components/SiteNav.astro";
+import ThemeToggle from "../components/ThemeToggle.astro";
+import { SITE } from "../site.config";
+
+interface Props {
+  title: string;
+  description: string;
+  path: string;
+  crumb?: string;
+  lead?: string;
+  toc?: { id: string; label: string }[];
+  header?: boolean;
+  pager?: boolean;
+  noindex?: boolean;
+  /** The docs page that covers this subject in detail. */
+  details?: { label: string; path: string };
+  /** All docs pages, given on the pages of the docs section. */
+  docs?: { label: string; path: string }[];
+}
+
+const { title, description, path, crumb, lead, toc = [], header = true, pager = true, noindex, details, docs } = Astro.props;
+const label = SITE.menu.flatMap((group) => group.entries).find((entry) => entry.path === path)?.label ?? (docs ? `Docs: ${title}` : title);
+const fullTitle = path === "/" ? `${SITE.name}: ${SITE.tagline}` : `${title} · ${SITE.name}`;
+---
+
+<BaseLayout title={fullTitle} description={description} path={path} noindex={noindex} searchTitle={label}>
+  <SiteNav slot="shell" path={path} sections={toc} docs={docs}>
+    <SearchBox slot="search" />
+    <ThemeToggle slot="foot" />
+  </SiteNav>
+  <div class="sheet">
+    {header && <PageHeader crumb={crumb} title={title} lead={lead} toc={toc} details={details} />}
+    <slot />
+    {pager && <Pager path={path} pages={docs && path !== "/docs/" ? [{ label: "Docs", path: "/docs/" }, ...docs] : undefined} />}
+  </div>
+  <Footer slot="footer" />
+</BaseLayout>

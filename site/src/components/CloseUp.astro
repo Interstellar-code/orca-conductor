@@ -1,0 +1,17 @@
+---
+/** One readable piece of the real product beside a short caption (the slot). */
+import type { ImageMetadata } from "astro";
+
+interface Props {
+  image: ImageMetadata;
+  alt: string;
+  title: string;
+}
+
+const { image, alt, title } = Astro.props;
+---
+
+<figure class="cd-closeup">
+  <div><img src={image.src} width={image.width} height={image.height} alt={alt} loading="lazy" /></div>
+  <figcaption><h3 class="cd-title">{title}</h3><p><slot /></p></figcaption>
+</figure>

@@ -1,0 +1,14 @@
+---
+/** Picks a moment of the night. `you` marks times that need the owner. */
+interface Props {
+  label: string;
+  steps: { time: string; you: boolean }[];
+  current: number;
+}
+
+const { label, steps, current } = Astro.props;
+---
+
+<div class="cd-steps js-only" role="group" aria-label={label} data-times>
+  {steps.map(({ time, you }, index) => <button type="button" class:list={{ you, past: index < current }} aria-pressed={index === current ? "true" : "false"}>{time}</button>)}
+</div>
