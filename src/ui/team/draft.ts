@@ -3,7 +3,7 @@
 // pretty JSON `serializeTeam` writes, keeping fields the editor doesn't know.
 import { SURFACES, type Surface } from "../../shared/agents";
 import { isTeamMode, type TeamMode } from "../../shared/modes";
-import { candidateHandle, TeamSchema, type Role, type Start, type Team } from "../../shared/team";
+import { candidateHandle, RoleSchema, TeamSchema, type Role, type Start, type Team } from "../../shared/team";
 
 export interface RuntimeDraft {
   agent: string;
@@ -21,6 +21,7 @@ export interface RoleDraft extends RuntimeDraft {
   skills?: Role["skills"];
   mcp?: Role["mcp"];
   fallback?: Role["fallback"];
+  ui?: Role["ui"];
 }
 
 export interface CandidateDraft extends RuntimeDraft {
@@ -89,6 +90,8 @@ export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
   const roles = listOf(raw.roles, lost, "roles").flatMap((entry, index): RoleDraft[] => {
     if (!isObject(entry)) return (lost.push(`roles.${index}`), []);
     const folders = listOf(entry.folders, lost, `roles.${index}.folders`).filter((folder): folder is string => typeof folder === "string" || (lost.push(`roles.${index}.folders`), false));
+    const ui = entry.ui === undefined ? undefined : RoleSchema.shape.ui.safeParse(entry.ui);
+    if (ui && !ui.success) lost.push(`roles.${index}.ui`);
     const saved = entry.fallback;
     let fallback: RoleDraft["fallback"];
     if (saved !== undefined) {
@@ -100,7 +103,7 @@ export function toDraft(raw: Obj): { team: TeamDraft; lost: string[] } {
       if (!fallback) lost.push(`roles.${index}.fallback`);
     }
     return [{ ...entry, name: text(entry.name, lost, `roles.${index}.name`), ...runtimeOf(entry, lost, `roles.${index}`), folders, instructions: text(entry.instructions, lost, `roles.${index}.instructions`),
-      ...(saved !== undefined && { fallback }) }];
+      ...(saved !== undefined && { fallback }), ...(ui && { ui: ui.data }) }];
   });
   const candidates = listOf(raw.candidates, lost, "candidates").flatMap((entry, index): CandidateDraft[] => {
     if (!isObject(entry)) return (lost.push(`candidates.${index}`), []);
@@ -136,7 +139,11 @@ export function decodeTeam(content: { kind: "text"; text: string } | { kind: str
 /** The draft as file text: `serializeTeam`'s format, the draft's own key order. A broken file is written back as it was. */
 export function encodeTeam(draft: Draft): { kind: "text"; text: string } {
   if (draft.kind === "broken") return { kind: "text", text: draft.text };
-  return { kind: "text", text: JSON.stringify(draft.team, null, 2) + "\n" };
+  const { team } = draft;
+  const output = team.roles.some(role => role.ui?.on === false)
+    ? { ...team, roles: team.roles.map(role => role.ui?.on === false ? { ...role, ui: undefined } : role) }
+    : team;
+  return { kind: "text", text: JSON.stringify(output, null, 2) + "\n" };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

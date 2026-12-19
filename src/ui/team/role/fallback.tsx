@@ -27,12 +27,12 @@ export function RoleFallback({ role, projectId, onChange }: { role: RoleDraft; p
   const agents = new Set(useAgentSuggestions());
   if (role.agent.trim()) agents.add(role.agent.trim());
   if (role.fallback) agents.add(role.fallback.agent);
-  const { value, error } = usePolled(projectId ?? "", () => call("factorySettings", projectId ? { projectId } : {}), 30_000);
+  const { value, error } = usePolled(projectId ?? null, () => call("factorySettings", { projectId }), 30_000);
   const view = !error && value?.ok ? value : null;
   const strategy = view?.memberLimitStrategy;
   const hint = strategy === "replace" ? t("editor.role.fallback.replace", { agent: role.agent.trim(), model: role.model?.trim() || "default" })
     : strategy === "lead-reassign" ? t("editor.role.fallback.reassign")
-    : error || value ? t("editor.role.fallback.unknown") : t("editor.role.fallback.loading");
+    : !projectId || error || value ? t("editor.role.fallback.unknown") : t("editor.role.fallback.loading");
   const own = !!role.fallback && usesModel(role, role.fallback);
   const label = t("editor.role.fallback.label");
   return <Field label={label} hint={<span id={id}>{own ? t("editor.role.fallback.own") : hint}</span>}>

@@ -30,6 +30,7 @@
     - tablist:
       - tab "Chat (GUI)" [disabled] [selected]
       - tab "Terminal (CLI)" [disabled]
+    - paragraph: The lead uses whatever Claude has installed on this Mac. Stage skills reach it through its brief.
     - heading "Fixed roles 3" [level=2]
     - paragraph: Members with a set job and set folders. The lead starts them when a request needs them.
     - article:
@@ -63,7 +64,9 @@
       - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
-      - text: Folders web/src web/public
+      - text: UI testing
+      - switch "UI testing" [disabled]
+      - text: Off Folders web/src web/public
       - textbox "Folders" [disabled]:
         - /placeholder: Add another…
       - text: "Where it works. Empty: the whole project. Starts when"
@@ -104,7 +107,9 @@
       - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: codex loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
-      - text: Folders api
+      - text: UI testing
+      - switch "UI testing" [disabled]
+      - text: Off Folders api
       - textbox "Folders" [disabled]:
         - /placeholder: Add another…
       - text: "Where it works. Empty: the whole project. Starts when"
@@ -145,7 +150,9 @@
       - switch "Assign MCP servers" [disabled]: Own setup
       - paragraph: "Off: claude loads its own MCP servers. This switch adds nothing and holds nothing back."
       - paragraph: Orca could not list mcp servers; names are not checked.
-      - text: Folders
+      - text: UI testing
+      - switch "UI testing" [disabled]
+      - text: Off Folders
       - textbox "Folders" [disabled]:
         - /placeholder: Add a folder, Enter or comma to add
       - text: "Where it works. Empty: the whole project. Starts when"

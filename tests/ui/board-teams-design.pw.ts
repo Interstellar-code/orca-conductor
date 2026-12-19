@@ -106,6 +106,7 @@ test("the lead, a role and a candidate each open the side panel", async ({ page 
   await expect(role).toContainText("FIXED ROLE");
   await expect(role.getByRole("switch", { name: "Assign skills" })).toBeVisible();
   await expect(role.getByRole("switch", { name: "Assign MCP servers" })).toBeVisible();
+  await expect(role.getByRole("switch", { name: "UI testing" })).not.toBeChecked();
   await expect(role.getByRole("button", { name: "Duplicate" })).toBeVisible();
   await expect(role.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
   await expectLook(page, role, "teams-design-panel-role.png");
@@ -116,6 +117,7 @@ test("the lead, a role and a candidate each open the side panel", async ({ page 
   await page.getByRole("button", { name: "+ Add candidate" }).click();
   const candidate = page.getByRole("dialog", { name: "Edit candidate" });
   await expect(candidate).toContainText("CANDIDATE");
+  await expect(candidate.getByRole("switch", { name: "UI testing" })).toHaveCount(0);
   await expect(candidate.getByLabel("When to add it")).toBeVisible();
   await expectLook(page, candidate, "teams-design-panel-candidate.png");
   await candidate.getByRole("button", { name: "Close" }).click();

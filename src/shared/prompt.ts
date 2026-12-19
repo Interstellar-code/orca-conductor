@@ -10,14 +10,16 @@ const T = LEAD_TOOLS;
 const M = MEMBER_TOOLS;
 
 /** A role as prompts need it: a fixed role of the team, or one the lead formed from a candidate. */
-export type RoleNote = Pick<Role, "name" | "folders" | "instructions"> & Partial<Pick<Role, "agent" | "surface" | "skills" | "mcp">>;
+export type RoleNote = Pick<Role, "name" | "folders" | "instructions"> & Partial<Pick<Role, "agent" | "surface" | "skills" | "mcp" | "ui">> & {
+  capabilities?: { skills: CapabilityPlan; mcp: CapabilityPlan };
+};
 
 function capabilityLines(role: RoleNote): string[] {
-  const plan = capabilityPlan({ ...role, agent: role.agent ?? "" }, { skills: null, mcp: null });
+  const plan = role.capabilities ?? capabilityPlan({ ...role, agent: role.agent ?? "" }, { skills: null, mcp: null });
   const line = (label: string, setting: CapabilityPlan): string => {
     if (setting.level !== "advice" || !setting.names.length) return "";
     const names = setting.names.map((entry) => entry.name).join(", ");
-    return setting.mode === "add"
+    return setting.mode !== "only"
       ? `${label[0].toUpperCase()}${label.slice(1)} for this role: use ${names} when they fit your task.`
       : `Use only these ${label}: ${names}. Do not load or call other ${label}.`;
   };
@@ -209,6 +211,10 @@ export function memberSystemPrompt(team: Team, role: RoleNote): string {
     `You reach the team only through the \`${TEAM_BIN}\` command on your PATH (\`${TEAM_BIN} <command> '<json>'\`, or the JSON on stdin; \`${TEAM_BIN} help\` lists the commands). Messages for you are added to the output of any ${TEAM_BIN} command you run.`,
     `Each message from the lead says what kind of run it is: a delegation task, which you do alone and finish with \`${M.report}\`, or a team run with a shared task board and message board, which you use through \`${M.read}\`, \`${M.task}\`, \`${M.post}\` and \`${M.claim}\`.`,
   ].filter(Boolean).join("\n");
+}
+
+export function currentCapabilityAdvice(role: RoleNote): string {
+  return ["These current role capabilities replace any earlier UI tester advice.", ...capabilityLines(role)].join(" ");
 }
 
 /** Repeats a formed role's notes in a task message. */

@@ -16,6 +16,8 @@ import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacit
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 import { commandRoute, commandNow } from "./board-commands-fixtures";
 import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
+import { fakeBoardUiTest } from "./fake-board-uitest";
+import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
 import { manualCommandRow, runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
@@ -76,7 +78,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
-  if (commandsRoute || runCommandScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
+  const uiScene = requested?.startsWith("uitest");
+  if (commandsRoute || runCommandScene || uiScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
   const openedAt = Date.now();
   const commandRequests = window.__commandRequests = [];
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
@@ -233,13 +236,20 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let releaseSkillsRescan;
   const roleAgent = scenario === "role-agent-changed-missing" ? "codex" : "claude";
   const pickerRole = requested === "picker-links-role-start";
+  const uiTeam = /^(role|page|wizard)-ui/.test(requested) || requested === "uitest-mark-unlisted" || requested === "uitest-usage-incomplete";
+  if (uiTeam) skillsView.scan.entries.push(
+    { kind: "skill", name: "webapp-testing", agents: ["claude"], source: "personal" },
+    { kind: "mcp", name: "playwright", agents: ["claude", "codex", "gemini"], source: "project" },
+  );
   const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) => index !== 0 || !entry.team ? entry : { ...entry, team: { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
+  const skillsTeams = uiTeam || pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) =>
+    index !== 0 || !entry.team ? entry : { ...entry, team: uiTeam ? uiTeamFixture(requested, entry.team) :
+      { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
   let teamsLoading = scenario === "teams-loading";
   let teamUsageUnavailable = scenario === "teams-usage-unavailable";
@@ -268,9 +278,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     observer.observe(document.getElementById("root"), { childList: true, subtree: true });
   }
-  const notifyRoute = runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
+  const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
   const commandHost = commandsRoute ? fakeBoardCommands(requested, settingsFor(workstreamProject.projectId), {
     flows: requested === "commands-unreadable-flow" ? [{ id: "broken", flow: null }] : workstreams().flows,
     teams: teamFiles,
@@ -353,6 +364,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
           return { ok: true, menu: runCommandScene.menu };
         }
+        if (uiHost) {
+          const answer = uiHost(name, input);
+          if (answer !== undefined) return answer;
+        }
+        if (name === "api.uitest" && requested === "page-ui-error") throw new Error("Cannot read testers.");
+        if (name === "api.uitest") return uiFixture(requested ?? "uitest-defaults");
         const commandCall = commandMethods.has(name);
         if (commandCall || input?.command) commandRequests.push({ name, input });
         if (commandCall && window.__commandsWorker) return window.__commandsWorker(name, input);
@@ -418,7 +435,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             emit("changed", { runs: [] });
             return input?.projectId ? skillsView : { ...skillsView, givenTo: {}, problems: [], entries: skillsView.scan.entries };
           }
-          case "api.capabilityCatalog": return capabilityCatalog({ installedAgents: async () => ["claude", "codex", "gemini", "opencode", "omp"] }, skillsView.scan);
+          case "api.capabilityCatalog": return requested === "uitest-mark-unlisted" ? { agents: [], skills: null, mcp: null }
+            : capabilityCatalog({ installedAgents: async () => ["claude", "codex", "gemini", "opencode", "omp"] }, skillsView.scan);
           case "api.workstreamDraft": {
             if (window.__requestWorkstreamDraft) return window.__requestWorkstreamDraft(input);
             const key = `fake.workstreamDraft/${input.projectId}`;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { TeamSchema, parseTeam, serializeTeam, startOf, startSummary, usesStart, renameRoleInStarts, removeRoleFromStarts } from "../src/shared/team";
+import { TeamSchema, parseTeam, serializeTeam, startOf, startSummary, usesStart, renameRoleInStarts, removeRoleFromStarts, tabAliases } from "../src/shared/team";
 
 describe("an old team file with a language", () => {
   it("still parses, and the key is dropped", () => {
@@ -44,6 +44,44 @@ const base = {
   roles: ["fixer", "tester", "reviewer"].map((name) => ({ name, agent: "the assistant" })),
   candidates: [],
 };
+
+describe("fixed role UI testing", () => {
+  const ui = { on: true, testers: [" orca-browser ", "e2e", "chrome"] };
+  const withUi = (value: unknown) => ({ ...base, roles: [base.roles[0], { ...base.roles[1], ui: value }] });
+
+  it("trims picks, preserves the version and omits disabled drafts without mutating them", () => {
+    const team = TeamSchema.parse(withUi(ui));
+    const saved = JSON.parse(serializeTeam(team));
+    expect(saved.version).toBe(1);
+    expect(saved.roles[0]).not.toHaveProperty("ui");
+    expect(saved.roles[1].ui).toEqual({ on: true, testers: ["orca-browser", "e2e", "chrome"] });
+    expect(TeamSchema.parse(saved)).toEqual(team);
+    for (const disabled of [{ on: false }, { ...ui, on: false }]) {
+      const draft = TeamSchema.parse(withUi(disabled));
+      expect(serializeTeam(draft)).toBe(serializeTeam(TeamSchema.parse(withUi(undefined))));
+      expect(draft.roles[1].ui?.testers).toEqual("testers" in disabled ? saved.roles[1].ui.testers : []);
+    }
+  });
+
+  it.each([{ testers: [" "] }, { testers: ["a", " A "] }, { testers: ["a", "b", "c", "d"] }])(
+    "reports invalid picks at the list: $testers", ({ testers }) => {
+      expect(TeamSchema.safeParse(withUi({ on: true, testers })).error?.issues[0].path).toEqual(["roles", 1, "ui", "testers"]);
+    });
+
+  it("rejects missing on, unknown fields, and UI testing outside fixed roles", () => {
+    for (const input of [withUi({ testers: [] }), withUi({ ...ui, extra: true }),
+      { ...base, lead: { ...base.lead, ui } }, { ...base, candidates: [{ agent: "codex", ui }] }]) {
+      expect(TeamSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("isolates either position in a shared runtime only when enabled", () => {
+    const team = TeamSchema.parse(withUi(ui));
+    expect(tabAliases(team)).toEqual({});
+    expect(tabAliases({ roles: [...team.roles].reverse() })).toEqual({});
+    expect(tabAliases(TeamSchema.parse(withUi({ ...ui, on: false })))).toEqual({ tester: "fixer" });
+  });
+});
 
 describe("role fallback schema and serialization", () => {
   const fallback = { agent: "claude", model: "sonnet-5.5" };

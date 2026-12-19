@@ -1,0 +1,7 @@
+- heading "UI testing · 1" [level=3]
+- button "Edit UI testing · 1"
+- img
+- strong: tester
+- text: missing-browser
+- paragraph: /Tests http:\/\/localhost:\d+\. Screenshots go to the run report and the approval card\./
+- paragraph: "tester: UI tester missing-browser is not offered in Settings › UI testing."

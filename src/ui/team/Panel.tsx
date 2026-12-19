@@ -3,7 +3,7 @@
 // edited, including a role's skills, MCP servers and start condition.
 import { useState } from "react";
 import { CHAT_OFFERED, surfaceOf, type Surface } from "../../shared/agents";
-import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../shared/capabilities";
+import { agentChangeNote, type CapabilityFacts } from "../../shared/capabilities";
 import type { SkillsScan } from "../../shared/skills";
 import { candidateHandle, type Start } from "../../shared/team";
 import { t } from "../i18n";
@@ -11,7 +11,7 @@ import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../ki
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
 import { cleanRuntime, withRoleFallback, withRoleRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
 import { RoleFallback } from "./role/fallback";
-import { RoleCommands, type OpenCommands } from "./RoleFields";
+import { RoleCommands, UiTestingField, useRolePlan, type OpenCommands } from "./RoleFields";
 import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
@@ -47,7 +47,7 @@ function CapabilityRow({ kind, role, facts, warnings, onChange }: {
   const [saved, setSaved] = useState(() => role[kind] ?? { mode: "add" as const, names: [] });
   const [text, setText] = useState("");
   const setting = role[kind];
-  const plan = capabilityPlan(role, facts)[kind];
+  const { plan, own, tools } = useRolePlan(role, facts, kind);
   const title = kind === "skills" ? "Skills" : "MCP servers";
   const singular = kind === "skills" ? "skill" : "MCP server";
   const limit = kind === "skills" ? 3 : 4;
@@ -71,7 +71,7 @@ function CapabilityRow({ kind, role, facts, warnings, onChange }: {
         options={[{ value: "add", label: "Add to its own" }, { value: "only", label: "Only these" }]}
       />
       <div className="tz-chips">
-        {plan.names.map((entry) => <span key={entry.name} className={`tz-chip${entry.usable ? "" : " tz-chip-bad"}`} title={entry.reason}>
+        {own.map((entry) => <span key={entry.name} className={`tz-chip${entry.usable ? "" : " tz-chip-bad"}`} title={entry.reason}>
           {kind === "mcp" ? `⧉ ${entry.name}` : entry.name}
           <button type="button" aria-label={`Remove ${singular} ${entry.name}`} onClick={() => onChange({ ...role, [kind]: { ...setting, names: setting.names.filter((item) => item !== entry.name) } })}>×</button>
         </span>)}
@@ -87,6 +87,7 @@ function CapabilityRow({ kind, role, facts, warnings, onChange }: {
       </div>
       <p className="tz-hint">{plan.mode === "add" ? "The member keeps everything it has and is told to use these." : plan.level === "enforced" ? "Only these are held at launch." : `Told to use only these, but ${role.agent} has no launch setting to hold the others back: not enforced.`}{kind === "mcp" ? " The team file keeps server names only; commands, URLs and sign-ins stay in Orca." : ""}</p>
     </> : <p className="tz-hint">Off: {role.agent} loads its own {kind === "skills" ? "skills" : "MCP servers"}. This switch adds nothing and holds nothing back.{options ? ` ${options.length} found by Orca.` : options === null ? ` Orca could not list ${kind === "skills" ? "skills" : "MCP servers"}; names are not checked.` : ""}</p>}
+    {tools}
     {warnings ? <p className="tz-hint tz-hint-warn">{warnings}</p> : null}
   </div>;
 }
@@ -173,6 +174,7 @@ export function RolePanel(props: PanelProps) {
         <RoleFallback role={panel.draft} projectId={projectId} onChange={(fallback) => onChange(withRoleFallback(panel.draft, fallback))} />
         <CapabilityRow kind="skills" role={panel.draft} facts={facts} warnings={warnings?.skills} onChange={onChange} />
         <CapabilityRow kind="mcp" role={panel.draft} facts={facts} warnings={warnings?.mcp} onChange={onChange} />
+        <UiTestingField role={panel.draft} onChange={onChange} />
         <div className="tz-field">
           <span className="tz-label">Folders</span>
           <FolderChips folders={panel.draft.folders} onChange={(folders) => onChange({ ...panel.draft, folders })} />

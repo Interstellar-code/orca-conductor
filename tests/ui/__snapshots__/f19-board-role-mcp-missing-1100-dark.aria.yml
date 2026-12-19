@@ -38,7 +38,9 @@
     - option "+ MCP server" [selected]
   - paragraph: "Told to use only these, but claude has no launch setting to hold the others back: not enforced. The team file keeps server names only; commands, URLs and sign-ins stay in Orca."
   - paragraph: ⚠ codegraph is turned off for Claude in Orca. A member started with this role runs without it.
-  - text: Folders src/
+  - text: UI testing
+  - switch "UI testing"
+  - text: Off Folders src/
   - button "Remove src/"
   - textbox "Folders":
     - /placeholder: Add another…

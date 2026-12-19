@@ -81,6 +81,13 @@ export const RoleSchema = RuntimeSchema.extend({
     }
     return { agent, model };
   }).optional(),
+  ui: z.strictObject({
+    on: z.boolean(),
+    testers: z.array(z.string().trim()).max(3)
+      .refine(ids => ids.every(Boolean), "Tester ids must not be empty.")
+      .refine(ids => new Set(ids.map(id => id.toLowerCase())).size === ids.length, "Duplicate tester id.")
+      .default([]),
+  }).optional(),
 }).superRefine((role, ctx) => {
   if (role.fallback?.agent === role.agent && role.fallback.model === (role.model ?? "default")) {
     ctx.addIssue({ code: "custom", path: ["fallback"], message: "Choose a fallback different from the role's own model." });
@@ -92,6 +99,7 @@ export const RoleSchema = RuntimeSchema.extend({
  * candidate is not a role: the lead decides who does what from the descriptions.
  */
 export const CandidateSchema = RuntimeSchema.extend({
+  ui: z.never().optional(),
   /** A short handle the lead picks it by; derived from the model or agent when left empty. */
   name,
   /** What it is good at and suited for, its cost or speed, and work it must not be given. */
@@ -142,7 +150,7 @@ export const TeamSchema = z
     goal: z.string().default(""),
     /** How the lead runs a request: a fixed collaboration mode, "auto" to pick one per request, or "none". */
     mode: z.enum(TEAM_MODES).default("auto"),
-    lead: RuntimeSchema,
+    lead: RuntimeSchema.extend({ ui: z.never().optional() }),
     /** Fixed roles. May be empty when the team has candidate members. */
     roles: z.array(RoleSchema).default([]),
     /** The pool of models the lead gives work to by their descriptions. */
@@ -194,11 +202,14 @@ export function parseTeam(text: string): ParseResult {
 
 export function serializeTeam(team: Team): string {
   const version = usesStart(team) ? 2 : 1;
-  const roles = team.roles.some((role) => role.start?.kind === "lead")
+  const omitDefaults = (role: Role) => role.start?.kind === "lead" || role.ui?.on === false;
+  const roles = team.roles.some(omitDefaults)
     ? team.roles.map((role) => {
-        if (role.start?.kind !== "lead") return role;
-        const { start, ...rest } = role;
-        return rest;
+        if (!omitDefaults(role)) return role;
+        const saved = { ...role };
+        if (saved.start?.kind === "lead") delete saved.start;
+        if (saved.ui?.on === false) delete saved.ui;
+        return saved;
       })
     : team.roles;
   const canonical = version === team.version && roles === team.roles ? team : { ...team, version, roles };
@@ -269,7 +280,7 @@ export function tabAliases(team: Pick<Team, "roles" | "sessions">): Record<strin
   const aliases: Record<string, string> = {};
   const leaders = new Map<string, string>();
   for (const role of team.roles) {
-    if (role.ownTab || (role.start && role.start.kind !== "lead") || role.skills || role.mcp) continue;
+    if (role.ownTab || (role.start && role.start.kind !== "lead") || role.skills || role.mcp || role.ui?.on) continue;
     const runtime = JSON.stringify([role.agent, role.model ?? "", role.effort ?? "", role.surface ?? ""]);
     const leader = leaders.get(runtime);
     if (leader) aliases[role.name.trim().toLowerCase()] = leader;

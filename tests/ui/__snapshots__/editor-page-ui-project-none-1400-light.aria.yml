@@ -1,0 +1,5 @@
+- group "Project":
+  - strong: Project
+  - status: No local projects are available.
+  - button "Retry"
+  - text: For UI testers, Commands and fallback settings in this editor.

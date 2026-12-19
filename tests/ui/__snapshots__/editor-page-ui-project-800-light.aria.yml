@@ -1,0 +1,7 @@
+- group "Project":
+  - strong: Project
+  - combobox "Project":
+    - option "Choose a project…" [disabled] [selected]
+    - option "proj · p1"
+    - option "web-app · p2"
+  - text: For UI testers, Commands and fallback settings in this editor.

@@ -174,6 +174,10 @@
 .te-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 34px; padding: 4px 6px; border: 1px solid var(--input); border-radius: 8px; background: var(--bg); cursor: text; transition: border-color .12s, box-shadow .12s; }
 .te-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 3px 0 8px; border-radius: 6px; max-width: 100%; font-size: 12px; background: color-mix(in srgb, var(--tone, var(--primary)) 11%, transparent); border: 1px solid color-mix(in srgb, var(--tone, var(--primary)) 26%, transparent); }
 .te-chip > svg { color: var(--tone, var(--primary)); }
+.te-chip.te-ui-chip { padding-inline: 8px; }
+.te-ui-summary { margin-bottom: 20px; }
+.te-ui-chip > span:first-child, .tz-ui-added > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.te-ui-chip > span + span, .tz-ui-added > span + span { flex: none; white-space: nowrap; }
 .te-chip > .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .te-chip.empty { border-color: var(--bad); }
 .te-capability { display: grid; gap: 8px; min-width: 0; }

@@ -1,4 +1,5 @@
 import { PRESET_TEAMS } from "../../shared/preset-teams";
+import { uiRoles, type UiTestSettings } from "../../shared/uitest";
 import { blankTeam, candidateHandle, runtimeLabel, teamFromPreset, teamTitle, type Preset } from "../../shared/team";
 import { newCandidate, type CandidateDraft, type RoleDraft, type RuntimeDraft, type TeamDraft } from "./draft";
 import { t } from "../i18n";
@@ -13,12 +14,14 @@ export const STEPS = [
   { id: "lead", value: (team: TeamDraft) => team.lead },
   { id: "roles", value: (team: TeamDraft) => team.roles, visible: withMembers },
   { id: "cands", value: (team: TeamDraft) => team.candidates, visible: withMembers },
+  { id: "uitest", value: (team: TeamDraft) => uiRoles(team).map(role => role.ui),
+    visible: ({ mode, roles }: Pick<TeamDraft, "mode"> & Partial<Pick<TeamDraft, "roles">>) => !!roles && uiRoles({ mode, roles }).length > 0 },
   { id: "review" },
 ] as const;
 
 export type WizardStep = (typeof STEPS)[number]["id"];
 
-export function stepsFor(team: Pick<TeamDraft, "mode">): WizardStep[] {
+export function stepsFor(team: Pick<TeamDraft, "mode"> & Partial<Pick<TeamDraft, "roles">>): WizardStep[] {
   return STEPS.filter((step) => !("visible" in step) || step.visible(team)).map((step) => step.id);
 }
 
@@ -51,8 +54,8 @@ export function presetNameProblem(name: string, taken: readonly string[]): strin
 }
 
 /** Page validity comes from the schema. A legacy empty goal is a warning, not a bad file. */
-export function problemsOf(team: TeamDraft): Check {
-  const check = checkDraft(team);
+export function problemsOf(team: TeamDraft, settings?: UiTestSettings): Check {
+  const check = checkDraft(team, null, settings);
   for (const issue of check.issues) {
     if (issue.field === "mode" && issue.level === "warning") {
       issue.message = "None starts no members, so the fixed roles are not used.";
@@ -67,6 +70,13 @@ export function problemsOf(team: TeamDraft): Check {
 
 /** Materialize the required dormant member only in the saved version of a solo team. */
 export function teamForSave(team: TeamDraft): TeamDraft {
+  if (team.roles.some(role => role.ui?.on === false)) {
+    return { ...team, roles: team.roles.map(role => {
+      if (role.ui?.on !== false) return role;
+      const { ui, ...saved } = role;
+      return saved;
+    }) };
+  }
   if (team.mode !== "none" || team.roles.length || team.candidates.length) return team;
   const candidate = { ...newCandidate(team), model: team.lead.model, effort: team.lead.effort };
   return { ...team, candidates: [{ ...candidate, name: candidateHandle(candidate) }] };
@@ -83,6 +93,10 @@ interface WizardValidation {
 const FIELD_STEP: Record<string, WizardStep> = { name: "start", goal: "goal", mode: "collab", lead: "lead", roles: "roles", candidates: "cands" };
 
 export function stepProblem(step: WizardStep, team: TeamDraft, { fileName, taken = [], saved }: WizardValidation): string {
+  if (step === "uitest") {
+    const missing = uiRoles(team).find(role => !role.ui.testers.length);
+    return missing ? t("board.teams.ui.pick", { role: missing.name }) : "";
+  }
   if (step === "start" || step === "review") {
     const nameProblem = fileNameProblem(fileName, taken, saved !== undefined)
       || (!saved && !team.name.trim() ? "Give the team a name." : "");

@@ -1,0 +1,55 @@
+- group:
+  - button "← Teams"
+  - heading "Edit team" [level=2]
+  - code: .conductor/teams/plan-build.team.json
+  - text: unsaved changes
+  - button "Cancel"
+  - list "Team setup steps":
+    - listitem:
+      - button "1 Name"
+    - listitem:
+      - button "2 Goal"
+    - listitem:
+      - button "3 Collaboration"
+    - listitem:
+      - button "4 Lead"
+    - listitem:
+      - button "5 Fixed roles changed"
+    - listitem:
+      - button "6 Candidates optional"
+    - listitem:
+      - button "7 Review"
+  - heading "Review" [level=3]
+  - paragraph: Check your changes, then save.
+  - heading "Name" [level=4]
+  - button "Edit Name"
+  - paragraph:
+    - strong: Build
+  - heading "Goal" [level=4]
+  - button "Edit Goal"
+  - paragraph: Implement the requested change.
+  - heading "Collaboration" [level=4]
+  - button "Edit Collaboration"
+  - paragraph: Team
+  - heading "Lead" [level=4]
+  - button "Edit Lead"
+  - img
+  - strong: lead
+  - text: claude/claude-opus-5-5 · medium Chat
+  - heading "Fixed roles · 2" [level=4]
+  - text: changed
+  - button "Edit Fixed roles · 2"
+  - img
+  - strong: tester
+  - text: claude/sonnet · medium src/ui
+  - paragraph: Check the UI in the browser.
+  - img
+  - strong: reviewer
+  - text: claude/claude-fable-5-2 · max
+  - paragraph: Check correctness and regression coverage.
+  - heading "Candidates · 0" [level=4]
+  - button "Edit Candidates · 0"
+  - paragraph: None.
+  - text: Step 7 of 7
+  - button "← Back"
+  - button "Save changes"
