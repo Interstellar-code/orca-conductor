@@ -31,7 +31,7 @@ export function resolvePoint(point: string, settings: FactorySettings) {
 }
 
 const removed = "[removed]";
-const pathStart = /(?<![\w./-])([+-](?=\/)|-[a-z](?=\/))?(?:file:\/\/\/|\/(?=[^\s/])|~(?=[\w.-]*\/|\s|$)|\$\{?HOME\}?|[a-z]:\\|\\\\|(?:[\w.-]+\/)*\.\.\/)/gi;
+const pathStart = /(?<![\w./-])([+-](?=\/)|-(?:isystem|iquote|idirafter|include|imacros|[a-z])(?=\/))?(?:file:\/\/[^/\s"'`]*\/|(?<!:)\/\/(?=\S)|\/(?=[^\s/])|~(?=[\w.-]*\/|\s|$)|\$\{?HOME\}?|[a-z]:\\|\\\\|(?:[\w.-]+\/)*\.\.\/)/gi;
 const parents = /(?:^|\/)\.\.(?:\/|$)/;
 export type JevRequest = Pick<JevQuestion, "text" | "choices" | "fields">;
 
@@ -89,6 +89,8 @@ export function buildJevRequest(q: JevQuestion, username?: string): JevRequest |
   const user = username ?? /^\/(?:Users|home)\/([^/]+)/.exec(root)?.[1];
   function scrub(value: string) {
     const text = value
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-_]/g, "")
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#<>"'`@]+@[^\s<>"'`]+/gi, removed)
       .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, removed)
       .replace(/data:(?:image|video|audio)\/\S+/gi, removed)
       .replace(/\b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA|eyJ|npm_|glpat-|AIza)[\w.+/=-]+/g, removed)

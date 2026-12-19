@@ -80,6 +80,16 @@ it("checks each path in a line, including diff signs, flags and ambiguous quotes
   expect(buildJevRequest({ ...question, point: "docscheck", fields: { diff } })?.fields.diff)
     .toBe(pairs.map(([, output]) => output).join("\n"));
 });
+it("scrubs URLs with userinfo, local file URLs, and paths or credentials in terminal output", () => {
+  const output = [
+    "postgres://admin:fixture-pass@db.invalid/app", "https://bob:fixture-pass@example.invalid/x",
+    "\x1b[31m/Users/other/Acme/x\x1b[0m", "gl\x1b[31mpat-FixturePrefixABC\x1b[0m",
+    "file://localhost/Users/other/Acme/x", "//Users/other/Acme/x", "cc -isystem/Users/other/Acme/include",
+    "https://example.invalid/docs", "src/home/x.ts",
+  ].join("\n");
+  expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
+    .toBe([...Array(6).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs", "src/home/x.ts"].join("\n"));
+});
 it("snapshots validated choices rather than retaining the caller's array", () => {
   const choices = ["yes", "no"];
   const request = buildJevRequest({ ...question, point: "route", fields: { title: "issue" }, choices });
