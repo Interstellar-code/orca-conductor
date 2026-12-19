@@ -1,0 +1,14 @@
+{
+  "model": "jev-latest",
+  "state": "The sky is blue on a clear day.",
+  "questions": {
+    "color": {
+      "type": "choice",
+      "instructions": "What color is the sky in this statement?",
+      "criteria": {
+        "blue": "Blue",
+        "green": "Green"
+      }
+    }
+  }
+}

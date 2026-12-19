@@ -1,0 +1,52 @@
+{
+  "spec": {
+    "url": "https://api.typesafe.ai/openapi.json",
+    "version": "0.2.0",
+    "read": "2026-12-17"
+  },
+  "request": {
+    "model": "jev-latest",
+    "state": "The sky is blue on a clear day.",
+    "questions": {
+      "color": {
+        "type": "choice",
+        "instructions": "What color is the sky in this statement?",
+        "criteria": {
+          "blue": "Blue",
+          "green": "Green"
+        }
+      }
+    }
+  },
+  "response": {
+    "model": "jev-1.14.0",
+    "answers": {
+      "color": {
+        "type": "choice",
+        "choice": "blue",
+        "confidence": 0.7,
+        "probabilities": {
+          "blue": 0.8,
+          "green": 0.2
+        }
+      }
+    },
+    "usage": {
+      "input_tokens": 120,
+      "output_tokens": 12
+    }
+  },
+  "error422": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "loc": ["body", "questions", "color", "criteria"],
+          "msg": "Field required",
+          "type": "missing",
+          "input": "{\"type\":\"choice\"}"
+        }
+      ]
+    }
+  }
+}
