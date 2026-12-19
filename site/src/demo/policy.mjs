@@ -35,7 +35,7 @@ export const ALLOWED = {
       "workstreamImpact", "boardTeams", "boardTeamRead", "capabilityCatalog", "installedAgents", "agentModels", "commands",
       "boardRuns", "boardRunDetail", "runCommandStatus", "canReviewStop", "boardActivity", "runs", "digest",
       "archiveRuns", "archiveDetail", "fallbackChains", "notifications", "digestRows", "intakeAutomations", "routing",
-      "archiveRetention"),
+      "archiveRetention", "uitest"),
     "api.boardInbox": action("checkAdd", "checkSend"),
     // View choices; the drawing is kept only in this page
     ...names("panelScope", "boardOverviewTip"),

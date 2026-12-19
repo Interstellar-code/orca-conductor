@@ -20,7 +20,7 @@ const READS = {
     "workstreamImpact", "boardTeams", "boardTeamRead", "capabilityCatalog", "installedAgents", "agentModels", "commands",
     "boardRuns", "boardRunDetail", "runCommandStatus", "canReviewStop", "boardActivity", "runs", "digest",
     "archiveRuns", "archiveDetail", "fallbackChains", "notifications", "digestRows", "intakeAutomations", "routing",
-    "archiveRetention", "panelScope", "boardOverviewTip"],
+    "archiveRetention", "uitest", "panelScope", "boardOverviewTip"],
 };
 const BY_INPUT = {
   sidebar: ["settingsReview", "workstreamReview", "inboxReview", "bulkFactoryReview", "pendingCommandRun"],
