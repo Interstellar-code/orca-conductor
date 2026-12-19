@@ -1,0 +1,62 @@
+---
+import { getEntry } from "astro:content";
+import CellGrid from "../components/CellGrid.astro";
+import CodeBlock from "../components/CodeBlock.astro";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import { TEAMS } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "teams"))!.data;
+const teamFile = [
+  "{",
+  '  "version": 1,',
+  '  "name": "Web team",',
+  '  "mode": "team",',
+  '  "lead": { "agent": "claude", "model": "claude-opus-5-5", "surface": "chat" },',
+  '  "roles": [',
+  "    {",
+  '      "name": "builder",',
+  '      "agent": "claude",',
+  '      "model": "claude-sonnet-5-5",',
+  '      "surface": "terminal",',
+  '      "folders": ["src/"],',
+  '      "instructions": "Build the tasks you are given."',
+  "    }",
+  "  ],",
+  '  "candidates": []',
+  "}",
+].join("\n");
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/teams/"
+  crumb={page.crumb}
+  lead={page.lead}
+  toc={[
+    { id: "teams-two-ways-to-work", label: "Two ways to work" },
+    { id: "teams-eight-teams-are-included", label: "Eight teams are included" },
+    { id: "teams-what-a-team-file-looks-like", label: "What a team file looks like" },
+  ]}
+>
+  <section>
+    <h2 id="teams-two-ways-to-work">Two ways to work</h2>
+    <CellGrid items={[
+      { title: "Team mode", text: "Members share a task board, ask each other questions, claim files and review finished work. Use it when several roles touch the same code." },
+      { title: "Delegation", text: "The lead gives each member a separate packet of work and sums up the reports. Use it when the parts are independent." },
+    ]} />
+    <p class="fine">Set a team to Auto and the lead picks the mode for the session.</p>
+  </section>
+
+  <section>
+    <h2 id="teams-eight-teams-are-included">Eight teams are included</h2>
+    <DefinitionRows mono items={TEAMS.map(({ id, text }) => ({ term: id, text }))} />
+  </section>
+
+  <section>
+    <h2 id="teams-what-a-team-file-looks-like">What a team file looks like</h2>
+    <p class="sub">Copy a preset into your project, then change the roles and models.</p>
+    <CodeBlock code={teamFile} label="the example team file" />
+  </section>
+</PageLayout>

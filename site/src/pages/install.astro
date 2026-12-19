@@ -1,0 +1,56 @@
+---
+import { getEntry } from "astro:content";
+import CodeBlock from "../components/CodeBlock.astro";
+import { INSTALL_COMMANDS } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "install"))!.data;
+const [plugin, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/install/"
+  crumb={page.crumb}
+  lead={page.lead}
+  toc={[
+    { id: "install-add-the-plugin", label: "Add the plugin" },
+    { id: "install-add-the-shell-command", label: "Add the shell command" },
+    { id: "install-choose-a-workstream", label: "Choose a workstream" },
+    { id: "install-send-the-first-item", label: "Send the first item" },
+    { id: "install-just-want-a-team-not-a-factory", label: "Just want a team, not a factory?" },
+  ]}
+>
+  <section>
+    <h2 id="install-add-the-plugin">Add the plugin</h2>
+    <p class="sub">Review it in Orca's settings and enable it. It asks for workspace, agent, terminal, notification and storage access.</p>
+    <CodeBlock code={plugin} label="the plugin install command" />
+  </section>
+
+  <section>
+    <h2 id="install-add-the-shell-command">Add the shell command</h2>
+    <p class="sub">In Orca's command palette, run <strong>Conductor: Install the orca-conductor command</strong>. Then check it:</p>
+    <CodeBlock code={projects} label="the command that checks the shell command" />
+  </section>
+
+  <section>
+    <h2 id="install-choose-a-workstream">Choose a workstream</h2>
+    <p class="sub">Install the Development flow into your project, then check what it still needs.</p>
+    <CodeBlock code={workstreams} label="the commands that install and check the Development flow" />
+    <p class="sub more">The check lists any missing teams and commands. Copy preset teams from the Teams tab, and add your own test and release commands in Settings.</p>
+  </section>
+
+  <section>
+    <h2 id="install-send-the-first-item">Send the first item</h2>
+    <p class="sub">Type a request, or set a GitHub repository and label an issue.</p>
+    <CodeBlock code={firstItem} label="the commands that add and list a request" />
+    <p class="sub more">With the default rules, a feature request goes to Development at the next sweep, if <code class="cd-mono">workstreams check development</code> reports no problem. An item that no rule matches waits in the Inbox for you.</p>
+  </section>
+
+  <section>
+    <h2 id="install-just-want-a-team-not-a-factory">Just want a team, not a factory?</h2>
+    <p class="sub">Start one team on one request. No workstream is needed.</p>
+    <CodeBlock code={team} label="the command that starts one team" />
+  </section>
+</PageLayout>

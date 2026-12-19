@@ -72,3 +72,9 @@ html:not(.js) .js-only{display:none!important}
 .page>.cd-footer{max-width:1120px;margin:24px auto 0;padding:0 clamp(20px,3vw,40px) 24px}
 @media(max-width:900px){body.cd{display:block}.side{border-right:0;border-bottom:1px solid var(--line)}.side-in{position:static;max-height:none;padding:16px 12px}.cd .brand .menu-button{display:inline-flex}.js .menu:not(.open){display:none}.cd-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.cd .theme-button{min-height:44px}}
 @media(max-width:600px){.cd .slim{display:block}.cd .wide{display:none}}
+.sheet .more{margin:16px 0 0}
+.split{display:flex;flex-wrap:wrap;gap:28px 44px;align-items:flex-start}.split>div{flex:1 1 340px;min-width:0}
+.tree{margin:0;padding:16px 20px;background:var(--page);border:1px solid var(--line);overflow-x:auto;font:14px/1.6 var(--font-mono)}
+.shot{display:block;width:100%;height:auto;border:1px solid var(--line);margin-top:20px}.shot.tall{flex:0 1 350px;margin:0;aspect-ratio:480/760;object-fit:cover;object-position:0 -5px}
+@media(max-width:600px){.shot.tall{flex:1 1 100%}}
+.sheet h2+.split{margin-top:20px}

@@ -1,0 +1,36 @@
+---
+import { getEntry } from "astro:content";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import Disclosure from "../components/Disclosure.astro";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "questions"))!.data;
+const entry = (await getEntry("pages", "questions"))!;
+const items = (entry.body ?? "")
+  .split(/^## /m)
+  .slice(1)
+  .map((block, index) => {
+    const [question, ...answer] = block.trim().split("\n");
+    return { question: question.trim(), answer: answer.join(" ").trim(), open: index < 2 };
+  });
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/questions/"
+  crumb={page.crumb}
+  lead={page.lead}>
+  <section>
+    <Disclosure items={items} />
+  </section>
+
+  <section>
+    <h2 id="questions-what-it-does-not-do">What it does not do</h2>
+    <DefinitionRows items={[
+      { term: "Windows and Linux", text: "Teams can run elsewhere, but the factory runs on macOS only." },
+      { term: "Remote hosts", text: "It targets workspaces on your own machine." },
+      { term: "Merging", text: "It never merges a pull request for you." },
+    ]} />
+  </section>
+</PageLayout>

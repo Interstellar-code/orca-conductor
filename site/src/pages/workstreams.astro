@@ -1,0 +1,57 @@
+---
+import { getEntry } from "astro:content";
+import canvas from "../assets/pages/workstream-canvas.png";
+import route from "../assets/pages/workstream-route.png";
+import CellGrid from "../components/CellGrid.astro";
+import RouteChain from "../components/RouteChain.astro";
+import { ROUTES } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "workstreams"))!.data;
+const development = ROUTES.find((item) => item.id === "development")!;
+const support = ROUTES.find((item) => item.id === "support")!;
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/workstreams/"
+  crumb={page.crumb}
+  lead={page.lead}
+  toc={[
+    { id: "workstreams-the-development-route", label: "The Development route" },
+    { id: "workstreams-the-support-route", label: "The Support route" },
+    { id: "workstreams-edit-it-on-a-canvas", label: "Edit it on a canvas" },
+    { id: "workstreams-four-kinds-of-block", label: "Four kinds of block" },
+  ]}
+>
+  <section>
+    <h2 id="workstreams-the-development-route">The Development route</h2>
+    <p class="sub">For features and ideas. A failed test sends the item back to Build; a rejected plan goes back to Planning.</p>
+    <RouteChain steps={development.steps} />
+  </section>
+
+  <section>
+    <h2 id="workstreams-the-support-route">The Support route</h2>
+    <p class="sub">For bugs. Code bugs and UI bugs take different paths, and both finish at QA and your gate.</p>
+    <RouteChain steps={support.steps} />
+    <p class="fine">UI bugs go from Route to the {support.otherTeams?.map((team) => <code class="cd-mono">{team}</code>)} team instead of Triage and Fix.</p>
+  </section>
+
+  <section>
+    <h2 id="workstreams-edit-it-on-a-canvas">Edit it on a canvas</h2>
+    <img class="shot wide" src={canvas.src} width={canvas.width} height={canvas.height} alt="Workstream canvas with teams, checks and gates" loading="lazy" />
+    <img class="shot slim" src={route.src} width={route.width} height={route.height} alt="Part of a workstream: a plan approval gate before the Build stage" loading="lazy" />
+    <p class="fine">Sample data. Each flow is saved in your repository, so changes show up in Git.</p>
+  </section>
+
+  <section>
+    <h2 id="workstreams-four-kinds-of-block">Four kinds of block</h2>
+    <CellGrid items={[
+      { title: "Team", text: "Starts a team of agents in the item's own worktree." },
+      { title: "Command", text: "Runs your script. The exit code picks the next step." },
+      { title: "Decision", text: "Picks a path from rules, such as a label or the files involved." },
+      { title: "Gate", text: "Stops the item until you approve it or send it back." },
+    ]} />
+  </section>
+</PageLayout>
