@@ -146,7 +146,7 @@ it("requires both dashboard provenance and positive bound host proof, with stric
   const proven = { panel: { ...other.panel } };
   const actions = {
     jevSetKey: vi.fn(s.setKey), jevRefreshModels: vi.fn(s.refreshModels),
-    jevTest: vi.fn(s.test), jevDisconnect: vi.fn(s.disconnect),
+    jevTest: vi.fn(s.test), jevDisconnect: vi.fn(s.disconnect), jevRecover: vi.fn(s.recover),
   };
   const authority = vi.fn((context: unknown, project: string) => context === proven && project === "p");
   const registry = createOwnerRegistry({
@@ -157,7 +157,9 @@ it("requires both dashboard provenance and positive bound host proof, with stric
   const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
   registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() {} }; } });
   for (const name of Object.keys(JEV_OWNER_SCHEMAS) as (keyof typeof JEV_OWNER_SCHEMAS)[]) {
-    const input = { ...scope(), ...(name === "jevSetKey" ? { key: fakeKey } : name === "jevTest" ? { model: "jev-latest" } : {}) };
+    const input = { ...scope(),
+      ...(name === "jevSetKey" ? { key: fakeKey } : name === "jevTest" ? { model: "jev-latest" } : name === "jevRecover" ? { generation: randomUUID() } : {}),
+    };
     const handler = handlers.get(`api.${name}`)!;
     expect(await handler(input, other)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
     expect(await handler(input, { panel: { ...other.panel, surface: "editor" } })).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
