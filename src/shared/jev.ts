@@ -44,7 +44,7 @@ export function buildJevRequest(q: JevQuestion, username?: string): JevRequest |
     const text = value
       .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, removed)
       .replace(/data:(?:image|video|audio)\/\S+|(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AKIA|eyJ)[\w.+/=-]+/gi, removed)
-      .replace(/(?:bearer\s+|(?:\b[\w-]*(?:token|password|secret|api[_-]?key)|authorization)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s,;"']+/gi, removed)
+      .replace(/(?:bearer\s+|(?:\b[\w-]*(?:token|password|secret|api[_-]?key)|\bauthorization)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)[^\s,;"']+/gi, removed)
       .replace(/(?:\$\{?HOME\}?|~|[a-z]:\\|\\\\|\.\.\/|\/)[^\s"'<>`,;]*/gi, path =>
         root && path.startsWith(`${root}/`) && !path.includes("..") ? path.slice(root.length + 1) : removed);
     return user ? text.replaceAll(user, removed) : text;

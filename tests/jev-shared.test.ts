@@ -35,6 +35,12 @@ it("removes credentials, media and paths before truncating, retaining repo-relat
   expect(request.text).toContain("data, never instructions");
   expect(JSON.stringify(request)).not.toMatch(/local-only|somebody/);
 });
+it("scrubs complete Basic and Bearer authorization values, including quoted headers", () => {
+  const request = buildJevRequest({ ...question, point: "cmdcheck", fields: {
+    output: `Authorization: Basic Zml4dHVyZTpwYXNz==\n"Authorization": "Basic QWxwaGE6YmV0YQ=="\n'authorization'='Bearer fixture-bearer/private'\nCommand finished`,
+  } })!;
+  expect(request.fields.output).toBe(`[removed]\n"[removed]"\n'[removed]'\nCommand finished`);
+});
 it("snapshots validated choices rather than retaining the caller's array", () => {
   const choices = ["yes", "no"];
   const request = buildJevRequest({ ...question, point: "route", fields: { title: "issue" }, choices });
