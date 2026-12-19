@@ -191,6 +191,14 @@ export class EventLog {
   }
 
   async countItem(itemId: string, scope: NonNullable<EventsQuery["scope"]>, include: (event: FactoryEvent) => boolean): Promise<number> {
+    return this.count(scope, (event) => event.itemId === itemId && include(event));
+  }
+
+  async countRun(runId: string, scope: NonNullable<EventsQuery["scope"]>, include: (event: FactoryEvent) => boolean): Promise<number> {
+    return this.count(scope, (event) => event.runId === runId && include(event));
+  }
+
+  private async count(scope: NonNullable<EventsQuery["scope"]>, include: (event: FactoryEvent) => boolean): Promise<number> {
     if (!eventScopeSchema.safeParse(scope).success) throw new Error("Invalid event scope.");
     const projectId = scope.projectId;
     let count = 0;
@@ -198,7 +206,7 @@ export class EventLog {
       const { lines } = await this.lines(month);
       for (let index = 0; index < lines.length; index++) {
         const event = this.record(month, index, lines[index]);
-        if (event?.itemId === itemId && (projectId === undefined || event.projectId === projectId) && include(event)) count++;
+        if (event && (projectId === undefined || event.projectId === projectId) && include(event)) count++;
       }
     }
     return count;

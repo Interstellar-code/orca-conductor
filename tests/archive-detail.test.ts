@@ -33,6 +33,13 @@ describe("archive detail projections", () => {
     const event = { at: "2026-01-01", actor: "conductor", text: "text", data: null };
     expect(decisionsOf([{ ...event, kind: "decision", action: "decided" }, { ...event, kind: "command", action: "started" }, { ...event, kind: "you", action: "gate-approved" }, { ...event, kind: "you", action: "gate-sent-back" }, { ...event, kind: "conductor", action: "escalated" }, { ...event, kind: "command", action: "finished", data: { exitCode: 0 } }, { ...event, kind: "command", action: "finished", data: { exitCode: 2 } }, { ...event, kind: "command", action: "warned" }, { ...event, kind: "command", action: "timed-out" }]).map((d) => d.result)).toEqual(["approved", "sent back", "escalated", "pass", "fail", "warned", "cancelled"]);
   });
+  it("does not present manual results as workflow decisions", () => {
+    const event = { at: "2026-01-01", actor: "user", kind: "command", action: "finished", text: "Manual failure" };
+    expect(decisionsOf([
+      { ...event, data: { trigger: "manual", exitCode: 1 } },
+      { ...event, actor: "conductor", text: "Automated pass", data: { trigger: "block", exitCode: 0 } },
+    ])).toEqual([{ at: event.at, text: "Automated pass", result: "pass", by: "exit code" }]);
+  });
   it("deduplicates changed files and orders the timeline", () => {
     expect(changesOf([{ files: ["z", "a"] }, { files: ["a", "b"] }])).toEqual(["a", "b", "z"]);
     expect(timelineOf({ ...run, tasks: [{ id: "T1", title: "Done", state: "done", updatedAt: "2026-01-02T00:00:00Z" }] }, [{ at: "2026-01-02T12:00:00Z", actor: "conductor", kind: "team", text: "Event", runId: "R1" }, { at: "2026-01-02", actor: "conductor", kind: "team", text: "Other", runId: "R2" }], "R1").map((e) => e.text)).toEqual(["Run started", "Done", "Event", "Run closed: lead-closed"]);

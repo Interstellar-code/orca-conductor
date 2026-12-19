@@ -101,6 +101,14 @@
       "x": 0,
       "y": 9900
     },
+    "FactoryRunCommandStates.dc.html": {
+      "h": 3900,
+      "page": "factory",
+      "title": "Factory · Run command states",
+      "w": 1400,
+      "x": 1480,
+      "y": 9900
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -229,6 +237,7 @@
     "factoryNote",
     "capacityDelta",
     "notifyDelta",
+    "runCommandDelta",
     "boardHidden",
     "sfTitle",
     "sfWidth",
@@ -261,6 +270,14 @@
       "w": 340,
       "x": 4440,
       "y": 8500
+    },
+    "runCommandDelta": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "Run command: the Board and report only propose. A verified sidebar alone approves the full frozen command, canonical run worktree, scope, timeout and exit-only policy. Installed launch is disabled until trust and recovery are proven. Holds survive restart until process and descendant termination is verified. Unproven command state blocks starts. Once a result is recorded, See it in Activity opens that run's Commands rows, including itemless runs; manual results do not move workflow. See FactoryRunCommandStates for the states omitted from the Factory concept.",
+      "w": 340,
+      "x": 1480,
+      "y": 13880
     },
     "boardHidden": {
       "fill": "blue",
@@ -354,6 +371,7 @@
     "FactoryActivityStates.dc.html",
     "FactoryArchiveStates.dc.html",
     "FactoryCommandsStates.dc.html",
+    "FactoryRunCommandStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",

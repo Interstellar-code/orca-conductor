@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CommandRunPreview } from "../../shared/board-views";
+import type { CommandFailure, CommandRunPreview } from "../../shared/board-views";
 import { t } from "../i18n";
 import { Banner, Button, useNow } from "../kit";
 import { callOwner, orca } from "../orca";
@@ -10,7 +10,20 @@ const text = (key: string, vars?: Record<string, string | number>) => t(`board.s
 
 export function CommandReviewPanel({ scope }: { scope: PanelScope }) {
   const projectId = scope.ready && !scope.allProjects ? scope.projectId ?? null : null;
-  const { value, error, retry } = usePolled(projectId, () => orca().plugin.request<CommandRunPreview | null>("api.pendingCommandRun", {}), 15000);
+  const { value, error, retry } = usePolled(projectId, async signal => {
+    for (let attempt = 0; ; attempt++) {
+      const result = await orca().plugin.request<CommandRunPreview | CommandFailure | null>("api.pendingCommandRun", {});
+      if (!result || !("error" in result)) return result;
+      if (result.error.code !== "busy" || attempt === 3) throw new Error(result.error.message);
+      await new Promise<void>(resolve => {
+        if (signal.aborted) { resolve(); return; }
+        const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, 250);
+        const abort = () => { clearTimeout(timer); resolve(); };
+        signal.addEventListener("abort", abort, { once: true });
+      });
+      if (signal.aborted) throw new Error("Cancelled");
+    }
+  }, 15000);
   const [notice, setNotice] = useState<{ id: string; message: string; failed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const answering = useRef(false);
@@ -26,7 +39,7 @@ export function CommandReviewPanel({ scope }: { scope: PanelScope }) {
     const { projectId, requestId, token } = review;
     try {
       const result = await callOwner("commandRunNow", { projectId, requestId, token, approve });
-      setNotice({ id: requestId, failed: !result.ok, message: result.ok ? text("declined" in result ? "declined" : "accepted") : result.error });
+      setNotice({ id: requestId, failed: !result.ok, message: result.ok ? text("declined" in result ? "declined" : "accepted") : result.code === "busy" ? `${result.error} Request approval again.` : result.error });
     } catch (reason) {
       setNotice({ id: requestId, failed: true, message: text("reviewError", { message: String(reason) }) });
     } finally {
@@ -36,7 +49,7 @@ export function CommandReviewPanel({ scope }: { scope: PanelScope }) {
     }
   }
   if (!projectId) return null;
-  if (error) return <Banner tone="error" action={<Button size="sm" onClick={retry}>{text("retry")}</Button>}>{text("reviewError", { message: error })}</Banner>;
+  if (error) return <><Banner tone="error" action={<Button size="sm" onClick={retry}>{text("retry")}</Button>}>{text("reviewError", { message: error })}</Banner>{review && <Preview key={review.requestId} review={review} busy={busy} answer={answer} />}</>;
   if (notice && (!review || notice.id === review.requestId)) return <Banner tone={notice.failed ? "error" : "info"}>{notice.message}</Banner>;
   return review && <Preview key={review.requestId} review={review} busy={busy} answer={answer} />;
 }
@@ -52,7 +65,7 @@ function Preview({ review, busy, answer }: { review: CommandRunPreview; busy: bo
     <div>{text("reviewProject")}: {review.projectId}</div>
     <div>{text("scope")}: {review.scope ?? text("factory")} · {text("minutes", { count: review.timeoutMinutes })}</div>
     <div>{text("line")}<pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{review.line}</pre></div>
-    <div>{text("cwd")}<div className="mono" style={{ whiteSpace: "pre-wrap" }}>{review.cwd}</div></div>
+    <div>{text("cwd")}<div className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{review.cwd}</div></div>
     <div>{text(review.resultPath ? "file" : "exit")}</div>
     {review.resultPath && <div>{text("path")}<div className="mono" style={{ whiteSpace: "pre-wrap" }}>{review.resultPath}</div></div>}
     <div className="row wrap">

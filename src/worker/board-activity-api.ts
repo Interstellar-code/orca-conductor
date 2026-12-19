@@ -11,7 +11,7 @@ import type { EventLog } from "./event-log";
 import { parseModelKey } from "./fallback";
 
 const querySchema = z.strictObject({
-  filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(),
+  filter: z.enum(ACTIVITY_FILTERS).default("all"), itemId: z.string().regex(WORK_ITEM_ID).optional(), runId: z.string().min(1).optional(),
   before: z.string().regex(EVENT_ID).optional(), through: z.string().regex(EVENT_ID).optional(),
   limit: z.int().min(0).max(100).default(50),
   tabs: z.array(z.enum(BOARD_TABS.map((tab) => tab.id) as [typeof BOARD_TABS[number]["id"], ...typeof BOARD_TABS[number]["id"][]])).optional(),
@@ -19,7 +19,7 @@ const querySchema = z.strictObject({
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
 
 export interface ActivityDeps {
-  eventLog: Pick<EventLog, "scan" | "countItem">;
+  eventLog: Pick<EventLog, "scan" | "countItem" | "countRun">;
   store: { get(id: string): { status: string } | undefined; archivedRuns(): { id: string }[] };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
@@ -92,7 +92,9 @@ export function boardActivity(deps: ActivityDeps) {
       return pending;
     };
     const selectedItem = input.itemId ? await getItem(input.itemId) : null;
-    const count = input.itemId ? await deps.eventLog.countItem(input.itemId, scope, (event) => activityFilterOf(event) !== null) : null;
+    const count = input.runId ? await deps.eventLog.countRun(input.runId, scope, (event) =>
+      (!input.itemId || event.itemId === input.itemId) && activityFilterOf(event) !== null)
+      : input.itemId ? await deps.eventLog.countItem(input.itemId, scope, (event) => activityFilterOf(event) !== null) : null;
     const item = selectedItem ? { id: selectedItem.id, label: itemLabel(selectedItem), title: selectedItem.title }
       : input.itemId ? { id: input.itemId, label: input.itemId, title: "" } : null;
     if (input.limit === 0) return { rows: [], nextBefore: null, count, item };
@@ -103,7 +105,8 @@ export function boardActivity(deps: ActivityDeps) {
       limit: input.limit,
       budget: 2000,
       include(event) {
-        if ((input.itemId && event.itemId !== input.itemId) || (projectId !== undefined && event.projectId !== projectId)) return false;
+        if ((input.itemId && event.itemId !== input.itemId) || (input.runId && event.runId !== input.runId)
+          || (projectId !== undefined && event.projectId !== projectId)) return false;
         const filter = activityFilterOf(event);
         return filter !== null && (input.filter === "all" || input.filter === filter);
       },

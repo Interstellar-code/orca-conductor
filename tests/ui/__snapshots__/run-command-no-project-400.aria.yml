@@ -1,0 +1,5 @@
+- menu "Run a command in this run":
+  - strong: Run a command in this run
+  - paragraph: From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.
+  - status: This project is not available on this Mac.
+  - menuitem "Manage commands in Settings →"

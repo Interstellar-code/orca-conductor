@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: That command is no longer in Settings › Commands.
+  - button "Open worktree"

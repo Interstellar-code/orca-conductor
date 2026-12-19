@@ -298,4 +298,29 @@ describe("board overview projection", () => {
     expect(view.intake.github.today).toBe(Math.min(count, 4000));
     expect(view.truncated).toBe(truncated);
   });
+  it.each([4000, 4001])("excludes manual commands before the overview cap with %i workflow rows", async (count) => {
+    const manual = Array.from({ length: 4201 }, (_, i) => ({
+      ...event(i + 1, "command", "finished", { trigger: "manual", exitCode: 1 }), actor: "user",
+    }));
+    const workflow = Array.from({ length: count }, (_, i) => event(i + 4202, "github", "labeled"));
+    const source = deps([...manual, ...workflow]);
+    const read = source.events;
+    source.events = async (query) => {
+      expect(query.scope).toEqual({ projectId: "p" });
+      return read(query);
+    };
+    const view = await createOverviewApi(source).boardOverview({});
+    expect(view.intake.github.today).toBe(Math.min(count, 4000));
+    expect(view.truncated).toBe(count > 4000);
+    expect(view.errors.events).toBeNull();
+  });
+  it("does not report truncation when only manual commands follow the cap", async () => {
+    const workflow = Array.from({ length: 4000 }, (_, i) => event(i + 1, "github", "labeled"));
+    const manual = Array.from({ length: 201 }, (_, i) => ({
+      ...event(i + 4001, "command", "finished", { trigger: "manual", exitCode: 1 }), actor: "user",
+    }));
+    const view = await createOverviewApi(deps([...workflow, ...manual])).boardOverview({});
+    expect(view.intake.github.today).toBe(4000);
+    expect(view.truncated).toBe(false);
+  });
 });

@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: A command is already running in this worktree.
+  - button "Open worktree"

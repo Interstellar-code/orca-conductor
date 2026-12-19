@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: "Orca could not open a terminal: Terminal unavailable."
+  - button "Open worktree"

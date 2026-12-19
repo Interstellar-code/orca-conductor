@@ -80,6 +80,29 @@ describe("factory writer", () => {
     expect(await new WorkItems(dir).get(item.id)).toMatchObject({ flow: state, status: "working", updatedAt: later });
   });
 
+  it("distinguishes identical run operation ids across projects and Settings events", async () => {
+    const event = { kind: "command", action: "started", actor: "user", projectId: "project-a", runId: "R00000001",
+      text: "Manual command started", data: { trigger: "manual", commandId: "verify", from: "report", invocationId: "same" } } as const;
+    const a = await writer.recordOnce(JSON.stringify(["run-command", "project-a", "same", "start"]), event, at);
+    const b = await writer.recordOnce(JSON.stringify(["run-command", "project-b", "same", "start"]), { ...event, projectId: "project-b" }, at);
+    const settings = await writer.recordOnce("command:same:start", { ...event, data: { ...event.data, from: "settings" } }, at);
+    expect(new Set([a.id, b.id, settings.id]).size).toBe(3);
+  });
+
+  it("appends once under the live flow lease while a competing writer is refused", async () => {
+    const event = { kind: "command", action: "started", actor: "user", projectId: "project-a", runId: "R00000001",
+      text: "Manual command started", data: { trigger: "manual", commandId: "verify", from: "report", invocationId: "one" } } as const;
+    await items.withFlowLock(async (_save, lease) => {
+      if (!lease) throw new Error("Missing flow lease.");
+      const competing = expect(writer.recordOnce("other", event, at)).rejects.toBeInstanceOf(WorkLockBusyError);
+      const first = await writer.recordOnce("one", event, at, lease);
+      const again = await writer.recordOnce("one", event, at, lease);
+      expect(again.id).toBe(first.id);
+      await competing;
+    });
+    await expect(writer.recordOnce("other", event, at)).resolves.toMatchObject({ runId: "R00000001" });
+  });
+
   it("forwards original operation keys and timestamps on retry", async () => {
     const first = await writer.recordOnce("route#0", moved, at);
     const reopened = new FactoryWriter(new WorkItems(dir), new EventLog(dir), () => later);

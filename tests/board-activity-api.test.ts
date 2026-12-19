@@ -26,6 +26,9 @@ function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, r
     },
     async countItem(id, scope, include) {
       return ordered.filter((row) => row.itemId === id && (!scope.projectId || scope.projectId === row.projectId) && include(row)).length;
+    },
+    async countRun(id, scope, include) {
+      return ordered.filter((row) => row.runId === id && (!scope.projectId || scope.projectId === row.projectId) && include(row)).length;
     } },
     store: { get: (id) => runs[id] ? { status: runs[id] } : undefined, archivedRuns: () => [] },
     workItems: { get: async (id) => items[id] },
@@ -68,6 +71,19 @@ describe("board activity", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  it("filters and counts itemless run events independently of pagination and project", async () => {
+    const rows = [event(1, { runId: "run-1" }), event(2, { runId: "run-1", itemId }),
+      event(3, { runId: "run-2" }), event(4, { runId: "run-1", projectId: "p2" })];
+    const read = fixture(rows);
+    const first = await read({ runId: "run-1", filter: "command", limit: 1 });
+    expect(first.rows.map((row) => row.id)).toEqual([event(2).id]);
+    expect(first.count).toBe(2);
+    const second = await read({ runId: "run-1", filter: "command", limit: 1, before: first.nextBefore! });
+    expect(second.rows.map((row) => row.id)).toEqual([event(1).id]);
+    expect(second.count).toBe(2);
+    expect((await read({ runId: "run-1", itemId })).count).toBe(1);
+  });
+
   it("pages visible events without duplicates or losing the last page", async () => {
     const events = Array.from({ length: 500 }, (_, i) => event(i + 1, i % 5 < 2 ? { action: "held" } : {}));
     const read = fixture(events); const ids: string[] = []; let before: string | undefined;
@@ -225,7 +241,7 @@ describe("board activity", () => {
   it("isolates failed item and run lookups to affected rows", async () => {
     const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
     const read = boardActivity({
-      eventLog: { scan: async () => ({ events, nextBefore: null }), countItem: async () => 0 },
+      eventLog: { scan: async () => ({ events, nextBefore: null }), countItem: async () => 0, countRun: async () => 0 },
       store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
       workItems: { get: async () => { throw new Error("broken item"); } },
       resolveProject: async () => "p1",
@@ -245,7 +261,7 @@ describe("board activity", () => {
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
     for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
-    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
+    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0, countRun: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
     await expect(broken({})).rejects.toThrow("locked");
   });
 });

@@ -55,6 +55,69 @@ async function openUnit(page: Page) {
   await page.getByRole("button", { name: /^Unit tests Terminal/ }).click();
 }
 
+test("pending command preview stops retrying after sidebar unmount", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  try {
+    let reads = 0;
+    await sidebar.exposeFunction("countPreviewRead", () => { reads++; });
+    await sidebar.evaluate(() => {
+      const bridge = window as unknown as { orca: { plugin: { request(name: string, ...args: unknown[]): Promise<unknown> } }; countPreviewRead(): Promise<void> };
+      const plugin = bridge.orca.plugin;
+      const request = plugin.request.bind(plugin);
+      plugin.request = async (name: string, ...args: unknown[]) => {
+        if (name === "api.pendingCommandRun") {
+          await bridge.countPreviewRead();
+          return { ok: false, error: { code: "busy", message: "Command state is busy. Try again." } };
+        }
+        return request(name, ...args);
+      };
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect.poll(() => reads).toBeGreaterThan(0);
+    await sidebar.goto("about:blank");
+    const atUnmount = reads;
+    await sidebar.waitForTimeout(1000);
+    expect(reads).toBe(atUnmount);
+  } finally { await env.close(); }
+});
+
+for (const overlapping of [false, true]) test(`new command waits for the saved settings refresh${overlapping ? " with an older read in flight" : ""}`, async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar);
+  try {
+    await openUnit(page);
+    const editor = commandEditor(page);
+    await editor.getByRole("textbox", { name: "Command", exact: true }).fill("exit 5");
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    const review = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(review).toBeVisible();
+    await page.evaluate(() => {
+      const plugin = (window as unknown as { orca: { plugin: { request(name: string, ...args: unknown[]): Promise<unknown> } } }).orca.plugin;
+      const request = plugin.request.bind(plugin);
+      plugin.request = async (name: string, ...args: unknown[]) => {
+        const value = await request(name, ...args);
+        if (name === "api.commands") await new Promise(resolve => setTimeout(resolve, 1500));
+        return value;
+      };
+    });
+    if (overlapping) {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(700);
+    }
+    await review.getByRole("button", { name: "Confirm save" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    const create = page.getByRole("button", { name: "+ New command" });
+    await expect(create).toBeDisabled();
+    await expect(create).toBeEnabled();
+    await create.click();
+    await editor.getByRole("textbox", { name: "Name", exact: true }).fill("Build quick");
+    await editor.getByRole("textbox", { name: "Command", exact: true }).fill("exit 0");
+    await expect(editor.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await expect(page.getByText("The settings changed. Reload to review the latest version.")).toHaveCount(0);
+  } finally { await env.close(); }
+});
+
 test("Commands settings mutations only persist after real sidebar confirmation", async ({ page, context }) => {
   const sidebar = await context.newPage();
   const env = await setupCommands(page, sidebar);

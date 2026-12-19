@@ -9,6 +9,8 @@ import { call, orca } from "./orca";
 import type { BoardRoute } from "../shared/board-views";
 import type { RunDetail } from "../shared/views";
 import { RunReport } from "./run/report";
+import { RunCommandMenu } from "./run/run-command-menu";
+import { runCommandRefusalText } from "../shared/run-command";
 
 /** The run id a report file names; null when the file names none. */
 function runIdOf(text: string): string | null {
@@ -55,7 +57,16 @@ function StandaloneReport({ runId }: { runId: string }) {
       setOpenError(error instanceof Error ? error.message : String(error));
     }
   };
-  return <><RunReport runId={runId} boardHref={(to, run) => {
+  return <RunReport runId={runId} actions={run => {
+    const canNavigate = !!run.boardLocator?.projectId;
+    return <div className="row wrap">
+      {run.archived ? <span className="run-command-note">{runCommandRefusalText("ended")}</span>
+        : <RunCommandMenu runId={run.id} ended={run.status !== "active"}
+          manage={canNavigate ? () => void open({ tab: "settings", section: "commands" }, run) : undefined}
+          onActivity={canNavigate ? () => void open({ tab: "activity", run: run.id, kind: "command" }, run) : undefined} />}
+      {openError && <p role="alert">{openError}</p>}
+    </div>;
+  }} boardHref={(to, run) => {
     // The production board registers both destinations. A worker without the board locator has neither.
     if (!run.boardLocator?.projectId) return null;
     if (to === "where" && !run.archived && run.boardLocator.where) {
@@ -63,7 +74,7 @@ function StandaloneReport({ runId }: { runId: string }) {
     }
     const file = run.boardLocator?.team?.file;
     return to === "team" && file ? { tab: "teams", team: file } : null;
-  }} onBoardNavigate={(route, run) => void open(route, run)} />{openError && <p role="alert">{openError}</p>}</>;
+  }} onBoardNavigate={(route, run) => void open(route, run)} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

@@ -1,7 +1,7 @@
 import type { ItemFlow } from "../shared/item-flow";
 import type { AppendFactoryEventInput, CreateWorkItemInput, FactoryEvent, FactoryEventAction, FactoryEventKind, SetWorkItemStageInput, WorkItem, WorkItemStatus } from "../shared/work-items";
 import type { EventLog } from "./event-log";
-import type { WorkItems } from "./work-items";
+import type { FlowLease, WorkItems } from "./work-items";
 
 export type FactoryWriteEvent = Omit<AppendFactoryEventInput, "kind" | "action"> & {
   [K in FactoryEventKind]: { kind: K; action: FactoryEventAction<K> }
@@ -56,8 +56,8 @@ export class FactoryWriter {
     return this.events.append(event, this.clock());
   }
 
-  recordOnce(operationId: string, event: FactoryWriteEvent, at: string) {
-    return this.events.appendOnce(operationId, event, at);
+  recordOnce(operationId: string, event: FactoryWriteEvent, at: string, lease?: FlowLease) {
+    return this.events.appendOnce(operationId, event, at, lease);
   }
 
   recordUnlessStopped(event: FactoryWriteEvent, at: string, stopped: () => boolean) {

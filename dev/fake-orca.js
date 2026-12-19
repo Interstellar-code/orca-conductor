@@ -10,6 +10,8 @@
   const boardProject = !sampleCommand && (commandReview || workstreamReview || (settingsReview && !params.has("demo")));
   window.__commandRequests = [];
   let answered = false;
+  let runReviewRequestId = "preview";
+  let runReviewCommand = null;
   const commandLine = "  printf '%s\\n' \"build 'one'\"\n  npm run unit  \n";
   const theme = params.get("theme") || "dark";
   const THEMES = {
@@ -32,11 +34,19 @@
   };
   const ago = Number(params.get("ago") || 6) * 1000;
   for (const [id, run] of Object.entries(fixtures)) {
-    if (id.startsWith("factory-") || id.startsWith("run-skills") || id.startsWith("limit-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
+    if (id.startsWith("factory-") || id.startsWith("run-skills") || id.startsWith("limit-") || id.startsWith("runcmd-") || (id.startsWith("outcome-") && run.status === "closed")) continue;
     const newest = Math.max(Date.parse(run.updatedAt), ...run.events.map((event) => Date.parse(event.at)));
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
-  const runId = params.get("run") || document.currentScript?.dataset.run || Object.keys(fixtures)[0];
+  const fixtureId = params.get("run") || document.currentScript?.dataset.run || Object.keys(fixtures)[0];
+  const runCommandData = window.__RUN_COMMAND_FIXTURES;
+  const runCommandKey = params.get("scenario") ?? fixtureId;
+  const runCommandScene = runCommandData && Object.hasOwn(runCommandData.scenes, runCommandKey)
+    ? runCommandData.scenes[runCommandKey] : null;
+  if (runCommandScene) Date.now = () => Date.parse(runCommandData.now);
+  const runPreview = commandReview ? runCommandScene?.review : null;
+  const runId = runCommandScene ? fixtures[fixtureId]?.id ?? fixtureId : fixtureId;
+  if (fixtureId !== runId) fixtures[runId] = fixtures[fixtureId];
   let stateOf;
   window.__setPanelRun = (project) => { stateOf = project; };
   window.__focused = [];
@@ -867,6 +877,21 @@
           window.__commandRequests.push({ name, input });
           if (window.__commandsWorker) return window.__commandsWorker(name, input);
           if (commandReview && window.__settingsWorker) return window.__settingsWorker(name, input);
+          if (commandReview && runCommandScene) {
+            if (name === "api.pendingCommandRun") return runPreview && !answered && runCommandKey !== "runcmd-expired" ? {
+              ...runPreview, ...(runReviewCommand && { name: runReviewCommand.name, line: runReviewCommand.line, scope: runReviewCommand.scope, timeoutMinutes: runReviewCommand.timeoutMinutes }),
+              projectId: "project", requestId: runReviewRequestId, token: "fixture", expiresAt: Date.now() + 60000,
+            } : null;
+            if (!runPreview || answered || runCommandKey === "runcmd-expired" || input.token !== "fixture" || input.projectId !== "project" || input.requestId !== runReviewRequestId) {
+              return { ok: false, code: "expired", error: "Approval expired. Request it again." };
+            }
+            answered = true;
+            if (input.approve && ["runcmd-held", "runcmd-stale", "runcmd-disabled-untrusted"].includes(runCommandKey)) {
+              const code = runCommandKey.slice("runcmd-".length);
+              return { ok: false, code, error: code };
+            }
+            return input.approve ? { ok: true, invocationId: runReviewRequestId } : { ok: true, declined: true };
+          }
           if (name === "api.pendingCommandRun") return commandReview && !answered ? {
             projectId: "project", requestId: "preview", token: "fixture", expiresAt: Date.now() + 60000,
             cwd: "/fixtures/web", name: "Unit tests", line: commandLine, timeoutMinutes: 10, scope: null,
@@ -1140,6 +1165,37 @@
         if (name === "api.state" && stateOf) {
           const state = stateOf(fixtures[runId]);
           return { ...state, leads: state.leads.map((lead) => ({ projectId: state.focused?.projectId ?? null, ...lead })) };
+        }
+        if (window.__runCommandWorker && ["api.runCommandStatus", "api.runCommandMenu", "api.proposeRunCommand"].includes(name)) return window.__runCommandWorker(name, input);
+        if (name === "api.runCommandStatus") {
+          if (!runCommandScene && input && Object.keys(input).length === 1 && fixtures[input.runId]) return { ok: true, status: null };
+          if (!runCommandScene || input?.runId !== runCommandScene.menu.runId || Object.keys(input).length !== 1) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (runCommandKey === "runcmd-state-unavailable" || runCommandScene.read === "error") return { ok: false, error: { code: "command-state-unavailable", message: "Command state is unavailable. Restore it before running commands." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          return { ok: true, status: runCommandScene.status };
+        }
+        if (name === "api.proposeRunCommand") {
+          if (!input || Object.keys(input).sort().join(",") !== "commandId,expectedRevision,operationId,runId" || typeof input.commandId !== "string" || !input.commandId || typeof input.expectedRevision !== "string" || !input.expectedRevision || typeof input.operationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.operationId)) return { ok: false, error: { code: "invalid", message: "Provide a run, command, revision and operation id only." } };
+          if (!runCommandScene || input.runId !== runCommandScene.menu.runId) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
+          const { state, revision, commands } = runCommandScene.menu;
+          const messages = { ended: "Commands run only in live runs. This run has ended.", "no-project": "This project is not available on this Mac.", "no-worktree": "This run's worktree is not there any more.", "command-state-unavailable": "Command state is unavailable. Restore it before running commands." };
+          if (Object.hasOwn(messages, state)) return { ok: false, error: { code: state, message: messages[state] } };
+          if (revision !== input.expectedRevision) return { ok: false, error: { code: "stale", message: "The command or run changed. Request it again." } };
+          if (!commands.some(({ id }) => id === input.commandId)) return { ok: false, error: { code: "unknown-command", message: "That command is no longer in Settings › Commands." } };
+          if (["runcmd-pending-approval", "runcmd-declined", "runcmd-expired"].includes(runCommandKey)) {
+            runReviewRequestId = input.operationId;
+            runReviewCommand = commands.find(({ id }) => id === input.commandId);
+            return { ok: true, requestId: input.operationId };
+          }
+          return { ok: false, error: { code: "disabled-untrusted", message: "Run commands are unavailable until owner verification and recovery are supported." } };
+        }
+        if (name === "api.runCommandMenu") {
+          if (!runCommandScene || input?.runId !== runCommandScene.menu.runId || Object.keys(input).length !== 1) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
+          return { ok: true, menu: runCommandScene.menu };
         }
         if (name === "api.runDetail") {
           detailRequests.push({ ...input });

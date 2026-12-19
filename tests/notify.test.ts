@@ -112,11 +112,11 @@ describe("notification outbox", () => {
     ]);
   });
 
-  it("does not deliver Settings command start, failure or timeout as a notification", async () => {
+  it("does not notify for manual run command records or lose a later gate notification", async () => {
     const notifier = await initialize();
     for (const action of ["started", "finished", "timed-out"] as const) {
-      await append({ kind: "command", actor: "user", projectId: "p", action, text: `Manual ${action}`, data: {
-        trigger: "manual", from: "settings", commandId: "unit", invocationId: `manual-${action}`,
+      await append({ kind: "command", actor: "user", projectId: "p", itemId: "item1", runId: "R00000001", action, text: `Manual ${action}`, data: {
+        trigger: "manual", from: "runs", commandId: "unit", invocationId: `manual-${action}`,
         ...(action !== "started" && { outcome: action === "finished" ? "failed" : "timed-out",
           exitCode: action === "finished" ? 1 : null, durationMs: 60_000 }),
       } });

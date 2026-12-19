@@ -56,7 +56,7 @@ export class ManualCommands {
     }
     inFlight.add(invocationId);
     try {
-      await this.results.reserve(context);
+      await this.results.reserveSettings(context, cwd);
       let dispatchedAt: string | undefined;
       try {
         const handle = await this.runner.start({ path: cwd, projectRoot: cwd, commandId: command.id, checked: command, context,

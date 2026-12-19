@@ -9,7 +9,7 @@ import { Handoffs } from "./handoffs";
 import { useActivity } from "./use-activity";
 import "./activity.css";
 
-type View = { kind?: ActivityFilter; item?: string; run?: string; scrollTop?: number; through?: string | null; scrollScope?: string };
+type View = { kind?: ActivityFilter; item?: string; run?: string; handoffRun?: string; scrollTop?: number; through?: string | null; scrollScope?: string };
 
 export function ActivityTab({ scope, route, go, viewState, setViewState, refreshKey, readyTabs = ["activity"] }: BoardTabProps & { readyTabs?: BoardTab[] }) {
   if (route.tab === "activity" && route.digest) return <DigestView id={route.digest} go={go} readyTabs={readyTabs} />;
@@ -19,25 +19,25 @@ export function ActivityTab({ scope, route, go, viewState, setViewState, refresh
   const item = "item" in saved ? saved.item : initial.item;
   const run = "run" in saved ? saved.run : initial.run;
   const scopeKey = JSON.stringify(scope);
-  const view: View = { kind, item, run, scrollScope: scopeKey,
+  const view: View = { kind, item, run, handoffRun: saved.handoffRun, scrollScope: scopeKey,
     ...(scopeKey === saved.scrollScope && { scrollTop: saved.scrollTop, through: saved.through }) };
   return <div className="activity-tab">
     <header><h2>{t("board.activity.title")}</h2><p>{t("board.activity.description")}</p></header>
     <div className="activity-columns">
       <ActivityFeed key={scopeKey} view={view} scope={scope} readyTabs={readyTabs} refreshKey={refreshKey} go={go} setViewState={setViewState} />
-      <Handoffs key={scopeKey} scope={scope} runId={run} onRun={(next) => setViewState({ ...view, run: next })} go={go} tabs={readyTabs} refreshKey={refreshKey} />
+      <Handoffs key={scopeKey} scope={scope} runId={view.handoffRun ?? run} onRun={(next) => setViewState({ ...view, handoffRun: next })} go={go} tabs={readyTabs} refreshKey={refreshKey} />
     </div>
   </div>;
 }
 
 function ActivityFeed({ view, scope, readyTabs, refreshKey, go, setViewState }: Pick<BoardTabProps, "scope" | "refreshKey" | "go" | "setViewState"> & { view: View; readyTabs: BoardTab[] }) {
   const kind = view.kind ?? "all";
-  const data = useActivity(kind, view.item, scope, readyTabs, refreshKey, view.through);
+  const data = useActivity(kind, view.item, view.run, scope, readyTabs, refreshKey, view.through);
   const { page, through } = data;
   useLayoutEffect(() => {
     if (page && through !== view.through) setViewState({ ...view, through });
   }, [page, through, view, setViewState]);
-  return <Feed data={data} filter={kind} item={view.item} go={go} scrollTop={view.scrollTop ?? 0}
+  return <Feed data={data} filter={kind} item={view.item} run={view.run} onClearRun={() => setViewState({ ...view, run: undefined, scrollTop: 0, through: undefined })} go={go} scrollTop={view.scrollTop ?? 0}
     onScroll={(scrollTop) => setViewState({ ...view, scrollTop })}
     onFilter={(next) => { if (next !== kind) setViewState({ ...view, kind: next, scrollTop: 0, through: undefined }); }}
     onItem={(next) => setViewState({ ...view, item: next, scrollTop: 0, through: undefined })} />;

@@ -716,6 +716,10 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
     await expect(active.get("api.canReviewStop")!(input, board)).resolves.toBe(false);
     await expect(active.get("api.reviewStopInConductor")!(input, board)).rejects.toThrow("verify agent cleanup");
     await expect(active.get("api.runDetail")!(input, panelCaller)).resolves.toMatchObject({ status: "active" });
+    await expect(active.get("api.runCommandStatus")!(input, board)).resolves.toMatchObject({ ok: false, error: { code: "disabled-untrusted" } });
+    await expect(active.get("api.proposeRunCommand")!({ ...input, commandId: "verify", expectedRevision: "defaults",
+      operationId: "123e4567-e89b-42d3-a456-426614174000", line: "unsafe" }, board))
+      .resolves.toMatchObject({ ok: false, error: { code: "invalid" } });
     deactivate();
     await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false, stopCleanup: {
       probe: async () => "live", interrupt: async () => "closed", fenceAttached: async () => "settled",

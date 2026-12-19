@@ -2261,6 +2261,19 @@ export const STRINGS = {
      "addCand": "+ Add candidate"
     }
    }
+  },
+  "runCommand": {
+   "action": "Run command",
+   "menuTitle": "Run a command in this run",
+   "menuHint": "From Settings › Commands. Runs in this run's worktree, in a new Orca terminal.",
+   "loading": "Loading commands…",
+   "empty": "No commands yet. Add one in Settings › Commands.",
+   "retry": "Retry",
+   "running": "running…",
+   "manage": "Manage commands in Settings →",
+   "activity": "See it in Activity →",
+   "activityCount": "Activity for this run · {{count}}",
+   "showAllRuns": "Show activity for all runs"
   }
  }
 } as const;

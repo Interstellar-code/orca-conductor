@@ -12,8 +12,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 // Preserve a scanned boundary or a visible tail at the end, not a completely empty feed.
 const loadedThrough = (page: ActivityPage | null) => page?.nextBefore ?? (page?.rows.length ? null : undefined);
 
-export function useActivity(filter: ActivityFilter, itemId: string | undefined, scope: BoardScope, tabs: BoardTab[], refreshKey: number, restoreThrough?: string | null): ActivityState {
-  const queryKey = JSON.stringify({ ...scope, tabs, filter, itemId });
+export function useActivity(filter: ActivityFilter, itemId: string | undefined, runId: string | undefined, scope: BoardScope, tabs: BoardTab[], refreshKey: number, restoreThrough?: string | null): ActivityState {
+  const queryKey = JSON.stringify({ ...scope, tabs, filter, itemId, runId });
   const [result, setResult] = useState({ queryKey, state: initial });
   const initialView = useRef({ queryKey, through: restoreThrough });
   const controls = useRef<{ refresh(): void; older(): Promise<void> } | null>(null);

@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - alert: Approval expired. Request it again.
+  - button "Open worktree"

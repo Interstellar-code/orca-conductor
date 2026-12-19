@@ -37,9 +37,13 @@ interface Edit { base: FactoryCommand; revision: string; value: FactoryCommand; 
 const fresh = (base: FactoryCommand, revision: string): Edit => ({ base, revision, value: base, timeout: String(base.timeoutMinutes) });
 
 export function Commands({ projectId, go, route, disabled, readOnly, refreshSettings, commandCache }: SettingsSectionProps) {
+  const readSequence = useRef(0);
+  const readStarts = useRef(new WeakMap<object, number>());
   const { value: current, retry, error } = useSettingsRead(projectId, async () => {
+    const sequence = ++readSequence.current;
     const response = await call("commands", { projectId });
     if (!response.ok) throw new Error(response.error.message);
+    readStarts.current.set(response, sequence);
     return response;
   });
   useEffect(() => { if (commandCache && current) commandCache.current = current; }, [current, commandCache]);
@@ -50,6 +54,10 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const [selected, select] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [awaitingRefresh, setAwaitingRefresh] = useState<{ revision: string; sequence: number } | null>(null);
+  useEffect(() => {
+    if (awaitingRefresh && current && (current.revision === awaitingRefresh.revision || (readStarts.current.get(current) ?? 0) > awaitingRefresh.sequence)) setAwaitingRefresh(null);
+  }, [current, awaitingRefresh]);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState<CommandFailure["error"] | null>(null);
   const [next, setNext] = useState<{ id: string | null } | null>(null);
@@ -60,7 +68,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const command = draft?.value;
   const dirty = !!edit && (edit.base.name !== edit.value.name.trim() || edit.base.line !== edit.value.line || edit.base.scope !== edit.value.scope
     || edit.base.timeoutMinutes !== edit.value.timeoutMinutes || !!edit.base.resultFile !== !!edit.value.resultFile);
-  const locked = !!(disabled || readOnly || error || waiting);
+  const locked = !!(disabled || readOnly || error || waiting || awaitingRefresh);
   const stale = !!edit && edit.revision !== data?.revision || failure?.code === "stale";
   const pending = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -139,7 +147,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
     try {
       const answer = await orca().plugin.request<{ ok: true; revision: string } | CommandFailure>("api.settingsReview", proposal, { timeoutMs: 120000 });
       if (!answer.ok) setFailure(answer.error);
-      else { pick(remove ? null : id); setNotice(text("saved")); }
+      else { setAwaitingRefresh({ revision: answer.revision, sequence: readSequence.current }); pick(remove ? null : id); setNotice(text("saved")); }
     } catch (reason) { report(reason); }
     finally { pending.current = false; setWaiting(false); retry(); refreshSettings?.(); }
   }

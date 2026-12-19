@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, type StepResult } from "../shared/engine";
 import { endRun, type ModelRef, type Run } from "../shared/collab";
 import { commandDetail, commandVerdict, type CommandResult } from "../shared/command-block";
@@ -7,7 +8,7 @@ import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type Repla
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
 import { checkWaiter, prepareWaiters, readCapacity, resolveDemand, slotReason, stageTeamRef, waitingCandidates,
   type CapacityAdmission, type CapacityDenial, type ResolveStageTeam } from "./capacity";
-import { CommandRefused, CommandStartDeferred, type CommandRunner } from "./commands";
+import { CommandRefused, CommandStartDeferred, type CommandRunner, type RecoveryAck } from "./commands";
 import type { FactoryState } from "./factory-state";
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { StartHoldError, readPause, startAllowed, startHold, type ReconcileQuiet } from "./start-hold";
@@ -17,8 +18,8 @@ import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
 import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
-import { FlowRevisionMismatchError, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
-  type FlowSave, type LeadLimited, type WorkItems } from "./work-items";
+import { FlowRevisionMismatchError, matchesRecoveryFence, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
+  type FlowSave, type LeadLimited, type RouteSnapshot, type WorkItems } from "./work-items";
 import { WorkLockBusyError } from "./work-lock";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
@@ -77,6 +78,14 @@ export interface EngineDeps {
   resolveTeam?: ResolveStageTeam;
   start?: (request: LaunchRequest) => Promise<LaunchReceipt>;
   lookup?: (request: LaunchRequest) => Promise<LaunchLookup>;
+  /** Runs under work.lock. Only launch after the journal dispatch fence is durable. */
+  commandAdmission?: (request: LaunchRequest, lease: FlowLease, admission: {
+    invocationId: string;
+    state: "waiting" | "fenced" | "reconcile";
+    persistFence(): Promise<void>;
+  }) => Promise<Extract<LaunchReceipt, { kind: "command" }> | null>;
+  commandReconcile?: (request: Pick<LaunchRequest, "item" | "effect"> & { invocationId: string }, lease: FlowLease) =>
+    Promise<Extract<LaunchReceipt, { kind: "command" }> | null>;
   replacement?: {
     runs: Pick<Store, "get" | "newId" | "mutate" | "lead" | "leadRun" | "patchLead">;
     busy(intent: ReplacementIntent): Promise<string | null>;
@@ -189,8 +198,8 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
   return retained && "flow" in retained ? { ...project, flows: { ...project.flows, [workstream]: retained } } : project;
 }
 
-/** Namespace writes serialize item/visit transitions; host effects and audit mirrors never run under that lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, replacement, observe, gateRecovery, clock }: EngineDeps) {
+/** Namespace writes serialize item/visit transitions and opt-in command admission; audit mirrors run outside the lock. */
+export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock }: EngineDeps) {
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -240,13 +249,48 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function commitStep(save: FlowSave,
-    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId">) {
+    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck">) {
     const source = item.flow;
     const events = result.events.map(({ operationId, at, ...event }) => ({
       operationId, at, event: event.kind === "command" && source?.workstream && source.block
         ? { ...event, data: { ...event.data, workstream: source.workstream, blockId: source.block } } : event,
     }));
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
+  }
+
+  /** Internal consumer called only by the journal while holding its live namespace lease. */
+  async function consumeRecovery(save: FlowSave, snapshot: RouteSnapshot, ack: RecoveryAck, stillCurrent: () => Promise<boolean>): Promise<boolean> {
+    const { binding, outcome, operationId } = ack;
+    if (outcome.kind !== "result" || !matchesRecoveryFence(snapshot, binding)) return false;
+    const { item, revision } = snapshot;
+    const flow = item.flow!;
+    const { projectId, trigger, commandId } = binding.context;
+    const selected = await project(projectId);
+    if (!selected || (trigger === "exit" && stageExitCommand(flow, selected) !== commandId)) return false;
+    const now = new Date(clock());
+    const at = now.toISOString();
+    const hold = await startHold({ state, quietHours: selected.settings.quietHours }, projectId, now);
+    const context: FlowSet = { ...selected, itemId: item.id, projectId, at, previousSeq: revision,
+      workspacePath: item.workspacePath, items: await items.all(), holdReason: hold.held ? hold.reason : undefined };
+    const { result: observed } = outcome;
+    const { effectId, visit } = binding.claim;
+    const detail = commandDetail(commandId, observed);
+    const verdict = commandVerdict(observed);
+    const result = step(context, flow, trigger === "block" ? { ...observed, type: "command-result", effectId, visit }
+      : { type: "exit-result", effectId, visit, result: verdict, detail });
+    if (result.state === flow || result.state?.pendingEffect?.id === effectId) return false;
+    const action = observed.timedOut ? "timed-out" : "finished";
+    if (trigger === "exit") result.events.unshift({ kind: "command", action, actor: "conductor", operationId, at,
+      text: detail, runId: flow.awaiting?.runId, data: { command: commandId, exitCode: observed.exitCode,
+        durationMs: observed.durationMs, ...(observed.fileVerdict && { fileVerdict: verdict }) } });
+    const completion = result.events.find(event => event.kind === "command" && event.action === action);
+    if (!completion) return false;
+    completion.operationId = operationId;
+    completion.data = { ...completion.data, recovered: true };
+    noteGateWait(context, item, result);
+    if (!await stillCurrent()) return false;
+    await commitStep(save, item, revision, at, result, { recoveryAck: ack });
+    return true;
   }
 
   function slotWait(item: WorkItem, workstream: string, denial: CapacityDenial, at: string): [string, FactoryWriteEvent, string] {
@@ -583,6 +627,23 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     });
   }
 
+  async function retainFencedReceipt(id: string) {
+    if (!commandReconcile) return;
+    await items.withFlowLock(async (save, lease) => {
+      const snapshot = await items.routeSnapshot(id);
+      const effect = snapshot?.item.flow?.pendingEffect;
+      if (!lease || !snapshot || !launchEffect(effect) || effect.type === "start-stage" || effect.started) return;
+      const { item, revision, launch } = snapshot;
+      const fence = launch?.admissionFence;
+      if (!fence || launch.receipt || launch.effectId !== effect.id || launch.visit !== effect.visit || item.flow?.visit !== effect.visit
+        || item.flow.takenOver || item.flow.held || item.status === "ended" || item.status === "shipped") return;
+      const receipt = await commandReconcile({ item, effect, invocationId: fence.invocationId }, lease);
+      if (!receipt) return;
+      if (receipt.handle.context?.invocationId !== fence.invocationId) throw new Error("Command receipt does not match the durable dispatch fence.");
+      await save(id, item.flow, item.status, clock(), { expectedRevision: revision, launch: { ...launch, receipt } });
+    });
+  }
+
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
     if (!start || inFlight.has(id) || pendingCancellations.has(id)) return;
     inFlight.add(id);
@@ -628,6 +689,39 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         const canStart = Boolean(block && (effect.type === "run-command" ? block.kind === "command"
           : block.kind === "team" && (effect.type === "start-stage" || block.exit.by === "command")));
         const options = effect.type === "start-stage" ? { model: intent?.to ?? effect.model, cause: intent?.cause ?? effect.cause, successorRunId } : {};
+        if (effect.type !== "start-stage" && commandAdmission && (!recovering || launch.admissionWait || launch.admissionFence)) {
+          if (!lease) return;
+          const reconcile = !!(recovering && launch.admissionFence && recoverOnly);
+          if (recovering && launch.admissionFence && launch.receipt?.kind === "command") {
+            if (!current || !canStart) return;
+            return { item, effect, project: current, admittedAt: launch.at, recovering: false, canStart, invalidSettings, intent,
+              admittedReceipt: launch.receipt };
+          }
+          if (!reconcile && (!current || !canStart || recoverOnly
+            || !await startAllowed({ state, quietHours }, projectId, now))) return;
+          const waiting = (recovering ? launch.admissionWait ?? launch.admissionFence : undefined) ?? { invocationId: randomUUID(), since: at };
+          const seed = { effectId: effect.id, visit: effect.visit, at: recovering ? launch.at : at };
+          let currentRevision = revision;
+          if (!recovering) {
+            await save(id, flow, item.status, at, { expectedRevision: currentRevision++, launch: { ...seed, admissionWait: waiting } });
+          }
+          const request = { item, effect, project: current ?? selected, admittedAt: at };
+          let fenced = !!(recovering && launch.admissionFence);
+          const admittedReceipt = await commandAdmission(request, lease, {
+            invocationId: waiting.invocationId,
+            state: reconcile ? "reconcile" : fenced ? "fenced" : "waiting",
+            persistFence: async () => {
+              if (fenced || reconcile) throw new Error("Command dispatch is already fenced.");
+              await save(id, flow, item.status, at, { expectedRevision: currentRevision++, launch: { ...seed, admissionFence: { ...waiting, admittedAt: clock() } } });
+              fenced = true;
+            },
+          });
+          if (!admittedReceipt) return;
+          if (!fenced || admittedReceipt.handle.context?.invocationId !== waiting.invocationId) {
+            throw new Error("Command receipt does not match the durable dispatch fence.");
+          }
+          return { ...request, recovering: false, canStart, invalidSettings, intent, admittedReceipt };
+        }
         if (recovering) {
           const interpreted = interpretVisit(current ?? selected, flow);
           const entry = flow.workstream && interpreted.flows[flow.workstream];
@@ -662,7 +756,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const { effect, intent } = reservation;
-      const known = reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
+      const known = "admittedReceipt" in reservation && reservation.admittedReceipt
+        ? { status: "accepted" as const, receipt: reservation.admittedReceipt }
+        : reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
       let receipt: LaunchReceipt | undefined;
       let refusal: string | undefined;
       let stageRefusal: StageRefused["code"] = "lead-never-started";
@@ -741,6 +837,16 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           if (receipt.kind === "stage") result.state.workspacePath = receipt.workspacePath;
           else for (const event of result.events) if (event.kind === "command" && event.action === "started") {
             event.data = { ...event.data, line: receipt.handle.line };
+          }
+          const wait = launch.admissionFence;
+          if (receipt.kind === "command" && wait && result.state) {
+            const visitAt = currentVisit(item)?.at;
+            if (visitAt) {
+              const floor = Math.max(Date.parse(visitAt), current.clockFrom ? Date.parse(current.clockFrom) : 0);
+              const end = Math.max(Date.parse(wait.since), Date.parse(wait.admittedAt ?? at));
+              const shifted = floor + Math.max(0, end - Math.max(floor, Date.parse(wait.since)));
+              result.state = { ...result.state, clockFrom: new Date(shifted).toISOString() };
+            }
           }
           await commitStep(save, item, revision, at, result, { launch: { ...launch, receipt },
             ...(receipt.kind === "stage" && receipt.runId ? { attachRunId: receipt.runId } : {}) });
@@ -916,8 +1022,11 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     const interrupted = new Set<string>();
     for (const { id, projectId, flow } of all) {
       const selected = projectId ? projects.get(projectId) : null;
-      if (!selected || !launchEffect(flow?.pendingEffect) || (flow.pendingEffect.started && !flow.replacement)) continue;
-      if (!await attempt(() => applyLaunch(id, selected, true))) interrupted.add(id);
+      if (!launchEffect(flow?.pendingEffect) || (flow.pendingEffect.started && !flow.replacement)) continue;
+      if (!await attempt(async () => {
+        await retainFencedReceipt(id);
+        if (selected) await applyLaunch(id, selected, true);
+      })) interrupted.add(id);
     }
     // Observe in-flight work before admitting new effects. Automatic replacement is the same try.
     const queuedDecisions = new Map<string, string>();
@@ -1010,7 +1119,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   return {
-    handle, answerOwner, resume, recover, observeItem, runTickHooks,
+    handle, answerOwner, resume, recover, observeItem, runTickHooks, consumeRecovery,
     tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);

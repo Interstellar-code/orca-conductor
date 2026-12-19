@@ -404,6 +404,21 @@ describe("work item storage", () => {
     expect((await new WorkItems(dir).routeSnapshot(item.id))?.launch).toEqual(launch);
   });
 
+  it("preserves admission wait metadata across work item reload and update", async () => {
+    const item = await items.create(input, T1);
+    const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
+    const entered = step({ settings: defaultFactorySettings(), flows, itemId: item.id, projectId: "project-a", at: T1 },
+      null, { type: "enter", receiptId: "seed", workstream: "development", block: "build", at: T1 });
+    const effect = entered.state!.pendingEffect!;
+    const launch = { effectId: effect.id, visit: effect.visit, at: T1, admissionWait: { invocationId: "invocation", since: T1 } };
+    await items.setFlowState(item.id, entered.state!, "working", T1, { expectedRevision: 0, launch });
+    const restarted = new WorkItems(dir);
+    const snapshot = (await restarted.routeSnapshot(item.id))!;
+    expect(snapshot.launch).toEqual(launch);
+    await restarted.setFlowState(item.id, snapshot.item.flow, "waiting", T2, { expectedRevision: snapshot.revision });
+    expect((await new WorkItems(dir).routeSnapshot(item.id))?.launch).toEqual(launch);
+  });
+
   it("creates an open record and closes the previous visit when staging", async () => {
     const item = await items.create(input, T1);
     expect(item).toMatchObject({ status: "open", createdAt: T1, updatedAt: T1, visits: [] });

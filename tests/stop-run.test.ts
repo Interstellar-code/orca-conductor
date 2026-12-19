@@ -8,14 +8,16 @@ import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { createBoardOwner, type StopCleanupPort } from "../src/worker/board-owner";
-import { CommandResults } from "../src/worker/command-results";
+import { CommandResults, createRoleCommandAdmission } from "../src/worker/command-results";
 import { CommandRunner } from "../src/worker/commands";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { readFactorySettings } from "../src/worker/factory-settings";
 import { createReturnToFactory } from "../src/worker/return-to-factory";
 import { localStopCleanup } from "../src/worker/stop-cleanup";
-import { createRoleStartCheck } from "../src/worker/role-start-check";
+import { createRoleStartCheck, createStoppedRoleWaitReconciler } from "../src/worker/role-start-check";
+import { createRunCommands } from "../src/worker/run-command";
+import type { OrcaAdapter } from "../src/worker/adapter";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { acquireWorkLock } from "../src/worker/work-lock";
@@ -450,6 +452,173 @@ it("accounts only for previously admitted late endpoints and never closes a repl
   expect(interrupt.mock.calls.map(([endpoint]) => endpoint.id)).toEqual(["member", "late-member"]);
 });
 
+it.each(["native", "injected"] as const)("checks role WAIT appearing after Stop review (%s)", async kind => {
+  await seed({ stage: true });
+  const action = kind === "native" ? nativeHost().board() : services().board();
+  const prepared = await action.prepare(input);
+  await store.mutate(runId, run => ({ ...run, startChecks: { qa: { state: "running", at, tries: 1,
+    detail: "Waiting to start command", boardSeq: 0, token: JSON.stringify({ admission: { invocationId: "wait", commandId: "qa" } }) } } }));
+  const result = await action.execute(prepared, owner(`stop-${kind}`));
+  if (kind === "native") {
+    expect(result).toMatchObject({ ok: false, code: "refused" });
+    expect(store.get(runId)?.stop).toBeUndefined();
+  } else {
+    expect(result).toMatchObject({ ok: true });
+    expect(store.get(runId)?.stop?.targets).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "role-check" })]));
+  }
+});
+
+it("refuses native Stop when a role WAIT arrives after verification but before claim", async () => {
+  await seed({ stage: true });
+  const host = nativeHost();
+  const action = host.board();
+  const prepared = await action.prepare(input);
+  const claim = store.claimStop.bind(store);
+  vi.spyOn(store, "claimStop").mockImplementationOnce(async (...args) => {
+    await store.mutate(runId, run => ({ ...run, startChecks: { qa: { state: "running", at, tries: 1,
+      detail: "Waiting to start command", boardSeq: 0, token: JSON.stringify({ admission: { invocationId: "wait", commandId: "qa" } }) } } }));
+    return claim(...args);
+  });
+  expect(await action.execute(prepared, owner("native-race"))).toMatchObject({ ok: false, code: "refused" });
+  expect(store.get(runId)?.stop).toBeUndefined();
+  expect(host.runCli.mock.calls.some(([args]) => args[1] === "close")).toBe(false);
+});
+
+it.each(["recover", "confirm", "never-recover", "never-confirm"] as const)("retains stopped role WAIT until witnessed cancellation succeeds (%s)", async mode => {
+  await seed({ stage: true });
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "qa", name: "QA", line: "true", timeoutMinutes: 1, scope: null }] }));
+  const run = await store.mutate(runId, current => ({ ...addTasks(current, [{ title: "Test", role: "qa" }], "lead", at).run,
+    projectId, roleStart: { qa: { kind: "condition", text: "ready", check: "command", command: "qa" } } }));
+  const journal = new CommandResults(namespace, Date.now, root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const adapter = { runInTerminal: vi.fn(async () => "command"), readTerminal: vi.fn(async () => []),
+    terminalAlive: vi.fn(async () => true), closeTerminal: vi.fn(async () => {}) };
+  const runner = new CommandRunner(adapter);
+  const port = createRoleCommandAdmission(items, journal, runner, true);
+  if (mode.startsWith("never")) vi.spyOn(journal, "prepareFlowDispatch").mockRejectedValueOnce(new Error("admission blocked"));
+  else vi.spyOn(journal, "fenceFlowDispatch").mockRejectedValueOnce(new Error("interrupted before fence"));
+  const commands = Object.assign(runner, { startAdmittedRole: port });
+  const check = createRoleStartCheck({ store, commands, settings: readFactorySettings, advance: async () => {}, now: () => Date.parse(at) });
+  await check.evaluate(run, "qa", { path, projectRoot: root });
+  if (mode.startsWith("never")) expect(await journal.verifiedExecutions()).toEqual([]);
+  else expect(await journal.verifiedExecutions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
+  const host = services();
+  host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? { reason: "unverified" } : "gone");
+  let fail = true;
+  const makeBoard = () => {
+    const reconcileRoleWait = createStoppedRoleWaitReconciler(store, async (context, claim, settle) => items.withFlowLock(async (_save, lease) => {
+      if (!lease || claim.kind !== "role") return false;
+      if (fail) throw new Error("journal unavailable");
+      return await journal.cancelStoppedRole(context, claim, lease) && await settle();
+    }), () => Date.parse(later));
+    return createBoardOwner({ store, items, clock: () => later, cleanup: { probe: host.probe, interrupt: host.interrupt, fenceAttached: host.fenceAttached },
+      workspaces: host.workspaces, reconcileRoleWait });
+  };
+  const board = makeBoard();
+  expect(await board.execute(await board.prepare(input), owner("stop-role"))).toMatchObject({ ok: true });
+  if (mode.startsWith("never")) expect(await journal.verifiedExecutions()).toEqual([]);
+  else expect(await journal.verifiedExecutions()).toMatchObject([{ phase: "prepared" }]);
+  expect(store.get(runId)?.stop?.phase).not.toBe("complete");
+  if (mode.endsWith("confirm")) expect(await board.confirmCleanup(input)).toMatchObject({ ok: false });
+  await reload();
+  fail = false;
+  const restarted = makeBoard();
+  if (mode.endsWith("confirm")) expect(await restarted.confirmCleanup(input)).toMatchObject({ ok: true });
+  else await restarted.recover();
+  expect(store.get(runId)?.stop?.phase).toBe("complete");
+  expect(store.get(runId)?.stop?.targets.find(target => target.kind === "role-check")?.receipt).toBe("gone");
+  expect(await journal.verifiedExecutions()).toEqual([]);
+  expect(adapter.runInTerminal).not.toHaveBeenCalled();
+});
+
+it("reconciles itemless Stop captured during live role preparation", async () => {
+  await seed();
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "qa", name: "QA", line: "true", timeoutMinutes: 1, scope: null }] }));
+  const run = await store.mutate(runId, current => ({ ...addTasks(current, [{ title: "Test", role: "qa" }], "lead", at).run,
+    projectId, roleStart: { qa: { kind: "condition", text: "ready", check: "command", command: "qa" } } }));
+  const journal = new CommandResults(namespace, Date.now, root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const adapter = { runInTerminal: vi.fn(async () => "command"), readTerminal: async () => [], terminalAlive: async () => true,
+    closeTerminal: vi.fn(async () => {}) };
+  const runner = new CommandRunner(adapter);
+  const commands = Object.assign(runner, { startAdmittedRole: createRoleCommandAdmission(items, journal, runner, true) });
+  let entered!: () => void;
+  let release!: () => void;
+  const prepared = new Promise<void>(resolve => { entered = resolve; });
+  const resume = new Promise<void>(resolve => { release = resolve; });
+  const prepare = journal.prepareFlowDispatch.bind(journal);
+  vi.spyOn(journal, "prepareFlowDispatch").mockImplementationOnce(async (...args) => { await prepare(...args); entered(); await resume; });
+  const host = services();
+  host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? { reason: "pending admission" } : "gone");
+  const board = () => createBoardOwner({ store, items, clock: () => later,
+    cleanup: { probe: host.probe, interrupt: host.interrupt, fenceAttached: host.fenceAttached }, workspaces: host.workspaces,
+    reconcileRoleWait: createStoppedRoleWaitReconciler(store, (context, claim, settle) => items.withFlowLock(async (_save, lease) => {
+      if (!lease || claim.kind !== "role") return false;
+      return await journal.cancelStoppedRole(context, claim, lease) && await settle();
+    })) });
+  const check = createRoleStartCheck({ store, commands, settings: readFactorySettings, advance: async () => {}, now: () => Date.parse(at) });
+  const pending = check.evaluate(run, "qa", { path, projectRoot: root });
+  try {
+    await prepared;
+    const action = board();
+    expect(await action.execute(await action.prepare(input), owner("stop-during-prepare"))).toMatchObject({ ok: true });
+  } finally { release(); await pending; }
+  await reload();
+  await board().recover();
+  expect(store.get(runId)?.stop?.phase).toBe("complete");
+  expect(store.get(runId)?.stop?.targets.find(target => target.kind === "role-check")?.receipt).toBe("gone");
+  expect(adapter.runInTerminal).not.toHaveBeenCalled();
+});
+
+it("serializes item-bound Stop behind manual launch while a competing writer waits", async () => {
+  const { itemId } = await seed({ stage: true });
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "verify", name: "Verify", line: "true", timeoutMinutes: 1, scope: null }] }));
+  const journal = new CommandResults(namespace, Date.now, root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const host = services();
+  const adapter = { orca: { host: { call: async () => ({ projects: [{ id: projectId, path: root, hostId: "local" }] }) } },
+    listWorkspaces: host.workspaces, runInTerminal: vi.fn(async () => "manual"), readTerminal: vi.fn(async () => []),
+    terminalAlive: vi.fn(async () => true), closeTerminal: vi.fn(async () => {}) } as unknown as OrcaAdapter;
+  let release!: () => void;
+  let reached!: () => void;
+  const started = new Promise<void>(resolve => { reached = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const launch = vi.fn(async () => { reached(); await gate; return "manual"; });
+  const discovery = { available: () => true, find: async () => null, launch, terminate: vi.fn(async () => {}), terminated: async () => false };
+  let pending: Parameters<NonNullable<Parameters<typeof createRunCommands>[0]["review"]>["enqueue"]>[0] | undefined;
+  const events = new EventLog(namespace, { stateRoot: root });
+  const service = createRunCommands({ adapter, store, items, results: journal, runner: new CommandRunner(adapter), discovery,
+    writer: new FactoryWriter(items, events, () => at), review: { trusted: () => true, generation: () => 1,
+      enqueue: snapshot => { pending = snapshot; return true; } } });
+  const menu = await service.menu({ runId });
+  if (!menu.ok || !menu.menu.revision) throw new Error("Missing menu revision");
+  const operationId = "123e4567-e89b-42d3-a456-426614174000";
+  expect(await service.propose({ runId, commandId: "verify", expectedRevision: menu.menu.revision, operationId }, "report")).toMatchObject({ ok: true });
+  const board = host.board();
+  const prepared = await board.prepare(input);
+  const approval = pending!.decide(true, () => true);
+  await started;
+  const stop = board.execute(prepared, owner("stop-race"));
+  const competing = store.mutate(runId, current => current);
+  const stopped = await stop;
+  release();
+  expect(await approval).toMatchObject({ ok: true, invocationId: operationId });
+  await competing;
+  expect(stopped).toMatchObject({ ok: false, code: "status-unknown" });
+  await service.recover();
+  expect(await journal.verifiedExecutions()).toMatchObject([{ phase: "accepted", context: { invocationId: operationId, from: "report", runId } }]);
+  const recorded = (await events.list()).events.filter(event => event.kind === "command" && event.data?.trigger === "manual");
+  expect(recorded).toEqual(expect.arrayContaining([expect.objectContaining({ action: "started", runId, itemId,
+    data: expect.objectContaining({ invocationId: operationId, from: "report" }) })]));
+  expect(launch).toHaveBeenCalledOnce();
+});
+
 it.each(["immediate", "deferred", "owner-confirmed"] as const)("settles the unstarted role-check target after Stop and dispatch contention (%s)", async cleanup => {
   await seed();
   const run = await store.mutate(runId, current => ({ ...addTasks(current, [{ title: "Test", role: "qa" }], "lead", at).run,
@@ -457,55 +626,45 @@ it.each(["immediate", "deferred", "owner-confirmed"] as const)("settles the unst
   await mkdir(join(root, ".conductor"));
   await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
     commands: [{ id: "qa", name: "QA", line: "exit 0", timeoutMinutes: 1, scope: null }] }));
-  const journal = new CommandResults(namespace, () => Date.parse(at), root);
+  const journal = new CommandResults(namespace, () => Date.parse(at), root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
   const adapter = { runInTerminal: vi.fn(async () => "command-terminal"), readTerminal: async () => [],
     terminalAlive: async () => true, closeTerminal: vi.fn(async () => {}) };
   const host = services();
   host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? "live" : "gone");
-  const board = host.board();
-  const whileLocked = async (attempt: () => Promise<void>) => {
-    const lock = await acquireWorkLock(namespace, { stateRoot: root });
-    try { await attempt(); } finally { await lock.release(); }
-  };
-  if (cleanup !== "immediate") {
-    const cancel = journal.cancelPrepared.bind(journal);
-    vi.spyOn(journal, "cancelPrepared")
-      .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)))
-      .mockImplementationOnce((context, claim) => whileLocked(() => cancel(context, claim)));
-  }
-  const dispatch = journal.dispatch.bind(journal);
-  vi.spyOn(journal, "dispatch").mockImplementationOnce(async context => {
-    expect(await board.execute(await board.prepare(input), owner("stop-before-command"))).toMatchObject({
-      ok: true, failed: [{ kind: "role-check", name: "Role start check: qa" }],
-    });
-    await whileLocked(() => dispatch(context));
+  let allowCancellation = cleanup === "immediate";
+  const board = () => createBoardOwner({ store, items, clock: () => later,
+    cleanup: { probe: host.probe, interrupt: host.interrupt, fenceAttached: host.fenceAttached }, workspaces: host.workspaces,
+    reconcileRoleWait: createStoppedRoleWaitReconciler(store, (context, claim, settle) => items.withFlowLock(async (_save, lease) => {
+      if (!allowCancellation || !lease || claim.kind !== "role") return false;
+      return await journal.cancelStoppedRole(context, claim, lease) && await settle();
+    }), () => Date.parse(later)) });
+  const prepare = journal.prepareFlowDispatch.bind(journal);
+  vi.spyOn(journal, "prepareFlowDispatch").mockImplementationOnce(async (...args) => {
+    await prepare(...args);
+    throw new Error("interrupted before dispatch");
   });
-  const commands = new CommandRunner(adapter, () => Date.parse(at), journal);
+  const runner = new CommandRunner(adapter, () => Date.parse(at), journal);
+  const commands = Object.assign(runner, { startAdmittedRole: createRoleCommandAdmission(items, journal, runner, true) });
   const advance = vi.fn(async () => {});
   const check = createRoleStartCheck({ store, commands, settings: readFactorySettings, advance, now: () => Date.parse(at) });
   await check.evaluate(run, "qa", { path, projectRoot: root });
+  const action = board();
+  expect(await action.execute(await action.prepare(input), owner("stop-before-command"))).toMatchObject({ ok: true });
   const stopTarget = () => store.get(runId)?.stop?.targets.find(target => target.kind === "role-check");
-  let receipt = "gone";
   if (cleanup !== "immediate") {
-    const recover = () => journal.recoverAutomated({ store, items, runner: commands, log: vi.fn() });
-    expect(stopTarget()).toBeDefined();
-    expect(stopTarget()?.receipt).toBeUndefined();
-    await recover();
     expect(stopTarget()?.receipt).toBeUndefined();
     expect(await journal.executions()).toMatchObject([{ phase: "prepared", dispatching: false }]);
-    if (cleanup === "owner-confirmed") {
-      host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? { reason: "Terminal handle not found." } : "gone");
-      expect(await board.confirmCleanup(input)).toMatchObject({ ok: true, failed: [] });
-      receipt = "owner-confirmed";
-      expect(stopTarget()?.receipt).toBe(receipt);
-    }
-    await recover(); // The Stop fence blocks re-evaluation; only automated recovery can finish cancellation.
-    await recover();
+    if (cleanup === "owner-confirmed") expect(await action.confirmCleanup(input)).toMatchObject({ ok: false });
+    await reload();
+    allowCancellation = true;
+    if (cleanup === "owner-confirmed") expect(await board().confirmCleanup(input)).toMatchObject({ ok: true });
+    else await board().recover();
   }
   await reload();
   expect(store.get(runId)).toMatchObject({ status: "closed", stop: { operationId: "stop-before-command" } });
-  expect(stopTarget()?.receipt).toBe(receipt);
-  await host.board().recover();
+  expect(stopTarget()?.receipt).toBe("gone");
+  await board().recover();
   expect(store.get(runId)?.stop?.phase).toBe("complete");
   expect(await journal.executions()).toEqual([]);
   expect(await journal.lastResult(projectId, "qa")).toBeNull();
@@ -523,15 +682,17 @@ it("retains a late role-check receipt without interrupting the command terminal"
   let reply!: () => void;
   const admitted = new Promise<void>((resolve) => { entered = resolve; });
   const returned = new Promise<void>((resolve) => { reply = resolve; });
-  const settings = defaultFactorySettings();
-  settings.commands.push({ id: "qa", name: "QA", line: "test", timeoutMinutes: 10, scope: null });
-  const handle = { terminalId: "command-terminal", token: "check-marker", line: "test", startedAt: Date.parse(at), timeoutMinutes: 10 };
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "qa", name: "QA", line: "test", timeoutMinutes: 10, scope: null }] }));
+  const journal = new CommandResults(namespace, () => Date.parse(at), root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
   const close = vi.fn(async () => {});
-  const check = createRoleStartCheck({ store, advance: async () => {}, now: () => Date.parse(at),
-    settings: async () => ({ ok: true, settings, path, source: "file", revision: "1" }),
-    commands: { start: async (start) => { expect(await start.beforeLaunch?.()).toBe(true); entered(); await returned; return handle; },
-      poll: async () => null, close },
-  });
+  const launch = vi.fn(async () => { entered(); await returned; return "command-terminal"; });
+  const runner = new CommandRunner({ runInTerminal: launch, readTerminal: async () => [], terminalAlive: async () => true,
+    closeTerminal: close }, () => Date.parse(at), journal);
+  const commands = Object.assign(runner, { startAdmittedRole: createRoleCommandAdmission(items, journal, runner, true) });
+  const check = createRoleStartCheck({ store, advance: async () => {}, now: () => Date.parse(at), settings: readFactorySettings, commands });
   const host = services();
   host.probe.mockImplementation(async ({ kind, id }) => kind === "role-check" && !host.gone.has(id) ? "live" : "gone");
   const pending = check.evaluate(run, "qa", { path, projectRoot: root });
@@ -540,11 +701,19 @@ it("retains a late role-check receipt without interrupting the command terminal"
     const action = host.board();
     expect(await action.execute(await action.prepare(input), owner("stop-check"))).toMatchObject({ ok: true,
       failed: [{ kind: "role-check", name: "Role start check: qa" }] });
+    host.probe.mockImplementation(async ({ kind }) => kind === "role-check" ? { reason: "identity unknown" } : "gone");
+    expect(await action.confirmCleanup(input)).toMatchObject({ ok: false, code: "refused" });
+    await reload();
+    await host.board().recover();
+    expect(store.get(runId)?.stop?.phase).not.toBe("complete");
+    expect(store.get(runId)?.stop?.targets.find(target => target.kind === "role-check")?.receipt).toBeUndefined();
+    host.probe.mockImplementation(async ({ kind, id }) => kind === "role-check" && !host.gone.has(id) ? "live" : "gone");
     reply();
     await pending;
     await reload();
     const checkTarget = store.get(runId)?.stop?.targets.find((target) => target.kind === "role-check");
-    expect(checkTarget?.token && JSON.parse(checkTarget.token).handle).toEqual(handle);
+    expect(checkTarget?.token && JSON.parse(checkTarget.token).handle).toMatchObject({ terminalId: "command-terminal", line: "test" });
+    expect(launch).toHaveBeenCalledOnce();
     host.gone.add(checkTarget!.id);
     await host.board().recover();
     expect(store.get(runId)?.stop?.phase).toBe("complete");

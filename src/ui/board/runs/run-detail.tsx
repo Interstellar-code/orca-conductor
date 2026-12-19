@@ -11,6 +11,9 @@ import type { BoardRunRow } from "../../../worker/board-runs-api";
 import type { BoardTab } from "../../../shared/board-views";
 import type { BoardGo, BoardScope } from "../tabs";
 import { boardRunTitle } from "../run-meta";
+import { RunCommandMenu } from "../../run/run-command-menu";
+import { isRegistered } from "../settings/sections";
+import { runCommandRefusalText } from "../../../shared/run-command";
 
 export function useWorktreeAction(runId: string, scope: BoardScope) {
   const [opening, setOpening] = useState(false);
@@ -50,12 +53,16 @@ export function RunDetail({ row, scope, go, hasTab, refreshKey }: {
   const worktree = useWorktreeAction(row.id, scope);
   const actions = <div className="board-runs-actions">
     <div className="board-runs-toolbar" role="toolbar" aria-label={t("board.runs.runActions")}>
+      {row.kind === "run" && !row.archived && <RunCommandMenu key={row.id} runId={row.id} ended={row.endedAt !== null || row.status === "ended"}
+        manage={hasTab("settings") && isRegistered("commands") ? () => go({ tab: "settings", section: "commands" }, { from: "runs" }) : undefined}
+        onActivity={hasTab("activity") ? () => go({ tab: "activity", run: row.id, kind: "command" }, { from: "runs" }) : undefined} />}
       <Button size="sm" disabled={worktree.opening} onClick={() => void worktree.open()}>{t("board.runs.openWorktree")}</Button>
       <span className="grow" />
       {approvalCount > 0 && <span className="board-runs-approvals"><Button size="sm" icon="check" onClick={() => go({ tab: "approvals", run: row.id, projectId: row.projectId ?? undefined }, { from: "runs" })}>{t("board.runs.approvals", { count: approvalCount })}</Button></span>}
       {factory?.itemId && hasTab("activity") && <RunActivity itemId={factory.itemId} runId={row.id} scope={scope} go={go} refreshKey={refreshKey} />}
     </div>
     <WorktreeNotice notice={worktree.notice} />
+    {row.archived && <span className="run-command-note">{runCommandRefusalText("ended")}</span>}
   </div>;
   return <>
     {row.archived ? <LiteRun row={row} scope={scope} go={go} hasTab={hasTab} actions={actions} /> : <RunReport runId={row.id} scope={scope} embedded title={boardRunTitle(row)} status={row.status} actions={actions} team={row.team} boardHref={(to, run) => {

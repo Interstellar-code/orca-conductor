@@ -73,6 +73,34 @@ afterEach(() => {
 });
 
 describe("archiving ended runs", () => {
+  it("serializes an item-bound handoff before Stop and rejects a handoff after Stop", async () => {
+    const id = runId(901);
+    await store.setLead({ ...lead(root, "Race"), projectId: "repo" });
+    await store.create({ ...createRun({ id, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Race", now: T }),
+      leadCreatedAt: T, itemId: "W00000001" });
+    const binding = { runId: id, runCreatedAt: T, leadId: "lead1", leadCreatedAt: T, leadSessionId: null,
+      projectId: "repo", workspaceId: "w", worktreePath: root };
+    const items = new WorkItems(store.dir, { stateRoot: root });
+    let started!: () => void;
+    let proceed!: () => void;
+    const entered = new Promise<void>(resolve => { started = resolve; });
+    const gate = new Promise<void>(resolve => { proceed = resolve; });
+    const calls: string[] = [];
+    const handoff = items.withFlowLock(async () => store.withActiveRun(id, async () => {
+      started();
+      await gate;
+      calls.push("host");
+    }));
+    await entered;
+    const stop = store.claimStop(binding, "stop", T, () => []);
+    proceed();
+    await Promise.all([handoff, stop]);
+    expect(store.get(id)?.stop?.operationId).toBe("stop");
+    await expect(items.withFlowLock(async () => store.withActiveRun(id, async () => { calls.push("host"); })))
+      .rejects.toThrow("no longer active");
+    expect(calls).toEqual(["host"]);
+  });
+
   it("excludes unfinished Stop from both archive paths until cleanup completes", async () => {
     const id = runId(900);
     await store.setLead({ ...lead(root, "Archive"), projectId: "repo" });

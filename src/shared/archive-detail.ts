@@ -1,6 +1,7 @@
 // Pure archive projections. Inputs are structural so the M2 F5.6/F8 models and
 // the optional M4 F12.4 close fields can be used without storage or host access.
 import type { ArchiveCriterion, ArchiveDecision, ArchiveDetail, ArchiveRow, ArchiveTimelineEntry, ItemNow } from "./board-views";
+import { isManualCommandEvent } from "./run-command";
 import type { WorkItemStatus } from "./work-items";
 
 // Run fields in M2 F8 and the optional close fields in M4 F12.4.
@@ -69,6 +70,7 @@ export function decisionsOf(events: readonly { at: string; actor: string; kind: 
       else if (event.action === "taken-over") verdict = "cancelled";
     } else if (event.kind === "conductor" && event.action === "escalated") verdict = "escalated";
     else if (event.kind === "command") {
+      if (isManualCommandEvent({ kind: "command", data: event.data })) continue;
       const { fileVerdict, exitCode } = event.data ?? {};
       by = fileVerdict === undefined ? "exit code" : "result file";
       if (event.action === "warned") verdict = "warned";

@@ -16,6 +16,7 @@ import { fakeBoardCapacity, fakeCapacityWorkstreams } from "./fake-board-capacit
 import { fakeWorkstreamEdit } from "./fake-workstream-edit";
 import { commandRoute, commandNow } from "./board-commands-fixtures";
 import { commandMethods, fakeBoardCommands } from "./fake-board-commands";
+import { manualCommandRow, runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
 function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const root = `/fixtures/${projectId}`;
@@ -72,10 +73,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       muted: "#f5f5f5", "muted-foreground": "#737373", border: "#e5e5e5" };
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
-  const openedAt = Date.now();
   const requested = params.get("scenario");
+  const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
-  if (commandsRoute) Date.now = () => Date.parse(commandNow);
+  if (commandsRoute || runCommandScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
+  const openedAt = Date.now();
   const commandRequests = window.__commandRequests = [];
   const directOverview = requested?.startsWith("direct-") && Object.hasOwn(OVERVIEW_FIXTURES, requested);
   const overview = directOverview || (params.get("tab") === "overview" && params.get("feature") === "overview");
@@ -247,7 +249,26 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const deletedPresets = new Set();
   let allProjects = fixture.allProjects;
   const initialRoute = params.get("route");
-  const notifyRoute = commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const runCommandRow = runCommandScene && {
+    ...boardRunsFixture[0], id: runCommandId,
+    factory: runCommandScene.itemless ? null : { ...boardRunsFixture[0].factory, workstreamId: "development", workstreamName: "Development" },
+    title: runCommandScene.itemless ? "Verify the release candidate" : boardRunsFixture[0].title,
+    archived: runCommandScene.archived, startedAt: "2026-12-08T14:00:00Z",
+    ...(runCommandScene.menu.state === "ended" ? { status: "ended", endedAt: runCommandNow } : {}),
+  };
+  const runCommandRoute = runCommandScene && (requested === "runcmd-activity-row"
+    ? { tab: "activity", run: runCommandId, kind: "command" }
+    : { tab: "runs", run: runCommandId });
+  if (requested === "runcmd-menu" && params.get("openMenu") === "1") {
+    const observer = new MutationObserver(() => {
+      const trigger = document.querySelector('.run-command > button[aria-haspopup="menu"]');
+      if (!trigger) return;
+      observer.disconnect();
+      trigger.click();
+    });
+    observer.observe(document.getElementById("root"), { childList: true, subtree: true });
+  }
+  const notifyRoute = runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const commandHost = commandsRoute ? fakeBoardCommands(requested, settingsFor(workstreamProject.projectId), {
@@ -302,6 +323,36 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
+        if (window.__runCommandWorker && ["api.runCommandStatus", "api.runCommandMenu", "api.proposeRunCommand"].includes(name)) return window.__runCommandWorker(name, input);
+        if (name === "api.runCommandStatus") {
+          if (!runCommandScene && input && Object.keys(input).length === 1 && (boardRunDetail(input.runId, directRows ?? boardRunsFixture) || activityRunDetail(input.runId))) return { ok: true, status: null };
+          if (!runCommandScene || input?.runId !== runCommandId || Object.keys(input).length !== 1) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (requested === "runcmd-state-unavailable" || runCommandScene.read === "error") return { ok: false, error: { code: "command-state-unavailable", message: "Command state is unavailable. Restore it before running commands." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          return { ok: true, status: runCommandScene.status };
+        }
+        if (name === "api.proposeRunCommand") {
+          if (!input || Object.keys(input).sort().join(",") !== "commandId,expectedRevision,operationId,runId" || typeof input.commandId !== "string" || !input.commandId || typeof input.expectedRevision !== "string" || !input.expectedRevision || typeof input.operationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.operationId)) return { ok: false, error: { code: "invalid", message: "Provide a run, command, revision and operation id only." } };
+          if (!runCommandScene || input.runId !== runCommandId) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
+          const { state, revision, commands } = runCommandScene.menu;
+          const messages = { ended: "Commands run only in live runs. This run has ended.", "no-project": "This project is not available on this Mac.", "no-worktree": "This run's worktree is not there any more.", "command-state-unavailable": "Command state is unavailable. Restore it before running commands." };
+          if (Object.hasOwn(messages, state)) return { ok: false, error: { code: state, message: messages[state] } };
+          if (revision !== input.expectedRevision) return { ok: false, error: { code: "stale", message: "The command or run changed. Request it again." } };
+          if (!commands.some(({ id }) => id === input.commandId)) return { ok: false, error: { code: "unknown-command", message: "That command is no longer in Settings › Commands." } };
+          if (["runcmd-pending-approval", "runcmd-declined", "runcmd-expired"].includes(requested)) {
+            if (window.__runCommandEnqueue) await window.__runCommandEnqueue(input, commands.find(({ id }) => id === input.commandId));
+            return { ok: true, requestId: input.operationId };
+          }
+          return { ok: false, error: { code: "disabled-untrusted", message: "Run commands are unavailable until owner verification and recovery are supported." } };
+        }
+        if (name === "api.runCommandMenu") {
+          if (!runCommandScene || input?.runId !== runCommandId || Object.keys(input).length !== 1) return { ok: false, error: { code: "not_found", message: "Run not found." } };
+          if (runCommandScene.read === "loading") return new Promise(() => {});
+          if (runCommandScene.read === "error") return { ok: false, error: { code: "read_failed", message: "Could not read the run." } };
+          return { ok: true, menu: runCommandScene.menu };
+        }
         const commandCall = commandMethods.has(name);
         if (commandCall || input?.command) commandRequests.push({ name, input });
         if (commandCall && window.__commandsWorker) return window.__commandsWorker(name, input);
@@ -535,6 +586,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }
             return PRESET_TEAMS;
           case "api.boardRuns": {
+            if (runCommandRow) return input.allProjects || input.projectId === "web" ? [runCommandRow, boardRunsFixture[1]] : [];
             if (scenario === "runs-error") throw new Error("Runs unavailable");
             if (scenario === "runs-loading") return new Promise(() => {});
             if (!input.allProjects && input.projectId !== "web") return [];
@@ -561,6 +613,9 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
               return { ...boardRunDetail("ended"), id: "R38", title: "Fix sidebar", archived: true };
             }
             if (!input.allProjects && input.projectId !== "web") return null;
+            if (runCommandRow && input.runId === runCommandId) return {
+              ...boardRunDetail(runCommandId, [runCommandRow]), archived: runCommandRow.archived,
+            };
             const detail = activityScene && (!boardSample || document.querySelector(".activity-handoffs"))
               ? activityRunDetail(input.runId) : boardRunDetail(input.runId, directRows ?? boardRunsFixture);
             if (detail?.factory && scenario === "runs-stage-link") return {
@@ -653,6 +708,14 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
             return archive.detail(input.runId);
           case "api.boardActivity": {
+            if (runCommandScene) {
+              const result = runCommandScene.status;
+              const matching = result?.resultEvent && (!input.runId || input.runId === result.runId)
+                && (!input.itemId || !runCommandScene.itemless && input.itemId === "W000052")
+                && (input.filter === "all" || input.filter === "command");
+              const rows = matching && !input.before && input.limit !== 0 ? [manualCommandRow(result, runCommandScene.itemless)] : [];
+              return { rows, nextBefore: null, count: matching ? 1 : 0, item: null };
+            }
             const digestRow = notify.activityRow(input);
             if (digestRow) {
               const page = activityPage(input, false);

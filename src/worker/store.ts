@@ -465,6 +465,15 @@ export class Store {
     }, { trace: false, stopOperationId: run.stop?.operationId });
   }
 
+  /** Serialize command handoff with Stop; work must not call mutate on this run. */
+  withActiveRun<T>(id: string, work: (run: Run) => Promise<T>): Promise<T> {
+    return this.queueRun(id, async () => {
+      const run = this.runs.get(id);
+      if (!run || run.status !== "active" || run.stop) throw new Error("Run is no longer active.");
+      return work(run);
+    });
+  }
+
   private queueRun<T>(id: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(id) ?? Promise.resolve();
     const next = previous.then(work, work);

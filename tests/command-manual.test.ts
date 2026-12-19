@@ -83,7 +83,8 @@ const pair = async () => (await commandEvents()).reverse().map((e) => [e.action,
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "conductor-command-manual-"));
   ns = join(root, "state");
-  results = new CommandResults(ns, () => nowMs, root);
+  results = new CommandResults(ns, () => nowMs, root, undefined, { bootstrap: async () => true });
+  await results.initialize();
   events = new EventLog(ns, { stateRoot: root });
   writer = { recordOnce: (key, event, at) => events.appendOnce(key, event, at) };
   nowMs = 1_000;
@@ -232,7 +233,7 @@ describe("ManualCommands", () => {
     expect(await commandEvents()).toEqual([]);
     owner.stop();
 
-    results = new CommandResults(ns, () => nowMs, root);
+    results = new CommandResults(ns, () => nowMs, root, undefined, { bootstrap: async () => true });
     events = new EventLog(ns, { stateRoot: root });
     writer = { recordOnce: (key, event, at) => events.appendOnce(key, event, at) };
     const restarted = manual();

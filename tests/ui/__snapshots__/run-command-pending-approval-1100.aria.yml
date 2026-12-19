@@ -1,0 +1,4 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - status: Waiting for your approval in the sidebar.
+  - button "Open worktree"

@@ -18,9 +18,10 @@ export function useCommandRun(projectId: string, refresh: () => void) {
   }, [request, retry]);
   useEffect(() => {
     if (!request || !value) return;
+    if ("error" in value && value.error.code === "busy") { setError(value.error.message); return; }
     if ("error" in value) setError(t("board.settings.commands.lost"));
-    else if (value.state === "finished" || value.state === "refused") setCompletion({ id: request.id, status: value });
-    else return;
+    else if (value.state === "finished" || value.state === "refused") { setError(""); setCompletion({ id: request.id, status: value }); }
+    else { setError(""); return; }
     setRequest(null);
     refresh();
   }, [request, value, refresh]);

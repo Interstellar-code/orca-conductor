@@ -8,6 +8,7 @@ import type { WorkspaceRow } from "./adapter";
 import { endRunByOwner, type ApprovalOwnerOperation } from "./approval-actions";
 import { sameStopLead, type LeadSession, type Store } from "./store";
 import type { FlowSave, RouteSnapshot, WorkItems } from "./work-items";
+import { isRoleAdmissionUnreceipted, isRoleAdmissionWaiting } from "./role-start-check";
 
 const input = z.strictObject({ runId: z.string().regex(REOPEN_RUN_ID) });
 type PreparedStop = { binding: StopBinding; revision?: number; verified?: StopEndpoint[] };
@@ -39,6 +40,7 @@ type StopDeps = {
   cleanup: StopCleanupPort;
   clock(): string;
   log?(message: string): void;
+  reconcileRoleWait?(runId: string, role: string, stopOperationId: string): Promise<boolean>;
 };
 
 function stopTargetKey({ kind, id }: StopEndpoint): string { return `${kind}:${id}`; }
@@ -75,7 +77,7 @@ function exactPark(snapshot: RouteSnapshot, stop: StopCheckpoint): boolean {
     && cleanup.runId === runId && cleanup.leadId === leadId && cleanup.workspaceId === workspaceId;
 }
 
-export function createBoardOwner({ store, items, workspaces, cleanup, clock, log }: StopDeps): BoardOwner {
+export function createBoardOwner({ store, items, workspaces, cleanup, clock, log, reconcileRoleWait }: StopDeps): BoardOwner {
   const draining = new Map<string, Promise<Run>>();
   function targets(run: Run, lead: LeadSession): StopEndpoint[] {
     const selected = new Map<string, StopEndpoint>();
@@ -252,6 +254,11 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
   }
 
   async function finish(run: Run): Promise<Run> {
+    for (const [role, check] of Object.entries(run.startChecks ?? {})) {
+      if (!isRoleAdmissionUnreceipted(check)) continue;
+      if (!isRoleAdmissionWaiting(check) || !reconcileRoleWait || !await reconcileRoleWait(run.id, role, run.stop!.operationId)) return store.get(run.id) ?? run;
+      run = store.get(run.id) ?? run;
+    }
     if (run.stop!.targets.some((target) => !target.receipt)) return run;
     const { operationId, binding } = run.stop!;
     if (binding.item) await items.withFlowLock(async (save) => {
@@ -323,7 +330,14 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
     if (!stop || !stopSummary(stop).canConfirmCleanup) return refused("There is no attempted cleanup to confirm.");
     if (draining.has(runId)) return refused("Cleanup is still being checked. Try again in a moment.");
     const pending = (async () => {
-      const remaining = stop.targets.filter((target) => !target.receipt);
+      for (const [role, check] of Object.entries(store.get(runId)?.startChecks ?? {})) {
+        if (isRoleAdmissionUnreceipted(check) && (!isRoleAdmissionWaiting(check) || !reconcileRoleWait || !await reconcileRoleWait(runId, role, stop.operationId))) {
+          throw new StopRefused("The role command admission is still pending.");
+        }
+      }
+      const currentStop = store.get(runId)?.stop;
+      if (!currentStop || currentStop.operationId !== stop.operationId) throw new StopRefused("The cleanup targets changed. Review them again.");
+      const remaining = currentStop.targets.filter((target) => !target.receipt);
       for (const target of remaining) {
         if (target.kind === "launch") {
           if (store.agentEffectOpen(target.id)) throw new StopRefused(`${target.name} is still in progress.`);
@@ -339,9 +353,9 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
         if (target.kind === "dispatch") await cleanup.fenceAttached(target, stop.binding).catch(() => undefined);
       }
       const run = await store.mutate(runId, (current) => {
-        if (current.stop !== stop) throw new StopRefused("The cleanup targets changed. Review them again.");
-        return { ...current, pendingAgentEffects: undefined, stop: { ...stop,
-          targets: stop.targets.map((target) => target.receipt ? target : { ...target, receipt: "owner-confirmed", failure: undefined }),
+        if (current.stop !== currentStop) throw new StopRefused("The cleanup targets changed. Review them again.");
+        return { ...current, pendingAgentEffects: undefined, stop: { ...currentStop,
+          targets: currentStop.targets.map((target) => target.receipt ? target : { ...target, receipt: "owner-confirmed", failure: undefined }),
         } };
       }, { stopOperationId: stop.operationId });
       return finish(run);
@@ -357,7 +371,12 @@ export function createBoardOwner({ store, items, workspaces, cleanup, clock, log
 
   async function recover(): Promise<void> {
     for (const run of store.allRuns()) {
-      if (run.stop && run.stop.phase !== "complete") await resume(run).catch((error: unknown) => log?.(`Stop ${run.id} recovery: ${String(error)}`));
+      if (!run.stop) continue;
+      if (run.stop.phase === "complete") {
+        for (const [role, check] of Object.entries(run.startChecks ?? {})) {
+          if (isRoleAdmissionWaiting(check)) await reconcileRoleWait?.(run.id, role, run.stop.operationId).catch((error: unknown) => log?.(`Stop ${run.id} role recovery: ${String(error)}`));
+        }
+      } else await resume(run).catch((error: unknown) => log?.(`Stop ${run.id} recovery: ${String(error)}`));
     }
   }
 

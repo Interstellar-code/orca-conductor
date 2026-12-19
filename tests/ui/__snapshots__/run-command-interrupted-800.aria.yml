@@ -1,0 +1,6 @@
+- toolbar "Run actions":
+  - button "Run command"
+  - status:
+    - text: unit was interrupted when the worker restarted.
+    - button "See it in Activity →"
+  - button "Open worktree"
