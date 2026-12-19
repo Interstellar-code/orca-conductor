@@ -1,0 +1,60 @@
+---
+import { getEntry } from "astro:content";
+import CodeBlock from "../components/CodeBlock.astro";
+import DefinitionRows from "../components/DefinitionRows.astro";
+import { SETTINGS_SAMPLE } from "../data/facts";
+import PageLayout from "../layouts/PageLayout.astro";
+
+const page = (await getEntry("pages", "repo"))!.data;
+const tree = [
+  "your-project/",
+  "  .conductor/",
+  "    factory.json",
+  "    teams/",
+  "      plan-build.team.json",
+  "      qa-live.team.json",
+  "    workstreams/",
+  "      development.flow.json",
+  "    runs/  (ignored by Git)",
+].join("\n");
+---
+
+<PageLayout
+  title={page.title}
+  description={page.description}
+  path="/repo/"
+  crumb={page.crumb}
+  lead={page.lead}
+  details={{ label: "Project files and settings", path: "/docs/settings/" }}
+  toc={[
+    { id: "repo-the-conductor-folder", label: "The .conductor folder" },
+    { id: "repo-a-working-settings-file", label: "A working settings file" },
+    { id: "repo-what-stays-on-your-mac", label: "What stays on your Mac" },
+  ]}
+>
+  <section>
+    <h2 id="repo-the-conductor-folder">The .conductor folder</h2>
+    <div class="split">
+      <div><pre class="tree" tabindex="0">{tree}</pre></div>
+      <div>
+        <DefinitionRows mono items={[
+          { term: "factory.json", text: "Factory settings: intake, routing, gates and commands. Committed." },
+          { term: "teams/", text: "One file per team. A project file wins over a preset. Committed." },
+          { term: "workstreams/", text: "One file per route. Committed." },
+          { term: "runs/", text: "Links to local run reports. Not committed." },
+        ]} />
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 id="repo-a-working-settings-file">A working settings file</h2>
+    <p class="sub">This is the one Conductor uses on itself. Anything you leave out uses the default.</p>
+    <CodeBlock code={SETTINGS_SAMPLE} label="the example settings file" />
+  </section>
+
+  <section>
+    <h2 id="repo-what-stays-on-your-mac">What stays on your Mac</h2>
+    <p class="sub">Run records, the item list and the event log live in <code class="cd-mono">~/.orca-conductor/</code>, outside your project.</p>
+  </section>
+</PageLayout>

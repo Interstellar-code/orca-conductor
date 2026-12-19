@@ -1,0 +1,13 @@
+---
+/** A term and what it means, one per row. Set `mono` when the terms are typed into a shell. */
+interface Props {
+  items: { term: string; text: string }[];
+  mono?: boolean;
+}
+
+const { items, mono = false } = Astro.props;
+---
+
+<dl class="cd-rows">
+  {items.map(({ term, text }) => <div><dt class:list={{ "cd-mono": mono }}>{term}</dt><dd>{text}</dd></div>)}
+</dl>

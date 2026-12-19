@@ -1,0 +1,14 @@
+---
+/** How many decisions wait for the owner. Orange only when the number is above zero. */
+interface Props {
+  count: number;
+  text: string;
+}
+
+const { count, text } = Astro.props;
+---
+
+<div class:list={["cd-decision", { yours: count > 0 }]} data-decision>
+  <b class="cd-figure" data-count>{count}</b>
+  <span><strong data-label>{count === 1 ? "decision" : "decisions"} waiting for you</strong><br /><span data-text>{text}</span></span>
+</div>

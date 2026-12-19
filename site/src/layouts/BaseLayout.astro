@@ -1,0 +1,57 @@
+---
+/** HTML shell of every page. The `shell` slot holds the sidebar, the `footer` slot the line under the page. */
+import "../styles/fonts.css";
+import "../styles/tokens.css";
+import "../styles/components.css";
+import { withBase } from "../lib/url";
+import { SITE } from "../site.config";
+
+interface Props {
+  title: string;
+  description: string;
+  path: string;
+  /** Keeps the page out of search engines and the site's own search. */
+  noindex?: boolean;
+  /** Name of the page in search results. */
+  searchTitle?: string;
+}
+
+const { title, description, path, noindex = false, searchTitle = title } = Astro.props;
+const canonical = noindex ? undefined : new URL(withBase(path), Astro.site).href;
+const search = noindex ? {} : { "data-pagefind-body": true, "data-pagefind-meta": `title:${searchTitle}` };
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script is:inline>
+      (function () {
+        var d = document.documentElement;
+        d.classList.add("js");
+        try {
+          if (localStorage.getItem("conductor-theme") === "light") d.dataset.theme = "light";
+        } catch (e) {}
+      })();
+    </script>
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
+    {canonical && <link rel="canonical" href={canonical} />}
+    <link rel="icon" href={withBase("/favicon.png")} type="image/png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {canonical && <meta property="og:url" content={canonical} />}
+  </head>
+  <body class="cd">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <slot name="shell" />
+    <div class="page">
+      <main id="main" tabindex="-1" {...search}><slot /></main>
+      <slot name="footer" />
+    </div>
+  </body>
+</html>

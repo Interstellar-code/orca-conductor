@@ -1,0 +1,12 @@
+---
+/** The steps an item takes, in order. `gate` marks a step where the owner decides. */
+interface Props {
+  steps: { name: string; note: string; gate?: boolean }[];
+}
+
+const { steps } = Astro.props;
+---
+
+<ol class="cd-chain">
+  {steps.map(({ name, note, gate }) => <li class:list={{ gate }}><strong>{name}</strong><span>{note}</span></li>)}
+</ol>

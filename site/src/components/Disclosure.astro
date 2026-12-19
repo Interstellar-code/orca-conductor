@@ -1,0 +1,12 @@
+---
+/** Questions that open to a short answer. Works without script. */
+interface Props {
+  items: { question: string; answer: string; open?: boolean }[];
+}
+
+const { items } = Astro.props;
+---
+
+<div class="cd-faq">
+  {items.map(({ question, answer, open }) => <details open={open}><summary>{question}</summary><p>{answer}</p></details>)}
+</div>
