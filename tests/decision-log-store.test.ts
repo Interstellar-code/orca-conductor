@@ -33,7 +33,7 @@ function fixture(...committed: AppliedReceipt[]) {
   const pending = new Map(committed.map(r => [r.decisionId, r]));
   const events = new Map<string, DecisionEvent>();
   const onChange = vi.fn();
-  function open(failAfter?: "event" | "log") {
+  function open(failAfter?: "event" | "log" | "invalid-id") {
     return createDecisionLog({
       stateRoot: root, clock: () => now, onChange,
       receipts: {
@@ -50,6 +50,7 @@ function fixture(...committed: AppliedReceipt[]) {
           if (!events.has(id)) events.set(id, event);
           else expect(event).toEqual(events.get(id));
           if (failAfter === "event") throw new Error("after event");
+          if (failAfter === "invalid-id") return { id: 42 as unknown as string };
           return { id: `event-${id}` };
         },
       },
@@ -77,6 +78,18 @@ it.each(["subject", "event", "log"] as const)("recovers once after %s commit wit
     gone: false, retired: false, pending: false, passedGate: false, shipped: false, reopenedAt: null, releases: [], decisions: rows,
   }, now).state).toBe("available");
   expect(f.onChange).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a receipt recoverable when the event acknowledgement has a non-string ID", async () => {
+  const r = receipt(1);
+  const f = fixture(r);
+  await expect(f.open("invalid-id").record(r)).rejects.toThrow();
+  expect(f.pending.has(r.decisionId)).toBe(true);
+  expect(f.onChange).not.toHaveBeenCalled();
+  expect(await f.open().read("project")).toEqual([]);
+  await f.open().resume("project");
+  expect(await f.open().read("project")).toEqual([row(r)]);
+  expect(f.pending.size).toBe(0);
 });
 
 it("serializes concurrent publication, ignores stale input and separates project files", async () => {

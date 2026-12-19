@@ -124,7 +124,7 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
           continue;
         }
         const event = await writer.recordOnce(id, decisionEvent(receipt), receipt.at);
-        if (!event?.id) throw new Error("missing decision event");
+        if (typeof event?.id !== "string" || !event.id.trim()) throw new Error("missing decision event");
         const row = { ...payload, id, eventId: event.id };
         existing.set(id, row);
         records.push(row);
