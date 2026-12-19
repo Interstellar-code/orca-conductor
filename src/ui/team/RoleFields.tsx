@@ -36,7 +36,7 @@ export function UiChips({ role }: { role: RoleDraft }) {
       const row = view?.testers.find(t => t.id === id);
       const name = row?.name ?? BUILTIN_TESTERS.find(t => t.id === id)?.name ?? id;
       const unavailable = row?.unavailableFor.includes(role.agent);
-      return <span key={id} className={`te-chip${unavailable ? " tz-chip-bad" : ""}`} style={{ maxWidth: "100%" }} title={name}>
+      return <span key={id} className={`te-chip te-ui-chip${unavailable ? " tz-chip-bad" : ""}`} title={name}>
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
         {unavailable && <span>{uiText("unavailable", { agent: skillAgentName(role.agent) })}</span>}
       </span>;
@@ -80,10 +80,13 @@ export function useRolePlan(role: RoleDraft, facts: CapabilityFacts, kind: Kind)
     <p className="tz-hint">{uiText("tools")}</p>
     {extra.length > 0 && <div>
       <p className="tz-hint">{uiText("addedCaps")}</p>
-      <div className="tz-row">{extra.map(entry => <span key={entry.name} title={entry.reason ?? entry.name}
-        className={`tz-chip ${entry.usable ? kind === "skills" ? "tz-chip-skill" : "tz-chip-mcp" : "tz-chip-bad"}`}>
-        {entry.name}{!entry.usable && ` · ${entry.reason}`}
-      </span>)}</div>
+      <div className="tz-row">{extra.map(entry => {
+        const label = entry.usable ? entry.name : `${entry.name} · ${entry.reason}`;
+        return <span key={entry.name} title={label}
+          className={`tz-chip tz-ui-added ${entry.usable ? kind === "skills" ? "tz-chip-skill" : "tz-chip-mcp" : "tz-chip-bad"}`}>
+          <span>{label}</span>
+        </span>;
+      })}</div>
     </div>}
   </>;
   return { plan, own, tools };

@@ -157,7 +157,10 @@ export function Wizard({
     const hasUi = uiRoles(next).length > 0;
     if (hasUi !== !!roles.length) {
       setNotice(uiText(hasUi ? "added" : "gone"));
-      if (!hasUi && step === "uitest") navigate("review");
+      if (!hasUi && step === "uitest") {
+        focusStep.current = true;
+        navigate("review");
+      }
     }
     setTeam(next);
     setFileName(file);
