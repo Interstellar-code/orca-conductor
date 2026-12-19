@@ -108,8 +108,9 @@ export function buildJevRequest(q: JevQuestion, username?: string, inspect?: (va
   function scrub(value: string) {
     const text = value
       .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-_]/g, "")
-      // An @ anywhere in a URL can delimit userinfo after a malformed, unescaped slash.
-      .replace(/\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s<>"'`]+/gi, url => url.includes("@") ? removed : url)
+      // Quotes and punctuation can be malformed userinfo, so stop only at whitespace.
+      // Start once per scheme-like run to avoid quadratic retries on hostile text.
+      .replace(/(?<![a-z0-9+._-])[a-z0-9+._-]+:\/\/\S*/gi, url => url.includes("@") ? removed : url)
       .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, removed)
       .replace(/data:(?:image|video|audio)\/\S+/gi, removed)
       .replace(/\b(?:gh[pousr]_|github_pat_|sk[-_]|xox[baprs]-|AKIA|ASIA|eyJ|npm_|glpat-|AIza)[\w.+/=-]+/g, removed);

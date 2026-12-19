@@ -84,16 +84,19 @@ it("scrubs URLs with userinfo, local file URLs, and paths or credentials in term
   const output = [
     "postgres://admin:fixture-pass@db.invalid/app", "https://bob:fixture-pass@example.invalid/x",
     "postgres://bob:hun/ter2pass@host.invalid/x",
+    "x_postgres://bob:fixture-pass@host.invalid/x", `${"a".repeat(40)}://bob:fixture-pass@host.invalid/x`,
+    ...["'", '"', "<"].map(c => `https://bob:fix${c}ture-pass@host.invalid/x`),
     "\x1b[31m/Users/other/Acme/x\x1b[0m", "gl\x1b[31mpat-FixturePrefixABC\x1b[0m",
     "file://localhost/Users/other/Acme/x", "//Users/other/Acme/x", "cc -isystem/Users/other/Acme/include",
-    "https://example.invalid/docs", "src/home/x.ts",
+    "https://example.invalid/docs", '{"url":"https://example.invalid/a/b"}', "src/home/x.ts",
   ].join("\n");
   expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
-    .toBe([...Array(7).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs", "src/home/x.ts"].join("\n"));
+    .toBe([...Array(12).fill("[removed]"), "cc -isystem[removed]", "https://example.invalid/docs",
+      '{"url":"https://example.invalid/a/b"}', "src/home/x.ts"].join("\n"));
 });
 it("bounds large hostile logs without skipping credential redaction", () => {
-  for (const fragment of ["a-", "a."]) {
-    const padding = fragment.repeat(32_000);
+  for (const fragment of ["a-", "a.", "a://", "x_"]) {
+    const padding = fragment.repeat(64_000 / fragment.length);
     const output = `PASSWORD=fixture-secret https://bob:hun/ter@host.invalid/x ${padding}`;
     expect(buildJevRequest({ ...question, point: "cmdcheck", fields: { output } })?.fields.output)
       .toBe(("[removed] [removed] " + padding).slice(0, 4000));
