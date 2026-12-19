@@ -28,9 +28,11 @@ nav button[aria-current=true]{background:#232a33;border-color:#3d4855}
 // dev/demo.mjs serves this page. The sidebar and board are the real built pages; openBoard runs the real worker handler.
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
+const scenario = query.get("scenario");
+const commandScenario = scenario?.startsWith("runcmd-");
 const compare = document.documentElement.dataset.compare;
 const names = { main: "sample-main", feature: "sample-worktree" };
-let version = "new", shown = "feature", tab = null;
+let version = "new", shown = "feature", tab = null, boardRequest = 0;
 const eventCursors = /* EVENT_CURSORS */;
 
 function draw(status) {
@@ -44,11 +46,16 @@ function draw(status) {
 }
 function reset(next = version) {
   version = next; shown = "feature"; tab = null;
+  boardRequest++;
   $("board").src = "about:blank";
-  const scenario = query.get("scenario");
   const approvals = query.get("approvals") ?? (["out-of-credits", "agent-off", "held-for-you"].includes(scenario) ? `worker:${scenario}` : null);
   $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", ...(version === "new" && { review: "settings", demo: "1", ...(approvals && { approvals }) }), theme: query.get("theme") ?? "dark" })}`;
   draw(`You are in ${names[shown]}.`);
+  if (commandScenario) {
+    const opening = openBoard({ projectId: "web" });
+    const request = boardRequest;
+    void opening.catch((error) => { if (request === boardRequest) draw(error.message); });
+  }
 }
 async function settingsRequest(method, input, surface, scenario) {
   const response = await fetch(`/${version}/settings-request`, { method: "POST", body: JSON.stringify({ method, input, surface, scenario: surface === "limits" ? scenario : query.get("scenario") ?? scenario }) });
@@ -77,12 +84,22 @@ async function pollEvents() {
 }
 pollEvents();
 async function openBoard(input) {
+  const request = ++boardRequest;
   const target = input.projectId === "project" ? { ...input, projectId: "web" } : input;
   const { result, shown: next, tabs } = await (await fetch(`/${version}/open-board?shown=${shown}`, { method: "POST", body: JSON.stringify(target) })).json();
+  if (request !== boardRequest) return result;
   shown = next;
   if (!result.ok) { draw(result.error.message); return result; }
   tab = tabs.at(-1);
-  $("board").src = `/${version}/board?${new URLSearchParams({ scenario: query.get("scenario") ?? (version === "new" ? "direct-demo" : "board"), theme: query.get("theme") ?? "dark", tab: input.route?.tab ?? "overview", ...(query.has("edit") && { edit: query.get("edit") }), ...(input.route && { route: JSON.stringify(input.route) }) })}`;
+  const params = new URLSearchParams({
+    scenario: scenario ?? (version === "new" ? "direct-demo" : "board"),
+    theme: query.get("theme") ?? "dark",
+    tab: input.route?.tab ?? (commandScenario ? "runs" : "overview"),
+    ...(query.has("edit") && { edit: query.get("edit") }),
+    ...(input.route && { route: JSON.stringify(input.route) }),
+    ...(version === "new" && scenario === "runcmd-menu" && !input.route && { openMenu: "1" }),
+  });
+  $("board").src = `/${version}/board?${params}`;
   draw(tab.workspaceId === shown ? "The board opened and you were taken to it." : `The board opened in ${names[tab.workspaceId]}, but you are still in ${names[shown]}.`);
   return result;
 }

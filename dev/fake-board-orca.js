@@ -259,6 +259,15 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const runCommandRoute = runCommandScene && (requested === "runcmd-activity-row"
     ? { tab: "activity", run: runCommandId, kind: "command" }
     : { tab: "runs", run: runCommandId });
+  if (requested === "runcmd-menu" && params.get("openMenu") === "1") {
+    const observer = new MutationObserver(() => {
+      const trigger = document.querySelector('.run-command > button[aria-haspopup="menu"]');
+      if (!trigger) return;
+      observer.disconnect();
+      trigger.click();
+    });
+    observer.observe(document.getElementById("root"), { childList: true, subtree: true });
+  }
   const notifyRoute = runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
