@@ -123,7 +123,7 @@ export interface FlowCommit {
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
   decision?: AppliedReceipt;
-  route?: WorkItem["route"];
+  route?: WorkItem["route"] | null;
   duplicate?: WorkItem["duplicate"] | null;
   launch?: FlowLaunch;
   cancelCommandLaunch?: Pick<FlowLaunch, "effectId" | "visit" | "at">;
@@ -872,10 +872,11 @@ export class WorkItems {
           (record.decisionSnapshots ??= {})[receipt.decisionId] = item.flow;
         }
       }
-      if (commit?.route) item.route = commit.route;
+      if (commit?.route === null) delete item.route;
+      else if (commit?.route) item.route = commit.route;
       if (commit?.duplicate === null) delete item.duplicate;
       else if (commit?.duplicate) item.duplicate = commit.duplicate;
-      if (commit && !commit.decision && !commit.route && commit.duplicate === undefined && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
+      if (commit && !commit.decision && commit.route === undefined && commit.duplicate === undefined && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
         && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
       if (normalized?.uiSource && item.flow?.pendingEffect?.type === "start-stage" && prior?.receipt?.kind === "stage") {
         record.uiStage = { flow: item.flow, launch: prior, runId: normalized.uiSource.runId };

@@ -119,6 +119,7 @@ const duplicateCloseSchema = z.strictObject({
   number: z.number().int().positive(),
   original: z.number().int().positive(),
   projectId: z.string().min(1),
+  heldOperation: z.string().min(1).optional(),
   phase: z.enum(["closing", "dispatching", "closed"]),
 });
 export type DuplicateCloseRecord = z.output<typeof duplicateCloseSchema>;

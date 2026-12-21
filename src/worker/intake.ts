@@ -524,7 +524,8 @@ export class IntakeService {
   }
 
   /** Only the panel owner handler can supply the locked item reservation. Never read it from Inbox input. */
-  async closeHeldDuplicate(item: WorkItem, ofRef: string, reserve: () => Promise<void>) {
+  async closeHeldDuplicate(item: WorkItem, ofRef: string, reserve: () => Promise<void>,
+    operation: { key: string; action: "close" | "release" | "reconcile" }) {
     const { sourceRef, projectId } = item;
     const repository = sourceRef?.url && issueRepository({ url: sourceRef.url }, "");
     const number = Number(sourceRef?.id);
@@ -535,11 +536,36 @@ export class IntakeService {
       throw new IntakeStoreError("duplicate-stale", "The held issue or selected duplicate changed.");
     }
     const target = { repository, label: sourceRef.label };
-    return this.store.withDuplicateClaim(repository, number, () =>
-      this.reviewClaimedDuplicate({ projectId, target, number, original, decision: "close" }, reserve));
+    return this.store.withDuplicateClaim(repository, number, async () => {
+      const close = await this.store.duplicateCloseState(repository, number);
+      if (operation.action === "reconcile") {
+        // Never repeat a write on replay. A lost close reply needs positive proof on this exact operation.
+        if (close?.heldOperation !== operation.key || close.projectId !== projectId || close.original !== original
+          || close.number !== number || close.repository !== repository.toLowerCase() || close.phase === "closing") {
+          throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+        }
+        if (close.phase === "dispatching") {
+          const context = await this.actionContext({ projectId });
+          await this.validateWriteTarget(context, target, repository, target.label);
+          const issue = await this.github(context).getIssue(number);
+          if (issue?.number !== number || issue.state !== "closed" || issueRepository(issue, "").toLowerCase() !== repository.toLowerCase()) {
+            throw new IntakeStoreError("duplicate-uncertain", "The close was not confirmed on GitHub.");
+          }
+          await this.store.transitionDuplicateClose(repository, number, { phase: "dispatching", original },
+            { original, projectId, phase: "closed", heldOperation: operation.key });
+        }
+        return { ok: true as const };
+      }
+      if (close) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+      if (operation.action === "release") {
+        await reserve();
+        return { ok: true as const };
+      }
+      return this.reviewClaimedDuplicate({ projectId, target, number, original, decision: "close" }, reserve, operation.key);
+    });
   }
 
-  private async reviewClaimedDuplicate(input: DuplicateReview, reserveHeld?: () => Promise<void>): Promise<{ ok: true }> {
+  private async reviewClaimedDuplicate(input: DuplicateReview, reserveHeld?: () => Promise<void>, heldOperation?: string): Promise<{ ok: true }> {
     const { projectId, target, number, original, decision } = input;
     const context = await this.actionContext({ projectId });
     const configured = context.settings.intake.github;
@@ -548,7 +574,7 @@ export class IntakeService {
     }
     const gh = this.github(context);
     const close = await this.store.duplicateCloseState(target.repository, number);
-    if (reserveHeld && close) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+    if (close && (reserveHeld || close.heldOperation)) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
     const eligible = (issue: GithubIssue, reference: GithubIssue) => {
       if (!reserveHeld) return duplicateCandidates([issue, reference])(number).some(candidate => candidate.number === original);
       return issue.number === number && reference.number === original && issue.state === "open" && reference.state === "open"
@@ -634,7 +660,8 @@ export class IntakeService {
     }
     await this.validateWriteTarget(context, target, target.repository, target.label);
     await reserveHeld?.();
-    await this.store.transitionDuplicateClose(target.repository, number, null, { original, projectId, phase: "closing" });
+    const identity = { original, projectId, heldOperation };
+    await this.store.transitionDuplicateClose(target.repository, number, null, { ...identity, phase: "closing" });
     const marker = `<!-- conductor-duplicate:${number}:${original} -->`;
     try {
       await gh.addComment(number, `Duplicate of #${original}\n\n${marker}`);
@@ -647,18 +674,18 @@ export class IntakeService {
     let phase: "closing" | "dispatching" = "closing";
     const [issue, reference] = await Promise.all([gh.getIssue(number), gh.getIssue(original)]);
     if (!issue || (issue.state === "open" && (!reference || reference.state !== "open" || !eligible(issue, reference)))) {
-      await this.store.dismissDuplicate(projectId, target.repository, number, original, { phase, original });
+      if (!heldOperation) await this.store.dismissDuplicate(projectId, target.repository, number, original, { phase, original });
       throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
     }
     if (issue.state === "open") {
       await this.validateWriteTarget(context, target, target.repository, target.label);
       await this.store.transitionDuplicateClose(target.repository, number, { phase: "closing", original },
-        { original, projectId, phase: "dispatching" });
+        { ...identity, phase: "dispatching" });
       phase = "dispatching";
       await gh.closeDuplicate(number);
     }
     await this.store.transitionDuplicateClose(target.repository, number, { phase, original },
-      { original, projectId, phase: "closed" });
+      { ...identity, phase: "closed" });
     return { ok: true };
   }
 

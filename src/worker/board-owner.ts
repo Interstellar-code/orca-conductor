@@ -32,16 +32,17 @@ export function duplicateOwner(items: WorkItems, intake: Pick<IntakeService, "cl
     const key = `duplicate:${itemId}:${answer.operationId}`;
     const release = () => routing.routeIntake(itemId, projectId, key);
     const publish = () => items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
-    if (duplicate.review) {
-      const { phase, ...original } = duplicate.review;
+    const prior = duplicate.review;
+    const replay = prior?.operationId === answer.operationId;
+    if (prior && (replay || prior.phase === "closed" || prior.phase === "released")) {
+      const { phase, ...original } = prior;
       if (!isDeepStrictEqual(answer, original)) throw new Error("Duplicate review already answered.");
       await publish();
       if (phase === "released") await release();
-      else if (phase !== "closed") throw new Error("Close not confirmed. Check GitHub before taking further action.");
-      return { ok: true as const };
+      if (phase === "released" || phase === "closed") return { ok: true as const };
     }
     const closing = answer.answer === "duplicate";
-    if (snapshot.revision !== answer.expectedRevision || item.flow?.awaiting?.code !== "duplicate-suspected"
+    if ((!replay && snapshot.revision !== answer.expectedRevision) || item.flow?.awaiting?.code !== "duplicate-suspected"
       || (closing ? !answer.ofRef || !duplicate.candidates.includes(answer.ofRef) : answer.ofRef !== undefined)) {
       throw new Error("The duplicate review changed.");
     }
@@ -50,6 +51,7 @@ export function duplicateOwner(items: WorkItems, intake: Pick<IntakeService, "cl
       const at = clock();
       await items.setFlowState(itemId, closing ? item!.flow : null, closing ? "needs" : "open", at, {
         expectedRevision: answer.expectedRevision,
+        ...(!closing && { route: null }),
         duplicate: { ...duplicate!, review: { ...answer, phase: closing ? "reserved" : "released" } },
         events: [{ operationId: key, at, event: {
           kind: "you", actor: "user", action: closing ? "duplicate-confirmed" : "duplicate-rejected",
@@ -59,25 +61,34 @@ export function duplicateOwner(items: WorkItems, intake: Pick<IntakeService, "cl
       reserved = true;
     }
     if (!closing) {
-      await reserve();
+      if (prior) await intake.closeHeldDuplicate(item, prior.ofRef!, reserve, { action: "release", key });
+      else await reserve();
       await publish();
       await release();
       return { ok: true as const };
     }
     let closed = false;
     try {
-      await intake.closeHeldDuplicate(item, answer.ofRef!, reserve);
+      await intake.closeHeldDuplicate(item, answer.ofRef!, reserve, { action: replay ? "reconcile" : "close", key });
       closed = true;
     } finally {
-      if (reserved) {
-        const at = clock();
-        await items.setFlowState(itemId, closed ? null : item.flow, closed ? "ended" : "needs", at, {
-          expectedRevision: answer.expectedRevision + 1,
-          duplicate: { ...duplicate, review: { ...answer, phase: closed ? "closed" : "failed" } },
-          events: [{ operationId: `${key}:github`, at, event: {
-            kind: "github", actor: "github", action: closed ? "issue-closed" : "close-failed",
-            text: closed ? "Duplicate issue closed" : "Issue close not confirmed", itemId, projectId,
-          } }],
+      if (reserved || closed) {
+        await items.withFlowLock(async save => {
+          const latest = await items.routeSnapshot(itemId);
+          const review = latest?.item.duplicate?.review;
+          if (!latest || latest.item.projectId !== projectId || latest.item.duplicate?.decisionId !== duplicate.decisionId
+            || !isDeepStrictEqual(latest.item.sourceRef, item.sourceRef) || !review
+            || !isDeepStrictEqual(review, { ...answer, phase: review.phase })) throw new Error("Duplicate review changed during close.");
+          if (review.phase === "closed") return;
+          const at = clock();
+          await save(itemId, closed ? null : latest.item.flow, closed ? "ended" : "needs", at, {
+            expectedRevision: latest.revision,
+            duplicate: { ...latest.item.duplicate, review: { ...answer, phase: closed ? "closed" : "failed" } },
+            events: [{ operationId: `${key}:${closed ? "github" : "failed"}`, at, event: {
+              kind: "github", actor: "github", action: closed ? "issue-closed" : "close-failed",
+              text: closed ? "Duplicate issue closed" : "Issue close not confirmed", itemId, projectId,
+            } }],
+          });
         });
         await publish();
       }
