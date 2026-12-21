@@ -20,6 +20,13 @@
 .specimens figure { display: grid; gap: 8px; min-width: 0; }
 .specimens figcaption { font-weight: 650; }
 .specimens img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+#approvals-inbox details { margin-top: 12px; }
+#approvals-inbox summary { cursor: pointer; font-weight: 650; }
+#approvals-inbox details > p { max-width: 75ch; margin-top: 4px; }
+@media (min-width: 1400px) and (height: 7500px) {
+  /* D6 slot 4: keep expanded specimens inside the reserved canvas rectangle. */
+  #approvals-inbox { max-height: 500px; overflow-y: auto; }
+}
 @media (max-width: 1000px) { .specimens { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .jev-sheet { padding: 16px; } .specimens, .specimens.paired { grid-template-columns: minmax(0, 1fr); } }
 </style></helmet>
@@ -92,8 +99,86 @@
     </div>
   </section>
 
-  <section id="approvals-inbox" aria-labelledby="approvals-inbox-heading">
+  <section id="approvals-inbox" aria-labelledby="approvals-inbox-heading" tabindex="0">
     <h2 id="approvals-inbox-heading">Approvals and Inbox</h2>
+    <p class="muted">F22.4b · Captures from the Mac Playwright fixtures. Open a specimen for the full-size reference.</p>
+
+    <details name="approvals-inbox-states">
+      <summary>Board Approvals · waiting cards</summary>
+    <p class="muted">Advice is text, not an action. Scores and thresholds explain why the card still waits for you; a note is a separate chip.</p>
+    <div class="specimens">
+      <figure id="advice-plan"><figcaption>Plan gate · advice only</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-plan-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-plan-dark-1400-darwin.png" alt="Approve at 0.82; plan gates stay yours, with the note outside the advice box."></a></figure>
+      <figure id="advice-ui-below"><figcaption>UI check · below threshold</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-ui-below-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-ui-below-dark-1400-darwin.png" alt="Leans pass at 0.71 but needs 0.85; evidence and owner actions remain."></a></figure>
+      <figure id="advice-escalation"><figcaption>Escalation · below threshold</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-escalation-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-escalation-dark-1400-darwin.png" alt="One more round on Claude · Opus 5.5 at 0.64; the owner still decides."></a></figure>
+      <figure id="advice-out-of-credits"><figcaption>Out of credits · retry advice</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-out-of-credits-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-out-of-credits-dark-1400-darwin.png" alt="The retry choice is text, separate from the owner’s actions."></a></figure>
+      <figure id="advice-loading"><figcaption>Connection status loading</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-loading-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-loading-dark-1400-darwin.png" alt="The waiting card is visible without an advice box."></a></figure>
+      <figure id="advice-error"><figcaption>Connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-advice-error-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-advice-error-dark-1400-darwin.png" alt="Connection read failure is visible; no advice is assumed."></a></figure>
+    </div>
+
+    </details>
+
+    <details name="approvals-inbox-states">
+      <summary>Board Approvals · history and Undo</summary>
+    <p class="muted">The list shows the latest two and the full total. Installed Undo hands off to sidebar Approvals. Direct board Undo, including its response states below, is fixture-only.</p>
+    <div class="specimens">
+      <figure id="jev-list"><figcaption>Decision history · showing 2 of 29</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-list-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-list-dark-1400-darwin.png" alt="The newest two rows include a model switch; only the available row offers Undo."></a></figure>
+      <figure id="jev-list-empty"><figcaption>No decisions yet</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-list-empty-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-list-empty-dark-1400-darwin.png" alt="No decisions by Jev yet."></a></figure>
+      <figure id="jev-list-error"><figcaption>Decision read failed</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-list-error-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-list-error-dark-1400-darwin.png" alt="Decisions unknown with Retry and no assumed rows."></a></figure>
+      <figure id="jev-list-partial"><figcaption>Some projects unreadable</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-list-partial-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-list-partial-dark-1400-darwin.png" alt="The project read warning leaves readable decisions visible."></a></figure>
+      <figure id="jev-undo"><figcaption>Undo · reopening confirmed</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-dark-1400-darwin.png" alt="Decision undone appears only after confirmed reopening."></a></figure>
+      <figure id="jev-undo-refused"><figcaption>Undo refused · item shipped or ended</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-refused-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-refused-dark-1400-darwin.png" alt="The row stays and shows the worker’s refusal sentence."></a></figure>
+      <figure id="jev-undo-pending"><figcaption>Undo pending · not reopened</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-pending-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-pending-dark-1400-darwin.png" alt="The check has not reopened; there is no Undo button or success."></a></figure>
+      <figure id="jev-undo-released"><figcaption>Undo final · dependent work released</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-released-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-jev-undo-released-dark-1400-darwin.png" alt="The worker explains why Undo is permanently closed even within 24 hours."></a></figure>
+      <figure id="approvals-no-principal"><figcaption>Installed · Undo in sidebar Approvals</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-approvals-no-principal-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-approvals-no-principal-dark-1400-darwin.png" alt="The row directs the owner to the Conductor sidebar under Approvals."></a></figure>
+      <figure id="approvals-jev-off"><figcaption>Off · waiting card unchanged</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-off-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-off-dark-1400-darwin.png" alt="Waiting on you, without advice or a history list."></a></figure>
+      <figure id="approvals-jev-never-connected"><figcaption>Never connected · no Jev label</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-never-connected-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-never-connected-dark-1400-darwin.png" alt="Approvals before any connection, as checked by the board and sidebar sweep."></a></figure>
+      <figure id="approvals-jev-history-off"><figcaption>Disconnected · history still visible</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-history-off-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-approvals-jev-history-off-dark-1400-darwin.png" alt="Advice is hidden, but history and the fixture’s eligible Undo remain."></a></figure>
+    </div>
+
+    </details>
+
+    <details name="approvals-inbox-states">
+      <summary>Board Inbox · routing and duplicate review</summary>
+    <p class="muted">Intake rules run first. Route chips reflect saved answers, not guesses. Installed duplicate review hands off to sidebar Inbox; a failed owner-confirmed close keeps the item held after reload.</p>
+    <div class="specimens">
+      <figure id="inbox-goes-to-jev"><figcaption>Live · Goes to</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-goes-to-jev-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-goes-to-jev-dark-1400-darwin.png" alt="Conductor decides (Jev) and Auto with intake rules first, then Jev."></a></figure>
+      <figure id="inbox-routed-jev"><figcaption>Saved Jev route</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-routed-jev-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-routed-jev-dark-1400-darwin.png" alt="Routed by Jev at 0.91 and a Triage chip at 0.92."></a></figure>
+      <figure id="inbox-you-routed"><figcaption>Owner route · saved answer fixture</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-you-routed-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-you-routed-dark-1400-darwin.png" alt="You routed after Jev said Fix at 0.71, below 0.85; this specimen does not establish that the answer is persisted."></a></figure>
+      <figure id="inbox-dupe"><figcaption>Held duplicate · direct-action fixture</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-dark-1400-darwin.png" alt="Is this the same as #33? Not a duplicate releases to routing; Same as #33, close it requires your click."></a></figure>
+      <figure id="inbox-dupe-close-fails"><figcaption>Close failed · item still held</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-close-fails-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-close-fails-dark-1400-darwin.png" alt="Issue close not confirmed. This item is still held. The sentence survives reload."></a></figure>
+      <figure id="inbox-no-principal"><figcaption>Installed · review in sidebar Inbox</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-no-principal-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-no-principal-dark-1400-darwin.png" alt="The held item directs the owner to sidebar Inbox rather than offering either answer on the board."></a></figure>
+      <figure id="inbox-jev-off"><figcaption>Off · plain Auto</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-jev-off-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-jev-off-dark-1400-darwin.png" alt="Goes to retains ordinary intake choices, with no Jev option or chip."></a></figure>
+      <figure id="inbox-jev-history-off"><figcaption>Disconnected · route history</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-jev-history-off-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-jev-history-off-dark-1400-darwin.png" alt="Saved route chips stay visible and the live Jev routing option is hidden."></a></figure>
+      <figure id="inbox-dupe-jev-history-off"><figcaption>Disconnected · held duplicate</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-jev-history-off-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-dupe-jev-history-off-dark-1400-darwin.png" alt="The direct-action fixture still shows both owner answers after disconnect."></a></figure>
+      <figure id="inbox-read-error"><figcaption>Route and duplicate read failed</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-inbox-read-error-dark-1400-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-inbox-read-error-dark-1400-darwin.png" alt="Could not load routes and duplicate checks; Retry without assumed history."></a></figure>
+    </div>
+
+    </details>
+
+    <details name="approvals-inbox-states">
+      <summary>Sidebar · Approvals, Inbox and owner reviews</summary>
+    <p class="muted">Today’s count opens board Approvals. Each available decision and each held duplicate can be reviewed independently in the sidebar, even after disconnect and without setup authority.</p>
+    <div class="specimens">
+      <figure id="side-approvals-jev"><figcaption>Live · today’s count and card advice</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-jev-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-jev-dark-480-darwin.png" alt="Decided by Jev today · 5, with advice and its note on the waiting card."></a></figure>
+      <figure id="side-approvals-jev-history-off"><figcaption>Disconnected · count without advice</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-jev-history-off-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-jev-history-off-dark-480-darwin.png" alt="The today line remains, but the waiting card has no advice box."></a></figure>
+      <figure id="side-jev-off"><figcaption>Off · unchanged sidebar</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-jev-off-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-jev-off-dark-480-darwin.png" alt="Nothing waiting on you, without the count, advice or setup entry."></a></figure>
+      <figure id="side-approvals-no-principal"><figcaption>Installed · eligible Undo in Approvals</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-no-principal-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-approvals-no-principal-dark-480-darwin.png" alt="The sidebar receives the board’s hand-off and offers the eligible row’s Undo."></a></figure>
+      <figure id="side-multiple-undo"><figcaption>Multiple independently eligible decisions</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-multiple-undo-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-multiple-undo-dark-480-darwin.png" alt="Each available row has its own Undo, including #242 Update checkout."></a></figure>
+      <figure id="side-multiple-duplicates"><figcaption>Multiple independently held items</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-multiple-duplicates-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-multiple-duplicates-dark-480-darwin.png" alt="Separate candidates and answers for each held item; issue-closing is offered only for a GitHub issue."></a></figure>
+      <figure id="side-disconnected-owner-actions"><figcaption>Disconnected · owner actions remain</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-disconnected-owner-actions-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-disconnected-owner-actions-dark-480-darwin.png" alt="Eligible Undo rows remain in Approvals; held duplicate reviews remain in Inbox."></a></figure>
+      <figure id="side-page-error"><figcaption>More decisions could not be loaded</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-page-error-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-page-error-dark-480-darwin.png" alt="Retry the failed page without removing already loaded Undo actions."></a></figure>
+    </div>
+
+    </details>
+
+    <details name="approvals-inbox-states">
+      <summary>Sidebar · API connection authority</summary>
+    <p class="muted">API connection in Approvals opens the sheet. The installed surface cannot accept a key. Only the verified dashboard fixture exercises saving, refreshing models, testing, sidebar confirmation and disconnect.</p>
+    <div class="specimens paired">
+      <figure id="side-jev-setup-unavailable"><figcaption>Installed · setup unavailable</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-jev-setup-unavailable-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-jev-setup-unavailable-dark-480-darwin.png" alt="Setup unavailable because Orca does not yet verify the owner. The privacy line and Done remain; no key field or setup action."></a></figure>
+      <figure id="side-jev-sheet"><figcaption>Verified dashboard fixture only · setup form</figcaption><a href="../../../tests/ui/__snapshots__/jev-approvals-side-jev-sheet-dark-480-darwin.png"><img src="../../../tests/ui/__snapshots__/jev-approvals-side-jev-sheet-dark-480-darwin.png" alt="The labelled API connection dialog offers a key field; enabling is disabled until a successful connection test."></a></figure>
+    </div>
+    </details>
   </section>
 
   <section id="read-outs" aria-labelledby="read-outs-heading">
