@@ -14,6 +14,7 @@ import type { ApprovalResult, ApprovalSelector, ApprovalView, GrantRequestView, 
 import type { OrcaAdapter } from "./adapter";
 import type { ApprovalReads } from "./api";
 import { ApprovalActionRefused, approvalFailure, prepareGateAction, prepareUiAction, requireApprovalAction, type ApprovalActions, type PreparedGateAction } from "./approval-actions";
+import type { DecisionActions, UndoResult } from "./decision-log";
 import type { createUiCheck } from "./evidence";
 import { prepareOwnerAction, type ApprovalOwnerActions, type PreparedOwnerAction } from "./approval-owner-actions";
 import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
@@ -74,6 +75,7 @@ const rawGateAction = (action: string) => action === "gateDecide" || action === 
 const briefOperation = z.strictObject({ name: z.literal("confirm-brief"), cardId: id, terminalId: id, revision: id, projectId: id, path: id });
 type PreparedBrief = z.infer<typeof briefOperation>;
 const schemas = {
+  undoJevDecision: z.strictObject({ decisionId: id, expectedRevision: z.int().nonnegative(), operationId: id }),
   grantApproval: z.strictObject({
     ...project, terminalId: id.optional(), planPath: id.optional(), phase: z.number().int().positive().nullable().optional(),
     entry: id.optional(), expectedDigest: digest.optional(), ttlMs: z.number().int().positive().optional(),
@@ -115,7 +117,8 @@ type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval"
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 type QueuePanelResult = ApprovalResult & ({ ok: true } | { code: ApprovalErrorCode });
 export type OwnerApi = {
-  [K in PreparedActionName]: K extends QueueActionName
+  [K in PreparedActionName]: K extends "undoJevDecision" ? (input: OwnerInput<K>) => Promise<(UndoResult & { ok: boolean }) | OwnerResult<never>>
+    : K extends QueueActionName
     ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<QueuePanelResult>
     : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
       : K extends "returnToFactory" ? { lands: "block" | "inbox" } : Record<string, unknown>>>;
@@ -150,6 +153,7 @@ export interface ApprovalQueueRegistry {
 }
 
 interface RegistryDeps {
+  decisionLog?: Pick<DecisionActions, "target" | "undo">;
   jev?: {
     panelOnly: true;
     /** Positive host proof, bound to this sidebar caller, project and action. Never inspect input for proof. */
@@ -337,7 +341,13 @@ export class OwnerRegistry {
         let result: RegistryResult;
         try {
           if (!this.allowPanel(action, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
-          result = await this.execute(await this.prepare(action, input, "panel"), "panel");
+          const identity = context as { panel: unknown; signal?: AbortSignal };
+          if (action === "undoJevDecision" && (!panelId(identity.panel) || identity.signal?.aborted || this.disposed)) {
+            throw new ApprovalError("GRANT_FORBIDDEN");
+          }
+          const prepared = await this.prepare(action, input, "panel");
+          if (action === "undoJevDecision" && (identity.signal?.aborted || this.disposed)) throw new ApprovalError("GRANT_FORBIDDEN");
+          result = await this.execute(prepared, "panel");
         } catch (error) {
           result = await this.refusal(error);
         }
@@ -372,6 +382,16 @@ export class OwnerRegistry {
       }
       return null;
     });
+  }
+
+  async requestDecisionUndo(decisionId: string): Promise<OwnerRequestResult> {
+    try {
+      const target = await this.deps.decisionLog?.target(decisionId);
+      if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      return this.request({ action: "undoJevDecision", input: { decisionId, expectedRevision: target.revision, operationId: randomUUID() } });
+    } catch (error) {
+      return this.refusal(error);
+    }
   }
 
   async request(raw: unknown): Promise<OwnerRequestResult> {
@@ -513,6 +533,9 @@ export class OwnerRegistry {
     }
     try {
       const result = await prepared.perform({ type: "owner", via, osUser });
+      if (prepared.action === "undoJevDecision" && result.kind !== "ok" && result.kind !== "ok-with-cleanup-pending") {
+        return { ...result, ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: String(result.message) };
+      }
       if (prepared.queueAction) {
         const approvalResult = result as ApprovalResult;
         if (!approvalResult.ok) return this.refusal(new ApprovalActionRefused(approvalResult.error, approvalResult.message), prepared.operationId);
@@ -573,7 +596,18 @@ export class OwnerRegistry {
     if (!parsed.success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", invalidOwnerRequest);
     const operationId = randomUUID();
     if (action === "grantApproval") return this.preparePlan(parsed.data as OwnerInput<"grantApproval">, via, operationId);
-    const input = parsed.data as OwnerInput<Exclude<PreparedActionName, "grantApproval">>;
+    if (action === "undoJevDecision") {
+      const log = this.deps.decisionLog;
+      if (!log) throw new ApprovalError("GRANT_FORBIDDEN");
+      const input = Object.freeze(parsed.data as OwnerInput<"undoJevDecision">);
+      const target = await log.target(input.decisionId);
+      if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      const { projectId, pointLabel } = target;
+      return { action, operationId: input.operationId, projectId, target: input.decisionId,
+        detail: `Undo ${pointLabel} · revision ${input.expectedRevision}`,
+        perform: () => log.undo(input, projectId) };
+    }
+    const input = parsed.data as OwnerInput<Exclude<PreparedActionName, "grantApproval" | "undoJevDecision">>;
     const lead = "terminalId" in input ? this.currentBrief(input) : undefined;
     const { projectId, root } = resolved ?? await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
     if (reviewed && root !== reviewed.path) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The project root changed after review.");

@@ -87,7 +87,8 @@ interface ReopenContext {
 export interface DecisionActions extends DecisionReads {
   attachUi(ui: NonNullable<DecisionLogDeps["ui"]>): void;
   resume(projectId?: string): Promise<void>;
-  undo(input: UndoInput): Promise<UndoResult>;
+  target(decisionId: string): Promise<Pick<DecisionRecord, "projectId" | "revision" | "pointLabel"> | null>;
+  undo(input: UndoInput, projectId?: string): Promise<UndoResult>;
   undoFor(decisionId: string): Promise<DecisionActivity | null>;
 }
 
@@ -616,19 +617,27 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       workspaceId: cleanup.workspaceId, worktreePath: cleanup.worktreePath, failures: cleanup.failures } : ok;
   }
 
-  async function undo(input: UndoInput, known?: DecisionRecord): Promise<UndoResult> {
+  async function uniqueRecord(decisionId: string) {
+    let found: DecisionRecord | undefined;
+    for (const projectId of await projectIds()) {
+      const row = (await load(projectId, path(projectId))).find(r => r.id === decisionId);
+      if (!row) continue;
+      if (found) throw new Error("unreadable");
+      found = row;
+    }
+    return found;
+  }
+
+  async function undo(input: UndoInput, known?: DecisionRecord, projectId?: string): Promise<UndoResult> {
     const { decisionId, operationId } = input;
     if (!decisionId || !operationId || !Number.isSafeInteger(input.expectedRevision)) return workerError;
     const running = active.get(decisionId);
     if (running) return running.operationId === operationId ? running.result : busy;
     const result = (async () => {
       try {
-        if (known) return await undoDecision(known, input);
-        for (const projectId of await projectIds()) {
-          const row = (await load(projectId, path(projectId))).find(r => r.id === decisionId);
-          if (row) return await undoDecision(row, input);
-        }
-        return gone;
+        const row = known ?? await uniqueRecord(decisionId);
+        if (!row || (projectId && row.projectId !== projectId)) return gone;
+        return await undoDecision(row, input);
       } catch (error) {
         if (error instanceof WorkLockBusyError) return busy;
         if (error instanceof Error && error.message === "unreadable") return unreadable;
@@ -685,7 +694,11 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       if (!decisionId) throw new Error("invalid receipt");
       return publish(projectId, decisionId);
     },
-    resume, undo: (input: UndoInput) => undo(input),
+    async target(decisionId: string) {
+      const row = await uniqueRecord(decisionId);
+      return row ? { projectId: row.projectId, revision: row.revision, pointLabel: row.pointLabel } : null;
+    },
+    resume, undo: (input: UndoInput, projectId?: string) => undo(input, undefined, projectId),
     attachUi(port: NonNullable<DecisionLogDeps["ui"]>) { ui = port; },
   };
 }

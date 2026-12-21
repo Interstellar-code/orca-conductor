@@ -1360,7 +1360,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     });
   }
   const owner = createOwnerRegistry({
-    approvals, store, commandRunNow: commandRuns.owner,
+    approvals, store, commandRunNow: commandRuns.owner, decisionLog,
     // This host supplies no independently verified Jev owner authority.
     jev: { panelOnly: true, actions: {
       jevSetKey: jev.setKey, jevRefreshModels: jev.refreshModels, jevTest: jev.test, jevDisconnect: jev.disconnect, jevRecover: jev.recover,
