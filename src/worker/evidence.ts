@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { addPost, rejectTask, releaseClaims, taskOf, type BoardTask, type Run } from "../shared/collab";
 import { commandTimedOut } from "../shared/command-block";
 import { resolveDecision } from "../shared/decision-fallbacks";
-import { uiCheckRule, uiLedger, type UiAttempt, type UiCheck, type UiEventIntent, type UiResolution, type UiSource } from "../shared/evidence";
+import { uiCheckRule, uiLedger, type UiAttempt, type UiCheck, type UiEventIntent, type UiHandoff, type UiResolution, type UiSource } from "../shared/evidence";
 import { resolveCommand, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
 import { offeredTesters, testerKind } from "../shared/uitest";
 import { reconcileUiReceipt, stopUiReceipt, uiContext, uiReceiptSchema, type AppUnderTest, type UiCommands, type UiReceipt } from "./app-under-test";
@@ -243,6 +243,8 @@ interface UiDeps extends UiCommands {
   settings(projectId: string): Promise<{ root: string; settings: FactorySettings }>;
   advance(runId: string): Promise<void>;
   askDecision?(input: UiDecisionInput): Promise<Decision>;
+  /** The engine rechecks the visit under its lease and consumes idempotently by operationId. */
+  handoff?(runId: string, grant: UiHandoff): Promise<void>;
   log(message: string): void;
 }
 export interface OwnerUiVerdict {
@@ -527,7 +529,11 @@ export function createUiCheck(deps: UiDeps) {
       const ledger = uiLedger(run);
       if (run.stop || !sources.length || !grant.operationId || !grant.consumer || !grant.visit || ledger.undo
         || run.factoryVisit?.visitAt !== grant.visit || (run.status === "closed" && run.endReason !== "lead-closed")) throw new Error("Stale UI handoff.");
-      const required = ledger.resolutions.filter(row => row.verdict === "pass" && !row.undone && !row.release);
+      const required = ledger.resolutions.filter(row => {
+        const task = taskOf(run, row.taskId);
+        return row.verdict === "pass" && !row.undone && task?.uiCheck?.state === "passed" && task.uiCheck.check === row.check
+          && task.uiCheck.resolutionGeneration === row.resolutionGeneration;
+      });
       if (required.some(row => !sources.some(source => matches(source)(row) && source.resolutionGeneration === row.resolutionGeneration))) {
         throw new Error("Missing UI release source.");
       }
@@ -544,7 +550,10 @@ export function createUiCheck(deps: UiDeps) {
       }
       const prior = ledger.handoffs?.find(entry => entry.operationId === grant.operationId);
       if (prior) {
-        if (prior.visit !== grant.visit || prior.consumer !== grant.consumer) throw new Error("Stale UI handoff.");
+        if (prior.visit !== grant.visit || prior.consumer !== grant.consumer || prior.sources.length !== sources.length
+          || prior.sources.some((old, i) => !matches(old)(sources[i]) || old.resolutionGeneration !== sources[i].resolutionGeneration)) {
+          throw new Error("Stale UI handoff.");
+        }
         return run;
       }
       return { ...run, uiLedger: { ...ledger, resolutions, handoffs: [...ledger.handoffs ?? [], { ...grant, sources }] } };
@@ -616,6 +625,16 @@ export function createUiCheck(deps: UiDeps) {
     const run = store.get(runId);
     if (!run) return;
     await flush(runId);
+    for (const grant of run.uiLedger?.handoffs ?? []) {
+      if (grant.delivered || !deps.handoff) continue;
+      if (store.get(runId)?.factoryVisit?.visitAt !== grant.visit) throw new Error("Stale UI handoff.");
+      await deps.handoff(runId, grant);
+      await store.mutate(runId, current => {
+        const ledger = uiLedger(current);
+        const handoffs = ledger.handoffs?.map(row => row.operationId === grant.operationId ? { ...row, delivered: true } : row);
+        return { ...current, uiLedger: { ...ledger, handoffs } };
+      });
+    }
     for (const row of run.uiLedger?.attempts ?? []) {
       if (row.retired || run.status === "closed" || run.stop) await cleanup(runId, row);
     }
@@ -644,6 +663,7 @@ export function createUiCheck(deps: UiDeps) {
     const run = store.get(runId);
     if (!run || (!run.uiLedger?.outbox.length && !run.uiLedger?.undo && !(run.status === "active" && !run.stop
       && run.tasks.some(task => task.uiCheck?.state === "waiting" && !task.uiCheck.effective))
+      && !(deps.handoff && run.uiLedger?.handoffs?.some(intent => !intent.delivered))
       && !run.uiLedger?.attempts.some(row => row.receipt && !row.cleaned))) return;
     const timer = setTimeout(async () => {
       timers.delete(runId);

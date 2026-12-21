@@ -55,7 +55,15 @@ export interface UiLedger {
   resolutions: UiResolution[];
   outbox: UiEventIntent[];
   undo?: { operationId: string; decisionId: string; taskId: string };
-  handoffs?: { operationId: string; consumer: string; visit: string; sources: UiSource[] }[];
+  handoffs?: UiHandoff[];
+}
+
+export interface UiHandoff {
+  operationId: string;
+  consumer: string;
+  visit: string;
+  sources: UiSource[];
+  delivered?: boolean;
 }
 
 export function uiLedger(run: Run): UiLedger {
@@ -68,7 +76,8 @@ export function uiCheckRule(result: UiAttempt["result"], failed: boolean) {
 
 export function uiPending(run: Run) {
   const ledger = run.uiLedger;
-  return !!ledger && (!!ledger.undo || !!ledger.outbox.length || ledger.attempts.some(row => row.receipt && !row.cleaned));
+  return !!ledger && (!!ledger.undo || !!ledger.outbox.length || ledger.attempts.some(row => row.receipt && !row.cleaned)
+    || !!ledger.handoffs?.some(intent => !intent.delivered));
 }
 
 export { RECORDING_AVAILABLE };

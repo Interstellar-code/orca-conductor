@@ -6,6 +6,9 @@ import { addTasks, claimPaths, createRun, endRun, upsertMember, waitingOn, type 
 import { defaultFactorySettings, resolveM6Settings } from "../src/shared/factory-settings";
 import { TeamSchema } from "../src/shared/team";
 import type { OrcaAdapter } from "../src/worker/adapter";
+import { createApi, runView } from "../src/worker/api";
+import { EventLog } from "../src/worker/event-log";
+import { WorkItems } from "../src/worker/work-items";
 import { handleShim, initCollaboration } from "../src/worker/collab";
 import { CommandResults } from "../src/worker/command-results";
 import { CommandRunner } from "../src/worker/commands";
@@ -56,6 +59,7 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
   const events = new Map<string, { action: string; data: Record<string, unknown> }>();
   const recordOnce = vi.fn(async (operationId, event) => { events.set(operationId, event); return event; });
   const advance = vi.fn();
+  const handoff = vi.fn();
   const askDecision = vi.fn<NonNullable<Parameters<typeof createUiCheck>[0]["askDecision"]>>(async () => ({ answer: "undecided" as const }));
   let store: Store;
   let service: ReturnType<typeof createUiCheck>;
@@ -68,7 +72,7 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
       { settings: async () => ({ ok: true, settings }), isLimited: () => null, appendEvent: vi.fn() }, undefined, app, evidence);
     const journal = new CommandResults(dir, clock, root);
     service = createUiCheck({ store, evidence, clock, app, journal, commandRunner: new CommandRunner(host, clock, journal),
-      eventLog: { recordOnce }, settings: async () => ({ root, settings }), advance, askDecision, log: vi.fn() });
+      eventLog: { recordOnce }, settings: async () => ({ root, settings }), advance, askDecision, handoff, log: vi.fn() });
   }
   await restart();
   onTestFinished(async () => { service.stop(); await rm(root, { force: true, recursive: true }); });
@@ -98,7 +102,9 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
   const card = async () => (await service.uiCheckCards(projectId))[0];
   const owner = async (verdict: "pass" | "send-back", operationId: string, expectedRevision?: string) => service.resolveUiCheck({
     verdict, operationId, note: "Fix the menu", runId: id, taskId: "T1", expectedRevision: expectedRevision ?? (await card()).revision });
-  return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner,
+  const detail = () => createApi({ adapter, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir),
+    settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] }).runDetail({ runId: id });
+  return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner, detail, handoff, app,
     restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, tick: (ms: number) => { time += ms; } };
 }
 
@@ -110,6 +116,8 @@ it("stores the hold before returning, resumes once after restart and sends only 
   expect(observed.filter(run => run.tasks[0].state === "done").map(run => run.tasks[0].uiCheck?.state)).toEqual(["waiting"]);
   expect(await f.card()).toBeUndefined();
   expect(waitingOn(f.current(), f.current().tasks[1])).toEqual(["T1"]);
+  expect(runView(f.current()).tasks[1].waitingOn).toEqual(["T1"]);
+  expect((await f.detail())?.tasks[1].waitingOn).toEqual(["T1"]);
   expect((await f.add(first, "Page", true)).isError).toBe(false);
   await f.restart();
   await f.service.recover(id);
@@ -230,6 +238,10 @@ it.each([true, false])("serializes linked release and Undo against a Jev Pass, g
     await f.restart();
     await expect(undo()).rejects.toThrow("downstream-released");
     expect(f.current().uiLedger?.resolutions[0].release).toEqual(grant);
+    await f.service.recover(id);
+    await f.restart();
+    await f.service.recover(id);
+    expect(f.handoff).toHaveBeenCalledExactlyOnceWith(id, { ...grant, sources: [source] });
   } else {
     await undo();
     await f.restart();
@@ -325,6 +337,43 @@ it("retains a retiring live successor through failed stop, restart and positive 
   expect(f.askDecision).toHaveBeenCalledOnce();
 });
 
+it.each(["add", "done"] as const)("fences a paused %s request when Undo wins admission", async action => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  const binding = await f.claim();
+  let unblock!: () => void;
+  const barrier = new Promise<void>(resolve => { unblock = resolve; });
+  let entered = false;
+  f.app.ensure.mockImplementationOnce(async () => { entered = true; await barrier; return { state: "not-managed" }; });
+  const pending = action === "done" ? f.done(binding) : f.add(binding, "late");
+  await vi.waitFor(() => expect(entered).toBe(true));
+  await f.service.beginUiUndo(id, "D1", "undo");
+  await f.service.finishUiUndo(id, "undo");
+  unblock();
+  expect((await pending).isError).toBe(true);
+  expect(await f.evidence.list(id)).toEqual([]);
+  expect(f.current().tasks[0]).toMatchObject({ completionRevision: 1, uiCheck: { check: 1, state: "waiting" } });
+});
+
+it("blocks automatic archive past the keep threshold until publication is acknowledged", async () => {
+  const f = await fixture();
+  await f.complete();
+  await f.service.recover(id);
+  await f.owner("pass", "pass");
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  for (let i = 0; i < 80; i++) {
+    const at = new Date(Date.parse(now) + 1 + i).toISOString();
+    await f.store.create(endRun(createRun({ id: `R${String(i).padStart(8, "0")}`, leadAgentId: "lead", workspaceId: "ws",
+      mode: "team", title: "Other", now: at }), { endReason: "lead-closed", now: at }));
+  }
+  await f.store.archiveEnded(now);
+  expect(f.store.get(id)?.uiLedger?.outbox).toHaveLength(1);
+  await f.service.recover(id);
+  await f.store.archiveEnded(now);
+  expect(f.store.get(id)).toBeUndefined();
+});
 it("blocks archive on append failure and replays the saved terminal count once after restart", async () => {
   const f = await fixture();
   const binding = await f.complete();
