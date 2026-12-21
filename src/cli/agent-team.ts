@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { callerFromStatus, callerHandle, sharedCallerProblem, sharedToolCaller } from "../shared/agents";
+import { EVIDENCE_USAGE, parseEvidenceArgs } from "../shared/evidence";
 import { jsonInputProblem } from "../shared/json";
 import { LEAD_TOOLS, MEMBER_TOOLS, TEAM_BIN } from "../shared/modes";
 import { defaultConductorSockets, socketOwner } from "../shared/paths";
@@ -56,7 +57,26 @@ async function main(): Promise<number> {
       return command === "help" ? { command: trimmed } : { text: trimmed, message: trimmed, result: trimmed };
     }
   };
-  if (rest.length && rest[0] !== "-") input = parse(rest.join(" "));
+  if (command === "evidence") {
+    try {
+      input = parseEvidenceArgs(rest.length && rest[0] !== "-" ? rest : [await readStdin(rest[0] === "-" ? 30_000 : 400)], process.cwd());
+    } catch {
+      problem = EVIDENCE_USAGE;
+    }
+  } else if (command === "task" && rest[0] === "done") {
+    const [, id, ...flags] = rest;
+    const values = new Map<string, string>();
+    for (let i = 0; i < flags.length; i += 2) {
+      const flag = flags[i], value = flags[i + 1];
+      if (!["--attempt", "--result", "--verdict"].includes(flag) || values.has(flag) || !value || value.startsWith("--")) {
+        problem = "Invalid task done flag or missing value.";
+        break;
+      }
+      values.set(flag, value);
+    }
+    if (!id || !values.has("--result")) problem = "Usage: agent-team task done <id> --result <text> [--attempt <binding>] [--verdict pass|fail]";
+    input = { action: "done", id, result: values.get("--result"), attempt: values.get("--attempt"), verdict: values.get("--verdict") };
+  } else if (rest.length && rest[0] !== "-") input = parse(rest.join(" "));
   else input = parse(await readStdin(rest[0] === "-" ? 30_000 : 400));
   if (problem) {
     process.stderr.write(`agent-team ${command}: ${problem}\n`);

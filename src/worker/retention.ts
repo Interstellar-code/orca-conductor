@@ -36,8 +36,25 @@ export interface RetentionDeps {
   stateRoot: string;
 }
 
+export type SweepImpact = { bytes: number; files: number; runs: number };
+interface Sweeper {
+  name: string;
+  estimate(selector: ProjectSelector): Promise<SweepImpact>;
+  run(now: string): Promise<SweepImpact>;
+}
+
+export async function protectEvidenceSave<T>(stateRoot: string, root: string, patches: readonly { path: readonly string[] }[], save: () => Promise<T>) {
+  if (!patches.some(({ path }) => path[0] === "archive" && path[1] === "evidence")) return save();
+  const lock = await acquireProjectProtectionLock(stateRoot, root);
+  try { return await save(); } finally { await lock.release(); }
+}
+
 export function createRetention(deps: RetentionDeps) {
   const statePath = join(deps.stateDir, "retention-state.json");
+  const sweepers = new Map<string, Sweeper>();
+  function registerSweeper(sweeper: Sweeper) {
+    sweepers.set(sweeper.name, sweeper);
+  }
   let timer: ReturnType<typeof setInterval> | undefined;
   let flight: Promise<State> | undefined;
   let stopped = false;
@@ -134,17 +151,24 @@ export function createRetention(deps: RetentionDeps) {
     const project = await resolve(selector);
     const result = await plan(project, Date.parse(deps.clock()));
     const last = await state();
+    const estimates: Record<string, SweepImpact> = {};
+    for (const [name, sweeper] of sweepers) estimates[name] = await sweeper.estimate({ projectId: project.projectId });
     return { keepDays: result.settings.keepDays, keepAtLeast: result.settings.keepAtLeast, ended: result.ended,
       wouldRemove: result.remove.length, wouldRemoveBytes: result.bytes, keptByMinimum: result.keptByMinimum,
       keptByOpenItem: result.keptByOpenItem, keptByChain: result.keptByChain,
       last: last ? { at: last.lastRunAt, removed: last.removed, bytes: last.bytes, error: last.error } : null,
-      storePath: deps.store.dir };
+      storePath: deps.store.dir, ...estimates };
   }
 
   async function execute(now: string): Promise<State> {
     const prior = await state();
     const current: State = { lastRunAt: now, lastOkAt: prior?.lastOkAt ?? null, removed: 0, bytes: 0, error: null };
     const errors: string[] = [];
+    for (const sweeper of sweepers.values()) {
+      if (stopped) break;
+      try { current.bytes += (await sweeper.run(now)).bytes; }
+      catch (error) { errors.push(`${sweeper.name}: ${String(error)}`); }
+    }
     try {
       const snapshot = await deps.store.retentionRuns();
       // Fail before removing anything when a protection record cannot be read.
@@ -225,5 +249,5 @@ export function createRetention(deps: RetentionDeps) {
     timer.unref();
   }
   function stop() { stopped = true; clearInterval(timer); timer = undefined; }
-  return { start, stop, runOnce, preview };
+  return { start, stop, runOnce, preview, registerSweeper };
 }

@@ -30,7 +30,11 @@ import { currentVisit, type AppendFactoryEventInput, type LimitEventData, type W
 import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
 import { capabilityPlan } from "../shared/capabilities";
 import { capabilityCatalog } from "./capability-catalog";
-import { uiAdded } from "../shared/uitest";
+import { uiAdded, type UiTestSettings } from "../shared/uitest";
+import { evidenceInput, EVIDENCE_USAGE, uiLedger } from "../shared/evidence";
+import { uiBlocked } from "../shared/role-start";
+import { createEvidenceStore, type EvidenceStore } from "./evidence";
+import type { AppUnderTest } from "./app-under-test";
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -91,6 +95,8 @@ function defineTool<S extends z.ZodTypeAny>(tool: ToolDef<S>): ToolDef {
 let adapterRef: OrcaAdapter | null = null;
 const orca = (): OrcaAdapter => adapterRef!;
 let store: Store = null as unknown as Store;
+let evidence: EvidenceStore;
+let uiApp: AppUnderTest | undefined;
 
 /** Reads a team for a lead: its team file again (edits apply), a preset, or the copy taken when the session started. */
 let readTeamRef: (lead: LeadSession) => Promise<{ team: Team; source: string }> = async (lead) => ({ team: lead.team, source: "the session's copy" });
@@ -135,9 +141,12 @@ const scopedChatMisses = new Map<string, number>();
 const closingLeads = new Set<string>();
 
 export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team",
-  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan): void {
+  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan,
+  app?: AppUnderTest, evidenceStore?: EvidenceStore): void {
+  uiApp = app;
   adapterRef = adapter;
   store = runs;
+  evidence = evidenceStore ?? createEvidenceStore({ root: runs.dir, clock: () => new Date(), log: message => adapter.orca.log(message) });
   readTeamRef = readTeam;
   approvalKickoff = approvals;
   memberLimits = limits;
@@ -327,12 +336,21 @@ function tabSpec(ctx: LeadContext, aliases: Record<string, string>, name: string
 
 const headerFor = (spec: MemberSpec) => (spec.formed ? P.roleHeader(spec) : "");
 
-async function withUiCapabilities(run: Run, spec: MemberSpec): Promise<MemberSpec> {
+async function uiSettings(run: Run) {
+  if (memberLimits) {
+    const result = await memberLimits.settings(run);
+    if (!result.ok) throw new Error(result.message);
+    return resolveM6Settings(result.settings).uitest;
+  }
   const { projectRoot } = await roleCheckLocation(run);
   if (!projectRoot) throw new Error("Could not resolve the project for UI testing.");
   const config = await readFactorySettings(projectRoot);
   if (!config.ok) throw new Error(config.error.message);
-  const added = uiAdded(spec, resolveM6Settings(config.settings).uitest);
+  return resolveM6Settings(config.settings).uitest;
+}
+
+async function withUiCapabilities(run: Run, spec: MemberSpec, settings?: UiTestSettings): Promise<MemberSpec> {
+  const added = uiAdded(spec, settings ?? await uiSettings(run));
   const scan = skillsSnapshot?.();
   const catalog = scan ? await capabilityCatalog(orca(), scan).catch(() => null) : null;
   return { ...spec, capabilities: capabilityPlan(spec, {
@@ -389,11 +407,71 @@ export function noteAgentWorking(terminalId: string): void {
   orca().noteWorking(terminalId);
 }
 
+const noUi = "This role has no UI testing; ask the lead.";
+const staleUi = "This UI attempt is missing or no longer active.";
+const notReadyUi = "App not ready. Check evidence status and retry with the same attempt.";
+
+async function uiReadiness(run: Run, agentId?: string) {
+  const projectId = run.projectId ?? store.lead(run.leadAgentId)?.projectId;
+  if (!projectId || !uiApp) throw new Error("UI testing is unavailable for this project.");
+  const status = await uiApp.ensure(projectId, run.id, agentId);
+  if (status.state === "waiting") return `Waiting for ${status.holder} to finish UI testing.`;
+  if (status.state === "failed") return `App not ready: ${status.reason}.`;
+  return null;
+}
+
+function mayDispatchUi(run: Run, member: RunMember) {
+  if (!store.member(member.agentId)?.uiLaunch) return true;
+  return !!uiMember(run, member.agentId) && !!uiApp?.ready(run.id);
+}
+
+function isolatedRole(run: Run, role: string) {
+  return servesRole(run, role, role) && !Object.entries(run.tabs ?? {}).some(([alias, home]) => key(home) === key(role) && key(alias) !== key(role));
+}
+
+function uiMember(run: Run, agentId: string) {
+  const session = store.member(agentId);
+  const member = memberOf(run, agentId);
+  if (!member || member.retired || memberLimitPending(member) || !session?.uiLaunch || !session.launchedFor
+    || session.leadTerminalId !== run.leadAgentId || session.launchedFor.leadCreatedAt !== store.lead(run.leadAgentId)?.createdAt
+    || key(session.role) !== key(member.role) || !isolatedRole(run, member.role)) return;
+  return { role: member.role, launchId: session.launchedFor.launchId };
+}
+
+function bindUiAssignments(before: Run, after: Run): Run {
+  if (before === after) return after;
+  let changed = false;
+  const tasks = after.tasks.map(task => {
+    if (task.state !== "doing" || !task.owner || taskOf(before, task.id)?.state === "doing") return task;
+    const member = uiMember(after, task.owner);
+    if (!member) {
+      if (!task.uiAssignment) return task;
+      changed = true;
+      return { ...task, uiAssignment: undefined };
+    }
+    changed = true;
+    const check = task.uiReserved ?? (task.uiHighWater ?? 0) + 1;
+    return { ...task, uiHighWater: check, uiReserved: undefined, uiAssignment: { binding: randomUUID(), member: task.owner,
+      launchId: member.launchId, generation: (task.uiAssignment?.generation ?? 0) + 1, check } };
+  });
+  return changed ? { ...after, tasks } : after;
+}
+
+function boundUiTask(run: Run, agentId: string, binding: string | undefined) {
+  const member = uiMember(run, agentId);
+  if (!member || !binding || run.mode !== "team" || run.status !== "active" || run.stop) return;
+  return run.tasks.find(task => !task.uiRetiring && (task.state === "doing" || (task.uiCheck?.state === "waiting"
+    && task.uiCheck.check === task.uiAssignment?.check)) && task.owner === agentId && task.uiAssignment?.member === agentId
+    && task.uiAssignment.launchId === member.launchId && task.uiAssignment.binding === binding
+    && (!task.role || (key(task.role) === key(member.role) && servesRole(run, member.role, task.role))));
+}
+
 /** The role's idle member for this lead on the role's agent and model. */
 async function reusableMember(leadId: string, spec: MemberSpec): Promise<string | "busy" | null> {
   const lead = store.lead(leadId);
   const mine = store.members().filter((member) => member.leadTerminalId === leadId
     && (!member.launchedFor || member.launchedFor.leadCreatedAt === lead?.createdAt)
+    && !!member.uiLaunch === !!spec.ui?.on
     && key(member.role) === key(spec.name) && sameRuntime(member, spec)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const run = store.leadRun(leadId, false);
   let busy = false;
@@ -401,6 +479,7 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
     const previousId = member.dispatchedFor ?? member.launchedFor?.runId;
     const previous = previousId && store.get(previousId);
     const entry = (run && memberOf(run, member.terminalId)) || (previous ? memberOf(previous, member.terminalId) : undefined);
+    if (spec.ui?.on && (!member.launchedFor || (previous && !isolatedRole(previous, member.role)) || entry?.retired)) continue;
     if (closingMembers.has(member.terminalId) || entry?.closedAt || (entry?.limit && (entry.retired || memberLimitPending(entry)))) continue;
     if (!(await agentAlive(member.terminalId, lead?.workspaceId ?? null))) continue;
     if (await isIdleAgent(member.terminalId, lead?.workspaceId ?? null)) return member.terminalId;
@@ -417,9 +496,25 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
 async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<
   Pick<RunMember, "agentId" | "title" | "skills" | "skillsMissing"> & { continued: boolean; surface: Surface; note: string | null }> {
   const leadId = run.leadAgentId;
-  const valid = () => admitsAgentWork(run, ctx.lead);
+  const valid = () => {
+    const current = store.get(run.id);
+    if (!current || !admitsAgentWork(run, ctx.lead) || (spec.ui?.on && !uiApp?.ready(run.id))) return false;
+    if (current.mode !== "team" || !current.uiLedger) return true;
+    if (current.uiLedger.undo || !openRole(current)(spec.name)) return false;
+    return run.tasks.every(task => !task.uiCheck || task.uiCheck.state !== "passed" ||
+      taskOf(current, task.id)?.uiCheck === task.uiCheck);
+  };
+  if (spec.ui?.on && run.mode !== "team") {
+    const blocked = await uiReadiness(run);
+    if (blocked) throw new Error(blocked);
+  }
   if (!valid()) throw new Error("The run is no longer admitting members.");
-  if (spec.ui?.on) spec = await withUiCapabilities(run, spec);
+  if (spec.ui?.on) {
+    if (!isolatedRole(run, spec.name)) throw new Error(noUi);
+    const settings = await uiSettings(run);
+    spec = await withUiCapabilities(run, spec, settings);
+    if (run.mode === "team") prompt += `\n\n${P.evidenceInstructions(settings)}`;
+  }
   const existing = await reusableMember(leadId, spec);
   if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
@@ -445,7 +540,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   const scan = skills.length ? skillsSnapshot?.() ?? null : null;
   const skillsMissing = skills.filter((name) => skillStatus(scan, spec.agent, name) === "missing");
   const member = { leadTerminalId: leadId, role: spec.name, agent: spec.agent, model: spec.model, effort: spec.effort,
-    surface: wanted, title, launchedFor, skills, skillsMissing };
+    surface: wanted, title, launchedFor, skills, skillsMissing, ...(spec.ui?.on ? { uiLaunch: true as const } : {}) };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   if (!valid() || !await store.admitAgentEffect(run, { kind: "launch", id: launchId, name: `${title} launch` })) {
     throw new Error("The run is no longer admitting members.");
@@ -746,7 +841,8 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
 }
 
 const factoryStaffingInFlight = (run: Run) => Boolean(run.itemId) && isStaffing(run.id);
-const canEndRun = (run: Run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
+const canEndRun = (run: Run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && !run.tasks.some(uiBlocked)
+  && (run.members.length === 0 || roundComplete(run));
 
 function admitsAgentWork(run: Run, lead: LeadSession): boolean {
   const latest = store.get(run.id);
@@ -1001,6 +1097,7 @@ async function dispatchForRun(ctx: LeadContext, run: Run, spec: MemberSpec, prom
   if (run.itemId) {
     if (!await approvalKickoff?.admitStaffing?.(run) || store.get(run.id)?.status !== "active") return null;
   }
+  if (spec.ui?.on && await uiReadiness(run)) return null;
   try {
     return await dispatch(ctx, run, spec, prompt);
   } catch (error) {
@@ -1697,6 +1794,10 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   const runAtStart = store.get(runId);
   if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
   await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
+  const tester = runAtStart.members.find(member => !member.retired && store.member(member.agentId)?.uiLaunch);
+  if (tester && runAtStart.mode === "team") {
+    await uiReadiness(runAtStart, tester.agentId).catch(error => orca().orca.log(`UI dispatch blocked for ${runId}: ${String(error)}`));
+  }
   const location = runAtStart.roleStart ? await roleCheckLocation(runAtStart) : undefined;
   if (roleChecks && location && Object.values(runAtStart.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
     for (const role of Object.keys(runAtStart.roleStart ?? {})) await roleChecks.evaluate(runAtStart, role, location);
@@ -1708,9 +1809,9 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   try {
     await store.mutate(runId, (current) => {
     if (leadUnavailable(current) || current.members.some((member) => closingMembers.has(member.agentId))) return current;
-    const step = nextStep(current, { fallback, commandNotices: !!roleChecks });
+    const step = nextStep(current, { fallback, commandNotices: !!roleChecks, mayDispatch: member => mayDispatchUi(current, member) });
     if (step.kind === "dispatch") {
-      const next = assignTasks(current, step.assignments, now());
+      const next = bindUiAssignments(current, assignTasks(current, step.assignments, now()));
       action = { kind: "dispatch", run: next, assignments: step.assignments };
       return next;
     }
@@ -1796,6 +1897,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
         const currentMember = current && memberOf(current, agentId);
         return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current)
           && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember)
+          && mayDispatchUi(current, currentMember)
           && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
       let sent = false;
@@ -2193,6 +2295,10 @@ async function withLeadMail(leadId: string, result: Result): Promise<Result> {
 async function withMail(runId: string, agentId: string, result: Result): Promise<Result> {
   const run = store.get(runId);
   if (!run || memberLimitPending(memberOf(run, agentId)) || (memberOf(run, agentId)?.retired && memberOf(run, agentId)?.limit)) return result;
+  const restored = run.tasks.filter(task => task.uiAssignment?.addOnly && task.uiCheck?.state === "waiting"
+    && boundUiTask(run, agentId, task.uiAssignment.binding) === task);
+  if (restored.length) result = { ...result, text: [result.text, ...restored.map(task =>
+    `${task.id} was restored for owner review. Add evidence only. UI attempt binding: ${task.uiAssignment!.binding}`)].join("\n") };
   const mail = inboxOf(run, agentId);
   const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId);
   if (!mail.length && !verdicts.length) return result;
@@ -2236,11 +2342,11 @@ function nextStepPending(run: Run): boolean {
 }
 
 /** The caller's team run; a member that is idle in the run's view but calls a tool is in a turn, so it is marked working. */
-async function memberTeamRun(agentId: string): Promise<{ run: Run; member: RunMember } | null> {
+async function memberTeamRun(agentId: string, touch = true): Promise<{ run: Run; member: RunMember } | null> {
   const found = store.memberRun(agentId);
   const seen = found ? memberOf(found, agentId) : undefined;
   if (!found || !seen || found.mode !== "team") return null;
-  const run = seen.state === "done" && !seen.retired && !memberLimitPending(seen)
+  const run = touch && seen.state === "done" && !seen.retired && !memberLimitPending(seen)
     ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId)) ? current : touchMember(current, agentId, now()))
     : found;
   return { run, member: memberOf(run, agentId)! };
@@ -2873,7 +2979,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
               if (digest !== pending.plan.digest) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
-            run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
+            const held = mark ? initial : specs.filter(spec => spec.ui?.on && initial.includes(spec.name)).map(spec => spec.name);
+            run = await store.create(held.length && !run.initialStaffing ? { ...run, initialStaffing: held } : run);
             if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
@@ -2887,7 +2994,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             try {
               const started = await dispatchForRun(ctx, run, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
               if (!started) {
-                lines.push(`- ${spec.name}: staffing held until the factory can start members`);
+                lines.push(spec.ui?.on ? `- ${spec.name}: UI testing waits for app readiness or project availability` : `- ${spec.name}: staffing held until the factory can start members`);
                 continue;
               }
               run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title,
@@ -3348,12 +3455,57 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     },
   });
 
+  const evidenceTool = defineTool({
+    name: MEMBER_TOOLS.evidence,
+    title: "Add UI evidence or check readiness",
+    description: EVIDENCE_USAGE,
+    input: evidenceInput,
+    async execute(input, { agent }) {
+      const run = store.memberRun(agent.id);
+      if (!run || run.mode !== "team") return fail(notInTeam);
+      if (!uiMember(run, agent.id)) return fail(noUi);
+      if (input.action === "add" && !boundUiTask(run, agent.id, input.attempt)) return fail(staleUi);
+      const settings = await uiSettings(run);
+      const blocked = await uiReadiness(run, agent.id);
+      if (input.action === "status") return ok(blocked ?? (settings.app.address ? "App ready." : "App not managed."));
+      if (blocked) return fail(blocked);
+      const lead = store.lead(run.leadAgentId);
+      const projectId = run.projectId ?? lead?.projectId;
+      if (!projectId || !lead) return fail("Could not resolve the project for UI testing.");
+      const publish = await evidence.stage(input, lead.path);
+      let added: string | undefined;
+      let refusal = staleUi;
+      await store.mutate(run.id, async current => {
+        const task = boundUiTask(current, agent.id, input.attempt);
+        const member = uiMember(current, agent.id);
+        if (!task?.uiAssignment || !member || current.createdAt !== run.createdAt
+          || store.lead(current.leadAgentId)?.path !== lead.path) return current;
+        if (!uiApp?.ready(current.id)) { refusal = notReadyUi; return current; }
+        const item = await publish({ projectId, runId: run.id, taskId: task.id, check: task.uiAssignment.check,
+          role: member.role, worktree: lead.path, settings });
+        added = item.id;
+        const ledger = uiLedger(current);
+        const operationId = `evidence-added:${run.id}:${item.id}`;
+        if (ledger.outbox.some(entry => entry.operationId === operationId) || current.evidencePublished?.includes(item.id)) return current;
+        const intent = { operationId, at: item.addedAt, event: { projectId, runId: current.id, itemId: current.itemId,
+          kind: "team", action: "evidence-added", actor: member.role, text: `Evidence added: ${item.label}`,
+          data: { taskId: task.id, check: item.check } } } as const;
+        const tasks = task.uiCheck ? current.tasks.map(row => row === task && row.uiCheck
+          ? { ...row, uiCheck: { ...row.uiCheck, evidenceCount: row.uiCheck.evidenceCount + 1 } } : row) : current.tasks;
+        return { ...current, tasks, evidencePublished: [...current.evidencePublished ?? [], item.id],
+          uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
+      });
+      return added ? ok(`Evidence added: ${added}`) : fail(refusal);
+    },
+  });
+
   const taskTool = defineTool({
     name: MEMBER_TOOLS.task,
     title: "Work with the task board",
     description: 'Your team run\'s task board. action "claim": take a ready task (the given id, or the next ready one for you); "done": finish your task with a result (what you changed and how you checked it); "release": put your task back; "add": add a task for work you found (title, detail, role, after, files); "plan": submit your plan for a task when the run needs plan approval; "reject": send another member\'s done task back to its role with a reason (review); "show": one task in full (id), with its whole result.',
     input: z.object({
       action: z.enum(["claim", "done", "release", "add", "plan", "reject", "show"]),
+      attempt: z.string().optional().describe("For UI done: the original assignment binding"),
       id: z.string().optional().describe("The task, such as T3"),
       result: z.string().optional().describe('For "done": what you changed and how you checked it'),
       verdict: z.enum(["pass", "fail"]).optional().describe('For "done": the check result'),
@@ -3367,11 +3519,20 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute(input, { agent }) {
       await store.load();
-      const found = await memberTeamRun(agent.id);
+      const found = await memberTeamRun(agent.id, input.action !== "done" || (!input.attempt && !store.member(agent.id)?.uiLaunch));
       if (!found) return fail(notInTeam);
       const { member } = found;
       const runId = found.run.id;
       const need = (value: string | undefined, what: string) => (value?.trim() ? null : `Give ${what}.`);
+      if ((input.action === "claim" || input.action === "done") && store.member(agent.id)?.uiLaunch) {
+        if (!uiMember(found.run, agent.id)) return fail(noUi);
+        if (input.action === "done") {
+          const bound = boundUiTask(found.run, agent.id, input.attempt);
+          if (!bound || bound.state !== "doing" || bound.id !== input.id?.toUpperCase()) return fail(staleUi);
+        }
+        const blocked = await uiReadiness(found.run, agent.id);
+        if (blocked) return fail(blocked);
+      }
       let error: string | undefined;
       let reply = "";
       if (input.action === "show") {
@@ -3381,10 +3542,18 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (input.action === "claim") {
         if (member.retired) return withMail(runId, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
         let task: BoardTask | undefined;
-        await store.mutate(runId, (current) => { const result = claimTask(current, agent.id, input.id, now()); error = result.error; task = result.task; return result.run; });
+        await store.mutate(runId, (current) => {
+          if (!mayDispatchUi(current, member)) { error = "App not ready."; return current; }
+          const result = claimTask(current, agent.id, input.id, now());
+          error = result.error;
+          const next = bindUiAssignments(current, result.run);
+          task = result.task && taskOf(next, result.task.id);
+          return next;
+        });
         if (task) {
           reply = [
             `${task.id} is yours: ${task.title}`,
+            task.uiAssignment ? `UI attempt binding: ${task.uiAssignment.binding}` : "",
             task.detail,
             task.files.length ? `Files (claimed for you): ${task.files.join(", ")}` : "",
             task.feedback ? `Sent back before: ${task.feedback}` : "",
@@ -3393,15 +3562,27 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
       } else if (input.action === "done") {
         error = need(input.id, "the task id") ?? need(input.result, "a result: what you changed and how you checked it") ?? undefined;
-        if (!error) await store.mutate(runId, (current) => {
+        let held = false;
+        if (!error) await store.mutate(runId, async (current) => {
           if (memberLimitPending(memberOf(current, agent.id))) {
             error = LIMIT_CLAIMS_HELD;
             return current;
           }
-          const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict);
+          const owned = taskOf(current, input.id!);
+          if (owned?.uiAssignment || store.member(agent.id)?.uiLaunch || input.attempt !== undefined) {
+            if (!owned || owned.state !== "doing" || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
+              error = staleUi;
+              return current;
+            }
+            if (!uiApp?.ready(current.id)) { error = notReadyUi; return current; }
+          }
+          const count = owned?.uiAssignment ? (await evidence.list(runId)).filter(item => item.taskId === owned.id && item.check === owned.uiAssignment!.check).length : 0;
+          const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict, count);
           error = result.error;
-          return noteRoleVerdict(result.run, result.task);
+          held = !!result.task?.uiCheck;
+          return held ? result.run : noteRoleVerdict(result.run, result.task);
         });
+        if (held) return ok(`${input.id!.toUpperCase()} is done and waits for a UI check. End your turn.`);
         if (!error) {
           const run = store.get(runId)!;
           const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
@@ -3458,6 +3639,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           if (rejected) reply = `${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`;
         }
       }
+      if (error === staleUi || error === notReadyUi) return fail(error);
       if (error) return withMail(runId, agent.id, fail(error));
       await advance(runId);
       return withMail(runId, agent.id, ok(reply));
@@ -3517,7 +3699,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
   });
   return {
     lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
-    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId) => agentId)),
+    member: [readTool, taskTool, postTool, claimTool, reportTool, evidenceTool].map((tool) => as(tool, (agentId) => agentId)),
   };
 }
 
@@ -3577,7 +3759,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
   const lead = store.lead(terminalId);
   const member = store.member(terminalId);
   const tools = lead ? TOOLS.lead : member ? TOOLS.member : [];
-  if (!tools.length) {
+  if (!tools.length || (lead && request.command.trim().toLowerCase() === "evidence")) {
     return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Conductor panel, or begin a new agent's first prompt with @team."};
   }
   const name = request.command.trim().toLowerCase();
@@ -3597,6 +3779,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
   if (!tool) return { isError: true, text: `Unknown command "${name}". Commands: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request.input ?? {});
   if (!parsed.success) {
+    if (tool.name === MEMBER_TOOLS.evidence) return { isError: true, text: EVIDENCE_USAGE };
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "(input)"}: ${issue.message}`).join("; ");
     return { isError: true, text: `${tool.name}: ${issues}\nFields:\n${fieldsOf(tool.input).join("\n")}` };
   }

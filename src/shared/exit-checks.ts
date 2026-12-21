@@ -1,4 +1,5 @@
 import type { Run } from "./collab";
+import { taskSettled } from "./role-start";
 import type { ExitBy } from "./engine";
 import { resolveDecisionPoints, type DecisionFallback, type FactorySettings } from "./factory-settings";
 
@@ -18,7 +19,7 @@ export function checksPass(run: RunFacts): ExitCheckResult {
   let counted = false;
   for (const task of run.tasks) {
     if (task.state === "dropped") continue;
-    if (task.state !== "done") return { result: "fail", detail: `Task ${task.id} (${task.title}) is not done.` };
+    if (!taskSettled(task)) return { result: "fail", detail: `Task ${task.id} (${task.title}) is not done.` };
     counted = true;
   }
   if (!counted) return { result: "unclear", detail: "The stage has no non-dropped tasks to check." };

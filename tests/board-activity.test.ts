@@ -7,20 +7,20 @@ const actions = {
     item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
     run: ["stage-started", "stage-moved", "handed-off", "shipped", "gate-skipped", "paused", "limit-hit", "limit-cleared",
       "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended",
-      "notify-failed"],
-    hidden: ["held", "approval-used", "approval-refused", "approval-expired"],
+      "notify-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted"],
+    hidden: ["held", "approval-used", "approval-refused", "approval-expired", "app-started", "app-stopped", "app-failed"],
   },
   decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
   automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], digest: ["digest-built"], hidden: [] },
   github: { item: ["labeled"], run: ["comment-failed"], hidden: [] },
-  team: { item: [], run: ["finished", "plan-approved"], hidden: [] },
+  team: { item: [], run: ["finished", "plan-approved"], hidden: ["evidence-added"] },
   you: {
     item: ["request-added", "undone"],
     run: [
       "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over", "paused", "resumed",
       "settings-changed", "reopened", "follow-up-started", "returned-to-factory", "workstream-saved",
-      "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected",
+      "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected", "ui-check-passed", "ui-check-sent-back",
     ],
     hidden: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
   },
@@ -56,6 +56,10 @@ test("keeps legacy actions visible but hides Jev events", () => {
   expect(targetOrderFor({ kind: "team", action: "constructor" })).toBe("run");
   expect(targetOrderFor({ kind: "team", action: "routed" })).toBe("run");
   expect(activityFilterOf({ kind: "decision", action: "decided", actor: "jev" })).toBeNull();
+  for (const action of ["ui-check-passed", "ui-check-sent-back"]) {
+    expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();
+    expect(activityFilterOf({ kind: "you", action, actor: "user" })).toBe("you");
+  }
 });
 
 test("queries engine decision rows under Conductor and keeps the remaining filters separate", () => {

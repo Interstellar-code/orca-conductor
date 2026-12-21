@@ -1139,8 +1139,11 @@ it.each(["block", "exit", "rolestart", "manual", "uitest"] as const)("persists %
   const journal = results();
   const actual: CommandContext = { ...base, invocationId: "saved", trigger,
     actor: trigger === "manual" ? "user" : "conductor", ...(trigger === "manual" && { from: "settings" }),
-    ...(trigger === "exit" || trigger === "rolestart" ? { runId: "R00000001" } : {}) };
-  await journal.reserve(actual);
+    ...(trigger === "exit" || trigger === "rolestart" || trigger === "uitest" ? { runId: "R00000001" } : {}) };
+  await journal.reserve(actual, trigger === "uitest" ? {
+    kind: "uitest", projectId: actual.projectId, commandId: actual.commandId, invocationId: actual.invocationId,
+    runId: "R00000001", worktree: root, purpose: { type: "tester", taskId: "T1", check: 1 },
+  } : undefined);
   await journal.finish(actual, done, "passed");
   expect(await results().lastResult("repo", "verify")).toEqual({
     ok: true, outcome: "passed", exitCode: 0, durationMs: 42, at: done.completedAt, trigger, actor: actual.actor,

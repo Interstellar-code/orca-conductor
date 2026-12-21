@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { commandDetail, commandVerdict } from "../shared/command-block";
 import { addPost, taskReady, type Run } from "../shared/collab";
+import { taskSettled } from "../shared/role-start";
 import { resolveCommand } from "../shared/factory-settings";
 import { CommandRefused, CommandStartDeferred, RoleAdmissionCancelled, type CommandClaim, type CommandContext, type CommandHandle, type CommandRunner } from "./commands";
 import type { readFactorySettings } from "./factory-settings";
@@ -25,7 +26,7 @@ type Dependencies = {
 };
 
 const key = (role: string) => role.trim().toLowerCase();
-const doneTasks = (run: Run) => run.tasks.filter((task) => task.state === "done").map((task) => `${task.id}\0${task.completionRevision ?? 0}`);
+const doneTasks = (run: Run) => run.tasks.filter(task => task.state === "done" && taskSettled(task)).map((task) => `${task.id}\0${task.completionRevision ?? 0}`);
 const seq = (run: Run) => run.posts.at(-1)?.seq ?? 0;
 const lastPost = (run: Run) => {
   const post = run.posts.at(-1);

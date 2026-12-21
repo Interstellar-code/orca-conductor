@@ -52,7 +52,7 @@ export const ITEM_AWAITING_CODES = [
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
   "decision-held",
   "handoff-capacity",
-  "out-of-credits", "agent-off", "stalled", "skill-missing",
+  "out-of-credits", "agent-off", "stalled", "skill-missing", "ui-check-waiting",
 ] as const;
 
 export const itemAwaitingSchema = z.strictObject({

@@ -126,9 +126,9 @@ const factoryUI = card({
   where: { workstream: null, stage: null, text: "One-off run · tester" }, waitingSeconds: 180,
   summary: "The tester found the toggle label cut off at 1280 px in Settings › Appearance.",
   evidence: { items: [
-    { id: "shot1", label: "1 · Settings opens", step: 1, failed: false, check: "Settings opens" },
-    { id: "shot2", label: "2 · Dark theme on", step: 2, failed: false, check: "Dark theme on" },
-    { id: "shot3", label: "3 · Label cut off", step: 3, failed: true, check: "Label cut off" },
+    { id: "shot1", label: "1 · Settings opens", step: 1, failed: false, check: 1 },
+    { id: "shot2", label: "2 · Dark theme on", step: 2, failed: false, check: 1 },
+    { id: "shot3", label: "3 · Label cut off", step: 3, failed: true, check: 1 },
   ], total: 12, recording: { id: "recording", seconds: 12 }, source: "Orca browser", failedStep: 3 },
   advice: { point: "UI check", answer: "send back", score: null, text: "The palette looks right; screenshot 3 shows a cut-off label it can't rate.", note: null },
   run, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],

@@ -15,6 +15,11 @@ it.each([
   expect(parseMarker(actual, token)).toBe(code);
 });
 
+it("announces only opted-in invocations before executing the unchanged command", () => {
+  const output = execFileSync("sh", ["-c", wrapLine("printf 'quoted'; exit 3", token, undefined, true)], { encoding: "utf8" });
+  expect(output).toBe(`[conductor:cmd:${token}] started\nquoted\n[conductor:cmd:${token}] exit 3\n`);
+});
+
 it("waits for the complete matching marker across output chunks", () => {
   expect(parseMarker("[conductor:cmd:other] exit 6\n[conductor:cmd:job-42] exit 1", token)).toBeNull();
   expect(parseMarker(["echo [conductor:cmd:job-42] exit 0\n[conductor:cmd:other] exit 16\n[conductor:cmd:jo", "b-42] exit 17\r", "\n"], token)).toBe(17);

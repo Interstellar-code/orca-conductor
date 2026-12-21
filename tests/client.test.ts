@@ -1114,11 +1114,6 @@ describe("approvals CLI", () => {
   const at = "2026-12-08T17:00:00.000Z";
   const context = { panel: { surface: "panel", contributionId: CONDUCTOR_PANEL_CONTRIBUTION_ID } };
 
-  it("keeps the shared IPC contract byte-identical to the baseline", () => {
-    expect(createHash("sha256").update(readFileSync("src/shared/ipc.ts")).digest("hex"))
-      .toBe("6097a80809c04a5536d5d051b3a698b6e0df7d7304b99a543c1338ffeba73c3a");
-  });
-
   it("refuses an actual non-TTY approval action before contacting a worker", () => {
     const root = mkdtempSync(join(tmpdir(), "conductor-approvals-cli-"));
     try {

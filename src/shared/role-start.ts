@@ -1,6 +1,14 @@
 import type { BoardTask, Run, RunMember } from "./collab";
 import { startOf, type Start, type Team } from "./team";
 
+export function uiBlocked(task: BoardTask) {
+  return !!task.uiRetiring || task.uiCheck?.state === "waiting";
+}
+
+export function taskSettled(task: BoardTask | undefined) {
+  return !!task && !uiBlocked(task) && (task.state === "dropped" || task.state === "done");
+}
+
 export interface StartProblem {
   role: string;
   code: "no-roles" | "unknown-role" | "self-wait" | "cycle" | "empty-condition" | "no-command" | "unknown-command";
@@ -90,7 +98,7 @@ export function roleResult(run: Run, role: string): RoleResult {
   for (const task of run.tasks) {
     if (task.role === null || key(task.role) !== name || task.state === "dropped") continue;
     hasTask = true;
-    if (task.state !== "done") return "pending";
+    if (!taskSettled(task)) return "pending";
     failed ||= task.verdict === "fail";
     passed &&= task.verdict === "pass";
   }
@@ -134,13 +142,11 @@ function gateBeforeDeadlock(run: Run, role: string, options?: GateOptions): Role
 }
 
 function ready(run: Run, task: BoardTask): boolean {
-  return task.state === "todo" && task.deps.every((dep) => {
-    const state = run.tasks.find((candidate) => key(candidate.id) === key(dep))?.state;
-    return state === "done" || state === "dropped";
-  });
+  return task.state === "todo" && !uiBlocked(task) && task.deps.every(dep => taskSettled(run.tasks.find(candidate => key(candidate.id) === key(dep))));
 }
 
 function deadlocked(run: Run): boolean {
+  if (run.tasks.some(uiBlocked)) return false;
   return !run.members.some(busy) && !run.tasks.some((task) => (task.state === "todo" || task.state === "doing")
     && (task.role === null || gateBeforeDeadlock(run, task.role).state === "open"));
 }
@@ -166,7 +172,7 @@ export function openRole(run: Run, options?: GateOptions): (role: string) => boo
 }
 
 export function stuckRoles(run: Run, options?: GateOptions): { role: string; reason: string; text?: string }[] {
-  if (!run.roleStart) return [];
+  if (!run.roleStart || run.tasks.some(uiBlocked)) return [];
   const stuck: { role: string; reason: string; text?: string }[] = [];
   const seen = new Set<string>();
   let noProgress: boolean | undefined;
