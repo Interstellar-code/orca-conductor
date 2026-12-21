@@ -230,7 +230,9 @@ async function main(): Promise<number> {
   }
   const invocation = verb === "intake" ? intakeInvocation(args) : undefined;
   const approvalsAction = verb === "approvals" && ["approve", "send-back", "retry", "take-over", "undo", "answer", "route"].includes(args[0]);
-  const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route"
+  const decisionUndo = verb === "decisions" && args[0] === "undo";
+  const pinnedAction = approvalsAction || decisionUndo;
+  const ownerVerb = decisionUndo ? "decisions" : approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route"
     : verb === "factory" && args[0] === "resume" ? "factory-resume"
     : verb === "factory" && args[0] === "pause" && args.includes("--owner") ? "factory-pause"
     : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
@@ -267,8 +269,8 @@ async function main(): Promise<number> {
     const res = await reach(approvalSocket ? [approvalSocket] : paths, {
       command: cmd, input, terminalId: null, workspaceId: null, userDataPath: process.env.ORCA_USER_DATA_PATH ?? null, cwd: process.cwd(), client: true,
     }, timeoutMs);
-    if (approvalsAction && res) approvalSocket = res.path;
-    return res ? res.answer : approvalsAction && cmd === "owner-action-redeem" ? "dropped" : "unreachable";
+    if (pinnedAction && res) approvalSocket = res.path;
+    return res ? res.answer : pinnedAction && cmd === "owner-action-redeem" ? "dropped" : "unreachable";
   };
   const separator = args.indexOf("--");
   const list = args.indexOf("--list");
@@ -287,7 +289,7 @@ async function main(): Promise<number> {
   }
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
-    const data = approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
+    const data = pinnedAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
     process.stderr.write(json ? `${stringifyStrict(data)}\n` : `${message}\n`);
     return 2;
   }
@@ -302,15 +304,18 @@ async function main(): Promise<number> {
       const identity = mutation === "add" ? "attemptId" : "sendId";
       data = { [identity]: operationId, recoveryCommand };
       message += `\nThe outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it up:\n  ${recoveryCommand}`;
+    } else if (decisionUndo) {
+      message += " The outcome is unknown. Check `orca-conductor decisions list --all` before trying again.";
     } else if (approvalsAction) {
       message += ` The outcome is unknown. Refresh the approvals queue before trying again.`;
     } else {
       message += " Check with `orca-conductor sessions` before trying again.";
     }
-    process.stderr.write(json ? `${stringifyStrict(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}\n` : `${message}\n`);
+    process.stderr.write(json ? `${stringifyStrict(pinnedAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}\n` : `${message}\n`);
     return 3;
   }
-  const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary");
+  const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary"
+    || verb === "decisions" && args[0] === "list");
   if (json) process.stdout.write(`${stringifyStrict(exactView ? answer.data : { ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, 2)}\n`);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
   return answer.exitCode ?? (answer.isError ? 1 : 0);

@@ -17,7 +17,7 @@ import { resolveTarget } from "../shared/routing";
 import { skillNameKey } from "../shared/skills";
 import { matchPreset, teamTitle, type Preset } from "../shared/team";
 import type { LeadView, ProjectView, RunDetail, RunListEntry, RunListQuery, StartInput } from "../shared/views";
-import type { ApprovalLookup, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
+import type { ApprovalLookup, DecisionsQuery, EventsQuery, ItemsQuery, OwnerResult, ProjectSelector } from "../shared/views";
 import type { ApprovalFilter, ApprovalResult, ApprovalSelector, ApprovalsQuery, ApprovalsView, FactorySummary } from "../shared/views";
 import type { RoutingView } from "../shared/views";
 import type { WorkstreamsView } from "../shared/views";
@@ -261,6 +261,10 @@ async function showFactorySummary(api: Api, cwd: string, flags: Args["flags"]): 
 }
 
 function ownerResponse(result: OwnerResult<Record<string, unknown>> & { approvalResult?: ApprovalResult }, message: string): ShimResponse {
+  if ("kind" in result && typeof result.message === "string") {
+    const details = Array.isArray(result.failures) ? result.failures.join("\n") : "";
+    return { isError: !result.ok, text: [result.message, details].filter(Boolean).join("\n"), data: result };
+  }
   const approval = result.approvalResult;
   if (approval) return approval.ok
     ? ok([approval.message, approval.worktreePath, ...(approval.cleanupFailures ?? []),
@@ -271,7 +275,9 @@ function ownerResponse(result: OwnerResult<Record<string, unknown>> & { approval
 }
 
 /** Separate from ClientDeps and generic dispatch. A self-asserted client flag never bypasses the challenge. */
-export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistry, "request" | "redeem" | "refuseDirect">, queueApi?: Pick<Api, "approvals">): Promise<ShimResponse> | undefined {
+export function handleOwnerAction(request: ShimRequest,
+  owner: Pick<OwnerRegistry, "request" | "redeem" | "refuseDirect"> & Partial<Pick<OwnerRegistry, "requestDecisionUndo">>,
+  queueApi?: Pick<Api, "approvals">): Promise<ShimResponse> | undefined {
   if (typeof request.command !== "string") return undefined;
   const command = request.command.trim().toLowerCase();
   if (command === "approval-records" || command === "approval-for") return undefined;
@@ -293,6 +299,13 @@ export function handleOwnerAction(request: ShimRequest, owner: Pick<OwnerRegistr
     const raw = action as { verb: unknown; args?: unknown };
     if (Object.keys(raw).some((key) => key !== "verb" && key !== "args") || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")) {
       return owner.refuseDirect().then((result) => ownerResponse(result, ""));
+    }
+    if (raw.verb === "decisions") {
+      const [verb, id] = raw.args;
+      if (!owner.requestDecisionUndo || raw.args.length !== 2 || verb !== "undo" || !id.trim() || id.startsWith("-")) {
+        return Promise.resolve(fail(`Use ${CLIENT_BIN} decisions undo <id>.`));
+      }
+      return owner.requestDecisionUndo(id).then(result => ownerResponse(result, "Enter the one-time code shown in the Conductor panel."));
     }
     if (raw.verb === "approvals") {
       return queueApi
@@ -1170,6 +1183,37 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       return ok([...lines, view.problem], view);
     }
 
+    case "decisions": {
+      if (words.length !== 1 || words[0] !== "list" || Object.keys(flags).some(key => !["outcome", "limit", "all", "json"].includes(key))
+        || (flags.all !== undefined && flags.all !== true) || (flags.json !== undefined && flags.json !== true)) {
+        return fail(`Use ${CLIENT_BIN} decisions list [--outcome <outcome>] [--limit n] [--all] [--json].`);
+      }
+      const outcome = text(flags.outcome);
+      if (flags.outcome !== undefined && outcome !== "decided" && outcome !== "advice" && outcome !== "sent-to-you" && outcome !== "no-answer") {
+        return fail("Use --outcome decided|advice|sent-to-you|no-answer.");
+      }
+      const limit = text(flags.limit);
+      if (flags.limit !== undefined && (!limit || !/^[1-9]\d*$/.test(limit) || Number(limit) > 100)) return fail("Use --limit 1–100.");
+      try {
+        let scope: DecisionsQuery["scope"] = { allProjects: true };
+        if (!flags.all) {
+          const place = placeOf((await api.state()).projects, await deps.workspaces(), request.cwd);
+          if (!place) return fail("Open a project directory or use --all.");
+          scope = { projectId: place.project.id };
+        }
+        const page = await api.decisions({ scope, ...(limit && { limit: Number(limit) }),
+          ...(outcome && { outcome: outcome as DecisionsQuery["outcome"] }) });
+        const lines = page.rows.map(row => {
+          const undo = row.undo.state === "available" ? `undo until ${row.undo.until}` : row.undo.message;
+          return [row.id, row.pointLabel, row.itemLabel, `${row.answerText} ${row.score ?? "-"}`, row.outcome, undo]
+            .filter(Boolean).join("  ").replace(/[\r\n]+/g, " ");
+        });
+        if (!lines.length) lines.push(page.roundTrips.length ? "No decisions match." : "Jev has made no decisions.");
+        return ok(lines, page);
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+    }
     case "events": {
       for (const flag of ["limit", "item", "run", "kind", "before"] as const) if (isBlankFlag(flags[flag])) return fail(`--${flag} needs a value.`);
       const query: EventsQuery = {};

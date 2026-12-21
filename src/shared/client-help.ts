@@ -38,6 +38,8 @@ export const CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team
   ${CLIENT_BIN} approvals route <card-id> <workstream>[/<block>]
   ${CLIENT_BIN} approvals undo                       Undo the last eligible action
                                                  Changes need the panel-shown code in an owner terminal
+  ${CLIENT_BIN} decisions list [--outcome decided|advice|sent-to-you|no-answer] [--limit n] [--all] [--json]
+  ${CLIENT_BIN} decisions undo <id>                  Undo a Jev decision with the sidebar code in an owner terminal
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
   ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
                                                  Work items: label, status, title, stage, project, runs
