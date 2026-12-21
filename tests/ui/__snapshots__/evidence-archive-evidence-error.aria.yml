@@ -1,0 +1,5 @@
+- tabpanel "Decisions and checks":
+  - text: /Approve plan approved by you · Dec 8, \d+:\d+ AM/
+  - alert:
+    - text: Could not read this run's evidence
+    - button "Retry"

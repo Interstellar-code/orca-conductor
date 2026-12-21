@@ -126,19 +126,18 @@ const factoryUI = card({
   where: { workstream: null, stage: null, text: "One-off run · tester" }, waitingSeconds: 180,
   summary: "The tester found the toggle label cut off at 1280 px in Settings › Appearance.",
   evidence: { items: [
-    { id: "shot1", label: "1 · Settings opens", step: 1, failed: false, check: 1 },
-    { id: "shot2", label: "2 · Dark theme on", step: 2, failed: false, check: 1 },
-    { id: "shot3", label: "3 · Label cut off", step: 3, failed: true, check: 1 },
-  ], total: 12, recording: { id: "recording", seconds: 12 }, source: "Orca browser", failedStep: 3 },
-  advice: { point: "UI check", answer: "send back", score: null, text: "The palette looks right; screenshot 3 shows a cut-off label it can't rate.", note: null },
-  run, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],
+    { id: "E1", label: "1 · Settings opens", step: 1, failed: false, check: 1 },
+    { id: "E2", label: "2 · Dark theme on", step: 2, failed: false, check: 1 },
+    { id: "E3", label: "3 · Label cut off", step: 3, failed: true, check: 1 },
+  ], total: 12, recording: { id: "E4", seconds: 12 }, source: "Orca browser", failedStep: 3 },
+  id: "ui-check:R8B9E4100:T3:1",
+  run: { ...run, id: "R8B9E4100" }, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],
 });
-const sidebarUI = card({
-  kind: "ui-check", item: item(138, "Settings page layout"), where: where("Development", "UI check"), waitingSeconds: 180,
+export const sidebarUI = card({
+  ...factoryUI, title: "#138 Settings page layout", item: item(138, "Settings page layout"),
+  where: { workstream: "Development", stage: "QA", text: "Development · tester" },
   summary: "The settings layout is ready for a UI check.",
-  evidence: { items: [1, 2, 3].map((step) => ({ id: `shot${step}`, label: `shot ${step}`, step, failed: false, check: null })), total: 3, recording: null, source: "Orca browser", failedStep: null },
-  advice: { point: "UI check", answer: "approve", score: 0.72, text: "Looks right, spacing slightly off.", note: null },
-  run, links: [openReport], actions: [approve, sendBack],
+  evidence: { ...factoryUI.evidence!, total: 3, recording: null },
 });
 
 function counts(
@@ -230,21 +229,25 @@ export const APPROVALS_FIXTURES = {
   filteredUI: { ...factory, filter: "ui", cards: [] },
 } satisfies Record<string, ApprovalsView | FactorySummary>;
 
-/** Mockups only: M2 does not produce UI-check cards or Jev advice. */
+export const UI_APPROVALS_FIXTURES = {
+  "ui-check": view([factoryUI], counts({ "ui-check": 1 }, undefined, factoryUI.since)),
+  "ui-check-sidebar": view([sidebarUI], counts({ "ui-check": 1 }, undefined, sidebarUI.since)),
+};
+
+/** Mockups only: advice does not come from the worker yet. */
 export const APPROVALS_DESIGN_FIXTURES = {
   sidebar: view([
     sidebarEscalation,
     { ...sidebarPlan, where: where("Development", "Build"), title: "#142 Dark mode toggle · T4",
       summary: "api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files.",
       advice: { point: "Plan approval", answer: "approve", score: 0.86, text: "Plan matches the brief.", note: null } },
-    sidebarUI, brief,
-  ], counts({ ...sidebarKinds, "ui-check": 1 }, undefined, sidebarEscalation.since)),
+    brief,
+  ], counts(sidebarKinds, undefined, sidebarEscalation.since)),
   factory: view([
     { ...escalation, advice: { point: "Escalation", answer: "retry", score: 0.64, text: "One more round on Claude · Opus 5.5.", note: null } },
     { ...planGate, summary: "Plan review accepted the plan after 3 rounds. Approving it sends it to Build.",
       advice: { point: "Plan approval", answer: "approve", score: 0.82, text: "The plan names tests and a way back.", note: null } },
-    factoryUI,
-  ], counts({ "plan-gate": 1, escalation: 1, "ui-check": 1 }, undefined, escalation.since, factory.counts.waitingOnLeads, factory.counts.approvedToday), {
+  ], counts({ "plan-gate": 1, escalation: 1 }, undefined, escalation.since, factory.counts.waitingOnLeads, factory.counts.approvedToday), {
     memberPlans: factory.memberPlans, comingUp: factory.comingUp,
   }),
 } satisfies Record<string, ApprovalsView>;

@@ -72,6 +72,17 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 
 /* Surfaces */
 .card { background: var(--card); color: var(--card-fg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-width: 0; }
+.ev-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
+.ev-thumb { display: grid; gap: 4px; min-width: 0; width: min(112px, (100% - 16px) / 3); }
+.ev-strip[data-compact="true"] .ev-thumb { width: calc((100% - 16px) / 3); }
+.ev-thumb > :first-child, .ev-more { border: 1px solid var(--border); border-radius: 6px; background: var(--muted); display: grid; place-items: center; align-content: center; text-align: center; }
+.ev-thumb > :first-child { width: 100%; aspect-ratio: 16 / 10; padding: 0; overflow: hidden; }
+.ev-thumb > button:enabled { cursor: pointer; }
+.ev-thumb > button:enabled:hover { border-color: var(--c-tasks); }
+.ev-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ev-thumb[data-failed="true"] > :first-child { border: 2px solid var(--bad); }
+.ev-thumb strong { color: var(--bad); }
+.ev-more { border-style: dashed; padding: 8px; min-height: 36px; max-width: 112px; }
 .card.flat { background: transparent; }
 .card.inset { background: var(--muted); border-color: transparent; }
 .card.click { cursor: pointer; transition: border-color .12s, background .12s; }

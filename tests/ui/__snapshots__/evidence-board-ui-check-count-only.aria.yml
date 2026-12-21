@@ -1,0 +1,8 @@
+- 'article /#\d+ Dark mode: Settings › Appearance after T3/':
+  - strong: UI check
+  - text: · One-off run · tester waiting 3 min
+  - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
+  - text: "/The tester found the toggle label cut off at \\d+ px in Settings › Appearance\\. Evidence: \\d+ screenshots from the Orca browser\\. \\+ \\d+ screenshots Pass it and Send back to the team open the sidebar for confirmation\\./"
+  - button "Open run report"
+  - button "Send back to the team"
+  - button "Pass it"

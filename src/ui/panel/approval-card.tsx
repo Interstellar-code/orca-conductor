@@ -1,5 +1,7 @@
 import { useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { ApprovalAction, ApprovalCard as Card, ApprovalKind, ApprovalLink } from "../../shared/views";
+import { UiCheckCard } from "../approvals/ui-check";
+import { screenshots } from "../evidence/model";
 import { t } from "../i18n";
 import { Banner, Button, Icon } from "../kit";
 import { modelLabel } from "../limits/model";
@@ -117,13 +119,7 @@ function CardDetail({ card, openAgents, compact }: { card: Card; openAgents?: ()
     case "route":
       return <span className="small muted">{card.summary}</span>;
     case "ui-check":
-      return <>
-        {card.summary && <span className="small muted">{card.summary}</span>}
-        {!!card.evidence?.items.length && <span className="row" style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-          {card.evidence.items.map(({ id }, index) => <span key={id} className="card inset tiny muted"
-            style={{ aspectRatio: "16 / 10", display: "grid", placeItems: "center", padding: 0 }}>{t("approvals.shot", { number: index + 1 })}</span>)}
-        </span>}
-      </>;
+      return <span className="small muted">{card.evidence ? screenshots(card.evidence.total) : card.summary}</span>;
   }
 }
 
@@ -141,13 +137,15 @@ function OpenLinks({ links, onOpen, disabled }: { links: ApprovalLink[]; onOpen(
   </>;
 }
 
-export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy, openAgents }: {
+export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy, openAgents, compact = true }: {
+  compact?: boolean;
   card: Card; now: number; policy: ApprovalPolicy; onOpen(link: ApprovalLink): void;
   renderActions(policy: ApprovalPolicy, open: ReactNode): ReactNode;
   targetRef?: Ref<HTMLElement>; openBusy?: boolean;
   openAgents?: () => void;
 }) {
   const aged = waitingMs(card, now) > 3_600_000;
+  const report = card.kind === "ui-check" && card.links.find(link => link.kind === "run-report");
   const tone = KIND[card.kind][1];
   return <article aria-label={card.title} tabIndex={-1} ref={targetRef} className="card stack" style={{
     overflowWrap: "anywhere",
@@ -155,8 +153,10 @@ export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetR
   }}>
     <Header card={card} now={now} />
     <strong>{card.title}</strong>
-    <CardDetail card={card} openAgents={openAgents} />
-    {renderActions(policy, <OpenLinks links={card.links} onOpen={onOpen} disabled={openBusy} />)}
+    {card.kind === "ui-check" ? <UiCheckCard card={card} compact={compact} /> : <CardDetail card={card} openAgents={openAgents} />}
+    {renderActions(policy, report ? <Button size="sm" icon="external" onClick={() => onOpen(report)} disabled={openBusy}>
+      {t("panel.evidence.report")}
+    </Button> : <OpenLinks links={card.links} onOpen={onOpen} disabled={openBusy} />)}
   </article>;
 }
 

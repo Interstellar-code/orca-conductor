@@ -1,0 +1,18 @@
+- 'article /#\d+ Dark mode: Settings › Appearance after T3/':
+  - strong: UI check
+  - text: · One-off run · tester waiting 3 min
+  - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
+  - text: "/The tester found the toggle label cut off at \\d+ px in Settings › Appearance\\. Evidence: \\d+ screenshots and a \\d+ s recording from the Orca browser\\./"
+  - status: Loading…
+  - text: 1 · Settings opens
+  - status: Loading…
+  - text: 2 · Dark theme on
+  - status: Loading…
+  - text: 3 · Label cut off
+  - strong: · failed
+  - text: + 9 screenshots
+  - button /▶ \d+ s recording/
+  - text: Pass it and Send back to the team open the sidebar for confirmation.
+  - button "Open run report"
+  - button "Send back to the team"
+  - button "Pass it"

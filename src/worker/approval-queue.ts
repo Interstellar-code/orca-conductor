@@ -206,7 +206,8 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const card = baseCard(at, hold.since, { id, kind, revision: source?.revision ?? uiRevision(run.id, task.id, hold),
           item: item ? { id: item.id, label: itemLabel(item), title: item.title } : null,
           project: projectFields(context, projectId, item?.projectPath ?? lead?.path ?? null, lead?.projectName ?? null),
-          where: { workstream, stage, text: workstream ? `${workstream} › ${stage}` : run.title },
+          where: { workstream, stage, text: escalated ? (workstream ? `${workstream} › ${stage}` : run.title)
+            : `${workstream ?? "One-off run"} · ${hold.role}` },
           title: `${task.id} · ${task.title}`, summary: source?.summary ?? `${hold.role} finished ${task.id}. Its UI check needs a decision.` });
         card.evidence = source?.evidence ?? null;
         if (deps.adviceFor) {

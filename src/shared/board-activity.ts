@@ -31,6 +31,23 @@ export function targetOrderFor(event: Pick<FactoryEvent, "kind" | "action">): "r
   return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
 }
 
+export function evidenceActivity(event: FactoryEvent, label: string | null, role?: string | null) {
+  const subject = label ?? event.itemId ?? event.runId;
+  const meta = subject ? `${subject} · UI check` : "UI check";
+  if (event.kind === "you" && event.actor === "user") {
+    if (event.action === "ui-check-sent-back") return { text: `UI check sent back${role ? ` to ${role}` : ""}`, meta };
+    if (event.action === "ui-check-passed") {
+      const count = event.data?.screenshotCount;
+      const known = typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+      return { text: known ? `UI check passed · ${count} screenshot${count === 1 ? "" : "s"}` : "UI check passed", meta };
+    }
+  }
+  if (event.kind !== "conductor") return;
+  if (event.action === "ui-check-waiting") return { text: "UI check waits for you", meta };
+  if (event.action === "ui-check-auto-passed") return { text: "UI check passed by exit code", meta };
+  if (event.action === "evidence-deleted") return { text: subject ? `Screenshots deleted for ${subject}` : "Screenshots deleted", meta };
+}
+
 export function dayBucket(at: string, now: number): "today" | "earlier" {
   const date = new Date(at);
   const today = new Date(now);

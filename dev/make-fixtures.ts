@@ -12,7 +12,7 @@ import { conductorStateRoot, validateStateFile, validateStorePaths } from "../sr
 import { emptySignals, type PlanSignals } from "../src/shared/plan-signals";
 import type { ApprovalView, FactorySummary, GrantRequestView, PendingBriefView, RunDetail, RunFactory, RunListEntry, WorkstreamBlockView, WorkstreamRunningItem, WorkstreamsView } from "../src/shared/views";
 import type { FactoryEvent } from "../src/shared/work-items";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
+import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES, sidebarUI } from "../tests/fixtures/approvals-view";
 import { quietHold, stalledApproval } from "./board-fixtures";
 import { runCommandFixtures, runCommandId, runCommandNow } from "./run-command-fixtures";
 
@@ -544,7 +544,7 @@ const inbox = {
   },
 };
 
-const overviewCards = APPROVALS_DESIGN_FIXTURES.sidebar.cards.map((card) => ({
+const overviewCards = APPROVALS_DESIGN_FIXTURES.sidebar.cards.toSpliced(2, 0, sidebarUI).map((card) => ({
   ...card, advice: null, retryModel: null, plan: card.plan ? { ...card.plan, phase: 2 } : null,
 }));
 const overviewSummary: FactorySummary = {

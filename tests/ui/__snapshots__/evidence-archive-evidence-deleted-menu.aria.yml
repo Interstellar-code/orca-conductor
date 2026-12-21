@@ -1,0 +1,5 @@
+- menu "Export":
+  - menuitem "Markdown summary"
+  - menuitem "JSON (whole run)"
+  - menuitem "Screenshots (folder)" [disabled]
+  - text: "/Deleted on \\d+ Jan: Settings › Archive deletes screenshots after \\d+ days\\./"

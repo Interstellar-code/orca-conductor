@@ -1,7 +1,9 @@
 import type { ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRow } from "../src/shared/board-views";
 import { flowFixtures } from "./board-workstreams-fixtures";
 
-export type ArchiveScenario = "empty" | "paged" | "waiting-checks";
+import { runEvidenceFixture } from "./board-evidence-fixtures";
+
+export type ArchiveScenario = "empty" | "paged" | "waiting-checks" | "evidence" | `evidence-${string}`;
 
 export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
   const development = { id: "development", name: "Development", color: flowFixtures.development.flow.color };
@@ -15,6 +17,9 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
   const current: ArchiveRow = { ...base, id: "R41", title: "Plan review", itemTitle: "Intake through Orca automations", itemId: "W41", itemLabel: "#41", itemRuns: 2,
     createdAt: "2026-12-08T09:00:00Z", endedAt: "2026-12-08T10:12:00Z", outcome: "done", team: "plan-review", workstream: development,
     stage: "Planning", stageId: "plan", round: 2, tasks: { total: 4, done: 4 }, followUpOf: "R40" };
+  const mediaScene = scenario?.startsWith("evidence");
+  if (mediaScene) current.id = "R8B9E4100";
+  let retried = false;
   const original: ArchiveRow = { ...current, id: "R40", title: "Original intake", itemTitle: "Original intake", team: "plan-build", stage: "Build", stageId: "build",
     createdAt: "2026-10-28T09:00:00Z", endedAt: "2026-10-28T10:12:00Z", followUpOf: null };
   const rows: ArchiveRow[] = scenario === "empty" ? [] : [current,
@@ -58,7 +63,10 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
     detail(runId: string): ArchiveDetail | null {
       const row = rows.find(row => row.id === runId);
       if (!row) return null;
+      const evidence = mediaScene && row === current ? runEvidenceFixture(retried ? "evidence" : scenario!, runId) : undefined;
+      if (evidence?.problem) retried = true;
       return {
+        evidence,
         row, lead: { agent: "claude-code", model: "opus" }, teamFile: `.conductor/teams/${row.team}.team.json`,
         closing: { text: row === current ? [
           "# Intake through Orca automations",
@@ -69,7 +77,7 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
           "- Skip the sweep while the factory is paused.",
         ].join("\n") : `Closing note for ${row.title}.`, source: "lead" },
         hasBrief: true, criteria: [
-          { index: 0, text: "Sweep runs on a schedule", verdict: { met: true, evidence: "automation log" } },
+          { index: 0, text: "Sweep runs on a schedule", verdict: { met: true, evidence: evidence?.checks.some(check => check.historicalCount === 9) ? "UI check · 9 screenshots" : "automation log" } },
           { index: 1, text: "Paused factory skips the sweep", verdict: { met: null, evidence: "" } },
           { index: 2, text: "Errors reach the Inbox", verdict: { met: false, evidence: "no banner yet" } },
         ],

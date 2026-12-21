@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
+import type { EvidenceView, UiCheck } from "./evidence";
 import type { ActivityFilter } from "./board-activity";
 import type { FactoryEventKind, WorkItemStatus } from "./work-items";
 import type { LastResult } from "./command-result";
@@ -300,6 +301,29 @@ export interface ItemNow {
 export interface ArchiveCriterion { index: number; text: string; verdict: { met: boolean | null; evidence: string } | null }
 export interface ArchiveDecision { at: string; text: string; result: "pass" | "fail" | "unclear" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" | "result file" }
 export interface ArchiveTimelineEntry { at: string; text: string }
+export type EvidenceImageResult =
+  | { ok: true; mime: "image/png" | "image/jpeg" | "image/webp"; dataUrl: string; bytes: number }
+  | { ok: false; reason: "missing" | "too-large" | "read-failed" };
+
+export interface UiCheckView extends Pick<EvidenceView, "items" | "total" | "recording"> {
+  runId: string;
+  taskId: string;
+  check: number;
+  retired: boolean;
+  historicalCount: number | null;
+  verdict: Exclude<UiCheck["state"], "waiting"> | null;
+  by: "user" | "exit-code" | null;
+}
+
+export interface RunEvidenceView {
+  checks: UiCheckView[];
+  deletedOn: string | null;
+  deletedPeriod: "30" | "90" | null;
+  problem: string | null;
+  canOpen: boolean;
+  canReveal: boolean;
+}
+
 export interface ArchiveDetail {
   row: ArchiveRow;
   lead: { agent: string | null; model: string | null } | null;
@@ -312,6 +336,7 @@ export interface ArchiveDetail {
   members: { role: string; agent: string | null; model: string | null; state: "done" | "failed" | "working" | "attention" | "retired"; result: string | null }[];
   tasks: { id: string; title: string; state: "done" | "dropped" | "open"; owner: string | null; result: string; sentBack: boolean }[];
   decisions: ArchiveDecision[];
+  evidence?: RunEvidenceView;
   changes: string[];
   timeline: ArchiveTimelineEntry[];
   followUp: ArchiveAction;

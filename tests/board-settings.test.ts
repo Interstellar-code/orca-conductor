@@ -34,7 +34,7 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
   [["intake", "github", "repository"], [[null, "(empty)"], ["owner/repo", "owner/repo"]]],
   [["intake", "manual", "enabled"], [[true, "On"], [false, "Off"]]],
   [["archive", "keepDays"], [[null, "Forever"], [30, "30 days"], [45, "45 days"]]],
-  [["archive", "evidence"], [[undefined, "Forever"], ["keep", "Forever"], ["30", "30 days"], ["90", "90 days"]]],
+  [["archive", "evidence"], [[undefined, "Keep with the run"], ["keep", "Keep with the run"], ["30", "30 days"], ["90", "90 days"]]],
   [["archive", "keepAtLeast"], [[200, "200 runs"]]],
   [["capacity", "itemsInFlight"], [[6, "6"], [12, "12"]], "Items in flight"],
   [["capacity", "perWorkstream", "support"], [[undefined, "1"], [0, "0"], [6, "6"]], "support at once"],
@@ -401,6 +401,39 @@ describe("Agents settings contract", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+it.each(["approve", "decline", "cancel", "stale"])("saves an evidence policy only after a current sidebar approval: %s", async outcome => {
+  const root = await mkdtemp(join(tmpdir(), "archive-review-"));
+  const events = vi.fn<(event: string, value: unknown) => void>();
+  const host = settingsReviewHost(root, events);
+  try {
+    const current = await host.settings();
+    if (!current.ok) throw new Error(current.error.message);
+    const proposal = { projectId: "web", revision: current.revision, patches: [{ path: ["archive", "evidence"], value: "30" }] };
+    const pending = Promise.resolve(host.request("api.settingsReview", proposal, "board")).then(value => value, (error: Error) => error.message);
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith("settings-review-changed", null, undefined));
+    const file = join(root, ".conductor", "factory.json");
+    await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+    await host.request("api.settingsReview", {}, "sidebar");
+    const card = events.mock.calls.findLast(([name]) => name === "settings-review")?.[1] as SettingsReview;
+    expect(card.changes).toEqual([{ section: "Archive", label: "Delete screenshots and recordings after", oldValue: "Keep with the run", newValue: "30 days" }]);
+    if (outcome === "cancel") await host.request("api.cancelSettingsReview", { projectId: "web" }, "board");
+    else {
+      if (outcome === "stale") await host.changeLabel("newer");
+      await host.request("api.answerSettingsReview", { projectId: "web", token: card.token, approve: outcome !== "decline" }, "sidebar");
+    }
+    const result = await pending;
+    if (outcome === "approve") expect(result).toMatchObject({ ok: true });
+    else expect(result).not.toMatchObject({ ok: true });
+    const after = await host.settings();
+    if (!after.ok) throw new Error(after.error.message);
+    expect(after.settings.archive.evidence).toBe(outcome === "approve" ? "30" : undefined);
+    if (outcome === "stale") expect(after.settings.intake.github.label).toBe("newer");
+  } finally {
+    host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("proposes notification and digest changes as one card and saves only after confirmation", async () => {

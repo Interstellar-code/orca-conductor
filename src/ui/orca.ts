@@ -28,6 +28,15 @@ declare global {
 
 export const orca = (): OrcaFrame => window.orca;
 
+/** Only worker-supplied raster data, never a path or network URL. */
+export function imageDataUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const prefix = /^data:image\/(?:png|jpeg|webp);base64,/.exec(value);
+  if (!prefix) return;
+  const length = value.length - prefix[0].length;
+  if (length && length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value.slice(prefix[0].length))) return value;
+}
+
 export function syncTheme(): void {
   orca()?.on?.("theme", ({ colorScheme }: { colorScheme: string }) => {
     document.documentElement.classList.toggle("light", colorScheme === "light");

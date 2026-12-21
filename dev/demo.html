@@ -30,6 +30,8 @@ const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const scenario = query.get("scenario");
 const commandScenario = scenario?.startsWith("runcmd-");
+const evidenceTab = scenario === "ui-check-rows" ? "activity" : scenario?.startsWith("ui-check") ? "approvals"
+  : scenario?.startsWith("archive-evidence") ? "settings" : scenario?.startsWith("evidence") ? "archive" : null;
 const compare = document.documentElement.dataset.compare;
 const names = { main: "sample-main", feature: "sample-worktree" };
 let version = "new", shown = "feature", tab = null, boardRequest = 0;
@@ -48,10 +50,10 @@ function reset(next = version) {
   version = next; shown = "feature"; tab = null;
   boardRequest++;
   $("board").src = "about:blank";
-  const approvals = query.get("approvals") ?? (["out-of-credits", "agent-off", "held-for-you"].includes(scenario) ? `worker:${scenario}` : null);
+  const approvals = query.get("approvals") ?? (evidenceTab === "approvals" || ["out-of-credits", "agent-off", "held-for-you"].includes(scenario) ? `worker:${scenario}` : null);
   $("sidebar").src = `/${version}/panel?${new URLSearchParams({ sidebar: query.get("sidebar") ?? "runs-none", overview: "board", ...(version === "new" && { review: "settings", demo: "1", ...(approvals && { approvals }) }), theme: query.get("theme") ?? "dark" })}`;
   draw(`You are in ${names[shown]}.`);
-  if (commandScenario) {
+  if (commandScenario || evidenceTab) {
     const opening = openBoard({ projectId: "web" });
     const request = boardRequest;
     void opening.catch((error) => { if (request === boardRequest) draw(error.message); });
@@ -94,7 +96,7 @@ async function openBoard(input) {
   const params = new URLSearchParams({
     scenario: scenario ?? (version === "new" ? "direct-demo" : "board"),
     theme: query.get("theme") ?? "dark",
-    tab: input.route?.tab ?? (commandScenario ? "runs" : "overview"),
+    tab: input.route?.tab ?? evidenceTab ?? (commandScenario ? "runs" : "overview"),
     ...(query.has("edit") && { edit: query.get("edit") }),
     ...(input.route && { route: JSON.stringify(input.route) }),
     ...(version === "new" && scenario === "runcmd-menu" && !input.route && { openMenu: "1" }),
