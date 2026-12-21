@@ -234,6 +234,12 @@ export function sameStopLead(lead: LeadSession | undefined, binding: StopBinding
     && (binding.leadSessionId === null || lead.agentSessionId === binding.leadSessionId);
 }
 
+interface MutationOptions {
+  trace?: boolean;
+  stopOperationId?: string;
+  decisionOperationId?: string;
+}
+
 export class Store {
   private readonly runs = new Map<string, Run>();
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -408,31 +414,47 @@ export class Store {
     });
   }
 
-  /** Serialize changes and trace unless `trace: false`. Async transitions may await local state only, never a host. */
-  mutate(id: string, change: (run: Run) => Run | Promise<Run>, options: { trace?: boolean; stopOperationId?: string } = {}): Promise<Run> {
-    const actor = actors.getStore() ?? "plugin";
+  /** Lock order: engine lease, then this run queue. The scoped writer must never reacquire either. */
+  withDecisionRun<T>(id: string, work: (locked: Pick<Store, "mutate">) => Promise<T>): Promise<T> {
     return this.queueRun(id, async () => {
-      const before = this.runs.get(id);
-      if (!before) {
-        if (this.archiveIndex.has(id)) {
-          this.report(`[conductor] Ignored change to archived run ${id}`);
-          const archived = await this.readArchived(id);
-          if (archived) return archived;
-        }
-        throw new Error(`Run ${id} was not found.`);
-      }
-      // An accepted Stop owns the run until completion; even old callbacks must not reopen it afterward.
-      if (before.stop?.operationId !== options.stopOperationId) return before;
-      const result = change(before);
-      const proposed = result instanceof Promise ? await result : result;
-      if (proposed === before) return before;
-      const after = grantUiWork(before, proposed);
-      const signals = diffSignals(before, after, actor);
-      const recorded = after.signals === signals ? after : { ...after, signals };
-      const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
-      await this.save(run);
-      return run;
+      let active = true;
+      try {
+        return await work({ mutate: (runId, change, options) => {
+          if (!active || runId !== id || !this.runs.has(id)) throw new Error("Run is not writable.");
+          return this.mutateLocked(id, change, options);
+        } });
+      } finally { active = false; }
     });
+  }
+
+  /** Serialize changes and trace unless `trace: false`. Async transitions may await local state only, never a host. */
+  mutate(id: string, change: (run: Run) => Run | Promise<Run>, options: MutationOptions = {}): Promise<Run> {
+    return this.queueRun(id, () => this.mutateLocked(id, change, options));
+  }
+
+  private async mutateLocked(id: string, change: (run: Run) => Run | Promise<Run>, options: MutationOptions = {}): Promise<Run> {
+    const actor = actors.getStore() ?? "plugin";
+    const before = this.runs.get(id);
+    if (!before) {
+      if (this.archiveIndex.has(id)) {
+        this.report(`[conductor] Ignored change to archived run ${id}`);
+        const archived = await this.readArchived(id);
+        if (archived) return archived;
+      }
+      throw new Error(`Run ${id} was not found.`);
+    }
+    // An accepted Stop owns the run until completion; even old callbacks must not reopen it afterward.
+    if (before.stop?.operationId !== options.stopOperationId) return before;
+    if (before.decisionStop?.phase === "claimed" && before.decisionStop.operationId !== options.decisionOperationId) return before;
+    const result = change(before);
+    const proposed = result instanceof Promise ? await result : result;
+    if (proposed === before) return before;
+    const after = grantUiWork(before, proposed);
+    const signals = diffSignals(before, after, actor);
+    const recorded = after.signals === signals ? after : { ...after, signals };
+    const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
+    await this.save(run);
+    return run;
   }
 
   /** Recovery runs before worker commands are attached; a failed write leaves the intent for another drain. */
@@ -502,10 +524,10 @@ export class Store {
     const path = join(this.dir, "runs", `${run.id}.json`);
     try {
       await writeAtomic(path, JSON.stringify(saved, null, 2) + "\n", undefined,
-        !!run.stop || !!run.pendingAgentEffects?.length || !!run.uiLedger || run.tasks.some(task => task.uiAssignment));
+        !!run.stop || !!run.decisionStop || !!run.pendingAgentEffects?.length || !!run.uiLedger || !!run.decisionReceipts || run.tasks.some(task => task.uiAssignment));
     } catch (error) {
       // A rename can succeed before directory sync fails. Keep the durable fence if the new file is visible.
-      if (run.stop || run.uiLedger || run.tasks.some(task => task.uiAssignment)) {
+      if (run.stop || run.decisionStop || run.uiLedger || run.decisionReceipts || run.tasks.some(task => task.uiAssignment)) {
         const actual = await this.readReservedRun(run.id);
         if (actual && actual.stop?.operationId === run.stop?.operationId) this.runs.set(run.id, actual);
       }
@@ -515,18 +537,25 @@ export class Store {
     this.onChange(run.id);
   }
 
+  decisionArchiveBlocked?: (run: Run) => Promise<boolean>;
+
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
     const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && !uiPending(run)
       && (!run.stop || run.stop.phase === "complete") && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
-    for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
+    for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id, true);
   }
 
-  archiveRun(id: string): Promise<void> {
+  archiveRun(id: string, automatic = false): Promise<void> {
     return this.queueRun(id, async () => {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
+      if (run.decisionReceipts?.length || run.uiLedger?.undo || (run.decisionStop && run.decisionStop.phase !== "complete")
+        || await this.decisionArchiveBlocked?.(run)) {
+        if (automatic) return;
+        throw new Error(`Run ${id} has pending Jev decisions or Undo.`);
+      }
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id} has pending plan vote events.`);
       if (uiPending(run)) throw new Error(`Run ${id} has pending UI check events or cleanup.`);
       if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id} has pending Stop cleanup.`);

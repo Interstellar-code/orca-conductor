@@ -14,6 +14,11 @@ import { buildJevRequest } from "../shared/jev";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { AppendFactoryEventInput } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
+import type { Store } from "./store";
+import type { FlowLease, FlowSave } from "./work-items";
+import { WorkLockBusyError } from "./work-lock";
+import type { FactoryWriter } from "./factory-writer";
+import type { createUiCheck } from "./evidence";
 
 const actions = {
   decided: "jev-decided", advice: "jev-advised", "sent-to-you": "jev-below-threshold", "no-answer": "jev-unavailable",
@@ -57,8 +62,45 @@ function cursor(row: DecisionRecord) {
   return createHash("sha256").update(JSON.stringify([row.projectId, row.id])).digest("base64url");
 }
 
+export interface UndoInput {
+  decisionId: string;
+  expectedRevision: number;
+  operationId: string;
+}
+
+type Journal = Extract<DecisionRecord["undo"], { state: "doing" }>;
+type Cleanup = { workspaceId: string | null; worktreePath: string | null; failures: string[] };
+export type UndoResult =
+  | { kind: "ok" | "pending-not-reopened" | "expired" | "done" | "stale" | "not-undoable" | "unreadable" | "busy" | "worker-error"; message: string }
+  | { kind: "final"; reason: NonNullable<DecisionActivity["reason"]>; message: string }
+  | ({ kind: "ok-with-cleanup-pending"; message: string } & Cleanup);
+
+interface ReopenContext {
+  operationId: string;
+  visitAt: string;
+  record: DecisionRecord;
+  save?: FlowSave;
+  lease?: FlowLease;
+  run?: Run;
+}
+
+export interface DecisionActions extends DecisionReads {
+  attachUi(ui: NonNullable<DecisionLogDeps["ui"]>): void;
+  resume(projectId?: string): Promise<void>;
+  undo(input: UndoInput): Promise<UndoResult>;
+  undoFor(decisionId: string): Promise<DecisionActivity | null>;
+}
+
 export interface DecisionLogDeps {
   projects?: () => Promise<readonly string[]>;
+  transition?: <T>(work: (save?: FlowSave, lease?: FlowLease) => Promise<T>) => Promise<T>;
+  current?: (record: DecisionRecord, ctx: Pick<ReopenContext, "save" | "lease" | "run">) => Promise<boolean>;
+  runStore?: Store;
+  ui?: Pick<ReturnType<typeof createUiCheck>, "beginUiUndo" | "reconcileUiUndo" | "finishUiUndo">;
+  audit?: Pick<FactoryWriter, "recordOnce">;
+  endRun?: (id: string, input: { reason: "jev-undone"; operationId: string }) => Promise<Cleanup & { confirmed: boolean }>;
+  reopenAtPoint?: (effect: Exclude<DecisionRecord["effect"], { kind: "none" }>, context: ReopenContext) => Promise<void>;
+  log?: (message: string) => void;
   readSettings?: (projectId: string, point?: Point) => Promise<{ enabled: boolean; model: string; threshold?: number } | undefined>;
   items?: { get(id: string): Promise<WorkItem | null | undefined> };
   store?: { get(id: string): Run | undefined };
@@ -75,6 +117,17 @@ export interface DecisionLogDeps {
 }
 
 const queues = new Map<string, Promise<unknown>>();
+const publishers = new Map<string, Promise<unknown>>();
+
+async function serialized<T>(queue: Map<string, Promise<unknown>>, file: string, work: () => Promise<T>) {
+  const next = (queue.get(file) ?? Promise.resolve()).then(work, work);
+  queue.set(file, next);
+  try {
+    return await next;
+  } finally {
+    if (queue.get(file) === next) queue.delete(file);
+  }
+}
 const recordsSchema = decisionRecordSchema.array();
 
 // The subject must supply the actual sent text. Reject any strings (including snapshots and labels)
@@ -108,7 +161,21 @@ function retain(records: DecisionRecord[], pending: ReadonlySet<string>, now: nu
 }
 
 export function createDecisionLog(deps: DecisionLogDeps) {
-  const { stateRoot, clock, receipts, writer, onChange } = deps;
+  const { stateRoot, clock, writer, onChange, runStore } = deps;
+
+  async function pendingFor(projectId: string) {
+    const external = await deps.receipts?.pending(projectId) ?? [];
+    if (!runStore) return external;
+    const pending = [...external];
+    for (const run of runStore.allRuns()) {
+      if (run.projectId !== projectId || !run.decisionReceipts) continue;
+      for (const receipt of run.decisionReceipts) {
+        if (receipt.runId !== run.id || receipt.projectId !== projectId) throw new Error("unreadable");
+        pending.push(receipt);
+      }
+    }
+    return pending;
+  }
   const dir = resolve(stateRoot, "decisions");
   function path(projectId: string) {
     if (!projectId) throw new Error("invalid project id");
@@ -132,7 +199,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   async function byDecisionId(projectId: string, decisionId: string) {
     const file = path(projectId);
     // Read the outbox first: a handoff between reads can yield both copies, never neither.
-    const pending = await receipts?.pending(projectId) ?? [];
+    const pending = await pendingFor(projectId);
     const record = (await load(projectId, file)).find(row => row.id === decisionId);
     if (record) return record;
     const receipt = pending.find(row => row.decisionId === decisionId);
@@ -142,9 +209,8 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   async function publish(projectId: string, decisionId?: string): Promise<DecisionRecord | null> {
     const file = path(projectId);
     const work = async () => {
-      if (!receipts) throw new Error("Decision publication unavailable.");
+      const pending = await pendingFor(projectId);
       const records = await load(projectId, file);
-      const pending = await receipts.pending(projectId);
       const selected = decisionId === undefined ? pending : pending.filter(row => row.decisionId === decisionId);
       const existing = new Map(records.map(row => [row.id, row]));
       const initialSize = existing.size;
@@ -171,18 +237,25 @@ export function createDecisionLog(deps: DecisionLogDeps) {
           errors.push(error);
         }
       }
-      if (existing.size !== initialSize) {
-        const kept = retain(records, new Set(pending.map(row => row.decisionId)), clock());
+      // Publication acquires the engine lease; never wait for it inside the file queue.
+      if (existing.size !== initialSize) await serialized(queues, file, async () => {
+        const latest = await load(projectId, file);
+        latest.push(...records.slice(initialSize));
+        const kept = retain(latest, new Set(pending.map(row => row.decisionId)), clock());
         await mkdir(dir, { recursive: true, mode: 0o700 });
         if (!validateFactoryPaths(stateRoot, dir)) throw new Error("unreadable");
         validateStateFile(file);
         await writeAtomic(file, `${JSON.stringify(kept)}\n`, undefined, true);
         onChange();
-      }
+      });
       // Acknowledge only durable rows. A failed acknowledgement must not strand unrelated subjects.
       for (const id of accepted) {
         try {
-          await receipts.complete(projectId, id);
+          const runId = existing.get(id)?.runId;
+          if (runId && runStore?.get(runId)?.decisionReceipts?.some(r => r.decisionId === id)) {
+            await runStore.mutate(runId, run => ({ ...run, decisionReceipts: run.decisionReceipts?.filter(r => r.decisionId !== id) }),
+              { trace: false, stopOperationId: runStore.get(runId)?.stop?.operationId });
+          } else await deps.receipts?.complete(projectId, id);
         } catch (error) {
           errors.push(error);
         }
@@ -191,13 +264,22 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       if (errors.length > 1) throw new AggregateError(errors, "Multiple decision publications failed");
       return decisionId === undefined ? null : existing.get(decisionId) ?? null;
     };
-    const next = (queues.get(file) ?? Promise.resolve()).then(work, work);
-    queues.set(file, next);
-    try {
-      return await next;
-    } finally {
-      if (queues.get(file) === next) queues.delete(file);
-    }
+    return serialized(publishers, file, work);
+  }
+
+  async function journal(row: DecisionRecord, undo: NonNullable<DecisionRecord["undo"]>) {
+    const file = path(row.projectId);
+    return serialized(queues, file, async () => {
+      const records = await load(row.projectId, file);
+      const current = records.find(r => r.id === row.id);
+      if (!current || current.revision !== row.revision || !isDeepStrictEqual(current.undo, row.undo)) {
+        throw new Error("Decision changed.");
+      }
+      current.undo = undo;
+      await writeAtomic(file, `${JSON.stringify(records)}\n`, undefined, true);
+      onChange();
+      return current;
+    });
   }
 
   async function projectIds() {
@@ -211,7 +293,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   }
 
   async function snapshot(projectId: string) {
-    const pending = await receipts?.pending(projectId) ?? [];
+    const pending = await pendingFor(projectId);
     const records = await load(projectId, path(projectId));
     const facts = new Map<DecisionRecord, UndoFacts>();
     const labels = new Map<DecisionRecord, string>();
@@ -225,9 +307,14 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       const item = await deps.items?.get(id);
       if (item?.projectId === projectId) items.set(id, item);
     }
+    const archived = new Map<string, Run | undefined>();
     for (const row of records) {
       const item = row.itemId ? items.get(row.itemId) : undefined;
-      const run = row.runId ? deps.store?.get(row.runId) : undefined;
+      let run = row.runId ? (runStore ?? deps.store)?.get(row.runId) : undefined;
+      if (!run && row.runId && row.point === "uicheck" && runStore) {
+        if (!archived.has(row.runId)) archived.set(row.runId, await runStore.readArchived(row.runId));
+        run = archived.get(row.runId);
+      }
       labels.set(row, item ? itemLabel(item) : row.itemId ?? run?.title ?? row.runId ?? "");
       const ledger = row.point === "uicheck" && run?.projectId === projectId ? run.uiLedger : undefined;
       const resolution = ledger?.resolutions.find(r => r.actor === "jev" && r.decisionId === row.id
@@ -235,12 +322,13 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       const retired = !!ledger?.attempts.some(a => a.taskId === row.taskId && a.check === row.check && a.retired)
         || !!ledger?.resolutions.some(r => r.taskId === row.taskId && r.check === row.check
           && r.resolutionGeneration > row.resolutionGeneration!);
-      const reopenedAt = resolution?.undone ? run!.updatedAt : null;
+      const reopenedAt = resolution?.undoneAt ?? row.undo?.undoneAt ?? null;
       const since = Date.parse(row.at);
       const after = (event: FactoryEvent) => event.itemId === row.itemId && event.projectId === projectId && Date.parse(event.at) > since;
       facts.set(row, {
         gone: (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
-        passedGate: !!item && events.some(e => after(e) && e.action === "gate-approved" && e.actor === "user"),
+        passedGate: !!item && (events.some(e => after(e) && e.action === "gate-approved" && e.actor === "user")
+          || (item.flow?.gateOutcome?.decision === "approved" && Date.parse(item.flow.gateOutcome.visit) > since)),
         shipped: item?.status === "shipped" || item?.status === "ended" || (!!item && events.some(e => after(e) && e.action === "shipped")),
         pending: ledger?.undo?.decisionId === row.id, retired, reopenedAt, decisions: standing,
         releases: ledger?.resolutions.filter(r => r.release).map(r => ({ source: { runId: run!.id, taskId: r.taskId, check: r.check } })) ?? [],
@@ -341,6 +429,255 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     return { point, answer, score, note, eventId, text };
   }
 
+  let ui = deps.ui;
+  if (runStore) runStore.decisionArchiveBlocked = async run => {
+    const decisions = run.uiLedger?.resolutions.filter(r => r.actor === "jev");
+    if (!decisions?.length) return false;
+    if (!run.projectId) return true;
+    const { records, facts } = await snapshot(run.projectId);
+    return decisions.some(resolution => {
+      const row = records.find(r => r.id === resolution.decisionId);
+      if (!row || row.undo?.state === "doing") return true;
+      const verdict = undoVerdict(row, facts.get(row)!, clock());
+      return verdict.state === "available" || verdict.state === "pending-not-reopened"
+        || (verdict.reason === "later-decision" && clock() - Date.parse(row.at) < UNDO_WINDOW_MS);
+    });
+  };
+
+  const ok = { kind: "ok", message: "Decision undone." } as const;
+  const pending = { kind: "pending-not-reopened", message: "Undo pending: waiting for the tester to stop. The check has not reopened." } as const;
+  const unreadable = { kind: "unreadable", message: "Undo unavailable: decision state could not be read." } as const;
+  const gone = { kind: "final", reason: "gone", message: "Undo unavailable: this item, run or check is no longer available." } as const;
+  const busy = { kind: "busy", message: "The factory is busy. Try again." } as const;
+  const workerError = { kind: "worker-error", message: "Undo could not be completed. Check the worker and retry." } as const;
+  const active = new Map<string, { operationId: string; result: Promise<UndoResult> }>();
+
+  // Engine -> run -> decision file. Host calls, publication and acknowledgement are outside both transition locks.
+  async function locked<T>(row: DecisionRecord, action: (ctx: {
+    save?: FlowSave; lease?: FlowLease; locked?: Pick<Store, "mutate">;
+  }) => Promise<T>) {
+    if (!deps.transition) throw new Error("Engine transition unavailable.");
+    const id = row.effect.kind === "uicheck" ? row.runId : row.effect.kind === "none" ? null : row.effect.startedRunId;
+    return deps.transition((save, lease) => id && runStore
+      ? runStore.withDecisionRun(id, locked => action({ save, lease, locked }))
+      : action({ save, lease }));
+  }
+
+  async function claimStop(row: DecisionRecord, locked?: Pick<Store, "mutate">) {
+    const intent = row.undo;
+    if (intent?.state !== "doing" || !intent.stopRunId || intent.undoneAt) return;
+    if (!locked || !runStore) throw new Error("Missing stop serializer.");
+    const saved = await locked.mutate(intent.stopRunId, run => {
+      if (run.decisionStop) return run;
+      if (run.status !== "active" || run.leadAgentId !== intent.leadId || run.workspaceId !== intent.workspaceId
+        || !intent.terminals || !isDeepStrictEqual(intent.terminals, [...new Set([run.leadAgentId, ...run.members.map(m => m.agentId)])])) {
+        throw new Error("Started run changed.");
+      }
+      return { ...run, decisionStop: { phase: "claimed", reason: "jev-undone", operationId: intent.operationId,
+        decisionId: row.id, workspaceId: run.workspaceId, leadId: run.leadAgentId, terminals: intent.terminals,
+        worktreePath: runStore.lead(run.leadAgentId)?.path ?? null, closed: [] } };
+    }, { trace: false, decisionOperationId: intent.operationId });
+    if (saved.decisionStop?.operationId !== intent.operationId || saved.decisionStop.decisionId !== row.id) {
+      throw new Error("Missing stop proof.");
+    }
+  }
+
+  async function admit(initial: DecisionRecord, input: UndoInput): Promise<UndoResult | DecisionRecord> {
+    return locked(initial, async ctx => {
+      const { records, facts } = await snapshot(initial.projectId);
+      const row = records.find(r => r.id === initial.id);
+      if (!row) return gone;
+      const { operationId, expectedRevision } = input;
+      if (row.undo?.state === "done") return row.undo.operationId === operationId ? ok : { kind: "done", message: "Already undone." };
+      if (row.undo) {
+        if (row.undo.operationId !== operationId) return busy;
+        if (!row.undo.undoneAt && (row.point !== "uicheck" || row.itemId) && !deps.reopenAtPoint) return workerError;
+        await claimStop(row, ctx.locked);
+        return row;
+      }
+      const source = row.point === "uicheck" && row.runId ? runStore?.get(row.runId) : undefined;
+      const intent = source?.uiLedger?.undo;
+      if (intent && (intent.operationId !== operationId || intent.decisionId !== row.id)) return busy;
+      const now = clock();
+      const visitAt = intent?.visitAt ?? new Date(now).toISOString();
+      const verdict = undoVerdict(row, facts.get(row)!, now);
+      if (!intent) {
+        const message = verdict.message ?? "This decision did not apply an action.";
+        switch (verdict.state) {
+          case "final": return { kind: "final", reason: verdict.reason!, message };
+          case "expired": case "done": return { kind: verdict.state, message };
+          case "none": return { kind: "not-undoable", message };
+          case "pending-not-reopened": return pending;
+        }
+        if (row.revision !== expectedRevision || records.some(r => r.undo?.operationId === operationId)) {
+          return { kind: "stale", message: "The decision changed. Refresh and try again." };
+        }
+      }
+      if (!deps.audit || row.effect.kind === "none" || ((!source || row.itemId) && !deps.reopenAtPoint)) return workerError;
+      const started = row.effect.startedRunId;
+      const run = started ? runStore?.get(started) : undefined;
+      if (started && (!run || run.projectId !== row.projectId || (run.itemId && run.itemId !== row.itemId))) return gone;
+      if (run?.stop || run?.decisionStop) return busy;
+      if (!intent && deps.current && !await deps.current(row, { ...ctx, run: source ?? run })) {
+        return { kind: "stale", message: "The decision target changed. Refresh and try again." };
+      }
+      if (run?.status === "active" && !deps.endRun) return workerError;
+      if (row.point === "uicheck") {
+        if (!source || !ui || !ctx.locked || (source.itemId ?? null) !== row.itemId) return unreadable;
+        if (source.uiLedger?.resolutions.some(r => r.undone === operationId && r.decisionId !== row.id)) {
+          return { kind: "stale", message: "The operation belongs to a different decision." };
+        }
+        if (!intent) await ui.beginUiUndo(source.id, row.id, operationId, { locked: ctx.locked, visitAt });
+      }
+      const saved = await journal(row, { state: "doing", step: "admitted", operationId, visitAt,
+        ...(run?.status === "active" && { stopRunId: run.id, workspaceId: run.workspaceId, leadId: run.leadAgentId,
+          terminals: [...new Set([run.leadAgentId, ...run.members.map(m => m.agentId)])] }) });
+      await claimStop(saved, ctx.locked);
+      return saved;
+    });
+  }
+
+  async function undoDecision(initial: DecisionRecord, input: UndoInput): Promise<UndoResult> {
+    const admitted = await admit(initial, input);
+    if ("kind" in admitted) return admitted;
+    let row = admitted;
+    if (row.undo?.state !== "doing" || !row.undo.visitAt || row.effect.kind === "none") return unreadable;
+    const intent: Journal = row.undo;
+    const { operationId } = input;
+    const visitAt = row.undo.visitAt;
+    let cleanup: Cleanup | undefined;
+    if (!intent.undoneAt && row.point === "uicheck") {
+      if (!ui || !row.runId) return unreadable;
+      try {
+        await ui.reconcileUiUndo(row.runId, operationId, row.id);
+      } catch {
+        deps.log?.(`UI tester reconciliation pending for ${row.id}.`);
+        return pending;
+      }
+    }
+    if (intent.stopRunId && (!intent.undoneAt || intent.step === "cleanup")) {
+      const run = runStore?.get(intent.stopRunId);
+      if (!deps.endRun || !run || run.leadAgentId !== intent.leadId || run.workspaceId !== intent.workspaceId) return unreadable;
+      const result = await deps.endRun(run.id, { reason: "jev-undone", operationId });
+      const stopped = runStore?.get(run.id)?.decisionStop;
+      if (result.confirmed !== true || stopped?.phase !== "closed" || stopped.operationId !== operationId || stopped.decisionId !== row.id) {
+        return { kind: "pending-not-reopened", message: "Undo pending: waiting for the run to stop." };
+      }
+      if (result.failures.length) cleanup = result;
+    }
+    if (!intent.undoneAt) {
+      const effect = row.effect;
+      row = await locked(row, async ctx => {
+        const { records, facts } = await snapshot(row.projectId);
+        const current = records.find(r => r.id === row.id);
+        if (!current || !isDeepStrictEqual(current.undo, intent)) throw new Error("Undo intent changed.");
+        const proof = facts.get(current)!;
+        const run = row.runId ? runStore?.get(row.runId) : undefined;
+        if (!proof.reopenedAt) {
+          if (proof.gone || proof.shipped || proof.passedGate || proof.retired
+            || (deps.current && !await deps.current(current, { ...ctx, run: run ?? (intent.stopRunId ? runStore?.get(intent.stopRunId) : undefined) }))) {
+            throw new Error("Decision target changed.");
+          }
+          if (row.itemId || effect.kind !== "uicheck") {
+            if (!deps.reopenAtPoint) throw new Error("Reopen handler unavailable.");
+            await deps.reopenAtPoint(effect, { record: current, operationId, visitAt, save: ctx.save, lease: ctx.lease, run });
+          }
+          if (effect.kind === "uicheck") {
+            if (!ui || !ctx.locked || !run || run.uiLedger?.undo?.operationId !== operationId) throw new Error("UI intent changed.");
+            await ui.finishUiUndo(run.id, operationId, ctx.locked, row.id);
+          }
+        }
+        const undoneAt = effect.kind === "uicheck"
+          ? runStore?.get(row.runId!)?.uiLedger?.resolutions.find(r => r.decisionId === row.id && r.undone === operationId)?.undoneAt
+          : visitAt;
+        if (!undoneAt) throw new Error("Missing durable reopen proof.");
+        return journal(current, { ...intent, step: cleanup ? "cleanup" : "audit", undoneAt });
+      });
+    }
+    if (row.undo?.state !== "doing" || !row.undo.undoneAt || !deps.audit) return unreadable;
+    const { undoneAt } = row.undo;
+    try {
+      await deps.audit.recordOnce(`jev-undone:${row.id}`, {
+        projectId: row.projectId, itemId: row.itemId, runId: row.runId, kind: "decision", actor: "user", action: "jev-undone",
+        text: `You undid ${row.pointLabel}`, data: { decisionId: row.id, operationId },
+      }, undoneAt);
+      if (!cleanup) {
+        if (intent.stopRunId && runStore) {
+          await runStore.mutate(intent.stopRunId, current => current.decisionStop?.operationId === operationId
+            && current.decisionStop.phase === "closed" ? { ...current, decisionStop: { ...current.decisionStop, phase: "complete" } } : current,
+          { trace: false });
+        }
+        await journal(row, { state: "done", operationId, undoneAt });
+      }
+    } catch {
+      deps.log?.(`Undo audit pending for ${row.id}.`);
+    }
+    return cleanup ? { kind: "ok-with-cleanup-pending", message: "Decision undone. Run cleanup is pending.",
+      workspaceId: cleanup.workspaceId, worktreePath: cleanup.worktreePath, failures: cleanup.failures } : ok;
+  }
+
+  async function undo(input: UndoInput, known?: DecisionRecord): Promise<UndoResult> {
+    const { decisionId, operationId } = input;
+    if (!decisionId || !operationId || !Number.isSafeInteger(input.expectedRevision)) return workerError;
+    const running = active.get(decisionId);
+    if (running) return running.operationId === operationId ? running.result : busy;
+    const result = (async () => {
+      try {
+        if (known) return await undoDecision(known, input);
+        for (const projectId of await projectIds()) {
+          const row = (await load(projectId, path(projectId))).find(r => r.id === decisionId);
+          if (row) return await undoDecision(row, input);
+        }
+        return gone;
+      } catch (error) {
+        if (error instanceof WorkLockBusyError) return busy;
+        if (error instanceof Error && error.message === "unreadable") return unreadable;
+        deps.log?.(`Undo failed for ${decisionId}.`);
+        return workerError;
+      }
+    })();
+    active.set(decisionId, { operationId, result });
+    try { return await result; } finally { active.delete(decisionId); }
+  }
+
+  async function resume(projectId?: string) {
+    const errors: unknown[] = [];
+    const ids = new Set<string>();
+    if (projectId) ids.add(projectId);
+    else {
+      try {
+        for (const id of await projectIds()) ids.add(id);
+      } catch (error) { errors.push(error); }
+      for (const run of runStore?.allRuns() ?? []) {
+        if (run.projectId && (run.decisionReceipts?.length || run.uiLedger?.undo?.managed || run.decisionStop)) ids.add(run.projectId);
+      }
+    }
+    for (const id of ids) {
+      try {
+        if ((await pendingFor(id)).length) await publish(id);
+      } catch (error) {
+        deps.log?.(`Decision publication pending for ${id}.`);
+        errors.push(error);
+      }
+      try {
+        const records = await load(id, path(id));
+        for (const row of records) {
+          const source = row.runId ? runStore?.get(row.runId)?.uiLedger?.undo : undefined;
+          const operationId = row.undo?.state === "doing" ? row.undo.operationId
+            : source?.managed && source.decisionId === row.id ? source.operationId : undefined;
+          if (!operationId) continue;
+          const result = await undo({ decisionId: row.id, expectedRevision: row.revision, operationId }, row);
+          if (result.kind !== "ok") deps.log?.(`Decision recovery for ${row.id}: ${result.kind}.`);
+        }
+      } catch (error) {
+        deps.log?.(`Decision recovery failed for ${id}.`);
+        errors.push(error);
+      }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Decision recovery incomplete: unreadable or unpublished decisions.");
+  }
+
   return {
     async read(projectId: string) { return load(projectId, path(projectId)); },
     byDecisionId, list, adviceFor, undoFor, projectActivity,
@@ -348,6 +685,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       if (!decisionId) throw new Error("invalid receipt");
       return publish(projectId, decisionId);
     },
-    async resume(projectId: string) { await publish(projectId); },
+    resume, undo: (input: UndoInput) => undo(input),
+    attachUi(port: NonNullable<DecisionLogDeps["ui"]>) { ui = port; },
   };
 }

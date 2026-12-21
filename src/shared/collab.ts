@@ -2,6 +2,7 @@
 // mode, the shared board. Pure functions only, so the daemon handlers and the tests share them.
 import type { RunEvent } from "./flow";
 import type { UiCheck, UiLedger } from "./evidence";
+import type { AppliedReceipt } from "./decision-log";
 import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode } from "./modes";
 import type { PlanSignals } from "./plan-signals";
 import { openRole, roleGate, stuckRoles, taskSettled, uiBlocked } from "./role-start";
@@ -303,6 +304,11 @@ export interface PlanVoteIntent {
 
 export interface Run extends Omit<FactoryRunLink, "itemId"> {
   uiLedger?: UiLedger;
+  decisionReceipts?: AppliedReceipt[];
+  decisionStop?: {
+    reason: "jev-undone"; operationId: string; decisionId: string; phase: "claimed" | "closed" | "complete";
+    leadId: string; workspaceId: string; worktreePath: string | null; terminals: string[]; closed: string[];
+  };
   evidencePublished?: string[];
   roleStart?: Record<string, Start>;
   startReleased?: string[];

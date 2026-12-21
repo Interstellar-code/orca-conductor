@@ -53,7 +53,10 @@ export type AppliedReceipt = z.infer<typeof appliedReceiptSchema>;
 export const decisionRecordSchema = z.strictObject({
   ...publication, id, eventId: id,
   undo: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("doing"), operationId: id, step: id }),
+    z.strictObject({
+      state: z.literal("doing"), operationId: id, step: id, visitAt: timestamp.optional(), undoneAt: timestamp.optional(),
+      stopRunId: id.optional(), workspaceId: id.nullable().optional(), leadId: id.optional(), terminals: z.array(id).optional(),
+    }),
     z.strictObject({ state: z.literal("done"), operationId: id, undoneAt: timestamp }),
   ]).optional(),
 }).refine(validPublication);
