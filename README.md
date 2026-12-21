@@ -52,6 +52,24 @@ In **Settings › Capacity**, set the project's items-in-flight limit (across al
 
 **Jev (worker support)** is optional and off by default. Its TypeSafe key stays in the macOS Keychain, not in `.conductor/factory.json` or a CLI command. TypeSafe receives only the question and its allowlisted text fields, with recognized credentials and paths outside the repository scrubbed; never screenshots or recordings. Without an answer, the factory keeps its existing rules and fallbacks. Setup requires a verified sidebar owner to save the key, fetch the model list, select a published model, then explicitly test it. Current Orca installs cannot prove that authority, so setup, disconnect and recovery are unavailable. A stranded request blocks model discovery and connection tests until it settles or the verified owner can recover it. Recovery is refused unless the worker can prove that the request holder is gone; restart or elapsed time is not proof. Abort and recovery cannot recall a sent request: TypeSafe may still process and bill it.
 
+### Jev decision history and Undo
+
+```sh
+orca-conductor decisions list
+orca-conductor decisions list --all --outcome decided --limit 20 --json
+orca-conductor decisions undo <id>
+```
+
+`decisions list` defaults to the current project. It shows the answer and score (if any) and whether Jev decided, gave advice, sent the choice to you, or returned no answer. Use `--json` to also see the question sent to TypeSafe. The decision log records what changed. The per-project files live under `~/.orca-conductor/decisions/` on this Mac, not in the repository. They do not contain the TypeSafe key, screenshots, or recordings. Turning Jev off or selecting `rules` stops new entries without hiding history or removing an available Undo.
+
+To undo a decision, run `decisions undo <id>` in an interactive owner terminal outside an agent session. Enter the one-time code shown in the Conductor sidebar at the terminal prompt, not on the command line. Undo puts the item back at the decision point, waiting for you. It stops any run that decision started without resetting, cleaning, or deleting its worktree. If the run or a retired UI tester has not confirmed that it stopped, Undo stays pending and the item or check has not reopened yet.
+
+Current installs do not supply the proof needed to close the original terminals for Jev Undo. The worker does not close them by ID alone. After a confirmed logical stop and reopen, automatic terminal cleanup is limited to three attempts in total. If cleanup is still incomplete, Undo keeps a warning naming the failures. The closed run can then be archived once the Undo audit is recorded; the warning does not mean the terminals were closed.
+
+Only the newest standing decision that applied a change can be undone, within 24 hours of that decision. Undo is refused after an owner gate, after shipping, or if the same or a later UI check has released dependent work or handed off the stage. Decisions that did not apply a change have nothing to undo. `decisions list` shows the reason for a blocked or pending Undo. This is separate from `approvals undo` and its “until the next block starts” rule.
+
+This is worker and CLI support. F22.2 supplies the decision-point integrations; the decision list, advice, and Undo controls do not appear on screen until F22.4b and F22.4c.
+
 ### Settings › Commands
 
 In the Factory Board, select your local project and open **Settings › Commands**. Use **+ New command** or select an existing command. Enter a name, a terminal script (up to 2,000 characters), a scope (**Factory** or one workstream), and a timeout (1–120 minutes, default 10). Orca runs the script as typed in a new POSIX `sh` terminal on this Mac. A failing line does not necessarily stop the next line. Orca quick commands cannot be imported.

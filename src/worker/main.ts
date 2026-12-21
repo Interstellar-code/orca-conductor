@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { LIMIT_AGENTS } from "../shared/limits";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import { currentVisit } from "../shared/work-items";
+import { currentVisit, type FactoryEvent } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
 import { baseName, conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../shared/ipc";
@@ -23,7 +23,7 @@ import { OrcaAdapter, type OrcaWorker } from "./adapter";
 import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api, type ApiDeps } from "./api";
 import { createRunCommands } from "./run-command";
 import { createStoppedRoleWaitReconciler } from "./role-start-check";
-import { createApprovalActions } from "./approval-actions";
+import { createApprovalActions, endRunByOwner } from "./approval-actions";
 import { createReturnToFactory } from "./return-to-factory";
 import { createCapacityAdmission, type ResolveStageTeam } from "./capacity";
 import { approvalWorkspace, createOwnerRegistry, fromPanel, type ApprovalQueueRegistry, type FactoryOwnerActions } from "./approval-grants";
@@ -78,6 +78,8 @@ import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
 import { createGithubClient } from "./github";
 import { createJev, type JevDeps } from "./jev";
+import { createDecisionLog, jevDigestSection, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
+import { resolvePoint } from "../shared/jev";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
 import { createNotifier } from "./notify";
@@ -90,7 +92,7 @@ import { createRouting, type RoutingService } from "./routing";
 import { createRetention, protectEvidenceSave } from "./retention";
 import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
-import { Store } from "./store";
+import { sameStopLead, Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { WorkstreamDeletes } from "./workstream-delete";
@@ -118,6 +120,7 @@ type ActivateOptions = {
   stopCleanup?: StopCleanupPort | null;
   resultRuntime?: Parameters<typeof createCommandResultFiles>[0]["runtime"];
   jevPorts?: { run?: KeychainRunner; transport?: Pick<JevDeps, "fetch" | "startTransport"> };
+  decisionPorts?: Pick<DecisionLogDeps, "receipts" | "reopenAtPoint" | "endRun" | "current">;
   /** Installed hosts do not yet supply independent command-journal currency proof. */
   commandJournalProof?: JournalBootstrapProof;
   automatedRecovery?: AutomatedRecoveryCapability;
@@ -127,7 +130,7 @@ type ActivateOptions = {
   };
 };
 
-export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime, commandJournalProof, runCommandProof, automatedRecovery, jevPorts }: ActivateOptions = {}): Promise<void> {
+export default async function activate(orca: OrcaWorker, { cliPath, intakePorts, scheduledIntake = SCHEDULED_INTAKE_VERIFIED, stopCleanup, resultRuntime, commandJournalProof, runCommandProof, automatedRecovery, jevPorts, decisionPorts }: ActivateOptions = {}): Promise<void> {
   const home = homedir();
   const root = conductorStateRoot(home);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -532,8 +535,66 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
+    const decisionLog = createDecisionLog({
+      stateRoot: root, clock: Date.now, onChange: changed, items: workItems, store, writer: factoryWriter,
+      transition: work => workItems.withFlowLock(work), runStore: store, audit: factoryWriter, log,
+      async endRun(id, { operationId }) {
+        const run = store.get(id);
+        const marker = run?.decisionStop;
+        if (!run || marker?.operationId !== operationId) throw new Error("Missing stop claim.");
+        const { binding, targets, closed } = marker;
+        const at = clock();
+        const ended = await endRunByOwner(store, id, { reason: "jev-undone", operationId, at });
+        if (ended.endReason !== "stopped" || ended.decisionStop?.phase !== "closed") throw new Error("Run closure was not confirmed.");
+        const failures: string[] = [];
+        const leadMatches = () => binding && sameStopLead(store.lead(binding.leadId), binding)
+          && targets[0]?.id === binding.leadId && ownsDecisionTerminal(store, binding, targets[0]);
+        if (binding && leadMatches()) await store.endStopLead(binding, at);
+        else failures.push("Lead session ownership could not be verified.");
+        for (const target of targets) {
+          if (closed.includes(target.id)) continue;
+          try {
+            if (!stopCleanup || !binding || !leadMatches() || !ownsDecisionTerminal(store, binding, target)) {
+              failures.push(`Terminal ${target.id}: no verified stop authority.`);
+              continue;
+            }
+            const matches = (await adapter.listWorkspaces()).filter(row => row.id === binding.workspaceId);
+            if (matches.length !== 1 || matches[0].hostId !== "local" || matches[0].path !== binding.worktreePath
+              || matches[0].projectId !== binding.projectId) throw new Error("Workspace changed.");
+            const state = await stopCleanup.probe(target, binding);
+            if (!leadMatches() || !ownsDecisionTerminal(store, binding, target)) throw new Error("Terminal reassigned.");
+            const receipt = state === "live" ? await stopCleanup.interrupt(target, binding) : state;
+            if (receipt !== "closed" && receipt !== "gone") throw new Error("Unconfirmed stop.");
+            await store.mutate(id, current => current.decisionStop?.operationId === operationId
+              ? { ...current, decisionStop: { ...current.decisionStop, closed: [...current.decisionStop.closed, target.id] } } : current,
+            { trace: false });
+          } catch { failures.push(`Terminal ${target.id} could not be verified closed.`); }
+        }
+        return { confirmed: true, workspaceId: run.workspaceId, worktreePath: binding?.worktreePath ?? null, failures };
+      },
+      ...decisionPorts,
+      projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),
+      async readSettings(projectId, point) {
+        const project = await factoryRoot(adapter, { projectId });
+        if (!project.ok) return;
+        const config = await readFactorySettings(project.root);
+        if (!config.ok) return;
+        const { jev } = config.settings;
+        return { enabled: !!jev?.enabled, model: jev?.model ?? "", threshold: point && resolvePoint(point, config.settings).threshold };
+      },
+      async events(projectId, since) {
+        const events: FactoryEvent[] = [];
+        let before: string | undefined;
+        do {
+          const page = await eventLog.list({ scope: { projectId }, kind: ["you", "conductor"], since, before, limit: 200 });
+          events.push(...page.events.filter(e => e.action === "gate-approved" || e.action === "shipped"));
+          before = page.nextBefore ?? undefined;
+        } while (before);
+        return events;
+      },
+    });
     const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock,
-      last: gateActions.last, retryModels, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
+      last: gateActions.last, retryModels, adviceFor: decisionLog.adviceFor, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
     const approvalQueue: ApprovalQueueRegistry = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
@@ -605,6 +666,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
     const digester = createDigester({
+      sections: [jevDigestSection(decisionLog)],
       stateDir: store.dir, notifier, eventLog, store: workItems, now: () => new Date(),
       async projects() {
         const projects = await localFactoryProjects(orca);
@@ -620,7 +682,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
     }, roleCommands, { commandResults, manualCommands, storage, commandJournalAvailable: !!commandJournalProof, runCommandProof: commandJournalProof ? runCommandProof : undefined }, stop, workstreamEdits,
-    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, intakePorts);
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, decisionLog, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     jev.start();
@@ -807,7 +869,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService,
-  jev: ReturnType<typeof createJev>, intakePorts?: ActivateOptions["intakePorts"]) {
+  jev: ReturnType<typeof createJev>, decisionLog: DecisionActions, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = () => factoryProjectRows(orca);
   const listProjects = () => localFactoryProjects(orca);
@@ -1027,6 +1089,10 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const uiChecks = createUiCheck({ store, workItems, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
     commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
+  decisionLog.attachUi(uiChecks);
+  const recoverDecisions = () => decisionLog.resume().catch(() => orca.log("Decision recovery pending; check project state."));
+  await recoverDecisions();
+  const stopDecisions = engine.onTick("decision-recovery", recoverDecisions);
   approvalQueue.ui = { panelOnly: true, uiCheckCards: uiChecks.uiCheckCards, resolveUiCheck: uiChecks.resolveUiCheck };
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
@@ -1057,7 +1123,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const stopRunCommandsTick = commandJournalAvailable ? engine.onTick("run-command-recovery", () => runCommands.recover()) : () => {};
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan, runCommands,
-    approvalReads: approvalQueue.reads, resolveStageTeam,
+    approvalReads: approvalQueue.reads, resolveStageTeam, decisionLog,
     jev, retention, evidence, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
@@ -1069,7 +1135,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "evidenceCapabilities", "evidenceImage", "evidenceOpen", "evidenceReveal", "runEvidence",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands", "uitest",
-    "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
+    "capabilityCatalog", "capacity", "decisions", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "proposeRunCommand", "routeTargets", "routing", "runCommandMenu", "runCommandStatus", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);
@@ -1306,7 +1372,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     });
   }
   const owner = createOwnerRegistry({
-    approvals, store, commandRunNow: commandRuns.owner,
+    approvals, store, commandRunNow: commandRuns.owner, decisionLog,
     // This host supplies no independently verified Jev owner authority.
     jev: { panelOnly: true, actions: {
       jevSetKey: jev.setKey, jevRefreshModels: jev.refreshModels, jevTest: jev.test, jevDisconnect: jev.disconnect, jevRecover: jev.recover,
@@ -1521,6 +1587,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopLimitListener();
       stopLimitTick();
       stopUiTick();
+      stopDecisions();
       uiChecks.stop();
       stopRunCommandsTick();
       limits.stop();

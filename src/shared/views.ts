@@ -2,6 +2,7 @@
 import type { ApprovalErrorCode, ApprovalRecord, ApprovalState } from "./approvals";
 import type { BoardRoute } from "./board-views";
 import type { EndReason, PendingBrief, Run, RunMember, RunOutcome, StopSummary, SwapRecord } from "./collab";
+import type { DecisionRecord, UndoVerdict } from "./decision-log";
 import type { RunEvent } from "./flow";
 import type { DecisionFallback, FactorySettings, ResolvedDecisionPoint } from "./factory-settings";
 import type { FlowCounts, FlowNeeds } from "./flow-presets";
@@ -19,6 +20,52 @@ import type { Flow, FlowBlock, FlowBlockKind } from "./workstream-flow";
 import type { FlowProblem } from "./workstream-validate";
 
 export type { SkillEntry, SkillProblem, SkillsScan, SkillsView } from "./skills";
+
+export interface DecisionView extends Pick<DecisionRecord,
+  "id" | "revision" | "projectId" | "itemId" | "runId" | "taskId" | "point" | "pointLabel"
+  | "question" | "answer" | "answerText" | "score" | "note" | "outcome" | "at"> {
+  itemLabel: string;
+  undo: UndoVerdict;
+}
+
+export interface DecisionsQuery {
+  scope: { projectId: string } | { allProjects: true };
+  outcome?: DecisionRecord["outcome"];
+  since?: string;
+  limit?: number;
+  before?: string;
+}
+
+export interface DecisionCounts {
+  day: string;
+  decided: number;
+  adviceOnly: number;
+  sentToYou: number;
+  noAnswer: number;
+  undone: number;
+  undoable: number;
+}
+
+export interface RoundTrip extends Pick<DecisionRecord,
+  "id" | "at" | "point" | "question" | "answer" | "score" | "note" | "outcome" | "latencyMs"> {
+  itemLabel: string;
+}
+
+export interface Advice extends Pick<DecisionRecord, "point" | "note" | "eventId"> {
+  answer: string;
+  score: number;
+  text: string;
+}
+
+export interface DecisionsPage {
+  unreadableProjects?: string[];
+  enabled: boolean;
+  rows: DecisionView[];
+  total: number;
+  nextBefore: string | null;
+  counts: DecisionCounts;
+  roundTrips: RoundTrip[];
+}
 
 export interface DigestCounts {
   shipped: number;
@@ -529,9 +576,15 @@ export interface EventsQuery {
   since?: string;
 }
 
+export interface DecisionActivity extends Pick<UndoVerdict, "state" | "reason" | "message"> {
+  decisionId: string;
+  revision: number;
+}
+
 /** One page of factory events, newest first. */
 export interface FactoryEventPage {
-  events: FactoryEvent[];
+  unreadableProjects?: string[];
+  events: (FactoryEvent & { undo?: DecisionActivity })[];
   /** The id to page from next, or null when the page is the last one. */
   nextBefore: string | null;
 }
@@ -669,7 +722,7 @@ export interface ApprovalCard {
     source: string;
     failedStep: number | null;
   } | null;
-  advice: { point: string; answer: string; score: number | null; text: string; note: string | null } | null;
+  advice: { point: string; answer: string; score: number | null; text: string; note: string | null; eventId?: string } | null;
   run: { id: string; leadAgentId: string; team: string | null; round: number; rounds: number; progress: { done: number; total: number } } | null;
   worktreePath: string | null;
   links: ApprovalLink[];

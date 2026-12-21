@@ -485,7 +485,8 @@ export function createUiCheck(deps: UiDeps) {
       const auto = answer.actor === "conductor";
       const jev = answer.actor === "jev";
       const text = auto ? `UI check passed by ${note}` : `UI check ${pass ? "passed" : "sent back"}${jev ? " by Jev" : ""}`;
-      const data = { ...source, resolutionId, screenshotCount: rows.filter(row => row.kind === "image").length, note: jev ? text : note };
+      const data = { ...source, resolutionId, ...(answer.decisionId && { decisionId: answer.decisionId }),
+        screenshotCount: rows.filter(row => row.kind === "image").length, note: jev ? text : note };
       const common = { projectId: project(run), itemId: run.itemId, runId, actor: answer.actor, text, data };
       const intent: UiEventIntent = { operationId: `ui-check:${resolutionId}`, at, event: auto
         ? { ...common, kind: "conductor", action: "ui-check-auto-passed" }
@@ -721,12 +722,16 @@ export function createUiCheck(deps: UiDeps) {
     return intent;
   }
 
-  async function beginUiUndo(runId: string, decisionId: string, operationId: string) {
-    const saved = await store.mutate(runId, run => {
+  async function beginUiUndo(runId: string, decisionId: string, operationId: string,
+    managed?: { locked: Pick<Store, "mutate">; visitAt: string }) {
+    const saved = await (managed?.locked ?? store).mutate(runId, run => {
       const ledger = uiLedger(run);
       const target = ledger.resolutions.find(row => row.actor === "jev" && row.decisionId === decisionId);
       if (!target || !operationId || run.stop || run.status === "closed" && run.endReason !== "lead-closed") {
         throw new Error("UI decision unavailable.");
+      }
+      if (ledger.resolutions.some(row => row.undone === operationId && row.decisionId !== decisionId)) {
+        throw new Error("UI Undo identity changed.");
       }
       if (target.undone === operationId || (ledger.undo?.operationId === operationId && ledger.undo.decisionId === decisionId)) return run;
       if (target.undone || ledger.undo) throw new Error("UI decision unavailable.");
@@ -735,32 +740,43 @@ export function createUiCheck(deps: UiDeps) {
       }
       const task = taskOf(run, target.taskId);
       if (!task) throw new Error("UI task unavailable.");
-      const check = task.uiReserved ?? task.uiAssignment?.check ?? task.uiHighWater;
+      const checks = new Set([task.uiReserved, task.uiAssignment?.check, task.uiHighWater, task.uiCheck?.check]);
+      for (const row of ledger.attempts) if (row.taskId === task.id) checks.add(row.check);
+      for (const row of ledger.resolutions) if (row.taskId === task.id) checks.add(row.check);
       let next = run;
-      if (check && check > target.check) {
+      for (const check of checks) {
+        if (!check || check <= target.check) continue;
         const prior = ledger.attempts.find(matches({ taskId: task.id, check }));
-        next = withAttempt(run, { ...prior, taskId: task.id, check, retired: true });
-        if (task.state === "doing" && task.owner) next = releaseClaims(next, task.owner, task.files);
+        next = withAttempt(next, { ...prior, taskId: task.id, check, retired: true });
       }
+      if (task.state === "doing" && task.owner) next = releaseClaims(next, task.owner, task.files);
       const fenced = replaceTask(next, { ...task, uiRetiring: true });
-      return { ...fenced, uiLedger: { ...uiLedger(fenced), undo: { operationId, decisionId, taskId: task.id } } };
+      return { ...fenced, uiLedger: { ...uiLedger(fenced), undo: { operationId, decisionId, taskId: task.id,
+        ...(managed && { managed: true, visitAt: managed.visitAt }) } } };
     });
     if (saved.uiLedger?.undo?.operationId === operationId) return "pending" as const;
     if (saved.uiLedger?.resolutions.some(row => row.undone === operationId)) return "restored" as const;
     throw new Error("UI decision unavailable.");
   }
 
-  async function finishUiUndo(runId: string, operationId: string) {
+  async function reconcileUiUndo(runId: string, operationId: string, decisionId?: string) {
     const snapshot = store.get(runId)?.uiLedger;
-    if (snapshot?.resolutions.some(row => row.undone === operationId)) return;
-    if (snapshot?.undo?.operationId !== operationId) throw new Error("No matching UI Undo.");
+    if (snapshot?.resolutions.some(row => row.undone === operationId && (!decisionId || row.decisionId === decisionId))) return;
+    if (snapshot?.undo?.operationId !== operationId || (decisionId && snapshot.undo.decisionId !== decisionId)) {
+      throw new Error("No matching UI Undo.");
+    }
     for (const row of snapshot.attempts) {
       if (row.retired && row.taskId === snapshot.undo.taskId) await cleanup(runId, row);
     }
-    const saved = await store.mutate(runId, run => {
+  }
+
+  async function finishUiUndo(runId: string, operationId: string, locked?: Pick<Store, "mutate">, decisionId?: string) {
+    if (!locked) await reconcileUiUndo(runId, operationId, decisionId);
+    const saved = await (locked ?? store).mutate(runId, run => {
       const ledger = uiLedger(run);
       const undo = ledger.undo;
       if (!undo || undo.operationId !== operationId) return run;
+      if (undo.managed && (!locked || undo.decisionId !== decisionId)) throw new Error("Managed UI Undo requires the engine lease.");
       if (run.stop || run.status === "closed" && run.endReason !== "lead-closed") throw new Error("UI decision unavailable.");
       const target = ledger.resolutions.find(row => row.decisionId === undo.decisionId)!;
       const task = taskOf(run, target.taskId)!;
@@ -778,10 +794,13 @@ export function createUiCheck(deps: UiDeps) {
           undoneResolution: { decisionId: undo.decisionId, resolutionGeneration: target.resolutionGeneration } } };
       const active: Run = run.status === "active" ? run : { ...run, status: "active", endedAt: null, endReason: null,
         derivedOutcome: null, outcome: null, outcomeBy: null, outcomeNote: "", closingNote: undefined, updatedAt: restored.updatedAt };
-      return { ...replaceTask(active, restored), uiLedger: { ...ledger, undo: undefined, syncAwaiting: !!run.itemId,
-        resolutions: ledger.resolutions.map(row => row === target ? { ...row, undone: operationId } : row) } };
+      const factoryVisit = run.itemId && run.factoryVisit && undo.visitAt ? { ...run.factoryVisit, visitAt: undo.visitAt } : run.factoryVisit;
+      return { ...replaceTask(active, restored), factoryVisit, uiLedger: { ...ledger, undo: undefined, syncAwaiting: !!run.itemId,
+        resolutions: ledger.resolutions.map(row => row === target ? { ...row, undone: operationId, undoneAt: restored.updatedAt } : row) } };
     });
-    if (!saved.uiLedger?.resolutions.some(row => row.undone === operationId)) throw new Error("UI Undo not committed.");
+    if (!saved.uiLedger?.resolutions.some(row => row.undone === operationId && (!decisionId || row.decisionId === decisionId))) {
+      throw new Error("UI Undo not committed.");
+    }
   }
 
   async function syncAwaiting(runId: string) {
@@ -835,6 +854,7 @@ export function createUiCheck(deps: UiDeps) {
         return { ...current, uiLedger: { ...ledger, handoffs } };
       });
     }
+    if (run.uiLedger?.undo?.managed) return;
     for (const row of run.uiLedger?.attempts ?? []) {
       if (row.retired || run.status === "closed" || run.stop) await cleanup(runId, row);
     }
@@ -889,5 +909,5 @@ export function createUiCheck(deps: UiDeps) {
     timers.clear();
   }
 
-  return { resolveUiCheck, uiCheckCards, evidenceVerdict, recover, schedule, stop, commitUiRelease, beginUiUndo, finishUiUndo };
+  return { resolveUiCheck, uiCheckCards, evidenceVerdict, recover, schedule, stop, commitUiRelease, beginUiUndo, reconcileUiUndo, finishUiUndo };
 }

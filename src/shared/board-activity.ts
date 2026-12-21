@@ -11,7 +11,7 @@ export const HIDDEN_ACTIVITY_ACTIONS = {
 
 const itemFirst: Partial<Record<FactoryEventKind, readonly string[]>> = {
   conductor: ["routed", "needs-route", "returned-to-inbox", "gate-waiting", "escalated"],
-  decision: ["sent-to-you"],
+  decision: ["sent-to-you", "jev-undone"],
   github: ["labeled"],
   you: ["request-added", "undone"],
 };

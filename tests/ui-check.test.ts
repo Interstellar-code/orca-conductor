@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { addTasks, claimPaths, createRun, endRun, finishMember, upsertMember, waitingOn, type Run } from "../src/shared/collab";
+import { decisionLabels, type AppliedReceipt } from "../src/shared/decision-log";
 import { uiPending } from "../src/shared/evidence";
+import { step } from "../src/shared/engine";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { createAppUnderTest } from "../src/worker/app-under-test";
 import { defaultFactorySettings, resolveM6Settings } from "../src/shared/factory-settings";
 import { TeamSchema } from "../src/shared/team";
@@ -14,7 +17,9 @@ import { WorkItems } from "../src/worker/work-items";
 import { advance as advanceRun, handleShim, initCollaboration } from "../src/worker/collab";
 import { CommandResults } from "../src/worker/command-results";
 import { CommandRunner } from "../src/worker/commands";
+import { createDecisionLog } from "../src/worker/decision-log";
 import { createEvidenceStore, createUiCheck, type UiDecisionInput } from "../src/worker/evidence";
+import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
 
 const id = "RDEADBEEF";
@@ -113,8 +118,64 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
       settings: async () => ({ root, app: { address, start: "", waitSeconds: 2 } }),
       eventLog: { recordOnce }, probe, log: vi.fn(), closed: async () => false, resume: vi.fn() });
   };
+  const decisionEvents = new EventLog(dir, { stateRoot: root });
+  const decisionWriter = new FactoryWriter(workItems, decisionEvents, () => new Date(time).toISOString());
+  const pendingReceipts = new Map<string, AppliedReceipt>();
+  async function linkDecisionItem() {
+    const item = await workItems.create({ title: "Linked UI task", kind: "bug", source: "manual", projectId, projectPath: root }, now);
+    const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
+    const workstream = "development", block = "qa";
+    const entered = step({ settings, flows, itemId: item.id, projectId, at: now }, null,
+      { type: "enter", receiptId: "seed", workstream, block, at: now });
+    const effect = entered.state?.pendingEffect;
+    if (!effect || effect.type !== "start-stage") throw new Error("Missing stage effect fixture");
+    await workItems.setFlowState(item.id, { ...entered.state!, pendingEffect: { ...effect, started: true },
+      awaiting: { kind: "stage-run", code: "stage-run", runId: id, at: now, reason: "QA" } },
+    "working", now, { expectedRevision: 0, openVisit: { workstream, stage: block, runId: id },
+      launch: { effectId: effect.id, visit: effect.visit, at: now, receipt: { kind: "stage", leadId: "lead", workspacePath: root, runId: id } } });
+    await store.mutate(id, run => ({ ...run, projectId, itemId: item.id, factoryVisit: { blockId: block, visitAt: now } }));
+    return item.id;
+  }
+  function decisionLog() {
+    return createDecisionLog({ stateRoot: root, clock, projects: async () => [projectId], store, runStore: store, ui: service,
+      writer: decisionWriter, audit: decisionWriter, transition: task => workItems.withFlowLock(task), items: workItems,
+      reopenAtPoint: async (_effect, { record, save, visitAt }) => {
+        if (!record.itemId) throw new Error("Missing linked reopen item");
+        const snapshot = (await workItems.routeSnapshot(record.itemId))!;
+        const { item, revision, launch } = snapshot;
+        const effect = item.flow?.pendingEffect;
+        if (!save || !launch || effect?.type !== "start-stage") throw new Error("Missing linked reopen fixture");
+        if (item.visits.at(-1)?.at === visitAt) return { reopenedAt: visitAt };
+        const freshVisit = `${effect.id}:${visitAt}`;
+        await save(item.id, { ...item.flow!, visit: freshVisit, pendingEffect: { ...effect, visit: freshVisit },
+          awaiting: { kind: "stage-run", code: "ui-check-waiting", runId: id, at: visitAt, reason: "Waiting for owner" } },
+        "working", visitAt, { expectedRevision: revision, openVisit: { workstream: "development", stage: "qa", runId: id },
+          launch: { ...launch, visit: freshVisit } });
+        return { reopenedAt: visitAt };
+      },
+      onChange: () => {}, receipts: { pending: async () => [...pendingReceipts.values()],
+        async complete(_projectId, decisionId) { pendingReceipts.delete(decisionId); } },
+    });
+  }
+  async function publishUiDecision(decisionId: string) {
+    await store.mutate(id, run => run.projectId === projectId ? run : { ...run, projectId });
+    const resolution = current().uiLedger?.resolutions.find(row => row.decisionId === decisionId);
+    if (!resolution) throw new Error("Missing committed Jev verdict fixture");
+    const { verdict, original, check, resolutionGeneration, resolutionId } = resolution;
+    const receipt: AppliedReceipt = {
+      projectId, decisionId, itemId: current().itemId ?? null, runId: id, taskId: resolution.taskId, check, resolutionGeneration,
+      point: "uicheck", ...decisionLabels("uicheck", verdict), question: "Is the page ready?", answer: verdict, score: 0.9,
+      note: null, outcome: "decided", revision: 1, commitSequence: check, at: new Date(time).toISOString(), latencyMs: 42,
+      effect: { kind: "uicheck", visitId: visit, afterId: resolutionId, startedRunId: null, revision: 1, before: {
+        state: original.state, owner: original.owner, result: original.result, holdId: `${id}:${resolution.taskId}:${check}`,
+      } },
+    };
+    pendingReceipts.set(decisionId, receipt);
+    expect(await decisionLog().record(receipt)).toMatchObject({ id: decisionId });
+  }
   return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner, detail, handoff, app,
     restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, adapter, request, realApp, workItems,
+    decisionLog, publishUiDecision, decisionEvents, linkDecisionItem,
     tick: (ms: number) => { time += ms; } };
 }
 
@@ -239,7 +300,10 @@ it.each(["success", "failure", "late image", "timeout"])("executes one exit-only
   }
 });
 
-it.each(["doing", "waiting", "resolved"])("retires a %s successor durably and never retargets the old member requests", async state => {
+it.each([
+  { state: "doing", managed: false }, { state: "waiting", managed: false }, { state: "resolved", managed: false },
+  { state: "doing", managed: true }, { state: "resolved", managed: true },
+])("retires a $state successor durably and never retargets old member requests (managed=$managed)", async ({ state, managed }) => {
   const f = await fixture();
   f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
   const first = await f.complete();
@@ -254,11 +318,21 @@ it.each(["doing", "waiting", "resolved"])("retires a %s successor durably and ne
     if (state === "resolved") await f.owner("pass", "pass-2");
   }
   const calls = f.askDecision.mock.calls.length;
-  await f.service.beginUiUndo(id, "D1", "undo");
+  if (managed) {
+    await f.publishUiDecision("D1");
+    const ownerUndo = { decisionId: "D1", expectedRevision: 1, operationId: "undo" };
+    expect(await f.decisionLog().undo(ownerUndo)).toMatchObject({ kind: "ok" });
+    await f.restart();
+    expect(await f.decisionLog().undo(ownerUndo)).toMatchObject({ kind: "ok" });
+    expect((await f.decisionEvents.list({ scope: { projectId } })).events.filter(row => row.action === "jev-undone")).toHaveLength(1);
+    expect((await f.service.uiCheckCards(projectId)).map(row => row.check)).toEqual([1]);
+  } else {
+    await f.service.beginUiUndo(id, "D1", "undo");
+    expect(await f.card()).toBeUndefined();
+    await f.restart();
+    await f.service.recover(id);
+  }
   expect(f.current().claims.map(row => row.path)).toEqual(["unrelated"]);
-  expect(await f.card()).toBeUndefined();
-  await f.restart();
-  await f.service.recover(id);
   expect(f.askDecision).toHaveBeenCalledTimes(calls);
   expect(f.current().tasks[0]).toMatchObject({ owner: "qa", state: "done", uiHighWater: 2, uiAssignment: { addOnly: true },
     uiCheck: { check: 1, state: "waiting", undoneResolution: { decisionId: "D1", resolutionGeneration: 1 } } });
@@ -286,24 +360,32 @@ it.each(["doing", "waiting", "resolved"])("retires a %s successor durably and ne
   expect(terminal.map(row => row.data.screenshotCount)).toEqual(state === "resolved" ? [2, 1] : [1]);
 });
 
-it.each([true, false])("serializes linked release and Undo against a Jev Pass, grant first: %s", async grantFirst => {
+it.each([
+  { grantFirst: true, managed: false }, { grantFirst: false, managed: false },
+  { grantFirst: true, managed: true }, { grantFirst: false, managed: true },
+])("serializes a stage handoff and Undo against a Jev Pass, grant first=$grantFirst managed=$managed", async ({ grantFirst, managed }) => {
   const f = await fixture();
   f.askDecision.mockResolvedValue({ answer: "pass", decisionId: "D1" });
   await f.complete();
   await f.service.recover(id);
+  if (managed) await f.publishUiDecision("D1");
   const release = () => f.service.commitUiRelease(id, [source], grant);
-  const undo = () => f.service.beginUiUndo(id, "D1", "undo");
+  const request = { decisionId: "D1", expectedRevision: 1, operationId: "undo" };
   if (grantFirst) {
     await release();
     await f.restart();
-    await expect(undo()).rejects.toThrow("downstream-released");
+    if (managed) {
+      expect(await f.decisionLog().undo({ ...request, expectedRevision: 0 })).toMatchObject({ kind: "final", reason: "downstream-released" });
+    } else await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("downstream-released");
     expect(f.current().uiLedger?.resolutions[0].release).toEqual(grant);
     await f.service.recover(id);
     await f.restart();
     await f.service.recover(id);
     expect(f.handoff).toHaveBeenCalledExactlyOnceWith(id, { ...grant, sources: [source] });
   } else {
-    await undo();
+    if (managed) {
+      expect(await f.decisionLog().undo(request)).toMatchObject({ kind: "ok" });
+    } else await f.service.beginUiUndo(id, "D1", "undo");
     await f.restart();
     await expect(release()).rejects.toThrow("Stale");
     await f.service.recover(id);
@@ -443,6 +525,125 @@ it.each([true, false])("fences an earlier Jev send-back against a later pass, gr
   expect(f.current().uiLedger?.resolutions).toHaveLength(2);
 });
 
+it.each([false, true])("blocks older Jev UI decisions until latest-first Undo, linked=%s", async linked => {
+  const f = await fixture();
+  const itemId = linked ? await f.linkDecisionItem() : null;
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" }).mockResolvedValueOnce({ answer: "send-back", decisionId: "D2" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.complete();
+  await f.service.recover(id);
+  await f.publishUiDecision("D2");
+  await f.publishUiDecision("D1"); // Delayed publication does not reverse durable commit order.
+  const undoFirst = { decisionId: "D1", expectedRevision: 1, operationId: "undo-first" };
+  const undoSecond = { decisionId: "D2", expectedRevision: 1, operationId: "undo-second" };
+  const log = f.decisionLog();
+  const originalLaunch = itemId ? (await f.workItems.routeSnapshot(itemId))?.launch : null;
+  expect(await log.undo(undoFirst)).toMatchObject({ kind: "final", reason: "later-decision" });
+  f.tick(1);
+  expect(await log.undo(undoSecond)).toMatchObject({ kind: "ok" });
+  await f.restart();
+  f.tick(1);
+  const before = f.current();
+  expect(await f.decisionLog().undo({ ...undoFirst, operationId: undoSecond.operationId })).toMatchObject({ kind: "stale" });
+  expect(f.current()).toEqual(before);
+  expect(await f.decisionLog().undo(undoFirst)).toMatchObject({ kind: "ok" });
+  expect(await f.decisionLog().undo({ ...undoSecond, operationId: "second-again" })).toMatchObject({ kind: "done" });
+  const { rows } = await f.decisionLog().list({ scope: { projectId } });
+  expect(rows).toMatchObject([{ id: "D2", undo: { state: "done" } }, { id: "D1", undo: { state: "done" } }]);
+  expect(f.current().uiLedger?.attempts).toContainEqual(expect.objectContaining({ check: 2, retired: true }));
+  expect(f.current().tasks[0]).toMatchObject({ uiHighWater: 3, uiCheck: { check: 1, state: "waiting" } });
+  if (itemId) {
+    const snapshot = await f.workItems.routeSnapshot(itemId);
+    const freshAt = new Date(Date.parse(now) + 2).toISOString();
+    expect(snapshot).toMatchObject({ item: { flow: { awaiting: { code: "ui-check-waiting", runId: id, at: freshAt },
+      pendingEffect: { started: true, id: originalLaunch?.effectId } } },
+      launch: { effectId: originalLaunch?.effectId, receipt: originalLaunch?.receipt } });
+    expect(snapshot?.launch?.visit).toBe(snapshot?.item.flow?.visit);
+    expect(f.current().factoryVisit).toEqual({ blockId: "qa", visitAt: freshAt });
+  }
+});
+
+it("keeps a managed Undo pending through an unconfirmed tester stop, then resumes once after restart", async () => {
+  const f = await fixture({ tester: true });
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit 2`]);
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.publishUiDecision("D1");
+  const second = await f.complete();
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] started`]);
+  await f.service.recover(id);
+  const input = { decisionId: "D1", expectedRevision: 1, operationId: "undo" };
+  f.host.closeTerminal.mockImplementationOnce(async () => {});
+  expect(await f.decisionLog().undo(input)).toMatchObject({ kind: "pending-not-reopened",
+    message: "Undo pending: waiting for the tester to stop. The check has not reopened." });
+  expect(await f.card()).toBeUndefined();
+  expect(f.terminals.size).toBe(1);
+  expect(f.current().uiLedger?.undo).toMatchObject({ decisionId: "D1", operationId: "undo" });
+  expect((await f.decisionEvents.list({ scope: { projectId } })).events.map(row => row.action)).toEqual(["jev-decided"]);
+
+  await f.restart();
+  const log = f.decisionLog();
+  expect(await log.list({ scope: { projectId } })).toMatchObject({ counts: { undoable: 0 }, rows: [{ undo: { state: "pending-not-reopened" } }] });
+  await log.resume(projectId);
+  expect(await log.undo(input)).toMatchObject({ kind: "ok" });
+  expect((await f.service.uiCheckCards(projectId)).map(row => row.check)).toEqual([1]);
+  expect((await f.done(second)).isError).toBe(true);
+  expect((await f.add(second, "Stale image")).isError).toBe(true);
+  expect(f.terminals.size).toBe(0);
+  expect(f.host.runInTerminal).toHaveBeenCalledTimes(2);
+  expect(f.askDecision).toHaveBeenCalledOnce();
+  expect((await f.decisionEvents.list({ scope: { projectId } })).events.filter(row => row.action === "jev-undone")).toHaveLength(1);
+});
+
+it("does not restore the managed owner hold while a tester dispatch has no handle across restart", async () => {
+  const f = await fixture({ tester: true });
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit 2`]);
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.publishUiDecision("D1");
+  const second = await f.complete();
+
+  const runTerminal = f.host.runInTerminal.getMockImplementation()!;
+  let started!: () => void;
+  let accept!: () => void;
+  const dispatching = new Promise<void>(resolve => { started = resolve; });
+  const lateHandle = new Promise<void>(resolve => { accept = resolve; });
+  f.host.runInTerminal.mockImplementationOnce(async (...args) => {
+    started();
+    await lateHandle;
+    return runTerminal(...args);
+  });
+  const inFlight = f.service.recover(id);
+  const settled = Promise.allSettled([inFlight]);
+  const input = { decisionId: "D1", expectedRevision: 1, operationId: "undo" };
+  try {
+    await dispatching;
+    expect(f.current().uiLedger?.attempts.find(row => row.check === 2)).toMatchObject({ receipt: { phase: "dispatching" } });
+    expect(await f.decisionLog().undo(input)).toMatchObject({ kind: "pending-not-reopened" });
+
+    await f.restart();
+    expect(await f.decisionLog().undo(input)).toMatchObject({ kind: "pending-not-reopened" });
+    expect(await f.card()).toBeUndefined();
+    expect((await f.add(second, "Stale image")).isError).toBe(true);
+    expect((await f.done(second)).isError).toBe(true);
+    expect(f.host.runInTerminal).toHaveBeenCalledTimes(2);
+    expect((await f.decisionEvents.list({ scope: { projectId } })).events.map(row => row.action)).toEqual(["jev-decided"]);
+  } finally {
+    accept();
+    await settled;
+  }
+  await f.restart();
+  await f.decisionLog().resume(projectId);
+  expect(await f.decisionLog().undo(input)).toMatchObject({ kind: "ok" });
+  expect((await f.service.uiCheckCards(projectId)).map(card => card.check)).toEqual([1]);
+  expect(f.host.runInTerminal).toHaveBeenCalledTimes(2);
+  expect(f.terminals.size).toBe(0);
+  expect((await f.decisionEvents.list({ scope: { projectId } })).events.filter(row => row.action === "jev-undone")).toHaveLength(1);
+});
+
 it("retains a retiring live successor through failed stop, restart and positive cleanup", async () => {
   const f = await fixture({ tester: true });
   f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit 2`]);
@@ -560,6 +761,50 @@ it("does not revive an owner-stopped run for UI Undo", async () => {
   await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("unavailable");
   expect(f.current()).toMatchObject({ status: "closed", endReason: "stopped", stop: { operationId: "stop" } });
   expect(await f.card()).toBeUndefined();
+});
+
+it("keeps a closed Jev decision writable through both archive paths, Undo and a replacement verdict", async () => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  const firstBinding = await f.claim();
+  await f.add(firstBinding, "First shot");
+  await f.done(firstBinding);
+  await f.service.recover(id);
+  const terminal = f.current().uiLedger?.resolutions[0];
+  expect(terminal).toMatchObject({ decisionId: "D1", check: 1, resolutionGeneration: 1 });
+  await f.publishUiDecision("D1");
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  for (let i = 0; i < 80; i++) {
+    const at = new Date(Date.parse(now) + 1 + i).toISOString();
+    await f.store.create(endRun(createRun({ id: `R${String(i).padStart(8, "0")}`, leadAgentId: "lead", workspaceId: "ws",
+      mode: "team", title: "Other", now: at }), { endReason: "lead-closed", now: at }));
+  }
+  await f.store.archiveEnded(now);
+  await expect(f.store.archiveRun(id)).rejects.toThrow();
+  expect(f.current()).toMatchObject({ status: "closed" });
+  await f.restart();
+  expect(await f.decisionLog().undo({ decisionId: "D1", expectedRevision: 1, operationId: "undo" })).toMatchObject({ kind: "ok" });
+  expect(f.current()).toMatchObject({ status: "active", endedAt: null, tasks: [{ uiCheck: { check: 1, state: "waiting" } }] });
+  expect((await f.add(firstBinding, "Old binding")).isError).toBe(true);
+  expect((await f.add(f.current().tasks[0].uiAssignment!.binding, "Extra screenshot")).isError).toBe(false);
+  await f.owner("pass", "owner-replacement");
+  await f.service.recover(id);
+  const replacement = f.current().uiLedger?.resolutions.at(-1);
+  expect(replacement).toMatchObject({ check: 1, actor: "user", resolutionGeneration: 2 });
+  expect(replacement?.resolutionId).not.toBe(terminal?.resolutionId);
+  const passes = [...f.events.values()].filter(row => row.action === "ui-check-passed");
+  expect(passes.find(row => row.data.decisionId === "D1")).toMatchObject({
+    data: { screenshotCount: 1, resolutionId: terminal?.resolutionId },
+  });
+  expect(passes.find(row => row.data.resolutionId === replacement?.resolutionId)).toMatchObject({
+    data: { screenshotCount: 2, resolutionId: replacement?.resolutionId },
+  });
+  expect(passes).toHaveLength(2);
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  await f.store.archiveRun(id);
+  expect(await f.store.readArchived(id)).toMatchObject({ status: "closed", uiLedger: { resolutions: [
+    { decisionId: "D1", undone: "undo" }, { resolutionId: replacement?.resolutionId },
+  ] } });
 });
 
 it("blocks automatic archive past the keep threshold until publication is acknowledged", async () => {

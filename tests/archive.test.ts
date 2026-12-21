@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,11 @@ import { archiveFactoryRuns } from "../src/worker/main";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { createEvidenceStore } from "../src/worker/evidence";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rmdir, writeFile } from "node:fs/promises";
+import type { AppliedReceipt } from "../src/shared/decision-log";
+import { createDecisionLog } from "../src/worker/decision-log";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryWriter } from "../src/worker/factory-writer";
 
 const T = "2026-12-01T00:00:00.000Z";
 
@@ -75,6 +80,57 @@ afterEach(() => {
 });
 
 describe("archiving ended runs", () => {
+  it.each(["event", "log"] as const)("fences both archive paths until an independent %s publication failure recovers after restart", async failure => {
+    const id = runId(900);
+    const projectId = "project";
+    const receipt: AppliedReceipt = {
+      projectId, decisionId: "unpublished", itemId: null, runId: id, taskId: null, check: null, resolutionGeneration: null,
+      point: "exit", pointLabel: "Stage exit", question: "Can the stage proceed?", answer: "pass", answerText: "Pass",
+      score: 0.9, note: null, outcome: "decided", revision: 1, commitSequence: 1, at: T, latencyMs: 42,
+      effect: { kind: "exit", visitId: T, afterId: "next", revision: 1, startedRunId: null,
+        before: { workstream: "development", block: "qa", stageRunId: id } },
+    };
+    const now = "2026-12-03T00:00:00.000Z";
+    const workItems = new WorkItems(store.dir, { stateRoot: root });
+    const events = new EventLog(store.dir, { stateRoot: root });
+    const writer = new FactoryWriter(workItems, events, () => now);
+    const logFile = join(root, "decisions", `${createHash("sha256").update(projectId).digest("hex")}.json`);
+    const open = (runStore: Store, interrupt: boolean) => createDecisionLog({
+      stateRoot: root, clock: () => Date.parse(now), projects: async () => [projectId], store: runStore, runStore, onChange: () => {},
+      writer: { async recordOnce(...args) {
+        if (interrupt && failure === "event") throw new Error("event write failed");
+        const saved = await writer.recordOnce(...args);
+        if (interrupt && failure === "log") await mkdir(logFile, { recursive: true });
+        return saved;
+      } },
+    });
+    const log = open(store, true);
+    await store.create({ ...closedRun(id, T), projectId, decisionReceipts: [receipt] });
+    for (let index = 1; index <= 81; index++) {
+      await store.create({ ...closedRun(runId(index), "2026-12-02T00:00:00.000Z"), leadAgentId: "other" });
+    }
+    await expect(log.resume(projectId)).rejects.toThrow();
+    expect((await events.list({ scope: { projectId } })).events).toHaveLength(failure === "log" ? 1 : 0);
+    await store.archiveEnded(now);
+    expect(store.archivedRuns().map(row => row.id)).not.toContain(id);
+    await expect(store.archiveRun(id)).rejects.toThrow();
+
+    const fresh = new Store(store.dir);
+    await fresh.load();
+    const restarted = open(fresh, false);
+    await expect(fresh.archiveRun(id)).rejects.toThrow();
+    if (failure === "log") await rmdir(logFile);
+    await restarted.resume(projectId);
+    await restarted.resume(projectId);
+    expect(await restarted.read(projectId)).toEqual([expect.objectContaining({ id: "unpublished" })]);
+    expect((await events.list({ scope: { projectId } })).events).toEqual([
+      expect.objectContaining({ action: "jev-decided", data: expect.objectContaining({ decisionId: "unpublished" }) }),
+    ]);
+    await fresh.archiveRun(id);
+    expect(await fresh.readArchived(id)).toMatchObject({ id });
+    expect(fresh.get(id)).toBeUndefined();
+  });
+
   it("serializes an item-bound handoff before Stop and rejects a handoff after Stop", async () => {
     const id = runId(901);
     await store.setLead({ ...lead(root, "Race"), projectId: "repo" });

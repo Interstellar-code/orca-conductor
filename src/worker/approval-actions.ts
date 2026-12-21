@@ -220,8 +220,15 @@ export function createApprovalActions({ journal, gates, items }: ApprovalActions
 
 /** The caller already fenced engine starts. Stop must own this exact run's durable claim. */
 export function endRunByOwner(store: Pick<Store, "mutate">, runId: string,
-  intent: { reason: "taken-over"; at: string } | { reason: "stopped"; operationId: string }): Promise<Run> {
+  intent: { reason: "taken-over"; at: string } | { reason: "jev-undone"; at: string; operationId: string }
+    | { reason: "stopped"; operationId: string }): Promise<Run> {
   if (intent.reason === "taken-over") return store.mutate(runId, (run) => endRun(run, { endReason: intent.reason, now: intent.at }));
+  if (intent.reason === "jev-undone") return store.mutate(runId, run => {
+    const marker = run.decisionStop;
+    if (marker?.operationId !== intent.operationId || marker.phase !== "claimed" || run.status !== "active") return run;
+    return { ...endRun(run, { endReason: "stopped", now: intent.at }), restarting: undefined,
+      decisionStop: { ...marker, phase: "closed" } };
+  }, { decisionOperationId: intent.operationId });
   return store.mutate(runId, (run) => {
     const stop = run.stop;
     if (stop?.phase !== "claimed" || run.status !== "active") return run;
