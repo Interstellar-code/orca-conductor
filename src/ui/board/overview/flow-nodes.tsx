@@ -40,7 +40,7 @@ export function JevNode({ rect, ...props }: { rect: Rect } & JevPopoverProps) {
   return <>
     <button className="overview-node" type="button" aria-haspopup="dialog" style={{
       ...pos(rect), display: "grid", placeItems: "center", padding: 0, color: "var(--jev-ink)",
-      background: mixOn("var(--jev-ink)", 14, flowColors.card), borderColor: "var(--jev-ink)",
+      background: mixOn("var(--jev-ink)", 14, flowColors.card), border: "1px solid currentColor", borderRadius: "var(--radius)",
     }} onClick={() => dialog.current?.showModal()}>
       <strong>{t("board.jev.name")}</strong>
       {"counts" in props.data && <span className="badge">{props.data.counts.decided}</span>}

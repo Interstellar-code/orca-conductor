@@ -154,6 +154,8 @@ export function fakeBoardJev(scenario, projectId, changed) {
       readFailed = true;
       return { live: true, error: "Decision log unavailable." };
     }
+    if (scenario === "overview-jev-empty") return { live: true, roundTrips: [],
+      counts: { day: "2026-12-08", decided: 0, adviceOnly: 0, sentToYou: 0, noAnswer: 0, undone: 0, undoable: 0 } };
     return { live: true, counts: { day: "2026-12-08", decided: 29, adviceOnly: 7, sentToYou: 3, noAnswer: 0, undone: 1, undoable: 1 },
       roundTrips: [
         { id: "route", at: jevNow - 60000, itemLabel: "#43", point: "route", question: "Where should this go?",
@@ -163,6 +165,9 @@ export function fakeBoardJev(scenario, projectId, changed) {
       ] };
   }
   function request(name, input) {
+    if (window.__jevReads && ["api.boardActivity", "api.archiveDetail", "api.archiveRuns"].includes(name) && fixture.readout) {
+      return window.__jevReads(name, input);
+    }
     if (fixture.readout && name === "api.boardActivity" && rows.length && !scenario.startsWith("side-")) {
       if (scenario === "activity-jev-error" && !readFailed && input.limit !== 0) {
         readFailed = true;
@@ -216,8 +221,8 @@ export function fakeBoardJev(scenario, projectId, changed) {
         if (scenario === "advice-loading") return waitingStatus ??= new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
         if (scenario === "advice-error" && statusReads < 2) { statusReads++; throw new Error("Connection read failed."); }
         if (statusReads++ === 0) {
-          if (scenario === "decisions-status-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
-          if (scenario === "decisions-status-error") throw new Error("Connection read failed.");
+          if (scenario === "decisions-status-loading" || scenario === "overview-jev-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
+          if (scenario === "decisions-status-error" || scenario === "overview-jev-status-error") throw new Error("Connection read failed.");
           if (scenario === "decisions-status-unavailable") return { kind: "unavailable" };
         }
         return status;

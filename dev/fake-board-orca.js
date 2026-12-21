@@ -109,7 +109,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
-  const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
+  const badWorkstreamSettings = scenario === "waiting-settings" || requested === "ws-jev-settings-error"
+    ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
   const jev = fakeBoardJev(requested ?? "", workstreamProject.projectId, () => emit("changed", { runs: [] }));
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : jev.configure(evidence.configure(fixture.settings(id)));
   const notify = fakeBoardNotify(scenario, settingsFor);
@@ -746,7 +747,6 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return archive.list(input);
           case "api.archiveDetail":
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
-            if (window.__archiveDetail) return window.__archiveDetail(input);
             if (requested === "archive-jev-rows" || requested === "archive-jev-history-off") {
               const detail = archive.detail(input.runId);
               if (detail) detail.decisions.push(...decisionsOf([{ runId: "R41", at: "2026-12-08T10:00:00Z", actor: "jev",

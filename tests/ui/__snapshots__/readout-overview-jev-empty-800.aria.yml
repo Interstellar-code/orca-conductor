@@ -1,0 +1,7 @@
+- dialog "Conductor ⇄ Jev · last round trips":
+  - strong: Conductor ⇄ Jev · last round trips
+  - button "Close"
+  - paragraph: No decisions by Jev yet.
+  - paragraph: "Today: 0 decided · 0 advice only · 0 sent to you"
+  - button "Decision settings →"
+  - button "All in Activity →"

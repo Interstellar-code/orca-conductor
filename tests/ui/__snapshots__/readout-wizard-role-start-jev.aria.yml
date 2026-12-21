@@ -1,0 +1,5 @@
+- text: Checked by
+- combobox "Checked by Only an unclear command result goes to Jev.":
+  - option "Command, then Jev" [selected]
+  - option "Jev"
+- text: Only an unclear command result goes to Jev.

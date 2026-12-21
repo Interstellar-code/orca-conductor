@@ -4,16 +4,30 @@ import { expect, test, type Page } from "@playwright/test";
 import { saveBoardTeamFile } from "../../src/worker/team-board-files";
 import { parseTeam } from "../../src/shared/team";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
-import { expectLook, expectNoSideScroll } from "./harness";
+import { checkRoleStart, expectLook, expectNoSideScroll } from "./harness";
 
-async function boardPicker(page: Page, width = 1400, theme: "dark" | "light" = "dark") {
-  const errors = await openBoardPage(page, { scenario: "picker-links-role-start", tab: "teams", production: true, width, theme });
+async function boardPicker(page: Page, width = 1400, theme: "dark" | "light" = "dark",
+  scenario: "picker-links-role-start" | "role-start-jev" | "role-start-jev-off" = "picker-links-role-start") {
+  const errors = await openBoardPage(page, { scenario, tab: "teams", production: true, width, theme });
   await page.getByRole("button", { name: /plan-build.*Build/ }).click();
   await page.getByRole("button", { name: "Edit team" }).click();
   await page.getByLabel("Team name").fill("Build draft");
   for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Next →" }).click();
   await page.getByRole("button", { name: "Edit builder" }).click();
   return { panel: page.getByRole("dialog", { name: "Edit role" }), errors };
+}
+
+for (const scenario of ["role-start-jev", "role-start-jev-off"] as const)
+for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) {
+  test(`wizard ${scenario} ${width} ${theme}`, async ({ page }) => {
+    const { panel, errors } = await boardPicker(page, width, theme, scenario);
+    const start = await checkRoleStart(page, panel, scenario, "wizard", width, theme);
+    await expect.poll(() => page.evaluate(() => {
+      const fixture = window as unknown as { __boardRequests: { name: string; input: { text: string } }[] };
+      return fixture.__boardRequests.filter(r => r.name === "api.boardTeamSave").map(r => JSON.parse(r.input.text));
+    })).toMatchObject([{ roles: expect.arrayContaining([expect.objectContaining({ name: "builder", start })]) }]);
+    expect(errors).toEqual([]);
+  });
 }
 
 for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const) test(`F20 picker Board wizard round trip ${width} ${theme}`, async ({ page }) => {

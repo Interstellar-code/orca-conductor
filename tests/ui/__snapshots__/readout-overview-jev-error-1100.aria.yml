@@ -1,0 +1,8 @@
+- dialog "Conductor ⇄ Jev · last round trips":
+  - strong: Conductor ⇄ Jev · last round trips
+  - button "Close"
+  - alert:
+    - text: Decisions unknown · Decision log unavailable.
+    - button "Retry"
+  - button "Decision settings →"
+  - button "All in Activity →"

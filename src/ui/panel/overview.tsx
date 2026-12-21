@@ -174,6 +174,7 @@ export function OverviewTab({ scope, goTo }: TabProps) {
       </section>
       <section className="stack">
         <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="activity" /> : null} />
+        {jev.error && <Banner tone="error" action={<Button size="sm" onClick={jev.retry}>{t("app.retry")}</Button>}>{t("board.jev.error")}</Banner>}
         {jev.live && <ReadSection label={t("board.jev.decisions")} result={today}>{({ counts, unreadableProjects }) =>
           unreadableProjects?.length ? <Banner tone="warn">{t("board.jev.partial")}</Banner> :
             <span className="small" style={{ color: "var(--jev-ink)" }}>{t("panel.jev.overview", { count: counts.decided })}</span>}

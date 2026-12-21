@@ -63,6 +63,40 @@ export async function expectLook(page: Page, target: Locator, name: string | str
   await expect(target).toHaveScreenshot(name);
 }
 
+export async function checkRoleStart(page: Page, panel: Locator, scenario: string, surface: string, width: number, theme: string) {
+  const select = panel.getByRole("combobox", { name: /^Checked by/ });
+  const off = scenario.endsWith("-off");
+  await expect(select.locator("option")).toHaveText(off ? ["Command", "Unavailable check"] : ["Command, then Jev", "Jev"]);
+  await expect(select).toHaveValue(off ? "jev" : "command");
+  if (off) {
+    await expect(select.locator("option[value=jev]")).toBeDisabled();
+    await expect(page.locator("body")).not.toContainText(/Jev/i);
+  } else {
+    await expect(panel).toContainText("Only an unclear command result goes to Jev.");
+    await expect(panel.getByRole("link", { name: "Manage in Settings →" })).toBeVisible();
+  }
+  const field = select.locator("..");
+  await field.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await expect(select).toBeInViewport({ ratio: 1 });
+  const key = `readout-${surface}-${scenario}`;
+  await expect(field).toMatchAriaSnapshot({ name: `${key}.aria.yml` });
+  await expectLook(page, field, `${key}-${width}-${theme}.png`);
+  await expectNoSideScroll(page);
+  if (!off) {
+    await select.selectOption("jev");
+    await expect(panel.getByRole("textbox", { name: "Command", exact: true })).toHaveCount(0);
+    if (theme === "light") {
+      await select.selectOption("command");
+      await expect(panel.getByRole("textbox", { name: "Command", exact: true })).toHaveValue("unit");
+    }
+  }
+  await panel.getByRole("textbox", { name: "Instructions" }).fill("Check this role’s condition.");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  for (let step = 0; step < 2; step++) await page.getByRole("button", { name: /Next/ }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  return { kind: "condition", text: "Tests pass", command: "unit", check: off || theme === "dark" ? "jev" : "command" };
+}
+
 export async function pickWithIncompleteUsage(page: Page) {
   await page.getByRole("button", { name: /Edit UI testing/ }).click();
   const skill = page.getByRole("button", { name: "webapp-testing", exact: true });

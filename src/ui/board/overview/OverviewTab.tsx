@@ -92,7 +92,7 @@ function OverviewTip({ workstreamsAvailable }: { workstreamsAvailable: boolean }
 
 function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, setViewState }: OverviewProps & { projectId: string | null; state: OverviewState }) {
   const { view, error, loading, retry, now } = useOverview(projectId, refreshKey, read);
-  const { live } = useJev(projectId ?? undefined);
+  const jev = useJev(projectId ?? undefined);
   const [reportError, setReportError] = useState<string | null>(null);
   const selected = state.filter?.projectId === projectId ? state.filter.key : undefined;
   useEffect(() => {
@@ -132,6 +132,9 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, se
       {t("board.overview.error", { message: error })}
       <Button size="sm" onClick={retry}>{t("board.overview.retry")}</Button>
     </div>}
+    {jev.error && <div className="row wrap fb-error" role="alert">
+      {t("board.jev.error")} <Button size="sm" onClick={jev.retry}>{t("app.retry")}</Button>
+    </div>}
     {view && <div className={error ? "fb-overview-stale" : undefined}>
       {"allProjects" in scope && view.scope.projectName && <p className="muted">{t("board.overview.showingProject", { project: view.scope.projectName })}</p>}
       <div className="row overview-legend">
@@ -141,7 +144,7 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, se
         <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.gate } as CSSProperties}><span className="overview-swatch" />{t("board.overview.gate")}</span>
       </div>
       <FlowDiagram view={view} filter={selected} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)}
-        jev={live && !error ? view.jev : undefined} go={go} retry={retry} />
+        jev={jev.live && !error ? view.jev : undefined} go={go} retry={retry} />
     </div>}
     {reportError && <p className="fb-error" role="alert">{t("board.overview.reportError", { message: reportError })}</p>}
   </>;

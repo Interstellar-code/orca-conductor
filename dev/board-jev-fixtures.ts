@@ -16,7 +16,7 @@ export const jevScenarios = [
   "agents-jev-line", "agents-stuck-off", "agents-stuck-advise", "agents-jev-off",
   "uitest-jev-off", "uitest-jev-live-text-only", "settings-jev-never-connected", "settings-jev-rules",
 ] as const;
-export type JevScenario = typeof jevScenarios[number] | typeof approvalScenes[number] | typeof inboxScenes[number];
+export type JevScenario = typeof jevScenarios[number] | typeof approvalScenes[number] | typeof inboxScenes[number] | typeof readoutScenes[number];
 export const jevNow = Date.parse("2026-12-08T17:00:00Z");
 export const published = ["jev-1.14.0", "jev-latest"];
 
@@ -38,6 +38,7 @@ export const sideScenes = [
 
 export const readoutScenes = [
   "overview-jev", "overview-jev-popover", "overview-jev-error", "overview-jev-off",
+  "overview-jev-loading", "overview-jev-empty", "overview-jev-status-error", "ws-jev-settings-error",
   "activity-jev-pill", "activity-jev-undo", "activity-jev-undo-refused", "activity-jev-no-principal",
   "activity-jev-off", "activity-jev-history-off", "activity-jev-partial", "activity-jev-error",
   "activity-jev-pending", "activity-jev-released", "activity-jev-cleanup", "activity-jev-busy",

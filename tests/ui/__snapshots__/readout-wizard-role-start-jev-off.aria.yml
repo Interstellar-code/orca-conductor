@@ -1,0 +1,4 @@
+- text: Checked by
+- combobox "Checked by":
+  - option "Command"
+  - option "Unavailable check" [disabled] [selected]
