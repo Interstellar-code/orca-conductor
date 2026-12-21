@@ -1,4 +1,6 @@
 import { call } from "../../../orca";
+import { t } from "../../../i18n";
+import { ArchiveEvidence } from "./archive-evidence";
 import { settingsPathEntry } from "../../../../shared/board-settings";
 import { SelectField, Stepper, Unsaved } from "../controls";
 import { ReadError, useSettingsRead } from "../read";
@@ -12,10 +14,12 @@ function size(bytes: number): string {
 const keepDaysPath = ["archive", "keepDays"];
 
 export function Archive({ projectId, settings: { archive }, draft, disabled }: SettingsSectionProps) {
-  const { value, error, retry } = useSettingsRead(projectId, () => call("archiveRetention", { projectId }));
-  const { keepDays, keepAtLeast } = archive;
+  const { keepDays, keepAtLeast, evidence = "keep" } = archive;
+  const key = JSON.stringify([projectId, keepDays, keepAtLeast, evidence]);
+  const { value, error, retry } = useSettingsRead(key, () => call("archiveRetention", { projectId }));
   const previewError = error ?? (value && !value.ok ? value.error.message : null);
-  const current = value?.ok && value.keepDays === keepDays && value.keepAtLeast === keepAtLeast ? value : null;
+  const current = value?.ok && value.keepDays === keepDays && value.keepAtLeast === keepAtLeast && value.evidencePeriod === evidence ? value : null;
+  const estimate = evidence === "keep" ? null : current?.evidence;
   return <section aria-label="Archive">
     <div className="bs-section-head" data-icon="archive"><span aria-hidden="true">▤</span><div><h3>Archive</h3><p>How long ended runs stay in the Archive tab.</p></div></div>
     <div className="bs-note-box stack">
@@ -23,8 +27,16 @@ export function Archive({ projectId, settings: { archive }, draft, disabled }: S
         <div><dt>Always keep at least<small>The newest runs stay even when they are older than the limit.</small><Unsaved draft={draft} path={["archive", "keepAtLeast"]} saved={keepAtLeast} /></dt><dd><Stepper draft={draft} path={["archive", "keepAtLeast"]} label="Always keep at least" saved={keepAtLeast} disabled={disabled} min={50} max={2000} step={50} unit="runs" /></dd></div></dl>
       <p className="bs-small">Runs linked to an open item are never removed.</p>
       {keepDays === null && <p className="bs-small">Runs are not deleted automatically.</p>}
-      {previewError ? <ReadError retry={retry}>Could not load clean-up preview: {previewError}</ReadError> : !current ? <p className="bs-note" role="status">Loading clean-up preview…</p> : <>
-        {keepDays !== null && <p role="status">{current.wouldRemove ? `Next clean-up would remove ${current.wouldRemove} runs (about ${size(current.wouldRemoveBytes)}).` : `Nothing would be removed. ${current.ended} ended runs are kept.`}</p>}
+    </div>
+    <ArchiveEvidence draft={draft} saved={archive.evidence} disabled={disabled} recording={current?.recordingAvailable} days={current?.runsRemovedFirst} />
+    <div className="bs-note-box stack">
+      {previewError ? <ReadError retry={retry}>{t("board.evidence.previewError", { error: previewError })}</ReadError> : !current ? <p className="bs-note" role="status">Loading clean-up preview…</p> : <>
+        {(keepDays !== null || estimate) && <p role="status">
+          {t("board.evidence.runs", { count: current.wouldRemove, size: size(current.wouldRemoveBytes) })}{" "}
+          {estimate && <>{t("board.evidence.impact", { count: estimate.runs, size: size(estimate.bytes) })}{" "}</>}
+          {t("board.evidence.next")}
+        </p>}
+        {current.evidenceError && <ReadError retry={retry}>{t("board.evidence.estimateError", { error: current.evidenceError })}</ReadError>}
         {current.keptByOpenItem > 0 && <p className="bs-small">{current.keptByOpenItem} kept for open items.</p>}
         {current.keptByMinimum > 0 && <p className="bs-warning">{current.keptByMinimum} kept by the minimum, even though they are older than {keepDays} days.</p>}
         {current.keptByChain > 0 && <p className="bs-small">{current.keptByChain} kept to preserve run history.</p>}

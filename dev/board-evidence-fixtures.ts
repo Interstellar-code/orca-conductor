@@ -1,6 +1,18 @@
 import { UI_APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
 import type { ApprovalsView } from "../src/shared/views";
-import type { RunEvidenceView, UiCheckView } from "../src/shared/board-views";
+import type { ActivityPage, ActivityQuery, ActivityRow, RunEvidenceView, UiCheckView } from "../src/shared/board-views";
+
+export function evidenceActivityPage(input: ActivityQuery): ActivityPage {
+  const item = { id: "W000052", label: "#52", title: "Dark mode for the settings page" };
+  const labels = ["Screenshots deleted for #52", "UI check passed by exit code", "UI check passed · 9 screenshots", "UI check sent back to ui", "UI check waits for you"];
+  const rows = labels.map((text, index): ActivityRow => {
+    const kind = index === 2 || index === 3 ? "you" : "conductor";
+    return { id: `2026-12-00000${5 - index}`, at: `2026-12-08T16:5${8 - index}:00Z`, kind, filter: kind,
+      text, meta: "#52 · UI check", actor: kind === "you" ? "user" : "conductor", itemId: item.id, itemLabel: item.label,
+      runId: "first", target: { tab: "runs", run: "first" } };
+  }).filter(row => (!input.filter || input.filter === "all" || input.filter === row.filter) && (!input.itemId || input.itemId === item.id));
+  return { rows: input.before ? [] : rows.slice(0, input.limit), nextBefore: null, count: input.itemId ? rows.length : null, item: input.itemId === item.id ? item : null };
+}
 
 export function runEvidenceFixture(scene: string, runId: string): RunEvidenceView {
   const view: RunEvidenceView = { checks: [], deletedOn: null, deletedPeriod: null, problem: null, canOpen: true, canReveal: true };

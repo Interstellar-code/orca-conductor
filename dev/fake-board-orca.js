@@ -97,13 +97,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
   const boardSample = requested === "board" || requested === "direct-demo";
-  const activityScene = boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
+  const activityScene = requested === "ui-check-rows" || boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
     || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
-  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
+  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : evidence.configure(fixture.settings(id));
   const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
   let failTeamPresets = params.has("failTeamPresets");
@@ -280,7 +280,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     observer.observe(document.getElementById("root"), { childList: true, subtree: true });
   }
-  const notifyRoute = uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = evidence.archive ? { tab: "settings", section: "archive" }
+    : uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
@@ -804,12 +805,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           }
           case "api.archiveRetention": {
             if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
-            const config = fixture.settings(input.projectId);
+            const config = window.__settingsWorker ? await window.__settingsWorker("api.factorySettings", input) : settingsFor(input.projectId);
             if (!config.ok) return config;
             const { keepDays, keepAtLeast } = config.settings.archive;
             const limited = keepDays !== null;
-            return { ok: true, keepDays, keepAtLeast,
-              ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
+            return { ok: true, keepDays, keepAtLeast, ...evidence.preview(config.settings.archive),
+              ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? (evidence.archive ? 38000000 : 12000) : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };
           }

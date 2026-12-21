@@ -62,7 +62,7 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["intake", "github", "repository"], "intake", "Repository", (value: unknown) => value ? String(value) : "(empty)"],
     [["intake", "manual", "enabled"], "intake", "Manual requests", text],
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
-    [["archive", "evidence"], "archive", "Keep screenshots and recordings", value => value == null || value === "keep" ? "Forever" : days(value)],
+    [["archive", "evidence"], "archive", RECORDING_AVAILABLE ? "Delete screenshots and recordings after" : "Delete screenshots after", value => value == null || value === "keep" ? "Keep with the run" : days(value)],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value: unknown) => `${value} runs`],
     [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value: unknown) => value === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
     [["quietHours", "enabled"], "automations", "Quiet hours", text],

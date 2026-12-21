@@ -235,9 +235,9 @@ test("Archive shows retention impact, named storage, and a distinct host-wide la
   await expect(archive.getByRole("combobox", { name: "Keep ended runs" })).toHaveValue("45");
   await expect(archive.getByText("150 runs", { exact: true })).toBeVisible();
   await expect(archive.getByRole("alert")).toContainText("Retention history unavailable");
-  await expect(archive.getByText(/Next clean-up would remove/)).toHaveCount(0);
+  await expect(archive.getByText(/Now: .*would be removed/)).toHaveCount(0);
   await archive.getByRole("button", { name: "Retry" }).click();
-  await expect(archive.getByText("Next clean-up would remove 12 runs (about 12 KB).", { exact: true })).toBeVisible();
+  await expect(archive.getByText("Now: 12 runs would be removed, about 12 KB. Changes apply at the next nightly clean-up.", { exact: true })).toBeVisible();
   await expect(archive.getByText("2 kept for open items.", { exact: true })).toBeVisible();
   await expect(archive.getByText("4 kept by the minimum, even though they are older than 45 days.", { exact: true })).toBeVisible();
   await expect(archive.getByText("Last clean-up on this host: Never", { exact: true })).toBeVisible();
