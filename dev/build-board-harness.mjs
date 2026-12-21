@@ -13,7 +13,7 @@ const notifyRegistryFixture = {
     builder.onLoad({ filter: /board\/jev\/model\.ts$/ }, async ({ path }) => ({
       loader: "ts", resolveDir: dirname(path),
       contents: (await readFile(path, "utf8")).replace("BOARD_SETUP_AUTHORIZED = false",
-        `BOARD_SETUP_AUTHORIZED = /^(jev-|approvals-jev-history-off|inbox-dupe)/.test(new URLSearchParams(location.search).get("scenario") ?? "")`),
+        `BOARD_SETUP_AUTHORIZED = /^(jev-|approvals-jev-history-off|inbox-dupe|activity-jev-(?!no-principal))/.test(new URLSearchParams(location.search).get("scenario") ?? "")`),
     }));
     builder.onLoad({ filter: /board\/settings\/sections\/index\.ts$/ }, async ({ path }) => ({
       loader: "ts",

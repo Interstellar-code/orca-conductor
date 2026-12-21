@@ -28,7 +28,7 @@ export function JevPopover({ dialog, data, go, retry }: JevPopoverProps & { dial
       </>}
       <footer className="row wrap">
         <Button size="sm" onClick={() => go({ tab: "settings", section: "decisions" }, { from: "overview" })}>{t("board.jev.settingsLink")}</Button>
-        <Button size="sm" onClick={() => go({ tab: "activity", kind: "decision" }, { from: "overview" })}>{t("board.jev.activityLink")}</Button>
+        <Button size="sm" onClick={() => go({ tab: "activity", kind: "decision" }, { from: "overview", resetView: true })}>{t("board.jev.activityLink")}</Button>
       </footer>
     </div>
   </dialog>;

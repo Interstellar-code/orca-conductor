@@ -101,7 +101,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
   }
   if (fixture.active) window.__jevSidebar = { confirm: () => finish(true), decline: () => finish(false) };
 
-  const rows = decisionRows(scenario, projectId);
+  const rows = decisionRows(scenario.startsWith("overview-jev") && status.mode === "on" ? "activity-jev-pill" : scenario, projectId);
   let items = inboxRows(scenario, projectId);
   const closeKey = `failed-close:${location.href}`;
   const failed = scenario === "inbox-dupe-close-fails" && sessionStorage.getItem(closeKey);
@@ -163,7 +163,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
       ] };
   }
   function request(name, input) {
-    if (fixture.readout && name === "api.boardActivity" && rows.length && scenario.startsWith("activity-")) {
+    if (fixture.readout && name === "api.boardActivity" && rows.length && !scenario.startsWith("side-")) {
       if (scenario === "activity-jev-error" && !readFailed && input.limit !== 0) {
         readFailed = true;
         throw new Error("The event log is locked.");

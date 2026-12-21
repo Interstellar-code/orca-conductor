@@ -2422,6 +2422,8 @@ export const STRINGS = {
     "emptyNewest": "No matches in the newest events",
     "emptyItem": "No events for {{item}}",
     "emptyType": {
+     "decision": "No decisions yet.",
+     "decisionItem": "No decisions for {{item}} yet.",
       "conductor": "No Conductor events yet", "conductorItem": "No Conductor events for {{item}}",
       "command": "No command events yet", "commandItem": "No command events for {{item}}",
       "automation": "No automation events yet", "automationItem": "No automation events for {{item}}",

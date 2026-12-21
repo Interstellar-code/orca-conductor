@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { DecisionsQuery, DecisionView } from "../../../shared/views";
+import type { DecisionActivity, DecisionsQuery, DecisionView } from "../../../shared/views";
 import type { UndoResult } from "../../../worker/decision-log";
 import { t } from "../../i18n";
 import { Badge, Banner, Button } from "../../kit";
@@ -11,6 +11,22 @@ import { useJev } from "../jev/use-jev";
 
 export function DecisionRow({ row, now, refresh, openPanel, opening }: {
   row: DecisionView; now: number; refresh(): void; openPanel?: () => void; opening?: boolean;
+}) {
+  return <article className="card stack small" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+    <div className="row wrap">
+      <strong className="ellipsis grow" title={row.itemLabel} style={{ minWidth: 0 }}>{row.itemLabel}</strong>
+      <span className="tiny muted">{agoText(row.at, now)}</span>
+    </div>
+    <div className="row wrap"><span>{row.pointLabel} · {row.answerText}</span>
+      {row.score !== null && <Badge tone="var(--jev-ink)">{scoreText(row.score)}</Badge>}
+    </div>
+    <DecisionUndo row={row} refresh={refresh} openPanel={openPanel} opening={opening} />
+  </article>;
+}
+
+export function DecisionUndo({ row, refresh, openPanel, opening, stale }: {
+  row: { id: string; revision: number; undo: Pick<DecisionActivity, "state" | "message"> };
+  refresh(): void; openPanel?: () => void; opening?: boolean; stale?: boolean;
 }) {
   const busy = useRef(false);
   const [sending, setSending] = useState(false);
@@ -33,26 +49,19 @@ export function DecisionRow({ row, now, refresh, openPanel, opening }: {
     }
   };
   const waiting = row.undo.state === "pending-not-reopened" || (answer?.kind === "pending-not-reopened" && row.undo.state === "available");
-  return <article className="card stack small" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-    <div className="row wrap">
-      <strong className="ellipsis grow" title={row.itemLabel} style={{ minWidth: 0 }}>{row.itemLabel}</strong>
-      <span className="tiny muted">{agoText(row.at, now)}</span>
-    </div>
-    <div className="row wrap"><span>{row.pointLabel} · {row.answerText}</span>
-      {row.score !== null && <Badge tone="var(--jev-ink)">{scoreText(row.score)}</Badge>}
-    </div>
+  return <>
     {message && <span role="status">{message}</span>}
     {answer?.kind === "ok-with-cleanup-pending" && <Banner tone="warn">
       {[answer.workspaceId, answer.worktreePath, ...answer.failures].filter(Boolean).join(" · ")}
     </Banner>}
     {row.undo.message && row.undo.message !== message && <span className="muted">{row.undo.message}</span>}
-    {undoVisible(row.undo) && !waiting && !confirmed && <div className="row wrap">
+    {undoVisible(row.undo) && !stale && !waiting && !confirmed && answer?.kind !== "final" && <div className="row wrap">
       {openPanel && !BOARD_SETUP_AUTHORIZED ? <><span>{t("board.jev.undoSidebar")}</span>
         <Button size="sm" disabled={opening} onClick={openPanel}>{t("board.jev.open")}</Button></>
         : <Button size="sm" disabled={sending} onClick={undo}>{t(sending ? "board.jev.undoing" : "board.jev.undo")}</Button>}
     </div>}
     {waiting && <div><Button size="sm" onClick={refresh}>{t("board.jev.refreshDecision")}</Button></div>}
-  </article>;
+  </>;
 }
 
 export function DecidedByJev({ scope, now, openPanel, opening }: {

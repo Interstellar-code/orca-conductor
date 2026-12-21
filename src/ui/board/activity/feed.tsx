@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { DecisionUndo } from "../approvals/decided-by-jev";
+import { orca } from "../../orca";
 import { ACTIVITY_FILTERS, type ActivityFilter } from "../../../shared/board-activity";
 import type { BoardGo } from "../tabs";
 import { t } from "../../i18n";
@@ -12,6 +14,16 @@ export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go
   go: BoardGo; scrollTop: number; onScroll(top: number): void;
 }) {
   const now = useNow();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState(false);
+  async function openPanel() {
+    setOpenError(false);
+    setOpening(true);
+    try {
+      await orca().plugin.request("api.openConductorPanel", {});
+    } catch { setOpenError(true); }
+    finally { setOpening(false); }
+  }
   const list = useRef<HTMLDivElement>(null);
   const pendingScroll = useRef({ filter, item, run, top: scrollTop, applied: false });
   useLayoutEffect(() => {
@@ -28,7 +40,10 @@ export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go
   const itemLabel = data.page?.item?.label ?? item;
   return <section className="activity-feed">
     <h3>{run && data.page?.count != null ? t("runCommand.activityCount", { count: data.page.count }) : t("board.activity.events")}</h3>
-    <div className="activity-filters">{ACTIVITY_FILTERS.map((kind) => <button type="button" className="activity-pill" aria-pressed={kind === filter} key={kind} onClick={() => onFilter(kind)}>{t(`board.activity.filters.${kind}`)}</button>)}
+    <div className="activity-filters">{ACTIVITY_FILTERS.map((kind) => (kind !== "decision" || data.page?.hasDecisions) &&
+      <button type="button" className="activity-pill" aria-pressed={kind === filter} key={kind} onClick={() => onFilter(kind)}>
+        {kind === "decision" ? t("board.jev.decisions") : t(`board.activity.filters.${kind}`)}
+      </button>)}
       {item && <button type="button" className="activity-pill activity-item" aria-label={t("board.activity.showAllItems")} onClick={() => onItem()}>{t("board.activity.onlyItem", { item: data.page?.item?.label ?? item })}</button>}
       {run && <button type="button" className="activity-pill activity-item" onClick={onClearRun}>{t("runCommand.showAllRuns")}</button>}
     </div>
@@ -36,14 +51,23 @@ export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go
       {data.loading && <div role="status" className="row"><Spinner />{t("board.activity.loading")}</div>}
       {data.error && <div role="alert">{t("board.activity.error", { error: data.error })} <Button size="sm" onClick={data.retry}>{t("board.activity.retry")}</Button></div>}
       {data.page && <>
+        {openError && <div role="alert">{t("board.jev.openError")}</div>}
+        {!!data.page.unreadableProjects?.length && <div role="alert">{t("board.jev.partial")} <Button size="sm" onClick={data.retry}>{t("app.retry")}</Button></div>}
         {(["today", "earlier"] as const).map((bucket) => groups[bucket].length > 0 && <div key={bucket}>
           <h4>{t(`board.activity.${bucket}`)}</h4>
-          {groups[bucket].map((row) => <div className={`activity-row activity-${row.filter}`} key={row.id}>
-            {row.target ? <button type="button" className="activity-row-main" onClick={() => go(row.target!, { from: "activity" })}><span className="activity-kind">{t(`board.activity.kinds.${row.filter}`)}</span><span className="activity-copy"><strong>{row.text}</strong><span>{row.meta}</span></span></button>
-              : <div className="activity-row-main"><span className="activity-kind">{t(`board.activity.kinds.${row.filter}`)}</span><span className="activity-copy"><strong>{row.text}</strong><span>{row.meta}</span></span></div>}
+          {groups[bucket].map((row) => {
+            const label = row.actor === "jev" ? t("board.jev.name") : t(`board.activity.kinds.${row.filter === "decision" ? "you" : row.filter}`);
+            const body = <><span className="activity-kind">{label}</span><span className="activity-copy"><strong>{row.text}</strong><span>{row.meta}</span></span></>;
+            return <div className={`activity-row activity-${row.actor === "jev" ? "jev" : row.filter === "decision" ? "you" : row.filter}`} key={row.id}>
+            {row.target ? <button type="button" className="activity-row-main" onClick={() => go(row.target!, { from: "activity" })}>{body}</button>
+              : <div className="activity-row-main">{body}</div>}
             <div className="activity-row-end"><time dateTime={row.at} title={new Date(row.at).toLocaleString()}>{bucket === "today" ? agoText(row.at, now) : shortWhen(row.at)}</time>
               {!item && row.itemId && <button type="button" className="activity-item-link" aria-label={t("board.activity.showItem", { item: row.itemLabel ?? row.itemId })} onClick={() => onItem(row.itemId!)}>{row.itemLabel ?? row.itemId}</button>}</div>
-          </div>)}
+            {row.undo && <div className="stack small activity-undo"><DecisionUndo key={row.undo.decisionId}
+              row={{ id: row.undo.decisionId, revision: row.undo.revision, undo: row.undo }}
+              stale={!!data.error} refresh={data.retry} openPanel={openPanel} opening={opening} /></div>}
+          </div>;
+          })}
         </div>)}
         {!data.page.rows.length && <div className="activity-empty">
           <strong>{data.page.nextBefore ? t("board.activity.emptyNewest")
