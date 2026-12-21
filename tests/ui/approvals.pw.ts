@@ -8,6 +8,49 @@ import type { limitsApprovalHost as LimitsApprovalHost } from "../../dev/limits-
 import { expect, test, type Page } from "@playwright/test";
 import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../fixtures/approvals-view";
 import { expectLook, expectNoSideScroll, openSidebar, setFocus, SIDEBAR_WIDTHS } from "./harness";
+import { cardStates, checkCard, evidenceCalls, evidenceLook } from "./evidence-harness";
+
+for (const scene of cardStates) for (const theme of ["dark", "light"] as const) {
+  test(`${scene} sidebar ${theme}`, async ({ page }) => {
+    await openSidebar(page, { tab: "Approvals", width: 480, theme, params: { approvals: `worker:${scene}` } });
+    const card = panel(page).getByRole("article");
+    await checkCard(card, scene);
+    if (scene === "ui-check") {
+      const recording = card.getByRole("button", { name: "▶ 12 s recording" });
+      await expect(recording).toHaveCSS("border-top-width", "0px");
+      await expect(recording).toHaveCSS("text-decoration-line", "underline");
+    }
+    const send = card.getByRole("button", { name: "Send back", exact: true });
+    if (scene === "ui-check-send-back") {
+      await card.getByText("Send back to the team").click();
+      const note = card.getByRole("textbox", { name: /Send back note/ });
+      await note.fill("   ");
+      await expect(send).toBeDisabled();
+      expect(await evidenceCalls(page, "sendBackCard")).toEqual([]);
+      await note.fill("Fix the clipped label.");
+    }
+    if (scene === "ui-check-refused") {
+      await card.getByText("Pass it").click();
+      await expect(panel(page)).toContainText("This card has changed. Check it again.");
+      await expect(card.getByText("Pass it")).toBeEnabled();
+    }
+    if (scene === "ui-check-open-fails") {
+      await card.getByRole("button", { name: /Open screenshot: 1/ }).click();
+      await expect(card).toContainText("Could not open it on this Mac: No application available.");
+    }
+    await evidenceLook(scene === "ui-check-refused" ? panel(page) : card, `sidebar-${scene}`, SIDEBAR_WIDTHS, theme);
+    if (scene === "ui-check-send-back") {
+      await send.click();
+      expect(await evidenceCalls(page, "sendBackCard")).toEqual([expect.objectContaining({ note: "Fix the clipped label." })]);
+      await expect(panel(page)).toContainText("Sent back with your note.");
+    }
+    if (scene === "ui-check-none") {
+      await card.getByText("Pass it").click();
+      await expect(panel(page)).toContainText("Nothing waiting on you");
+      expect(await evidenceCalls(page, "approveCard")).toEqual([expect.objectContaining({ cardId: "ui-check:R8B9E4100:T3:1" })]);
+    }
+  });
+}
 
 const panel = (page: Page) => page.getByRole("tabpanel", { name: /^Approvals/ });
 const open = (page: Page, approvals: string, params: Record<string, string> = {}, width = 480) =>
@@ -233,7 +276,7 @@ for (const [family, fixtures] of [["worker", APPROVALS_FIXTURES], ["design", APP
         await expect(queue.getByRole("heading", { name: original.counts.byFilter.all ? new RegExp(`^${count} waiting`) : "Nothing waiting on you" })).toBeVisible();
         await expect(queue.getByRole("article")).toHaveCount(original.cards.length);
         for (const card of original.cards) await expect(queue.getByRole("article", { name: card.title, exact: true })).toBeVisible();
-        await expect(queue.getByText("shot 1", { exact: true })).toHaveCount(family === "design" ? 1 : 0);
+        await expect(queue.getByText("shot 1", { exact: true })).toHaveCount(0);
         if (key === "summary") {
           const summary = await page.evaluate(() => {
             const host = window as unknown as ApprovalHarness;

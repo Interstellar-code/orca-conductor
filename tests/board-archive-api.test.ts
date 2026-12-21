@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { createRun } from "../src/shared/collab";
-import type { WorkItem } from "../src/shared/work-items";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { addTasks, createRun, endRun } from "../src/shared/collab";
+import type { FactoryEvent, WorkItem } from "../src/shared/work-items";
+import { UITEST_DEFAULTS } from "../src/shared/uitest";
+import { deletedNote } from "../src/ui/evidence/model";
+import { boardActivity } from "../src/worker/board-activity-api";
+import { createEvidenceStore, createEvidenceSweeper } from "../src/worker/evidence";
+import { createEvidenceApi } from "../src/worker/evidence-api";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { Store } from "../src/worker/store";
+import { WorkItems } from "../src/worker/work-items";
 import type { ArchiveRow } from "../src/shared/board-views";
 import { createBoardArchiveApi, type BoardArchiveDeps } from "../src/worker/board-archive-api";
 
@@ -16,6 +28,136 @@ function archiveList(rows: ArchiveRow[]) {
     item: async () => null, events: async () => [], liveRuns: async () => [], resolveProject: async () => "project",
   }).archiveRuns;
 }
+
+async function evidenceFixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "archive-evidence-")));
+  onTestFinished(async () => { vi.restoreAllMocks(); await rm(root, { force: true, recursive: true }); });
+  const dir = join(root, "ns"), runId = "R00000001", projectId = "project";
+  const old = "2026-01-01T12:00:00.000Z", now = "2026-07-14T12:00:00.000Z";
+  const row = entry(runId, "QA", old, "team", null);
+  const run = endRun(addTasks(createRun({ id: runId, leadAgentId: "lead", workspaceId: "ws", mode: "team", title: "QA", now: old }),
+    [{ title: "First", role: "ui" }, { title: "Second" }], "lead", old).run, { now: old, endReason: "lead-closed" });
+  run.projectId = projectId;
+  run.uiLedger = { attempts: [{ taskId: "T2", check: 1, retired: true }, { taskId: "T3", check: 1, retired: true }], resolutions: [], outbox: [] };
+  const items = new WorkItems(dir, { stateRoot: root });
+  const store = new Store(dir);
+  await store.load();
+  await store.create(run);
+  await store.archiveRun(runId);
+  async function boot() {
+    const store = new Store(dir);
+    await store.load();
+    const events = new EventLog(dir, { stateRoot: root });
+    const writer = new FactoryWriter(items, events, () => now);
+    const evidence = createEvidenceStore({ root: dir, clock: () => new Date(old), log: vi.fn() });
+    const history = async () => (await events.list({ runId })).events;
+    const api = createEvidenceApi(store, history, evidence);
+    const archive = createBoardArchiveApi({ rows: async () => [row], row: async () => row, journey: async () => [],
+      rawRun: async () => await store.readArchived(runId) ?? null, member: () => null, lead: () => null, workspaceExists: () => false,
+      item: async () => null, events: history, liveRuns: async () => [], resolveProject: async () => projectId, evidence: api.view });
+    const activity = boardActivity({ eventLog: events, store, workItems: items, resolveProject: async () => projectId, approvalCards: async () => new Map() });
+    const sweep = (period: "30" | "90" | "keep") => createEvidenceSweeper({ store, evidence, stateRoot: root, clock: () => now, log: vi.fn(),
+      eventLog: writer, project: async () => ({ root, projectId }), period: async () => period });
+    const detail = () => archive.archiveDetail({ runId });
+    async function both() {
+      const report = await api.handlers.runEvidence({ runId });
+      expect((await detail())?.evidence).toEqual(report);
+      return report;
+    }
+    return { evidence, writer, sweep, detail, both, activity, api };
+  }
+  return { root, dir, runId, projectId, run, boot, old, now, row };
+}
+
+it.each(["30", "90"] as const)("retains attempts and the original %s-day notice across evidence deletion and restart", async period => {
+  const { boot, root, dir, projectId, runId, old, now } = await evidenceFixture();
+  const first = await boot();
+  const settings = { ...structuredClone(UITEST_DEFAULTS), evidence: { ...UITEST_DEFAULTS.evidence, recording: true } };
+  async function seed(taskId: string, check: number, label: string, clip = false) {
+    const file = join(root, clip ? "clip.webm" : `${label}.png`);
+    await writeFile(file, clip ? Buffer.from("1a45dfa39f4282847765626d", "hex")
+      : Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
+    await first.evidence.add({ runId, projectId, taskId, check, worktree: root, settings, role: "ui" },
+      { action: "add", file, attempt: "own", label, ...(clip ? { seconds: 2, failed: true } : {}) });
+  }
+  await seed("T1", 1, "First"); await seed("T1", 1, "Clip", true);
+  await seed("T1", 2, "Retry"); await seed("T1", 2, "Other");
+  await seed("T2", 1, "Second"); await seed("T3", 1, "Retired");
+  for (const [taskId, check, screenshotCount, action] of [
+    ["T1", 1, 1, "ui-check-sent-back"], ["T1", 2, 2, "ui-check-passed"], ["T2", 1, 1, "ui-check-passed"],
+    ["T4", 1, 0, "ui-check-passed"], ["T5", 1, null, "ui-check-sent-back"],
+  ] as const) {
+    await first.writer.recordOnce(`${taskId}-${check}`, { kind: "you", actor: "user", action, text: "Review", projectId, runId,
+      data: { taskId, check, ...(screenshotCount === null ? {} : { screenshotCount, resolutionGeneration: 1 }) } }, old);
+  }
+  const before = await first.both();
+  expect(before.checks).toMatchObject([
+    { taskId: "T1", check: 1, verdict: "sent-back", total: 1, recording: { id: "E2", seconds: 2 }, items: [{ label: "First" }] },
+    { taskId: "T1", check: 2, verdict: "passed", total: 2, historicalCount: 2 },
+    { taskId: "T2", check: 1, retired: true, verdict: "passed", total: 1, items: [{ label: "Second" }] },
+    { taskId: "T3", check: 1, retired: true, verdict: null, by: null, total: 1, items: [{ label: "Retired" }] },
+    { taskId: "T4", historicalCount: 0 }, { taskId: "T5", verdict: "sent-back", historicalCount: null },
+  ]);
+  expect((await first.detail())?.decisions).toEqual([]);
+  await rm(join(dir, "evidence", runId, "E4.png"));
+  expect((await first.both()).checks[1]).toMatchObject({ total: 1, historicalCount: 2, items: [{ label: "Retry" }] });
+  if (period === "30") vi.spyOn(first.writer, "recordOnce").mockRejectedValueOnce(new Error("interrupted"));
+  await first.sweep(period).run(now);
+  const restarted = await boot();
+  if (period === "30") {
+    expect((await restarted.both()).deletedOn).toBeNull();
+    await restarted.sweep("keep").recover();
+  }
+  const after = await restarted.both();
+  expect(after.deletedPeriod).toBe(period);
+  expect(deletedNote(after)).toBe(`Deleted on 14 Jul: Settings › Archive deletes screenshots after ${period} days.`);
+  expect(after.checks).toEqual(before.checks.map(check => ({ ...check, items: [], total: 0, recording: null })));
+  const { rows } = await restarted.activity({ projectId });
+  expect(rows.map(row => row.text)).toContain("UI check passed · 2 screenshots");
+  expect(rows.map(row => row.text)).toContain("UI check sent back to ui");
+  vi.spyOn(restarted.evidence, "index").mockRejectedValue(new Error("broken"));
+  expect((await restarted.both()).problem).toBe("Could not read this run's evidence");
+  expect((await restarted.detail())?.row.title).toBe("QA");
+});
+
+it("rejects bad identities, folds legacy and delayed resolutions and honors the committed Undo before its audit", async () => {
+  const { runId, run, old, row, boot } = await evidenceFixture();
+  const event = (data: FactoryEvent["data"], patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
+    id: "2026-01-000001", at: old, kind: "you", action: "ui-check-passed", actor: "user", text: "Pass",
+    itemId: null, projectId: "project", runId, meta: "", data, ...patch,
+  });
+  const key = { taskId: "T1", check: 1 };
+  const legacy = event(key);
+  const prior = event({ ...key, resolutionGeneration: 1, decisionId: "d", screenshotCount: 4 }, { actor: "jev" });
+  const replacement = event({ ...key, resolutionGeneration: 2, screenshotCount: 3 }, { action: "ui-check-sent-back" });
+  const undo = event({ decisionId: "d" }, { kind: "decision", action: "jev-undone" });
+  const events = [event({ ...key, check: "1" }), event({ taskId: 1, check: 1 }), event({ check: 1 }),
+    event({ ...key, check: 0 }), event({ ...key, resolutionGeneration: 9 }, { runId: "R00000002" }), legacy];
+  async function read() {
+    const { api } = await boot();
+    const archive = createBoardArchiveApi({ rows: async () => [row], row: async () => row, journey: async () => [],
+      rawRun: async () => run, member: () => null, lead: () => null, workspaceExists: () => false,
+      item: async () => null, events: async () => events, liveRuns: async () => [], resolveProject: async () => "project", evidence: api.view });
+    const report = await api.view(run, events);
+    expect((await archive.archiveDetail({ runId }))?.evidence).toEqual(report);
+    expect(report.checks.map(check => check.taskId)).toEqual(["T1", "T2", "T3"]);
+    return report.checks[0];
+  }
+  expect(await read()).toMatchObject({ verdict: "passed", by: "user", historicalCount: null });
+  events.unshift(prior);
+  expect(await read()).toMatchObject({ verdict: "passed", by: null, historicalCount: 4 });
+  run.tasks[0].uiCheck = { state: "waiting", role: "ui", check: 1, since: old, evidenceCount: 4, resolutionGeneration: 1,
+    undoneResolution: { decisionId: "d", resolutionGeneration: 1 } };
+  expect(await read()).toMatchObject({ verdict: null, by: null, historicalCount: null });
+  events.unshift(replacement);
+  const expected = { verdict: "sent-back", by: "user", historicalCount: 3 };
+  expect(await read()).toMatchObject(expected);
+  delete run.tasks[0].uiCheck;
+  events.unshift(undo, prior);
+  expect(await read()).toMatchObject(expected);
+  events.splice(0, events.length, prior, undo);
+  expect(await read()).toMatchObject({ verdict: null, historicalCount: null });
+});
 
 describe("board archive", () => {
   it("filters across all fetched pages before paginating and keeps facets unfiltered", async () => {

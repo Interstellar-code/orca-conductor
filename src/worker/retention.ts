@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isWorkItemId } from "../shared/factory-ids";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { planRetention, type RetentionSettings } from "../shared/retention";
+import { RECORDING_AVAILABLE, type EvidencePeriod } from "../shared/evidence";
 import type { ProjectSelector } from "../shared/views";
 import { writeAtomicSync } from "./atomic-write";
 import type { EventLog } from "./event-log";
@@ -23,7 +24,7 @@ type RetentionPlan = {
   keptByChain: number;
   bytes: number;
   ended: number;
-  settings: RetentionSettings;
+  settings: RetentionSettings & { evidence?: EvidencePeriod };
 };
 export interface RetentionDeps {
   store: Store;
@@ -39,7 +40,7 @@ export interface RetentionDeps {
 export type SweepImpact = { bytes: number; files: number; runs: number };
 interface Sweeper {
   name: string;
-  estimate(selector: ProjectSelector): Promise<SweepImpact>;
+  estimate(selector: ProjectSelector, removing?: ReadonlySet<string>): Promise<SweepImpact>;
   run(now: string): Promise<SweepImpact>;
 }
 
@@ -152,12 +153,28 @@ export function createRetention(deps: RetentionDeps) {
     const result = await plan(project, Date.parse(deps.clock()));
     const last = await state();
     const estimates: Record<string, SweepImpact> = {};
-    for (const [name, sweeper] of sweepers) estimates[name] = await sweeper.estimate({ projectId: project.projectId });
+    const { keepDays, evidence: period = "keep" } = result.settings;
+    const runsRemovedFirst = period !== "keep" && keepDays !== null && keepDays < Number(period) ? keepDays : null;
+    let evidence: Pick<SweepImpact, "runs" | "bytes"> | null = null;
+    let evidenceError: string | null = null;
+    for (const [name, sweeper] of sweepers) {
+      if (name !== "evidence") {
+        estimates[name] = await sweeper.estimate({ projectId: project.projectId });
+      } else if (period !== "keep") {
+        try {
+          const { runs, bytes } = await sweeper.estimate({ projectId: project.projectId }, new Set(result.remove.map(row => row.id)));
+          evidence = { runs, bytes };
+        } catch (error) {
+          evidenceError = error instanceof Error ? error.message : "Evidence estimate failed.";
+        }
+      }
+    }
     return { keepDays: result.settings.keepDays, keepAtLeast: result.settings.keepAtLeast, ended: result.ended,
       wouldRemove: result.remove.length, wouldRemoveBytes: result.bytes, keptByMinimum: result.keptByMinimum,
       keptByOpenItem: result.keptByOpenItem, keptByChain: result.keptByChain,
       last: last ? { at: last.lastRunAt, removed: last.removed, bytes: last.bytes, error: last.error } : null,
-      storePath: deps.store.dir, ...estimates };
+      storePath: deps.store.dir, ...estimates, evidence, evidenceError, runsRemovedFirst,
+      recordingAvailable: RECORDING_AVAILABLE, evidencePeriod: period };
   }
 
   async function execute(now: string): Promise<State> {

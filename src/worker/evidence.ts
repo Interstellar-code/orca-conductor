@@ -335,7 +335,7 @@ export function createEvidenceSweeper(deps: SweepDeps) {
     });
   }
 
-  async function scan(at: string, mode: "estimate" | "recover" | "run", selector?: ProjectSelector) {
+  async function scan(at: string, mode: "estimate" | "recover" | "run", selector?: ProjectSelector, removing?: ReadonlySet<string>) {
     const total: SweepImpact = { bytes: 0, files: 0, runs: 0 };
     const project = selector && await deps.project(selector);
     const folders = new Set((await entries(base)).filter(id => REOPEN_RUN_ID.test(id)));
@@ -348,7 +348,7 @@ export function createEvidenceSweeper(deps: SweepDeps) {
       }
     }
     for (const id of folders) {
-      if (mode === "recover" && !intents.has(id)) continue;
+      if (removing?.has(id) || (mode === "recover" && !intents.has(id))) continue;
       try {
         const prior = intents.has(id) ? await pending(id) : undefined;
         const projectId = prior?.event.projectId ?? (await evidence.index(id))?.projectId;
@@ -366,12 +366,15 @@ export function createEvidenceSweeper(deps: SweepDeps) {
         total.files += result.impact.files;
         total.runs++;
         if (result.intent) await publish(result.intent);
-      } catch (error) { blocked(id, error); }
+      } catch (error) {
+        blocked(id, error);
+        if (mode === "estimate" && removing) throw new Error("Could not read stored evidence.");
+      }
     }
     return total;
   }
 
-  return { name: "evidence", estimate: (selector: ProjectSelector) => scan(deps.clock(), "estimate", selector),
+  return { name: "evidence", estimate: (selector: ProjectSelector, removing?: ReadonlySet<string>) => scan(deps.clock(), "estimate", selector, removing),
     run: (now: string) => scan(now, "run"), recover: () => scan(deps.clock(), "recover") };
 }
 

@@ -1,0 +1,14 @@
+- tabpanel "Decisions and checks":
+  - text: /Approve plan approved by you · Dec 8, \d+:\d+ AM T3 · UI check · try 1 sent back by you · 9 screenshots/
+  - 'button "Open screenshot: 1 · Settings opens"':
+    - img "1 · Settings opens"
+  - text: 1 · Settings opens
+  - 'button "Open screenshot: 2 · Dark theme on"':
+    - img "2 · Dark theme on"
+  - text: 2 · Dark theme on
+  - 'button "Open screenshot: 3 · Label cut off"':
+    - img "3 · Label cut off"
+  - text: 3 · Label cut off
+  - strong: · failed
+  - text: + 6 screenshots
+  - button /▶ \d+ s recording/

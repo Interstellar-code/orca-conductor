@@ -99,7 +99,7 @@ function OwnerApprovalActions({ card, scope, policy, onResult, open }: OwnerAppr
         const why = !action.enabled ? action.why : disposition.kind === "disabled" ? disposition.reason : null;
         const disabled = busy || !!takeOverAction || !action.enabled || disposition.kind === "disabled" ||
           (disposition.kind === "dispatch" && action.name === "route" && !destination);
-        return <span key={action.name} className="stack" style={index === 0 ? { flex: 1 } : undefined}>
+        return <span key={action.name} className="stack" style={index === 0 ? { flex: card.kind === "ui-check" ? "1 0 auto" : 1 } : undefined}>
           <Button size="sm" variant={index === 0 ? "primary" : undefined} block={index === 0} disabled={disabled} onClick={() => {
             if (disposition.kind === "handoff") disposition.goTo();
             else if (action.name === "send-back") setSendBack(true);

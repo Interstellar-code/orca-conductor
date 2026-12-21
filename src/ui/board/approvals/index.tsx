@@ -119,8 +119,18 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
         {cardId && (outsideScope || target.value && !target.error && !target.value.problems.length && !targetCard) && <p role="status">Approval not found in this scope.</p>}
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <div className="board-approval-empty small muted">{t("approvals.emptyHint")}</div>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
-          openAgents={() => go({ tab: "settings", section: "agents" }, { from: "approvals" })}
-          renderActions={(_, links) => <>
+          compact={false} openAgents={() => go({ tab: "settings", section: "agents" }, { from: "approvals" })}
+          renderActions={(_, links) => card.kind === "ui-check" ? <>
+            <span className="tiny muted">{t("board.evidence.handoff")}</span>
+            <div className="row wrap">
+              {links}
+              {card.actions.slice().sort((a, b) => Number(a.name === "approve") - Number(b.name === "approve")).map(action => <span className="stack" key={action.name}>
+                <Button size="sm" variant={action.name === "approve" ? "primary" : undefined}
+                  disabled={openingPanel || !action.enabled} onClick={() => void openPanel()}>{action.label}</Button>
+                {!action.enabled && action.why && <span className="tiny muted">{action.why}</span>}
+              </span>)}
+            </div>
+          </> : <>
             {card.escalation?.reason === "flow-problems" && card.escalation.workstreamId && card.project.id &&
               <Button size="sm" onClick={() => go({ tab: "workstreams", projectId: card.project.id!, workstream: card.escalation!.workstreamId, edit: true, problems: true }, { from: "approvals" })}>{t("board.workstreams.edit.openFromEscalation")}</Button>}
             <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} takeOver={card.escalation?.reason === "stalled"} />

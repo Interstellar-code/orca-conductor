@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
 import { createRun, endRun } from "../src/shared/collab";
+import { RECORDING_AVAILABLE } from "../src/shared/uitest";
 import { createRetention } from "../src/worker/retention";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -32,7 +33,27 @@ it("preview agrees with removal and damaged item records stop deletion", async (
   const reopened = new Store(dir); await reopened.load();
   const service = createRetention({ store: reopened, workItems: new WorkItems(dir, { stateRoot: root }), eventLog: new EventLog(dir, { stateRoot: root }), stateDir: dir, stateRoot: root, clock: () => "2026-01-01T04:00:00.000Z", log: () => {}, projects: { factoryRoot: async () => ({ ok: true, root: project, projectId: "p" }), readFactorySettings } });
   const preview = await service.preview({ projectId: "p" });
-  expect(preview.wouldRemove).toBe(1);
+  expect(preview).toMatchObject({ wouldRemove: 1, recordingAvailable: RECORDING_AVAILABLE, evidencePeriod: "keep" });
+  const estimates: string[][] = [];
+  service.registerSweeper({ name: "evidence", async estimate(_selector, removing) {
+    estimates.push([...(removing ?? [])]);
+    if (estimates.length > 1) throw new Error("Index unreadable");
+    return { runs: 4, files: 9, bytes: 42 };
+  }, async run() { return { runs: 0, files: 0, bytes: 0 }; } });
+  expect(await service.preview({ projectId: "p" })).toMatchObject({ evidence: null, evidenceError: null });
+  const policy = (evidence: string) => writeFileSync(join(project, ".conductor", "factory.json"), JSON.stringify({
+    version: 1, archive: { keepDays: 30, keepAtLeast: 50, evidence },
+  }));
+  policy("keep");
+  expect(await service.preview({ projectId: "p" })).toMatchObject({ evidencePeriod: "keep", evidence: null, evidenceError: null });
+  expect(estimates).toEqual([]);
+  policy("90");
+  expect(await service.preview({ projectId: "p" })).toMatchObject({ wouldRemove: 1, runsRemovedFirst: 30, evidence: { runs: 4, bytes: 42 },
+    recordingAvailable: RECORDING_AVAILABLE, evidencePeriod: "90" });
+  expect(estimates).toEqual([["R00000000"]]);
+  policy("30");
+  expect(await service.preview({ projectId: "p" })).toMatchObject({ wouldRemove: 1, evidence: null, evidenceError: "Index unreadable",
+    recordingAvailable: RECORDING_AVAILABLE, evidencePeriod: "30", runsRemovedFirst: null });
   mkdirSync(join(dir, "items")); writeFileSync(join(dir, "items", "bad.json"), "{");
   await service.runOnce("2026-01-01T04:00:00.000Z");
   expect(reopened.archivedRuns()).toHaveLength(51);

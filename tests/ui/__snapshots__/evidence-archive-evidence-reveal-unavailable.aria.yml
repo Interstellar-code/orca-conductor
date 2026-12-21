@@ -1,0 +1,5 @@
+- menu "Export":
+  - menuitem "Markdown summary"
+  - menuitem "JSON (whole run)"
+  - menuitem "Screenshots (folder)" [disabled]
+  - text: Opening the screenshots folder is unavailable on this Mac.

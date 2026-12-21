@@ -72,6 +72,8 @@ import type { createRetention } from "./retention";
 import { createWorkstreamEditApi } from "./workstream-edit";
 import { boardActivity } from "./board-activity-api";
 import { createBoardArchiveApi } from "./board-archive-api";
+import { createEvidenceApi, type EvidenceHost } from "./evidence-api";
+import type { EvidenceStore } from "./evidence";
 import { reopenArchivedItem } from "./archive-reopen";
 import { createBoardInboxApprovalsReads } from "./board-inbox-approvals-api";
 import { createOverviewApi } from "./board-overview";
@@ -95,6 +97,8 @@ export interface ApiDeps {
   skillsScan?: { snapshot(): SkillsScan; scan(): Promise<SkillsScan> };
   overviewHistory?: ReturnType<typeof createOverviewHistory>;
   retention?: Pick<ReturnType<typeof createRetention>, "preview">;
+  evidence?: Pick<EvidenceStore, "index" | "read">;
+  evidenceHost?: EvidenceHost;
   approvals?: ApprovalService;
   /** Optional so a caller that never serves intake need not stub it; handlers then reject. */
   intake?: IntakeApi;
@@ -1583,6 +1587,7 @@ export function createApi(deps: ApiDeps) {
     }
     return rows;
   }
+  const evidence = createEvidenceApi(store, id => history(undefined, id), deps.evidence, deps.evidenceHost);
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
     try { orca.panels.post("changed", { runs: [], boardProjectId }); } catch { /* No frame open. */ }
   } });
@@ -1616,7 +1621,7 @@ export function createApi(deps: ApiDeps) {
     },
   });
   return {
-    ...api, ...board,
+    ...api, ...board, ...evidence.handlers,
     async limits(): Promise<LimitsView> {
       return deps.limits ? deps.limits.list() : {
         ok: false, now: new Date().toISOString(), limits: [], builtin: builtinLimitViews(), problem: LIMITS_UNAVAILABLE,
@@ -1660,6 +1665,7 @@ export function createApi(deps: ApiDeps) {
       }
     },
     ...createBoardArchiveApi({
+      evidence: evidence.view,
       rows: (projectId) => archiveRows(projectId),
       row: async (runId, projectId) => (await archiveRows(projectId, { runId }))[0] ?? null,
       journey: (itemId, projectId) => archiveRows(projectId, { itemId }),

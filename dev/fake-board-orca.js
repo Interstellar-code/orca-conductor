@@ -6,6 +6,7 @@ import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
+import { fakeEvidence } from "./fake-board-evidence";
 import { notifyFixtureRoute } from "./board-notify-fixtures";
 import { fakeBoardNotify } from "./fake-board-notify";
 import { editItems } from "./board-workstream-edit-fixtures";
@@ -76,6 +77,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
   const requested = params.get("scenario");
+  const evidence = fakeEvidence(params.get("archive") ?? requested ?? "");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
   const uiScene = requested?.startsWith("uitest");
@@ -95,13 +97,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (let i = 0; i < 12; i++) fixture.projects.push({ projectId: `extra-${i}`, name: `extra-${i}` });
   }
   const boardSample = requested === "board" || requested === "direct-demo";
-  const activityScene = boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
+  const activityScene = requested === "ui-check-rows" || boardSample || notifyFixtureRoute(scenario, false)?.tab === "activity"
     || (params.get("tab") === "activity" && (scenario.startsWith("activity-") || scenario.startsWith("stage-skill-") || scenario.startsWith("moved-row")));
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
-  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : fixture.settings(id);
+  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : evidence.configure(fixture.settings(id));
   const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
   let failTeamPresets = params.has("failTeamPresets");
@@ -278,7 +280,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     observer.observe(document.getElementById("root"), { childList: true, subtree: true });
   }
-  const notifyRoute = uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = evidence.archive ? { tab: "settings", section: "archive" }
+    : uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
@@ -299,6 +302,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    switchProject(projectId) {
+      fixture.link = JSON.stringify({ conductorBoard: "factory", projectId });
+      emit("document-change", { content: { kind: "text", text: fixture.link } });
+    },
     setWaiting: (value) => { waitingOverride = value; },
     changed: () => emit("changed", { runs: [] }),
     setFactoryPaused: (projectId, paused) => { bulkStatuses.set(projectId, paused); },
@@ -322,7 +329,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     on(event, handler) { return window.orca.plugin.on(event, handler); },
     document: scenario === "missing-file" ? undefined : {
       get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
-      onDidChange: () => ({ dispose() {} }),
+      onDidChange: handler => window.orca.plugin.on("document-change", handler),
     },
     plugin: {
       on(name, handler) {
@@ -334,6 +341,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
+        const media = evidence.request(name, input);
+        if (media !== undefined) return media;
         if (window.__runCommandWorker && ["api.runCommandStatus", "api.runCommandMenu", "api.proposeRunCommand"].includes(name)) return window.__runCommandWorker(name, input);
         if (name === "api.runCommandStatus") {
           if (!runCommandScene && input && Object.keys(input).length === 1 && (boardRunDetail(input.runId, directRows ?? boardRunsFixture) || activityRunDetail(input.runId))) return { ok: true, status: null };
@@ -469,6 +478,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             throw new Error(`Unknown workstream draft action: ${input.action}`);
           }
           case "api.approvals": {
+            if (evidence.approvals) return { ...evidence.approvals, scope: { allProjects: !!input.allProjects, projectId: input.projectId ?? null, reason: null } };
             const view = fixture.approvals(input);
             return waitingOverride === undefined ? view : { ...view, counts: { ...view.counts, waitingOnYou: waitingOverride }, cards: waitingOverride ? view.cards : [] };
           }
@@ -717,13 +727,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }), total: 3, nextCursor: input.cursor ? null : "more-runs" };
           }
           case "api.archiveRuns":
-            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
             if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
               await new Promise(resolve => { releaseArchiveSearch = resolve; });
             }
             return archive.list(input);
           case "api.archiveDetail":
-            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
             return archive.detail(input.runId);
           case "api.boardActivity": {
             if (runCommandScene) {
@@ -799,14 +809,19 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           }
           case "api.archiveRetention": {
             if (scenario === "settings-preview-error" && ++retentionCalls === 1) throw new Error("Retention history unavailable.");
-            const config = fixture.settings(input.projectId);
+            const config = window.__settingsWorker ? await window.__settingsWorker("api.factorySettings", input) : settingsFor(input.projectId);
             if (!config.ok) return config;
             const { keepDays, keepAtLeast } = config.settings.archive;
             const limited = keepDays !== null;
-            return { ok: true, keepDays, keepAtLeast,
-              ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? 12000 : 0,
+            const preview = { ok: true, keepDays, keepAtLeast, ...evidence.preview(config.settings.archive),
+              ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? (evidence.archive ? 38000000 : 12000) : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };
+            if (window.__archiveEstimate) {
+              preview.evidence = await window.__archiveEstimate(input.projectId, preview.evidencePeriod);
+              window.__lastArchiveReply = { projectId: input.projectId, period: preview.evidencePeriod };
+            }
+            return preview;
           }
           case "api.factorySettings": {
             if (scenario === "settings-rejected" || scenario === "role-fallback-settings-error") throw new Error("Settings transport failed.");

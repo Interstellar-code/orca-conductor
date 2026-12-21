@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { ACTIVITY_FILTERS, activityFilterOf, targetOrderFor } from "../shared/board-activity";
+import { ACTIVITY_FILTERS, activityFilterOf, evidenceActivity, targetOrderFor } from "../shared/board-activity";
+import type { Run } from "../shared/collab";
 import { BOARD_TABS, type ActivityPage, type ActivityQuery, type ActivityRow, type BoardRoute } from "../shared/board-views";
 import { WORK_ITEM_ID } from "../shared/factory-ids";
 import { claudeModelLabel } from "../shared/limit-model-label";
@@ -20,7 +21,8 @@ const querySchema = z.strictObject({
 
 export interface ActivityDeps {
   eventLog: Pick<EventLog, "scan" | "countItem" | "countRun">;
-  store: { get(id: string): { status: string } | undefined; archivedRuns(): { id: string }[] };
+  store: { get(id: string): { status: string; tasks?: Run["tasks"] } | undefined; archivedRuns(): { id: string }[];
+    readArchived?(id: string): Promise<Run | undefined> };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
   resolveProject(selector: ProjectSelector): Promise<string>;
   approvalCards(selector: ProjectSelector & { allProjects?: boolean }, items: readonly WorkItem[]): Promise<ReadonlyMap<string, string>>;
@@ -150,6 +152,18 @@ export function boardActivity(deps: ActivityDeps) {
       const block = visit?.stage ?? value.goesTo?.block;
       return projectId !== undefined && workstream && block ? { tab: "workstreams", workstream, block } : null;
     }
+    const archivedChecks = new Map<string, Promise<Run | undefined>>();
+    async function sentBackRole({ runId, data }: FactoryEvent) {
+      if (!runId || typeof data?.taskId !== "string") return;
+      if (typeof data.role === "string") return data.role;
+      let run = deps.store.get(runId);
+      if (!run && deps.store.readArchived) {
+        if (!archivedChecks.has(runId)) archivedChecks.set(runId, deps.store.readArchived(runId).catch(() => undefined));
+        run = await archivedChecks.get(runId);
+      }
+      const task = run?.tasks?.find(row => row.id === data.taskId);
+      return task?.uiCheck?.role ?? task?.role;
+    }
     const rows: ActivityRow[] = await Promise.all(projected.map(async ({ event, item }) => {
       const value = await item;
       let target: BoardRoute | null = null;
@@ -172,7 +186,8 @@ export function boardActivity(deps: ActivityDeps) {
       } catch { target = null; }
       if ((event.itemId && failedItems.has(event.itemId)) || (target && input.tabs && !input.tabs.includes(target.tab))) target = null;
       const label = value ? itemLabel(value) : null;
-      const { text, meta } = limitActivity(event, label);
+      const role = event.action === "ui-check-sent-back" ? await sentBackRole(event) : null;
+      const { text, meta } = evidenceActivity(event, label, role) ?? limitActivity(event, label);
       return { id: event.id, at: event.at, kind: event.kind, filter: activityFilterOf(event)!, text, meta,
         actor: event.actor, itemId: event.itemId, itemLabel: label ?? event.itemId, runId: event.runId, target };
     }));

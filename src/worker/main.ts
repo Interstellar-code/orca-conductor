@@ -1124,7 +1124,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan, runCommands,
     approvalReads: approvalQueue.reads, resolveStageTeam, decisionLog,
-    jev, retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
+    jev, retention, evidence, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
@@ -1133,6 +1133,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const boardMethods = new Set<string>([
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
+    "evidenceCapabilities", "evidenceImage", "evidenceOpen", "evidenceReveal", "runEvidence",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands", "uitest",
     "capabilityCatalog", "capacity", "decisions", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",

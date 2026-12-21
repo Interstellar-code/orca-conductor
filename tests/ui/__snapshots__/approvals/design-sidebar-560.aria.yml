@@ -1,5 +1,5 @@
-- tabpanel "Approvals 4":
-  - heading "4 waiting · oldest 3 h ago" [level=2]
+- tabpanel "Approvals 3":
+  - heading "3 waiting · oldest 3 h ago" [level=2]
   - group "Filter approvals":
     - button "All" [pressed]
     - button "Plans"
@@ -21,14 +21,6 @@
     - text: api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files.
     - code: docs/plans/approved-start.md
     - text: Sends the item to Build
-    - button "Approve"
-    - button "Send back"
-    - button "Open"
-  - article /#\d+ Settings page layout/:
-    - strong: UI check
-    - text: · Development › UI check waiting 3 min
-    - strong: /#\d+ Settings page layout/
-    - text: The settings layout is ready for a UI check. shot 1 shot 2 shot 3
     - button "Approve"
     - button "Send back"
     - button "Open"

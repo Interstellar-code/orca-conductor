@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activityFilterOf, activityKindsFor, dayBucket, targetOrderFor } from "../src/shared/board-activity";
+import { activityFilterOf, activityKindsFor, dayBucket, evidenceActivity, targetOrderFor } from "../src/shared/board-activity";
 import { FACTORY_EVENT_ACTIONS, type FactoryEventKind } from "../src/shared/work-items";
 
 const jevActions = ["jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable"];
@@ -70,6 +70,14 @@ test("keeps legacy actions visible but hides Jev events", () => {
     expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();
     expect(activityFilterOf({ kind: "you", action, actor: "user" })).toBe("you");
   }
+});
+
+test("does not invent a zero for historical passes with an unknown count", () => {
+  const pass = { id: "1", at: "", kind: "you", action: "ui-check-passed", actor: "user", itemId: null,
+    runId: "R00000001", projectId: "p", meta: "", text: "", data: null } as const;
+  expect(evidenceActivity(pass, null)?.text).toBe("UI check passed");
+  expect(evidenceActivity({ ...pass, data: { screenshotCount: 0 } }, null)?.text).toBe("UI check passed · 0 screenshots");
+  expect(evidenceActivity({ ...pass, kind: "command" }, null)).toBeUndefined();
 });
 
 test("queries engine decision rows under Conductor and keeps the remaining filters separate", () => {

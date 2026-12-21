@@ -38,7 +38,7 @@ async function prepare(root, name) {
   function reviewFor(scenario) {
     const notifications = name === "new" && typeof scenario === "string"
       && (scenario.startsWith("notifications") || scenario.startsWith("digest-row-") || scenario === "digest-time-invalid");
-    const key = notifications ? scenario : "";
+    const key = notifications || name === "new" && scenario?.startsWith("archive-evidence") ? scenario : "";
     if (!reviewHosts.has(key)) {
       const root = key ? join(out, "settings", key.replace(/[^a-z-]/g, "")) : project;
       mkdirSync(root, { recursive: true });
@@ -49,9 +49,14 @@ async function prepare(root, name) {
   }
   let approvalHost;
   let factoryHost;
+  let media;
+  const mediaFixtures = new Map();
   const approvalFixtures = new Map();
   const factoryFixtures = new Map();
   if (name === "new") {
+    const mediaBundle = join(out, "evidence-host.mjs");
+    await build({ entryPoints: [join(repo, "dev/evidence-host.ts")], outfile: mediaBundle, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
+    media = await import(pathToFileURL(mediaBundle).href);
     const bundle = join(out, "limits-approval-host.mjs");
     await build({ entryPoints: [join(repo, "dev/limits-approval-host.ts")], outfile: bundle, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
     approvalHost = (await import(pathToFileURL(bundle).href)).limitsApprovalHost;
@@ -66,10 +71,16 @@ async function prepare(root, name) {
       const { key } = reviewFor(scenario);
       return events.slice(index).filter((event) => event.key === key);
     },
+    async evidenceRequest(scenario, method, input) {
+      if (!media || !/^(?:ui-check|evidence)(?:-[a-z]+)*$/.test(scenario)) throw new Error("Unknown evidence fixture.");
+      if (!mediaFixtures.has(scenario)) mediaFixtures.set(scenario, media.evidenceHost(join(out, "media", scenario), scenario));
+      return (await mediaFixtures.get(scenario)).request(method, input);
+    },
     async settingsRequest(scenario, method, input, surface) {
       const review = reviewFor(scenario);
       if (method === "api.factorySettings") {
-        if (review.key) await (review.seeded ??= seedNotificationSettings(review.root, scenario));
+        if (review.key.startsWith("archive-evidence")) await (review.seeded ??= media.seedEvidenceSettings(review.root, scenario));
+        else if (review.key) await (review.seeded ??= seedNotificationSettings(review.root, scenario));
         else if (name === "new" && scenario?.startsWith("agents")) await (review.seeded ??= seedLimitsSettings(project, scenario));
         return review.host.settings();
       }
@@ -153,6 +164,7 @@ const server = createServer(async (request, response) => {
       const { method, input, surface, scenario } = JSON.parse(body);
       try {
         const result = surface === "limits" ? await version.limitApproval(scenario, method, input)
+          : surface === "evidence" ? await version.evidenceRequest(scenario, method, input)
           : method.endsWith("BulkFactory") || method === "api.bulkFactoryReview"
             ? await version.factoryReview(scenario, method, input, surface)
             : await version.settingsRequest(scenario, method, input, surface);
@@ -179,6 +191,8 @@ const server = createServer(async (request, response) => {
         if(name==="api.openConductorPanel") parent.document.getElementById("sidebar").contentWindow.focus();
         return request(name,input,surface,new URLSearchParams(location.search).get("scenario"));
       };
+      if(${JSON.stringify(name === "new")} && /^(ui-check|evidence)/.test(new URLSearchParams(parent.location.search).get("scenario")))
+        window.__evidenceWorker=(name,input)=>request(name,input,"evidence");
       if(${JSON.stringify(name === "new" && file === "panel")}) window.__limitsWorker=(name,input,scenario)=>request(name,input,"limits",scenario);
       if(${JSON.stringify(name === "new" && file === "board")}) window.__requestBulkFactory=(input,allProjects)=>
         request("api.proposeBulkFactory",{input,allProjects,focused:"web"},"board",new URLSearchParams(location.search).get("scenario"));

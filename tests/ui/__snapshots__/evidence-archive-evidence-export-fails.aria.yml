@@ -1,0 +1,4 @@
+- menu "Export":
+  - menuitem "Markdown summary"
+  - menuitem "JSON (whole run)"
+  - menuitem "Screenshots (folder)"

@@ -151,9 +151,11 @@ it("keeps independent terminal attempts through registered nightly deletion, arc
       data: { taskId, check, screenshotCount, resolutionId, resolutionGeneration: 1 } }, old);
   }
   const before = await f.history();
+  await updateFactorySettings(f.root, settings => ({ ...settings, archive: { ...settings.archive, evidence: "30" } }));
   const manager = createRetention({ store: f.store, workItems: f.workItems, eventLog: f.events, log: f.log, stateRoot: f.root, stateDir: f.dir,
     projects: { factoryRoot: f.project, readFactorySettings }, clock: f.clock });
   manager.registerSweeper(f.sweep());
+  expect(await f.sweep().estimate({ projectId }, new Set([runId]))).toEqual({ runs: 0, files: 0, bytes: 0 });
   expect(await manager.preview({ projectId })).toMatchObject({ evidence: { runs: 1 } });
   await manager.runOnce(now);
   const restarted = new Store(f.dir);

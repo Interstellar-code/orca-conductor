@@ -38,6 +38,7 @@ export interface BoardArchiveDeps {
   workspaceExists(path: string): boolean;
   item(id: string): Promise<WorkItem | null>;
   events(runId: string): Promise<FactoryEvent[]>;
+  evidence?(run: Run, events: FactoryEvent[] | null): Promise<NonNullable<ArchiveDetail["evidence"]>>;
   liveRuns(): Promise<Run[]>;
   resolveProject(projectId?: string): Promise<string>;
   reopen?(target: ReopenTarget): Promise<{ ok: true } | Extract<ReopenResult, { ok: false }>>;
@@ -166,6 +167,7 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
     const events = eventsResult.status === "fulfilled" ? eventsResult.value : [];
     return { row, lead: lead && { agent: lead.agent, model: lead.model }, ...(teamResult.status === "fulfilled" && teamResult.value ? { teamFile: teamResult.value } : {}),
       closing: closingOf(raw), hasBrief: !!raw.brief, criteria: criteriaOf(raw),
+      evidence: await deps.evidence?.(raw, eventsResult.status === "fulfilled" ? events : null),
       journey: raw.itemId && journeyResult.status === "fulfilled" ? journeyOf(journeyResult.value, raw.itemId) : [], now, followUp, reopen,
       members: raw.members.map(member => {
         const record = deps.member(member.agentId);
