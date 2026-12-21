@@ -56,6 +56,19 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .scroll { overflow: auto; }
 .sep { height: 1px; background: var(--border); margin: 4px 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-jev dialog { width: min(470px, 94vw); max-height: 92vh; overflow: auto; overflow-wrap: anywhere; color: var(--fg); background: var(--card); border: 1px solid color-mix(in srgb, var(--c-brief) 45%, var(--border)); border-radius: var(--radius); }
+.panel-jev dialog::backdrop { background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.panel-jev :is(p, h3) { margin: 0; }
+.panel-jev :is(small, .bs-small) { color: var(--muted-fg); }
+.panel-jev [role="alert"] { color: var(--bad); }
+.panel-jev label { display: grid; gap: 5px; }
+.panel-jev .bs-input { min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--fg); }
+.panel-jev .bs-switch { width: 34px; padding: 2px; border: 0; border-radius: 12px; background: var(--muted-fg); }
+.panel-jev .bs-switch::after { content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--primary-fg); }
+.panel-jev .bs-switch[aria-checked="true"] { background: var(--primary); }
+.panel-jev .bs-switch[aria-checked="true"]::after { margin-left: auto; }
+.panel-jev :disabled { opacity: .55; }
+.panel-jev :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 

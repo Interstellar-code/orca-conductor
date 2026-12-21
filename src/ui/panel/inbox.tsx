@@ -1,3 +1,5 @@
+import { InboxReviews } from "../board/inbox/duplicate-check";
+import { BOARD_SETUP_AUTHORIZED } from "../board/jev/model";
 import { t } from "../i18n";
 import { Empty, Spinner } from "../kit";
 import { useInboxPending, useInboxPendingOwner } from "./inbox-data";
@@ -20,6 +22,7 @@ export function InboxTab({ scope }: TabProps) {
       <OpenFactory key={scope.allProjects ? "all" : scope.projectId} projectId={scope.allProjects ? null : scope.projectId} tab="inbox" />
       {scope.allProjects ? <span className="tiny muted">{t("inbox.openBoardProject")}</span> : null}
     </div>
+    {selector && !BOARD_SETUP_AUTHORIZED && <InboxReviews key={JSON.stringify(selector)} scope={selector} sidebar />}
     {!selector ? <Empty icon="folder">{t("app.noFocusedProject")}</Empty>
       : snapshot.loading ? <div className="empty row" role="status"><Spinner />{t("inbox.loading")}</div>
         : snapshot.unwired ? <Empty icon="inbox">{t("sidebar.unavailable", { tab: t("sidebar.tabs.inbox") })}</Empty>

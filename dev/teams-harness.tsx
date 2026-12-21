@@ -3,8 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppState, ApprovalCard, RunDetail } from "../src/shared/views";
 import type { Team } from "../src/shared/team";
+import type { SettingsPatch } from "../src/shared/board-settings";
 import { overviewOf } from "../src/ui/run/common";
 import { StagedSidebar } from "../src/ui/panel/staged-shell";
+import { VerifiedSetup } from "../src/ui/panel/jev-sheet";
+import { DashboardSetup } from "../src/ui/board/settings/sections/decisions/api-sheet";
 import { ApprovalCard as ApprovalCardView, ApprovalCardCompact, type ApprovalPolicy } from "../src/ui/panel/approval-card";
 import { ApprovalActions, ApprovalResultNotice, type ActionOutcome } from "../src/ui/panel/approval-actions";
 import { ApprovalsTab } from "../src/ui/panel/approvals";
@@ -18,6 +21,7 @@ const team = (name: string): Team => ({ version: 1, name, goal: "", mode: "auto"
 const harness = window as Window & {
   __setPanelRun?: (stateOf: (run: RunDetail) => AppState) => void;
   __panelDriverMounted?: boolean;
+  __jevPropose?: (patches: SettingsPatch[]) => Promise<boolean>;
   __mountSidebar?: () => void;
   __hintApproval?: (card: string) => number;
   __consumedApprovalHints?: number[];
@@ -113,7 +117,12 @@ if (harness.__setPanelRun) {
   const params = new URLSearchParams(location.search);
   const grantCutover = params.get("grantCutover") === "1";
   const approvalHint = params.get("approvalHintDriver") === "1";
-  if (grantCutover) {
+  const propose = harness.__jevPropose;
+  if (params.get("scenario") === "side-jev-sheet" && propose) {
+    harness.__panelDriverMounted = true;
+    const Setup = ({ close }: { close(): void }) => <DashboardSetup projectId="web" close={close} propose={propose} />;
+    createRoot(document.getElementById("root")!).render(<VerifiedSetup.Provider value={Setup}><StagedSidebar /></VerifiedSetup.Provider>);
+  } else if (grantCutover) {
     harness.__panelDriverMounted = true;
     const element = document.getElementById("root")!;
     const session = createRoot(element);

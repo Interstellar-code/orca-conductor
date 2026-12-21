@@ -55,7 +55,7 @@ export function jevFixture(name: string) {
   const freshness = missing ? "missing" : name === "decisions-models-expired" ? "expired" : "fresh";
   const models: JevModels = name === "decisions-models-unavailable" ? { kind: "unavailable", names: [], freshness: "missing" }
     : { kind: "models", names: missing ? [] : published, freshness };
-  const model = rules ? "rules" : !missing || needsKey ? published[0] : undefined;
+  const model = rules ? "rules" : !missing || needsKey || name === "side-jev-setup-unavailable" ? published[0] : undefined;
   const enabled = needsKey || (keySaved && !missing && name !== "decisions-connected-off" && !name.startsWith("decisions-sheet-"));
   const connected = keySaved && !rejected && !blocked && freshness === "fresh" && name !== "decisions-sheet-test-fails";
   const status: JevStatus = blocked === "state" ? {

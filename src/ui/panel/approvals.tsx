@@ -211,7 +211,7 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
       targetRef={handled?.card?.id === card.id ? target : undefined} onOpen={(link) => void open(card, link)} openBusy={!!opening}
       renderActions={(policy, links) => <ApprovalActions ownerControls="owner" card={card} scope={scope} policy={policy} onResult={acceptResult} open={links} />} />)}
     {view && <ComingUpList {...view.comingUp} open={comingUp} onToggle={() => setComingUp((open) => !open)} />}
-    <JevLine scope={selectorOf(scope)!} />
+    <JevLine scope={selectorOf(scope)!} now={now} />
     <TakenOver scope={scope} owner refresh={refresh} />
   </section>;
 }
