@@ -20,6 +20,7 @@ import type { ApprovalService } from "./approvals";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { factoryResumeId, type ReviewedFactoryControl } from "./factory-state";
 import type { FactoryWriter } from "./factory-writer";
+import { JEV_OWNER_SCHEMAS, type JevOwnerInput, type JevOwnerName, type JevOwnerReply } from "./jev";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { LeadSession, Store } from "./store";
 import { RouteMutationError, type RouteSnapshot } from "./work-items";
@@ -100,10 +101,10 @@ const schemas = {
   reopen: z.strictObject({ ...factoryVisit, actionId: id }),
 };
 type PreparedActionName = keyof typeof schemas;
-export type OwnerActionName = PreparedActionName | "commandRunNow";
+export type OwnerActionName = PreparedActionName | "commandRunNow" | JevOwnerName;
 // Panel-only command approvals use a separate, single-use token, never a CLI challenge.
 const challengeActions = Object.keys(schemas) as PreparedActionName[];
-export const OWNER_ACTION_NAMES = Object.freeze([...challengeActions, "commandRunNow"] as const);
+export const OWNER_ACTION_NAMES = Object.freeze([...challengeActions, "commandRunNow", ...Object.keys(JEV_OWNER_SCHEMAS) as JevOwnerName[]] as const);
 const commandAnswer = z.strictObject({ projectId: id, requestId: z.uuid(), token: z.uuid(), approve: z.boolean() });
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends PreparedActionName> = z.output<(typeof schemas)[K]>;
@@ -122,7 +123,7 @@ export type OwnerApi = {
   pendingGrants(input?: Record<never, never>): Promise<GrantRequestView[]>;
   denyGrantRequest(input: { requestId: string }): Promise<OwnerResult>;
   boardGrantStatus(input: { projectId: string }): Promise<{ expiresAt: string } | null>;
-};
+} & { [N in JevOwnerName]: (input: JevOwnerInput<N>) => Promise<JevOwnerReply | OwnerResult> };
 
 interface AuthorityContext {
   principal: ApprovalPrincipal;
@@ -147,6 +148,12 @@ export interface ApprovalQueueRegistry {
 }
 
 interface RegistryDeps {
+  jev?: {
+    panelOnly: true;
+    /** Positive host proof, bound to this sidebar caller, project and action. Never inspect input for proof. */
+    verify?(context: unknown, projectId: string, action: JevOwnerName): boolean | Promise<boolean>;
+    actions: { [N in JevOwnerName]: (input: JevOwnerInput<N>) => Promise<JevOwnerReply> };
+  };
   commandRunNow?: {
     panelOnly: true;
     claim(answer: CommandRunAnswer, panel: string): (() => Promise<CommandRunDecision>) | null;
@@ -301,6 +308,26 @@ export class OwnerRegistry {
       if (!dispatch) return { ok: false, code: "unauthorized", error: "This command approval is not available." };
       return dispatch();
     });
+    const registerJev = <N extends JevOwnerName>(action: N) => {
+      handle(action, async (input, context) => {
+        const denied = new ApprovalError("GRANT_FORBIDDEN");
+        if (!fromPanel(context)) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"), undefined, false);
+        const identity = context as { panel: unknown; signal?: AbortSignal };
+        const jev = this.deps.jev;
+        if (!panelId(identity.panel) || identity.signal?.aborted || this.disposed || jev?.panelOnly !== true) return this.refusal(denied, undefined, false);
+        const parsed = JEV_OWNER_SCHEMAS[action].safeParse(input);
+        // No diagnostics derived from input: Zod failures may contain a credential.
+        if (!parsed.success) return this.refusal(denied, undefined, false);
+        const request = parsed.data as JevOwnerInput<N>;
+        try {
+          if (await jev.verify?.(context, request.projectId, action) !== true) return this.refusal(denied, undefined, false);
+          const target = await this.deps.workspace({ projectId: request.projectId });
+          if (target.projectId !== request.projectId || Boolean(identity.signal?.aborted) || this.disposed) return this.refusal(denied, undefined, false);
+          return await jev.actions[action](request);
+        } catch { return this.refusal(denied, undefined, false); }
+      });
+    };
+    for (const action of Object.keys(JEV_OWNER_SCHEMAS) as JevOwnerName[]) registerJev(action);
     for (const action of challengeActions) {
       if (this.deps.queue && rawGateAction(action)) continue;
       handle(action, async (input, context) => {

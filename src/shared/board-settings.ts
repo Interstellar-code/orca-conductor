@@ -79,6 +79,7 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
+    [["jev", "model"], "decisions", "Default model", (value: unknown) => value === "rules" ? "Code rules only" : text(value)],
   ] as [string[], string, string, (value: unknown) => string][]).map(([path, section, label, valueText]) => ({ path, section, label: () => label, valueText })),
   ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
     valueText: (value: unknown, path: SettingsPath) => {

@@ -20,7 +20,7 @@ const actions = {
     run: [
       "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over", "paused", "resumed",
       "settings-changed", "reopened", "follow-up-started", "returned-to-factory", "workstream-saved",
-      "workstream-renamed", "workstream-deleted", "stopped", "ui-check-passed", "ui-check-sent-back",
+      "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected", "ui-check-passed", "ui-check-sent-back",
     ],
     hidden: ["approval-requested", "approval-granted", "approval-undone", "approval-revoked"],
   },
@@ -40,6 +40,15 @@ test.each(Object.keys(actions) as FactoryEventKind[])("classifies all canonical 
     }
   }
   for (const action of hidden) expect(activityFilterOf({ kind, action, actor: "conductor" }), action).toBeNull();
+});
+
+test("shows owner connection transitions in You and All without showing Jev decisions", () => {
+  for (const action of ["jev-connected", "jev-disconnected"]) {
+    expect(activityFilterOf({ kind: "you", action, actor: "user" })).toBe("you");
+    expect(activityKindsFor("all")).toContain("you");
+    expect(activityKindsFor("you")).toEqual(["you"]);
+    expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();
+  }
 });
 
 test("keeps legacy actions visible but hides Jev events", () => {
