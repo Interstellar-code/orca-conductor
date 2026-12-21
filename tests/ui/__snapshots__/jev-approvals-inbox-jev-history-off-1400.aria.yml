@@ -28,10 +28,10 @@
 - list:
   - listitem:
     - strong: /#\d+ · Fix checkout/
-    - text: /Routed by Jev · \d+\.\d+ Jev · Triage \d+\.\d+/
+    - text: /Routed by Jev · \d+\.\d+/
   - listitem:
     - strong: /#\d+ · Restore search/
-    - text: /Routed by Jev · \d+\.\d+ Jev · Triage \d+\.\d+/
+    - text: /Jev · Triage \d+\.\d+/
 - region "Waiting for the next sweep":
   - heading "Waiting for the next sweep" [level=3]
   - text: "2"

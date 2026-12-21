@@ -39,7 +39,7 @@ export function DecisionRow({ row, now, refresh, openPanel, opening }: {
       <span className="tiny muted">{agoText(row.at, now)}</span>
     </div>
     <div className="row wrap"><span>{row.pointLabel} · {row.answerText}</span>
-      {row.score !== null && <Badge tone="var(--c-brief)">{scoreText(row.score)}</Badge>}
+      {row.score !== null && <Badge tone="var(--jev-ink)">{scoreText(row.score)}</Badge>}
     </div>
     {message && <span role="status">{message}</span>}
     {answer?.kind === "ok-with-cleanup-pending" && <Banner tone="warn">

@@ -19,10 +19,9 @@
       - tab "Chore"
   - text: Goes to
   - combobox "Goes to":
-    - option "Auto · intake rules decide, then Jev"
-    - option "Conductor decides (Jev)" [selected]
+    - option "Auto · intake rules decide, then Jev" [selected]
+    - option "Conductor decides (Jev)"
     - option "Development · Planning"
-  - paragraph: Intake rules run first. Jev can decide when no rule matches.
   - text: Also open a GitHub issue
   - paragraph: Title and details go to the configured repository and are visible to people with issue access.
   - switch "Also open a GitHub issue" [disabled]

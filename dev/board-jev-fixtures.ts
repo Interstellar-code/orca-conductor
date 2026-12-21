@@ -113,7 +113,7 @@ export function inboxRows(scene: string, projectId: string): BoardInboxItem[] {
       revision: held ? 4 + i : null, flow: held ? { awaiting: { kind: "held", code: "duplicate-suspected" } } : null,
       ...(held ? { duplicate: { candidates: i ? [`#${33 + i}`] : ["#33", "#31"], decisionId: `hold-${i}` } }
         : { route: { source: owner ? "owner" as const : "jev" as const, score: owner ? null : score,
-          jev: { answer: owner ? "Fix" : "Triage", score, threshold: 0.85 } } }),
+          jev: owner || i ? { answer: owner ? "Fix" : "Triage", score, threshold: 0.85 } : null } }),
     };
   });
 }

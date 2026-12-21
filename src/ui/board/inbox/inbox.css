@@ -13,6 +13,7 @@
 .board-inbox .board-inbox-queue > header > h3 { color: var(--muted-fg); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 .board-inbox .card > header { --gap: 10px; }
 .board-inbox .inbox-add-options > .field { flex: 1 1 12ch; }
+.board-inbox .inbox-add-options[data-jev-live] > .field { flex-basis: 36ch; }
 .board-inbox .inbox-issue-row > label { min-width: 0; cursor: pointer; }
 .board-inbox .board-inbox-github { align-items: flex-start; }
 .board-inbox .board-inbox-tools { align-items: end; }

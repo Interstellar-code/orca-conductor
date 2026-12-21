@@ -54,7 +54,7 @@ export function JevLine({ scope, now }: { scope: DecisionsQuery["scope"]; now: n
     {value.partial && <Banner tone="warn" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t("board.jev.partial")}</Banner>}
     {value.interrupted && <Banner tone="warn" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t("board.jev.moreError")}</Banner>}
     {value.total > 0 && <button className="card click small" type="button" disabled={opening || !projectId} onClick={open}
-      style={{ textAlign: "start", color: "var(--c-brief)" }}>{t("panel.jev.today", { count: value.counts.decided })}</button>}
+      style={{ textAlign: "start", color: "var(--jev-ink)" }}>{t("panel.jev.today", { count: value.counts.decided })}</button>}
     {failed && <Banner tone="error">{t("panel.jev.openError")}</Banner>}
     {!BOARD_SETUP_AUTHORIZED && value.rows.map(row => <DecisionRow key={row.id} row={row} now={now} refresh={retry} />)}
     {"projectId" in scope && <JevSheet projectId={scope.projectId} history={value.total > 0} />}

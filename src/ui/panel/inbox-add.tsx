@@ -114,6 +114,8 @@ export function InboxAdd({ projectId, status, target, submitLabel, jevLive, refr
   const selected = targets?.lease === lease && targets.value?.ok && targets.value.projectId === projectId ? targets.value : null;
   const routes = selected?.options.filter(routeStage) ?? [];
   const stage = routes.find((option) => routeKey(option) === routeKey(draft.goesTo));
+  const auto = t(jevLive ? "board.jev.auto" : "inbox.auto");
+  const delegated = jevLive && delegate && !draft.goesTo;
   const source = inboxSources(status);
   const recovery = result && result.state !== "committed" ? result : null;
   const editable = !busy && !recovery;
@@ -142,25 +144,27 @@ export function InboxAdd({ projectId, status, target, submitLabel, jevLive, refr
         <input className="input" placeholder={submitLabel ? t("board.inbox.titlePlaceholder") : undefined} value={draft.title} readOnly={!editable} onChange={(event) => session.edit({ title: event.target.value })} />
       </Field>
       <Field label={t("inbox.details")}><AutoText placeholder={submitLabel ? t("board.inbox.detailsPlaceholder") : undefined} value={draft.details} readOnly={!editable} onChange={(details) => session.edit({ details })} /></Field>
-      <div className="row wrap inbox-add-options">
+      <div className="row wrap inbox-add-options" data-jev-live={jevLive || undefined}>
         <div className="stack" role="group" aria-label={t("inbox.kind")}>
           <span className="label">{t("inbox.kind")}</span>
           <Segmented value={draft.kind} options={kinds} disabled={!editable} onChange={(kind) => session.edit({ kind })} />
         </div>
         <Field label={t("inbox.goesTo")}>
-          <select className="input" value={jevLive && delegate && !draft.goesTo ? "jev" : routeKey(draft.goesTo)} disabled={!editable} onChange={(event) => {
-            setDelegate(event.target.value === "jev");
-            const route = routes.find((option) => routeKey(option) === event.target.value);
-            session.edit({ goesTo: route ? { workstream: route.workstream, block: route.block } : null });
-          }}>
-            <option value="">{t(jevLive ? "board.jev.auto" : "inbox.auto")}</option>
+          <select className="input" value={delegated ? "jev" : routeKey(draft.goesTo)}
+            title={draft.goesTo ? stage?.title ?? t("inbox.invalidRoute") : delegated ? t("board.jev.choose") : auto}
+            disabled={!editable} onChange={(event) => {
+              setDelegate(event.target.value === "jev");
+              const route = routes.find((option) => routeKey(option) === event.target.value);
+              session.edit({ goesTo: route ? { workstream: route.workstream, block: route.block } : null });
+            }}>
+            <option value="">{auto}</option>
             {jevLive && <option value="jev">{t("board.jev.choose")}</option>}
             {draft.goesTo && !stage ? <option value={routeKey(draft.goesTo)}>{t("inbox.invalidRoute")}</option> : null}
             {routes.map((option) => <option key={routeKey(option)} value={routeKey(option)}>{option.title}</option>)}
           </select>
         </Field>
       </div>
-      {jevLive && delegate && !draft.goesTo && <p className="tiny muted">{t("board.jev.precedence")}</p>}
+      {delegated && <p className="tiny muted">{t("board.jev.precedence")}</p>}
       <div className="row between">
         <div><div className="strong">{t("inbox.openIssue")}</div><p className="tiny muted">
           {(draft.target ?? target) ? t("inbox.issueDisclosure", { repository: (draft.target ?? target)!.repository }) : t("inbox.issueDisclosureUnknown")}

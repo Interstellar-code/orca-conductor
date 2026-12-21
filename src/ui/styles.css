@@ -22,6 +22,7 @@
   --info: #3e8ef7;
   --c-brief: #a78bfa;
   --c-limit-ink: var(--c-brief);
+  --jev-ink: var(--c-brief);
   --c-tasks: #60a5fa;
   --c-plans: #f5a524;
   --c-board: #34d399;
@@ -33,6 +34,9 @@
   color-scheme: light dark;
 }
 html.light { color-scheme: light; --ok: #18794e; --warn: #ad5700; --bad: #cd2b31; --c-limit-ink: color-mix(in srgb, var(--c-brief) 50%, var(--fg)); }
+html.light { --jev-ink: color-mix(in srgb, var(--c-brief) 35%, var(--fg)); }
+.jev-advice .badge { color: var(--jev-ink); }
+html.dark .jev-advice .badge { color: color-mix(in srgb, var(--jev-ink) 70%, var(--fg)); }
 html.dark { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }

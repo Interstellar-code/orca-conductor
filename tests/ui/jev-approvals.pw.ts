@@ -102,13 +102,23 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     if (scenario === "jev-list") await expect(target).toContainText("Switched ui to Sonnet 5.5 instead of waiting");
     if (scenario === "inbox-no-principal") await expect(button(page, close)).toHaveCount(0);
     if (scenario === "inbox-jev-off") await expect(page.locator(".inbox-add-options select option").first()).toHaveText("Auto");
-    if (scenario === "inbox-goes-to-jev") {
-      await expect(target).toContainText("Auto · intake rules decide, then Jev");
-      await page.locator(".inbox-add-options select").selectOption("jev");
-      await expect(target).toContainText("Intake rules run first");
+    if (scenario === "inbox-routed-jev" || scenario === "inbox-jev-history-off") {
+      await expect(target.locator(".badge").filter({ hasText: /Jev/ })).toHaveText(["Routed by Jev · 0.91", "Jev · Triage 0.92"]);
+      await expect(target).not.toContainText(/Jev · Triage 0\.91|Routed by Jev · 0\.92/);
     }
+    const select = page.locator(".inbox-add-options select");
     for (const width of panel ? [400, 480, 560] : BOARD_WIDTHS) {
       await page.setViewportSize({ width, height: panel ? 1000 : 900 });
+      if (scenario === "inbox-goes-to-jev") {
+        await expect(select).toHaveAttribute("title", "Auto · intake rules decide, then Jev");
+        expect(await select.evaluate(el => {
+          const style = getComputedStyle(el);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = style.font;
+          return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            - context.measureText((el as HTMLSelectElement).selectedOptions[0].text).width;
+        })).toBeGreaterThanOrEqual(20);
+      }
       await expectNoSideScroll(page);
       expect(await target.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expect(target).toMatchAriaSnapshot({ name: `jev-approvals/${scenario}-${width}.aria.yml` });
@@ -125,6 +135,13 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
       await expect(target).not.toContainText(labels[scenario]);
       if (scenario === "side-page-error") await expect(button(page, "Undo")).toHaveCount(3);
       if (scenario === "jev-list-error") await expect(target).toContainText(history);
+    }
+    if (scenario === "inbox-goes-to-jev") {
+      await select.selectOption("jev");
+      await expect(select).toHaveAttribute("title", "Conductor decides (Jev)");
+      await expect(target).toContainText("Intake rules run first");
+      await select.selectOption("development/planning");
+      await expect(select).toHaveAttribute("title", "Development · Planning");
     }
     if (scenario === "advice-loading") {
       await page.evaluate(() => window.__releaseJevStatus());
@@ -148,6 +165,40 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     }
     expect(errors).toEqual([]);
   } finally { await env?.close(); }
+});
+
+for (const theme of ["light", "dark"] as const) test(`Jev text meets AA against the rendered card and badge fills: ${theme}`, async ({ page }) => {
+  for (const [scenario, selector] of [
+    ["advice-plan", "aside strong, aside .badge"], ["jev-list", "article .badge"],
+    ["inbox-routed-jev", ".badge"], ["inbox-you-routed", ".badge"], ["side-approvals-jev", "button"],
+  ] as const) {
+    if (scenario === "side-approvals-jev") await side(page, scenario, "Approvals", theme);
+    else await openBoardPage(page, { scenario, theme });
+    const text = page.locator(selector).filter({ hasText: /Jev|^0\.\d\d$/ });
+    await expect(text).toHaveCount(scenario === "advice-plan" ? 3 : scenario === "jev-list" || scenario === "inbox-routed-jev" ? 2 : 1);
+    const ratios = await text.evaluateAll(nodes => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      const luminance = () => {
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+          const x = byte / 255;
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      return nodes.map(node => {
+        const layers = [];
+        for (let el: Element | null = node; el; el = el.parentElement) layers.unshift(getComputedStyle(el).backgroundColor);
+        ctx.clearRect(0, 0, 1, 1);
+        for (const fill of layers) { ctx.fillStyle = fill; ctx.fillRect(0, 0, 1, 1); }
+        const background = luminance();
+        ctx.fillStyle = getComputedStyle(node).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const ink = luminance();
+        return (Math.max(ink, background) + 0.05) / (Math.min(ink, background) + 0.05);
+      });
+    });
+    expect(Math.min(...ratios), `${scenario}: ${ratios.join(", ")}`).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 test("delegation keeps intake rules first and explicit destinations survive submission", async ({ page }) => {
