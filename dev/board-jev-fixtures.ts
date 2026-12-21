@@ -1,3 +1,5 @@
+import type { BoardInboxItem } from "../src/shared/board-views";
+import type { DecisionView } from "../src/shared/views";
 import type { FactorySettings } from "../src/shared/factory-settings";
 import type { JevModels, JevStatus } from "../src/ui/board/jev/data";
 
@@ -18,15 +20,34 @@ export type JevScenario = typeof jevScenarios[number];
 export const jevNow = Date.parse("2026-12-08T17:00:00Z");
 export const published = ["jev-1.14.0", "jev-latest"];
 
+export const approvalScenes = [
+  "advice-plan", "advice-ui-below", "advice-escalation", "advice-out-of-credits", "jev-list",
+  "jev-list-empty", "jev-undo", "jev-undo-refused", "jev-list-error", "approvals-jev-off",
+  "approvals-jev-history-off", "approvals-no-principal", "approvals-jev-never-connected",
+  "jev-list-partial", "jev-undo-pending", "jev-undo-released", "advice-loading", "advice-error",
+] as const;
+export const inboxScenes = [
+  "inbox-goes-to-jev", "inbox-routed-jev", "inbox-you-routed", "inbox-dupe", "inbox-dupe-close-fails",
+  "inbox-no-principal", "inbox-jev-off", "inbox-jev-history-off", "inbox-dupe-jev-history-off", "inbox-read-error",
+] as const;
+export const sideScenes = [
+  "side-approvals-jev", "side-approvals-jev-history-off", "side-approvals-no-principal",
+  "side-jev-setup-unavailable", "side-jev-sheet", "side-jev-off", "side-multiple-undo",
+  "side-multiple-duplicates", "side-disconnected-owner-actions", "side-page-error",
+] as const;
+
 export function jevFixture(name: string) {
-  const active = jevScenarios.some(scene => scene === name);
+  const tab = approvalScenes.some(s => s === name) ? "approvals" : inboxScenes.some(s => s === name) ? "inbox"
+    : sideScenes.some(s => s === name) ? "sidebar" : null;
+  const active = !!tab || jevScenarios.some(scene => scene === name);
   const section = name.startsWith("agents-") ? "agents" : name.startsWith("uitest-") ? "uitest" : "decisions";
   const rules = name === "settings-jev-rules";
   const rejected = name === "decisions-key-rejected";
   const needsKey = name === "decisions-needs-key";
   const blocked = name === "decisions-blocked-state" ? "state" : name === "decisions-blocked-flight" ? "flight"
     : name === "decisions-blocked-mutation" || name.startsWith("decisions-sheet-recover") ? "mutation" : undefined;
-  const keySaved = active && !needsKey && !name.endsWith("-jev-off") && ![
+  const keySaved = active && !needsKey && !name.endsWith("-jev-off") && !name.endsWith("-history-off") && ![
+    "approvals-jev-never-connected", "side-disconnected-owner-actions", "side-jev-sheet", "side-jev-setup-unavailable",
     "settings-jev-never-connected", "decisions-sheet", "decisions-sheet-key-refused",
     "decisions-sheet-setup-unavailable", "decisions-sheet-no-principal",
   ].includes(name);
@@ -55,5 +76,44 @@ export function jevFixture(name: string) {
     decisions.exit = { mode: "off" };
     decisions.route = { mode: "decide", threshold: 0.9 };
   }
-  return { active, section, status, models, decisions };
+  return { active, tab, section, status, models, decisions };
+}
+
+export function decisionRows(scene: string, projectId: string): DecisionView[] {
+  const multiple = ["side-multiple-undo", "side-disconnected-owner-actions", "side-page-error"].includes(scene);
+  const length = multiple ? 101 : /^(jev-(list|undo)|approvals-(no-principal|jev-history)|side-approvals)/.test(scene)
+    && scene !== "jev-list-empty" ? 29 : 0;
+  return Array.from({ length }, (_, i) => {
+    const swap = i === 1;
+    const available = !scene.startsWith("side-approvals-jev") && (i === 0 || multiple && (i === 2 || i === 100));
+    const at = jevNow - (i + 1) * 60000;
+    return {
+      id: `decision-${i}`, revision: 7 + i, projectId, itemId: `item-${i}`, itemLabel: `#${142 + i} Update checkout`,
+      runId: null, taskId: null, point: swap ? "stuck" : "exit", pointLabel: swap ? "Stuck" : "Stage exit",
+      question: swap ? "Switch models?" : "Ready to continue?", answer: swap ? "retry:sonnet" : "pass",
+      answerText: swap ? "Switched ui to Sonnet 5.5 instead of waiting" : "Pass", score: swap ? 0.94 : 0.92,
+      note: null, outcome: "decided", at: new Date(at).toISOString(),
+      undo: available ? { state: "available", until: new Date(at + 86400000).toISOString(), reason: null,
+        message: null, preview: { stopsRun: null, laterBlocks: 0 } }
+        : { state: "final", reason: "passed-gate", message: "Undo unavailable: this item has passed an owner gate.", until: null, preview: null },
+    };
+  });
+}
+
+export function inboxRows(scene: string, projectId: string): BoardInboxItem[] {
+  const multiple = ["side-multiple-duplicates", "side-disconnected-owner-actions"].includes(scene);
+  const held = multiple || scene.startsWith("inbox-dupe") || scene === "inbox-no-principal";
+  const owner = scene === "inbox-you-routed";
+  const routed = ["inbox-routed-jev", "inbox-jev-history-off"].includes(scene);
+  return Array.from({ length: multiple ? 3 : routed ? 2 : held || owner ? 1 : 0 }, (_, i) => {
+    const score = owner ? 0.71 : i ? 0.92 : 0.91;
+    return {
+      itemId: `item-${i}`, projectId, label: i === 2 ? "Manual" : `#${42 + i}`,
+      title: ["Fix checkout", "Restore search", "Check receipts"][i], issueNumber: i === 2 ? null : 42 + i,
+      revision: held ? 4 + i : null, flow: held ? { awaiting: { kind: "held", code: "duplicate-suspected" } } : null,
+      ...(held ? { duplicate: { candidates: i ? [`#${33 + i}`] : ["#33", "#31"], decisionId: `hold-${i}` } }
+        : { route: { source: owner ? "owner" as const : "jev" as const, score: owner ? null : score,
+          jev: { answer: owner ? "Fix" : "Triage", score, threshold: 0.85 } } }),
+    };
+  });
 }

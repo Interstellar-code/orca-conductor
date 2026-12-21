@@ -1,4 +1,5 @@
 // Bundle a board frame and its dev-only Orca bridge without building the plugin.
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,11 @@ const options = { bundle: true, write: false, outdir: "board-harness-build", pla
 const notifyRegistryFixture = {
   name: "fixture-notify-registry",
   setup(builder) {
+    builder.onLoad({ filter: /board\/jev\/model\.ts$/ }, async ({ path }) => ({
+      loader: "ts", resolveDir: dirname(path),
+      contents: (await readFile(path, "utf8")).replace("BOARD_SETUP_AUTHORIZED = false",
+        `BOARD_SETUP_AUTHORIZED = /^(jev-|approvals-jev-history-off|inbox-dupe)/.test(new URLSearchParams(location.search).get("scenario") ?? "")`),
+    }));
     builder.onLoad({ filter: /board\/settings\/sections\/index\.ts$/ }, async ({ path }) => ({
       loader: "ts",
       resolveDir: dirname(path),
@@ -23,9 +29,11 @@ const notifyRegistryFixture = {
     }));
   },
 };
+const projection = await build({ entryPoints: [fileURLToPath(here("jev-advice-fixture.ts"))], bundle: true, platform: "node", write: false });
+const advice = JSON.parse(execFileSync(process.execPath, ["-"], { input: projection.outputFiles[0].text, encoding: "utf8" }));
 const [entry, fake, styles, boardStyles, overviewStyles, runsStyles, workstreamsStyles, xyflowStyles, reportStyles, teamStyles] = await Promise.all([
   build({ ...options, plugins: [notifyRegistryFixture], entryPoints: [fileURLToPath(here(process.argv[3] === "production" ? "../src/ui/factory-board.tsx" : "board-harness.tsx"))] }),
-  build({ ...options, entryPoints: [fileURLToPath(here("fake-board-orca.js"))] }),
+  build({ ...options, define: { "window.__waitingAdvice": JSON.stringify(advice) }, entryPoints: [fileURLToPath(here("fake-board-orca.js"))] }),
   readFile(here("../src/ui/styles.css"), "utf8"),
   readFile(here("../src/ui/board/board.css"), "utf8"),
   readFile(here("../src/ui/board/overview/overview.css"), "utf8"),
