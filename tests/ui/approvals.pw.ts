@@ -15,6 +15,11 @@ for (const scene of cardStates) for (const theme of ["dark", "light"] as const) 
     await openSidebar(page, { tab: "Approvals", width: 480, theme, params: { approvals: `worker:${scene}` } });
     const card = panel(page).getByRole("article");
     await checkCard(card, scene);
+    if (scene === "ui-check") {
+      const recording = card.getByRole("button", { name: "▶ 12 s recording" });
+      await expect(recording).toHaveCSS("border-top-width", "0px");
+      await expect(recording).toHaveCSS("text-decoration-line", "underline");
+    }
     const send = card.getByRole("button", { name: "Send back", exact: true });
     if (scene === "ui-check-send-back") {
       await card.getByText("Send back to the team").click();

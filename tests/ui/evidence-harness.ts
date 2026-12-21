@@ -25,15 +25,15 @@ export async function evidenceLook(target: Locator, scene: string, widths: reado
   await expect(target).toMatchAriaSnapshot({ name: `evidence/${scene}.aria.yml` });
   for (const width of widths) {
     await page.setViewportSize({ width, height: 1100 });
-    // Run graph width follows its ResizeObserver, one paint after the viewport changes.
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expectNoSideScroll(page);
+    // Report graphs resize asynchronously after React processes the ResizeObserver callback.
+    if (scene.startsWith("evidence-run")) await expect(() => expectNoSideScroll(page)).toPass({ timeout: 3000 });
+    else await expectNoSideScroll(page);
     expect(await target.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await expectLook(page, target, ["evidence", `${scene}-${width}-${theme}.png`]);
   }
 }
 
-export async function checkHistory(target: Locator, suffix: string) {
+export async function checkHistory(target: Locator, suffix: string, surface: "report" | "archive" = "report") {
   if (suffix === "-error") {
     await expect(target).toContainText("Could not read this run's evidence");
     await expect(target.getByRole("button", { name: "Retry" })).toBeVisible();
@@ -44,17 +44,32 @@ export async function checkHistory(target: Locator, suffix: string) {
   if (retired) {
     await expect(target).toContainText("Retired");
     await expect(target).not.toContainText(/waiting|Pass it|Send back to the team|Retry/i);
-    if (suffix !== "-retired-verdict") await expect(target).toContainText("UI check · try 1 · screenshot count unknown · Retired");
+    if (surface === "report" && suffix !== "-retired-verdict") await expect(target).toContainText("UI check · try 1 · screenshot count unknown · Retired");
     if (suffix === "-retired") await expect(target).not.toContainText(/sent back by|passed by/);
   }
-  if (suffix !== "-retired") await expect(target).toContainText(`UI check · try 1 · 9 screenshots · sent back by you${retired ? " · Retired" : ""}`);
+  if (surface === "archive") {
+    const rows = target.locator(".ba-entry").filter({ hasText: "UI check · try" });
+    const check = async (attempt: number, verdict: string, meta: string) => {
+      const row = rows.filter({ hasText: meta });
+      await expect(row.locator("svg")).toBeVisible();
+      await expect(row.locator("b")).toHaveText(new RegExp(`^T\\d+ · UI check · try ${attempt}$`));
+      await expect(row.locator(".badge")).toHaveText(verdict);
+      await expect(row.locator("small")).toHaveText(meta);
+    };
+    if (suffix !== "-retired") await check(1, "sent back", `by you · 9 screenshots${retired ? " · Retired" : ""}`);
+    if (suffix === "-retired" || suffix === "-retired-deleted") await check(1, "Retired", "screenshot count unknown");
+    if (suffix === "-sent-back") {
+      await check(2, "passed", "by you · 1 screenshot");
+      await check(1, "passed", "by exit code · 1 screenshot");
+    }
+  } else if (suffix !== "-retired") await expect(target).toContainText(`UI check · try 1 · 9 screenshots · sent back by you${retired ? " · Retired" : ""}`);
   if (suffix.endsWith("-deleted")) {
     await expect(target).toContainText("Deleted on 14 Jan: Settings › Archive deletes screenshots after 30 days.");
     await expect(target.locator(".ev-strip")).toHaveCount(0);
     await expect(target).not.toContainText(/recording|\+ \d+ screenshots/);
     return;
   }
-  if (suffix === "-sent-back") {
+  if (surface === "report" && suffix === "-sent-back") {
     await expect(target).toContainText("UI check · try 2 · 1 screenshot · passed by you");
     await expect(target).toContainText("UI check · try 1 · 1 screenshot · passed by exit code");
   }

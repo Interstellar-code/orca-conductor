@@ -14,12 +14,20 @@ for (const suffix of [...historyStates, "-open-unavailable"]) for (const theme o
     await expect(detail).toContainText(suffix === "-error" || suffix === "-retired" ? "automation log" : "UI check · 9 screenshots");
     await detail.getByRole("tab", { name: "Decisions and checks" }).click();
     const panel = detail.getByRole("tabpanel", { name: "Decisions and checks" });
-    await checkHistory(panel, suffix);
+    await checkHistory(panel, suffix, "archive");
     if (suffix === "-open-unavailable") await expect(panel.getByRole("button", { name: /Open screenshot: 1/ })).toBeDisabled();
     await evidenceLook(panel, `archive-${scene}`, [...BOARD_WIDTHS, 560, 480, 400], theme);
     if (suffix === "-error") {
       await panel.getByRole("button", { name: "Retry" }).click();
-      await checkHistory(panel, "");
+      await checkHistory(panel, "", "archive");
+    }
+    if (suffix.endsWith("-deleted")) {
+      await page.getByRole("button", { name: "Export ▾" }).click();
+      const menu = page.getByRole("menu");
+      const item = menu.getByRole("menuitem", { name: "Screenshots (folder)" });
+      await expect(item).toBeDisabled();
+      await expect(item).toHaveAccessibleDescription("Deleted on 14 Jan: Settings › Archive deletes screenshots after 30 days.");
+      await evidenceLook(menu, `archive-${scene}-menu`, BOARD_WIDTHS, theme);
     }
     expect(errors).toEqual([]);
   });
@@ -37,7 +45,10 @@ for (const scene of ["evidence-none", "evidence-export", "evidence-export-fails"
       if (disabled) {
         await expect(item).toBeDisabled();
         await expect(menu).toContainText(scene === "evidence-none" ? "No screenshots were kept for this run." : "Opening the screenshots folder is unavailable on this Mac.");
-      } else await expect(item).toBeEnabled();
+      } else {
+        await expect(item).toBeEnabled();
+        await expect(item).toHaveAccessibleDescription("Open in Finder");
+      }
       await evidenceLook(menu, `archive-${scene}`, BOARD_WIDTHS, theme);
       if (!disabled) {
         await item.click();

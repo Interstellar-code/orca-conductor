@@ -27,6 +27,13 @@ for (const theme of ["dark", "light"] as const) {
     }
     if (scene === "ui-check-unavailable") await expect(card).toContainText("Opening evidence is unavailable on this Mac.");
     await evidenceLook(card, `board-${scene}`, BOARD_WIDTHS, theme);
+    if (scene === "ui-check") {
+      await card.getByRole("button", { name: "Open run report" }).focus();
+      for (const name of ["Send back to the team", "Pass it"]) {
+        await page.keyboard.press("Tab");
+        await expect(card.getByRole("button", { name, exact: true })).toBeFocused();
+      }
+    }
     if (scene === "ui-check-load-fails") {
       await card.getByRole("button", { name: "Retry" }).click();
       await expect(card.locator(".ev-thumb img")).toHaveCount(3);
@@ -166,11 +173,14 @@ for (const sendBack of [false, true]) test(`ui-check worker handoff and ${sendBa
     await expect.poll(() => host!.opened).toEqual([destination]);
     await page.getByText("Open run report", { exact: true }).click();
     await expect.poll(() => host!.opened).toEqual([destination, destination]);
-    await sidebar.getByText(action, { exact: true }).click();
+    const pending = sidebar.getByRole("article", { name: /Check the toggle/ });
+    await pending.getByText(action, { exact: true }).click();
     if (sendBack) {
       await sidebar.getByRole("textbox", { name: /Send back note/ }).fill("Fix the clipped label.");
       await sidebar.getByText("Send back", { exact: true }).click();
     }
+    // The task write precedes the final audit write and the sidebar's completed-action refresh.
+    await expect(pending).toHaveCount(0);
     await expect.poll(async () => (await host!.persisted()).tasks[0]).toMatchObject(sendBack
       ? { state: "todo", feedback: "Fix the clipped label.", uiReserved: 2 } : { state: "done", uiCheck: { state: "passed" } });
   } finally { host?.close(); await sidebar.close(); await rm(home, { recursive: true, force: true }); }
