@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isWorkItemId } from "../shared/factory-ids";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import { planRetention, type RetentionSettings } from "../shared/retention";
-import type { EvidencePeriod } from "../shared/evidence";
+import { RECORDING_AVAILABLE, type EvidencePeriod } from "../shared/evidence";
 import type { ProjectSelector } from "../shared/views";
 import { writeAtomicSync } from "./atomic-write";
 import type { EventLog } from "./event-log";
@@ -173,7 +173,8 @@ export function createRetention(deps: RetentionDeps) {
       wouldRemove: result.remove.length, wouldRemoveBytes: result.bytes, keptByMinimum: result.keptByMinimum,
       keptByOpenItem: result.keptByOpenItem, keptByChain: result.keptByChain,
       last: last ? { at: last.lastRunAt, removed: last.removed, bytes: last.bytes, error: last.error } : null,
-      storePath: deps.store.dir, ...estimates, evidence, evidenceError, runsRemovedFirst };
+      storePath: deps.store.dir, ...estimates, evidence, evidenceError, runsRemovedFirst,
+      recordingAvailable: RECORDING_AVAILABLE, evidencePeriod: period };
   }
 
   async function execute(now: string): Promise<State> {
