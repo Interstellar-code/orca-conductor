@@ -13,6 +13,7 @@ import { fromPanel, panelId } from "./approval-grants";
 import type { ManualCommands } from "./command-manual";
 import { readCommandDependencies, withCommandReferences } from "./command-references";
 import type { CommandResults } from "./command-results";
+import type { DecisionReads } from "./decision-log";
 import { CommandRefused } from "./commands";
 import { factoryRoot, type FactoryProject } from "./factory-root";
 import { readFactorySettings, recoverRemovalAudit, removalAuditProjects, updateFactorySettings, type SettingsWriteOptions } from "./factory-settings";
@@ -41,7 +42,7 @@ async function directory(root: string) {
 }
 
 /** Only worker composition selects CLI reads. They neither maintain history nor sample launch authority. */
-export function commandReader(adapter: OrcaAdapter, results: CommandResults, consumer?: "cli" | (() => void)) {
+export function commandReader(adapter: OrcaAdapter, results: CommandResults, consumer?: "cli" | (() => void), readDecisions?: DecisionReads["read"]) {
   return async (input: ProjectSelector = {}): Promise<CommandsView> => {
     const parsed = selector.safeParse(input);
     if (!parsed.success) return failure("invalid", "Select one local project.");
@@ -59,8 +60,11 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
         }
         const dependencies = await readCommandDependencies(root, adapter.orca);
         let state: Awaited<ReturnType<CommandResults["snapshot"]>>;
-        try { state = await (consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id))); }
-        catch (error) { return stateError(error).failure(); }
+        try { state = await (consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id), readDecisions)); }
+        catch (error) {
+          if (error instanceof Error && error.message === "unreadable") return failure("decision-log-unavailable", "Decision log unavailable.");
+          return stateError(error).failure();
+        }
         await recheck();
         const refs = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);

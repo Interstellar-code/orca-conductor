@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { addPost, addTasks, createRun } from "../src/shared/collab";
+import { resultChipText } from "../src/shared/command-result";
 import type { ItemFlow, PendingEngineEffect } from "../src/shared/item-flow";
 import { workItemFile } from "../src/shared/paths";
 import { CommandRunner, type CommandClaim, type CommandContext, type CommandHandle } from "../src/worker/commands";
@@ -1104,6 +1105,17 @@ it("publishes completion only after first observation is durable", async () => {
   const restarted = results();
   expect(await restarted.observation(context, receipt)).toEqual({ exitCode: 0, timedOut: false, durationMs: 100, completedAt: new Date(now).toISOString() });
   expect(await restarted.lastResult("repo", "verify")).toMatchObject({ outcome: "passed" });
+});
+
+it("never joins a manual command to a Jev verdict", async () => {
+  const manual = { ...context, trigger: "manual", actor: "user", from: "settings" } as const;
+  const journal = results();
+  await journal.reserve(manual);
+  await journal.finish(manual, done, "passed");
+  const read = vi.fn(async () => []);
+  const state = await results().snapshot("repo", ["verify"], read);
+  expect(resultChipText(state.get("verify")!.last)).toBe("passed · exit 0 · 0s");
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("refuses an identical claim while the first command remains active", async () => {

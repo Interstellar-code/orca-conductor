@@ -508,7 +508,7 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
   const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
-  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost);
+  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost, deps.decisionLog?.read);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);

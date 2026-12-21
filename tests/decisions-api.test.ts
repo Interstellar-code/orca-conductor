@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { addTasks, createRun } from "../src/shared/collab";
 import { decisionLabels, type AppliedReceipt } from "../src/shared/decision-log";
+import { resultChipText } from "../src/shared/command-result";
+import { CommandResults } from "../src/worker/command-results";
 import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
@@ -44,6 +46,7 @@ async function fixture() {
   const readEvents = vi.fn(async (projectId: string, since: string) => (await events.list({ scope: { projectId }, since })).events);
   const pending = new Map<string, AppliedReceipt>();
   const projects = ["first", "second"].map(id => ({ id, name: id, path: join(root, id), hostId: "local" }));
+  for (const project of projects) await mkdir(join(project.path, ".conductor"), { recursive: true });
   const settings = defaultFactorySettings();
   const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
   const model = { enabled: true, model: "jev-latest", threshold: 0.85 };
@@ -135,6 +138,38 @@ it("filters before paging and keeps history, scoped counts and all-outcome round
   f.model.enabled = true;
   f.model.model = "rules";
   expect(await restarted.api.decisions(query)).toEqual({ ...page, enabled: false });
+});
+
+it("joins only the current named execution to a persisted command decision after disconnect", async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, "first", ".conductor", "factory.json"), JSON.stringify({ version: 1,
+    commands: [{ id: "unit", name: "Unit", line: "test", scope: null, timeoutMinutes: 1 }] }));
+  const journal = new CommandResults(join(f.root, "ns"), () => Date.parse(now), f.root);
+  const context = { projectId: "first", commandId: "unit", invocationId: "current", trigger: "block", actor: "conductor", resultPolicy: "exit-only" } as const;
+  const result = { exitCode: null, timedOut: true, durationMs: 2000 };
+  await journal.reserve(context);
+  await journal.onFinished(context, result);
+  const worker = await f.boot();
+  const decision = (n: number, executionId: string, patch: Partial<AppliedReceipt> = {}) => receipt(n, {
+    point: "cmdcheck", answer: "yes", score: 0.88, outcome: "decided",
+    effect: { kind: "cmdcheck", visitId: at, afterId: "next", revision: 1, startedRunId: null,
+      before: { workstream: "development", block: "test", commandId: "unit", executionId, exitCode: null } }, ...patch,
+  });
+  await worker.record(decision(1, "other"), decision(2, "current", { runId }), decision(3, "current", { projectId: "second" }));
+  async function chip() {
+    const { api } = await f.boot();
+    const view = await api.commands(first.scope);
+    if (!view.ok) throw new Error(view.error.message);
+    return resultChipText(view.commands[0].last);
+  }
+  expect(await chip()).toBe("timed out · 2s");
+  await worker.record(decision(4, "current"));
+  f.model.enabled = false;
+  expect(await chip()).toBe("timed out · Jev: pass · 0.88");
+  const next = { ...context, invocationId: "next" };
+  await journal.reserve(next);
+  await journal.onFinished(next, result);
+  expect(await chip()).toBe("timed out · 2s");
 });
 
 it("projects multiple Activity decisions in one scoped snapshot despite a corrupt unrelated project", async () => {

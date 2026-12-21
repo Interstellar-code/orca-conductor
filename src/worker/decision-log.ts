@@ -51,6 +51,7 @@ function decisionEvent(receipt: AppliedReceipt): DecisionEvent {
 type Point = DecisionRecord["point"];
 type Target = { itemId: string } | { runId: string; taskId: string; check: number; itemId?: string };
 export interface DecisionReads {
+  read(projectId: string): Promise<readonly DecisionRecord[]>;
   list(query: DecisionsQuery): Promise<DecisionsPage>;
   projectActivity(page: FactoryEventPage, projectId?: string): Promise<FactoryEventPage>;
   adviceFor(projectId: string, target: Target, point: Point): Promise<Advice | null>;

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { commandTimedOut, type CommandResult } from "../shared/command-block";
 import { resultOutcome, type LastResult } from "../shared/command-result";
+import type { DecisionReads } from "./decision-log";
 import { validateFactoryPaths, validateStateFile, workLockDir } from "../shared/paths";
 import { writeAtomic } from "./atomic-write";
 import { resultTarget, type CommandResultFiles } from "./command-result-file";
@@ -1420,7 +1421,7 @@ export class CommandResults {
   }
 
   /** One snapshot per list. An ordinary read is never proof a prepared removal committed. */
-  async snapshot(projectId: string, ids?: readonly string[]) {
+  async snapshot(projectId: string, ids?: readonly string[], readDecisions?: DecisionReads["read"]) {
     const state = await this.read();
     const rows = new Map<string, { last: LastResult | null; running: { since: string } | null; guarded?: true }>();
     const pending = (s: State) => s.removals.some(entry => entry.projectId === projectId);
@@ -1429,6 +1430,7 @@ export class CommandResults {
     const now = this.now();
     const expired = (since: string) => now - Date.parse(since) >= 30 * 86_400_000;
     let prune = false;
+    const executions = readDecisions && new Map<string, string>();
     for (const entry of state.latest) {
       if (entry.projectId !== projectId) continue;
       if (present && !present.has(entry.commandId)) {
@@ -1437,6 +1439,18 @@ export class CommandResults {
       }
       prune ||= !!present && !!entry.absentSince;
       rows.set(entry.commandId, { last: entry.result, running: null });
+      if (entry.result.trigger === "block" || entry.result.trigger === "exit") executions?.set(entry.commandId, entry.invocationId);
+    }
+    if (executions?.size && readDecisions) {
+      for (const { projectId: owner, effect, answer, score, runId } of await readDecisions(projectId)) {
+        if (owner !== projectId || effect.kind !== "cmdcheck" || score === null || (answer !== "yes" && answer !== "no")) continue;
+        const { commandId, executionId } = effect.before;
+        if (executions.get(commandId) !== executionId) continue;
+        const row = rows.get(commandId)!;
+        if (row.last && (row.last.runId ?? null) === runId) {
+          row.last = { ...row.last, jev: { verdict: answer === "yes" ? "pass" : "fail", score } };
+        }
+      }
     }
     for (const { context, since, uncertain } of state.active) if (context.projectId === projectId) {
       const row = rows.get(context.commandId) ?? { last: null, running: null };
