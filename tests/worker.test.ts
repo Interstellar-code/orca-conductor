@@ -35,6 +35,7 @@ import { createStuckDecision, linkSwapEvent } from "../src/worker/stuck-decision
 import { createAskDecision } from "../src/worker/ask-decision";
 import { createDecisionEffects } from "../src/worker/decision-effects";
 import { resolvePoint } from "../src/shared/jev";
+import { roleGate } from "../src/shared/role-start";
 import { quietNow } from "../src/worker/start-hold";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { conductorStateRoot, dataDir, workItemFile } from "../src/shared/paths";
@@ -1099,6 +1100,32 @@ describe("factory lead limit handling", () => {
     expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
     expect((await log.list({ itemId: id })).events.find(event => event.action === "stage-restarted")?.data)
       .toMatchObject({ to: "codex:gpt-5.5", decisionId: intent.decisionId });
+  });
+
+  it("persists one Jev switch for a signed lead before kickoff, without inventing a run", async () => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet", "codex:gpt-5.5"] };
+    const { items, id, emit, hit, original, engine, log } = await factory(settings, false);
+    const { ask, record } = enableStuck(settings, items, "switch:2");
+    const limit = hit();
+    expect(limit.runId).toBeNull();
+    fake.idle(original);
+
+    await emit(limit);
+    const replacement = (await items.get(id))!.flow!.replacement!;
+    expect(replacement).toMatchObject({ to: { agent: "codex", model: "gpt-5.5" }, decisionId: expect.stringMatching(/^stuck:/) });
+    expect(await items.pendingDecisions(projectId)).toMatchObject([{ decisionId: replacement.decisionId, runId: null,
+      effect: { kind: "stuck" } }]);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ decisionId: replacement.decisionId, runId: null }));
+    await emit(limit);
+    await engine.tick();
+    await engine.tick();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledOnce();
+    expect(fake.launched.slice(1)).toMatchObject([{ agent: "codex", model: "gpt-5.5" }]);
+    expect((await log.list({ itemId: id })).events.filter(row => row.action === "stage-restarted")).toMatchObject([
+      { data: { to: "codex:gpt-5.5", decisionId: replacement.decisionId } },
+    ]);
   });
 
   it("holds an OMP lead wait across restart, suppresses mail and switches once on the next hit", async () => {
@@ -5154,6 +5181,102 @@ describe("live workstream approval", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     } finally { settle?.(Response.json(names)); }
   });
+
+  it.runIf(process.platform === "darwin").each(["jev", "command", "off", "rules", "outage"] as const)(
+    "Jev: activation settles role start once across restart (%s)", async mode => {
+      const home = realpathSync(root);
+      const projectRoot = dirname(dirname(settingsFile));
+      const namespace = dataDir(realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src")), process.platform, home);
+      const stateRoot = conductorStateRoot(home);
+      const model = "jev-latest";
+      const credential = "fixture-provider-key-01";
+      const keychain = vi.fn<KeychainRunner>(async ({ args }) => ({ code: 0, stdout: args.includes("-w") ? credential : "", stderr: "" }));
+      const reply = (choice: string) => Response.json({ model, answers: { choice: { type: "choice", choice, probabilities: { [choice]: 0.94 } } } });
+      const config = { ...defaultFactorySettings(), jev: { enabled: true, model },
+        commands: [{ id: "unit", name: "Unit", line: "test", timeoutMinutes: 1, scope: null }] };
+      writeFileSync(settingsFile, JSON.stringify(config));
+      const provision = createJev({ root: stateRoot, keychain: createKeychain({ run: keychain }), settings: () => config,
+        projects: () => [projectId], fetch: async url => String(url).endsWith("/models") ? Response.json({ models: [{ name: model }] }) : reply("blue") });
+      const request = () => ({ projectId, operationId: randomUUID() });
+      try {
+        expect(await provision.setKey({ ...request(), key: credential })).toMatchObject({ result: { kind: "saved" } });
+        expect(await provision.refreshModels(request())).toMatchObject({ result: { kind: "models" } });
+        expect(await provision.test({ ...request(), model })).toMatchObject({ result: { kind: "answer" } });
+      } finally { await provision.stop(); }
+      if (mode === "off") config.jev.enabled = false;
+      if (mode === "rules") config.jev.model = "rules";
+      writeFileSync(settingsFile, JSON.stringify(config));
+      keychain.mockClear();
+
+      const id = "R176AC710";
+      const active = mode !== "off" && mode !== "rules";
+      const command = mode === "command" || mode === "outage";
+      const at = new Date().toISOString();
+      const seed = new Store(namespace);
+      await seed.load();
+      await seed.setLead({ ...lead("team"), path: projectRoot, projectId, workspaceId: `${projectId}::checkout`, createdAt: at });
+      const run = createRun({ id, leadAgentId: "lead1", workspaceId: `${projectId}::checkout`, title: "Role activation", mode: "team", now: at });
+      await seed.create({ ...addTasks(run, [{ title: "Write notes", role: "writer" }], "lead1", at).run, projectId,
+        roleStart: { writer: { kind: "condition", text: "Are the notes ready?", check: command ? "command" : "jev",
+          command: command ? "unit" : undefined } } });
+      const current = async () => {
+        const disk = new Store(namespace);
+        await disk.load();
+        return disk.get(id)!;
+      };
+      const notices = (run: Run) => run.posts.filter(post => post.text.includes("the team lead decides"));
+      let deliver!: () => void;
+      const barrier = new Promise<void>(resolve => { deliver = resolve; });
+      const fetch = vi.fn<typeof globalThis.fetch>(async url => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/v1/models") return Response.json({ models: [{ name: model }] });
+        expect(path).toBe("/v1/systemone");
+        await barrier;
+        return mode === "outage" ? new Response("", { status: 529 }) : reply("holds");
+      });
+      const terminal = vi.spyOn(OrcaAdapter.prototype, "runInTerminal").mockRejectedValue(new Error("Fixture host lost the command terminal"));
+      const send = vi.spyOn(OrcaAdapter.prototype, "send").mockResolvedValue(true);
+      const start = () => activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false, jevPorts: { run: keychain, transport: { fetch } } });
+      const modelAsks = () => fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/v1/systemone");
+      const opens = active && mode !== "outage";
+      const events = new EventLog(namespace, { stateRoot });
+      try {
+        await start();
+        if (command) {
+          await advance(id);
+          expect(terminal).toHaveBeenCalledOnce();
+        }
+        if (active) {
+          await vi.waitFor(() => expect(modelAsks()).toHaveLength(1), { interval: 5 });
+          const waiting = await current();
+          expect(notices(waiting)).toEqual([]);
+          expect(roleGate(waiting, "writer").state).not.toBe("open");
+          if (command) expect(waiting.startChecks?.writer).toMatchObject({ state: "unclear", jev: { state: "pending" } });
+        }
+        deliver();
+        const check = async () => {
+          const saved = await current();
+          expect(saved.startChecks?.writer?.state).toBe(!active ? undefined : opens ? "pass" : "unclear");
+          expect(roleGate(saved, "writer").state).toBe(opens ? "open" : "lead-decides");
+          expect(notices(saved)).toHaveLength(mode === "outage" ? 1 : 0);
+          const rows = (await events.list({ scope: { projectId } })).events.filter(event => event.kind === "decision" && event.runId === id);
+          expect(rows).toMatchObject(active ? [{ actor: "jev", action: opens ? "jev-decided" : "jev-unavailable", data: { point: "rolestart" } }] : []);
+        };
+        await vi.waitFor(check, { interval: 5 });
+        deactivateWorker();
+        await start();
+        if (active) await advance(id);
+        await check();
+        expect(modelAsks()).toHaveLength(active ? 1 : 0);
+        if (!active) expect(keychain).not.toHaveBeenCalled();
+      } finally {
+        deliver();
+        deactivateWorker();
+        terminal.mockRestore();
+        send.mockRestore();
+      }
+    },
+  );
 
   it("enables sidebar review by default and leaves files intact until the dashboard approves each save or delete", async () => {
     await activateWorker(host, { scheduledIntake: false });
