@@ -148,6 +148,8 @@ export interface BoardTask {
   acceptedAt?: string;
   /** Increments whenever this task transitions to done. */
   completionRevision?: number;
+  uiHighWater?: number;
+  uiAssignment?: { binding: string; member: string; launchId: string; generation: number; check: number; addOnly?: boolean };
   /** In a run with plan approval: the owner's plan and the lead's verdict. */
   plan: TaskPlan | null;
   /** Why the task was sent back, by the lead or a reviewer; the next owner reads it. */

@@ -88,6 +88,8 @@ export interface MemberSession {
   /** The exact run for which this endpoint was launched. Reuse does not transfer launch ownership. */
   launchedFor?: { runId: string; runCreatedAt: string; leadCreatedAt: string; launchId: string };
   acceptedLaunch?: true;
+  /** Present only for an isolated UI role at launch, not inferred from later team edits. */
+  uiLaunch?: true;
   incarnationId?: string;
   /** The exact run which owns the current attached dispatch, independently of terminal ownership. */
   dispatchedFor?: string;
