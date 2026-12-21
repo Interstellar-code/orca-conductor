@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type {} from "../../dev/board-harness";
 import type { ArchiveDetail } from "../../src/shared/board-views";
@@ -32,6 +33,25 @@ for (const suffix of [...historyStates, "-open-unavailable"]) for (const theme o
     expect(errors).toEqual([]);
   });
 }
+
+test("Archive evidence-sent-back opens the right file for each task and attempt", async ({ page }) => {
+  const scenario = "evidence-sent-back";
+  await withMediaHost(page, scenario, async host => {
+    await openBoardPage(page, { feature: "archive", tab: "archive", scenario });
+    await page.getByRole("button", { name: /Intake through Orca automations/ }).first().click();
+    await page.getByRole("tab", { name: "Decisions and checks" }).click();
+    const panel = page.getByRole("tabpanel", { name: "Decisions and checks" });
+    await checkHistory(panel, "-sent-back", "archive");
+    for (const title of ["T3 · UI check · try 2", "T4 · UI check · try 1"]) {
+      const row = panel.locator(".stack").filter({ has: page.getByText(title, { exact: true }) });
+      await row.getByRole("button", { name: "Open screenshot: Appearance saved" }).click();
+    }
+    await panel.getByRole("button", { name: /12 s recording/ }).click();
+    await expect.poll(() => host.opened).toEqual(["E5.png", "E6.png", "E4.webm"].map(file => join(host.folder, file)));
+    expect(await evidenceCalls(page, "evidenceOpen")).toEqual(["E5", "E6", "E4"].map(id => ({ runId: "R8B9E4100", id })));
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+  });
+});
 
 for (const scene of ["evidence-none", "evidence-export", "evidence-export-fails", "evidence-reveal-unavailable"] as const) {
   for (const theme of ["dark", "light"] as const) test(`Archive ${scene} ${theme}`, async ({ page }) => {

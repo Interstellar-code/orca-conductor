@@ -36,6 +36,11 @@ export async function evidenceHost(root: string, scene: string) {
     await evidence.add(attempt, { action: "add", file: png, attempt: "own", label, step: index + 1 });
   }
   await evidence.add(attempt, { action: "add", file: video, attempt: "own", label: "Recording", failed: true, seconds: 12 });
+  if (scene === "evidence-sent-back") {
+    for (const [taskId, check] of [["T3", 2], ["T4", 1]] as const) {
+      await evidence.add({ ...attempt, taskId, check }, { action: "add", file: png, attempt: "own", label: "Appearance saved", step: 1 });
+    }
+  }
   const api = createEvidenceApi(store, async () => [], evidence, {
     open: scene === "ui-check-unavailable" || scene === "evidence-open-unavailable" ? undefined : async path => {
       opened.push(path);

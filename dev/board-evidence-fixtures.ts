@@ -35,9 +35,9 @@ export function runEvidenceFixture(scene: string, runId: string): RunEvidenceVie
   } else {
     view.checks.push(row);
     if (scene.endsWith("-sent-back")) {
-      for (const [taskId, check] of [["T3", 2], ["T4", 1]] as const) {
+      for (const [taskId, check, id] of [["T3", 2, "E5"], ["T4", 1, "E6"]] as const) {
         view.checks.push({ ...row, taskId, check, verdict: "passed", by: check === 2 ? "user" : "exit-code",
-          items: [{ id: `${taskId}-${check}`, label: "Appearance saved", step: 1, check, failed: false }],
+          items: [{ id, label: "Appearance saved", step: 1, check, failed: false }],
           total: 1, historicalCount: 1, recording: null });
       }
     }
@@ -69,7 +69,7 @@ export function evidencePng(id: string) {
   canvas.width = 224;
   canvas.height = 140;
   const ctx = canvas.getContext("2d")!;
-  const light = id.endsWith("1");
+  const light = id === "E1" || id === "E6";
   ctx.fillStyle = light ? "#f6f7fa" : "#1c2028";
   ctx.fillRect(0, 0, 224, 140);
   ctx.fillStyle = light ? "#dce0ea" : "#303844";
