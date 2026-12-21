@@ -9,6 +9,7 @@ import { ApprovalActions, ApprovalResultNotice, TakeOverNotice, type ActionOutco
 import { ApprovalCard, type ApprovalPolicy } from "./approval-card";
 import { readApprovals, useApprovals } from "./approvals-data";
 import { selectorOf, type TabProps } from "./tabs";
+import { JevLine } from "./jev-line";
 import { ScopeLease } from "./use-polled";
 import { TakenOver } from "./taken-over";
 
@@ -206,9 +207,11 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
       </span>}
     </Empty>}
     {cards.map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={direct}
+      showAdvice={!error && !incomplete}
       targetRef={handled?.card?.id === card.id ? target : undefined} onOpen={(link) => void open(card, link)} openBusy={!!opening}
       renderActions={(policy, links) => <ApprovalActions ownerControls="owner" card={card} scope={scope} policy={policy} onResult={acceptResult} open={links} />} />)}
     {view && <ComingUpList {...view.comingUp} open={comingUp} onToggle={() => setComingUp((open) => !open)} />}
+    <JevLine scope={selectorOf(scope)!} />
     <TakenOver scope={scope} owner refresh={refresh} />
   </section>;
 }
