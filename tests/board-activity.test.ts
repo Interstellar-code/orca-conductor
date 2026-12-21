@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import { activityFilterOf, activityKindsFor, dayBucket, targetOrderFor } from "../src/shared/board-activity";
 import { FACTORY_EVENT_ACTIONS, type FactoryEventKind } from "../src/shared/work-items";
 
+const jevActions = ["jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable"];
+
 const actions = {
   conductor: {
     item: ["routed", "needs-route", "gate-waiting", "escalated", "returned-to-inbox"],
@@ -10,7 +12,7 @@ const actions = {
       "notify-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted"],
     hidden: ["held", "approval-used", "approval-refused", "approval-expired", "app-started", "app-stopped", "app-failed"],
   },
-  decision: { item: ["sent-to-you"], run: ["decided"], hidden: [] },
+  decision: { item: ["sent-to-you"], run: ["decided", ...jevActions], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
   automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], digest: ["digest-built"], hidden: [] },
   github: { item: ["labeled"], run: ["comment-failed"], hidden: [] },
@@ -55,7 +57,9 @@ test("keeps legacy actions visible but hides Jev events", () => {
   expect(activityFilterOf({ kind: "team", action: "constructor", actor: "builder" })).toBe("team");
   expect(targetOrderFor({ kind: "team", action: "constructor" })).toBe("run");
   expect(targetOrderFor({ kind: "team", action: "routed" })).toBe("run");
-  expect(activityFilterOf({ kind: "decision", action: "decided", actor: "jev" })).toBeNull();
+  for (const action of ["decided", ...jevActions]) {
+    expect(activityFilterOf({ kind: "decision", action, actor: "jev" })).toBeNull();
+  }
   for (const action of ["ui-check-passed", "ui-check-sent-back"]) {
     expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();
     expect(activityFilterOf({ kind: "you", action, actor: "user" })).toBe("you");
