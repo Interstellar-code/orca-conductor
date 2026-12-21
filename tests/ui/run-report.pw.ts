@@ -1,6 +1,27 @@
 import { expect, test } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openRun, SIDEBAR_NOW } from "./harness";
-import { openBoardPage } from "./board-harness";
+import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
+import { checkHistory, evidenceCalls, evidenceLook, historyStates } from "./evidence-harness";
+
+for (const suffix of [...historyStates, "-loading"]) for (const theme of ["dark", "light"] as const) {
+  const scene = `evidence-run${suffix}`;
+  test(`${scene} ${theme}`, async ({ page }) => {
+    await openRun(page, scene, theme);
+    const section = page.getByRole("region", { name: "UI checks" });
+    await checkHistory(section, suffix);
+    expect(await evidenceCalls(page, "runEvidence")).toContainEqual({ runId: scene });
+    await evidenceLook(section, scene, [400, 480, 560, ...BOARD_WIDTHS], theme);
+    if (suffix === "-error") {
+      await section.getByRole("button", { name: "Retry" }).click();
+      await checkHistory(section, "");
+    }
+    if (!suffix) {
+      await section.getByRole("button", { name: /Open screenshot: 1/ }).click();
+      await section.getByRole("button", { name: /recording/ }).click();
+      expect(await evidenceCalls(page, "evidenceOpen")).toEqual([{ runId: scene, id: "E1" }, { runId: scene, id: "E4" }]);
+    }
+  });
+}
 
 declare global {
   interface Window {

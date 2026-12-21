@@ -12,7 +12,9 @@ const clock = new Date("2026-12-08T17:00:00Z");
 export const BOARD_WIDTHS = [1400, 1100, 800] as const;
 
 export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature, production = false, archive, params }: {
-  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario | "commands" | `commands-${string}` | `picker-${string}` | "uitest" | `uitest-${string}` | `${"role" | "wizard" | "page"}-ui${string}`; width?: number; theme?: "dark" | "light"; feature?: BoardTab; production?: boolean; archive?: ArchiveScenario;
+  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario | `ui-check${string}` | `archive-evidence${string}` | `evidence${string}`
+    | "commands" | `commands-${string}` | `picker-${string}` | "uitest" | `uitest-${string}` | `${"role" | "wizard" | "page"}-ui${string}`;
+  width?: number; theme?: "dark" | "light"; feature?: BoardTab; production?: boolean; archive?: ArchiveScenario;
   params?: Record<string, string>;
 } = {}): Promise<string[]> {
   let harnessFile = harnessFiles.get(production);

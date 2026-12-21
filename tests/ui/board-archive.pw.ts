@@ -3,6 +3,55 @@ import type {} from "../../dev/board-harness";
 import type { ArchiveDetail } from "../../src/shared/board-views";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectNoSideScroll } from "./harness";
+import { checkHistory, evidenceCalls, evidenceLook, historyStates, withMediaHost } from "./evidence-harness";
+
+for (const suffix of [...historyStates, "-open-unavailable"]) for (const theme of ["dark", "light"] as const) {
+  const scene = `evidence${suffix}` as const;
+  test(`Archive ${scene} ${theme}`, async ({ page }) => {
+    const errors = await openBoardPage(page, { feature: "archive", tab: "archive", scenario: scene, theme });
+    const detail = page.locator(".ba-detail");
+    await page.getByRole("button", { name: /Intake through Orca automations/ }).first().click();
+    await expect(detail).toContainText(suffix === "-error" || suffix === "-retired" ? "automation log" : "UI check · 9 screenshots");
+    await detail.getByRole("tab", { name: "Decisions and checks" }).click();
+    const panel = detail.getByRole("tabpanel", { name: "Decisions and checks" });
+    await checkHistory(panel, suffix);
+    if (suffix === "-open-unavailable") await expect(panel.getByRole("button", { name: /Open screenshot: 1/ })).toBeDisabled();
+    await evidenceLook(panel, `archive-${scene}`, [...BOARD_WIDTHS, 560, 480, 400], theme);
+    if (suffix === "-error") {
+      await panel.getByRole("button", { name: "Retry" }).click();
+      await checkHistory(panel, "");
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const scene of ["evidence-none", "evidence-export", "evidence-export-fails", "evidence-reveal-unavailable"] as const) {
+  for (const theme of ["dark", "light"] as const) test(`Archive ${scene} ${theme}`, async ({ page }) => {
+    await withMediaHost(page, scene, async host => {
+      await openBoardPage(page, { feature: "archive", tab: "archive", scenario: scene, theme });
+      await page.getByRole("button", { name: /Intake through Orca automations/ }).first().click();
+      await page.getByRole("button", { name: "Export ▾" }).click();
+      const menu = page.getByRole("menu");
+      const item = menu.getByRole("menuitem", { name: "Screenshots (folder)", exact: true });
+      const disabled = scene === "evidence-none" || scene.endsWith("unavailable");
+      if (disabled) {
+        await expect(item).toBeDisabled();
+        await expect(menu).toContainText(scene === "evidence-none" ? "No screenshots were kept for this run." : "Opening the screenshots folder is unavailable on this Mac.");
+      } else await expect(item).toBeEnabled();
+      await evidenceLook(menu, `archive-${scene}`, BOARD_WIDTHS, theme);
+      if (!disabled) {
+        await item.click();
+        await expect(page.getByText(scene.endsWith("fails") ? "Finder could not reveal this folder." : "Opened the screenshots folder for R8B9E4100.")).toBeVisible();
+      }
+      expect(await evidenceCalls(page, "evidenceReveal")).toEqual(disabled ? [] : [{ runId: "R8B9E4100" }]);
+      if (scene.endsWith("unavailable")) {
+        expect(await host.request("api.evidenceReveal", { runId: "R8B9E4100" })).toMatchObject({ ok: false, error: expect.stringContaining("unavailable") });
+      }
+      expect(host.revealed).toEqual(disabled ? [] : [host.folder]);
+      expect(host.opened).toEqual([]);
+    });
+  });
+}
 
 type HarnessRequests = { __boardRequests: { name: string; input: { q?: string; cursor?: string; endedAfter?: string } }[] };
 async function archiveRequests(page: Page) {

@@ -28,6 +28,9 @@ export function fakeEvidence(scene) {
     },
     request(name, input) {
       if (/^api\.(evidence|runEvidence|archiveDetail|archiveRetention|boardActivity|openApprovalLink|approveCard|sendBackCard|openConductorPanel|settingsReview|cancelSettingsReview)/.test(name)) requests.push({ name, input });
+      if (window.__uiCheckWorker && ["api.openConductorPanel", "api.approvals", "api.openApprovalLink", "api.approveCard", "api.sendBackCard"].includes(name)) {
+        return window.__uiCheckWorker(name, input);
+      }
       if (window.__evidenceWorker && ["api.evidenceCapabilities", "api.evidenceOpen", "api.evidenceReveal"].includes(name)) {
         return window.__evidenceWorker(name, input);
       }

@@ -48,10 +48,12 @@ export async function evidenceHost(root: string, scene: string) {
   }).handlers;
   return {
     opened, revealed, folder: join(dir, "evidence", runId),
-    request(name: string, input: { runId: string; id: string }) {
+    request(name: string, input: { runId: string } | { runId: string; id: string }) {
       switch (name) {
         case "api.evidenceCapabilities": return api.evidenceCapabilities();
-        case "api.evidenceOpen": return api.evidenceOpen(input);
+        case "api.evidenceOpen":
+          if (!("id" in input)) throw new Error("Missing evidence ID.");
+          return api.evidenceOpen(input);
         case "api.evidenceReveal": return api.evidenceReveal(input);
         default: throw new Error(`Unknown evidence operation: ${name}`);
       }

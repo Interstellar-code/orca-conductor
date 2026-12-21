@@ -809,6 +809,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (!config.ok) return config;
             const { keepDays, keepAtLeast } = config.settings.archive;
             const limited = keepDays !== null;
+            if (window.__holdArchivePreview) await window.__holdArchivePreview(config.settings.archive.evidence ?? "keep");
             return { ok: true, keepDays, keepAtLeast, ...evidence.preview(config.settings.archive),
               ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? (evidence.archive ? 38000000 : 12000) : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,

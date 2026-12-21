@@ -120,7 +120,7 @@ const route = card({
   ] }, actions: [action("route", "Pick a route")],
 });
 
-const run = { id: "R8B9E4100", leadAgentId: "dark-mode-lead", team: "plan-build", round: 1, rounds: 1, progress: { done: 2, total: 4 } };
+const run = { id: "dark-mode", leadAgentId: "dark-mode-lead", team: "plan-build", round: 1, rounds: 1, progress: { done: 2, total: 4 } };
 const factoryUI = card({
   kind: "ui-check", item: item(52, "Dark mode: Settings › Appearance after T3"),
   where: { workstream: null, stage: null, text: "One-off run · tester" }, waitingSeconds: 180,
@@ -131,7 +131,7 @@ const factoryUI = card({
     { id: "E3", label: "3 · Label cut off", step: 3, failed: true, check: 1 },
   ], total: 12, recording: { id: "E4", seconds: 12 }, source: "Orca browser", failedStep: 3 },
   id: "ui-check:R8B9E4100:T3:1",
-  run, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],
+  run: { ...run, id: "R8B9E4100" }, links: [openReport], actions: [action("approve", "Pass it"), action("send-back", "Send back to the team", true)],
 });
 export const sidebarUI = card({
   ...factoryUI, title: "#138 Settings page layout", item: item(138, "Settings page layout"),
