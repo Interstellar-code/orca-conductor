@@ -1,0 +1,347 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { addTasks, claimPaths, createRun, endRun, upsertMember, waitingOn, type Run } from "../src/shared/collab";
+import { defaultFactorySettings, resolveM6Settings } from "../src/shared/factory-settings";
+import { TeamSchema } from "../src/shared/team";
+import type { OrcaAdapter } from "../src/worker/adapter";
+import { handleShim, initCollaboration } from "../src/worker/collab";
+import { CommandResults } from "../src/worker/command-results";
+import { CommandRunner } from "../src/worker/commands";
+import { createEvidenceStore, createUiCheck, type UiDecisionInput } from "../src/worker/evidence";
+import { Store } from "../src/worker/store";
+
+const id = "RDEADBEEF";
+const now = "2026-12-19T00:00:00.000Z";
+const projectId = "project";
+const visit = now;
+const grant = { operationId: "effect", consumer: "next-stage", visit };
+const source = { taskId: "T1", check: 1, resolutionGeneration: 1 };
+const command = { id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 1, scope: null, resultFile: true };
+
+async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boolean; dependent?: boolean } = {}) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ui-check-")));
+  const dir = join(root, "work");
+  let time = Date.parse(now);
+  const clock = () => time;
+  const settings = defaultFactorySettings();
+  settings.commands = [command];
+  settings.uitest = { ...resolveM6Settings(settings).uitest, testers: [
+    { kind: "command", id: "hidden", on: false }, { kind: "command", id: "removed", on: true },
+    { kind: "command", id: "verify", on: !!options.tester },
+  ] };
+  if (options.fallback) settings.decisions.uicheck = { fallback: options.fallback };
+  await mkdir(join(root, ".conductor"));
+  await writeFile(join(root, ".conductor/factory.json"), JSON.stringify({ version: 1, commands: settings.commands }));
+  const file = join(root, "shot.png");
+  await writeFile(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
+  const team = TeamSchema.parse({ version: 2, name: "Testing", mode: "team", lead: { agent: "omp" }, roles: [
+    { name: "qa", agent: "omp", ui: { on: true, testers: [options.tester ? "hidden" : "removed", "verify", "orca-browser"] } }, { name: "dev", agent: "omp" },
+  ] });
+  const adapter = { orca: { log: vi.fn(), host: { call: async () => ({}) } }, learnProfile: vi.fn(), noteWorking: vi.fn(),
+    listWorkspaces: async () => [], stateOf: () => null, send: async () => true } as unknown as OrcaAdapter;
+  const terminals = new Set<string>();
+  const host = {
+    runInTerminal: vi.fn(async (_cwd: string, line: string) => {
+      const token = line.match(/'([\da-f-]{36})'$/)![1];
+      terminals.add(token);
+      return token;
+    }),
+    terminalStatus: vi.fn(async (handle: string) => terminals.has(handle) ? { handle, verdict: "live", worktreePath: root, incarnationId: handle } : null),
+    terminalAlive: vi.fn(async () => true), readTerminal: vi.fn(async (handle: string) => [`[conductor:cmd:${handle}] exit 0`]),
+    closeTerminal: vi.fn(async (handle: string) => { terminals.delete(handle); }),
+  };
+  const app = { ensure: vi.fn(async () => ({ state: "not-managed" as const })), ready: () => true, release: vi.fn(), poll: vi.fn() };
+  const events = new Map<string, { action: string; data: Record<string, unknown> }>();
+  const recordOnce = vi.fn(async (operationId, event) => { events.set(operationId, event); return event; });
+  const advance = vi.fn();
+  const askDecision = vi.fn<NonNullable<Parameters<typeof createUiCheck>[0]["askDecision"]>>(async () => ({ answer: "undecided" as const }));
+  let store: Store;
+  let service: ReturnType<typeof createUiCheck>;
+  const evidence = createEvidenceStore({ root: dir, clock: () => new Date(time), log: vi.fn() });
+  async function restart() {
+    service?.stop();
+    store = new Store(dir);
+    await store.load();
+    initCollaboration(adapter, store, async session => ({ team: session.team, source: "fixture" }), "agent-team", undefined, undefined,
+      { settings: async () => ({ ok: true, settings }), isLimited: () => null, appendEvent: vi.fn() }, undefined, app, evidence);
+    const journal = new CommandResults(dir, clock, root);
+    service = createUiCheck({ store, evidence, clock, app, journal, commandRunner: new CommandRunner(host, clock, journal),
+      eventLog: { recordOnce }, settings: async () => ({ root, settings }), advance, askDecision, log: vi.fn() });
+  }
+  await restart();
+  onTestFinished(async () => { service.stop(); await rm(root, { force: true, recursive: true }); });
+  await store!.setLead({ terminalId: "lead", projectId, projectName: "Project", workspaceId: "ws", path: root,
+    team, source: { kind: "inline" }, mode: null, locked: "team", roles: [], brief: null, agentSessionId: null, createdAt: now, endedAt: null });
+  let run = createRun({ id, leadAgentId: "lead", workspaceId: "ws", mode: "team", title: "Test", now });
+  run.factoryVisit = { blockId: "stage", visitAt: visit };
+  await store!.setMember({ terminalId: "qa", leadTerminalId: "lead", role: "qa", agent: "omp", title: "qa", createdAt: now,
+    launchedFor: { runId: id, runCreatedAt: now, leadCreatedAt: now, launchId: "qa" }, uiLaunch: true });
+  run = upsertMember(run, { role: "qa", agentId: "qa", title: "qa", task: "Test" }, now);
+  await store!.create(addTasks(run, [{ title: "Page", role: "qa", files: ["page"] },
+    ...options.dependent ? [{ title: "Next", role: "dev", after: ["T1"] }] : []], "lead", now).run);
+  const request = (tool: string, input: unknown) => handleShim({ command: tool, input, terminalId: "qa", workspaceId: "ws", cwd: root, userDataPath: null });
+  const current = () => store.get(id)!;
+  const claim = async () => {
+    const reply = await request("task", { action: "claim", id: "T1" });
+    expect(reply.isError, reply.text).toBe(false);
+    return current().tasks[0].uiAssignment!.binding;
+  };
+  const add = (attempt: string, label: string, failed = false) => request("evidence", { action: "add", file, label, step: 2, failed, attempt });
+  const done = (attempt: string) => request("task", { action: "done", id: "T1", attempt, result: "private result" });
+  const complete = async () => {
+    const binding = await claim();
+    expect((await done(binding)).text).toBe("T1 is done and waits for a UI check. End your turn.");
+    return binding;
+  };
+  const card = async () => (await service.uiCheckCards(projectId))[0];
+  const owner = async (verdict: "pass" | "send-back", operationId: string, expectedRevision?: string) => service.resolveUiCheck({
+    verdict, operationId, note: "Fix the menu", runId: id, taskId: "T1", expectedRevision: expectedRevision ?? (await card()).revision });
+  return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner,
+    restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, tick: (ms: number) => { time += ms; } };
+}
+
+it("stores the hold before returning, resumes once after restart and sends only bounded evidence fields", async () => {
+  const f = await fixture({ dependent: true });
+  const observed: Run[] = [];
+  f.store.onChange = () => observed.push(f.current());
+  const first = await f.complete();
+  expect(observed.filter(run => run.tasks[0].state === "done").map(run => run.tasks[0].uiCheck?.state)).toEqual(["waiting"]);
+  expect(await f.card()).toBeUndefined();
+  expect(waitingOn(f.current(), f.current().tasks[1])).toEqual(["T1"]);
+  expect((await f.add(first, "Page", true)).isError).toBe(false);
+  await f.restart();
+  await f.service.recover(id);
+  const input: UiDecisionInput = { runId: id, ...source, rule: "undecided", point: "uicheck", evidence: [{ label: "Page", step: 2, failed: true }] };
+  expect(f.askDecision).toHaveBeenCalledWith(input);
+  expect(await f.card()).toMatchObject({ failedStep: 2, check: 1, evidence: { total: 1 } });
+  const revision = (await f.card()).revision;
+  const answer = await f.owner("send-back", "owner", revision);
+  expect(await f.owner("send-back", "owner", revision)).toEqual(answer);
+  await expect(f.owner("pass", "other", revision)).rejects.toThrow("already answered");
+  expect(f.current().tasks[0]).toMatchObject({ state: "todo", feedback: "Fix the menu", uiReserved: 2 });
+  expect(f.current().posts.at(-1)).toMatchObject({ to: ["qa"], text: "Fix the menu" });
+  expect(f.service.evidenceVerdict(id)).toBe("fail");
+  await f.complete();
+  await f.service.recover(id);
+  expect(f.askDecision.mock.calls[1][0]).toMatchObject({ check: 2, evidence: [] });
+  await f.owner("pass", "second");
+  await f.service.recover(id);
+  expect(f.service.evidenceVerdict(id)).toBe("pass");
+  expect(f.advance).toHaveBeenCalledTimes(2);
+  expect(waitingOn(f.current(), f.current().tasks[1])).toEqual([]);
+  expect([...f.events.values()].filter(e => e.action === "ui-check-waiting")).toHaveLength(2);
+});
+
+it.each(["hold", "escalate"] as const)("keeps %s off the owner card source", async fallback => {
+  const f = await fixture({ fallback });
+  await f.complete();
+  await f.service.recover(id);
+  expect(f.current().tasks[0].uiCheck?.effective).toBe(fallback);
+  expect(await f.card()).toBeUndefined();
+  expect(f.service.evidenceVerdict(id)).toBe("waiting");
+});
+
+it.each(["success", "failure", "late image", "timeout"])("executes one exit-only tester across recovery: %s", async scenario => {
+  const f = await fixture({ tester: true });
+  const binding = await f.complete();
+  f.host.readTerminal.mockImplementationOnce(async token => [`[conductor:cmd:${token}] started`]);
+  await f.service.recover(id);
+  expect(await f.card()).toBeUndefined();
+  await f.restart();
+  if (scenario === "failure") f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit 2`]);
+  if (scenario === "timeout") f.tick(61000);
+  if (scenario === "late image") {
+    f.host.closeTerminal.mockImplementationOnce(async token => {
+      expect((await f.add(binding, "Failed step", true)).isError).toBe(false);
+      f.terminals.delete(token);
+    });
+  }
+  await f.service.recover(id);
+  expect(f.host.runInTerminal).toHaveBeenCalledOnce();
+  expect(f.terminals.size).toBe(0);
+  if (scenario === "success") {
+    expect(f.service.evidenceVerdict(id)).toBe("pass");
+    expect(f.askDecision).not.toHaveBeenCalled();
+    expect([...f.events.values()]).toMatchObject([{ action: "ui-check-auto-passed", data: { screenshotCount: 0 } }]);
+  } else {
+    expect(await f.card()).toMatchObject({ check: 1 });
+    expect(f.askDecision).toHaveBeenCalledOnce();
+  }
+});
+
+it.each(["doing", "waiting", "resolved"])("retires a %s successor durably and never retargets the old member requests", async state => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  const first = await f.complete();
+  await f.service.recover(id);
+  const second = await f.claim();
+  await f.add(second, "one");
+  await f.add(second, "two");
+  await f.store.mutate(id, run => claimPaths(run, "qa", ["unrelated"], now).run);
+  if (state !== "doing") {
+    await f.done(second);
+    await f.service.recover(id);
+    if (state === "resolved") await f.owner("pass", "pass-2");
+  }
+  const calls = f.askDecision.mock.calls.length;
+  await f.service.beginUiUndo(id, "D1", "undo");
+  expect(f.current().claims.map(row => row.path)).toEqual(["unrelated"]);
+  expect(await f.card()).toBeUndefined();
+  await f.restart();
+  await f.service.recover(id);
+  expect(f.askDecision).toHaveBeenCalledTimes(calls);
+  expect(f.current().tasks[0]).toMatchObject({ owner: "qa", state: "done", uiHighWater: 2, uiAssignment: { addOnly: true },
+    uiCheck: { check: 1, state: "waiting", undoneResolution: { decisionId: "D1", resolutionGeneration: 1 } } });
+  const stale = async () => {
+    for (const binding of [first, second]) {
+      expect((await f.done(binding)).isError).toBe(true);
+      expect((await f.add(binding, "stale")).isError).toBe(true);
+    }
+  };
+  await stale();
+  await f.owner("send-back", "retry");
+  const third = await f.claim();
+  await f.restart();
+  await stale();
+  expect(f.current().tasks[0].uiAssignment?.check).toBe(3);
+  await f.add(third, "clean");
+  await f.done(third);
+  await f.service.recover(id);
+  await f.owner("pass", "pass-3");
+  await f.service.recover(id);
+  expect(f.current().tasks[0].completionRevision).toBe(state === "doing" ? 2 : 3);
+  expect(f.current().uiLedger?.attempts).toContainEqual(expect.objectContaining({ check: 2, retired: true }));
+  expect((await f.evidence.list(id)).map(row => row.check)).toEqual([2, 2, 3]);
+  const terminal = [...f.events.values()].filter(row => row.action === "ui-check-passed");
+  expect(terminal.map(row => row.data.screenshotCount)).toEqual(state === "resolved" ? [2, 1] : [1]);
+});
+
+it.each([true, false])("serializes linked release and Undo against a Jev Pass, grant first: %s", async grantFirst => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValue({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  const release = () => f.service.commitUiRelease(id, [source], grant);
+  const undo = () => f.service.beginUiUndo(id, "D1", "undo");
+  if (grantFirst) {
+    await release();
+    await f.restart();
+    await expect(undo()).rejects.toThrow("downstream-released");
+    expect(f.current().uiLedger?.resolutions[0].release).toEqual(grant);
+  } else {
+    await undo();
+    await f.restart();
+    await expect(release()).rejects.toThrow("Stale");
+    await f.service.recover(id);
+    await f.owner("pass", "re-pass");
+    await expect(release()).rejects.toThrow();
+    expect(f.current().uiLedger?.resolutions.map(row => row.resolutionGeneration)).toEqual([1, 2]);
+  }
+});
+
+it("persists every contributing pass at a delayed join before the ready task can be claimed", async () => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.store.mutate(id, run => addTasks(run, [{ title: "Other", role: "qa" }, { title: "Join", role: "dev", after: ["T1", "T2"] }], "lead", now).run);
+  expect(f.current().uiLedger?.resolutions[0].release).toBeUndefined();
+  await f.store.mutate(id, run => ({ ...run, tasks: run.tasks.map(task => task.id === "T2" ? { ...task, state: "done" } : task) }));
+  await f.restart();
+  await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("downstream-released");
+  expect(f.current().uiLedger?.resolutions[0].release?.consumer).toBe("ready:T3");
+});
+
+it("retries a transient append without a restart or a second answer", async () => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValue({ answer: "pass", decisionId: "D1" });
+  f.recordOnce.mockRejectedValueOnce(new Error("disk busy"));
+  f.store.onChange = runId => { if (runId) f.service.schedule(runId); };
+  await f.complete();
+  await vi.waitFor(() => expect(f.current().uiLedger?.outbox).toEqual([]), { timeout: 3000 });
+  expect(f.askDecision).toHaveBeenCalledOnce();
+  expect(f.recordOnce).toHaveBeenCalledTimes(2);
+  expect(f.recordOnce.mock.calls[0]).toEqual(f.recordOnce.mock.calls[1]);
+});
+
+it.each(["manual", "round", "role", "immediate"] as const)("makes a %s grant sticky even after the consumer fails", async kind => {
+  const f = await fixture({ dependent: kind === "immediate" });
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  if (kind === "round") await f.store.mutate(id, run => ({ ...run, round: run.round + 1 }));
+  if (kind === "role") await f.store.mutate(id, run => addTasks({ ...run, roleStart: { dev: { kind: "after", roles: ["qa"], result: "done" } },
+    members: run.members.map(member => ({ ...member, state: "done" })) }, [{ title: "Next", role: "dev" }], "lead", now).run);
+  if (kind === "manual") await f.store.mutate(id, run => {
+    const next = addTasks(run, [{ title: "Next", role: "qa", after: ["T1"] }], "lead", now).run;
+    return { ...next, tasks: next.tasks.map(task => task.id === "T2" ? { ...task, state: "doing", owner: "qa" } : task) };
+  });
+  await f.store.mutate(id, run => ({ ...run, tasks: run.tasks.map(task => task.id === "T2" ? { ...task, state: "dropped" } : task) }));
+  await f.restart();
+  await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("downstream-released");
+  expect(f.current().uiLedger?.resolutions[0].release?.operationId).toBeTruthy();
+});
+
+it.each([true, false])("fences an earlier Jev send-back against a later pass, grant first: %s", async grantFirst => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.complete();
+  await f.service.recover(id);
+  await f.owner("pass", "pass-2");
+  const release = () => f.service.commitUiRelease(id, [{ ...source, check: 2 }], grant);
+  const undo = () => f.service.beginUiUndo(id, "D1", "undo");
+  const [winner, loser] = await Promise.allSettled(grantFirst ? [release(), undo()] : [undo(), release()]);
+  expect(winner.status).toBe("fulfilled");
+  expect(loser.status).toBe("rejected");
+  await f.restart();
+  await f.service.recover(id);
+  expect(f.current().tasks[0].uiCheck).toMatchObject(grantFirst ? { check: 2, state: "passed" } : { check: 1, state: "waiting" });
+  expect(f.current().uiLedger?.resolutions).toHaveLength(2);
+});
+
+it("retains a retiring live successor through failed stop, restart and positive cleanup", async () => {
+  const f = await fixture({ tester: true });
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit 2`]);
+  f.askDecision.mockResolvedValueOnce({ answer: "send-back", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.complete();
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] started`]);
+  await f.service.recover(id);
+  await f.service.beginUiUndo(id, "D1", "undo");
+  f.host.closeTerminal.mockImplementationOnce(async () => {});
+  await expect(f.service.finishUiUndo(id, "undo")).rejects.toThrow("unconfirmed");
+  expect(await f.card()).toBeUndefined();
+  expect(f.terminals.size).toBe(1);
+  await f.restart();
+  await f.service.recover(id);
+  expect(await f.card()).toMatchObject({ check: 1 });
+  expect(f.terminals.size).toBe(0);
+  expect(f.host.runInTerminal).toHaveBeenCalledTimes(2);
+  expect(f.askDecision).toHaveBeenCalledOnce();
+});
+
+it("blocks archive on append failure and replays the saved terminal count once after restart", async () => {
+  const f = await fixture();
+  const binding = await f.complete();
+  await f.service.recover(id);
+  await f.add(binding, "late");
+  await f.service.recover(id);
+  await f.owner("pass", "pass");
+  f.service.stop();
+  f.recordOnce.mockRejectedValueOnce(new Error("disk full"));
+  await expect(f.service.recover(id)).rejects.toThrow("disk full");
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  await expect(f.store.archiveRun(id)).rejects.toThrow("pending UI");
+  await f.evidence.removeRun(id);
+  await f.restart();
+  await f.service.recover(id);
+  await f.service.recover(id);
+  expect([...f.events.values()].filter(row => row.action === "ui-check-passed")).toMatchObject([{ data: { screenshotCount: 1 } }]);
+  await f.store.archiveRun(id);
+  expect(f.store.get(id)).toBeUndefined();
+});

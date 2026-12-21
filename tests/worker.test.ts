@@ -3363,8 +3363,8 @@ describe("members that ride Orca's orchestration", () => {
     const run = await memberRun("term_reservation");
     await store.mutate(run.id, (current) => addTasks(updateMember(current, "term_reservation", { state: "done" }, new Date().toISOString()), [{ title: "Work", role: "writer" }], "lead", new Date().toISOString()).run);
     const mutate = store.mutate.bind(store);
-    vi.spyOn(store, "mutate").mockImplementation((id, change, options) => mutate(id, (current) => {
-      const next = change(current);
+    vi.spyOn(store, "mutate").mockImplementation((id, change, options) => mutate(id, async (current) => {
+      const next = await change(current);
       if (next.tasks.some((task) => task.state === "doing")) throw new Error("disk full");
       return next;
     }, options));

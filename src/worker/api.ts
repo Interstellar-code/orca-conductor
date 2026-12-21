@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import type { ActivityQuery, ArchiveRow } from "../shared/board-views";
-import { excerpt, stopSummary, taskOf, type PendingBrief, type Run } from "../shared/collab";
+import { excerpt, openTasks, stopSummary, waitingOn, type PendingBrief, type Run } from "../shared/collab";
 import { resolveDecisionPoints, resolveM6Settings, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { uiTestView } from "./board-uitest";
 import { escalationWhy, reworkState } from "../shared/gates";
@@ -169,7 +169,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
         limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
         skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
     postCount: run.posts.length,
     claims: run.claims.map((claim) => ({ role: claim.role, path: claim.path || "." })),
@@ -214,7 +214,7 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
         limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
         skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
     claims: run.claims.map((claim) => ({ ...claim, path: claim.path || "." })),
     events: run.events,
@@ -1686,7 +1686,7 @@ export function createApi(deps: ApiDeps) {
         const fixed = original.team.roles.map(({ name }) => name);
         const available = new Map([...fixed, ...original.roles.map(({ name }) => name), ...original.team.candidates.map(({ name }) => name)]
           .map(name => [name.toLowerCase(), name]));
-        const remaining = run.tasks.filter(({ state }) => state !== "done" && state !== "dropped");
+        const remaining = openTasks(run);
         const positions = new Map(remaining.map(({ id }, index) => [id, index + 1]));
         const tasks = remaining.map(({ title, detail, role, files, deps }) => ({
           title, detail, files, role: role ? available.get(role.toLowerCase()) ?? null : null,

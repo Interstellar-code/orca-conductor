@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { openRole, roleResult, stuckRoles } from "../src/shared/role-start";
+import { checksPass } from "../src/shared/exit-checks";
 import {
   addPost, addTasks, assignTasks, claimTask, completeTask, createRun, deriveOutcome, dispatchPlan, endRun, finishMember, inboxOf, inboxText, leadInbox, markInbox,
   markPlansNotified, MAX_DISPATCHES, mayTake, nextStep, normalizeRun, pendingPlans, rejectTask, releaseTask, retireRole, reviewPlan, runFinished, startRound,
@@ -32,6 +34,31 @@ it("withholds UI assignments including unassigned work and subsequent rounds unt
   const finished = { ...run, tasks: [], rounds: 2 };
   expect(nextStep(finished, { mayDispatch })).toEqual({ kind: "none" });
   expect(nextStep(finished)).toMatchObject({ kind: "next-round" });
+});
+
+it("holds an atomic UI completion across every dependency, close, role and lead transition", () => {
+  let run = claimTask(team(), "a", "T1", T).run;
+  run.tasks[0].uiAssignment = { binding: "private", launchId: "launch", member: "a", generation: 1, check: 1 };
+  run.roleStart = { ui: { kind: "after", roles: ["api"], result: "done" } };
+  run.tasks = run.tasks.slice(0, 2);
+  run.tasks[1].role = "ui";
+  run = idle(completeTask(run, "a", "T1", "result", T, "pass").run, "a", "u");
+  expect(run.tasks[0]).toMatchObject({ state: "done", uiCheck: { state: "waiting", check: 1, since: T } });
+  expect(taskReady(run, run.tasks[1])).toBe(false);
+  expect(roleResult(run, "api")).toBe("pending");
+  expect(openRole(run)("ui")).toBe(false);
+  expect(stuckRoles(run)).toEqual([]);
+  expect(deriveOutcome(run)).not.toBe("done");
+  expect(nextStep(run)).toEqual({ kind: "none" });
+  expect(runFinished(run)).toBe(false);
+  expect(checksPass({ ...run, status: "closed", endReason: "lead-closed", outcome: "done" }).result).toBe("fail");
+  expect(acceptTasks(run, ["T1"], T).errors).not.toEqual([]);
+  expect(rejectTask(run, "T1", "do again", T).error).toMatch(/UI check/);
+  for (const state of ["todo", "dropped"] as const) {
+    expect(updateTasks(run, [{ id: "T1", state }], T).run).toBe(run);
+  }
+  run.tasks[0].uiCheck!.state = "passed";
+  expect(nextStep(run)).toMatchObject({ kind: "dispatch", assignments: [{ taskId: "T2" }] });
 });
 
 describe("usage limit transitions", () => {

@@ -51,6 +51,8 @@ import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
 import { defaultFactorySettings, FactorySettingsSchema, resolveM6Settings } from "../shared/factory-settings";
 import { createAppUnderTest, probeApp } from "./app-under-test";
+import { createEvidenceStore, createUiCheck } from "./evidence";
+import { uiPending } from "../shared/evidence";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
@@ -985,15 +987,20 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const config = await readFactorySettings(selected.root);
     return config.ok ? { ok: true, settings: config.settings } : { ok: false, message: `${config.error.path}: ${config.error.message}` };
   }
+  const uiSettings = async (projectId: string) => {
+    const project = await factoryRoot(adapter, { projectId });
+    if (!project.ok) throw new Error(project.error.message);
+    const config = await readFactorySettings(project.root);
+    if (!config.ok) throw new Error(config.error.message);
+    return { root: project.root, settings: config.settings };
+  };
+  const evidence = createEvidenceStore({ root: store.dir, clock: () => new Date(), log: message => orca.log(message) });
   const uiApp = createAppUnderTest({
     commandRunner: commands, journal: commandResults, eventLog: factoryWriter, store, clock: Date.now, probe: probeApp,
     log: message => orca.log(message), resume: advance,
     async settings(projectId) {
-      const project = await factoryRoot(adapter, { projectId });
-      if (!project.ok) throw new Error(project.error.message);
-      const config = await readFactorySettings(project.root);
-      if (!config.ok) throw new Error(config.error.message);
-      return { root: project.root, app: resolveM6Settings(config.settings).uitest.app };
+      const { root, settings } = await uiSettings(projectId);
+      return { root, app: resolveM6Settings(settings).uitest.app };
     },
     async closed(run) {
       if (!run.itemId) return false;
@@ -1004,6 +1011,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         || !!run.factoryVisit && (visit?.at !== run.factoryVisit.visitAt || visit.stage !== run.factoryVisit.blockId);
     },
   });
+  const uiChecks = createUiCheck({ store, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
+    commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store.lead(run.leadAgentId);
@@ -1014,7 +1023,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
-  }, skillsScan.snapshot, uiApp);
+  }, skillsScan.snapshot, uiApp, evidence);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;
@@ -1332,9 +1341,11 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     if (!runId) return;
     const run = store.get(runId);
     const projectId = run && (run.projectId ?? store.lead(run.leadAgentId)?.projectId);
-    if (projectId && run?.status === "closed") void uiApp.release(projectId, runId).catch(reportUi);
+    uiChecks.schedule(runId);
+    if (projectId && run?.status === "closed" && !uiPending(run)) void uiApp.release(projectId, runId).catch(reportUi);
   };
   const recoverUi = async () => {
+    for (const run of store.allRuns()) uiChecks.schedule(run.id);
     await uiApp.poll();
     for (const run of store.activeRuns()) {
       if (run.initialStaffing?.some(role => store.lead(run.leadAgentId)?.team.roles.some(spec => spec.name === role && spec.ui?.on))) {
@@ -1494,6 +1505,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopLimitListener();
       stopLimitTick();
       stopUiTick();
+      uiChecks.stop();
       stopRunCommandsTick();
       limits.stop();
       reviews.stop();

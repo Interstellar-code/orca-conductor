@@ -31,7 +31,8 @@ import { defaultFactorySettings, resolveM6Settings, type FactorySettings } from 
 import { capabilityPlan } from "../shared/capabilities";
 import { capabilityCatalog } from "./capability-catalog";
 import { uiAdded, type UiTestSettings } from "../shared/uitest";
-import { evidenceInput, EVIDENCE_USAGE } from "../shared/evidence";
+import { evidenceInput, EVIDENCE_USAGE, uiLedger } from "../shared/evidence";
+import { uiBlocked } from "../shared/role-start";
 import { createEvidenceStore, type EvidenceStore } from "./evidence";
 import type { AppUnderTest } from "./app-under-test";
 import { randomUUID } from "node:crypto";
@@ -140,11 +141,12 @@ const scopedChatMisses = new Map<string, number>();
 const closingLeads = new Set<string>();
 
 export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team",
-  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan, app?: AppUnderTest): void {
+  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan,
+  app?: AppUnderTest, evidenceStore?: EvidenceStore): void {
   uiApp = app;
   adapterRef = adapter;
   store = runs;
-  evidence = createEvidenceStore({ root: runs.dir, clock: () => new Date(), log: message => adapter.orca.log(message) });
+  evidence = evidenceStore ?? createEvidenceStore({ root: runs.dir, clock: () => new Date(), log: message => adapter.orca.log(message) });
   readTeamRef = readTeam;
   approvalKickoff = approvals;
   memberLimits = limits;
@@ -447,8 +449,8 @@ function bindUiAssignments(before: Run, after: Run): Run {
       return { ...task, uiAssignment: undefined };
     }
     changed = true;
-    const check = (task.uiHighWater ?? 0) + 1;
-    return { ...task, uiHighWater: check, uiAssignment: { binding: randomUUID(), member: task.owner,
+    const check = task.uiReserved ?? (task.uiHighWater ?? 0) + 1;
+    return { ...task, uiHighWater: check, uiReserved: undefined, uiAssignment: { binding: randomUUID(), member: task.owner,
       launchId: member.launchId, generation: (task.uiAssignment?.generation ?? 0) + 1, check } };
   });
   return changed ? { ...after, tasks } : after;
@@ -457,7 +459,8 @@ function bindUiAssignments(before: Run, after: Run): Run {
 function boundUiTask(run: Run, agentId: string, binding: string | undefined) {
   const member = uiMember(run, agentId);
   if (!member || !binding || run.mode !== "team" || run.status !== "active" || run.stop) return;
-  return run.tasks.find(task => task.state === "doing" && task.owner === agentId && task.uiAssignment?.member === agentId
+  return run.tasks.find(task => !task.uiRetiring && (task.state === "doing" || (task.uiCheck?.state === "waiting"
+    && task.uiCheck.check === task.uiAssignment?.check)) && task.owner === agentId && task.uiAssignment?.member === agentId
     && task.uiAssignment.launchId === member.launchId && task.uiAssignment.binding === binding
     && (!task.role || (key(task.role) === key(member.role) && servesRole(run, member.role, task.role))));
 }
@@ -492,7 +495,14 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
 async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<
   Pick<RunMember, "agentId" | "title" | "skills" | "skillsMissing"> & { continued: boolean; surface: Surface; note: string | null }> {
   const leadId = run.leadAgentId;
-  const valid = () => admitsAgentWork(run, ctx.lead) && (!spec.ui?.on || !!uiApp?.ready(run.id));
+  const valid = () => {
+    const current = store.get(run.id);
+    if (!current || !admitsAgentWork(run, ctx.lead) || (spec.ui?.on && !uiApp?.ready(run.id))) return false;
+    if (current.mode !== "team" || !current.uiLedger) return true;
+    if (current.uiLedger.undo || !openRole(current)(spec.name)) return false;
+    return run.tasks.every(task => !task.uiCheck || task.uiCheck.state !== "passed" ||
+      taskOf(current, task.id)?.uiCheck === task.uiCheck);
+  };
   if (spec.ui?.on && run.mode !== "team") {
     const blocked = await uiReadiness(run);
     if (blocked) throw new Error(blocked);
@@ -830,7 +840,8 @@ async function memberTurnEnded(terminalId: string, member: RunMember): Promise<{
 }
 
 const factoryStaffingInFlight = (run: Run) => Boolean(run.itemId) && isStaffing(run.id);
-const canEndRun = (run: Run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
+const canEndRun = (run: Run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && !run.tasks.some(uiBlocked)
+  && (run.members.length === 0 || roundComplete(run));
 
 function admitsAgentWork(run: Run, lead: LeadSession): boolean {
   const latest = store.get(run.id);
@@ -2283,6 +2294,10 @@ async function withLeadMail(leadId: string, result: Result): Promise<Result> {
 async function withMail(runId: string, agentId: string, result: Result): Promise<Result> {
   const run = store.get(runId);
   if (!run || memberLimitPending(memberOf(run, agentId)) || (memberOf(run, agentId)?.retired && memberOf(run, agentId)?.limit)) return result;
+  const restored = run.tasks.filter(task => task.uiAssignment?.addOnly && task.uiCheck?.state === "waiting"
+    && boundUiTask(run, agentId, task.uiAssignment.binding) === task);
+  if (restored.length) result = { ...result, text: [result.text, ...restored.map(task =>
+    `${task.id} was restored for owner review. Add evidence only. UI attempt binding: ${task.uiAssignment!.binding}`)].join("\n") };
   const mail = inboxOf(run, agentId);
   const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId);
   if (!mail.length && !verdicts.length) return result;
@@ -2326,11 +2341,11 @@ function nextStepPending(run: Run): boolean {
 }
 
 /** The caller's team run; a member that is idle in the run's view but calls a tool is in a turn, so it is marked working. */
-async function memberTeamRun(agentId: string): Promise<{ run: Run; member: RunMember } | null> {
+async function memberTeamRun(agentId: string, touch = true): Promise<{ run: Run; member: RunMember } | null> {
   const found = store.memberRun(agentId);
   const seen = found ? memberOf(found, agentId) : undefined;
   if (!found || !seen || found.mode !== "team") return null;
-  const run = seen.state === "done" && !seen.retired && !memberLimitPending(seen)
+  const run = touch && seen.state === "done" && !seen.retired && !memberLimitPending(seen)
     ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId)) ? current : touchMember(current, agentId, now()))
     : found;
   return { run, member: memberOf(run, agentId)! };
@@ -3457,15 +3472,27 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const projectId = run.projectId ?? lead?.projectId;
       if (!projectId || !lead) return fail("Could not resolve the project for UI testing.");
       const publish = await evidence.stage(input, lead.path);
-      return store.withActiveRun(run.id, async current => {
+      let added: string | undefined;
+      await store.mutate(run.id, async current => {
         const task = boundUiTask(current, agent.id, input.attempt);
         const member = uiMember(current, agent.id);
         if (!task?.uiAssignment || !member || !uiApp?.ready(current.id) || current.createdAt !== run.createdAt
-          || store.lead(current.leadAgentId)?.path !== lead.path) return fail(staleUi);
+          || store.lead(current.leadAgentId)?.path !== lead.path) return current;
         const item = await publish({ projectId, runId: run.id, taskId: task.id, check: task.uiAssignment.check,
           role: member.role, worktree: lead.path, settings });
-        return ok(`Evidence added: ${item.id}`);
+        added = item.id;
+        const ledger = uiLedger(current);
+        const operationId = `evidence-added:${run.id}:${item.id}`;
+        if (ledger.outbox.some(entry => entry.operationId === operationId) || current.evidencePublished?.includes(item.id)) return current;
+        const intent = { operationId, at: item.addedAt, event: { projectId, runId: current.id, itemId: current.itemId,
+          kind: "team", action: "evidence-added", actor: member.role, text: `Evidence added: ${item.label}`,
+          data: { taskId: task.id, check: item.check } } } as const;
+        const tasks = task.uiCheck ? current.tasks.map(row => row === task && row.uiCheck
+          ? { ...row, uiCheck: { ...row.uiCheck, evidenceCount: row.uiCheck.evidenceCount + 1 } } : row) : current.tasks;
+        return { ...current, tasks, evidencePublished: [...current.evidencePublished ?? [], item.id],
+          uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
       });
+      return added ? ok(`Evidence added: ${added}`) : fail(staleUi);
     },
   });
 
@@ -3489,14 +3516,17 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     }),
     async execute(input, { agent }) {
       await store.load();
-      const found = await memberTeamRun(agent.id);
+      const found = await memberTeamRun(agent.id, input.action !== "done" || (!input.attempt && !store.member(agent.id)?.uiLaunch));
       if (!found) return fail(notInTeam);
       const { member } = found;
       const runId = found.run.id;
       const need = (value: string | undefined, what: string) => (value?.trim() ? null : `Give ${what}.`);
       if ((input.action === "claim" || input.action === "done") && store.member(agent.id)?.uiLaunch) {
         if (!uiMember(found.run, agent.id)) return fail(noUi);
-        if (input.action === "done" && boundUiTask(found.run, agent.id, input.attempt)?.id !== input.id?.toUpperCase()) return fail(staleUi);
+        if (input.action === "done") {
+          const bound = boundUiTask(found.run, agent.id, input.attempt);
+          if (!bound || bound.state !== "doing" || bound.id !== input.id?.toUpperCase()) return fail(staleUi);
+        }
         const blocked = await uiReadiness(found.run, agent.id);
         if (blocked) return fail(blocked);
       }
@@ -3529,22 +3559,26 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
       } else if (input.action === "done") {
         error = need(input.id, "the task id") ?? need(input.result, "a result: what you changed and how you checked it") ?? undefined;
-        if (!error) await store.mutate(runId, (current) => {
+        let held = false;
+        if (!error) await store.mutate(runId, async (current) => {
           if (memberLimitPending(memberOf(current, agent.id))) {
             error = LIMIT_CLAIMS_HELD;
             return current;
           }
           const owned = taskOf(current, input.id!);
           if (owned?.uiAssignment || store.member(agent.id)?.uiLaunch || input.attempt !== undefined) {
-            if (!owned || !uiApp?.ready(current.id) || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
+            if (!owned || owned.state !== "doing" || !uiApp?.ready(current.id) || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
               error = staleUi;
               return current;
             }
           }
-          const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict);
+          const count = owned?.uiAssignment ? (await evidence.list(runId)).filter(item => item.taskId === owned.id && item.check === owned.uiAssignment!.check).length : 0;
+          const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict, count);
           error = result.error;
-          return noteRoleVerdict(result.run, result.task);
+          held = !!result.task?.uiCheck;
+          return held ? result.run : noteRoleVerdict(result.run, result.task);
         });
+        if (held) return ok(`${input.id!.toUpperCase()} is done and waits for a UI check. End your turn.`);
         if (!error) {
           const run = store.get(runId)!;
           const ready = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);

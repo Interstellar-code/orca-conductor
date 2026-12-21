@@ -1,9 +1,10 @@
 // The state of one collaboration run: the request the lead hands to members, the members working on it and, in team
 // mode, the shared board. Pure functions only, so the daemon handlers and the tests share them.
 import type { RunEvent } from "./flow";
+import type { UiCheck, UiLedger } from "./evidence";
 import { LEGACY_MESSAGE_PREFIX, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, type CollabMode } from "./modes";
 import type { PlanSignals } from "./plan-signals";
-import { openRole, roleGate, stuckRoles } from "./role-start";
+import { openRole, roleGate, stuckRoles, taskSettled, uiBlocked } from "./role-start";
 import { startSummary, type Start } from "./team";
 import { cutText } from "./text";
 
@@ -149,6 +150,9 @@ export interface BoardTask {
   /** Increments whenever this task transitions to done. */
   completionRevision?: number;
   uiHighWater?: number;
+  uiReserved?: number;
+  uiCheck?: UiCheck;
+  uiRetiring?: boolean;
   uiAssignment?: { binding: string; member: string; launchId: string; generation: number; check: number; addOnly?: boolean };
   /** In a run with plan approval: the owner's plan and the lead's verdict. */
   plan: TaskPlan | null;
@@ -298,6 +302,8 @@ export interface PlanVoteIntent {
 }
 
 export interface Run extends Omit<FactoryRunLink, "itemId"> {
+  uiLedger?: UiLedger;
+  evidencePublished?: string[];
   roleStart?: Record<string, Start>;
   startReleased?: string[];
   startChecks?: Record<string, { state: "running" | "pass" | "fail" | "unclear"; tries: number; at: string; token?: string; detail: string; boardSeq: number }>;
@@ -499,7 +505,7 @@ export function deriveOutcome(run: Run): RunOutcome {
       failed ||= task.result.startsWith("failed:");
     } else {
       counted += 1;
-      if (task.state === "done") done += 1;
+      if (taskSettled(task)) done += 1;
     }
   }
   if (done > 0) return done === counted ? "done" : "partial";
@@ -618,7 +624,7 @@ export function taskNeedsLimitReassignment(run: Run, task: BoardTask): boolean {
 
 /** No member is still working on the current round or batch. */
 export function roundComplete(run: Run): boolean {
-  return run.members.length > 0 && !run.members.some((member) => busy(member) || memberLimitPending(member));
+  return run.members.length > 0 && !run.tasks.some(uiBlocked) && !run.members.some((member) => busy(member) || memberLimitPending(member));
 }
 
 /** Every member finished the run's last round or batch and no open task is waiting for an idle member; a follow-up may still reopen it. */
@@ -632,7 +638,7 @@ export function workingMembers(run: Run): RunMember[] {
 
 /** Tasks still to do: open, or being done. */
 export function openTasks(run: Run): BoardTask[] {
-  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+  return run.tasks.filter(task => !taskSettled(task));
 }
 
 /** A task that stays with its owner whatever its turn does: its plan waits for the lead, or the verdict hasn't reached it yet. */
@@ -858,12 +864,44 @@ export function taskOf(run: Run, id: string): BoardTask | undefined {
 
 /** The dependencies of a task that are not done yet; a dependency the lead dropped no longer holds it back. */
 export function waitingOn(run: Run, task: BoardTask): string[] {
-  return task.deps.filter((dep) => { const state = taskOf(run, dep)?.state; return state !== "done" && state !== "dropped"; });
+  return task.deps.filter(dep => !taskSettled(taskOf(run, dep)));
+}
+
+/** A grant is sticky. A read or a close does not authorize a consumer. */
+export function grantUiWork(before: Run, run: Run): Run {
+  const ledger = run.uiLedger;
+  if (!ledger?.resolutions.length || run.status !== "active" || run.stop) return run;
+  const gate = openRole(run);
+  const oldGate = openRole(before);
+  let changed = false;
+  const resolutions = ledger.resolutions.map(row => {
+    if (row.verdict !== "pass" || row.release || row.undone) return row;
+    const source = taskOf(run, row.taskId);
+    if (!source || source.uiRetiring || source.uiCheck?.state !== "passed" || source.uiCheck.check !== row.check
+      || source.uiCheck.resolutionGeneration !== row.resolutionGeneration) return row;
+    let consumer = run.round > before.round ? `round:${run.round}` : "";
+    for (const task of run.tasks) {
+      if (consumer || task === source || uiBlocked(task)) continue;
+      const prior = taskOf(before, task.id);
+      const role = task.role?.trim().toLowerCase();
+      const start = role && run.roleStart?.[role];
+      const afterRole = start && start.kind === "after" && start.roles.some(name => sameRole(name, source.role));
+      if (!task.deps.includes(source.id) && !afterRole) continue;
+      if (task.state === "doing" && prior?.state !== "doing") consumer = `claim:${task.id}:${task.owner}`;
+      else if (taskReady(run, task) && (!role || gate(role)) && (!prior || !taskReady(before, prior) || (role && !oldGate(role)))) {
+        consumer = `ready:${task.id}`;
+      }
+    }
+    if (!consumer) return row;
+    changed = true;
+    return { ...row, release: { consumer, operationId: `${row.resolutionId}:${consumer}` } };
+  });
+  return changed ? { ...run, uiLedger: { ...ledger, resolutions } } : run;
 }
 
 /** Open, with every dependency done. */
 export function taskReady(run: Run, task: BoardTask): boolean {
-  return task.state === "todo" && waitingOn(run, task).length === 0;
+  return task.state === "todo" && !uiBlocked(task) && waitingOn(run, task).length === 0;
 }
 
 /** Whether the member's role may take the task. */
@@ -928,6 +966,7 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
     ? taskOf(run, id)
     : ready.find((entry) => entry.role !== null) ?? ready[0];
   if (!task) return { run, error: id ? `There is no task ${id}.` : "No open task is ready for you." };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
   if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
@@ -946,13 +985,18 @@ export function claimTask(run: Run, agentId: string, id: string | undefined, now
 }
 
 /** The owner finishes a task; its files are released. */
-export function completeTask(run: Run, agentId: string, id: string, result: string, now: string, verdict?: "pass" | "fail"): { run: Run; task?: BoardTask; error?: string } {
+export function completeTask(run: Run, agentId: string, id: string, result: string, now: string, verdict?: "pass" | "fail", evidenceCount = 0): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
   if (!task) return { run, error: `There is no task ${id}.` };
   if (task.owner !== agentId || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
   if (!result.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
-  const done = { ...task, state: "done" as const, completionRevision: (task.completionRevision ?? 0) + 1, result: result.trim(), verdict, acceptedAt: undefined, updatedAt: now };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
+  const done: BoardTask = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result.trim(), verdict, acceptedAt: undefined, updatedAt: now };
+  if (task.uiAssignment) {
+    done.uiCheck = { state: "waiting", check: task.uiAssignment.check, since: now, evidenceCount,
+      role: memberOf(run, agentId)!.role, resolutionGeneration: 0, undoneResolution: null };
+  }
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   return { run: { ...next, updatedAt: now, tasks: next.tasks.map((entry) => (entry.id === task.id ? done : entry)) }, task: done };
 }
@@ -960,7 +1004,7 @@ export function completeTask(run: Run, agentId: string, id: string, result: stri
 /** Accept completed tasks as a single operation. */
 export function acceptTasks(run: Run, ids: readonly string[], now: string): { run: Run; errors: string[] } {
   const tasks = ids.map((id) => taskOf(run, id));
-  const errors = ids.flatMap((id, index) => !tasks[index] ? [`There is no task ${id}.`] : tasks[index]!.state !== "done" ? [`${tasks[index]!.id} is not done.`] : []);
+  const errors = ids.flatMap((id, index) => !tasks[index] ? [`There is no task ${id}.`] : tasks[index]!.state !== "done" || uiBlocked(tasks[index]!) ? [`${tasks[index]!.id} is not done.`] : []);
   if (errors.length) return { run, errors };
   const accepted = new Set(tasks.map((task) => task!.id));
   if (!run.tasks.some((task) => accepted.has(task.id) && !task.acceptedAt)) return { run, errors };
@@ -984,7 +1028,7 @@ export function closeMember(run: Run, agentId: string, now: string): Run {
 /** The owner puts a task back on the board. */
 export function releaseTask(run: Run, agentId: string, id: string, now: string): { run: Run; error?: string } {
   const task = taskOf(run, id);
-  if (!task || task.owner !== agentId || task.state !== "doing") return { run, error: `${id} is not a task you are working on.` };
+  if (!task || task.owner !== agentId || task.state !== "doing" || uiBlocked(task)) return { run, error: `${id} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId, task.files) : run;
   // A task held while a dependency was not done (the lead reopened it) was never ready: giving it back is no refusal.
   const ready = waitingOn(run, task).length === 0;
@@ -1016,6 +1060,10 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
       errors.push(`There is no task ${change.id}.`);
       continue;
     }
+    if (uiBlocked(task)) {
+      errors.push(`${task.id} waits for a UI check.`);
+      continue;
+    }
     let deps = task.deps;
     if (change.after) {
       const position = next.tasks.indexOf(task);
@@ -1045,6 +1093,7 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
       deps,
       state: change.state ?? (reopen ? "todo" : task.state),
       ...(reopen ? { verdict: undefined, acceptedAt: undefined } : {}),
+      ...(reopen && task.uiCheck ? reserveUiRetry(task) : {}),
       owner,
       ownerTitle: owner ? task.ownerTitle : null,
       plan: owner ? task.plan : null,
@@ -1115,13 +1164,20 @@ export function assignTasks(run: Run, assignments: readonly Assignment[], now: s
   return { ...next, updatedAt: now };
 }
 
+function reserveUiRetry(task: BoardTask) {
+  const next = (task.uiHighWater ?? task.uiCheck!.check) + 1;
+  return { uiHighWater: next, uiReserved: next, uiCheck: undefined };
+}
+
 /** Sends a done task back to its role with the reviewer's reason; the next owner reads the feedback. */
 export function rejectTask(run: Run, id: string, feedback: string, now: string): { run: Run; task?: BoardTask; error?: string } {
   const task = taskOf(run, id);
   if (!task) return { run, error: `There is no task ${id}.` };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
   if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
   if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
   const reopened: BoardTask = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, verdict: undefined, acceptedAt: undefined, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now };
+  if (task.uiCheck) Object.assign(reopened, reserveUiRetry(task));
   return { run: { ...run, updatedAt: now, tasks: run.tasks.map((entry) => (entry.id === task.id ? reopened : entry)) }, task: reopened };
 }
 

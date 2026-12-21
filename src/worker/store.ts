@@ -2,6 +2,8 @@
 // members and launches in flight. Changes to a run go one at a time and are traced into its data flow.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { closingOf } from "../shared/archive-detail";
+import { grantUiWork } from "../shared/collab";
+import { uiPending } from "../shared/evidence";
 import { lstatSync, mkdirSync } from "node:fs";
 import { readdir, readFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -406,8 +408,8 @@ export class Store {
     });
   }
 
-  /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
-  mutate(id: string, change: (run: Run) => Run, options: { trace?: boolean; stopOperationId?: string } = {}): Promise<Run> {
+  /** Serialize changes and trace unless `trace: false`. Async transitions may await local state only, never a host. */
+  mutate(id: string, change: (run: Run) => Run | Promise<Run>, options: { trace?: boolean; stopOperationId?: string } = {}): Promise<Run> {
     const actor = actors.getStore() ?? "plugin";
     return this.queueRun(id, async () => {
       const before = this.runs.get(id);
@@ -421,8 +423,10 @@ export class Store {
       }
       // An accepted Stop owns the run until completion; even old callbacks must not reopen it afterward.
       if (before.stop?.operationId !== options.stopOperationId) return before;
-      const after = change(before);
-      if (after === before) return before;
+      const result = change(before);
+      const proposed = result instanceof Promise ? await result : result;
+      if (proposed === before) return before;
+      const after = grantUiWork(before, proposed);
       const signals = diffSignals(before, after, actor);
       const recorded = after.signals === signals ? after : { ...after, signals };
       const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
@@ -497,12 +501,13 @@ export class Store {
     const saved = run.itemId === null ? { ...run, itemId: undefined } : run;
     const path = join(this.dir, "runs", `${run.id}.json`);
     try {
-      await writeAtomic(path, JSON.stringify(saved, null, 2) + "\n", undefined, !!run.stop || !!run.pendingAgentEffects?.length);
+      await writeAtomic(path, JSON.stringify(saved, null, 2) + "\n", undefined,
+        !!run.stop || !!run.pendingAgentEffects?.length || !!run.uiLedger || run.tasks.some(task => task.uiAssignment));
     } catch (error) {
       // A rename can succeed before directory sync fails. Keep the durable fence if the new file is visible.
-      if (run.stop) {
+      if (run.stop || run.uiLedger || run.tasks.some(task => task.uiAssignment)) {
         const actual = await this.readReservedRun(run.id);
-        if (actual?.stop?.operationId === run.stop.operationId) this.runs.set(run.id, actual);
+        if (actual && actual.stop?.operationId === run.stop?.operationId) this.runs.set(run.id, actual);
       }
       throw error;
     }
@@ -512,7 +517,7 @@ export class Store {
 
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && !uiPending(run)
       && (!run.stop || run.stop.phase === "complete") && !keep?.(run))
       .sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
@@ -523,6 +528,7 @@ export class Store {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id} has pending plan vote events.`);
+      if (uiPending(run)) throw new Error(`Run ${id} has pending UI check events or cleanup.`);
       if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id} has pending Stop cleanup.`);
       if (!ARCHIVED_RUN_ID.test(id)) throw new Error(`Invalid run id: ${id}`);
       const path = join(this.archiveDir, `${id}.json`);

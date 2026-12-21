@@ -1,5 +1,75 @@
 import { z } from "zod";
 import { RECORDING_AVAILABLE } from "./uitest";
+import type { BoardTask, Run } from "./collab";
+import type { AppendFactoryEventInput } from "./work-items";
+
+export interface UiCheck {
+  state: "waiting" | "passed" | "sent-back";
+  since: string;
+  evidenceCount: number;
+  check: number;
+  role: string;
+  effective?: "send-to-owner" | "escalate" | "hold";
+  resolutionGeneration: number;
+  undoneResolution: { decisionId: string; resolutionGeneration: number } | null;
+}
+
+export interface UiSource {
+  taskId: string;
+  check: number;
+  resolutionGeneration: number;
+}
+
+export interface UiResolution extends UiSource {
+  operationId: string;
+  resolutionId: string;
+  actor: "user" | "jev" | "conductor";
+  verdict: "pass" | "send-back";
+  decisionId?: string;
+  original: BoardTask;
+  release?: { consumer: string; operationId: string; visit?: string };
+  undone?: string;
+}
+
+export interface UiEventIntent {
+  operationId: string;
+  at: string;
+  event: AppendFactoryEventInput & ({ kind: "you"; action: "ui-check-passed" | "ui-check-sent-back" }
+    | { kind: "conductor"; action: "ui-check-auto-passed" | "ui-check-waiting" }
+    | { kind: "team"; action: "evidence-added" });
+}
+
+export interface UiAttempt {
+  taskId: string;
+  check: number;
+  retired?: boolean;
+  /** Validated against the worker receipt schema on every adoption. */
+  receipt?: unknown;
+  cleaned?: boolean;
+  result?: { exitCode: number | null; timedOut: boolean };
+  tester?: string;
+}
+
+export interface UiLedger {
+  attempts: UiAttempt[];
+  resolutions: UiResolution[];
+  outbox: UiEventIntent[];
+  undo?: { operationId: string; decisionId: string; taskId: string };
+  handoffs?: { operationId: string; consumer: string; visit: string; sources: UiSource[] }[];
+}
+
+export function uiLedger(run: Run): UiLedger {
+  return run.uiLedger ?? { attempts: [], resolutions: [], outbox: [] };
+}
+
+export function uiCheckRule(result: UiAttempt["result"], failed: boolean) {
+  return result?.exitCode === 0 && !result.timedOut && !failed ? "pass" : "undecided";
+}
+
+export function uiPending(run: Run) {
+  const ledger = run.uiLedger;
+  return !!ledger && (!!ledger.undo || !!ledger.outbox.length || ledger.attempts.some(row => row.receipt && !row.cleaned));
+}
 
 export { RECORDING_AVAILABLE };
 export { EVIDENCE_EVENTS } from "./work-items";

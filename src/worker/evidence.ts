@@ -1,7 +1,16 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { addPost, rejectTask, releaseClaims, taskOf, type BoardTask, type Run } from "../shared/collab";
+import { commandTimedOut } from "../shared/command-block";
+import { resolveDecision } from "../shared/decision-fallbacks";
+import { uiCheckRule, uiLedger, type UiAttempt, type UiCheck, type UiEventIntent, type UiResolution, type UiSource } from "../shared/evidence";
+import { resolveCommand, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
+import { offeredTesters, testerKind } from "../shared/uitest";
+import { reconcileUiReceipt, stopUiReceipt, uiContext, uiReceiptSchema, type AppUnderTest, type UiCommands, type UiReceipt } from "./app-under-test";
+import type { FactoryWriter } from "./factory-writer";
+import type { Store } from "./store";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -136,6 +145,22 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
     if (kind === "recording" && parsed.seconds === undefined) throw new Error("Recordings require --seconds.");
     if (kind === "image" && parsed.seconds !== undefined) throw new Error("Use --seconds only for recordings.");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
+    let thumbnail: Buffer | undefined;
+    if (kind === "image") {
+      const staging = await mkdtemp(join(root, "evidence-stage-"));
+      try {
+        const source = join(staging, `source.${ext}`);
+        const target = join(staging, "thumb.jpg");
+        await writeFile(source, bytes, { mode: 0o600, flag: "wx" });
+        await execute("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", source, "--out", target], { timeout: 10000 });
+        thumbnail = await verifiedFile(target, [await realpath(staging)], 1024 * 1024);
+      } catch (error) {
+        log("Evidence thumbnail failed.");
+        throw error;
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    }
     return (attempt: EvidenceAttempt) => serial(attempt.runId, async () => {
       const { projectId, runId, taskId, check, role, settings } = attempt;
       if (attempt.worktree !== worktree) throw new Error("Evidence worktree changed.");
@@ -154,18 +179,7 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
       const name = `${id}.${ext}`;
       const path = join(dir, name);
       await writeFile(path, bytes, { mode: 0o600, flag: "wx", flush: true });
-      if (kind === "image") {
-        const thumb = join(dir, `${id}.thumb.jpg`);
-        try {
-          await execute("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", path, "--out", thumb], { timeout: 10000 });
-          const handle = await open(thumb, readFlags);
-          try { await handle.chmod(0o600); } finally { await handle.close(); }
-        } catch (error) {
-          await rm(thumb, { force: true });
-          log(`Evidence thumbnail failed for ${runId}/${id}.`);
-          throw error;
-        }
-      }
+      if (thumbnail) await writeFile(join(dir, `${id}.thumb.jpg`), thumbnail, { mode: 0o600, flag: "wx", flush: true });
       const item = { id, taskId, check, role, label: parsed.label, step: parsed.step ?? null, failed: parsed.failed ?? false,
         kind, bytes: bytes.length, sha256, name, addedAt: clock().toISOString(), seconds: parsed.seconds };
       record.items.push(item);
@@ -211,4 +225,447 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
   }
 
   return { add, stage, index, list, view, read, removeRun };
+}
+
+export interface UiDecisionInput extends UiSource {
+  runId: string;
+  point: "uicheck";
+  rule: "undecided";
+  evidence: Pick<StoredItem, "label" | "step" | "failed">[];
+}
+type Decision = { answer: "pass" | "send-back"; decisionId: string } | { answer: "undecided" };
+interface UiDeps extends UiCommands {
+  store: Store;
+  evidence: EvidenceStore;
+  app: Pick<AppUnderTest, "ensure" | "ready">;
+  eventLog: Pick<FactoryWriter, "recordOnce">;
+  clock(): number;
+  settings(projectId: string): Promise<{ root: string; settings: FactorySettings }>;
+  advance(runId: string): Promise<void>;
+  askDecision?(input: UiDecisionInput): Promise<Decision>;
+  log(message: string): void;
+}
+export interface OwnerUiVerdict {
+  runId: string;
+  taskId: string;
+  verdict: "pass" | "send-back";
+  note: string;
+  operationId: string;
+  expectedRevision: string;
+}
+const matches = (source: Pick<UiSource, "taskId" | "check">) =>
+  (row: Pick<UiSource, "taskId" | "check">) => row.taskId === source.taskId && row.check === source.check;
+const revision = (runId: string, taskId: string, hold: UiCheck) => `${runId}:${taskId}:${hold.check}:${hold.resolutionGeneration + 1}:${hold.evidenceCount}`;
+const answered = "This check was already answered.";
+
+function replaceTask(run: Run, task: BoardTask): Run {
+  return { ...run, tasks: run.tasks.map(row => row.id === task.id ? task : row) };
+}
+
+function withAttempt(run: Run, attempt: UiAttempt): Run {
+  const ledger = uiLedger(run);
+  return { ...run, uiLedger: { ...ledger, attempts: [...ledger.attempts.filter(row => !matches(attempt)(row)), attempt] } };
+}
+
+function openCheck(run: Run, source: UiSource) {
+  const task = taskOf(run, source.taskId);
+  if (run.status !== "active" || run.stop || task?.uiRetiring || task?.uiCheck?.state !== "waiting"
+    || task.uiCheck.check !== source.check || task.uiCheck.resolutionGeneration + 1 !== source.resolutionGeneration) return;
+  return task;
+}
+
+export function createUiCheck(deps: UiDeps) {
+  const { store, evidence, commandRunner, journal, app, clock } = deps;
+  const now = () => new Date(clock()).toISOString();
+  const running = new Map<string, Promise<void>>();
+  const launching = new Set<string>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const failures = new Map<string, number>();
+  let stopped = false;
+
+  function project(run: Run) {
+    const id = run.projectId ?? store.lead(run.leadAgentId)?.projectId;
+    if (!id) throw new Error("Missing UI project.");
+    return id;
+  }
+  function selected(run: Run, role: string) {
+    return store.lead(run.leadAgentId)?.team.roles.find(row => row.name.toLowerCase() === role.toLowerCase());
+  }
+  async function items(runId: string, source: UiSource) {
+    return (await evidence.list(runId)).filter(matches(source));
+  }
+  async function flush(runId: string) {
+    const pending = store.get(runId)?.uiLedger?.outbox ?? [];
+    for (const { operationId, event, at } of pending) {
+      await deps.eventLog.recordOnce(operationId, event, at);
+      await store.mutate(runId, current => {
+        const ledger = uiLedger(current);
+        if (!ledger.outbox.some(entry => entry.operationId === operationId)) return current;
+        return { ...current, uiLedger: { ...ledger, outbox: ledger.outbox.filter(entry => entry.operationId !== operationId) } };
+      }, { trace: false, stopOperationId: store.get(runId)?.stop?.operationId });
+    }
+  }
+
+  async function settle(runId: string, source: UiSource, answer: Pick<UiResolution, "operationId" | "actor" | "verdict" | "decisionId">,
+    note: string, expectedRevision?: string) {
+    let committed = false;
+    const saved = await store.mutate(runId, async run => {
+      const ledger = uiLedger(run);
+      const prior = ledger.resolutions.find(row => row.operationId === answer.operationId);
+      if (prior) {
+        if (prior.taskId !== source.taskId || prior.actor !== answer.actor) throw new Error(answered);
+        return run;
+      }
+      const task = openCheck(run, source);
+      const hold = task?.uiCheck;
+      if (!task || !hold || (answer.actor === "user" ? hold.effective !== "send-to-owner"
+        || expectedRevision !== revision(runId, task.id, hold) : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
+      const rows = await items(runId, source);
+      if (answer.actor === "conductor" && rows.some(row => row.failed)) return run;
+      const at = now();
+      const resolutionId = randomUUID();
+      const resolution: UiResolution = { ...source, ...answer, resolutionId, original: task };
+      const pass = answer.verdict === "pass";
+      const auto = answer.actor === "conductor";
+      const jev = answer.actor === "jev";
+      const text = auto ? `UI check passed by ${note}` : `UI check ${pass ? "passed" : "sent back"}${jev ? " by Jev" : ""}`;
+      const data = { ...source, resolutionId, screenshotCount: rows.filter(row => row.kind === "image").length, note: jev ? text : note };
+      const common = { projectId: project(run), itemId: run.itemId, runId, actor: answer.actor, text, data };
+      const intent: UiEventIntent = { operationId: `ui-check:${resolutionId}`, at, event: auto
+        ? { ...common, kind: "conductor", action: "ui-check-auto-passed" }
+        : { ...common, kind: "you", action: pass ? "ui-check-passed" : "ui-check-sent-back" } };
+      let next = replaceTask(run, { ...task, updatedAt: at, uiCheck: { ...hold, evidenceCount: rows.length,
+        state: pass ? "passed" : "sent-back", resolutionGeneration: source.resolutionGeneration } });
+      if (!pass) {
+        const feedback = jev ? text : note;
+        const rejected = rejectTask(next, task.id, feedback, at);
+        if (rejected.error) throw new Error(rejected.error);
+        next = addPost(rejected.run, { author: "plugin", agentId: "plugin", kind: "note",
+          text: feedback, to: [hold.role], files: [] }, at).run;
+      }
+      committed = true;
+      return { ...next, updatedAt: at, uiLedger: { ...ledger, resolutions: [...ledger.resolutions, resolution], outbox: [...ledger.outbox, intent] } };
+    });
+    const resolution = saved.uiLedger?.resolutions.find(row => row.operationId === answer.operationId);
+    if (committed) await deps.advance(runId);
+    return resolution;
+  }
+
+  async function resolveUiCheck(input: OwnerUiVerdict) {
+    const run = store.get(input.runId);
+    const hold = run && taskOf(run, input.taskId)?.uiCheck;
+    const prior = run?.uiLedger?.resolutions.find(row => row.operationId === input.operationId);
+    if (prior && prior.actor === "user" && prior.taskId === input.taskId) return { verdict: prior.verdict, resolutionId: prior.resolutionId };
+    if (!hold || !input.operationId || (input.verdict === "send-back" && !input.note.trim())) throw new Error(answered);
+    const saved = await settle(input.runId, { taskId: input.taskId, check: hold.check, resolutionGeneration: hold.resolutionGeneration + 1 },
+      { actor: "user", verdict: input.verdict, operationId: input.operationId }, input.note, input.expectedRevision);
+    if (!saved) throw new Error(answered);
+    return { verdict: saved.verdict, resolutionId: saved.resolutionId };
+  }
+
+  async function updateReceipt(runId: string, key: UiSource, receipt: UiReceipt, patch: Partial<UiAttempt> = {}) {
+    return store.mutate(runId, current => {
+      const row = current.uiLedger?.attempts.find(matches(key));
+      if (!row?.receipt || row.cleaned || uiReceiptSchema.parse(row.receipt).claim.invocationId !== receipt.claim.invocationId) {
+        throw new Error("Tester invocation changed.");
+      }
+      return withAttempt(current, { ...row, ...(row.retired && !patch.cleaned ? {} : patch), receipt });
+    }, { trace: false, stopOperationId: store.get(runId)?.stop?.operationId });
+  }
+
+  async function cleanup(runId: string, attempt: UiAttempt) {
+    if (!attempt.receipt || attempt.cleaned) return;
+    const receipt = uiReceiptSchema.parse(attempt.receipt);
+    if (launching.has(receipt.claim.invocationId)) throw new Error("Tester launch pending.");
+    const key = { taskId: attempt.taskId, check: attempt.check, resolutionGeneration: 1 };
+    if (receipt.claim.runId !== runId || receipt.claim.purpose.type !== "tester" || !matches(attempt)(receipt.claim.purpose)) {
+      throw new Error("Tester receipt mismatch.");
+    }
+    let final = receipt;
+    await stopUiReceipt(deps, receipt, async next => {
+      await updateReceipt(runId, key, next);
+      final = next;
+    });
+    await updateReceipt(runId, key, final, { cleaned: true });
+  }
+
+  async function tester(run: Run, key: UiSource, root: string, settings: FactorySettings, role: string) {
+    let row = run.uiLedger?.attempts.find(matches(key));
+    if (row?.retired) return;
+    if (!row) {
+      const ui = resolveM6Settings(settings).uitest;
+      const offered = offeredTesters(ui);
+      const command = selected(run, role)?.ui?.testers.flatMap(id => offered.some(t => t.id === id)
+        && testerKind(id, ui) === "command" ? resolveCommand(settings.commands, id, run.workstream ?? "") ?? [] : [])[0];
+      if (!command) return { taskId: key.taskId, check: key.check };
+      const worktree = await realpath(store.lead(run.leadAgentId)!.path);
+      const claim: UiReceipt["claim"] = { kind: "uitest", projectId: project(run), runId: run.id, worktree,
+        invocationId: randomUUID(), commandId: command.id, purpose: { type: "tester", taskId: key.taskId, check: key.check } };
+      const receipt: UiReceipt = { claim, phase: "prepared" };
+      const prepared = await store.mutate(run.id, current => {
+        if (!openCheck(current, key) || !app.ready(run.id) || current.uiLedger?.attempts.some(matches(key))) return current;
+        return withAttempt(current, { taskId: key.taskId, check: key.check, tester: command.name, receipt });
+      });
+      row = prepared.uiLedger?.attempts.find(matches(key));
+      if (!row || uiReceiptSchema.parse(row.receipt).claim.invocationId !== claim.invocationId) return;
+      launching.add(claim.invocationId);
+      try {
+        const handle = await commandRunner.start({ path: worktree, projectRoot: root, commandId: command.id, workstream: run.workstream,
+          context: uiContext(claim), claim, beforeLaunch: async () => {
+            const saved = await updateReceipt(run.id, key, { claim, phase: "dispatching" });
+            return !!openCheck(saved, key) && app.ready(run.id);
+          } });
+        const saved = await updateReceipt(run.id, key, { claim, phase: "running", handle });
+        row = saved.uiLedger!.attempts.find(matches(key))!;
+      } catch (error) {
+        if ((await journal.executions()).some(entry => entry.context.invocationId === claim.invocationId && entry.dispatching)) throw error;
+        await journal.releaseUi(claim);
+        const saved = await updateReceipt(run.id, key, { claim, phase: "finished" }, { result: { exitCode: null, timedOut: false }, cleaned: true });
+        return saved.uiLedger!.attempts.find(matches(key));
+      } finally { launching.delete(claim.invocationId); }
+    }
+    if (row.retired) return;
+    if (!row.result) {
+      const receipt = uiReceiptSchema.parse(row.receipt);
+      if (receipt.claim.runId !== run.id || receipt.claim.projectId !== project(run) || receipt.claim.purpose.type !== "tester"
+        || !matches(key)(receipt.claim.purpose) || receipt.claim.worktree !== await realpath(store.lead(run.leadAgentId)!.path)) {
+        throw new Error("Tester ownership changed.");
+      }
+      const handle = await reconcileUiReceipt(deps, receipt);
+      if (handle === "unlaunched") {
+        await journal.releaseUi(receipt.claim);
+        await store.mutate(run.id, current => {
+          const ledger = uiLedger(current);
+          if (!openCheck(current, key)) return current;
+          return { ...current, uiLedger: { ...ledger, attempts: ledger.attempts.filter(entry => !matches(key)(entry)) } };
+        });
+        return;
+      }
+      const proof = await commandRunner.inspectUi(handle, receipt.claim.worktree, receipt.incarnation);
+      const timedOut = commandTimedOut(clock() - handle.startedAt, handle.timeoutMinutes);
+      const exitCode = proof.state === "owned" ? proof.exitCode : null;
+      const result = timedOut || exitCode !== null || proof.state === "gone" ? { exitCode, timedOut } : undefined;
+      const saved = await updateReceipt(run.id, key, { ...receipt, handle, phase: "running",
+        incarnation: proof.state === "owned" ? proof.incarnation : receipt.incarnation }, { result });
+      if (!result) return;
+      row = saved.uiLedger!.attempts.find(matches(key))!;
+    }
+    await cleanup(run.id, row);
+    return row.retired ? undefined : row;
+  }
+
+  async function evaluate(run: Run, task: BoardTask, hold: UiCheck) {
+    const key = { taskId: task.id, check: hold.check, resolutionGeneration: hold.resolutionGeneration + 1 };
+    const projectId = project(run);
+    const status = await app.ensure(projectId, run.id);
+    if (status.state === "failed" || status.state === "waiting") return;
+    const { root, settings } = await deps.settings(projectId);
+    const attempt = await tester(run, key, root, settings, hold.role);
+    if (!attempt || attempt.retired) return;
+    const operationId = `uicheck:${run.id}:${task.id}:${hold.check}:${key.resolutionGeneration}`;
+    let rows = await items(run.id, key);
+    if (uiCheckRule(attempt.result, rows.some(row => row.failed)) === "pass") {
+      if (await settle(run.id, key, { operationId, actor: "conductor", verdict: "pass" }, attempt.tester!)) return;
+      rows = await items(run.id, key);
+    }
+    const current = store.get(run.id);
+    if (!current || !openCheck(current, key)) return;
+    const decision = await deps.askDecision?.({ ...key, runId: run.id, point: "uicheck", rule: "undecided",
+      evidence: rows.map(({ label, step, failed }) => ({ label, step, failed })) });
+    if (decision && decision.answer !== "undecided") {
+      await settle(run.id, key, { operationId, actor: "jev", verdict: decision.answer, decisionId: decision.decisionId }, "");
+      return;
+    }
+    const resolved = resolveDecision({ kind: "decision", point: "uicheck", by: "rules-then-jev" }, "undecided", settings);
+    const effective = resolved.answer === null && (resolved.fallback === "escalate" || resolved.fallback === "hold") ? resolved.fallback : "send-to-owner";
+    await store.mutate(run.id, current => {
+      const live = openCheck(current, key);
+      if (!live?.uiCheck || live.uiCheck.effective) return current;
+      const next = replaceTask(current, { ...live, uiCheck: { ...live.uiCheck, effective } });
+      if (effective !== "send-to-owner") return next;
+      const ledger = uiLedger(next);
+      const intent: UiEventIntent = { operationId: `waiting:${operationId}`, at: now(), event: { projectId, runId: run.id,
+        itemId: run.itemId, kind: "conductor", actor: "conductor", action: "ui-check-waiting", text: "UI check waits for you", data: key } };
+      return { ...next, uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
+    });
+  }
+
+  async function uiCheckCards(projectId: string) {
+    const cards = [];
+    for (const run of store.activeRuns()) {
+      if (run.stop || (run.projectId ?? store.lead(run.leadAgentId)?.projectId) !== projectId) continue;
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (task.uiRetiring || hold?.state !== "waiting" || hold.effective !== "send-to-owner") continue;
+        const { check, role, since } = hold;
+        const { settings } = await deps.settings(projectId);
+        const attempt = { projectId, runId: run.id, taskId: task.id, check, role, worktree: store.lead(run.leadAgentId)?.path ?? "",
+          settings: resolveM6Settings(settings).uitest };
+        const view = await evidence.view(attempt, selected(run, role) ?? {});
+        const failedStep = view?.failedStep ?? null;
+        if (store.get(run.id)?.tasks.find(row => row.id === task.id) !== task) continue;
+        cards.push({ id: `ui-check:${run.id}:${task.id}:${check}`, runId: run.id, taskId: task.id, itemId: run.itemId ?? null,
+          role, check, since, revision: revision(run.id, task.id, hold), evidence: view, failedStep,
+          summary: `${role} finished ${task.id} and its UI check ${failedStep === null ? "needs a look." : "found a failed step."}` });
+      }
+    }
+    return cards;
+  }
+
+  function evidenceVerdict(runId: string) {
+    const run = store.get(runId);
+    const tasks = run?.tasks.filter(task => task.uiHighWater) ?? [];
+    if (!tasks.length || tasks.some(task => task.uiRetiring)) return "waiting";
+    if (tasks.some(task => task.uiCheck?.state !== "passed" && run?.uiLedger?.resolutions.some(row =>
+      row.taskId === task.id && row.verdict === "send-back" && !row.undone))) return "fail";
+    return tasks.every(task => task.uiCheck?.state === "passed") ? "pass" : "waiting";
+  }
+
+  /** Caller holds the engine lease first. No consumer may run until this exact intent is durable. */
+  async function commitUiRelease(runId: string, sources: UiSource[], grant: { operationId: string; consumer: string; visit: string }) {
+    const saved = await store.mutate(runId, run => {
+      const ledger = uiLedger(run);
+      if (run.stop || !sources.length || !grant.operationId || !grant.consumer || !grant.visit || ledger.undo
+        || run.factoryVisit?.visitAt !== grant.visit || (run.status === "closed" && run.endReason !== "lead-closed")) throw new Error("Stale UI handoff.");
+      const required = ledger.resolutions.filter(row => row.verdict === "pass" && !row.undone && !row.release);
+      if (required.some(row => !sources.some(source => matches(source)(row) && source.resolutionGeneration === row.resolutionGeneration))) {
+        throw new Error("Missing UI release source.");
+      }
+      const resolutions = [...ledger.resolutions];
+      for (const source of sources) {
+        const task = taskOf(run, source.taskId);
+        const index = resolutions.findIndex(row => matches(source)(row) && row.resolutionGeneration === source.resolutionGeneration);
+        const row = resolutions[index];
+        if (!row || row.verdict !== "pass" || row.undone || task?.uiRetiring || task?.uiCheck?.state !== "passed"
+          || task.uiCheck.check !== source.check || task.uiCheck.resolutionGeneration !== source.resolutionGeneration) {
+          throw new Error("Stale UI release source.");
+        }
+        if (!row.release) resolutions[index] = { ...row, release: grant };
+      }
+      const prior = ledger.handoffs?.find(entry => entry.operationId === grant.operationId);
+      if (prior) {
+        if (prior.visit !== grant.visit || prior.consumer !== grant.consumer) throw new Error("Stale UI handoff.");
+        return run;
+      }
+      return { ...run, uiLedger: { ...ledger, resolutions, handoffs: [...ledger.handoffs ?? [], { ...grant, sources }] } };
+    });
+    const intent = saved.uiLedger?.handoffs?.find(entry => entry.operationId === grant.operationId);
+    if (!intent) throw new Error("UI release not committed.");
+    return intent;
+  }
+
+  async function beginUiUndo(runId: string, decisionId: string, operationId: string) {
+    const saved = await store.mutate(runId, run => {
+      const ledger = uiLedger(run);
+      const target = ledger.resolutions.find(row => row.actor === "jev" && row.decisionId === decisionId);
+      if (!target || !operationId || run.stop) throw new Error("UI decision unavailable.");
+      if (target.undone === operationId || (ledger.undo?.operationId === operationId && ledger.undo.decisionId === decisionId)) return run;
+      if (target.undone || ledger.undo) throw new Error("UI decision unavailable.");
+      if (ledger.resolutions.some(row => row.taskId === target.taskId && row.check >= target.check && row.release)) {
+        throw new Error("downstream-released");
+      }
+      const task = taskOf(run, target.taskId);
+      if (!task) throw new Error("UI task unavailable.");
+      const check = task.uiReserved ?? task.uiAssignment?.check ?? task.uiHighWater;
+      let next = run;
+      if (check && check > target.check) {
+        const prior = ledger.attempts.find(matches({ taskId: task.id, check }));
+        next = withAttempt(run, { ...prior, taskId: task.id, check, retired: true });
+        if (task.state === "doing" && task.owner) next = releaseClaims(next, task.owner, task.files);
+      }
+      const fenced = replaceTask(next, { ...task, uiRetiring: true });
+      return { ...fenced, uiLedger: { ...uiLedger(fenced), undo: { operationId, decisionId, taskId: task.id } } };
+    });
+    if (saved.uiLedger?.undo?.operationId === operationId) return "pending" as const;
+    if (saved.uiLedger?.resolutions.some(row => row.undone === operationId)) return "restored" as const;
+    throw new Error("UI decision unavailable.");
+  }
+
+  async function finishUiUndo(runId: string, operationId: string) {
+    const snapshot = store.get(runId)?.uiLedger;
+    if (snapshot?.resolutions.some(row => row.undone === operationId)) return;
+    if (snapshot?.undo?.operationId !== operationId) throw new Error("No matching UI Undo.");
+    for (const row of snapshot.attempts) {
+      if (row.retired && row.taskId === snapshot.undo.taskId) await cleanup(runId, row);
+    }
+    const saved = await store.mutate(runId, run => {
+      const ledger = uiLedger(run);
+      const undo = ledger.undo;
+      if (!undo || undo.operationId !== operationId) return run;
+      const target = ledger.resolutions.find(row => row.decisionId === undo.decisionId)!;
+      const task = taskOf(run, target.taskId)!;
+      if (!task.uiRetiring || ledger.attempts.some(row => row.taskId === task.id && row.retired && row.receipt && !row.cleaned)) {
+        throw new Error("UI cleanup pending.");
+      }
+      const original = target.original;
+      const assignment = original.uiAssignment!;
+      const binding = randomUUID();
+      const restored: BoardTask = { ...task, owner: original.owner, ownerTitle: original.ownerTitle, state: "done", result: original.result,
+        verdict: original.verdict, plan: original.plan, feedback: original.feedback, acceptedAt: original.acceptedAt,
+        uiRetiring: undefined, uiReserved: undefined, updatedAt: now(), returnedBy: null, returnedHow: null,
+        uiAssignment: { ...assignment, binding, generation: (task.uiAssignment?.generation ?? assignment.generation) + 1, addOnly: true },
+        uiCheck: { ...original.uiCheck!, state: "waiting", effective: "send-to-owner", resolutionGeneration: target.resolutionGeneration,
+          undoneResolution: { decisionId: undo.decisionId, resolutionGeneration: target.resolutionGeneration } } };
+      return { ...replaceTask(run, restored), uiLedger: { ...ledger, undo: undefined,
+        resolutions: ledger.resolutions.map(row => row === target ? { ...row, undone: operationId } : row) } };
+    });
+    if (!saved.uiLedger?.resolutions.some(row => row.undone === operationId)) throw new Error("UI Undo not committed.");
+  }
+
+  async function drain(runId: string) {
+    const run = store.get(runId);
+    if (!run) return;
+    await flush(runId);
+    for (const row of run.uiLedger?.attempts ?? []) {
+      if (row.retired || run.status === "closed" || run.stop) await cleanup(runId, row);
+    }
+    if (run.uiLedger?.undo) {
+      await finishUiUndo(runId, run.uiLedger.undo.operationId);
+      return;
+    }
+    if (run.status === "active" && !run.stop) {
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (hold?.state === "waiting" && !task.uiRetiring && !hold.effective && !hold.undoneResolution) await evaluate(run, task, hold);
+      }
+    }
+    await flush(runId);
+  }
+
+  function recover(runId: string): Promise<void> {
+    const existing = running.get(runId);
+    if (existing) return existing;
+    const work = drain(runId).finally(() => running.delete(runId));
+    running.set(runId, work);
+    return work;
+  }
+  function schedule(runId: string, ms = 0) {
+    if (stopped || timers.has(runId) || running.has(runId)) return;
+    const run = store.get(runId);
+    if (!run || (!run.uiLedger?.outbox.length && !run.uiLedger?.undo && !(run.status === "active" && !run.stop
+      && run.tasks.some(task => task.uiCheck?.state === "waiting" && !task.uiCheck.effective))
+      && !run.uiLedger?.attempts.some(row => row.receipt && !row.cleaned))) return;
+    const timer = setTimeout(async () => {
+      timers.delete(runId);
+      try {
+        await recover(runId);
+        failures.delete(runId);
+        schedule(runId, 1000);
+      } catch (error) {
+        deps.log(`UI check recovery pending for ${runId}: ${String(error)}`);
+        const count = Math.min(7, 1 + (failures.get(runId) ?? 0));
+        failures.set(runId, count);
+        schedule(runId, Math.min(30000, 250 * 2 ** (count - 1)));
+      }
+    }, ms);
+    timer.unref();
+    timers.set(runId, timer);
+  }
+  function stop() {
+    stopped = true;
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+  }
+
+  return { resolveUiCheck, uiCheckCards, evidenceVerdict, recover, schedule, stop, commitUiRelease, beginUiUndo, finishUiUndo };
 }
