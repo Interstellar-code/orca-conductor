@@ -110,18 +110,37 @@ for (const scene of ["ui-check", "ui-check-unavailable", "ui-check-open-fails"] 
   });
 });
 
-test("archive-evidence persists only after confirmation and ignores an older read", async ({ page, context }) => {
-  const sidebar = await context.newPage();
+async function holdWebEstimate(page: import("@playwright/test").Page, period: "keep" | "30") {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
   let blocked = false;
-  await page.exposeFunction("__holdArchivePreview", async (policy: string) => {
-    if (policy === "keep") { blocked = true; await pending; }
+  await page.exposeFunction("__archiveEstimate", async (projectId: string, policy: string) => {
+    if (projectId === "web" && policy === period) { blocked = true; await pending; }
+    if (policy === "keep") return null;
+    return projectId === "web" ? { runs: 4, bytes: 210000000 } : { runs: 2, bytes: 7000000 };
   });
+  return {
+    blocked: () => blocked,
+    release,
+    async deliver() {
+      release();
+      await page.waitForFunction(policy => {
+        const reply = (window as unknown as { __lastArchiveReply?: { projectId: string; period: string } }).__lastArchiveReply;
+        return reply?.projectId === "web" && reply.period === policy;
+      }, period);
+      // Let the stale promise's continuations and React commit finish before checking the impact.
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    },
+  };
+}
+
+test("archive-evidence persists only after confirmation and ignores an older read", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const held = await holdWebEstimate(page, "keep");
   const env = await setup(page, sidebar);
   try {
     await page.getByRole("navigation", { name: "Settings sections" }).getByText("Archive", { exact: true }).click();
-    await expect.poll(() => blocked).toBe(true);
+    await expect.poll(held.blocked).toBe(true);
     await page.getByRole("tab", { name: "30 days" }).click();
     await page.getByText("Review changes", { exact: true }).click();
     const card = sidebar.getByRole("region", { name: "Review settings change" });
@@ -132,10 +151,29 @@ test("archive-evidence persists only after confirmation and ignores an older rea
     await card.getByText("Confirm save").click();
     await expect(page.locator(".bs-bar")).toContainText("Saved.");
     expect(await env.host.settings()).toMatchObject({ settings: { archive: { evidence: "30" } } });
-    release();
-    await expect(page.getByText(/Last clean-up on this host/)).toBeVisible();
+    const impact = page.getByText(/Screenshots of 4 more runs would be deleted, about 210 MB\./);
+    await expect(impact).toBeVisible();
+    await held.deliver();
+    await expect(impact).toBeVisible();
     await expect(page.getByRole("tab", { selected: true, name: "30 days" })).toBeVisible();
-  } finally { release(); await env.close(); await sidebar.close(); }
+  } finally { held.release(); await env.close(); await sidebar.close(); }
+});
+
+test("archive-evidence ignores a late estimate from another project with the same period", async ({ page }) => {
+  const held = await holdWebEstimate(page, "30");
+  try {
+    await openBoardPage(page, { feature: "settings", tab: "settings", scenario: "archive-evidence" });
+    await expect.poll(held.blocked).toBe(true);
+    await page.evaluate(() => window.__boardFixture.switchProject("docs"));
+    const archive = page.getByRole("region", { name: "Archive", exact: true });
+    const impact = "Screenshots of 2 more runs would be deleted, about 7 MB.";
+    await expect(archive).toContainText(impact);
+    expect(await evidenceCalls(page, "archiveRetention")).toContainEqual({ projectId: "docs" });
+    await held.deliver();
+    await expect(archive).toContainText(impact);
+    await expect(archive).not.toContainText("210 MB");
+    await expect(archive.getByRole("tab", { selected: true, name: "30 days" })).toBeVisible();
+  } finally { held.release(); }
 });
 
 for (const sendBack of [false, true]) test(`ui-check worker handoff and ${sendBack ? "send back" : "pass"}`, async ({ page, context }) => {

@@ -302,6 +302,10 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     navigate: (route) => emit("board-navigate", route),
     routeTo: (route) => { boardRoute = route; emit("changed", { runs: [], boardProjectId: "web" }); },
     setScope,
+    switchProject(projectId) {
+      fixture.link = JSON.stringify({ conductorBoard: "factory", projectId });
+      emit("document-change", { content: { kind: "text", text: fixture.link } });
+    },
     setWaiting: (value) => { waitingOverride = value; },
     changed: () => emit("changed", { runs: [] }),
     setFactoryPaused: (projectId, paused) => { bulkStatuses.set(projectId, paused); },
@@ -325,7 +329,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     on(event, handler) { return window.orca.plugin.on(event, handler); },
     document: scenario === "missing-file" ? undefined : {
       get: async () => ({ version: 1, readOnly: true, content: { kind: "text", text: fixture.link } }),
-      onDidChange: () => ({ dispose() {} }),
+      onDidChange: handler => window.orca.plugin.on("document-change", handler),
     },
     plugin: {
       on(name, handler) {
@@ -809,11 +813,15 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             if (!config.ok) return config;
             const { keepDays, keepAtLeast } = config.settings.archive;
             const limited = keepDays !== null;
-            if (window.__holdArchivePreview) await window.__holdArchivePreview(config.settings.archive.evidence ?? "keep");
-            return { ok: true, keepDays, keepAtLeast, ...evidence.preview(config.settings.archive),
+            const preview = { ok: true, keepDays, keepAtLeast, ...evidence.preview(config.settings.archive),
               ended: 180, wouldRemove: limited ? 12 : 0, wouldRemoveBytes: limited ? (evidence.archive ? 38000000 : 12000) : 0,
               keptByMinimum: limited ? 4 : 0, keptByOpenItem: limited ? 2 : 0, keptByChain: 0,
               last: null, storePath: "/archive" };
+            if (window.__archiveEstimate) {
+              preview.evidence = await window.__archiveEstimate(input.projectId, preview.evidencePeriod);
+              window.__lastArchiveReply = { projectId: input.projectId, period: preview.evidencePeriod };
+            }
+            return preview;
           }
           case "api.factorySettings": {
             if (scenario === "settings-rejected" || scenario === "role-fallback-settings-error") throw new Error("Settings transport failed.");

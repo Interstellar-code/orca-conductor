@@ -23,6 +23,7 @@ declare global {
       scenario: BoardScenario | OverviewScenario;
       projects: BoardProjectView[];
       navigate(route: BoardRoute): void;
+      switchProject(projectId: string): void;
       routeTo(route: BoardRoute): void;
       releaseArchiveSearch(): void;
       completeStarting(): void;
