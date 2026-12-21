@@ -2,14 +2,16 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { addTasks, claimPaths, createRun, endRun, upsertMember, waitingOn, type Run } from "../src/shared/collab";
+import { addTasks, claimPaths, createRun, endRun, finishMember, upsertMember, waitingOn, type Run } from "../src/shared/collab";
+import { uiPending } from "../src/shared/evidence";
+import { createAppUnderTest } from "../src/worker/app-under-test";
 import { defaultFactorySettings, resolveM6Settings } from "../src/shared/factory-settings";
 import { TeamSchema } from "../src/shared/team";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi, runView } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
 import { WorkItems } from "../src/worker/work-items";
-import { handleShim, initCollaboration } from "../src/worker/collab";
+import { advance as advanceRun, handleShim, initCollaboration } from "../src/worker/collab";
 import { CommandResults } from "../src/worker/command-results";
 import { CommandRunner } from "../src/worker/commands";
 import { createEvidenceStore, createUiCheck, type UiDecisionInput } from "../src/worker/evidence";
@@ -58,6 +60,7 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
   const app = { ensure: vi.fn(async () => ({ state: "not-managed" as const })), ready: () => true, release: vi.fn(), poll: vi.fn() };
   const events = new Map<string, { action: string; data: Record<string, unknown> }>();
   const recordOnce = vi.fn(async (operationId, event) => { events.set(operationId, event); return event; });
+  const workItems = new WorkItems(dir, { stateRoot: root });
   const advance = vi.fn();
   const handoff = vi.fn();
   const askDecision = vi.fn<NonNullable<Parameters<typeof createUiCheck>[0]["askDecision"]>>(async () => ({ answer: "undecided" as const }));
@@ -71,7 +74,7 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
     initCollaboration(adapter, store, async session => ({ team: session.team, source: "fixture" }), "agent-team", undefined, undefined,
       { settings: async () => ({ ok: true, settings }), isLimited: () => null, appendEvent: vi.fn() }, undefined, app, evidence);
     const journal = new CommandResults(dir, clock, root);
-    service = createUiCheck({ store, evidence, clock, app, journal, commandRunner: new CommandRunner(host, clock, journal),
+    service = createUiCheck({ store, workItems, evidence, clock, app, journal, commandRunner: new CommandRunner(host, clock, journal),
       eventLog: { recordOnce }, settings: async () => ({ root, settings }), advance, askDecision, handoff, log: vi.fn() });
   }
   await restart();
@@ -104,8 +107,15 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
     verdict, operationId, note: "Fix the menu", runId: id, taskId: "T1", expectedRevision: expectedRevision ?? (await card()).revision });
   const detail = () => createApi({ adapter, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir),
     settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] }).runDetail({ runId: id });
+  const realApp = () => {
+    const journal = new CommandResults(dir, clock, root);
+    return createAppUnderTest({ store, clock, journal, commandRunner: new CommandRunner(host, clock, journal),
+      settings: async () => ({ root, app: { address: "", start: "", waitSeconds: 2 } }),
+      eventLog: { recordOnce }, probe: vi.fn(), log: vi.fn(), closed: async () => false, resume: vi.fn() });
+  };
   return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner, detail, handoff, app,
-    restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, tick: (ms: number) => { time += ms; } };
+    restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, adapter, request, realApp, workItems,
+    tick: (ms: number) => { time += ms; } };
 }
 
 it("stores the hold before returning, resumes once after restart and sends only bounded evidence fields", async () => {
@@ -284,22 +294,90 @@ it("retries a transient append without a restart or a second answer", async () =
   expect(f.recordOnce.mock.calls[0]).toEqual(f.recordOnce.mock.calls[1]);
 });
 
-it.each(["manual", "round", "role", "immediate"] as const)("makes a %s grant sticky even after the consumer fails", async kind => {
-  const f = await fixture({ dependent: kind === "immediate" });
-  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+const grantCases = (["manual", "round", "role", "immediate"] as const).flatMap(kind =>
+  [false, true].flatMap(later => [false, true].map(grantFirst => ({ kind, later, grantFirst }))));
+
+it.each(grantCases)("fences $kind across restart: later owner pass=$later, grant first=$grantFirst", async ({ kind, later, grantFirst }) => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: later ? "send-back" : "pass", decisionId: "D1" });
   await f.complete();
   await f.service.recover(id);
-  if (kind === "round") await f.store.mutate(id, run => ({ ...run, round: run.round + 1 }));
-  if (kind === "role") await f.store.mutate(id, run => addTasks({ ...run, roleStart: { dev: { kind: "after", roles: ["qa"], result: "done" } },
-    members: run.members.map(member => ({ ...member, state: "done" })) }, [{ title: "Next", role: "dev" }], "lead", now).run);
-  if (kind === "manual") await f.store.mutate(id, run => {
-    const next = addTasks(run, [{ title: "Next", role: "qa", after: ["T1"] }], "lead", now).run;
-    return { ...next, tasks: next.tasks.map(task => task.id === "T2" ? { ...task, state: "doing", owner: "qa" } : task) };
+  if (later) {
+    await f.complete();
+    await f.service.recover(id);
+    await f.owner("pass", "pass-2");
+  }
+  const consumer = kind === "round" || kind === "manual" ? "qa" : "dev";
+  if (consumer === "dev") {
+    await f.store.setMember({ terminalId: "dev", leadTerminalId: "lead", role: "dev", agent: "omp", title: "dev", createdAt: now });
+    await f.store.mutate(id, run => finishMember(upsertMember(run, { role: "dev", agentId: "dev", title: "dev", task: "Next" }, now),
+      "dev", "completed", "Idle", now));
+  }
+  if (kind === "role") {
+    await f.store.mutate(id, run => addTasks({ ...run, roleStart: { dev: { kind: "after", roles: ["qa"], result: "done" } } },
+      [{ title: "Next", role: "dev" }], "lead", now).run);
+  }
+  if (kind === "round") await f.store.mutate(id, run => ({ ...run, rounds: 2 }));
+  const release = () => f.current().uiLedger!.resolutions.at(-1)!.release;
+  expect(release()).toBeUndefined();
+
+  let resume!: () => void;
+  const barrier = new Promise<void>(resolve => { resume = resolve; });
+  const consume = vi.fn(async () => { await barrier; });
+  const send = vi.fn(async (agentId: string) => {
+    if (agentId === consumer) await consume();
+    return true;
   });
-  await f.store.mutate(id, run => ({ ...run, tasks: run.tasks.map(task => task.id === "T2" ? { ...task, state: "dropped" } : task) }));
+  Object.assign(f.adapter, { stateOf: () => "done", isIdle: () => true, send });
+  async function trigger() {
+    if (kind === "manual" || kind === "immediate") {
+      // Publishing the ready dependency is already an authorization, before the claim or the prompt.
+      await f.store.mutate(id, run => addTasks(run, [{ title: "Next", role: consumer, after: ["T1"] }], "lead", now).run);
+    } else {
+      await f.store.mutate(id, run => finishMember(run, "qa", "completed", "Checked", now));
+    }
+    if (kind === "manual") {
+      const result = await f.request("task", { action: "claim", id: "T2" });
+      expect(result.isError).toBe(!grantFirst);
+      if (!result.isError) await consume();
+    } else {
+      await advanceRun(id);
+      // A lead mailbox notification can precede the review round.
+      if (kind === "round" && f.current().round === 1) await advanceRun(id);
+    }
+  }
+
+  if (!grantFirst) {
+    await f.service.beginUiUndo(id, "D1", "undo");
+    await f.restart();
+    resume();
+    await trigger();
+    expect(release()).toBeUndefined();
+    expect(consume).not.toHaveBeenCalled();
+    await f.service.recover(id);
+    await f.restart();
+    await advanceRun(id);
+    expect(consume).not.toHaveBeenCalled();
+    expect(f.current().round).toBe(1);
+    expect(await f.card()).toMatchObject({ taskId: "T1", check: 1 });
+    return;
+  }
+  const delivery = trigger();
+  try {
+    await vi.waitFor(() => expect(consume).toHaveBeenCalledOnce(), { interval: 5 });
+    const grant = release();
+    expect(grant).toMatchObject({ consumer: kind === "round" ? "round:2" : "ready:T2", operationId: expect.any(String) });
+    if (kind !== "round") expect(f.current().tasks[1]).toMatchObject({ state: "doing", owner: consumer });
+    await f.restart();
+    await f.service.recover(id);
+    expect(release()).toEqual(grant);
+    await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("downstream-released");
+  } finally { resume(); await delivery; }
+  await f.store.mutate(id, run => finishMember(run, consumer, "failed", "Consumer failed", now));
   await f.restart();
-  await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("downstream-released");
-  expect(f.current().uiLedger?.resolutions[0].release?.operationId).toBeTruthy();
+  expect(f.current().members.find(member => member.agentId === consumer)?.state).toBe("failed");
+  await expect(f.service.beginUiUndo(id, "D1", "retry-undo")).rejects.toThrow("downstream-released");
+  expect(release()?.operationId).toBeTruthy();
 });
 
 it.each([true, false])("fences an earlier Jev send-back against a later pass, grant first: %s", async grantFirst => {
@@ -381,6 +459,48 @@ it.each(["pass", "send-back"] as const)("reopens a lead-closed run for owner %s 
   expect(f.current().tasks[0]).toMatchObject(verdict === "pass" ? { uiCheck: { state: "passed", resolutionGeneration: 2 } }
     : { state: "todo", uiReserved: 2, feedback: "Fix the menu" });
   expect(f.advance).toHaveBeenCalledExactlyOnceWith(id);
+});
+
+it("refuses a concurrent Stop while Undo is pending and recovers the owner hold after restart", async () => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.store.mutate(id, run => ({ ...run, leadCreatedAt: now }));
+  await f.service.beginUiUndo(id, "D1", "undo");
+  const binding = { runId: id, runCreatedAt: now, leadId: "lead", leadCreatedAt: now, leadSessionId: null,
+    projectId, workspaceId: "ws", worktreePath: f.store.lead("lead")!.path };
+  const targets = vi.fn(() => []);
+  expect((await f.store.claimStop(binding, "stop", now, targets)).stop).toBeUndefined();
+  expect(targets).not.toHaveBeenCalled();
+  await f.restart();
+  await f.service.recover(id);
+  expect(await f.card()).toMatchObject({ taskId: "T1", check: 1 });
+  expect((await f.store.claimStop(binding, "new-stop", now, targets)).stop?.operationId).toBe("new-stop");
+});
+
+it("clears a linked Stop's queued projection without advertising the hold and releases the project lock", async () => {
+  const f = await fixture();
+  const app = f.realApp();
+  expect(await app.ensure(projectId, id)).toMatchObject({ state: "not-managed" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.store.mutate(id, run => ({ ...run, itemId: "W00000001", leadCreatedAt: now,
+    uiLedger: { ...run.uiLedger!, syncAwaiting: true } }));
+  await f.store.claimStop({ runId: id, runCreatedAt: now, leadId: "lead", leadCreatedAt: now, leadSessionId: null,
+    projectId, workspaceId: "ws", worktreePath: f.store.lead("lead")!.path }, "stop", now, () => []);
+  await f.store.mutate(id, run => ({ ...endRun(run, { endReason: "stopped", now }), stop: { ...run.stop!, phase: "complete" } }),
+    { stopOperationId: "stop" });
+  await expect(app.release(projectId, id)).rejects.toThrow("cleanup pending");
+  await f.restart();
+  const read = vi.spyOn(f.workItems, "get");
+  await f.service.recover(id);
+  expect(read).not.toHaveBeenCalled();
+  expect(uiPending(f.current())).toBe(false);
+  expect(await f.card()).toBeUndefined();
+  await f.realApp().release(projectId, id);
+  await f.store.archiveRun(id);
+  expect(await f.store.readArchived(id)).toMatchObject({ endReason: "stopped" });
 });
 
 it("does not revive an owner-stopped run for UI Undo", async () => {

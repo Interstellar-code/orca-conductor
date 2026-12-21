@@ -372,7 +372,7 @@ export class Store {
   claimStop(binding: StopBinding, operationId: string, approvedAt: string, targets: (run: Run, lead: LeadSession) => StopEndpoint[]): Promise<Run> {
     return this.mutate(binding.runId, (run) => {
       const lead = this.lead(binding.leadId);
-      if (run.stop || run.status !== "active" || run.createdAt !== binding.runCreatedAt || run.leadCreatedAt !== binding.leadCreatedAt
+      if (run.stop || run.uiLedger?.undo || run.status !== "active" || run.createdAt !== binding.runCreatedAt || run.leadCreatedAt !== binding.leadCreatedAt
         || run.leadAgentId !== binding.leadId || run.workspaceId !== binding.workspaceId || this.leadRun(binding.leadId, false) !== run
         || !sameStopLead(lead, binding) || lead.endedAt || lead.agentSessionId !== binding.leadSessionId) return run;
       return { ...run, stop: { operationId, approvedAt, binding, phase: "claimed", targets: targets(run, lead) } };

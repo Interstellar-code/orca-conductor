@@ -763,7 +763,15 @@ export function createUiCheck(deps: UiDeps) {
 
   async function syncAwaiting(runId: string) {
     const work = deps.workItems;
-    if (!work || !store.get(runId)?.uiLedger?.syncAwaiting) return;
+    const snapshot = store.get(runId);
+    if (!work || !snapshot?.uiLedger?.syncAwaiting) return;
+    if (snapshot.stop) {
+      // Stop owns the item transition. Retire only this run's stale projection, never rewrite the parked visit.
+      await store.mutate(runId, run => run.uiLedger?.syncAwaiting
+        ? { ...run, uiLedger: { ...run.uiLedger, syncAwaiting: false } } : run,
+      { trace: false, stopOperationId: snapshot.stop.operationId });
+      return;
+    }
     await work.withFlowLock(async save => {
       await store.mutate(runId, async run => {
         if (!run.uiLedger?.syncAwaiting || !run.itemId) return run;
