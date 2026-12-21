@@ -984,7 +984,6 @@ export const STRINGS = {
    "briefRoles": "roles {{roles}}",
    "briefTasks_one": "{{count}} task",
    "briefTasks_other": "{{count}} tasks",
-   "shot": "shot {{number}}",
    "continuation": {
     "ship": "Marks the item shipped",
     "team": "Sends the item to {{target}}",
@@ -1238,8 +1237,40 @@ export const STRINGS = {
    "error": "Something went wrong: {{error}}",
    "retry": "Retry"
   },
+  "panel": {
+   "evidence": {
+    "report": "Open run report"
+   }
+  },
   "board": {
    "title": "Software factory",
+   "evidence": {
+    "open": "Open screenshot: {{label}}",
+    "failed": "failed",
+    "missing": "Screenshot missing",
+    "loadFailed": "Could not load",
+    "loading": "Loading…",
+    "opening": "Opening…",
+    "openFailed": "Could not open it on this Mac: {{error}}",
+    "unavailable": "Opening evidence is unavailable on this Mac.",
+    "handoff": "Pass it and Send back to the team open the sidebar for confirmation.",
+    "play": "▶ {{seconds}} s recording",
+    "shots_one": "{{count}} screenshot",
+    "shots_other": "{{count}} screenshots",
+    "empty": "No screenshots were recorded for this check.",
+    "line": "Evidence: {{shots}}{{clip}} from the {{source}}.",
+    "clip": " and a {{seconds}} s recording",
+    "try": "UI check · try {{check}}",
+    "unknown": "screenshot count unknown",
+    "passed": "passed",
+    "sentBack": "sent back",
+    "user": " by you",
+    "exitCode": " by exit code",
+    "waiting": "waiting for you",
+    "retired": "Retired",
+    "deleted": "Deleted on {{date}}: Settings › Archive deletes screenshots after {{days}} days.",
+    "deletedDate": "Deleted on {{date}}."
+   },
    "limits": {
     "chipStatus": "limited · {{reset}} →",
     "more": "+{{count}} more",

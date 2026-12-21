@@ -8,6 +8,8 @@ import { build } from "esbuild";
 const here = new URL(".", import.meta.url).pathname;
 await build({ entryPoints: [`${here}make-fixtures.ts`], outfile: `${here}.make-fixtures.mjs`, bundle: true, platform: "node", format: "esm", logLevel: "warning" });
 execFileSync(process.execPath, [`${here}.make-fixtures.mjs`], { stdio: "inherit" });
+const evidence = await build({ entryPoints: [`${here}fake-board-evidence.js`], bundle: true, write: false, globalName: "evidenceHarness", target: "es2022" });
+writeFileSync(`${here}fixtures.js`, evidence.outputFiles[0].text, { flag: "a" });
 await build({ entryPoints: [`${here}sidebar-harness.tsx`], outfile: `${here}sidebar.js`, bundle: true, platform: "browser", format: "iife", jsx: "automatic", target: "es2022", define: { "process.env.NODE_ENV": '"development"' }, logLevel: "warning" });
 
 const report = readFileSync(`${here}../dist/run-report.html`, "utf8");

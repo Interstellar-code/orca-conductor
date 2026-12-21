@@ -12,7 +12,7 @@ import type { ApprovalJournalRecord } from "../src/worker/approvals-log";
 import type { EngineProject } from "../src/worker/engine";
 import { buildFactorySummary } from "../src/worker/factory-summary";
 import type { LeadSession } from "../src/worker/store";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES } from "./fixtures/approvals-view";
+import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURE_AT, APPROVALS_FIXTURES, UI_APPROVALS_FIXTURES } from "./fixtures/approvals-view";
 
 const scope: ApprovalQueueScope = {
   scope: { projectId: "conductor", allProjects: false, reason: null },
@@ -276,13 +276,13 @@ describe("published approvals fixtures", () => {
     });
   });
 
-  it("keeps UI evidence in full design examples, not M2 views", () => {
-    const examples: Record<"sidebar" | "factory", ApprovalsView> = APPROVALS_DESIGN_FIXTURES;
-    expect(examples.sidebar.cards).toHaveLength(4);
-    expect(examples.factory.cards).toHaveLength(3);
-    for (const view of Object.values(examples)) {
+  it("uses the worker UI check family for evidence, separate from design-only advice", () => {
+    for (const view of Object.values(APPROVALS_DESIGN_FIXTURES)) {
+      expect(view.cards.some(card => card.kind === "ui-check")).toBe(false);
+    }
+    for (const view of Object.values(UI_APPROVALS_FIXTURES)) {
       expect(view.cards.filter(({ kind }) => kind === "ui-check")).toEqual([
-        expect.objectContaining({ evidence: expect.objectContaining({ items: expect.any(Array), source: "Orca browser" }) }),
+        expect.objectContaining({ advice: null, evidence: expect.objectContaining({ items: expect.any(Array), source: "Orca browser" }) }),
       ]);
     }
     for (const fixture of Object.values(APPROVALS_FIXTURES)) {

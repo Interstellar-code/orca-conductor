@@ -6,6 +6,7 @@ import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
+import { fakeEvidence } from "./fake-board-evidence";
 import { notifyFixtureRoute } from "./board-notify-fixtures";
 import { fakeBoardNotify } from "./fake-board-notify";
 import { editItems } from "./board-workstream-edit-fixtures";
@@ -76,6 +77,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
   const requested = params.get("scenario");
+  const evidence = fakeEvidence(requested ?? "");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
   const uiScene = requested?.startsWith("uitest");
@@ -334,6 +336,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
       async request(name, input) {
         requests.push({ name, input });
         limits.record(name, input);
+        const media = evidence.request(name, input);
+        if (media !== undefined) return media;
         if (window.__runCommandWorker && ["api.runCommandStatus", "api.runCommandMenu", "api.proposeRunCommand"].includes(name)) return window.__runCommandWorker(name, input);
         if (name === "api.runCommandStatus") {
           if (!runCommandScene && input && Object.keys(input).length === 1 && (boardRunDetail(input.runId, directRows ?? boardRunsFixture) || activityRunDetail(input.runId))) return { ok: true, status: null };
@@ -469,6 +473,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             throw new Error(`Unknown workstream draft action: ${input.action}`);
           }
           case "api.approvals": {
+            if (evidence.approvals) return { ...evidence.approvals, scope: { allProjects: !!input.allProjects, projectId: input.projectId ?? null, reason: null } };
             const view = fixture.approvals(input);
             return waitingOverride === undefined ? view : { ...view, counts: { ...view.counts, waitingOnYou: waitingOverride }, cards: waitingOverride ? view.cards : [] };
           }

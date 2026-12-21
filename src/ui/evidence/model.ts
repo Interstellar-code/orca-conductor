@@ -1,14 +1,15 @@
 import type { CardEvidence, CheckSummary, Deletion, Media, ThumbResult } from "./data";
+import { t } from "../i18n";
 
 export function screenshots(count: number) {
-  return `${count} screenshot${count === 1 ? "" : "s"}`;
+  return t("board.evidence.shots", { count });
 }
 
 export function evidenceLine(evidence: CardEvidence | null) {
-  if (!evidence) return "No screenshots were recorded for this check.";
+  if (!evidence) return t("board.evidence.empty");
   const { total, recording, source } = evidence;
-  const clip = recording ? ` and a ${recording.seconds} s recording` : "";
-  return `Evidence: ${screenshots(total)}${clip} from the ${source}.`;
+  const clip = recording ? t("board.evidence.clip", { seconds: recording.seconds }) : "";
+  return t("board.evidence.line", { shots: screenshots(total), clip, source });
 }
 
 export function visibleShots({ items, total }: Media) {
@@ -23,17 +24,17 @@ export function thumbState(result: ThumbResult | null) {
 }
 
 export function checkRowText({ check, historicalCount, retired, verdict, by }: CheckSummary) {
-  const parts = ["UI check", `try ${check}`];
-  parts.push(historicalCount === null ? "screenshot count unknown" : screenshots(historicalCount));
+  const parts = [t("board.evidence.try", { check })];
+  parts.push(historicalCount === null ? t("board.evidence.unknown") : screenshots(historicalCount));
   if (verdict) {
-    const actor = by === "user" ? " by you" : by === "exit-code" ? " by exit code" : "";
-    parts.push((verdict === "passed" ? "passed" : "sent back") + actor);
-  } else if (!retired) parts.push("waiting for you");
-  if (retired) parts.push("Retired");
+    const actor = by === "user" ? t("board.evidence.user") : by === "exit-code" ? t("board.evidence.exitCode") : "";
+    parts.push(t(verdict === "passed" ? "board.evidence.passed" : "board.evidence.sentBack") + actor);
+  } else if (!retired) parts.push(t("board.evidence.waiting"));
+  if (retired) parts.push(t("board.evidence.retired"));
   return parts.join(" · ");
 }
 
 export function deletedNote({ deletedOn, deletedPeriod }: Deletion) {
   if (!deletedOn) return null;
-  return deletedPeriod ? `Deleted on ${deletedOn}: Settings › Archive deletes screenshots after ${deletedPeriod} days.` : `Deleted on ${deletedOn}.`;
+  return deletedPeriod ? t("board.evidence.deleted", { date: deletedOn, days: deletedPeriod }) : t("board.evidence.deletedDate", { date: deletedOn });
 }

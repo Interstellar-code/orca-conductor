@@ -284,7 +284,9 @@
   const refusal = (code, error) => ({ ok: false, code, error });
   const approvalsFixtures = window.__APPROVALS_FIXTURES;
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
-  const [approvalsFamily, fixtureKey] = approvalsScenario.split(":");
+  const [approvalsFamily, fixtureKey] = approvalsScenario.startsWith("ui-check") ? ["worker", approvalsScenario] : approvalsScenario.split(":");
+  const evidence = evidenceHarness.fakeEvidence(fixtureKey ?? "");
+  if (fixtureKey?.startsWith("ui-check")) approvalsFixtures.worker[fixtureKey] = evidence.approvals;
   const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
@@ -467,7 +469,7 @@
       input.destination?.workstream === workstream && input.destination?.block === block)) return queueRefusal("unsupported", "That route is unavailable.");
     droppedCards.set(card.id, true);
     lastProject = card.project.id;
-    const undoable = ["approveCard", "sendBackCard"].includes(name);
+    const undoable = card.kind !== "ui-check" && ["approveCard", "sendBackCard"].includes(name);
     const message = {
       confirmBriefCard: "Brief confirmed.", approveCard: "Approval saved.", sendBackCard: "Sent back with your note.",
       retryCard: "Retry requested.", takeOverCard: "You took over the worktree.", answerDecision: "Decision recorded.", routeCard: "Route saved.",
@@ -934,6 +936,8 @@
         }
         if (name === "api.answerBulkFactory" && params.get("review") === "factory") return window.__answerBulkFactory(input);
         const method = name.startsWith("api.") ? name.slice(4) : "";
+        const media = evidence.request(name, input);
+        if (media !== undefined) return media;
         if (method === "boardTakenOver") {
           const scope = scopeOf(input);
           const mode = params.get("takenOver");

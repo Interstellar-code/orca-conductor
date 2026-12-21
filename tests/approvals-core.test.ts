@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { approvalControls, selectApprovalCards, summarize } from "../src/shared/approvals";
 import type { ApprovalCard } from "../src/shared/views";
-import { APPROVALS_DESIGN_FIXTURES, APPROVALS_FIXTURES as fixtures } from "./fixtures/approvals-view";
+import { UI_APPROVALS_FIXTURES, APPROVALS_FIXTURES as fixtures } from "./fixtures/approvals-view";
 
 const approvedToday = { byYou: 1, byLeads: 2 };
 const [openOnly] = fixtures.openOnly.cards;
@@ -21,7 +21,7 @@ describe("approval queue selection", () => {
 
   it("treats all gates, route, decision and brief as plans, not escalation or UI", () => {
     const plans = [fixtures.sidebar.cards[2], release, ...fixtures.genericGate.cards, ...fixtures.decisionRoute.cards, fixtures.factory.cards[2]];
-    const ui = APPROVALS_DESIGN_FIXTURES.factory.cards.find((card) => card.kind === "ui-check")!;
+    const ui = UI_APPROVALS_FIXTURES["ui-check"].cards[0];
     const all = [ui, ...plans, openOnly];
     expect(cards(all, { filter: "plans" })).toEqual(cards(plans));
     expect(cards(all, { filter: "escalations" })).toEqual([openOnly.id]);
