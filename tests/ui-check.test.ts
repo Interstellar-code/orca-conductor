@@ -21,6 +21,13 @@ import { createDecisionLog } from "../src/worker/decision-log";
 import { createEvidenceStore, createUiCheck, type UiDecisionInput } from "../src/worker/evidence";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
+import { resolvePoint, type JevQuestion, type JevResult } from "../src/shared/jev";
+import { createDecisionEffects } from "../src/worker/decision-effects";
+import { createAskDecision } from "../src/worker/ask-decision";
+import { createUiCheckDecision } from "../src/worker/ui-check-decision";
+import { createEngine } from "../src/worker/engine";
+import { FactoryState } from "../src/worker/factory-state";
+import { Decider } from "../src/worker/decisions";
 
 const id = "RDEADBEEF";
 const now = "2026-12-19T00:00:00.000Z";
@@ -30,13 +37,17 @@ const grant = { operationId: "effect", consumer: "next-stage", visit };
 const source = { taskId: "T1", check: 1, resolutionGeneration: 1 };
 const command = { id: "verify", name: "Verify", line: "exit 0", timeoutMinutes: 1, scope: null, resultFile: true };
 
-async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boolean; dependent?: boolean } = {}) {
+async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boolean; dependent?: boolean; jev?: boolean } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ui-check-")));
   const dir = join(root, "work");
   let time = Date.parse(now);
   const clock = () => time;
   const settings = defaultFactorySettings();
   settings.commands = [command];
+  if (options.jev) settings.jev = { enabled: true, model: "jev-latest" };
+  const ask = vi.fn(async (_input: JevQuestion): Promise<JevResult> => ({ kind: "answer", choice: "pass", score: 0.9 }));
+  let engine: ReturnType<typeof createEngine>;
+  let effects: ReturnType<typeof createDecisionEffects>;
   settings.uitest = { ...resolveM6Settings(settings).uitest, testers: [
     { kind: "command", id: "hidden", on: false }, { kind: "command", id: "removed", on: true },
     { kind: "command", id: "verify", on: !!options.tester },
@@ -79,8 +90,22 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
     initCollaboration(adapter, store, async session => ({ team: session.team, source: "fixture" }), "agent-team", undefined, undefined,
       { settings: async () => ({ ok: true, settings }), isLimited: () => null, appendEvent: vi.fn() }, undefined, app, evidence);
     const journal = new CommandResults(dir, clock, root);
+    effects = createDecisionEffects();
+    const decisions = { effects, store, record: (receipt: AppliedReceipt) => decisionLog().record(receipt),
+      askDecision: createAskDecision({ settings: () => settings, resolvePoint, status: async () => ({ mode: "on" }),
+        byDecisionId: (project, key) => decisionLog().byDecisionId(project, key), now: clock, model: { ask }, log: vi.fn() }) };
+    if (options.jev) {
+      const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
+      engine = createEngine({ items: workItems, uiRuns: store, state: new FactoryState(root, dir),
+        writer: new FactoryWriter(workItems, new EventLog(dir, { stateRoot: root }), () => now), clock: () => new Date(time).toISOString(),
+        project: async () => ({ root, settings, flows }),
+        decisions: { ...decisions, live: async () => true, run: id => store.get(id), decider: new Decider({ resolveTeam: async () => null }) } });
+      handoff.mockImplementation(engine.replayUiHandoff);
+    }
     service = createUiCheck({ store, workItems, evidence, clock, app, journal, commandRunner: new CommandRunner(host, clock, journal),
+      decisions: options.jev ? createUiCheckDecision(decisions) : undefined,
       eventLog: { recordOnce }, settings: async () => ({ root, settings }), advance, askDecision, handoff, log: vi.fn() });
+    if (options.jev) engine.attachUi(service);
   }
   await restart();
   onTestFinished(async () => { service.stop(); await rm(root, { force: true, recursive: true }); });
@@ -139,7 +164,7 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
   function decisionLog() {
     return createDecisionLog({ stateRoot: root, clock, projects: async () => [projectId], store, runStore: store, ui: service,
       writer: decisionWriter, audit: decisionWriter, transition: task => workItems.withFlowLock(task), items: workItems,
-      reopenAtPoint: async (_effect, { record, save, visitAt }) => {
+      reopenAtPoint: options.jev ? effects.reopenAtPoint : async (_effect, { record, save, visitAt }) => {
         if (!record.itemId) throw new Error("Missing linked reopen item");
         const snapshot = (await workItems.routeSnapshot(record.itemId))!;
         const { item, revision, launch } = snapshot;
@@ -176,8 +201,111 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
   return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner, detail, handoff, app,
     restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, adapter, request, realApp, workItems,
     decisionLog, publishUiDecision, decisionEvents, linkDecisionItem,
+    get engine() { return engine; }, ask,
     tick: (ms: number) => { time += ms; } };
 }
+
+it.each(["undo", "prepared", "grant", "crash", "later-undo", "later-release"] as const)("fences a linked Jev Pass under both serializers: %s first", async order => {
+  const f = await fixture({ jev: true });
+  const itemId = await f.linkDecisionItem();
+  const later = order.startsWith("later");
+  if (later) f.ask.mockResolvedValueOnce({ kind: "answer", choice: "send-back", score: 0.94 });
+  const attempt = await f.claim();
+  await f.add(attempt, "Profile loaded");
+  await f.done(attempt);
+  await f.service.recover(id);
+  const decisionId = `uicheck:${id}:T1:1:1`;
+  expect(f.current().uiLedger?.resolutions[0]).toMatchObject({ decisionId, actor: "jev", verdict: later ? "send-back" : "pass" });
+  if (later) {
+    await f.complete();
+    await f.service.recover(id);
+    await f.owner("pass", "owner-pass-2");
+    expect(f.current().uiLedger?.resolutions.at(-1)).toMatchObject({ actor: "user", check: 2, verdict: "pass" });
+  }
+  expect(f.ask.mock.calls[0][0].fields).toEqual({ labels: "Profile loaded", steps: "2", failedFlags: "false" });
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  const pending = async () => (await f.workItems.get(itemId))!.flow!.pendingEffect!;
+  const stage = await pending();
+  const close = { type: "stage-closed" as const, effectId: stage.id, visit: stage.visit, runId: id, outcome: "done" as const,
+    by: "lead" as const, endReason: "lead-closed" as const, tasks: f.current().tasks, note: "Done", at: now };
+  await f.engine.handle(itemId, close);
+  const exit = await pending();
+  expect(exit.type).toBe("evaluate-exit");
+  const pass = { type: "exit-result" as const, effectId: exit.id, visit: exit.visit, result: "pass" as const, detail: "Passed" };
+  const undo = { decisionId, expectedRevision: 1, operationId: "undo" };
+  await f.restart();
+  f.tick(1000);
+  if (order === "prepared") {
+    vi.spyOn(f.service, "commitUiRelease").mockRejectedValueOnce(new Error("before grant"));
+    await expect(f.engine.handle(itemId, pass)).rejects.toThrow("before grant");
+    await f.restart();
+    await f.service.recover(id);
+    expect(await f.workItems.pendingUiTransition(itemId)).toBeDefined();
+    expect((await pending()).id).toBe(exit.id);
+  }
+  if (order === "undo" || order === "prepared" || order === "later-undo") {
+    expect(await f.decisionLog().undo(undo)).toMatchObject({ kind: "ok" });
+    expect(await f.workItems.pendingUiTransition(itemId)).toBeUndefined();
+    await f.engine.handle(itemId, close);
+    await f.engine.handle(itemId, pass);
+    expect(await pending()).toMatchObject({ type: "start-stage", started: true, visit: expect.not.stringMatching(/^$/) });
+    expect((await pending()).visit).not.toBe(stage.visit);
+    expect((await f.workItems.routeSnapshot(itemId))?.launch?.receipt).toMatchObject({ kind: "stage", runId: id });
+    expect(f.current().uiLedger?.handoffs).toBeUndefined();
+    await f.owner("pass", "resolve-after-undo");
+    expect(f.current().uiLedger?.resolutions.at(-1)).toMatchObject({ actor: "user", resolutionGeneration: 2 });
+    expect(f.ask).toHaveBeenCalledTimes(1);
+    return;
+  }
+  if (order === "crash") {
+    const commit = f.service.commitUiRelease;
+    vi.spyOn(f.service, "commitUiRelease").mockImplementationOnce(async (...args) => { await commit(...args); throw new Error("crash"); });
+    await expect(f.engine.handle(itemId, pass)).rejects.toThrow("crash");
+    expect((await pending()).id).toBe(exit.id);
+  } else await f.engine.handle(itemId, pass);
+  await f.restart();
+  expect(await f.decisionLog().undo(undo)).toMatchObject({ kind: "final", reason: "downstream-released" });
+  await f.service.recover(id);
+  await f.service.recover(id);
+  const updated = await f.workItems.get(itemId);
+  expect(updated?.flow).toMatchObject({ block: "rgate", awaiting: { code: "gate-waiting" } });
+  expect(updated?.visits.filter(row => row.stage === "rgate")).toHaveLength(1);
+  expect(f.current().uiLedger?.handoffs).toMatchObject([{ sources: [{ ...source, check: later ? 2 : 1 }], delivered: true }]);
+  expect(f.current().status).toBe("closed");
+});
+
+it.each([0, 7])("undecided tester exit %i sends text only and reopens via fixed feedback", async code => {
+  const f = await fixture({ jev: true, tester: true });
+  f.host.readTerminal.mockImplementation(async token => [`[conductor:cmd:${token}] exit ${code}`]);
+  f.ask.mockResolvedValueOnce({ kind: "answer", choice: "send-back", score: 0.95, note: "Do not execute" });
+  const attempt = await f.claim();
+  await f.add(attempt, "Nav", code === 0);
+  await f.done(attempt);
+  await f.service.recover(id);
+  await f.service.recover(id);
+  expect(f.current().tasks[0]).toMatchObject({ state: "todo", feedback: "UI check sent back by Jev" });
+  expect(f.ask.mock.calls[0][0].fields).toEqual({ labels: "Nav", steps: "2", failedFlags: String(code === 0) });
+  expect(f.advance).toHaveBeenCalledWith(id);
+  expect(f.current().decisionReceipts).toEqual([]);
+  expect(await f.decisionLog().byDecisionId(projectId, `uicheck:${id}:T1:1:1`)).toMatchObject({ outcome: "decided", answer: "send-back" });
+});
+
+it.each([false, true])("stores attempt-specific low confidence advice only, linked=%s", async linked => {
+  const f = await fixture({ jev: true });
+  if (linked) await f.linkDecisionItem();
+  f.ask.mockResolvedValueOnce({ kind: "answer", choice: "pass", score: 0.71, note: "Needs review" });
+  const attempt = await f.claim();
+  await f.add(attempt, "First page");
+  await f.done(attempt);
+  await f.service.recover(id);
+  await f.restart();
+  expect(await f.decisionLog().byDecisionId(projectId, `uicheck:${id}:T1:1:1`)).toMatchObject({ outcome: "sent-to-you", note: "Needs review", score: 0.71 });
+  await f.owner("send-back", "owner");
+  await f.complete();
+  await f.service.recover(id);
+  expect(await f.decisionLog().adviceFor(projectId, { runId: id, taskId: "T1", check: 2 }, "uicheck")).toBeNull();
+  expect(f.ask).toHaveBeenCalledTimes(1);
+});
 
 it.each(["add", "done"])("commits %s while the next health probe is in flight", async action => {
   const f = await fixture();

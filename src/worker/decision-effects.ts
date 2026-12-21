@@ -1,5 +1,7 @@
 import { appliedReceiptSchema, decisionLabels, type AppliedReceipt, type DecisionEffect } from "../shared/decision-log";
 import type { AskedDecision } from "./ask-decision";
+import type { AskDecision } from "./ask-decision";
+import type { Run } from "../shared/collab";
 import type { DecisionLogDeps } from "./decision-log";
 
 type Effect = Exclude<DecisionEffect, { kind: "none" }>;
@@ -36,6 +38,20 @@ export function createDecisionEffects(): DecisionEffects {
 /** Evaluate against the locked subject, never the pre-ask snapshot. */
 export function stillCurrent(result: AskedDecision, key: string, point: AppliedReceipt["point"]) {
   return !result.reused && result.decisionId === `${point}:${key}`;
+}
+
+export interface RunDecisions {
+  effects: DecisionEffects;
+  askDecision: AskDecision;
+  record(receipt: AppliedReceipt): Promise<unknown>;
+}
+
+export function withRunDecision(run: Run, subject: Omit<Subject, "revision" | "commitSequence" | "runId" | "itemId">,
+  result: AskedDecision, effect: DecisionEffect): Run {
+  if (run.decisionReceipts?.some(receipt => receipt.decisionId === result.decisionId)) throw new Error("Duplicate run decision.");
+  const sequence = (run.decisionSequence ?? run.decisionReceipts?.reduce((max, r) => Math.max(max, r.commitSequence), 0) ?? 0) + 1;
+  const receipt = decisionReceipt({ ...subject, runId: run.id, itemId: run.itemId ?? null, revision: sequence, commitSequence: sequence }, result, effect);
+  return { ...run, projectId: subject.projectId, decisionSequence: sequence, decisionReceipts: [...run.decisionReceipts ?? [], receipt] };
 }
 
 /** Called inside the subject mutation, after checking the visit and before committing its transition. */

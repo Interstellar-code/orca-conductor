@@ -149,12 +149,21 @@ class PendingGateActionError extends Error {
 const commandAckSchema = z.strictObject({ projectId: id, itemId: id, effectId: id, visit: id, commandId: id, invocationId: id });
 export type CommandAcknowledgment = z.infer<typeof commandAckSchema>;
 
+const uiTransition = z.strictObject({
+  operationId: id, runId: id, consumer: id, visit: id, sourceVisit: id, revision: ordinal, at: gateAt,
+  status: z.enum(WORK_ITEM_STATUSES), flow: itemFlowSchema, decision: appliedReceiptSchema.optional(),
+  openVisit: gateIntentSchema.shape.outcome.shape.openVisit, closeNote: z.string().optional(), events: z.array(flowEventSchema),
+  attachRunId: id.optional(),
+});
+
 const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
   decisionReceipts: z.array(appliedReceiptSchema).optional(),
   decisionSnapshots: z.record(id, itemFlowSchema).optional(),
+  uiTransition: uiTransition.optional(),
+  uiStage: z.strictObject({ flow: itemFlowSchema, launch: flowLaunchSchema, runId: id }).optional(),
   commandAcks: z.array(commandAckSchema).optional(),
   recoveryAcks: z.array(recoveryAckSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
@@ -340,6 +349,26 @@ export class WorkItems {
       ...(record.flowLaunch && { launch: record.flowLaunch }),
       ...(record.gateIntent && { gateIntent: record.gateIntent }),
       ...(record.gateActions && { gateActions: record.gateActions, lastGateAction: record.lastGateAction }) };
+  }
+
+  async stageUiTransition(id: string, lease: FlowLease, input: z.input<typeof uiTransition>) {
+    if (!holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("UI handoff requires the engine lease.");
+    const record = await this.requireRecord(id);
+    if (record.revision !== input.revision || record.item.flow?.visit !== input.sourceVisit) throw new FlowRevisionMismatchError();
+    record.uiTransition = uiTransition.parse(input);
+    await this.write(record, true);
+  }
+
+  async pendingUiTransition(id: string) {
+    return (await this.requireRecord(id)).uiTransition;
+  }
+
+  async uiStage(id: string, runId: string) {
+    const record = await this.requireRecord(id);
+    if (record.flowLaunch?.receipt?.kind === "stage" && record.item.flow?.awaiting?.runId === runId) {
+      return { flow: record.item.flow, launch: record.flowLaunch, runId };
+    }
+    return record.uiStage?.runId === runId ? record.uiStage : undefined;
   }
 
   async decisionSnapshot(id: string, decisionId: string) {
@@ -834,6 +863,12 @@ export class WorkItems {
       else if (commit?.duplicate) item.duplicate = commit.duplicate;
       if (commit && !commit.decision && !commit.route && commit.duplicate === undefined && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
         && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
+      if (normalized?.uiSource && item.flow?.pendingEffect?.type === "start-stage" && prior?.receipt?.kind === "stage") {
+        record.uiStage = { flow: item.flow, launch: prior, runId: normalized.uiSource.runId };
+      }
+      if (!normalized?.uiSource) delete record.uiStage;
+      if (record.uiTransition && (normalized?.uiGrant?.operationId === record.uiTransition.operationId
+        || normalized?.visit !== record.uiTransition.sourceVisit)) delete record.uiTransition;
       if (nextLaunch) record.flowLaunch = nextLaunch;
       else delete record.flowLaunch;
       if (open || commit?.closeNote !== undefined) closeVisit(item, now, commit?.closeNote);
@@ -854,7 +889,7 @@ export class WorkItems {
         }
       }
       return true;
-    }, !!(commit?.launch?.admissionWait || commit?.launch?.admissionFence || commit?.launch?.receipt));
+    }, !!(commit?.launch?.admissionWait || commit?.launch?.admissionFence || commit?.launch?.receipt || flow?.uiGrant));
   }
 
   private requireRecoveryLease(lease: FlowLease): void {

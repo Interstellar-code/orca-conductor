@@ -305,6 +305,7 @@ export interface PlanVoteIntent {
 export interface Run extends Omit<FactoryRunLink, "itemId"> {
   uiLedger?: UiLedger;
   decisionReceipts?: AppliedReceipt[];
+  decisionSequence?: number;
   decisionStop?: {
     reason: "jev-undone"; operationId: string; decisionId: string; phase: "claimed" | "closed" | "complete" | "residual";
     failures?: string[];
@@ -315,7 +316,8 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   evidencePublished?: string[];
   roleStart?: Record<string, Start>;
   startReleased?: string[];
-  startChecks?: Record<string, { state: "running" | "pass" | "fail" | "unclear"; tries: number; at: string; token?: string; detail: string; boardSeq: number }>;
+  startChecks?: Record<string, { state: "running" | "pass" | "fail" | "unclear"; tries: number; at: string; token?: string; detail: string; boardSeq: number;
+    jev?: { state: "pending" | "waiting" | "settled" | "undone"; board: string; tries: number; decisionId?: string } }>;
   version: 1;
   id: string;
   leadAgentId: string;

@@ -375,6 +375,9 @@ export function createEvidenceSweeper(deps: SweepDeps) {
     run: (now: string) => scan(now, "run"), recover: () => scan(deps.clock(), "recover") };
 }
 
+type UiDecisionReader = ReturnType<typeof import("./ui-check-decision").createUiCheckDecision>;
+type UiDecision = NonNullable<Awaited<ReturnType<UiDecisionReader>>>;
+
 export interface UiDecisionInput extends UiSource {
   runId: string;
   point: "uicheck";
@@ -391,6 +394,7 @@ interface UiDeps extends UiCommands {
   settings(projectId: string): Promise<{ root: string; settings: FactorySettings }>;
   advance(runId: string): Promise<void>;
   askDecision?(input: UiDecisionInput): Promise<Decision>;
+  decisions?: UiDecisionReader;
   workItems?: Pick<WorkItems, "withFlowLock" | "get">;
   /** The engine rechecks the visit under its lease and consumes idempotently by operationId. */
   handoff?(runId: string, grant: UiHandoff): Promise<void>;
@@ -457,7 +461,7 @@ export function createUiCheck(deps: UiDeps) {
   }
 
   async function settle(runId: string, source: UiSource, answer: Pick<UiResolution, "operationId" | "actor" | "verdict" | "decisionId">,
-    note: string, expectedRevision?: string) {
+    note: string, expectedRevision?: string, decision?: UiDecision) {
     let committed = false;
     const saved = await store.mutate(runId, async run => {
       const ledger = uiLedger(run);
@@ -500,11 +504,15 @@ export function createUiCheck(deps: UiDeps) {
       committed = true;
       next = addPost(next, { author: "plugin", agentId: "plugin", kind: "note",
         text: `${task.id}: ${text}.`, to: ["lead"], files: [] }, at).run;
-      return { ...next, updatedAt: at, uiLedger: { ...ledger, syncAwaiting: !!run.itemId,
+      const updated = { ...next, updatedAt: at, uiLedger: { ...ledger, syncAwaiting: !!run.itemId,
         resolutions: [...ledger.resolutions, resolution], outbox: [...ledger.outbox, intent] } };
+      return decision ? decision.apply(run, updated, at) : updated;
     });
     const resolution = saved.uiLedger?.resolutions.find(row => row.operationId === answer.operationId);
-    if (committed) await deps.advance(runId);
+    if (committed) {
+      await deps.advance(runId);
+      await decision?.publish();
+    }
     return resolution;
   }
 
@@ -627,10 +635,13 @@ export function createUiCheck(deps: UiDeps) {
     }
     const current = store.get(run.id);
     if (!current || !openCheck(current, key)) return;
-    const decision = await deps.askDecision?.({ ...key, runId: run.id, point: "uicheck", rule: "undecided",
-      evidence: rows.map(({ label, step, failed }) => ({ label, step, failed })) });
+    const input: UiDecisionInput = { ...key, runId: run.id, point: "uicheck", rule: "undecided",
+      evidence: rows.map(({ label, step, failed }) => ({ label, step, failed })) };
+    const pending = await deps.decisions?.(input, projectId, root);
+    if (pending === null) return;
+    const decision = pending ?? await deps.askDecision?.(input);
     if (decision && decision.answer !== "undecided") {
-      await settle(run.id, key, { operationId, actor: "jev", verdict: decision.answer, decisionId: decision.decisionId }, "");
+      await settle(run.id, key, { operationId, actor: "jev", verdict: decision.answer, decisionId: decision.decisionId }, "", undefined, pending);
       return;
     }
     const resolved = resolveDecision({ kind: "decision", point: "uicheck", by: "rules-then-jev" }, "undecided", settings);
@@ -638,7 +649,8 @@ export function createUiCheck(deps: UiDeps) {
     await store.mutate(run.id, current => {
       const live = openCheck(current, key);
       if (!live?.uiCheck || live.uiCheck.effective) return current;
-      const next = replaceTask(current, { ...live, uiCheck: { ...live.uiCheck, effective } });
+      const held = replaceTask(current, { ...live, uiCheck: { ...live.uiCheck, effective } });
+      const next = pending ? pending.apply(current, held, now()) : held;
       if (effective === "hold") return next;
       const ledger = { ...uiLedger(next), syncAwaiting: !!run.itemId };
       if (effective === "escalate") return { ...next, uiLedger: ledger };
@@ -646,6 +658,7 @@ export function createUiCheck(deps: UiDeps) {
         itemId: run.itemId, kind: "conductor", actor: "conductor", action: "ui-check-waiting", text: "UI check waits for you", data: key } };
       return { ...next, uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
     });
+    await pending?.publish();
   }
 
   async function uiCheckCards(projectId: string) {

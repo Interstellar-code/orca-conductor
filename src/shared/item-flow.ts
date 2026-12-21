@@ -144,6 +144,10 @@ const gateOutcomeSchema = z.strictObject({
 });
 
 export const itemFlowSchema = z.strictObject({
+  uiSource: z.strictObject({ runId: id, visit: id, sources: z.array(z.strictObject({
+    taskId: id, check: z.int().positive(), resolutionGeneration: z.int().nonnegative(),
+  })).min(1) }).optional(),
+  uiGrant: z.strictObject({ runId: id, visit: id, operationId: id, consumer: id, destination: id, effectId: id }).optional(),
   workstream: blockId.nullable(),
   block: blockId.nullable(),
   seq: count,

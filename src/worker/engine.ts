@@ -6,6 +6,8 @@ import { evaluateStageExit } from "../shared/exit-checks";
 import { commandJudge, decisionBinding, engineDecisions, type DecisionAnswer, type EngineDecisionDeps } from "./decisions";
 import { resolvePoint } from "../shared/jev";
 import { stillCurrent } from "./decision-effects";
+import type { UiHandoff } from "../shared/evidence";
+import type { createUiCheck } from "./evidence";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
@@ -67,6 +69,7 @@ export interface LaunchRequest {
 export type LaunchLookup = { status: "accepted"; receipt: LaunchReceipt } | { status: "not-accepted" | "indeterminate" };
 export interface EngineDeps {
   decisions?: EngineDecisionDeps;
+  uiRuns?: Pick<Store, "get" | "readArchived">;
   items: WorkItems;
   state: Pick<FactoryState, "isPaused" | "readFactoryState" | "beginResume" | "finishResume">;
   writer: Pick<FactoryWriter, "recordOnce">;
@@ -207,7 +210,30 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
 }
 
 /** Namespace writes serialize item/visit transitions and opt-in command admission; audit mirrors run outside the lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock, decisions }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock, decisions, uiRuns }: EngineDeps) {
+  let ui: Pick<ReturnType<typeof createUiCheck>, "commitUiRelease"> | undefined;
+  decisions?.effects.register("uicheck", async (effect, { record, operationId, run, visitAt, save }) => {
+    if (effect.kind !== "uicheck" || !save || !run || !record.itemId || run.itemId !== record.itemId
+      || run.uiLedger?.undo?.operationId !== operationId || run.uiLedger.undo.decisionId !== record.id) throw new Error("Missing UI Undo intent.");
+    const snapshot = await items.routeSnapshot(record.itemId);
+    const flow = snapshot?.item.flow;
+    if (!snapshot || !flow || flow.takenOver || snapshot.item.projectId !== record.projectId || !run.factoryVisit) throw new Error("UI visit unavailable.");
+    if (flow.awaiting?.token === operationId && flow.awaiting.runId === run.id) return { reopenedAt: flow.awaiting.at };
+    const stage = await items.uiStage(record.itemId, run.id);
+    const active = stage?.flow.pendingEffect;
+    const visit = currentVisit(snapshot.item);
+    if (!stage || active?.type !== "start-stage" || !active.started || stage.launch.receipt?.kind !== "stage"
+      || visit?.at !== run.factoryVisit.visitAt || visit.runId !== run.id || active.block !== run.factoryVisit.blockId
+      || stage.flow.visit !== flow.visit || flow.uiGrant?.runId === run.id) throw new Error("UI stage no longer current.");
+    const fresh = `${active.id}:undo:${operationId}`;
+    const id = `${fresh}:stage`;
+    await save(record.itemId, { ...stage.flow, seq: flow.seq + 1, visit: fresh, clockFrom: visitAt,
+      pendingEffect: { ...active, id, visit: fresh }, awaiting: { kind: "stage-run", code: "ui-check-waiting",
+        token: operationId, at: visitAt, runId: run.id, reason: "UI check waits for you" } }, "working", visitAt,
+    { expectedRevision: snapshot.revision, openVisit: { workstream: active.workstream, stage: active.block, runId: run.id },
+      launch: { ...stage.launch, effectId: id, visit: fresh, receipt: { ...stage.launch.receipt, runId: run.id } } });
+    return { reopenedAt: visitAt };
+  });
   const driver = decisions && engineDecisions(decisions, items);
   const answers = new Map<string, DecisionAnswer | { error: unknown } | null>();
   const listeners = new Map<string, () => void | Promise<void>>();
@@ -259,13 +285,79 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function commitStep(save: FlowSave,
-    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck" | "decision">) {
+    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck" | "decision">,
+    lease?: FlowLease) {
     const source = item.flow;
     const events = result.events.map(({ operationId, at, ...event }) => ({
       operationId, at, event: event.kind === "command" && source?.workstream && source.block
         ? { ...event, data: { ...event.data, workstream: source.workstream, blockId: source.block } } : event,
     }));
+    const next = result.state;
+    const origin = next?.uiSource;
+    const effect = next?.pendingEffect;
+    if (origin && next && (next.visit !== source?.visit || launchEffect(effect) || next.terminal)) {
+      if (!ui || !lease || !source?.visit) throw new Error("Missing UI release authority.");
+      const destination = next.visit ?? `${item.id}:end:${next.seq}`;
+      const effectId = effect?.id ?? `${destination}:enter`;
+      const consumer = JSON.stringify([item.id, next.workstream, next.block, destination, effectId]);
+      const operationId = `handoff:${origin.runId}:${origin.visit}:${effectId}`;
+      const grant = { operationId, visit: origin.visit, consumer };
+      const prior = uiRuns?.get(origin.runId)?.uiLedger?.handoffs?.find(row => row.visit === origin.visit && !row.delivered);
+      if (prior) return consumeHandoff(save, origin.runId, prior);
+      next.uiGrant = { ...grant, runId: origin.runId, destination, effectId };
+      delete next.uiSource;
+      // Prepare privately. Only the source ledger grants permission to publish this exact transition.
+      await items.stageUiTransition(item.id, lease, { ...grant, runId: origin.runId, revision, sourceVisit: source.visit, at,
+        status: result.status, flow: next, events, ...result.visit, decision: extra?.decision, attachRunId: extra?.attachRunId ?? undefined });
+      await ui.commitUiRelease(origin.runId, origin.sources, grant);
+    }
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
+  }
+
+  async function consumeHandoff(save: FlowSave, runId: string, grant: UiHandoff) {
+    const run = uiRuns?.get(runId);
+    const id = run?.itemId;
+    if (!run || !id || run.uiLedger?.undo || run.factoryVisit?.visitAt !== grant.visit || !run.uiLedger?.handoffs?.some(row =>
+      row.operationId === grant.operationId && row.visit === grant.visit && row.consumer === grant.consumer)) throw new Error("Stale UI grant.");
+    const current = await items.routeSnapshot(id);
+    if (!current || current.item.projectId !== run.projectId) throw new Error("Missing UI handoff item.");
+    const flow = current.item.flow;
+    const saved = await items.pendingUiTransition(id);
+    if (flow?.uiGrant?.operationId === grant.operationId || !saved || saved.operationId !== grant.operationId) return current.item;
+    if (flow?.visit !== saved.sourceVisit || currentVisit(current.item)?.at !== grant.visit || flow.takenOver || flow.terminal) return current.item;
+    if (saved.consumer !== grant.consumer || saved.visit !== grant.visit || saved.runId !== runId || saved.revision !== current.revision
+      || saved.flow.uiGrant?.operationId !== grant.operationId) throw new Error("UI handoff identity changed.");
+    return save(id, saved.flow, saved.status, saved.at, { expectedRevision: current.revision, events: saved.events,
+      decision: saved.decision, openVisit: saved.openVisit, closeNote: saved.closeNote, attachRunId: saved.attachRunId });
+  }
+
+  async function replayUiHandoff(runId: string, grant: UiHandoff) {
+    await items.withFlowLock(save => consumeHandoff(save, runId, grant));
+    await mirror();
+  }
+
+  async function validateLaunch(item: WorkItem, effect: LaunchEffect) {
+    const grant = item.flow?.uiGrant;
+    if (item.flow?.uiSource) return false;
+    if (!grant) {
+      if (!uiRuns) return true;
+      const live = await items.get(item.id);
+      const flow = live?.flow;
+      return !!flow && !flow.uiSource && !flow.uiGrant && !flow.takenOver && !flow.held && !flow.terminal
+        && live.projectId === item.projectId && flow.visit === effect.visit && flow.pendingEffect?.id === effect.id;
+    }
+    const run = uiRuns?.get(grant.runId) ?? await uiRuns?.readArchived(grant.runId);
+    if (!run || run.itemId !== item.id || run.projectId !== item.projectId || run.uiLedger?.undo || run.factoryVisit?.visitAt !== grant.visit) return false;
+    const proof = run.uiLedger?.handoffs?.find(row => row.operationId === grant.operationId && row.consumer === grant.consumer && row.visit === grant.visit);
+    if (!proof || !proof.sources.length || proof.sources.some(source => !run.uiLedger?.resolutions.some(row =>
+      row.taskId === source.taskId && row.check === source.check && row.resolutionGeneration === source.resolutionGeneration
+      && row.verdict === "pass" && !row.undone && !!row.release))) return false;
+    const live = await items.get(item.id);
+    const flow = live?.flow;
+    if (!live || !flow || live.projectId !== item.projectId || flow.uiGrant?.operationId !== grant.operationId || flow.takenOver || flow.held
+      || flow.visit !== effect.visit || flow.pendingEffect?.id !== effect.id || flow.terminal) return false;
+    return effect.visit !== grant.destination || (effect.id === grant.effectId
+      && grant.consumer === JSON.stringify([item.id, flow.workstream, flow.block, effect.visit, effect.id]));
   }
 
   /** Internal consumer called only by the journal while holding its live namespace lease. */
@@ -477,6 +569,22 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         ...input, type: "exit-result", result: commandVerdict(input), detail: commandDetail(input.command, input),
       } : input;
       const result = step(context, observed, signal);
+      if (signal.type === "stage-closed" && uiRuns && result.state && result.state !== flow) {
+        const run = uiRuns.get(signal.runId);
+        if (run?.uiLedger?.undo || run?.tasks.some(task => task.uiRetiring)) return item;
+        if (run?.uiLedger?.resolutions.length) {
+          const visit = currentVisit(item);
+          if (!visit || run.status !== "closed" || run.endReason !== "lead-closed" || run.itemId !== id || run.projectId !== projectId
+            || visit.at !== run.factoryVisit?.visitAt || visit.stage !== run.factoryVisit.blockId) return item;
+          const sources = run.tasks.flatMap(task => task.uiCheck?.state === "passed"
+            ? [{ taskId: task.id, check: task.uiCheck.check, resolutionGeneration: task.uiCheck.resolutionGeneration }] : []);
+          if (sources.length) result.state.uiSource = { runId: run.id, visit: visit.at, sources };
+        }
+      }
+      if (flow?.uiSource) {
+        const run = uiRuns?.get(flow.uiSource.runId);
+        if (!run || run.uiLedger?.undo || run.status !== "closed" || run.factoryVisit?.visitAt !== flow.uiSource.visit) return item;
+      }
       if (owner) {
         const decided = result.events.find((event) => event.kind === "decision" && event.action === "decided");
         if (!decided) return;
@@ -522,7 +630,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         for (const event of result.events) event.data = { ...event.data, decisionId: publication.decisionId };
       }
       const updated = await commitStep(save, item, revision, at, result,
-        input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined);
+        input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined, lease);
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
     });
@@ -682,6 +790,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const before = capacity && !recoverOnly ? await items.routeSnapshot(id) : undefined;
       const pending = before?.item.flow?.pendingEffect;
       const intended = before?.item.flow?.replacement;
+      if (before && launchEffect(pending) && !await validateLaunch(before.item, pending)) return;
       const prepare = before && pending?.type === "start-stage" && (!pending.started || intended?.state === "pending")
         && (before.launch?.effectId !== pending.id || before.launch.visit !== pending.visit || before.launch.successorRunId !== intended?.successorRunId);
       const ref = prepare ? stageTeamRef(selected, pending) : undefined;
@@ -706,6 +815,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           || isHeldForOwner(flow.awaiting) || !launchEffect(effect) || flow.visit !== effect.visit || (effect.started && !intent)
           || (intent && (effect.type !== "start-stage" || intent.visit !== flow.visit || intent.state !== "pending" || !replacement
             || (intent.predecessorRunId && replacement.runs.get(intent.predecessorRunId)?.stop)))) return;
+        if (!await validateLaunch(item, effect)) return;
         const successorRunId = intent?.successorRunId;
         const recovering = launch?.effectId === effect.id && launch.visit === effect.visit && launch.successorRunId === successorRunId;
         const at = now.toISOString();
@@ -785,6 +895,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const { effect, intent } = reservation;
+      if (!await validateLaunch(reservation.item, effect)) return;
       const known = "admittedReceipt" in reservation && reservation.admittedReceipt
         ? { status: "accepted" as const, receipt: reservation.admittedReceipt }
         : reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
@@ -821,6 +932,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             }
           }
           try {
+            if (!await validateLaunch(reservation.item, reservation.effect)) return;
             receipt = await start(reservation);
           } catch (error) {
             if (error instanceof CommandStartDeferred && "launchRevision" in reservation && effect.type !== "start-stage") {
@@ -1180,6 +1292,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
 
   return {
     handle, answerOwner, resume, recover, observeItem, runTickHooks, consumeRecovery,
+    validateLaunch, replayUiHandoff, attachUi(checks: NonNullable<typeof ui>) { ui = checks; },
     tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);

@@ -85,13 +85,15 @@ export async function noteLaunchAdjustment(adapter: OrcaAdapter, agent: string, 
 }
 
 export async function launchLead(adapter: OrcaAdapter, input: { path: string; team: Team; model?: string; prompt: string; chatPrompt?: string;
-  terminalFallbackPrompt?: string; focus: boolean; strictModel?: boolean }) {
+  terminalFallbackPrompt?: string; focus: boolean; strictModel?: boolean; validate?: () => Promise<void> }) {
   const lead = input.team.lead;
   const surface = surfaceOf(lead);
   const args = { path: input.path, agent: lead.agent, model: input.model, effort: lead.effort, prompt: input.prompt,
     chatPrompt: input.chatPrompt, focus: input.focus, surface, ...(input.strictModel && { strictModel: true }) };
-  const started = await adapter.launch(args).catch((error: unknown) => {
+  await input.validate?.();
+  const started = await adapter.launch(args).catch(async (error: unknown) => {
     if (!(error instanceof LaunchRefused) || surface !== "chat") throw error;
+    await input.validate?.();
     return adapter.launch({ ...args, prompt: input.terminalFallbackPrompt ?? input.prompt, chatPrompt: undefined, surface: "terminal" });
   });
   await noteLaunchAdjustment(adapter, lead.agent, started.note);
@@ -106,6 +108,7 @@ const SKILLS_REFRESH_BUDGET_MS = 15_000;
 
 export class StageRunner {
   constructor(private readonly deps: { adapter: OrcaAdapter; store: Store; clock: () => string;
+    validateLaunch?: (item: LaunchRequest["item"], effect: LaunchRequest["effect"]) => Promise<boolean>;
     readHead?: (path: string) => Promise<string>; resolveModel?: (model: string) => Promise<string>;
     readSettings?: typeof readFactorySettings;
     skillsScan?: { snapshot(): SkillsScan; ensureFresh(maxAgeMs: number, budgetMs: number): Promise<SkillsScan> };
@@ -132,7 +135,14 @@ export class StageRunner {
     return { source: resolved.source, roles: resolved.team.roles.map(({ name }) => name) };
   }
 
+  private async validate(item: LaunchRequest["item"], effect: LaunchRequest["effect"]) {
+    if (item.flow?.uiSource || ((item.flow?.uiGrant || this.deps.validateLaunch) && !await this.deps.validateLaunch?.(item, effect))) {
+      throw new StageRefused("The UI release is no longer valid for this stage.");
+    }
+  }
+
   async lookup(request: LaunchRequest): Promise<LaunchLookup> {
+    await this.validate(request.item, request.effect);
     const { store, adapter } = this.deps;
     for (const lead of store.leads()) {
       const mark = await verifyStageBinding(store.dir, lead);
@@ -184,6 +194,7 @@ export class StageRunner {
   private async begin({ item, effect, project, admittedAt, model: override, cause, successorRunId, resolvedTeam }: LaunchRequest,
     progress: { launching: boolean }): Promise<LaunchReceipt> {
     if (effect.type !== "start-stage") throw new StageRefused("A stage effect is required.");
+    await this.validate(item, effect);
     const { adapter, store, clock, readHead, resolveModel } = this.deps;
     const loaded = project.flows[effect.workstream];
     const flow = loaded && "flow" in loaded ? loaded.flow : null;
@@ -321,7 +332,7 @@ export class StageRunner {
     const model = team.lead.agent === "pi" && team.lead.model && resolveModel ? await resolveModel(team.lead.model) : team.lead.model;
     progress.launching = true; // From here the host may have accepted the launch.
     const started = await launchLead(adapter, { path, team, model, focus: false, prompt: surfaceOf(team.lead) === "chat" ? chatPrompt : terminalPrompt,
-      chatPrompt, terminalFallbackPrompt: terminalPrompt, strictModel: !!override });
+      chatPrompt, terminalFallbackPrompt: terminalPrompt, strictModel: !!override, validate: () => this.validate(item, effect) });
     const accepted = { ...fields, acceptedLead: started.terminalId };
     const session: LeadSession = { ...lead, factory: { ...accepted, signature: sign(key, lead, accepted).toString("hex") } as StageBinding,
       ...(override && started.note === "effort" && { runtime: { ...override, effort: null } }),

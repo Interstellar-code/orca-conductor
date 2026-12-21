@@ -81,7 +81,9 @@ import { createJev, type JevDeps } from "./jev";
 import { createDecisionLog, jevDigestSection, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
 import { resolvePoint } from "../shared/jev";
 import { createAskDecision } from "./ask-decision";
-import { createDecisionEffects } from "./decision-effects";
+import { createDecisionEffects, type RunDecisions } from "./decision-effects";
+import { createUiCheckDecision } from "./ui-check-decision";
+import { createRoleDecisions } from "./role-start-check";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
 import { createNotifier } from "./notify";
@@ -360,7 +362,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return pending;
       },
     };
-    const stages = new StageRunner({ adapter, store, clock, skillsScan, modelBlockReason: retryModels.modelBlockReason });
+    const stages = new StageRunner({ adapter, store, clock, skillsScan, modelBlockReason: retryModels.modelBlockReason,
+      validateLaunch: (item, effect): Promise<boolean> => engine.validateLaunch(item, effect) });
     const resolveStageTeam = stages.team.bind(stages);
     const capacity = createCapacityAdmission({
       items: workItems, store, readSettings: readFactorySettings, log,
@@ -376,6 +379,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
     };
     const engine = createEngine({
+      uiRuns: store,
       decisions: { effects, decider, run: id => store.get(id), live: jev.live,
         askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
       items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam, quiet,
@@ -696,7 +700,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
     }, roleCommands, { commandResults, manualCommands, storage, commandJournalAvailable: !!commandJournalProof, runCommandProof: commandJournalProof ? runCommandProof : undefined }, stop, workstreamEdits,
-    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, decisionLog, intakePorts);
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, decisionLog,
+    { askDecision, effects, record: receipt => decisionLog.record(receipt) }, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     jev.start();
@@ -875,7 +880,7 @@ export async function archiveFactoryRuns(store: Store, items: WorkItems, now: st
 
 async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store, workItems: WorkItems, eventLog: EventLog,
   factoryWriter: FactoryWriter, stateRoot: string, kickoff: ApprovalKickoffDeps, postChanged: () => void, ownSocket: string, intakeStore: IntakeStore, factoryState: FactoryState,
-  routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle">,
+  routing: RoutingService, engine: Pick<ReturnType<typeof createEngine>, "tick" | "observeItem" | "onTick" | "handle" | "attachUi" | "replayUiHandoff">,
   factoryActions: Pick<FactoryOwnerActions, "resume" | "returnToFactory">, approvalQueue: ApprovalQueueRegistry, scheduledIntake: boolean, projectProblems: ProjectProblems,
   checkActive: () => void, commands: CommandRunner,
   { commandResults, manualCommands, storage, runCommandProof, commandJournalAvailable }: { commandResults: CommandResults; manualCommands: ManualCommands;
@@ -883,7 +888,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService,
-  jev: ReturnType<typeof createJev>, decisionLog: DecisionActions, intakePorts?: ActivateOptions["intakePorts"]) {
+  jev: ReturnType<typeof createJev>, decisionLog: DecisionActions, decisions: RunDecisions, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = () => factoryProjectRows(orca);
   const listProjects = () => localFactoryProjects(orca);
@@ -1101,8 +1106,12 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         || !!run.factoryVisit && (visit?.at !== run.factoryVisit.visitAt || visit.stage !== run.factoryVisit.blockId);
     },
   });
+  const roleDecisions = createRoleDecisions({ ...decisions, store, settings: uiSettings, live: jev.live, now: Date.now,
+    advance, log: message => orca.log(message) });
   const uiChecks = createUiCheck({ store, workItems, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
+    decisions: createUiCheckDecision({ ...decisions, store }), handoff: engine.replayUiHandoff,
     commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
+  engine.attachUi(uiChecks);
   decisionLog.attachUi(uiChecks);
   const recoverDecisions = () => decisionLog.resume().catch(() => orca.log("Decision recovery pending; check project state."));
   await recoverDecisions();
@@ -1438,10 +1447,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const run = store.get(runId);
     const projectId = run && (run.projectId ?? store.lead(run.leadAgentId)?.projectId);
     uiChecks.schedule(runId);
+    roleDecisions.schedule(runId);
     if (projectId && run?.status === "closed" && !uiPending(run)) void uiApp.release(projectId, runId).catch(reportUi);
   };
   const recoverUi = async () => {
-    for (const run of store.allRuns()) uiChecks.schedule(run.id);
+    for (const run of store.allRuns()) {
+      uiChecks.schedule(run.id);
+      roleDecisions.schedule(run.id);
+    }
     await uiApp.poll();
     for (const run of store.activeRuns()) {
       if (run.initialStaffing?.some(role => store.lead(run.leadAgentId)?.team.roles.some(spec => spec.name === role && spec.ui?.on))) {
@@ -1601,6 +1614,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopLimitListener();
       stopLimitTick();
       stopUiTick();
+      roleDecisions.dispose();
       stopDecisions();
       uiChecks.stop();
       stopRunCommandsTick();
