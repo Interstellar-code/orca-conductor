@@ -211,6 +211,10 @@ beforeEach(async () => {
     ownerUser: () => "owner",
     workspace: async () => ({ ok: true, projectId: "repo", root: workspace }),
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
+    decisionLog: {
+      target: async id => id === "decision-1" ? { projectId: "repo", revision: 1, pointLabel: "Stage exit" } : null,
+      undo: async () => { throw new Error("Unexpected Jev Undo from boundary fixture"); },
+    },
     actions: {
       approveCard: { execute: effectSpies.approveCard },
       sendBackCard: { execute: effectSpies.sendBackCard },
@@ -301,6 +305,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
     approveCard: { cardId: "gate:WI-0001:release:now", revision: "rev-1" },
     sendBackCard: { itemId: "WI-0001", blockId: "release", visitAt: startedAt, expectedRevision: "rev-1", note: "Needs test" },
     undoLast: { actionId: "act-1" },
+    undoJevDecision: { decisionId: "decision-1", expectedRevision: 1, operationId: "jev-undo-1" },
     retryCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
     takeOverCard: { itemId: "WI-0001", blockId: "build", visitAt: startedAt, expectedRevision: "rev-1" },
     confirmBriefCard: { terminalId: "lead", expectedRevision: revision },

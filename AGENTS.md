@@ -17,6 +17,7 @@ The macOS Software Factory routes manual requests and labelled GitHub issues thr
 - **Command state and recovery:** `src/worker/command-results.ts` keeps latest named results, execution and removal recovery in the install namespace's atomic `0600` `command-results.json`, not in settings or the event log. `src/worker/command-manual.ts` reconciles Settings executions without replay; an uncertain dispatch keeps its reservation. Writes share the namespace `work.lock`; do not steal a stale lock or clear reservations by hand. See README's owner-assisted lock recovery. Manual results are never engine inputs.
 - **Command capabilities:** `src/worker/commands-api.ts` requires positive host proof and verified sidebar authority for launch. The installed adapter reports no proof. Activation of `dist/worker.mjs` also supplies no verified child runtime to `src/worker/command-result-file.ts`; saved file mode must fail closed, not fall back to exit code. Tests may inject both capabilities, but do not establish installed support.
 - **UI evidence and app ownership:** `src/worker/evidence.ts` and `src/worker/app-under-test.ts` keep evidence, deletion recovery, and project app locks as machine state under `~/.orca-conductor/<ns>/`, not in a checkout. Keep evidence scoped to its run, task, and check attempt. Reconcile owned app invocations before passing the project lock to another run.
+- **Jev decision history:** `src/worker/decision-log.ts` keeps the per-project log and Undo journal as machine state under `~/.orca-conductor/decisions/`, not in the checkout. The Activity audit joins the stored decision by ID. The owner Undo journal does not change `approvals undo` or authorize terminal cleanup without exact endpoint proof. Only a confirmed, durably reopened, audited Undo can finish with an unresolved cleanup warning after three attempts; unconfirmed stops and unpublished audits still fence archival.
 
 ## Key Directories
 
@@ -24,6 +25,7 @@ The macOS Software Factory routes manual requests and labelled GitHub issues thr
 | --- | --- |
 | `src/worker/` | Host integration, persistence, lifecycle hooks, dispatch, and command/API handlers; `src/worker/run-command.ts` owns manual run-command lifecycle, `capacity.ts` holds capacity rules and views, `start-hold.ts` handles pause and quiet hours, `stall-watch.ts` watches factory teams, and `src/worker/notify.ts` and `src/worker/digest.ts` handle notifications and digests |
 | `src/worker/evidence.ts`, `src/worker/app-under-test.ts` | Evidence capture, UI-check resolution, retention, and managed app lifecycle |
+| `src/worker/decision-log.ts` | Jev decision history, standing advice, owner Undo and recovery, and the digest section |
 | `src/shared/` | Run transitions, team schema, IPC contracts, flow events, and prompts; `src/shared/uitest.ts` defines UI-testing rules for roles, tester picks, and added capabilities |
 | `src/cli/`, `bin/` | CLI protocol clients and shell launchers for the built bundles |
 | `src/ui/panel/`, `src/ui/team/`, `src/ui/run/` | Panel, team editing, and run-report views |
