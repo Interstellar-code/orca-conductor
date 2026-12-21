@@ -11,7 +11,7 @@ import {
   appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, downstreamReleaseVerdict, undoVerdict, UNDO_WINDOW_MS,
   type AppliedReceipt, type DecisionRecord, type UndoFacts,
 } from "../shared/decision-log";
-import { cardDecisionKey } from "./decision-effects";
+import { cardDecisionKey, routingVisitMatches } from "./decision-effects";
 import { buildJevRequest } from "../shared/jev";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { AppendFactoryEventInput } from "../shared/work-items";
@@ -253,13 +253,16 @@ function samePublication(row: DecisionRecord, receipt: AppliedReceipt) {
 export function createDecisionLog(deps: DecisionLogDeps) {
   const { stateRoot, clock, writer, onChange, runStore } = deps;
 
-  async function pendingFor(projectId: string) {
+  async function pendingFor(projectId: string, lookupId?: string) {
     const external = await deps.receipts?.pending(projectId) ?? [];
     if (!runStore) return external;
     const pending = [...external];
     for (const run of runStore.allRuns()) {
       if (run.projectId !== projectId || !run.decisionReceipts) continue;
       for (const receipt of run.decisionReceipts) {
+        // Global lookup must detect collisions, not depend on unrelated projects' other receipts.
+        // Admission reads the entire selected project's outbox again under its transition lock.
+        if (lookupId && receipt.decisionId !== lookupId) continue;
         if (receipt.runId !== run.id || receipt.projectId !== projectId) throw new Error("unreadable");
         pending.push(receipt);
       }
@@ -432,8 +435,13 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       const reopenedAt = resolution?.undoneAt ?? row.undo?.undoneAt ?? null;
       const since = Date.parse(row.at);
       const after = (index: Map<string, number>) => !!item && (index.get(item.id) ?? -Infinity) > since;
+      const routing = row.effect.kind === "route" || row.effect.kind === "dupe" ? row.effect : null;
+      const started = routing?.startedRunId ? runStore?.get(routing.startedRunId) : undefined;
+      const routeChanged = routing && item && !row.undo && (!routingVisitMatches(item, routing, started)
+        || started && started.status !== "active"
+        || (routing.kind === "route" ? item.route?.decisionId !== row.id : item.duplicate?.decisionId !== row.id || !!item.duplicate.review));
       facts.set(row, {
-        gone: (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
+        gone: !!routeChanged || (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
         passedGate: !!item && (after(approvals)
           || (item.flow?.gateOutcome?.decision === "approved" && Date.parse(item.flow.gateOutcome.visit) > since)),
         shipped: item?.status === "shipped" || item?.status === "ended" || after(shipments),
@@ -739,7 +747,8 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         const current = records.find(r => r.id === row.id);
         if (!current || !isDeepStrictEqual(current.undo, intent)) throw new Error("Undo intent changed.");
         const proof = facts.get(current)!;
-        const run = row.runId ? runStore?.get(row.runId) : undefined;
+        const subjectId = effect.kind === "route" || effect.kind === "dupe" ? effect.startedRunId : row.runId;
+        const run = subjectId ? runStore?.get(subjectId) : undefined;
         let reopenedAt = proof.reopenedAt;
         if (!reopenedAt) {
           if (proof.gone || proof.shipped || proof.passedGate || proof.retired
@@ -796,7 +805,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     let incomplete = false;
     for (const projectId of await projectIds()) {
       // Read the outbox first. Publication may leave the same decision in both stores.
-      const pending = (await pendingFor(projectId)).filter(r => r.decisionId === decisionId);
+      const pending = (await pendingFor(projectId, decisionId)).filter(r => r.decisionId === decisionId);
       const records = await readable(projectId, () => load(projectId, path(projectId)), true);
       if (!records) incomplete = true;
       const row = records?.find(r => r.id === decisionId);

@@ -3,7 +3,7 @@ import { buildQuestion } from "../shared/decide-question";
 import type { ItemFlow } from "../shared/item-flow";
 import { resolvePoint } from "../shared/jev";
 import type { AskDecision, AskedDecision } from "./ask-decision";
-import { decisionReceipt, stillCurrent, type DecisionEffects } from "./decision-effects";
+import { decisionReceipt, routingVisitMatches, stillCurrent, type DecisionEffects } from "./decision-effects";
 import type { AppliedReceipt } from "../shared/decision-log";
 import { resolveDecisionPoints } from "../shared/factory-settings";
 import { describeRule, routeFacts, routeItem, type FlowIndex, type RouteFacts, type RouteOutcome, type RouteTargetOption } from "../shared/routing";
@@ -109,12 +109,15 @@ function metadata(result: AskedDecision): NonNullable<WorkItem["route"]> {
 
 export function createRouting({ items, writer, project, readFlows, readSettings = readFactorySettings, clock, log, decisions }: RoutingDeps) {
   for (const point of ["route", "dupe"] as const) {
-    decisions?.effects.register(point, async (effect, { record, save, visitAt, operationId }) => {
+    decisions?.effects.register(point, async (effect, { record, save, visitAt, operationId, run }) => {
       const current = record.itemId && await items.routeSnapshot(record.itemId);
       if (!current || !save || current.item.projectId !== record.projectId || effect.kind !== point) throw new Error("Missing routing subject.");
       const { item, revision } = current;
       if (item.flow?.awaiting?.token === operationId) return { reopenedAt: item.flow.awaiting.at };
-      if (item.status === "ended" || item.status === "shipped" || item.flow?.takenOver
+      if (item.status === "ended" || item.status === "shipped" || item.flow?.takenOver || !routingVisitMatches(item, effect, run)
+        || effect.startedRunId && (run?.status !== "closed" || run.decisionStop?.operationId !== operationId
+          || run.decisionStop.decisionId !== record.id || run.decisionStop.phase !== "closed")
+        || point === "dupe" && record.answer === "none"
         || (point === "route" ? item.route?.decisionId !== record.id : item.duplicate?.decisionId !== record.id || item.duplicate.review)) {
         throw new Error("Routing subject changed.");
       }
@@ -250,8 +253,10 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
       const at = clock();
       const revision = snapshot.revision + 1;
       const candidateIds = choices.filter(ref => ref !== "none");
-      const decision = decisionReceipt({ point: "dupe", projectId, itemId: id, at, revision, commitSequence: revision }, result,
-        result.by === "jev" ? decisions.effects.describeEffect({ kind: "dupe", visitId: key, afterId: choice!, startedRunId: null,
+      // "none" leaves intake unchanged; there is no duplicate hold to undo.
+      const audit = result.answer === "none" ? { ...result, outcome: "advised" as const, answer: null, advice: "none", by: "fallback" as const } : result;
+      const decision = decisionReceipt({ point: "dupe", projectId, itemId: id, at, revision, commitSequence: revision }, audit,
+        audit.by === "jev" ? decisions.effects.describeEffect({ kind: "dupe", visitId: key, afterId: choice!, startedRunId: null,
           revision, before: { candidateIds } }) : { kind: "none" });
       await items.withFlowLock(async save => {
         await admit();

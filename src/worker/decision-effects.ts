@@ -2,6 +2,7 @@ import { appliedReceiptSchema, decisionLabels, type AppliedReceipt, type Decisio
 import type { AskedDecision } from "./ask-decision";
 import type { AskDecision } from "./ask-decision";
 import type { Run } from "../shared/collab";
+import { currentVisit, type WorkItem } from "../shared/work-items";
 import type { DecisionLogDeps } from "./decision-log";
 
 type Effect = Exclude<DecisionEffect, { kind: "none" }>;
@@ -33,6 +34,16 @@ export function createDecisionEffects(): DecisionEffects {
       return effect;
     },
   };
+}
+
+/** A later stage is not authority to stop a run on behalf of an earlier routing choice. */
+export function routingVisitMatches(item: WorkItem, effect: Effect, run?: Run) {
+  const visit = currentVisit(item);
+  if (!visit?.runId && !effect.startedRunId) return !item.flow?.awaiting?.runId
+    && !(item.flow?.pendingEffect?.type === "start-stage" && item.flow.pendingEffect.started);
+  return !!visit?.runId && effect.startedRunId === visit.runId && run?.id === visit.runId
+    && run.projectId === item.projectId && run.itemId === item.id && run.factoryVisit?.visitAt === visit.at
+    && run.factoryVisit.blockId === item.flow?.block && (!item.flow.awaiting?.runId || item.flow.awaiting.runId === run.id);
 }
 
 export function cardDecisionKey(itemId: string, visit: string, waitingAt: string) {
