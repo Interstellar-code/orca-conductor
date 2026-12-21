@@ -34,8 +34,12 @@ async function sandbox() {
 }
 
 it("returns bounded raster data, distinguishes failures and refuses invalid or unknown identities before file reads", async () => {
-  const { store, evidence } = await sandbox();
+  const { store, evidence, root } = await sandbox();
   await store.create(run);
+  const file = join(root, "page.png");
+  await writeFile(file, png);
+  await evidence.add({ runId, projectId, taskId: "T1", role: "qa", check: 1, settings: UITEST_DEFAULTS, worktree: root },
+    { action: "add", file, attempt: "own", label: "Page" });
   const read = vi.spyOn(evidence, "read").mockResolvedValue(png);
   const index = vi.spyOn(evidence, "index");
   const host = { open: vi.fn(), reveal: vi.fn() };
@@ -114,12 +118,21 @@ it("dispatches every evidence method from the board and leaves unverified Mac op
   storage: { get: async () => null, set: async () => {} }, settings: { get: async () => null }, log: vi.fn() });
   const { store, evidence } = create.mock.calls[0][0];
   await store.create(run);
-  vi.spyOn(evidence!, "read").mockResolvedValue(png);
+  const file = join(home, "page.png");
+  await writeFile(file, png);
+  const media = createEvidenceStore({ root: store.dir, clock: () => new Date(at), log: vi.fn() });
+  await media.add({ runId, projectId, taskId: "T1", role: "qa", check: 1, settings: UITEST_DEFAULTS, worktree: home },
+    { action: "add", file, attempt: "own", label: "Page" });
+  const read = vi.spyOn(evidence!, "read");
   const board = { panel: { surface: "editor", contributionId: "factory-board" } } as never;
   const call = (name: string, input: object) => handlers.get(`api.${name}`)!(input, board);
   expect(await call("evidenceCapabilities", {})).toEqual({ canOpen: false, canReveal: false });
-  expect(await call("evidenceImage", image)).toMatchObject({ ok: true, mime: "image/png" });
-  expect(await call("runEvidence", { runId })).toMatchObject({ checks: [], problem: null });
+  const index = await media.index(runId);
+  vi.spyOn(evidence!, "index").mockResolvedValueOnce({ ...index!, projectId: "another-project" });
+  expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
+  expect(read).not.toHaveBeenCalled();
+  expect(await call("evidenceImage", image)).toMatchObject({ ok: true, mime: expect.stringMatching("^image/(png|jpeg)$") });
+  expect(await call("runEvidence", { runId })).toMatchObject({ checks: [{ taskId: "T1", total: 1 }], problem: null });
   expect(await call("evidenceOpen", request)).toMatchObject({ ok: false, error: expect.stringContaining("unavailable") });
   expect(await call("evidenceReveal", { runId })).toMatchObject({ ok: false, error: expect.stringContaining("unavailable") });
 });

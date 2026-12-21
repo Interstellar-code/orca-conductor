@@ -167,8 +167,12 @@ export function createEvidenceApi(store: Pick<Store, "dir" | "get" | "readArchiv
       if (!imageRequest.safeParse(request).success) return { ok: false, reason: "missing" };
       try {
         const { runId, id } = request;
-        if (!await known(runId)) return { ok: false, reason: "missing" };
+        const run = await known(runId);
+        if (!run) return { ok: false, reason: "missing" };
         if (!evidence) return { ok: false, reason: "read-failed" };
+        const index = await evidence.index(runId);
+        if (!index || !index.items.some(item => item.id === id && item.kind === "image")) return { ok: false, reason: "missing" };
+        if (run.projectId && index.projectId !== run.projectId) return { ok: false, reason: "read-failed" };
         const bytes = await evidence.read(runId, id, true);
         if (4 * Math.ceil(bytes.length / 3) + 1024 > 512 * 1024) return { ok: false, reason: "too-large" };
         const ext = bytes[0] === 0xff ? "jpg" : bytes[0] === 0x89 ? "png" : "webp";
