@@ -93,18 +93,19 @@ async function mediaPath(dir: string, name: string) {
   }
 }
 
-export function createEvidenceApi(store: Pick<Store, "dir" | "get" | "readArchived" | "archivedRuns">,
+export function createEvidenceApi(store: Pick<Store, "dir" | "get" | "readArchived" | "archivedRuns"> & Partial<Pick<Store, "lead">>,
   history: (id: string) => Promise<FactoryEvent[]>, evidence?: Pick<EvidenceStore, "index" | "read">, host?: EvidenceHost) {
   const capabilities = { canOpen: !!host?.open, canReveal: !!host?.reveal };
   const failure: RunEvidenceView = { ...capabilities, checks: [], deletedOn: null, deletedPeriod: null, problem: "Could not read this run's evidence" };
   const known = (id: string) => store.get(id) ?? (store.archivedRuns().some(row => row.id === id) ? store.readArchived(id) : undefined);
+  const projectOf = (run: Run) => run.projectId ?? store.lead?.(run.leadAgentId)?.projectId;
 
   async function view(run: Run, events: FactoryEvent[] | null): Promise<RunEvidenceView> {
     if (!evidence || !events || !REOPEN_RUN_ID.test(run.id)) return failure;
     try {
       const { checks, row, deletion } = attempts(run, events);
       const index = await evidence.index(run.id);
-      if (index && run.projectId && index.projectId !== run.projectId) return failure;
+      if (index && index.projectId !== projectOf(run)) return failure;
       if (index?.items.length) {
         const dir = await folder(store.dir, run.id);
         for (const { id, label, step, failed, taskId, check, kind, name, seconds } of index.items) {
@@ -134,7 +135,7 @@ export function createEvidenceApi(store: Pick<Store, "dir" | "get" | "readArchiv
       const run = await known(runId);
       if (!run || !evidence) throw new Error("Unknown run.");
       const index = await evidence.index(runId);
-      if (!index || (run.projectId && run.projectId !== index.projectId)) throw new Error("Unknown evidence.");
+      if (!index || index.projectId !== projectOf(run)) throw new Error("Unknown evidence.");
       const items = operation === "open" ? index.items.filter(item => item.id === id) : index.items;
       if (!items.length) throw new Error("Unknown evidence id.");
       const dir = await folder(store.dir, runId);
@@ -172,7 +173,7 @@ export function createEvidenceApi(store: Pick<Store, "dir" | "get" | "readArchiv
         if (!evidence) return { ok: false, reason: "read-failed" };
         const index = await evidence.index(runId);
         if (!index || !index.items.some(item => item.id === id && item.kind === "image")) return { ok: false, reason: "missing" };
-        if (run.projectId && index.projectId !== run.projectId) return { ok: false, reason: "read-failed" };
+        if (index.projectId !== projectOf(run)) return { ok: false, reason: "read-failed" };
         const bytes = await evidence.read(runId, id, true);
         if (4 * Math.ceil(bytes.length / 3) + 1024 > 512 * 1024) return { ok: false, reason: "too-large" };
         const ext = bytes[0] === 0xff ? "jpg" : bytes[0] === 0x89 ? "png" : "webp";

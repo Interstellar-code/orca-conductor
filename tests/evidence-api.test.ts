@@ -7,6 +7,7 @@ import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { step } from "../src/shared/engine";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { UITEST_DEFAULTS } from "../src/shared/uitest";
+import { TeamSchema } from "../src/shared/team";
 import type { OrcaWorker } from "../src/worker/adapter";
 import * as worker from "../src/worker/api";
 import { createApprovalQueue } from "../src/worker/approval-queue";
@@ -130,7 +131,19 @@ it("dispatches every evidence method from the board and leaves unverified Mac op
   const index = await media.index(runId);
   vi.spyOn(evidence!, "index").mockResolvedValueOnce({ ...index!, projectId: "another-project" });
   expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
+  const { projectId: _project, ...legacy } = run;
+  const get = vi.spyOn(store, "get").mockReturnValue(legacy);
+  expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
+  const lead = { terminalId: "lead", projectId, projectName: "Project", workspaceId: "ws", path: home,
+    team: TeamSchema.parse({ version: 2, name: "Testing", mode: "team", lead: { agent: "omp" }, roles: [{ name: "qa", agent: "omp" }] }),
+    source: { kind: "inline" as const }, mode: null, locked: "team" as const, roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null };
+  await store.setLead({ ...lead, projectId: "different" });
+  expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
+  expect(await call("runEvidence", { runId })).toMatchObject({ checks: [], problem: expect.any(String) });
   expect(read).not.toHaveBeenCalled();
+  await store.setLead(lead);
+  expect(await call("evidenceImage", image)).toMatchObject({ ok: true });
+  get.mockRestore();
   expect(await call("evidenceImage", image)).toMatchObject({ ok: true, mime: expect.stringMatching("^image/(png|jpeg)$") });
   expect(await call("runEvidence", { runId })).toMatchObject({ checks: [{ taskId: "T1", total: 1 }], problem: null });
   expect(await call("evidenceOpen", request)).toMatchObject({ ok: false, error: expect.stringContaining("unavailable") });
