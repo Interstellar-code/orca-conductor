@@ -1,0 +1,34 @@
+- region "Archive":
+  - heading "Archive" [level=3]
+  - paragraph: How long ended runs stay in the Archive tab.
+  - term: Keep ended runs Older runs are removed at the nightly clean-up.
+  - definition:
+    - combobox "Keep ended runs":
+      - option /\d+ days/
+      - option /\d+ days/ [selected]
+      - option /\d+ days/
+      - option "Forever"
+  - term: Always keep at least The newest runs stay even when they are older than the limit.
+  - definition:
+    - button "Decrease Always keep at least": −
+    - text: /\d+ runs/
+    - button "Increase Always keep at least": +
+  - paragraph: Runs linked to an open item are never removed.
+  - region "Evidence":
+    - heading "Evidence" [level=4]
+    - group "Delete screenshots and recordings after":
+      - strong: Delete screenshots and recordings after
+      - tablist:
+        - tab /\d+ days/
+        - tab /\d+ days/
+        - tab "Keep with the run" [selected]
+    - paragraph: Kept on this Mac with the run. Deleting them never changes the run's record.
+  - status: "/Now: \\d+ runs would be removed, about \\d+ MB\\. Changes apply at the next nightly clean-up\\./"
+  - paragraph: 2 kept for open items.
+  - paragraph: /4 kept by the minimum, even though they are older than \d+ days\./
+  - paragraph: "Last clean-up on this host: Never"
+  - heading "Where it is kept" [level=4]
+  - paragraph:
+    - text: Run files stay under
+    - code: /archive
+    - text: . Use Export in the Archive tab for Markdown or JSON. Nothing is written into the repo.

@@ -1,5 +1,5 @@
-- tabpanel "Approvals 3":
-  - heading "3 waiting · oldest 3 h ago" [level=2]
+- tabpanel "Approvals 2":
+  - heading "2 waiting · oldest 3 h ago" [level=2]
   - group "Filter approvals":
     - button "All" [pressed]
     - button "Plans"
@@ -23,13 +23,5 @@
     - text: Sends the item to Build
     - button "Approve"
     - button "Send back"
-    - button "Open"
-  - 'article /#\d+ Dark mode: Settings › Appearance after T3/':
-    - strong: UI check
-    - text: · One-off run · tester waiting 3 min
-    - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
-    - text: /The tester found the toggle label cut off at \d+ px in Settings › Appearance\. shot 1 shot 2 shot 3/
-    - button "Pass it"
-    - button "Send back to the team"
     - button "Open"
   - button "Coming up"

@@ -1,0 +1,6 @@
+- region "UI checks":
+  - strong: UI checks
+  - strong: T3
+  - text: · UI check · try 1 · screenshot count unknown · Retired
+  - strong: T4
+  - text: "/· UI check · try 1 · 9 screenshots · sent back by you · Retired Deleted on \\d+ Jan: Settings › Archive deletes screenshots after \\d+ days\\./"

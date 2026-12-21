@@ -1,0 +1,4 @@
+- tabpanel "Decisions and checks":
+  - text: /Approve plan approved by you · Dec 8, \d+:\d+ AM/
+  - strong: T3
+  - text: "/· UI check · try 1 · 9 screenshots · sent back by you Deleted on \\d+ Jan: Settings › Archive deletes screenshots after \\d+ days\\./"

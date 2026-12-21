@@ -1,0 +1,14 @@
+- 'article /#\d+ Dark mode: Settings › Appearance after T3/':
+  - strong: UI check
+  - text: · One-off run · tester waiting 3 min
+  - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
+  - text: "The tester checked both themes in Settings › Appearance. Evidence: 2 screenshots from the Orca browser."
+  - 'button "Open screenshot: 1 · Settings opens"':
+    - img "1 · Settings opens"
+  - text: 1 · Settings opens
+  - 'button "Open screenshot: 2 · Dark theme on"':
+    - img "2 · Dark theme on"
+  - text: 2 · Dark theme on Pass it and Send back to the team open the sidebar for confirmation.
+  - button "Open run report"
+  - button "Pass it"
+  - button "Send back to the team"

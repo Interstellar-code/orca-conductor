@@ -42,7 +42,7 @@
       - text: web api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files.
       - code: docs/plans/approved-start.md
       - text: Sends the item to Build
-    - 'button /UI check · Development › UI check waiting 3 min #\d+ Settings page layout plan-build · web The settings layout is ready for a UI check\. shot 1 shot 2 shot 3/':
+    - 'button /UI check · Development · tester waiting 3 min #\d+ Settings page layout plan-build · web 3 screenshots/':
       - strong: UI check
       - text: ""
       - strong: /#\d+ Settings page layout/
