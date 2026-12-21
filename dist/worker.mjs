@@ -21886,7 +21886,7 @@ function timestampOf(value2) {
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
-  const day2 = Number(match[3]);
+  const day3 = Number(match[3]);
   const hour = Number(match[4]);
   const minute2 = Number(match[5]);
   const second = Number(match[6]);
@@ -21894,7 +21894,7 @@ function timestampOf(value2) {
   if (year < 1970 || year > 9999) return null;
   if (month < 1 || month > 12) return null;
   if (hour > 23 || minute2 > 59 || second > 59) return null;
-  if (day2 < 1 || day2 > daysInMonth(year, month)) return null;
+  if (day3 < 1 || day3 > daysInMonth(year, month)) return null;
   let offsetMinutes = 0;
   if (match[8] !== "Z") {
     const sign2 = match[8].startsWith("-") ? -1 : 1;
@@ -21903,7 +21903,7 @@ function timestampOf(value2) {
     if (offsetHour > 23 || offsetMinute > 59) return null;
     offsetMinutes = sign2 * (offsetHour * 60 + offsetMinute);
   }
-  const instant = Date.UTC(year, month - 1, day2, hour, minute2, second, ms) - offsetMinutes * 6e4;
+  const instant = Date.UTC(year, month - 1, day3, hour, minute2, second, ms) - offsetMinutes * 6e4;
   const utcYear = new Date(instant).getUTCFullYear();
   if (utcYear < 1970 || utcYear > 9999) return null;
   return instant;
@@ -22866,10 +22866,10 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 
 // src/worker/main.ts
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync9, realpathSync as realpathSync3 } from "node:fs";
-import { realpath as realpath15, stat as stat11 } from "node:fs/promises";
+import { realpath as realpath16, stat as stat11 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
-import { dirname as dirname11, isAbsolute as isAbsolute21, join as join45 } from "node:path";
+import { dirname as dirname11, isAbsolute as isAbsolute21, join as join46 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -23032,9 +23032,9 @@ function zoneOffset(zone) {
     return null;
   }
 }
-function calendarTime(year, month, day2) {
-  const value2 = new Date(Date.UTC(year, month, day2));
-  return value2.getUTCMonth() === month && value2.getUTCDate() === day2 ? value2.getTime() : NaN;
+function calendarTime(year, month, day3) {
+  const value2 = new Date(Date.UTC(year, month, day3));
+  return value2.getUTCMonth() === month && value2.getUTCDate() === day3 ? value2.getTime() : NaN;
 }
 function clockTime(text3, now2) {
   const cue = RESET_CUE.exec(text3);
@@ -23059,21 +23059,21 @@ function clockTime(text3, now2) {
   let date5 = midnight;
   let next = DAY;
   if (weekday) {
-    const day2 = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday[1].slice(0, 3).toLowerCase());
-    date5 += (day2 - today.getUTCDay() + 7) % 7 * DAY;
+    const day3 = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(weekday[1].slice(0, 3).toLowerCase());
+    date5 += (day3 - today.getUTCDay() + 7) % 7 * DAY;
     next = 7 * DAY;
   } else if (dated || month) {
     const year = dated ? Number(dated[1]) : Number(month[3] ?? today.getUTCFullYear());
     const monthIndex = dated ? Number(dated[2]) - 1 : "jan feb mar apr may jun jul aug sep oct nov dec".indexOf(month[1].slice(0, 3).toLowerCase()) / 4;
-    const day2 = Number(dated?.[3] ?? month[2]);
-    date5 = calendarTime(year, monthIndex, day2);
-    if (!dated && !month[3] && date5 < midnight) date5 = calendarTime(year + 1, monthIndex, day2);
+    const day3 = Number(dated?.[3] ?? month[2]);
+    date5 = calendarTime(year, monthIndex, day3);
+    if (!dated && !month[3] && date5 < midnight) date5 = calendarTime(year + 1, monthIndex, day3);
     next = 0;
   } else if (prefix2) {
     return NaN;
   }
-  for (const day2 of next ? [date5, date5 + next] : [date5]) {
-    const wall = day2 + (hour * 60 + Number(minutes)) * MINUTE;
+  for (const day3 of next ? [date5, date5 + next] : [date5]) {
+    const wall = day3 + (hour * 60 + Number(minutes)) * MINUTE;
     const candidates = [wall - offset(wall - DAY), wall - offset(wall + DAY)];
     const valid = candidates.filter((instant) => instant + offset(instant) === wall);
     if (valid.length === 0) return NaN;
@@ -23230,7 +23230,7 @@ function validateStorePaths(dir) {
   }
   return files;
 }
-function validateFactoryPaths(stateRoot, dir, folder, file2) {
+function validateFactoryPaths(stateRoot, dir, folder2, file2) {
   if (stateRoot !== void 0) {
     const rel = relative(stateRoot, dir);
     if (!rel || rel === ".." || rel.includes(sep) || isAbsolute(rel)) throw unsafeStatePath(dir);
@@ -23248,8 +23248,8 @@ function validateFactoryPaths(stateRoot, dir, folder, file2) {
     }
   }
   if (!stateDirectory(dir)) return false;
-  if (!folder) return true;
-  const folderPath = join(dir, folder);
+  if (!folder2) return true;
+  const folderPath = join(dir, folder2);
   if (!stateDirectory(folderPath)) return false;
   if (file2 === void 0) return true;
   if (!file2 || file2 === "." || file2 === ".." || file2.includes("/") || file2.includes("\\")) {
@@ -24010,8 +24010,8 @@ exec tail -f /dev/null`];
 // src/worker/api.ts
 import { randomUUID as randomUUID19 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
-import { lstat as lstat10, mkdir as mkdir13, writeFile as writeFile7 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute17, join as join32 } from "node:path";
+import { lstat as lstat11, mkdir as mkdir13, writeFile as writeFile7 } from "node:fs/promises";
+import { dirname as dirname5, isAbsolute as isAbsolute17, join as join33 } from "node:path";
 
 // src/shared/uitest.ts
 var UITEST_DEFAULTS = resolveM6Settings(defaultFactorySettings()).uitest;
@@ -24150,11 +24150,11 @@ var WORK_LOCK_RETRY_MS = 20;
 var workstreamDeleteJournalDir = "workstream-deletes";
 var workstreamDeleteKey = (value2) => digestBrief(value2).slice("sha256:".length);
 async function assertWorkstreamWriteAdmitted(dir, stateRoot, target5) {
-  const folder = join4(dir, workstreamDeleteJournalDir);
-  if (!validateFactoryPaths(stateRoot, dir) || !validateFactoryPaths(void 0, folder)) return;
-  for (const entry of await readdir(folder)) {
+  const folder2 = join4(dir, workstreamDeleteJournalDir);
+  if (!validateFactoryPaths(stateRoot, dir) || !validateFactoryPaths(void 0, folder2)) return;
+  for (const entry of await readdir(folder2)) {
     if (!/^[a-f0-9]{64}$/.test(entry)) continue;
-    const operation2 = join4(folder, entry);
+    const operation2 = join4(folder2, entry);
     const pending = join4(operation2, "pending");
     if (!validateFactoryPaths(void 0, operation2) || !validateFactoryPaths(void 0, pending)) continue;
     const has = async (key6) => lstat(join4(pending, workstreamDeleteKey(key6))).then(() => true, (error62) => {
@@ -25344,17 +25344,17 @@ function stageSkillProblems(scan, block2, team, { stageCheck = "escalate", repla
   const warnings = /* @__PURE__ */ new Set();
   const missingSkills = /* @__PURE__ */ new Set();
   for (const name3 of block2.skills) {
-    let missing = 0;
+    let missing2 = 0;
     for (const agent of agents) {
       if (unreadable3.has(agent)) continue;
       const status = skillStatus(scan, agent, name3);
-      if (status === "missing") missing++;
+      if (status === "missing") missing2++;
       if (status === "unknown") warnings.add(`could not check ${name3}`);
     }
-    if (missing === agents.size && !stale7 && !replacement && stageCheck === "escalate") {
+    if (missing2 === agents.size && !stale7 && !replacement && stageCheck === "escalate") {
       return { stop: `Stage ${block2.title}: skill ${name3} is not installed on this Mac for any agent in team ${team.name}. Install it and Rescan, then retry.`, warnings: [] };
     }
-    if (missing) missingSkills.add(name3);
+    if (missing2) missingSkills.add(name3);
   }
   for (const role2 of team.roles) {
     const roleWarnings = roleSkillWarnings(scan, role2);
@@ -27925,10 +27925,10 @@ import { join as join13 } from "node:path";
 function resolveQuietHours(settings) {
   return settings ?? FactorySettingsSchema.shape.quietHours.parse(void 0);
 }
-function atLocalTime(day2, time3, offset = 0) {
+function atLocalTime(day3, time3, offset = 0) {
   const hour = Number(time3.slice(0, 2));
   const minute2 = Number(time3.slice(3, 5));
-  let local = new Date(day2.getFullYear(), day2.getMonth(), day2.getDate() + offset, hour, minute2);
+  let local = new Date(day3.getFullYear(), day3.getMonth(), day3.getDate() + offset, hour, minute2);
   const shifted = (local.getHours() * 60 + local.getMinutes() - (hour * 60 + minute2) + 1440) % 1440;
   for (let left = shifted; left > 0; left--) {
     const previous = new Date(+local - 6e4);
@@ -27937,10 +27937,10 @@ function atLocalTime(day2, time3, offset = 0) {
   }
   return local;
 }
-function quietWindow(q, day2, offset = 0) {
+function quietWindow(q, day3, offset = 0) {
   return {
-    start: atLocalTime(day2, q.from, offset),
-    end: atLocalTime(day2, q.to, offset + Number(q.from > q.to))
+    start: atLocalTime(day3, q.from, offset),
+    end: atLocalTime(day3, q.to, offset + Number(q.from > q.to))
   };
 }
 function quietEnd(q, now2) {
@@ -28997,8 +28997,8 @@ var WorkItems = class {
     for (const name3 of names) {
       if (!name3.endsWith(".json")) continue;
       if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "items", name3)) continue;
-      const basename4 = name3.slice(0, -5);
-      if (isWorkItemId(basename4)) claimed.add(basename4);
+      const basename5 = name3.slice(0, -5);
+      if (isWorkItemId(basename5)) claimed.add(basename5);
       const raw = await readFile5(join10(this.dir, "items", name3), "utf8");
       try {
         const parsed = JSON.parse(raw);
@@ -31775,6 +31775,14 @@ var boards = {
     x: 2960,
     y: 9900
   },
+  "FactoryEvidenceStates.dc.html": {
+    h: 7600,
+    page: "factory",
+    title: "Factory · Evidence states",
+    w: 1400,
+    x: 4440,
+    y: 9900
+  },
   "Main.dc.html": {
     h: 1860,
     page: "panel",
@@ -33373,7 +33381,7 @@ function createApprovalQueue(deps) {
           revision: source?.revision ?? uiRevision(run.id, task.id, hold),
           item: item2 ? { id: item2.id, label: itemLabel(item2), title: item2.title } : null,
           project: projectFields(context, projectId3, item2?.projectPath ?? lead?.path ?? null, lead?.projectName ?? null),
-          where: { workstream, stage, text: workstream ? `${workstream} › ${stage}` : run.title },
+          where: { workstream, stage, text: escalated ? workstream ? `${workstream} › ${stage}` : run.title : `${workstream ?? "One-off run"} · ${hold.role}` },
           title: `${task.id} · ${task.title}`,
           summary: source?.summary ?? `${hold.role} finished ${task.id}. Its UI check needs a decision.`
         });
@@ -34913,14 +34921,14 @@ function createJev(deps) {
   let tick;
   let refreshing = false;
   let settingsDirty = false;
-  async function locked(fn, attempts = 5) {
+  async function locked(fn, attempts2 = 5) {
     const previous = queues.get(root);
     const operation2 = (async () => {
       if (previous) await previous;
-      for (let attempt = 0; attempt < attempts; attempt++) {
+      for (let attempt = 0; attempt < attempts2; attempt++) {
         const held = leases.global();
         if (held.kind === "busy") {
-          if (attempt === attempts - 1) {
+          if (attempt === attempts2 - 1) {
             cache = void 0;
             return { issue: "busy" };
           }
@@ -36344,8 +36352,8 @@ function skillsView(scan, project4) {
   const problems = [];
   for (const { file: file2, team } of teams) {
     for (const role2 of team.roles) {
-      const missing = roleSkillWarnings(scan, role2);
-      for (const kind2 of ["skill", "mcp"]) for (const name3 of missing[kind2]) {
+      const missing2 = roleSkillWarnings(scan, role2);
+      for (const kind2 of ["skill", "mcp"]) for (const name3 of missing2[kind2]) {
         problems.push({
           name: name3,
           kind: kind2,
@@ -36364,12 +36372,12 @@ function skillsView(scan, project4) {
       if (!team) continue;
       const agents = [.../* @__PURE__ */ new Set([team.lead.agent, ...team.roles.map((role2) => role2.agent)])];
       for (const name3 of block2.skills) {
-        const missing = agents.filter((agent) => skillStatus(scan, agent, name3) === "missing");
-        if (missing.length) problems.push({
+        const missing2 = agents.filter((agent) => skillStatus(scan, agent, name3) === "missing");
+        if (missing2.length) problems.push({
           name: name3,
           kind: "skill",
-          agents: missing,
-          allMissing: missing.length === agents.length,
+          agents: missing2,
+          allMissing: missing2.length === agents.length,
           label: `stage ${block2.title}`,
           route: { tab: "workstreams", projectId: projectId3, workstream: id11, block: block2.id }
         });
@@ -36836,7 +36844,7 @@ function createEvidenceStore({ root, clock: clock2, log }) {
       if (queues4.get(runId2) === next) queues4.delete(runId2);
     }
   }
-  async function folder(runId2, create = false) {
+  async function folder2(runId2, create = false) {
     if (!REOPEN_RUN_ID.test(runId2)) throw new Error("Invalid evidence run id.");
     await directory(base2, create);
     const path2 = join21(base2, runId2);
@@ -36845,7 +36853,7 @@ function createEvidenceStore({ root, clock: clock2, log }) {
   }
   async function index(runId2) {
     try {
-      const dir = await folder(runId2);
+      const dir = await folder2(runId2);
       const bytes = await verifiedFile(join21(dir, "index.json"), [await realpath8(dir)], 1024 * 1024);
       const result2 = indexSchema.parse(JSON.parse(bytes.toString("utf8")));
       if (result2.runId !== runId2 || result2.items.some((item2, i) => item2.id !== `E${i + 1}` || !/^E[1-9]\d*\.(png|jpg|webp|mp4|mov|webm)$/.test(item2.name) || !item2.name.startsWith(`${item2.id}.`))) {
@@ -36897,7 +36905,7 @@ function createEvidenceStore({ root, clock: clock2, log }) {
       if (prior) return prior;
       if (record3.items.length >= RUN_MAX_ITEMS) throw new Error("This run already has 60 pieces of evidence. Keep the failed ones.");
       if (record3.items.reduce((n, item3) => n + item3.bytes, bytes.length) > RUN_MAX_BYTES) throw new Error("This run would exceed 200 MB of evidence. Keep the failed ones.");
-      const dir = await folder(runId2, true);
+      const dir = await folder2(runId2, true);
       const id11 = `E${record3.items.length + 1}`;
       for (const name4 of await readdir8(dir)) {
         if (name4.startsWith(`${id11}.`)) await rm(join21(dir, name4));
@@ -36935,7 +36943,7 @@ function createEvidenceStore({ root, clock: clock2, log }) {
   async function read(runId2, id11, thumbnail = false) {
     const item2 = (await list(runId2)).find((item3) => item3.id === id11);
     if (!item2 || thumbnail && item2.kind !== "image") throw new Error("Unknown evidence id.");
-    const dir = await folder(runId2);
+    const dir = await folder2(runId2);
     const roots = [await realpath8(dir)];
     if (thumbnail) {
       try {
@@ -36950,7 +36958,7 @@ function createEvidenceStore({ root, clock: clock2, log }) {
   function removeRun(runId2) {
     return serial(runId2, async () => {
       try {
-        await rm(await folder(runId2), { recursive: true });
+        await rm(await folder2(runId2), { recursive: true });
       } catch (error62) {
         if (error62.code !== "ENOENT") throw error62;
       }
@@ -37038,7 +37046,7 @@ function createEvidenceSweeper(deps) {
       return { impact, intent };
     });
   }
-  async function scan(at3, mode, selector3) {
+  async function scan(at3, mode, selector3, removing) {
     const total = { bytes: 0, files: 0, runs: 0 };
     const project4 = selector3 && await deps.project(selector3);
     const folders = new Set((await entries(base2)).filter((id11) => REOPEN_RUN_ID.test(id11)));
@@ -37053,7 +37061,7 @@ function createEvidenceSweeper(deps) {
       }
     }
     for (const id11 of folders) {
-      if (mode === "recover" && !intents.has(id11)) continue;
+      if (removing?.has(id11) || mode === "recover" && !intents.has(id11)) continue;
       try {
         const prior = intents.has(id11) ? await pending(id11) : void 0;
         const projectId3 = prior?.event.projectId ?? (await evidence2.index(id11))?.projectId;
@@ -37076,13 +37084,14 @@ function createEvidenceSweeper(deps) {
         if (result2.intent) await publish(result2.intent);
       } catch (error62) {
         blocked(id11, error62);
+        if (mode === "estimate" && removing) throw new Error("Could not read stored evidence.");
       }
     }
     return total;
   }
   return {
     name: "evidence",
-    estimate: (selector3) => scan(deps.clock(), "estimate", selector3),
+    estimate: (selector3, removing) => scan(deps.clock(), "estimate", selector3, removing),
     run: (now2) => scan(now2, "run"),
     recover: () => scan(deps.clock(), "recover")
   };
@@ -39053,8 +39062,8 @@ async function sendIfIdle(id11, text3, valid = () => true) {
   if (!await isIdleAgent(id11, lead?.workspaceId ?? null) || !valid() || lead?.endedAt || store.stopsLead(lead) || leadUnavailable(store.leadRun(id11, true)) || store.lead(id11)?.createdAt !== lead?.createdAt) return false;
   return orca().send(id11, text3);
 }
-async function sendWhenIdle(id11, text3, attempts = 8, valid = () => true) {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+async function sendWhenIdle(id11, text3, attempts2 = 8, valid = () => true) {
+  for (let attempt = 0; attempt < attempts2; attempt += 1) {
     if (!valid()) return false;
     if (await sendIfIdle(id11, text3, valid)) return true;
     if (!valid()) return false;
@@ -40758,7 +40767,7 @@ function buildTools() {
         agent: pick2.agent,
         model: pick2.model,
         effort: pick2.effort,
-        folders: (folders ?? existing?.folders ?? []).map((folder) => folder.trim()).filter(Boolean),
+        folders: (folders ?? existing?.folders ?? []).map((folder2) => folder2.trim()).filter(Boolean),
         instructions: (instructions ?? existing?.instructions ?? "").trim(),
         createdAt: existing?.createdAt ?? now()
       };
@@ -41732,8 +41741,8 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       let error62;
       let reply = "";
       if (input4.action === "show") {
-        const missing = need(input4.id, "the task's id");
-        return withMail(runId2, agent.id, missing ? fail(missing) : oneTask(found.run, input4.id));
+        const missing2 = need(input4.id, "the task's id");
+        return withMail(runId2, agent.id, missing2 ? fail(missing2) : oneTask(found.run, input4.id));
       }
       if (input4.action === "claim") {
         if (member.retired) return withMail(runId2, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
@@ -42783,9 +42792,9 @@ var IntakeStore = class {
     try {
       return await callback({
         put: async (name3, data) => {
-          const folder = folderFor(name3);
-          const path2 = join25(this.dir, folder);
-          if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder)) {
+          const folder2 = folderFor(name3);
+          const path2 = join25(this.dir, folder2);
+          if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder2)) {
             await mkdir8(path2, { mode: 448 });
             await syncDirectory(this.dir);
           }
@@ -42806,9 +42815,9 @@ var IntakeStore = class {
         remove: async (name3) => {
           if (!this.exists(name3)) return;
           if (isActiveName(name3)) await reviseInventory();
-          const folder = join25(this.dir, folderFor(name3));
-          await unlink6(join25(folder, name3));
-          await syncDirectory(folder);
+          const folder2 = join25(this.dir, folderFor(name3));
+          await unlink6(join25(folder2, name3));
+          await syncDirectory(folder2);
           changed = true;
         }
       });
@@ -44685,24 +44694,24 @@ async function installFlowPreset(project4, name3, id11, resolveTeam, held) {
 }
 async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheckRoot, checkSelection }, createOnly, confirmed) {
   const { root } = project4;
-  const folder = join26(root, PROJECT_DIR, WORKSTREAMS_DIR);
-  if (!workstreamIdSchema.safeParse(id11).success) return failure6("invalid_id", folder, "Invalid workstream id.");
+  const folder2 = join26(root, PROJECT_DIR, WORKSTREAMS_DIR);
+  if (!workstreamIdSchema.safeParse(id11).success) return failure6("invalid_id", folder2, "Invalid workstream id.");
   let parsed;
   try {
     parsed = parseFlow(JSON.stringify(input4) ?? "");
   } catch {
-    return failure6("invalid_flow", folder, "Flow must be JSON serializable.");
+    return failure6("invalid_flow", folder2, "Flow must be JSON serializable.");
   }
-  if (!parsed.ok) return failure6(parsed.code, join26(folder, `${id11}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  if (!parsed.ok) return failure6(parsed.code, join26(folder2, `${id11}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
   const flow = parsed.flow;
   const body = `${JSON.stringify(flow, null, 2)}
 `;
-  if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure6("invalid_flow", folder, "Flow exceeds 256 KB.");
+  if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure6("invalid_flow", folder2, "Flow exceeds 256 KB.");
   let path2;
   try {
     path2 = join26((await flowDirectory(root)).path, `${id11}${SUFFIX}`);
   } catch {
-    return failure6("read_failed", folder, "Could not read the workstream directory.");
+    return failure6("read_failed", folder2, "Could not read the workstream directory.");
   }
   const exists2 = () => failure6("exists", path2, "A workstream with this id already exists.");
   const stale7 = failure6("write_failed", path2, "Workstream or command settings changed before replacement.");
@@ -44713,7 +44722,7 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
   let parent;
   let damaged;
   try {
-    parent = await lstatIfPresent2(folder);
+    parent = await lstatIfPresent2(folder2);
     identity2 = await lstatIfPresent2(path2);
     if (createOnly && identity2) return exists2();
     const catalog2 = await readWorkstreamCatalog(root);
@@ -44764,7 +44773,7 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
       try {
         await check2();
         await link(staged, path2);
-        await syncDirectory(folder);
+        await syncDirectory(folder2);
       } catch (error62) {
         if (error62.code === "EEXIST") return exists2();
         throw error62;
@@ -46618,7 +46627,7 @@ var PATCHABLE_PATHS = [
     [["intake", "github", "repository"], "intake", "Repository", (value2) => value2 ? String(value2) : "(empty)"],
     [["intake", "manual", "enabled"], "intake", "Manual requests", text],
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
-    [["archive", "evidence"], "archive", "Keep screenshots and recordings", (value2) => value2 == null || value2 === "keep" ? "Forever" : days(value2)],
+    [["archive", "evidence"], "archive", RECORDING_AVAILABLE ? "Delete screenshots and recordings after" : "Delete screenshots after", (value2) => value2 == null || value2 === "keep" ? "Keep with the run" : days(value2)],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value2) => `${value2} runs`],
     [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value2) => value2 === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
     [["quietHours", "enabled"], "automations", "Quiet hours", text],
@@ -48662,6 +48671,22 @@ function targetOrderFor(event) {
   if (event.kind === "automation" && event.action === "digest-built") return "digest";
   return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
 }
+function evidenceActivity(event, label, role2) {
+  const subject = label ?? event.itemId ?? event.runId;
+  const meta3 = subject ? `${subject} · UI check` : "UI check";
+  if (event.kind === "you" && event.actor === "user") {
+    if (event.action === "ui-check-sent-back") return { text: `UI check sent back${role2 ? ` to ${role2}` : ""}`, meta: meta3 };
+    if (event.action === "ui-check-passed") {
+      const count2 = event.data?.screenshotCount;
+      const known = typeof count2 === "number" && Number.isSafeInteger(count2) && count2 >= 0;
+      return { text: known ? `UI check passed · ${count2} screenshot${count2 === 1 ? "" : "s"}` : "UI check passed", meta: meta3 };
+    }
+  }
+  if (event.kind !== "conductor") return;
+  if (event.action === "ui-check-waiting") return { text: "UI check waits for you", meta: meta3 };
+  if (event.action === "ui-check-auto-passed") return { text: "UI check passed by exit code", meta: meta3 };
+  if (event.action === "evidence-deleted") return { text: subject ? `Screenshots deleted for ${subject}` : "Screenshots deleted", meta: meta3 };
+}
 
 // src/worker/board-activity-api.ts
 var querySchema = external_exports.strictObject({
@@ -48793,6 +48818,18 @@ function boardActivity(deps) {
       const block2 = visit5?.stage ?? value2.goesTo?.block;
       return projectId3 !== void 0 && workstream && block2 ? { tab: "workstreams", workstream, block: block2 } : null;
     }
+    const archivedChecks = /* @__PURE__ */ new Map();
+    async function sentBackRole({ runId: runId2, data }) {
+      if (!runId2 || typeof data?.taskId !== "string") return;
+      if (typeof data.role === "string") return data.role;
+      let run = deps.store.get(runId2);
+      if (!run && deps.store.readArchived) {
+        if (!archivedChecks.has(runId2)) archivedChecks.set(runId2, deps.store.readArchived(runId2).catch(() => void 0));
+        run = await archivedChecks.get(runId2);
+      }
+      const task = run?.tasks?.find((row3) => row3.id === data.taskId);
+      return task?.uiCheck?.role ?? task?.role;
+    }
     const rows = await Promise.all(projected.map(async ({ event, item: item3 }) => {
       const value2 = await item3;
       let target5 = null;
@@ -48815,7 +48852,8 @@ function boardActivity(deps) {
       }
       if (event.itemId && failedItems.has(event.itemId) || target5 && input4.tabs && !input4.tabs.includes(target5.tab)) target5 = null;
       const label = value2 ? itemLabel(value2) : null;
-      const { text: text3, meta: meta3 } = limitActivity(event, label);
+      const role2 = event.action === "ui-check-sent-back" ? await sentBackRole(event) : null;
+      const { text: text3, meta: meta3 } = evidenceActivity(event, label, role2) ?? limitActivity(event, label);
       return {
         id: event.id,
         at: event.at,
@@ -48974,6 +49012,7 @@ function createBoardArchiveApi(deps) {
       closing: closingOf(raw),
       hasBrief: !!raw.brief,
       criteria: criteriaOf(raw),
+      evidence: await deps.evidence?.(raw, eventsResult.status === "fulfilled" ? events : null),
       journey: raw.itemId && journeyResult.status === "fulfilled" ? journeyOf(journeyResult.value, raw.itemId) : [],
       now: now2,
       followUp,
@@ -49032,6 +49071,200 @@ function createBoardArchiveApi(deps) {
       return { filename: `${run.id}-${slug2}.md`, mime: "text/markdown", text: archiveMarkdown(view) };
     }
   };
+}
+
+// src/worker/evidence-api.ts
+import { lstat as lstat10, realpath as realpath14 } from "node:fs/promises";
+import { basename as basename4, join as join31 } from "node:path";
+var runRequest = external_exports.strictObject({ runId: external_exports.string().regex(REOPEN_RUN_ID) });
+var itemRequest = runRequest.extend({ id: external_exports.string().regex(/^E[1-9]\d*$/) });
+var imageRequest = itemRequest.extend({ size: external_exports.literal("thumb") });
+var day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+var missing = (error62) => error62?.code === "ENOENT";
+var positive2 = (n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+function attempts(run, events) {
+  const checks = /* @__PURE__ */ new Map();
+  function row3(taskId, check2) {
+    const key6 = `${taskId}:${check2}`;
+    let value2 = checks.get(key6);
+    if (!value2) {
+      value2 = {
+        runId: run.id,
+        taskId,
+        check: check2,
+        retired: false,
+        historicalCount: null,
+        verdict: null,
+        by: null,
+        items: [],
+        total: 0,
+        recording: null
+      };
+      checks.set(key6, value2);
+    }
+    return value2;
+  }
+  const undone = /* @__PURE__ */ new Set();
+  const generation2 = /* @__PURE__ */ new Map();
+  for (const attempt of run.uiLedger?.attempts ?? []) {
+    if (attempt.retired) row3(attempt.taskId, attempt.check).retired = true;
+  }
+  for (const task of run.tasks) {
+    const hold = task.uiCheck;
+    if (!hold) continue;
+    const current = row3(task.id, hold.check);
+    if (hold.undoneResolution) generation2.set(current, hold.undoneResolution.resolutionGeneration);
+  }
+  for (const event of events) {
+    if (event.runId === run.id && event.action === "jev-undone" && typeof event.data?.decisionId === "string") undone.add(event.data.decisionId);
+  }
+  let deletion;
+  for (const event of events) {
+    if (event.runId !== run.id) continue;
+    const { action: action2, data, actor } = event;
+    if (action2 === "evidence-deleted" && event.kind === "conductor") deletion ??= event;
+    if (!data || typeof data.taskId !== "string" || !data.taskId.trim() || !positive2(data.check)) continue;
+    if (action2 === "ui-check-waiting") {
+      row3(data.taskId, data.check);
+      continue;
+    }
+    const auto = action2 === "ui-check-auto-passed" && event.kind === "conductor";
+    if (!auto && !(event.kind === "you" && (action2 === "ui-check-sent-back" || action2 === "ui-check-passed"))) continue;
+    const next = data.resolutionGeneration;
+    if (next !== void 0 && !positive2(next)) continue;
+    const current = row3(data.taskId, data.check);
+    if (typeof data.decisionId === "string" && undone.has(data.decisionId)) continue;
+    if ((generation2.get(current) ?? -1) >= (next ?? 0)) continue;
+    generation2.set(current, next ?? 0);
+    current.verdict = action2 === "ui-check-sent-back" ? "sent-back" : "passed";
+    current.by = auto ? "exit-code" : actor === "user" ? "user" : null;
+    current.historicalCount = next && (data.screenshotCount === 0 || positive2(data.screenshotCount)) ? data.screenshotCount : null;
+  }
+  return { checks, row: row3, deletion };
+}
+async function folder(root, runId2) {
+  const base2 = join31(root, "evidence");
+  const dir = join31(base2, runId2);
+  if (!(await lstat10(base2)).isDirectory() || !(await lstat10(dir)).isDirectory()) throw new Error("Unsafe evidence folder.");
+  const canonical = await realpath14(dir);
+  if (canonical !== join31(await realpath14(root), "evidence", runId2) || canonical !== join31(await realpath14(base2), runId2)) {
+    throw new Error("Evidence folder is outside this run.");
+  }
+  return canonical;
+}
+async function mediaPath(dir, name3) {
+  if (basename4(name3) !== name3) throw new Error("Unsafe evidence name.");
+  const path2 = join31(dir, name3);
+  try {
+    if (!(await lstat10(path2)).isFile() || await realpath14(path2) !== path2) throw new Error("Unsafe evidence file.");
+    return path2;
+  } catch (error62) {
+    if (missing(error62)) return null;
+    throw error62;
+  }
+}
+function createEvidenceApi(store2, history, evidence2, host) {
+  const capabilities = { canOpen: !!host?.open, canReveal: !!host?.reveal };
+  const failure9 = { ...capabilities, checks: [], deletedOn: null, deletedPeriod: null, problem: "Could not read this run's evidence" };
+  const known = (id11) => store2.get(id11) ?? (store2.archivedRuns().some((row3) => row3.id === id11) ? store2.readArchived(id11) : void 0);
+  const projectOf = (run) => run.projectId ?? store2.lead?.(run.leadAgentId)?.projectId;
+  async function view(run, events) {
+    if (!evidence2 || !events || !REOPEN_RUN_ID.test(run.id)) return failure9;
+    try {
+      const { checks, row: row3, deletion } = attempts(run, events);
+      const index = await evidence2.index(run.id);
+      if (index && index.projectId !== projectOf(run)) return failure9;
+      if (index?.items.length) {
+        const dir = await folder(store2.dir, run.id);
+        for (const { id: id11, label, step: step2, failed, taskId, check: check2, kind: kind2, name: name3, seconds } of index.items) {
+          const current = row3(taskId, check2);
+          if (!await mediaPath(dir, name3)) continue;
+          if (kind2 === "image") {
+            current.items.push({ id: id11, label, step: step2, failed, check: check2 });
+            current.total++;
+          } else if (RECORDING_AVAILABLE && seconds) current.recording ??= { id: id11, seconds };
+        }
+      }
+      const period = deletion?.data?.period;
+      return {
+        ...capabilities,
+        checks: [...checks.values()].sort((a, b) => a.taskId.localeCompare(b.taskId, "en", { numeric: true }) || a.check - b.check),
+        deletedOn: deletion ? day.format(new Date(deletion.at)) : null,
+        deletedPeriod: period === "30" || period === "90" ? period : null,
+        problem: null
+      };
+    } catch {
+      return failure9;
+    }
+  }
+  async function access2(request3, operation2) {
+    const action2 = host?.[operation2];
+    const parsed = (operation2 === "open" ? itemRequest : runRequest).safeParse(request3);
+    if (!parsed.success) return { ok: false, error: "Invalid evidence request." };
+    if (!action2) return { ok: false, error: "This action is unavailable on this Mac." };
+    const { runId: runId2, id: id11 } = request3;
+    let target5;
+    try {
+      const run = await known(runId2);
+      if (!run || !evidence2) throw new Error("Unknown run.");
+      const index = await evidence2.index(runId2);
+      if (!index || index.projectId !== projectOf(run)) throw new Error("Unknown evidence.");
+      const items = operation2 === "open" ? index.items.filter((item2) => item2.id === id11) : index.items;
+      if (!items.length) throw new Error("Unknown evidence id.");
+      const dir = await folder(store2.dir, runId2);
+      let file2 = null;
+      for (const item2 of items) {
+        file2 = await mediaPath(dir, item2.name);
+        if (file2) break;
+      }
+      if (!file2) throw new Error("Missing evidence.");
+      target5 = operation2 === "open" ? file2 : dir;
+    } catch {
+      return { ok: false, error: "Evidence is missing or inaccessible." };
+    }
+    try {
+      await action2(target5);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: operation2 === "open" ? "The Mac could not open this file." : "Finder could not reveal this folder." };
+    }
+  }
+  return { view, handlers: {
+    evidenceCapabilities: () => capabilities,
+    evidenceOpen: (request3) => access2(request3, "open"),
+    evidenceReveal: (request3) => access2(request3, "reveal"),
+    async runEvidence(request3) {
+      if (!runRequest.safeParse(request3).success) return failure9;
+      try {
+        const run = await known(request3.runId);
+        return run ? view(run, await history(run.id)) : failure9;
+      } catch {
+        return failure9;
+      }
+    },
+    async evidenceImage(request3) {
+      if (!imageRequest.safeParse(request3).success) return { ok: false, reason: "missing" };
+      try {
+        const { runId: runId2, id: id11 } = request3;
+        const run = await known(runId2);
+        if (!run) return { ok: false, reason: "missing" };
+        if (!evidence2) return { ok: false, reason: "read-failed" };
+        const index = await evidence2.index(runId2);
+        if (!index || !index.items.some((item2) => item2.id === id11 && item2.kind === "image")) return { ok: false, reason: "missing" };
+        if (index.projectId !== projectOf(run)) return { ok: false, reason: "read-failed" };
+        const bytes = await evidence2.read(runId2, id11, true);
+        if (4 * Math.ceil(bytes.length / 3) + 1024 > 512 * 1024) return { ok: false, reason: "too-large" };
+        const ext = bytes[0] === 255 ? "jpg" : bytes[0] === 137 ? "png" : "webp";
+        checkEvidenceFile(bytes, bytes.length, `thumb.${ext}`);
+        const mime = ext === "jpg" ? "image/jpeg" : ext === "png" ? "image/png" : "image/webp";
+        return { ok: true, mime, bytes: bytes.length, dataUrl: `data:${mime};base64,${bytes.toString("base64")}` };
+      } catch (error62) {
+        const message3 = error62 instanceof Error ? error62.message : "";
+        if (missing(error62) || message3 === "Unknown evidence id.") return { ok: false, reason: "missing" };
+        return { ok: false, reason: message3 === "too-large" || message3 === "File exceeds the evidence size limit." ? "too-large" : "read-failed" };
+      }
+    }
+  } };
 }
 
 // src/worker/archive-reopen.ts
@@ -49952,7 +50185,7 @@ function overviewSweep(events, projectId3, settings, paused) {
 
 // src/worker/digest.ts
 import { mkdir as mkdir12, readdir as readdir11, readFile as readFile16, unlink as unlink9 } from "node:fs/promises";
-import { join as join31 } from "node:path";
+import { join as join32 } from "node:path";
 
 // src/shared/notify.ts
 var NOTIFY_ACTIONS = {
@@ -50174,10 +50407,10 @@ function dueSlots({ projects, finishedSlots = {}, now: now2 }) {
     const slot = project4.digest.at;
     const [hour, minute2] = slot.split(":").map(Number);
     for (const offset of [-1, 0]) {
-      const day2 = new Date(now2.getFullYear(), now2.getMonth(), now2.getDate() + offset);
-      const id11 = `${localSlot(day2).date}-${slot.replace(":", "")}`;
+      const day3 = new Date(now2.getFullYear(), now2.getMonth(), now2.getDate() + offset);
+      const id11 = `${localSlot(day3).date}-${slot.replace(":", "")}`;
       if (Object.hasOwn(finishedSlots, id11)) continue;
-      const at3 = new Date(day2.getFullYear(), day2.getMonth(), day2.getDate(), hour, minute2);
+      const at3 = new Date(day3.getFullYear(), day3.getMonth(), day3.getDate(), hour, minute2);
       const delay3 = now2.getTime() - at3.getTime();
       if (delay3 < 0 || delay3 >= dayMs / 2) continue;
       const group = slots.get(id11);
@@ -50212,19 +50445,19 @@ var savedDigestSchema = external_exports.object({
   scheduledProjects: external_exports.array(external_exports.string())
 });
 function digestStorage(stateDir) {
-  const folder = join31(stateDir, "digests");
-  const directory4 = () => validateFactoryPaths(void 0, stateDir) && validateFactoryPaths(void 0, folder);
+  const folder2 = join32(stateDir, "digests");
+  const directory4 = () => validateFactoryPaths(void 0, stateDir) && validateFactoryPaths(void 0, folder2);
   return {
     async ids() {
       if (!directory4()) return [];
-      return (await readdir11(folder)).flatMap((name3) => {
+      return (await readdir11(folder2)).flatMap((name3) => {
         const id11 = name3.endsWith(".json") ? name3.slice(0, -5) : "";
         return digestId.test(id11) ? [id11] : [];
       }).sort().reverse();
     },
     async read(id11) {
       if (!digestId.test(id11) || !directory4()) return null;
-      const path2 = join31(folder, `${id11}.json`);
+      const path2 = join32(folder2, `${id11}.json`);
       if (!validateStateFile(path2)) return null;
       const contents = await readFile16(path2, "utf8").catch((error62) => {
         if (error62.code === "ENOENT") return null;
@@ -50238,17 +50471,17 @@ function digestStorage(stateDir) {
     async save(view) {
       if (!directory4()) {
         if (!validateFactoryPaths(void 0, stateDir)) throw new Error("Digest state directory is missing.");
-        await mkdir12(folder, { mode: 448, recursive: true });
-        validateFactoryPaths(void 0, folder);
+        await mkdir12(folder2, { mode: 448, recursive: true });
+        validateFactoryPaths(void 0, folder2);
       }
-      const path2 = join31(folder, `${view.id}.json`);
+      const path2 = join32(folder2, `${view.id}.json`);
       validateStateFile(path2);
       await writeAtomic(path2, JSON.stringify(view), async (staged) => {
         validateStateFile(staged);
       }, true);
     },
     async remove(id11) {
-      const path2 = join31(folder, `${id11}.json`);
+      const path2 = join32(folder2, `${id11}.json`);
       if (directory4() && validateStateFile(path2)) await unlink9(path2);
     }
   };
@@ -50612,11 +50845,11 @@ async function leadView(deps, lead, describe3, size = "full") {
 }
 async function runReportFile(root, runId2) {
   const relative8 = `${PROJECT_DIR}/runs/${runId2}.team-run.json`;
-  await mkdir13(join32(root, PROJECT_DIR, "runs"), { recursive: true });
-  const ignore = join32(root, PROJECT_DIR, ".gitignore");
+  await mkdir13(join33(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join33(root, PROJECT_DIR, ".gitignore");
   await writeFile7(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId2, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile7(join32(root, relative8), contents, { flag: "wx" }).catch((error62) => {
+  await writeFile7(join33(root, relative8), contents, { flag: "wx" }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
   });
   return relative8;
@@ -50935,7 +51168,7 @@ function createApi(deps) {
   async function writeSettings(selector3, action2, payload, ownerContext, save) {
     const project4 = await factoryRoot(adapter, selector3);
     if (!project4.ok) return project4;
-    const path2 = join32(project4.root, PROJECT_DIR, "factory.json");
+    const path2 = join33(project4.root, PROJECT_DIR, "factory.json");
     if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project4, action: action2, payload }, ownerContext)) {
       return { ok: false, error: { code: "owner_unverified", path: path2, message: "Only the verified owner can save factory settings." } };
     }
@@ -51413,7 +51646,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name3, agent, model }) => {
       notInWsl(root);
       let file2 = `${TEAMS_DIR}/${teamFileName(name3 || "team")}`;
-      for (let index = 2; existsSync3(join32(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name3 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join33(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name3 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file2, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file: file2, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -51471,7 +51704,7 @@ ${prompt}`, focus: false });
           ...where ? { where } : {},
           team: lead ? {
             title: teamTitle(lead.team, file2 ?? void 0),
-            file: project4?.ok && path2 && existsSync3(join32(project4.root, path2)) ? path2 : null
+            file: project4?.ok && path2 && existsSync3(join33(project4.root, path2)) ? path2 : null
           } : null
         };
       }
@@ -51530,7 +51763,7 @@ ${prompt}`, focus: false });
         return { ok: true, projectId: project4.projectId, rows: chainView(settings, deps.limits?.isLimited ?? (() => null), teams) };
       } catch (error62) {
         if (!(error62 instanceof TeamDirectoryReadError)) throw error62;
-        return { ok: false, error: { code: "read_failed", path: join32(project4.root, TEAMS_DIR), message: error62.message } };
+        return { ok: false, error: { code: "read_failed", path: join33(project4.root, TEAMS_DIR), message: error62.message } };
       }
     },
     async settingsOpenFile({ projectId: projectId3 } = {}) {
@@ -51539,7 +51772,7 @@ ${prompt}`, focus: false });
       if (!project4.ok) return { ok: false, error: project4.error.message };
       const file2 = `${PROJECT_DIR}/factory.json`;
       try {
-        if ((await lstat10(join32(project4.root, PROJECT_DIR))).isDirectory() && (await lstat10(join32(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
+        if ((await lstat11(join33(project4.root, PROJECT_DIR))).isDirectory() && (await lstat11(join33(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
       } catch {
       }
       return { ok: false, error: "There is no accessible factory.json file in this project." };
@@ -51548,7 +51781,7 @@ ${prompt}`, focus: false });
     pause: (selector3 = {}, source = "socket", reviewed) => factoryControl(selector3, true, source, reviewed),
     saveFactorySettings: (input4, ownerContext) => {
       const { settings, expectedRevision } = input4;
-      return writeSettings(input4, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join32(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
+      return writeSettings(input4, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join33(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
     },
     routing: async ({ allProjects, ...selector3 } = {}) => {
       if (allProjects !== void 0 && typeof allProjects !== "boolean") return routingFailure("invalid_selector", "Select one project or all projects.");
@@ -51894,6 +52127,7 @@ ${prompt}`, focus: false });
     }
     return rows;
   }
+  const evidence2 = createEvidenceApi(store2, (id11) => history(void 0, id11), deps.evidence, deps.evidenceHost);
   const board = createBoardApi({ adapter, changed: (boardProjectId) => {
     try {
       orca2.panels.post("changed", { runs: [], boardProjectId });
@@ -51942,6 +52176,7 @@ ${prompt}`, focus: false });
   return {
     ...api,
     ...board,
+    ...evidence2.handlers,
     async limits() {
       return deps.limits ? deps.limits.list() : {
         ok: false,
@@ -51997,6 +52232,7 @@ ${prompt}`, focus: false });
       }
     },
     ...createBoardArchiveApi({
+      evidence: evidence2.view,
       rows: (projectId3) => archiveRows(projectId3),
       row: async (runId2, projectId3) => (await archiveRows(projectId3, { runId: runId2 }))[0] ?? null,
       journey: (itemId, projectId3) => archiveRows(projectId3, { itemId }),
@@ -52012,7 +52248,7 @@ ${prompt}`, focus: false });
         const { file: file2 } = lead.source;
         if (file2 !== `${TEAMS_DIR}/${baseName(file2)}` || !file2.endsWith(TEAM_SUFFIX)) return;
         const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
-        if (selected2.ok && existsSync3(join32(selected2.root, file2))) return file2;
+        if (selected2.ok && existsSync3(join33(selected2.root, file2))) return file2;
       },
       workspaceExists: existsSync3,
       item: (id11) => workItems.getForArchive(id11),
@@ -52135,7 +52371,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId3 });
-      const lockDir = join32(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const lockDir = join33(stateRoot, `team-files-${await projectKey(project4.root)}`);
       const result2 = await withPresetSelection(orca2, () => withCommandReferences(project4.root, (recheck) => workItems.withFlowLock(() => deleteBoardTeamFile(
         { project: project4, lockDir, lockOptions: { stateRoot }, checkSelection: async (...args) => {
           await checkSelection(...args);
@@ -52177,7 +52413,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId3 });
-      const lockDir = join32(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const lockDir = join33(stateRoot, `team-files-${await projectKey(project4.root)}`);
       const result2 = await withPresetSelection(orca2, () => saveBoardTeamFile({ project: project4, lockDir, lockOptions: { stateRoot }, checkSelection }, save));
       if (result2.ok) {
         try {
@@ -52267,7 +52503,7 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
 // src/worker/approvals-log.ts
 import { randomUUID as randomUUID20 } from "node:crypto";
 import { readFile as readFile17 } from "node:fs/promises";
-import { join as join33, resolve } from "node:path";
+import { join as join34, resolve } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual12 } from "node:util";
 var REPLAY_WINDOW = 200;
 var issuedOperation = /^owner:(\d+):[0-9a-f-]{36}$/;
@@ -52302,7 +52538,7 @@ var ApprovalJournal = class {
     this.dir = dir;
     this.stateRoot = stateRoot;
     this.authority = resolve(dir, "approval-journal.json");
-    this.materialized = join33(dir, "last.json");
+    this.materialized = join34(dir, "last.json");
   }
   authority;
   materialized;
@@ -52423,14 +52659,14 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID21 } from "node:crypto";
-import { lstat as lstat12, mkdir as mkdir15, readdir as readdir13, readFile as readFile18 } from "node:fs/promises";
-import { join as join35 } from "node:path";
+import { lstat as lstat13, mkdir as mkdir15, readdir as readdir13, readFile as readFile18 } from "node:fs/promises";
+import { join as join36 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { constants as constants11 } from "node:fs";
-import { lstat as lstat11, mkdir as mkdir14, open as open10, readdir as readdir12, rename as rename5 } from "node:fs/promises";
-import { join as join34 } from "node:path";
+import { lstat as lstat12, mkdir as mkdir14, open as open10, readdir as readdir12, rename as rename5 } from "node:fs/promises";
+import { join as join35 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
 async function checked(operation2) {
@@ -52463,8 +52699,8 @@ var ApprovalStore = class {
   constructor(dir, lockOptions = {}) {
     this.dir = dir;
     this.lockOptions = lockOptions;
-    this.folder = join34(dir, "approvals");
-    this.keyPath = join34(dir, "approvals.key");
+    this.folder = join35(dir, "approvals");
+    this.keyPath = join35(dir, "approvals.key");
   }
   folder;
   keyPath;
@@ -52514,7 +52750,7 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat12 = await lstat11(this.folder);
+    const stat12 = await lstat12(this.folder);
     if (!stat12.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
     checkPrivate(stat12, 448);
     const names = await readdir12(this.folder);
@@ -52536,7 +52772,7 @@ var ApprovalStore = class {
   }
   async read(name3, key6) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name3)) throw new ApprovalError("APPROVAL_UNREADABLE");
-    const record3 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join34(this.folder, name3))));
+    const record3 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join35(this.folder, name3))));
     const { mac: mac3, ...fields2 } = record3;
     if (`${record3.id}.json` !== name3 || !timingSafeEqual3(Buffer.from(mac3, "hex"), macFor(key6, fields2))) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
@@ -52570,11 +52806,11 @@ var ApprovalStore = class {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) {
       await mkdir14(this.folder, { mode: 448 });
     }
-    const staged = join34(this.dir, "approval-record.pending");
+    const staged = join35(this.dir, "approval-record.pending");
     validateStateFile(staged);
     await writeAtomic(staged, canonicalJson(record3));
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name3);
-    await rename5(staged, join34(this.folder, name3));
+    await rename5(staged, join35(this.folder, name3));
     return record3;
   }
 };
@@ -52677,7 +52913,7 @@ var ApprovalService = class {
   constructor(dir, deps) {
     this.dir = dir;
     this.deps = deps;
-    this.folder = join35(dir, "approval-transitions");
+    this.folder = join36(dir, "approval-transitions");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
@@ -53104,7 +53340,7 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat12 = await lstat12(this.folder).catch((error62) => {
+    const stat12 = await lstat13(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
@@ -53127,7 +53363,7 @@ var ApprovalService = class {
     return names.filter((name3) => approvalName.test(name3) || auditName.test(name3));
   }
   async readJournal(name3) {
-    const path2 = join35(this.folder, name3);
+    const path2 = join36(this.folder, name3);
     try {
       if (!await this.folderExists() || !validateStateFile(path2)) return void 0;
       const entry = journalSchema.parse(JSON.parse(await readFile18(path2, "utf8")));
@@ -53140,7 +53376,7 @@ var ApprovalService = class {
   async writeJournal(name3, entry) {
     try {
       if (!await this.folderExists()) await mkdir15(this.folder, { mode: 448 });
-      const path2 = join35(this.folder, name3);
+      const path2 = join36(this.folder, name3);
       validateStateFile(path2);
       await writeAtomic(path2, canonicalJson(journalSchema.parse(entry)));
     } catch {
@@ -54672,9 +54908,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync as closeSync5, fchmodSync, mkdirSync as mkdirSync5, openSync as openSync5, renameSync as renameSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname6, join as join36, resolve as resolve3 } from "node:path";
+import { dirname as dirname6, join as join37, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
-  return join36(dirname6(currentFile(home2)), "client-paths");
+  return join37(dirname6(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text3, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -54822,9 +55058,9 @@ function clientScript(file2) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join36(home2, ".local", "bin");
+  const dir = join37(home2, ".local", "bin");
   mkdirSync5(dir, { recursive: true });
-  const path2 = join36(dir, CLIENT_BIN);
+  const path2 = join37(dir, CLIENT_BIN);
   replaceFile(path2, clientScript(resolve3(clientPathsFile(home2))), process.pid, 493);
   return path2;
 }
@@ -55057,7 +55293,7 @@ var ManualCommands = class {
 // src/worker/decisions.ts
 import { execFile as execFile7 } from "node:child_process";
 import { access, mkdir as mkdir16, readFile as readFile19 } from "node:fs/promises";
-import { dirname as dirname7, join as join37 } from "node:path";
+import { dirname as dirname7, join as join38 } from "node:path";
 import { promisify as promisify6 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -55124,7 +55360,7 @@ var Decider = class {
   git;
   memory = /* @__PURE__ */ new Map();
   stateFile() {
-    return this.deps.dir ? join37(this.deps.dir, "plan-decisions.json") : null;
+    return this.deps.dir ? join38(this.deps.dir, "plan-decisions.json") : null;
   }
   async loadSelections() {
     const file2 = this.stateFile();
@@ -55222,7 +55458,7 @@ var Decider = class {
     if (candidates.length === 1) {
       selectedPath = candidates[0];
       await this.saveSelection(key6, { workspacePath, baseline, selectedPath });
-    } else if (existing?.selectedPath && await fileExists(join37(workspacePath, existing.selectedPath))) {
+    } else if (existing?.selectedPath && await fileExists(join38(workspacePath, existing.selectedPath))) {
       selectedPath = existing.selectedPath;
     } else {
       await this.saveSelection(key6, { workspacePath, baseline, selectedPath: null });
@@ -56827,7 +57063,7 @@ async function gatePass({ items, writer, project: project4, state, reconcileQuie
 // src/worker/board-inbox-actions.ts
 import { createHash as createHash14, randomUUID as randomUUID24 } from "node:crypto";
 import { closeSync as closeSync6, fsyncSync as fsyncSync4, mkdirSync as mkdirSync6, openSync as openSync6, readFileSync as readFileSync4, renameSync as renameSync5, unlinkSync as unlinkSync5, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join38, resolve as resolve4 } from "node:path";
+import { join as join39, resolve as resolve4 } from "node:path";
 var queues3 = /* @__PURE__ */ new Map();
 var adding = /* @__PURE__ */ new Set();
 function syncDirectory2(dir) {
@@ -56846,7 +57082,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
   const file2 = (key6) => {
     const name3 = createHash14("sha256").update(key6).digest("hex") + ".json";
     validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name3);
-    return join38(root, name3);
+    return join39(root, name3);
   };
   const storage = {
     getItem(key6) {
@@ -57398,7 +57634,7 @@ function registerInboxReview(panels, inspect2, execute2) {
 
 // src/worker/bulk-factory-review.ts
 import { randomUUID as randomUUID26 } from "node:crypto";
-import { realpath as realpath14 } from "node:fs/promises";
+import { realpath as realpath15 } from "node:fs/promises";
 var proposal2 = external_exports.strictObject({ action: external_exports.enum(["pause", "resume"]), projectId: external_exports.string().min(1).optional() });
 var decision2 = external_exports.strictObject({ token: external_exports.uuid(), approve: external_exports.boolean() });
 var empty = external_exports.strictObject({});
@@ -57417,7 +57653,7 @@ function dashboard2(context) {
 }
 async function sameProject(catalog2, bound) {
   const row3 = catalog2.find(({ projectId: projectId3 }) => projectId3 === bound.projectId);
-  return !!row3 && !row3.ambiguous && row3.name === bound.name && row3.path === bound.path && await realpath14(row3.path).catch(() => null) === bound.root;
+  return !!row3 && !row3.ambiguous && row3.name === bound.name && row3.path === bound.path && await realpath15(row3.path).catch(() => null) === bound.root;
 }
 function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedProject) {
   const { panels } = orca2;
@@ -57450,7 +57686,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
     const selected2 = [];
     for (const { ambiguous, ...row3 } of targets.sort((a, b) => a.projectId.localeCompare(b.projectId))) {
       if (ambiguous) throw new Error(`The project identity for ${row3.name} is ambiguous.`);
-      const root = await realpath14(row3.path).catch(() => {
+      const root = await realpath15(row3.path).catch(() => {
         throw new Error(`Could not resolve the project root for ${row3.name}.`);
       });
       if (roots.has(root)) throw new Error(`More than one project uses the root ${root}.`);
@@ -57620,10 +57856,10 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
 
 // src/worker/owner-lockout.ts
 import { existsSync as existsSync4, readFileSync as readFileSync5, renameSync as renameSync6, unlinkSync as unlinkSync6, writeFileSync as writeFileSync7 } from "node:fs";
-import { join as join39 } from "node:path";
+import { join as join40 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
-  const file2 = join39(dir, "owner-lockout.json");
+  const file2 = join40(dir, "owner-lockout.json");
   return {
     load() {
       try {
@@ -57996,9 +58232,9 @@ var IntakeSweep = class {
 
 // src/worker/notify.ts
 import { readFile as readFile20 } from "node:fs/promises";
-import { join as join40 } from "node:path";
+import { join as join41 } from "node:path";
 var minute = 6e4;
-var day = 24 * 60 * minute;
+var day2 = 24 * 60 * minute;
 var outboxEntrySchema = external_exports.object({
   id: external_exports.string(),
   projectId: external_exports.string().nullable(),
@@ -58066,7 +58302,7 @@ function newerThan(id11, cursor) {
   return month === previousMonth ? Number(id11.slice(8)) > Number(cursor.slice(8)) : month > previousMonth;
 }
 function createNotifier(deps) {
-  const file2 = join40(deps.stateDir, "notify-state.json");
+  const file2 = join41(deps.stateDir, "notify-state.json");
   const defaults = defaultNotifications();
   let tail = Promise.resolve();
   let stopped = false;
@@ -58194,7 +58430,7 @@ function createNotifier(deps) {
     }
     for (const entry of state.outbox) {
       if (entry.state === "delivered") {
-        if (entry.deliveredAt !== void 0 && at3 - entry.deliveredAt >= 7 * day) discard.add(entry.id);
+        if (entry.deliveredAt !== void 0 && at3 - entry.deliveredAt >= 7 * day2) discard.add(entry.id);
         continue;
       }
       if (entry.awaitingAt !== void 0 && entry.itemId) {
@@ -58204,7 +58440,7 @@ function createNotifier(deps) {
           continue;
         }
       }
-      if (entry.firstFailedAt !== void 0 && at3 - entry.firstFailedAt >= day) {
+      if (entry.firstFailedAt !== void 0 && at3 - entry.firstFailedAt >= day2) {
         await expire(entry, now2);
         discard.add(entry.id);
         continue;
@@ -58293,7 +58529,7 @@ function createNotifier(deps) {
           due = Object.entries(state.comments).filter(([, entry]) => entry.state === "pending" && entry.due <= at3);
           let pruned = false;
           for (const [id11, entry] of Object.entries(state.comments)) {
-            if (entry.finishedAt !== void 0 && at3 - entry.finishedAt >= 7 * day) {
+            if (entry.finishedAt !== void 0 && at3 - entry.finishedAt >= 7 * day2) {
               delete state.comments[id11];
               pruned = true;
             }
@@ -58386,7 +58622,7 @@ function createNotifier(deps) {
 // src/worker/stall-watch.ts
 import { createHash as createHash15, randomUUID as randomUUID28 } from "node:crypto";
 import { readFile as readFile21 } from "node:fs/promises";
-import { join as join41 } from "node:path";
+import { join as join42 } from "node:path";
 var nudgeSchema = external_exports.strictObject({
   at: external_exports.string(),
   projectId: external_exports.string(),
@@ -58456,7 +58692,7 @@ function progressLabel(run, previous, at3) {
   return description?.replace(/\s+/g, " ").trim().slice(0, 100) || void 0;
 }
 function createStallWatch({ dir, items, runs, events, state, settings, adapter, readChat, clock: clock2, log }) {
-  const path2 = join41(dir, "stall-watch.json");
+  const path2 = join42(dir, "stall-watch.json");
   let tick;
   async function emitNudge(episode, entry) {
     const { at: at3, projectId: projectId3, itemId, runId: runId2, team, nudge, silentMinutes, after, item: item2 } = entry;
@@ -58682,10 +58918,10 @@ function privateSocketFolder(path2, uid = process.getuid?.(), home2 = homedir4()
     return String(error62);
   }
 }
-function listenRetrying(server, path2, log, attempts = 20, delayMs = 500, onFailure) {
-  return listenWhenFree(server, path2, log, attempts, delayMs, { primary: true, onFailure });
+function listenRetrying(server, path2, log, attempts2 = 20, delayMs = 500, onFailure) {
+  return listenWhenFree(server, path2, log, attempts2, delayMs, { primary: true, onFailure });
 }
-function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, options) {
+function listenWhenFree(server, path2, log, attempts2 = 60, delayMs = 1e3, options) {
   let tries = 0;
   let timer;
   let probe;
@@ -58703,8 +58939,8 @@ function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, option
   const later = () => {
     if (closed) return;
     tries += 1;
-    if (options?.primary && tries === attempts) log(`agent-team socket: ${path2} is still in use by another process; still trying`);
-    timer = setTimeout(attempt, tries >= attempts ? delayMs * 10 : delayMs);
+    if (options?.primary && tries === attempts2) log(`agent-team socket: ${path2} is still in use by another process; still trying`);
+    timer = setTimeout(attempt, tries >= attempts2 ? delayMs * 10 : delayMs);
     if (!options?.primary) timer.unref();
   };
   server.on("error", (error62) => {
@@ -58896,7 +59132,7 @@ async function pollPrChecks(port, item2, now2 = Date.now()) {
 
 // src/worker/retention.ts
 import { readdir as readdir14, readFile as readFile22, stat as stat10 } from "node:fs/promises";
-import { join as join42 } from "node:path";
+import { join as join43 } from "node:path";
 var isItemsError = (error62) => typeof error62 === "object" && error62 !== null && "code" in error62 && error62.code === "items_unreadable";
 async function protectEvidenceSave(stateRoot, root, patches, save) {
   if (!patches.some(({ path: path2 }) => path2[0] === "archive" && path2[1] === "evidence")) return save();
@@ -58908,7 +59144,7 @@ async function protectEvidenceSave(stateRoot, root, patches, save) {
   }
 }
 function createRetention(deps) {
-  const statePath = join42(deps.stateDir, "retention-state.json");
+  const statePath = join43(deps.stateDir, "retention-state.json");
   const sweepers = /* @__PURE__ */ new Map();
   function registerSweeper(sweeper) {
     sweepers.set(sweeper.name, sweeper);
@@ -58930,11 +59166,11 @@ function createRetention(deps) {
   async function protectedRuns() {
     const result2 = /* @__PURE__ */ new Set();
     if (!validateFactoryPaths(deps.stateRoot, deps.stateDir, "items")) return result2;
-    for (const name3 of await readdir14(join42(deps.stateDir, "items"))) {
+    for (const name3 of await readdir14(join43(deps.stateDir, "items"))) {
       if (!name3.endsWith(".json")) continue;
       const id11 = name3.slice(0, -5);
       if (!isWorkItemId(id11) || !validateFactoryPaths(deps.stateRoot, deps.stateDir, "items", name3)) throw new Error(`Unreadable work item ${name3}.`);
-      const raw = JSON.parse(await readFile22(join42(deps.stateDir, "items", name3), "utf8"));
+      const raw = JSON.parse(await readFile22(join43(deps.stateDir, "items", name3), "utf8"));
       const obj = raw && typeof raw === "object" && "recordVersion" in raw && "item" in raw ? raw.item : raw;
       if (!obj || typeof obj !== "object" || !("visits" in obj) || !Array.isArray(obj.visits) || obj.visits.some((visit5) => !visit5 || typeof visit5 !== "object" || !("runId" in visit5))) {
         throw new Error(`Incomplete work item ${name3}.`);
@@ -59001,7 +59237,7 @@ function createRetention(deps) {
     }
     let bytes = 0;
     for (const row3 of result2.remove) {
-      const path2 = join42(deps.stateDir, "archive", `${row3.id}.json`);
+      const path2 = join43(deps.stateDir, "archive", `${row3.id}.json`);
       if (!validateStateFile(path2)) throw new Error(`Archived run ${row3.id} is missing.`);
       bytes += (await stat10(path2)).size;
     }
@@ -59012,7 +59248,22 @@ function createRetention(deps) {
     const result2 = await plan(project4, Date.parse(deps.clock()));
     const last2 = await state();
     const estimates = {};
-    for (const [name3, sweeper] of sweepers) estimates[name3] = await sweeper.estimate({ projectId: project4.projectId });
+    const { keepDays, evidence: period = "keep" } = result2.settings;
+    const runsRemovedFirst = period !== "keep" && keepDays !== null && keepDays < Number(period) ? keepDays : null;
+    let evidence2 = null;
+    let evidenceError = null;
+    for (const [name3, sweeper] of sweepers) {
+      if (name3 !== "evidence") {
+        estimates[name3] = await sweeper.estimate({ projectId: project4.projectId });
+      } else if (period !== "keep") {
+        try {
+          const { runs, bytes } = await sweeper.estimate({ projectId: project4.projectId }, new Set(result2.remove.map((row3) => row3.id)));
+          evidence2 = { runs, bytes };
+        } catch (error62) {
+          evidenceError = error62 instanceof Error ? error62.message : "Evidence estimate failed.";
+        }
+      }
+    }
     return {
       keepDays: result2.settings.keepDays,
       keepAtLeast: result2.settings.keepAtLeast,
@@ -59024,7 +59275,12 @@ function createRetention(deps) {
       keptByChain: result2.keptByChain,
       last: last2 ? { at: last2.lastRunAt, removed: last2.removed, bytes: last2.bytes, error: last2.error } : null,
       storePath: deps.store.dir,
-      ...estimates
+      ...estimates,
+      evidence: evidence2,
+      evidenceError,
+      runsRemovedFirst,
+      recordingAvailable: RECORDING_AVAILABLE,
+      evidencePeriod: period
     };
   }
   async function execute2(now2) {
@@ -59074,7 +59330,7 @@ function createRetention(deps) {
             try {
               const fresh = await plan(project4, Date.parse(now2));
               if (stopped || !fresh.remove.some((candidate) => candidate.id === row3.id)) continue;
-              const size = (await stat10(join42(deps.stateDir, "archive", `${row3.id}.json`))).size;
+              const size = (await stat10(join43(deps.stateDir, "archive", `${row3.id}.json`))).size;
               await deps.store.removeArchived(row3.id);
               current.removed++;
               current.bytes += size;
@@ -59148,7 +59404,7 @@ function createRetention(deps) {
 
 // src/worker/skills-scan.ts
 import { mkdirSync as mkdirSync8, readFileSync as readFileSync6 } from "node:fs";
-import { dirname as dirname9, join as join43 } from "node:path";
+import { dirname as dirname9, join as join44 } from "node:path";
 var providerAgents = { claude: "claude", codex: "codex", "agent-skills": null };
 var MCP_SCAN_ENABLED = true;
 var mcpAgents = ["claude", "codex", "opencode", "copilot", "pi", "amp", "grok", "cursor", "droid", "antigravity"];
@@ -59253,7 +59509,7 @@ function saveCache(path2, scan) {
   writeAtomicSync(path2, JSON.stringify(scan));
 }
 function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabled = MCP_SCAN_ENABLED }) {
-  const cachePath = () => file2 ?? join43(conductorStateRoot(), "skills-scan.json");
+  const cachePath = () => file2 ?? join44(conductorStateRoot(), "skills-scan.json");
   let current = {
     scannedAt: null,
     scanning: false,
@@ -59286,12 +59542,12 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
     } else if (mcp) {
       for (const entry of previous.entries) if (entry.kind === "mcp") result2.entries.push(entry);
     }
-    const missing = !adapter.cliPath || !skills.ok && !mcp?.ok && (skills.cliMissing || mcp?.cliMissing);
+    const missing2 = !adapter.cliPath || !skills.ok && !mcp?.ok && (skills.cliMissing || mcp?.cliMissing);
     return {
       ...result2,
       scannedAt: (skills.ok && (!mcp || mcp.ok) ? null : previous.scannedAt) ?? new Date(now2()).toISOString(),
       scanning: false,
-      cli: missing ? "missing" : "ok",
+      cli: missing2 ? "missing" : "ok",
       agents: scanAgents(skills.ok ? "ok" : skills.kind, mcp ? mcp.ok ? "ok" : mcp.kind : "off")
     };
   }
@@ -59341,7 +59597,7 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
 
 // src/worker/workstream-delete.ts
 import { mkdir as mkdir17, mkdtemp as mkdtemp2, readFile as readFile23, readdir as readdir15, rename as rename6, rm as rm2, unlink as unlink10 } from "node:fs/promises";
-import { dirname as dirname10, isAbsolute as isAbsolute20, join as join44 } from "node:path";
+import { dirname as dirname10, isAbsolute as isAbsolute20, join as join45 } from "node:path";
 var digest5 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
 var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute20), id: workstreamIdSchema });
 var item = external_exports.strictObject({
@@ -59372,11 +59628,11 @@ var journalSchema2 = scope.extend({
 var moves = (row3) => row3.effect === "returns-to-inbox" || row3.effect === "goes-to-resets";
 function managedPath(root, dir, folders, file2) {
   if (!validateFactoryPaths(root, dir)) return false;
-  for (const folder of folders) {
-    dir = join44(dir, folder);
+  for (const folder2 of folders) {
+    dir = join45(dir, folder2);
     if (!validateFactoryPaths(void 0, dir)) return false;
   }
-  return file2 === void 0 || validateStateFile(join44(dir, file2));
+  return file2 === void 0 || validateStateFile(join45(dir, file2));
 }
 var key5 = ({ projectId: projectId3, operationId }) => workstreamDeleteKey([projectId3, operationId]);
 var WorkstreamDeletes = class {
@@ -59393,7 +59649,7 @@ var WorkstreamDeletes = class {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2])) return null;
     try {
       managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-      const journal = journalSchema2.parse(JSON.parse(await readFile23(join44(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
+      const journal = journalSchema2.parse(JSON.parse(await readFile23(join45(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
       if (key5(journal) !== operation2 || !parseFlow(journal.original).ok || journal.step > this.total(journal) || journal.complete !== (journal.step === this.total(journal))) {
         throw new Error("Inconsistent workstream deletion journal.");
       }
@@ -59406,24 +59662,24 @@ var WorkstreamDeletes = class {
     return 3 + journal.impact.items.filter(moves).length + journal.impact.items.filter((row3) => row3.effect === "returns-to-inbox").length;
   }
   async publish(journal, admit) {
-    const parent = join44(this.namespace, workstreamDeleteJournalDir);
+    const parent = join45(this.namespace, workstreamDeleteJournalDir);
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir])) {
-      await mkdir17(join44(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
+      await mkdir17(join45(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
       await syncDirectory(this.namespace);
     }
-    const stage = await mkdtemp2(join44(parent, ".new-"));
+    const stage = await mkdtemp2(join45(parent, ".new-"));
     try {
-      const pending = join44(stage, "pending");
+      const pending = join45(stage, "pending");
       await mkdir17(pending, { mode: 448 });
       const markers = [
         ["project", journal.projectId, journal.id],
         ["path", journal.projectPath, journal.id],
         ...journal.impact.items.map((row3) => ["item", row3.itemId])
       ];
-      for (const marker of markers) await writeAtomic(join44(pending, workstreamDeleteKey(marker)), "", void 0, true);
-      await writeAtomic(join44(stage, "journal.json"), JSON.stringify(journal), void 0, true);
+      for (const marker of markers) await writeAtomic(join45(pending, workstreamDeleteKey(marker)), "", void 0, true);
+      await writeAtomic(join45(stage, "journal.json"), JSON.stringify(journal), void 0, true);
       admit?.();
-      await rename6(stage, join44(parent, key5(journal)));
+      await rename6(stage, join45(parent, key5(journal)));
       await syncDirectory(parent);
     } finally {
       await rm2(stage, { recursive: true, force: true });
@@ -59432,7 +59688,7 @@ var WorkstreamDeletes = class {
   async checkpoint(journal) {
     const operation2 = key5(journal);
     managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-    await writeAtomic(join44(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
+    await writeAtomic(join45(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
   }
   async retry(lease, input4, admit) {
     this.check(lease);
@@ -59462,7 +59718,7 @@ var WorkstreamDeletes = class {
   async replay(lease, resolve5) {
     this.check(lease);
     if (!this.hasJournals()) return;
-    for (const file2 of (await readdir15(join44(this.namespace, workstreamDeleteJournalDir))).sort()) {
+    for (const file2 of (await readdir15(join45(this.namespace, workstreamDeleteJournalDir))).sort()) {
       if (!/^[a-f0-9]{64}$/.test(file2)) continue;
       const journal = await this.read(file2);
       if (!journal) continue;
@@ -59476,17 +59732,17 @@ var WorkstreamDeletes = class {
   }
   async clearAdmission(operation2) {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2, "pending"])) return;
-    const dir = join44(this.namespace, workstreamDeleteJournalDir, operation2);
-    await rm2(join44(dir, "pending"), { recursive: true, force: true });
+    const dir = join45(this.namespace, workstreamDeleteJournalDir, operation2);
+    await rm2(join45(dir, "pending"), { recursive: true, force: true });
     await syncDirectory(dir);
   }
   async apply(lease, journal) {
     const operation2 = key5(journal);
     const project4 = workstreamDeleteKey(journal.projectId);
     const backup = `${journal.id}.${journal.at.replaceAll(":", "-")}.${operation2}.flow.json`;
-    const keptAt = join44(this.namespace, "deleted-flows", project4, backup);
-    const targetDir = join44(journal.projectPath, PROJECT_DIR, "workstreams");
-    const target5 = join44(targetDir, `${journal.id}.flow.json`);
+    const keptAt = join45(this.namespace, "deleted-flows", project4, backup);
+    const targetDir = join45(journal.projectPath, PROJECT_DIR, "workstreams");
+    const target5 = join45(targetDir, `${journal.id}.flow.json`);
     const affected = journal.impact.items.filter(moves);
     const returned = affected.filter((row3) => row3.effect === "returns-to-inbox");
     const total = 3 + affected.length + returned.length;
@@ -59785,9 +60041,9 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
 var pluginRoot = (() => {
   const here = dirname11(fileURLToPath(import.meta.url));
   try {
-    return realpathSync3(join45(here, ".."));
+    return realpathSync3(join46(here, ".."));
   } catch {
-    return join45(here, "..");
+    return join46(here, "..");
   }
 })();
 var debugStatus = false;
@@ -60027,7 +60283,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (resolved) return leadRuntime(resolved);
       }
     });
-    const scanner = createSkillsScan({ adapter, file: join45(root, "skills-scan.json"), now: () => Date.parse(clock2()) });
+    const scanner = createSkillsScan({ adapter, file: join46(root, "skills-scan.json"), now: () => Date.parse(clock2()) });
     closers.push(scanner.stop);
     let announced;
     const skillsScan = {
@@ -60106,7 +60362,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         const inline = effect.type === "run-command" && effect.source === "inline" ? effect : null;
         const commandId = inline ? `inline:${effect.id}` : effect.type === "run-command" ? effect.command : stageExitCommand(item2.flow, project4);
         if (!path2 || !commandId) return null;
-        const cwd = await realpath15(path2);
+        const cwd = await realpath16(path2);
         if (!(await stat11(cwd)).isDirectory()) return null;
         const runId2 = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item2)?.runId;
         const context = {
@@ -60700,7 +60956,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const { project: project4, settings: settings2 } = create ? await intake.actionContext(input4) : await intake.context(input4);
       const { repository, label } = settings2.intake.github;
       return ensureAutomations({
-        executable: join45(pluginRoot, "bin", "orca-conductor"),
+        executable: join46(pluginRoot, "bin", "orca-conductor"),
         project: project4.projectId,
         repository,
         label,
@@ -60872,7 +61128,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     log: (message3) => orca2.log(message3)
   });
   approvalQueue.ui = { panelOnly: true, uiCheckCards: uiChecks.uiCheckCards, resolveUiCheck: uiChecks.resolveUiCheck };
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join45(pluginRoot, "bin", "agent-team"), kickoff, commands, {
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join46(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store2.lead(run.leadAgentId);
       return limitSettings(run.projectId ?? lead?.projectId, lead?.path);
@@ -60931,6 +61187,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     resolveStageTeam,
     jev: jev2,
     retention,
+    evidence: evidence2,
     commandResults: commandResults2,
     onCommandTrustLost: () => commandRuns.invalidate(),
     intakeSweepRunning: (projectId3) => intakeSweep.isRunning(projectId3),
@@ -60957,6 +61214,11 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     "boardRunDetail",
     "boardRuns",
     "boardTakenOver",
+    "evidenceCapabilities",
+    "evidenceImage",
+    "evidenceOpen",
+    "evidenceReveal",
+    "runEvidence",
     "boardTeamDelete",
     "boardTeamRead",
     "boardTeamSave",
