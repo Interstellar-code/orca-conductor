@@ -87,12 +87,17 @@ interface AddProps {
   status: IntakeStatus | null;
   target: InboxTarget | null;
   submitLabel?: string;
+  jevLive?: boolean;
   refresh(): void;
 }
 
-export function InboxAdd({ projectId, status, target, submitLabel, refresh }: AddProps) {
+export function InboxAdd({ projectId, status, target, submitLabel, jevLive, refresh }: AddProps) {
   const { actions, session, view } = useInboxAddRecovery(projectId);
   const { draft, result, busy, error, storage, hydrated } = view;
+  const [delegate, setDelegate] = useState(false);
+  useEffect(() => {
+    if (!jevLive || result?.state === "committed") setDelegate(false);
+  }, [jevLive, projectId, result]);
   const lease = useContext(ScopeLease);
   const epoch = useContext(RefreshEpoch);
   const [targets, setTargets] = useState<{ lease: AbortSignal | null; value: RouteTargetsView | null; error: string | null } | null>(null);
@@ -143,16 +148,19 @@ export function InboxAdd({ projectId, status, target, submitLabel, refresh }: Ad
           <Segmented value={draft.kind} options={kinds} disabled={!editable} onChange={(kind) => session.edit({ kind })} />
         </div>
         <Field label={t("inbox.goesTo")}>
-          <select className="input" value={routeKey(draft.goesTo)} disabled={!editable} onChange={(event) => {
+          <select className="input" value={jevLive && delegate && !draft.goesTo ? "jev" : routeKey(draft.goesTo)} disabled={!editable} onChange={(event) => {
+            setDelegate(event.target.value === "jev");
             const route = routes.find((option) => routeKey(option) === event.target.value);
             session.edit({ goesTo: route ? { workstream: route.workstream, block: route.block } : null });
           }}>
-            <option value="">{t("inbox.auto")}</option>
+            <option value="">{t(jevLive ? "board.jev.auto" : "inbox.auto")}</option>
+            {jevLive && <option value="jev">{t("board.jev.choose")}</option>}
             {draft.goesTo && !stage ? <option value={routeKey(draft.goesTo)}>{t("inbox.invalidRoute")}</option> : null}
             {routes.map((option) => <option key={routeKey(option)} value={routeKey(option)}>{option.title}</option>)}
           </select>
         </Field>
       </div>
+      {jevLive && delegate && !draft.goesTo && <p className="tiny muted">{t("board.jev.precedence")}</p>}
       <div className="row between">
         <div><div className="strong">{t("inbox.openIssue")}</div><p className="tiny muted">
           {(draft.target ?? target) ? t("inbox.issueDisclosure", { repository: (draft.target ?? target)!.repository }) : t("inbox.issueDisclosureUnknown")}

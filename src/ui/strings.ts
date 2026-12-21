@@ -1451,6 +1451,7 @@ export const STRINGS = {
     "refreshDecision": "Refresh",
     "auto": "Auto · intake rules decide, then Jev",
     "choose": "Conductor decides (Jev)",
+    "precedence": "Intake rules run first. Jev can decide when no rule matches.",
     "routed": "Routed by Jev · {{score}}",
     "route": "Jev · {{answer}} {{score}}",
     "ownerRoute": "You routed (Jev said {{answer}} at {{score}}, below {{threshold}}, so you picked)",
