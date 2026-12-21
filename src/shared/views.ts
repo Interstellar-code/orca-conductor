@@ -657,7 +657,7 @@ export interface RunListQuery {
 export type ApprovalKind = "brief" | "plan-gate" | "release-gate" | "generic-gate" | "ui-check" | "escalation" | "held" | "decision" | "route";
 export type ApprovalFilter = "all" | "plans" | "ui" | "escalations";
 export type EscalationReason = "rework-limit" | "gate-timeout" | "stage-time" | "lead-never-started" | "approval-missing" | "flow-problems" | "command-stopped" | "handoff-capacity-cycle"
-  | "out-of-credits" | "agent-off" | "stalled" | "skill-missing";
+  | "out-of-credits" | "agent-off" | "stalled" | "skill-missing" | "ui-check-waiting";
 
 export interface ApprovalsQuery extends ApprovalSelector {
   filter?: ApprovalFilter;
@@ -709,7 +709,7 @@ export interface ApprovalCard {
   decision: { point: string | null; question: string } | null;
   route: { code: string; choices: { workstream: string; block: string | null; label: string }[] } | null;
   evidence: {
-    items: { id: string; label: string; step: number | null; failed: boolean; check: string | null }[];
+    items: { id: string; label: string; step: number | null; failed: boolean; check: number | null }[];
     total: number;
     recording: { id: string; seconds: number } | null;
     source: string;

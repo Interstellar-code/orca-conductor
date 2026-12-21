@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { ApprovalError, approvalState, type ApprovalRecord } from "../shared/approvals";
 import type { ActivityQuery, ArchiveRow } from "../shared/board-views";
-import { excerpt, stopSummary, taskOf, type PendingBrief, type Run } from "../shared/collab";
+import { excerpt, openTasks, stopSummary, waitingOn, type PendingBrief, type Run } from "../shared/collab";
 import { resolveDecisionPoints, resolveM6Settings, type FactorySettings, type RoutingRule } from "../shared/factory-settings";
 import { uiTestView } from "./board-uitest";
 import { escalationWhy, reworkState } from "../shared/gates";
@@ -169,7 +169,7 @@ export function runView(run: Run, memberOf: (agentId: string) => { agent: string
         limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
         skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
     postCount: run.posts.length,
     claims: run.claims.map((claim) => ({ role: claim.role, path: claim.path || "." })),
@@ -214,7 +214,7 @@ function detailView(run: Run, deps: ApiDeps, archived: boolean, factory: RunFact
         limit: member.limit, replacedBy: member.replacedBy, replaces: member.replaces,
         skills: member.skills ?? [], skillsMissing: member.skillsMissing ?? [] };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6000) })),
     claims: run.claims.map((claim) => ({ ...claim, path: claim.path || "." })),
     events: run.events,
@@ -419,10 +419,11 @@ export interface ApprovalReads {
 export function createApprovalReads(
   { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
   options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null>;
-    retryModels?: ApprovalQueueDeps["retryModels"] } = {},
+    retryModels?: ApprovalQueueDeps["retryModels"]; uiCheckCards?: ApprovalQueueDeps["uiCheckCards"] } = {},
 ): ApprovalReads {
   const queue = createApprovalQueue({
     items: workItems, store, events: eventLog, last: options.last, retryModels: options.retryModels, clock: options.clock ?? (() => new Date().toISOString()),
+    uiCheckCards: options.uiCheckCards,
     project: options.project ?? (async (projectId) => {
       const selected = await factoryRoot(adapter, { projectId });
       if (!selected.ok) return null;
@@ -1043,6 +1044,7 @@ export function createApi(deps: ApiDeps) {
       if (card.revision !== revision) return { ok: false, error: "stale", message: "This approval card changed. Review it again." };
       if (!card.links.some((link) => link.kind === kind)) return { ok: false, error: "unsupported", message: "This link is not available on the card." };
       if (kind === "item" && "item" in source) return { ok: true, target: { kind: "item", itemId: source.item.id } };
+      if (kind === "item" && "ui" in source && source.card.item) return { ok: true, target: { kind: "item", itemId: source.card.item.id } };
       if (kind === "run" && card.run) return { ok: true, target: { kind: "run", runId: card.run.id } };
       if (kind === "lead" && "lead" in source) {
         await orca.host.call("terminal.focus", { terminalId: source.lead.terminalId });
@@ -1686,7 +1688,7 @@ export function createApi(deps: ApiDeps) {
         const fixed = original.team.roles.map(({ name }) => name);
         const available = new Map([...fixed, ...original.roles.map(({ name }) => name), ...original.team.candidates.map(({ name }) => name)]
           .map(name => [name.toLowerCase(), name]));
-        const remaining = run.tasks.filter(({ state }) => state !== "done" && state !== "dropped");
+        const remaining = openTasks(run);
         const positions = new Map(remaining.map(({ id }, index) => [id, index + 1]));
         const tasks = remaining.map(({ title, detail, role, files, deps }) => ({
           title, detail, files, role: role ? available.get(role.toLowerCase()) ?? null : null,

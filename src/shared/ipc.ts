@@ -1,6 +1,20 @@
 // What passes between the `agent-team` command, the panels and the worker.
 import type { IntakeExitCode } from "./intake";
 
+export interface EvidenceAddInput {
+  action: "add";
+  file: string;
+  attempt: string;
+  label: string;
+  step?: number;
+  failed?: boolean;
+  seconds?: number;
+}
+
+export interface EvidenceStatusInput {
+  action: "status";
+}
+
 /** A command from an agent's shell. Its identity is the Orca terminal it runs in. */
 export interface ShimRequest {
   command: string;

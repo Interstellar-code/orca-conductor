@@ -18,6 +18,12 @@ export type FactoryEventKind = "conductor" | "decision" | "command" | "automatio
 
 export const FACTORY_EVENT_KINDS: readonly FactoryEventKind[] = ["conductor", "decision", "command", "automation", "github", "team", "you"];
 
+export const EVIDENCE_EVENTS = {
+  team: ["evidence-added"],
+  conductor: ["app-started", "app-stopped", "app-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted"],
+  you: ["ui-check-passed", "ui-check-sent-back"],
+} as const;
+
 export const FACTORY_EVENT_ACTIONS = {
   conductor: [
     "routed", "needs-route", "stage-started", "stage-moved", "handed-off", "shipped",
@@ -26,17 +32,19 @@ export const FACTORY_EVENT_ACTIONS = {
     "limit-hit", "limit-cleared",
     "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended",
     "notify-failed",
+    ...EVIDENCE_EVENTS.conductor,
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
   automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"],
   github: ["labeled", "comment-failed"],
-  team: ["finished", "plan-approved"],
+  team: ["finished", "plan-approved", ...EVIDENCE_EVENTS.team],
   you: [
     "request-added", "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over",
     "undone", "paused", "resumed", "settings-changed", "approval-requested", "approval-granted",
     "approval-undone", "approval-revoked", "reopened", "follow-up-started", "returned-to-factory",
     "workstream-saved", "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected",
+    ...EVIDENCE_EVENTS.you,
   ],
 } as const satisfies Record<FactoryEventKind, readonly string[]>;
 

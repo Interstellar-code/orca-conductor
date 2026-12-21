@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addPost, addTasks, createRun, upsertMember, type BoardPost, type BoardTask, type Brief, type Run } from "../src/shared/collab";
 import * as en from "../src/shared/prompt";
+import { UITEST_DEFAULTS } from "../src/shared/uitest";
 import { capabilityPlan } from "../src/shared/capabilities";
 import { checkTeam, type Team } from "../src/shared/team";
 
@@ -84,6 +85,7 @@ function cases(): Array<[string, string]> {
     call("memberSystemPrompt (no folders)", en.memberSystemPrompt, team, freeRole),
     call("roleHeader", en.roleHeader, role),
     call("currentCapabilityAdvice", en.currentCapabilityAdvice, role),
+    call("evidenceInstructions", en.evidenceInstructions, UITEST_DEFAULTS),
     call("delegationTaskPrompt", en.delegationTaskPrompt, delegation, "Write the schema for users."),
     call("teamKickoffPrompt", en.teamKickoffPrompt, plain, brief, [role, freeRole], role, "Your role in this session: api."),
     call("teamKickoffPrompt (plan approval, nothing ready)", en.teamKickoffPrompt, gated, brief, [role, freeRole], freeRole),

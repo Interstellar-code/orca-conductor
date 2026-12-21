@@ -34,7 +34,7 @@ import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN } from "../shared/client-help";
 import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
+import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { CommandResults, createRoleCommandAdmission, type AutomatedRecoveryCapability, type JournalBootstrapProof } from "./command-results";
 import { ManualCommands } from "./command-manual";
@@ -49,7 +49,10 @@ import { checkTesterChange } from "./board-uitest";
 import { createCommandResultFiles } from "./command-result-file";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
-import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveM6Settings } from "../shared/factory-settings";
+import { createAppUnderTest, probeApp } from "./app-under-test";
+import { createEvidenceStore, createEvidenceSweeper, createUiCheck } from "./evidence";
+import { uiPending } from "../shared/evidence";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
@@ -84,7 +87,7 @@ import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
-import { createRetention } from "./retention";
+import { createRetention, protectEvidenceSave } from "./retention";
 import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
@@ -529,8 +532,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last, retryModels });
-    const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
+    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock,
+      last: gateActions.last, retryModels, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
+    const approvalQueue: ApprovalQueueRegistry = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
     const returnToFactory = createReturnToFactory({
@@ -984,6 +988,46 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const config = await readFactorySettings(selected.root);
     return config.ok ? { ok: true, settings: config.settings } : { ok: false, message: `${config.error.path}: ${config.error.message}` };
   }
+  const uiSettings = async (projectId: string) => {
+    const project = await factoryRoot(adapter, { projectId });
+    if (!project.ok) throw new Error(project.error.message);
+    const config = await readFactorySettings(project.root);
+    if (!config.ok) throw new Error(config.error.message);
+    return { root: project.root, settings: config.settings };
+  };
+  const evidence = createEvidenceStore({ root: store.dir, clock: () => new Date(), log: message => orca.log(message) });
+  store.removeEvidence = evidence.removeRun;
+  const sweeper = createEvidenceSweeper({ store, evidence, stateRoot, eventLog: factoryWriter, log: message => orca.log(message),
+    clock: () => new Date().toISOString(), project: async selector => {
+      const resolved = await factoryRoot(adapter, selector);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      return resolved;
+    }, period: async root => {
+      const result = await readFactorySettings(root);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.settings.archive.evidence;
+    } });
+  retention.registerSweeper(sweeper);
+  await sweeper.recover();
+  const uiApp = createAppUnderTest({
+    commandRunner: commands, journal: commandResults, eventLog: factoryWriter, store, clock: Date.now, probe: probeApp,
+    log: message => orca.log(message), resume: advance,
+    async settings(projectId) {
+      const { root, settings } = await uiSettings(projectId);
+      return { root, app: resolveM6Settings(settings).uitest.app };
+    },
+    async closed(run) {
+      if (!run.itemId) return false;
+      const item = await workItems.get(run.itemId);
+      if (!item || item.projectId !== run.projectId) throw new Error("UI stage identity unavailable.");
+      const visit = currentVisit(item);
+      return item.status === "ended" || item.status === "shipped" || !!(visit?.runId && visit.runId !== run.id)
+        || !!run.factoryVisit && (visit?.at !== run.factoryVisit.visitAt || visit.stage !== run.factoryVisit.blockId);
+    },
+  });
+  const uiChecks = createUiCheck({ store, workItems, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
+    commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
+  approvalQueue.ui = { panelOnly: true, uiCheckCards: uiChecks.uiCheckCards, resolveUiCheck: uiChecks.resolveUiCheck };
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store.lead(run.leadAgentId);
@@ -994,7 +1038,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
-  }, skillsScan.snapshot);
+  }, skillsScan.snapshot, uiApp, evidence);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;
@@ -1075,13 +1119,13 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const project = await api.factorySettings({});
     return project.ok && !project.stateError && project.projectId === command.projectId && project.root === root && !await api.panelScope({});
   }, async ({ command, root }, recheck) => {
-    const saved = await updateFactorySettings(root, (current) => {
+    const saved = await protectEvidenceSave(stateRoot, root, command.patches, () => updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
     }, { expectedRevision: command.revision, recheck: async () => {
       await checkTesterChange(root, command);
       await recheck();
-    }, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection });
+    }, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection }));
     if (saved.ok) {
       jev.settingsChanged();
       postChanged();
@@ -1305,6 +1349,27 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const itemId = store.get(runId)?.itemId;
     if (itemId) void engine.observeItem(itemId).catch((error) => orca.log(`Factory run observation: ${String(error)}`));
   });
+  const previousChange = store.onChange;
+  const reportUi = (error: unknown) => orca.log(`UI testing recovery blocked: ${String(error)}`);
+  store.onChange = runId => {
+    previousChange(runId);
+    if (!runId) return;
+    const run = store.get(runId);
+    const projectId = run && (run.projectId ?? store.lead(run.leadAgentId)?.projectId);
+    uiChecks.schedule(runId);
+    if (projectId && run?.status === "closed" && !uiPending(run)) void uiApp.release(projectId, runId).catch(reportUi);
+  };
+  const recoverUi = async () => {
+    for (const run of store.allRuns()) uiChecks.schedule(run.id);
+    await uiApp.poll();
+    for (const run of store.activeRuns()) {
+      if (run.initialStaffing?.some(role => store.lead(run.leadAgentId)?.team.roles.some(spec => spec.name === role && spec.ui?.on))) {
+        await advance(run.id);
+      }
+    }
+  };
+  const stopUiTick = engine.onTick("ui-testing", recoverUi);
+  void recoverUi().catch(reportUi);
   eventLog.onChange = (event) => {
     overviewHistory.observe(event);
     runChanges.schedule();
@@ -1454,6 +1519,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
+      stopUiTick();
+      uiChecks.stop();
       stopRunCommandsTick();
       limits.stop();
       reviews.stop();

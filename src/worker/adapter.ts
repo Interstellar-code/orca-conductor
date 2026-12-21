@@ -430,6 +430,25 @@ export class OrcaAdapter {
     return !rows.length || rows.some((row) => row.sessionId === known.sessionId);
   }
 
+  /** Unlike terminalAlive, transport uncertainty cannot establish command ownership. */
+  async terminalStatus(terminalId: string) {
+    try {
+      type Identity = { handle: string; worktreePath: string; incarnationId: string };
+      const { terminal } = await this.runCli<{ terminal: Identity }>(["terminal", "show", "--terminal", terminalId], 15_000);
+      if (terminal.handle !== terminalId || typeof terminal.incarnationId !== "string" || !terminal.incarnationId
+        || typeof terminal.worktreePath !== "string" || !terminal.worktreePath) throw new Error("Unverified terminal identity.");
+      const { terminals } = await this.runCli<{ terminals: (Identity & { verdict: string })[] }>(
+        ["terminal", "list", "--worktree", `path:${terminal.worktreePath}`], 15_000);
+      const matches = terminals.filter(row => row.handle === terminalId);
+      if (matches.length !== 1 || matches[0].incarnationId !== terminal.incarnationId
+        || matches[0].worktreePath !== terminal.worktreePath) throw new Error("Terminal ownership changed.");
+      return matches[0];
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "terminal_not_found") return null;
+      throw error;
+    }
+  }
+
   /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
   async terminalAlive(terminalId: string): Promise<boolean> {
     if (isChatHandle(terminalId)) return this.chatAlive(terminalId);

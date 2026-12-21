@@ -104,11 +104,28 @@ In the Board's Teams wizard or the standalone team editor, turn **UI testing** o
 
 Skills or MCP servers brought in by testers appear as **Added by UI testing**, even with **Only these** selected. The role panel and the advice sent to the member use the same capability list; Conductor does not install these tools. Orca built-ins and command testers add no skills or MCP servers.
 
-**Evidence** sets the screenshot preference and whether screenshots should appear on approval cards. The failed-test recording control is hidden when recording support is unavailable; there is no image-sharing switch or editable sharing limit. **Sharing** describes the one-run-per-project policy. These settings do not start or stop the app, capture evidence, add a UI-check approval card, or send evidence to Jev.
+**Evidence** sets the screenshot preference and whether screenshots should appear on approval cards. The failed-test recording control is hidden when recording support is unavailable; there is no image-sharing switch or editable sharing limit.
 
 The optional `uitest` key in `.conductor/factory.json` holds `app`, `testers`, and `evidence`. With no key, there is no address or start command, the wait is 60 seconds, only the built-in testers are offered, and the evidence choices are every step, recording off, and screenshots on the approval card. A fixed role's optional `Role.ui` in `.conductor/teams/*.team.json` stores `{ on: true, testers: [...] }`; saving the role with its switch off omits `ui`. Existing files without either key need no migration.
 
 **Rollback:** back up the project settings and team files first. An older worker without `uitest` support rejects `factory.json` containing that key, so remove `uitest` from the copy the older worker will read. For a build before M6, also follow the broader rollback above. Older team editors drop `Role.ui` when saving; keep the upgraded team files if you want to restore the picks later.
+
+### UI check and evidence
+
+Only one UI-testing run per project uses the app at a time; the others wait before starting UI work. Conductor starts a configured app in that run's worktree, checks that the address responds and the owned app is still running, and stops it when the stage closes. With an address but no start command, it waits for the external app and leaves it running. With no address, the tester starts their own app.
+
+A member launched for a UI-testing role can use:
+
+```sh
+agent-team evidence status
+agent-team evidence add shot.png --attempt "<assignment binding>" --label "Menu opened" --step 2
+```
+
+Use `--failed` to mark a failing step. Save the original in the run worktree or the OS temporary directory; if `orca screenshot` returns a temporary path, add it promptly. Use the binding from the assignment for both `evidence add` and `agent-team task done T1 --attempt "<assignment binding>" --result "Checked the menu"`. Use the new binding if the task is sent back. Conductor copies the file without moving the original and keeps it with the run under `~/.orca-conductor/<ns>/evidence/<runId>/`, outside the checkout. Failed-step recordings are accepted only when supported on the Mac and enabled for the project. Supply `--seconds <n>` with the measured duration (over 0 and at most 60 seconds) for recordings only.
+
+A finished testing task waits for a UI check before dependent work can start. A selected command tester can pass it with exit code 0 and no failed evidence on that attempt. With the default fallback, an undecided check waits for you. Only the owner can answer it: **Pass it** lets dependent work proceed; **Send back to the team** reopens just that task with your note. The screenshot gallery, recording player, and Archive evidence controls are separate UI work; the worker does not send files to Jev.
+
+Evidence stays with the run unless `archive.evidence` is set to `"30"` or `"90"` in `.conductor/factory.json`. Those settings let the nightly sweep remove expired evidence, never evidence of a live run or one waiting for a UI check. `"keep"` or a missing key keeps it. Explicitly removing a run also removes its evidence, even with `"keep"`.
 
 ### What you get in Orca
 

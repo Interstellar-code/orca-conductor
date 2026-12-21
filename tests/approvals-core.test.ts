@@ -80,6 +80,9 @@ describe("approval card controls", () => {
       { name: "take-over", enabled: true },
     ]);
     expect(approvalControls("escalation", "flow-problems", { links: ["run", "item"] })).toEqual({ actions: [], links: [{ kind: "item", label: "Open item" }] });
-    expect(approvalControls("ui-check", null, { links: ["run-report"] })).toEqual({ actions: [], links: [] });
+    expect(approvalControls("ui-check", null, { links: ["run-report"] })).toMatchObject({
+      actions: [{ name: "approve", label: "Pass it" }, { name: "send-back", label: "Send back to the team", needsNote: true }],
+      links: [{ kind: "run-report" }],
+    });
   });
 });

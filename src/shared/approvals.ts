@@ -222,7 +222,9 @@ const gate = { actions: ["approve", "send-back"], links: ["plan", "run", "run-re
 const retry = { actions: ["retry", "take-over"], links: ["run", "run-report", "item"] } as const;
 const takeOver = { actions: ["take-over"], links: retry.links } as const;
 
-export const CARD_ACTIONS: Record<Exclude<ApprovalCard["kind"], "escalation" | "ui-check"> | EscalationReason, CardControls> = {
+export const CARD_ACTIONS: Record<Exclude<ApprovalCard["kind"], "escalation"> | EscalationReason, CardControls> = {
+  "ui-check": gate,
+  "ui-check-waiting": gate,
   brief: { actions: ["confirm-brief"], links: ["lead"] },
   "plan-gate": gate,
   "release-gate": gate,
@@ -250,12 +252,13 @@ export function approvalControls(
   source: { links: readonly ApprovalLink["kind"][]; changes?: boolean },
 ): Pick<ApprovalCard, "actions" | "links"> {
   const key = kind === "escalation" ? reason : kind;
-  if (key === "ui-check") return { actions: [], links: [] };
+  const ui = key === "ui-check" || key === "ui-check-waiting";
   const { actions, links } = key ? CARD_ACTIONS[key] : CARD_ACTIONS["flow-problems"];
   return {
     actions: actions.flatMap((name) => {
       const needsNote = name === "send-back";
-      return needsNote && !source.changes ? [] : [{ name, label: ACTION_LABELS[name], enabled: true, why: null, needsNote }];
+      const label = ui ? needsNote ? "Send back to the team" : "Pass it" : ACTION_LABELS[name];
+      return needsNote && !ui && !source.changes ? [] : [{ name, label, enabled: true, why: null, needsNote }];
     }),
     links: links.flatMap((kind) => source.links.includes(kind) ? [{ kind, label: LINK_LABELS[kind] }] : []),
   };

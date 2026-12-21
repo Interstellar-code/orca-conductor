@@ -7,7 +7,7 @@ var __export = (target5, all) => {
 
 // src/worker/main.ts
 import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
-import { randomUUID as randomUUID28 } from "node:crypto";
+import { randomUUID as randomUUID30 } from "node:crypto";
 
 // src/shared/agents.ts
 var SURFACES = ["chat", "terminal"];
@@ -799,9 +799,9 @@ function assertNever(_x) {
 }
 function assert(_) {
 }
-function getEnumValues(entries) {
-  const numericValues = Object.values(entries).filter((v) => typeof v === "number");
-  const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
+function getEnumValues(entries2) {
+  const numericValues = Object.values(entries2).filter((v) => typeof v === "number");
+  const values = Object.entries(entries2).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
   return values;
 }
 function joinValues(array2, separator = "|") {
@@ -2636,16 +2636,16 @@ var $ZodCheckProperties = /* @__PURE__ */ $constructor("$ZodCheckProperties", (i
   hide(inst, Symbol.iterator, function* () {
     yield inst;
   });
-  let entries;
+  let entries2;
   inst._zod.check = (payload) => {
     if (payload.value == null) {
       payload.issues.push({ expected: "object", code: "invalid_type", input: payload.value, inst });
       return void 0;
     }
-    entries ?? (entries = Reflect.ownKeys(def.shape).map((key6) => [key6, def.shape[key6]]));
+    entries2 ?? (entries2 = Reflect.ownKeys(def.shape).map((key6) => [key6, def.shape[key6]]));
     const input4 = payload.value;
     let proms;
-    for (const [key6, schema] of entries) {
+    for (const [key6, schema] of entries2) {
       const result2 = schema._zod.run({ value: input4[key6], issues: [] }, {});
       if (result2 instanceof Promise) {
         proms ?? (proms = []);
@@ -3924,16 +3924,16 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
   };
 });
 function handleExclusiveUnionResults(results, final, inst, ctx) {
-  const matches2 = [];
+  const matches3 = [];
   for (let i = 0; i < results.length; i++) {
     if (results[i].issues.length === 0)
-      matches2.push(i);
+      matches3.push(i);
   }
-  if (matches2.length === 1) {
-    final.value = results[matches2[0]].value;
+  if (matches3.length === 1) {
+    final.value = results[matches3[0]].value;
     return final;
   }
-  if (matches2.length === 0) {
+  if (matches3.length === 0) {
     final.issues.push({
       code: "invalid_union",
       input: final.value,
@@ -3947,7 +3947,7 @@ function handleExclusiveUnionResults(results, final, inst, ctx) {
       inst,
       errors: [],
       inclusive: false,
-      matches: matches2
+      matches: matches3
     });
   }
   return final;
@@ -13385,8 +13385,8 @@ function generateMultipleOfCheck(doc, ctx, def, accessor) {
   }
 }
 function generateNumberFormatCheck(doc, def, accessor) {
-  const format = def.format;
-  switch (format) {
+  const format2 = def.format;
+  switch (format2) {
     case "safeint":
       doc.write(`if (!Number.isSafeInteger(${accessor})) return INVALID;`);
       break;
@@ -13403,16 +13403,16 @@ function generateNumberFormatCheck(doc, def, accessor) {
       doc.write(`if (!Number.isFinite(${accessor})) return INVALID;`);
       break;
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`number format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`number format ${format2}`);
     }
   }
 }
 function generateBigIntFormatCheck(doc, def, accessor) {
-  const format = def.format;
-  if (!format)
+  const format2 = def.format;
+  if (!format2)
     return;
-  switch (format) {
+  switch (format2) {
     case "int64":
       doc.write(`if (${accessor} < -9223372036854775808n || ${accessor} > 9223372036854775807n) return INVALID;`);
       break;
@@ -13420,8 +13420,8 @@ function generateBigIntFormatCheck(doc, def, accessor) {
       doc.write(`if (${accessor} < 0n || ${accessor} > 18446744073709551615n) return INVALID;`);
       break;
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`bigint format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`bigint format ${format2}`);
     }
   }
 }
@@ -13602,8 +13602,8 @@ function generateStringFormatCheck(doc, ctx, def, accessor, needsValue = true) {
     doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
     return accessor;
   }
-  const format = def.format;
-  switch (format) {
+  const format2 = def.format;
+  switch (format2) {
     case "regex":
       throw new ZodCompileUnsupportedError("regex format without a pattern");
     case "lowercase":
@@ -13626,8 +13626,8 @@ function generateStringFormatCheck(doc, ctx, def, accessor, needsValue = true) {
       break;
     }
     default: {
-      void format;
-      throw new ZodCompileUnsupportedError(`string format ${format}`);
+      void format2;
+      throw new ZodCompileUnsupportedError(`string format ${format2}`);
     }
   }
   return accessor;
@@ -14234,7 +14234,7 @@ function generateTupleCheck(doc, ctx, schema, accessor) {
   const outputVar = newVar(ctx);
   doc.write(`const ${outputVar} = [];`);
   for (let i = 0; i < items.length; i++) {
-    const itemSchema = items[i];
+    const itemSchema2 = items[i];
     if (i >= optoutStart) {
       doc.write(`if (${outputVar}.length === ${i}) {`);
       doc.indented((d) => {
@@ -14242,12 +14242,12 @@ function generateTupleCheck(doc, ctx, schema, accessor) {
         d.indented((d2) => {
           const elemVar = newVar(ctx);
           d2.write(`const ${elemVar} = ${accessor}[${i}];`);
-          const elemOutput = compileChild(d2, ctx, itemSchema, elemVar);
+          const elemOutput = compileChild(d2, ctx, itemSchema2, elemVar);
           d2.write(`${outputVar}[${i}] = ${elemOutput};`);
         });
         d.write(`} else {`);
         d.indented((d2) => {
-          if (dropsWhenAbsent(itemSchema)) {
+          if (dropsWhenAbsent(itemSchema2)) {
             d2.write(`${outputVar}.length = ${i};`);
             return;
           }
@@ -14256,7 +14256,7 @@ function generateTupleCheck(doc, ctx, schema, accessor) {
           d2.write(`const ${elemVar} = undefined;`);
           d2.write(`const ${branchVar} = (() => {`);
           d2.indented((d3) => {
-            const elemOutput = compileChild(d3, ctx, itemSchema, elemVar);
+            const elemOutput = compileChild(d3, ctx, itemSchema2, elemVar);
             d3.write(`return ${elemOutput};`);
           });
           d2.write(`})();`);
@@ -14269,7 +14269,7 @@ function generateTupleCheck(doc, ctx, schema, accessor) {
     } else {
       const elemVar = newVar(ctx);
       doc.write(`const ${elemVar} = ${accessor}[${i}];`);
-      const elemOutput = compileChild(doc, ctx, itemSchema, elemVar);
+      const elemOutput = compileChild(doc, ctx, itemSchema2, elemVar);
       doc.write(`${outputVar}[${i}] = ${elemOutput};`);
     }
   }
@@ -15463,18 +15463,18 @@ function _set(Class2, valueType, params) {
 }
 // @__NO_SIDE_EFFECTS__
 function _enum(Class2, values, params) {
-  const entries = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
+  const entries2 = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
   return new Class2({
     type: "enum",
-    entries,
+    entries: entries2,
     ...normalizeParams(params)
   });
 }
 // @__NO_SIDE_EFFECTS__
-function _nativeEnum(Class2, entries, params) {
+function _nativeEnum(Class2, entries2, params) {
   return new Class2({
     type: "enum",
-    entries,
+    entries: entries2,
     ...normalizeParams(params)
   });
 }
@@ -15718,12 +15718,12 @@ function _stringbool(Classes, _params) {
   return codec2;
 }
 // @__NO_SIDE_EFFECTS__
-function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
+function _stringFormat(Class2, format2, fnOrRegex, _params = {}) {
   const params = normalizeParams(_params);
   const def = {
     check: "string_format",
     type: "string",
-    format,
+    format: format2,
     fn: typeof fnOrRegex === "function" ? fnOrRegex : (val) => fnOrRegex.test(val),
     ...params
   };
@@ -16289,9 +16289,9 @@ var addPattern = (agg, pattern) => {
 var intersectMime = (agg, mime) => {
   agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
 };
-var setFormat = (agg, format) => {
-  agg.format = format;
-  if (format.includes("int"))
+var setFormat = (agg, format2) => {
+  agg.format = format2;
+  if (format2.includes("int"))
     agg.isInt = true;
 };
 var minContributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
@@ -16369,16 +16369,16 @@ var exactPattern = (p) => exactPatterns.get(p) ?? p;
 var stringProcessor = (schema, ctx, _json, _params) => {
   const json2 = _json;
   json2.type = "string";
-  const { minimum, maximum, format, patterns: patterns2, contentEncoding, laxFormat } = aggregateChecks(schema);
+  const { minimum, maximum, format: format2, patterns: patterns2, contentEncoding, laxFormat } = aggregateChecks(schema);
   if (typeof minimum === "number")
     json2.minLength = minimum;
   if (typeof maximum === "number")
     json2.maxLength = maximum;
-  if (format) {
-    json2.format = formatMap[format] ?? format;
+  if (format2) {
+    json2.format = formatMap[format2] ?? format2;
     if (json2.format === "")
       delete json2.format;
-    if (format === "time" || laxFormat) {
+    if (format2 === "time" || laxFormat) {
       delete json2.format;
     }
   }
@@ -16756,7 +16756,7 @@ function stringifyKeyNames(bySchema, json2, visited) {
   const values = json2.enum ?? (json2.const !== void 0 ? [json2.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json2;
-  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id: id11, ...rest } = json2;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format: format2, id: id11, ...rest } = json2;
   if (rest.enum)
     rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
   else if (typeof rest.const === "number")
@@ -17892,8 +17892,8 @@ var ZodCustomStringFormat = /* @__PURE__ */ $constructor("ZodCustomStringFormat"
   $ZodCustomStringFormat.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
-function stringFormat(format, fnOrRegex, _params = {}) {
-  return _stringFormat(ZodCustomStringFormat, format, fnOrRegex, _params);
+function stringFormat(format2, fnOrRegex, _params = {}) {
+  return _stringFormat(ZodCustomStringFormat, format2, fnOrRegex, _params);
 }
 function hostname2(_params) {
   return _stringFormat(ZodCustomStringFormat, "hostname", hostname, _params);
@@ -17906,11 +17906,11 @@ function currencyCode2(_params) {
 }
 function hash(alg, params) {
   const enc = params?.enc ?? "hex";
-  const format = `${alg}_${enc}`;
-  const regex = regexes_exports[format];
+  const format2 = `${alg}_${enc}`;
+  const regex = regexes_exports[format2];
   if (!regex)
-    throw new Error(`Unrecognized hash format: ${format}`);
-  return _stringFormat(ZodCustomStringFormat, format, regex, params);
+    throw new Error(`Unrecognized hash format: ${format2}`);
+  return _stringFormat(ZodCustomStringFormat, format2, regex, params);
 }
 var ZodNumber = /* @__PURE__ */ $constructor(
   "ZodNumber",
@@ -18457,17 +18457,17 @@ var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
   };
 });
 function _enum2(values, params) {
-  const entries = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
+  const entries2 = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
   return new ZodEnum({
     type: "enum",
-    entries,
+    entries: entries2,
     ...util_exports.normalizeParams(params)
   });
 }
-function nativeEnum(entries, params) {
+function nativeEnum(entries2, params) {
   return new ZodEnum({
     type: "enum",
-    entries,
+    entries: entries2,
     ...util_exports.normalizeParams(params)
   });
 }
@@ -19156,20 +19156,20 @@ function checkArrayGuards(arraySchema, guards) {
     if (guards.containsSchema) {
       const minContains = guards.minContains ?? 1;
       const ceiling = guards.maxContains !== void 0 ? guards.maxContains + 1 : Number.POSITIVE_INFINITY;
-      let matches2 = 0;
+      let matches3 = 0;
       for (const item2 of items) {
-        if (guards.containsSchema.safeParse(item2).success && ++matches2 >= ceiling)
+        if (guards.containsSchema.safeParse(item2).success && ++matches3 >= ceiling)
           break;
       }
-      if (matches2 < minContains) {
+      if (matches3 < minContains) {
         payload.issues.push({
           code: "custom",
-          message: `Array must contain at least ${minContains} matching ${plural(minContains)}; found ${matches2}`,
+          message: `Array must contain at least ${minContains} matching ${plural(minContains)}; found ${matches3}`,
           input: items,
           continue: true
         });
       }
-      if (guards.maxContains !== void 0 && matches2 > guards.maxContains) {
+      if (guards.maxContains !== void 0 && matches3 > guards.maxContains) {
         payload.issues.push({
           code: "custom",
           message: `Array must contain at most ${guards.maxContains} matching ${plural(guards.maxContains)}`,
@@ -19275,58 +19275,58 @@ function convertBaseSchema(schema, ctx) {
     case "string": {
       let stringSchema = z.string();
       if (schema.format) {
-        const format = schema.format;
-        if (format === "email") {
+        const format2 = schema.format;
+        if (format2 === "email") {
           stringSchema = stringSchema.check(z.email());
-        } else if (format === "uri" || format === "uri-reference") {
+        } else if (format2 === "uri" || format2 === "uri-reference") {
           stringSchema = stringSchema.check(z.url());
-        } else if (format === "uuid" || format === "guid") {
+        } else if (format2 === "uuid" || format2 === "guid") {
           stringSchema = stringSchema.check(z.uuid());
-        } else if (format === "date-time") {
+        } else if (format2 === "date-time") {
           stringSchema = stringSchema.check(z.iso.datetime({ offset: true }));
-        } else if (format === "date") {
+        } else if (format2 === "date") {
           stringSchema = stringSchema.check(z.iso.date());
-        } else if (format === "time") {
+        } else if (format2 === "time") {
           stringSchema = stringSchema.check(z.regex(fullTime));
-        } else if (format === "duration") {
+        } else if (format2 === "duration") {
           stringSchema = stringSchema.check(z.iso.duration());
-        } else if (format === "hostname") {
+        } else if (format2 === "hostname") {
           stringSchema = stringSchema.check(z.hostname());
-        } else if (format === "ipv4") {
+        } else if (format2 === "ipv4") {
           stringSchema = stringSchema.check(z.ipv4());
-        } else if (format === "ipv6") {
+        } else if (format2 === "ipv6") {
           stringSchema = stringSchema.check(z.ipv6());
-        } else if (format === "mac") {
+        } else if (format2 === "mac") {
           stringSchema = stringSchema.check(z.mac());
-        } else if (format === "cidr") {
+        } else if (format2 === "cidr") {
           stringSchema = stringSchema.check(z.cidrv4());
-        } else if (format === "cidr-v6") {
+        } else if (format2 === "cidr-v6") {
           stringSchema = stringSchema.check(z.cidrv6());
-        } else if (format === "base64") {
+        } else if (format2 === "base64") {
           stringSchema = stringSchema.check(z.base64());
-        } else if (format === "base64url") {
+        } else if (format2 === "base64url") {
           stringSchema = stringSchema.check(z.base64url());
-        } else if (format === "e164") {
+        } else if (format2 === "e164") {
           stringSchema = stringSchema.check(z.e164());
-        } else if (format === "credit_card") {
+        } else if (format2 === "credit_card") {
           stringSchema = stringSchema.check(z.creditCard());
-        } else if (format === "iban") {
+        } else if (format2 === "iban") {
           stringSchema = stringSchema.check(z.iban());
-        } else if (format === "jwt") {
+        } else if (format2 === "jwt") {
           stringSchema = stringSchema.check(z.jwt());
-        } else if (format === "emoji") {
+        } else if (format2 === "emoji") {
           stringSchema = stringSchema.check(z.emoji());
-        } else if (format === "nanoid") {
+        } else if (format2 === "nanoid") {
           stringSchema = stringSchema.check(z.nanoid());
-        } else if (format === "cuid") {
+        } else if (format2 === "cuid") {
           stringSchema = stringSchema.check(z.cuid());
-        } else if (format === "cuid2") {
+        } else if (format2 === "cuid2") {
           stringSchema = stringSchema.check(z.cuid2());
-        } else if (format === "ulid") {
+        } else if (format2 === "ulid") {
           stringSchema = stringSchema.check(z.ulid());
-        } else if (format === "xid") {
+        } else if (format2 === "xid") {
           stringSchema = stringSchema.check(z.xid());
-        } else if (format === "ksuid") {
+        } else if (format2 === "ksuid") {
           stringSchema = stringSchema.check(z.ksuid());
         }
       }
@@ -19912,12 +19912,12 @@ function canonicalJson(value2) {
     if (input4 === null || typeof input4 !== "object") return JSON.stringify(input4);
     if (Array.isArray(input4)) return `[${Array.from(input4, (item2) => encode3(item2) ?? "null").join(",")}]`;
     const fields2 = input4;
-    const entries = [];
+    const entries2 = [];
     for (const key6 of Object.keys(fields2).sort()) {
       const encoded = encode3(fields2[key6]);
-      if (encoded !== void 0) entries.push(`${JSON.stringify(key6)}:${encoded}`);
+      if (encoded !== void 0) entries2.push(`${JSON.stringify(key6)}:${encoded}`);
     }
-    return `{${entries.join(",")}}`;
+    return `{${entries2.join(",")}}`;
   };
   const json2 = encode3(value2);
   if (json2 === void 0) throw new TypeError("Expected a JSON value.");
@@ -20032,6 +20032,8 @@ var gate = { actions: ["approve", "send-back"], links: ["plan", "run", "run-repo
 var retry = { actions: ["retry", "take-over"], links: ["run", "run-report", "item"] };
 var takeOver = { actions: ["take-over"], links: retry.links };
 var CARD_ACTIONS = {
+  "ui-check": gate,
+  "ui-check-waiting": gate,
   brief: { actions: ["confirm-brief"], links: ["lead"] },
   "plan-gate": gate,
   "release-gate": gate,
@@ -20054,12 +20056,13 @@ var CARD_ACTIONS = {
 };
 function approvalControls(kind2, reason2, source) {
   const key6 = kind2 === "escalation" ? reason2 : kind2;
-  if (key6 === "ui-check") return { actions: [], links: [] };
+  const ui = key6 === "ui-check" || key6 === "ui-check-waiting";
   const { actions, links } = key6 ? CARD_ACTIONS[key6] : CARD_ACTIONS["flow-problems"];
   return {
     actions: actions.flatMap((name3) => {
       const needsNote = name3 === "send-back";
-      return needsNote && !source.changes ? [] : [{ name: name3, label: ACTION_LABELS[name3], enabled: true, why: null, needsNote }];
+      const label = ui ? needsNote ? "Send back to the team" : "Pass it" : ACTION_LABELS[name3];
+      return needsNote && !ui && !source.changes ? [] : [{ name: name3, label, enabled: true, why: null, needsNote }];
     }),
     links: links.flatMap((kind3) => source.links.includes(kind3) ? [{ kind: kind3, label: LINK_LABELS[kind3] }] : [])
   };
@@ -20111,6 +20114,7 @@ var LEAD_TOOLS = {
   close: `${TEAM_BIN} close`
 };
 var MEMBER_TOOLS = {
+  evidence: `${TEAM_BIN} evidence`,
   read: `${TEAM_BIN} read`,
   post: `${TEAM_BIN} post`,
   claim: `${TEAM_BIN} claim`,
@@ -20360,19 +20364,25 @@ function matchPreset(presets, name3, mode = "exact") {
     if (byId) return byId;
   }
   const key6 = wanted.toLowerCase();
-  let matches2 = presets.filter(({ team }) => teamTitle(team).toLowerCase() === key6);
-  if (!matches2.length && mode === "prefix" && key6) {
-    matches2 = presets.filter(({ team }) => teamTitle(team).toLowerCase().startsWith(key6));
+  let matches3 = presets.filter(({ team }) => teamTitle(team).toLowerCase() === key6);
+  if (!matches3.length && mode === "prefix" && key6) {
+    matches3 = presets.filter(({ team }) => teamTitle(team).toLowerCase().startsWith(key6));
   }
-  if (matches2.length <= 1) return matches2[0];
-  const choices = matches2.map(({ id: id11, team }) => `${JSON.stringify(teamTitle(team))} (${id11})`);
-  return `${JSON.stringify(wanted)} matches ${matches2.length} presets: ${choices.join(", ")}. Use a preset ID.`;
+  if (matches3.length <= 1) return matches3[0];
+  const choices = matches3.map(({ id: id11, team }) => `${JSON.stringify(teamTitle(team))} (${id11})`);
+  return `${JSON.stringify(wanted)} matches ${matches3.length} presets: ${choices.join(", ")}. Use a preset ID.`;
 }
 function newPresetId(random = Math.random) {
   return `p-${Math.floor(random() * 4294967296).toString(16).padStart(8, "0")}`;
 }
 
 // src/shared/role-start.ts
+function uiBlocked(task) {
+  return !!task.uiRetiring || task.uiCheck?.state === "waiting";
+}
+function taskSettled(task) {
+  return !!task && !uiBlocked(task) && (task.state === "dropped" || task.state === "done");
+}
 var key = (name3) => name3.trim().toLowerCase();
 var cycleMessage = (roles) => `These roles wait on each other, so none of them starts: ${roles.join(" → ")}.`;
 function firstCycle(roles, waitsFor) {
@@ -20442,7 +20452,7 @@ function roleResult(run, role2) {
   for (const task of run.tasks) {
     if (task.role === null || key(task.role) !== name3 || task.state === "dropped") continue;
     hasTask = true;
-    if (task.state !== "done") return "pending";
+    if (!taskSettled(task)) return "pending";
     failed ||= task.verdict === "fail";
     passed &&= task.verdict === "pass";
   }
@@ -20478,12 +20488,10 @@ function gateBeforeDeadlock(run, role2, options) {
   return on.length ? { state: "waiting", on, reason: reasons.join("; ") } : { state: "open" };
 }
 function ready(run, task) {
-  return task.state === "todo" && task.deps.every((dep) => {
-    const state = run.tasks.find((candidate) => key(candidate.id) === key(dep))?.state;
-    return state === "done" || state === "dropped";
-  });
+  return task.state === "todo" && !uiBlocked(task) && task.deps.every((dep) => taskSettled(run.tasks.find((candidate) => key(candidate.id) === key(dep))));
 }
 function deadlocked(run) {
+  if (run.tasks.some(uiBlocked)) return false;
   return !run.members.some(busy) && !run.tasks.some((task) => (task.state === "todo" || task.state === "doing") && (task.role === null || gateBeforeDeadlock(run, task.role).state === "open"));
 }
 function deadlockGate(run, role2, gate2) {
@@ -20504,7 +20512,7 @@ function openRole(run, options) {
   return (role2) => gateBeforeDeadlock(run, role2, options).state === "open";
 }
 function stuckRoles(run, options) {
-  if (!run.roleStart) return [];
+  if (!run.roleStart || run.tasks.some(uiBlocked)) return [];
   const stuck = [];
   const seen = /* @__PURE__ */ new Set();
   let noProgress;
@@ -20673,7 +20681,7 @@ function deriveOutcome(run) {
       failed ||= task.result.startsWith("failed:");
     } else {
       counted += 1;
-      if (task.state === "done") done += 1;
+      if (taskSettled(task)) done += 1;
     }
   }
   if (done > 0) return done === counted ? "done" : "partial";
@@ -20760,7 +20768,7 @@ function taskNeedsLimitReassignment(run, task) {
   return !!task.returnedBy && requiresLead(memberOf(run, task.returnedBy)?.limit?.outcome);
 }
 function roundComplete(run) {
-  return run.members.length > 0 && !run.members.some((member) => busy2(member) || memberLimitPending(member));
+  return run.members.length > 0 && !run.tasks.some(uiBlocked) && !run.members.some((member) => busy2(member) || memberLimitPending(member));
 }
 function runFinished(run) {
   return !run.initialStaffing?.length && roundComplete(run) && (run.mode === "delegation" || run.round >= run.rounds && !dispatchPlan(run).length && !pendingPlans(run).length && !undeliveredVerdicts(run).length && !owingMembers(run).length);
@@ -20769,7 +20777,7 @@ function workingMembers(run) {
   return run.members.filter(busy2);
 }
 function openTasks(run) {
-  return run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+  return run.tasks.filter((task) => !taskSettled(task));
 }
 var waitsForVerdict = (task) => task.plan !== null && (task.plan.status === "pending" || !task.plan.delivered);
 function heldTasks(run, agentId3) {
@@ -20797,7 +20805,7 @@ function nextStep(run, options) {
   const untold = untoldForLead(run);
   const tell = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
   if (run.mode === "team") {
-    const assignments = dispatchPlan(run, openRole(run));
+    const assignments = dispatchPlan(run, openRole(run), options?.mayDispatch);
     if (assignments.length) return { kind: "dispatch", assignments };
     const verdicts = undeliveredVerdicts(run);
     const idleOwners = verdicts.filter((task) => memberOf(run, task.owner)?.state === "done").map((task) => task.id);
@@ -20816,7 +20824,10 @@ function nextStep(run, options) {
     return !options?.commandNotices || start?.kind !== "condition" || start.check !== "command" || !start.command;
   })) return { kind: "notify-lead" };
   if (run.initialStaffing?.length || !roundComplete(run)) return { kind: "none" };
-  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
+  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) {
+    if (options?.mayDispatch && run.members.some((member) => !member.retired && member.state === "done" && !options.mayDispatch(member))) return { kind: "none" };
+    return { kind: "next-round", round: run.round + 1 };
+  }
   if (run.notifiedRound >= run.round) return { kind: "none" };
   if (!run.members.some((member) => !member.collected)) return { kind: "none" };
   return { kind: "notify-lead" };
@@ -20915,13 +20926,39 @@ function taskOf(run, id11) {
   return run.tasks.find((task) => task.id.toLowerCase() === id11.trim().toLowerCase());
 }
 function waitingOn(run, task) {
-  return task.deps.filter((dep) => {
-    const state = taskOf(run, dep)?.state;
-    return state !== "done" && state !== "dropped";
+  return task.deps.filter((dep) => !taskSettled(taskOf(run, dep)));
+}
+function grantUiWork(before, run) {
+  const ledger = run.uiLedger;
+  if (!ledger?.resolutions.length || run.status !== "active" || run.stop) return run;
+  const gate2 = openRole(run);
+  const oldGate = openRole(before);
+  let changed = false;
+  const resolutions = ledger.resolutions.map((row3) => {
+    if (row3.verdict !== "pass" || row3.release || row3.undone) return row3;
+    const source = taskOf(run, row3.taskId);
+    if (!source || source.uiRetiring || source.uiCheck?.state !== "passed" || source.uiCheck.check !== row3.check || source.uiCheck.resolutionGeneration !== row3.resolutionGeneration) return row3;
+    let consumer = run.round > before.round ? `round:${run.round}` : "";
+    for (const task of run.tasks) {
+      if (consumer || task === source || uiBlocked(task)) continue;
+      const prior = taskOf(before, task.id);
+      const role2 = task.role?.trim().toLowerCase();
+      const start = role2 && run.roleStart?.[role2];
+      const afterRole = start && start.kind === "after" && start.roles.some((name3) => sameRole(name3, source.role));
+      if (!task.deps.includes(source.id) && !afterRole) continue;
+      if (task.state === "doing" && prior?.state !== "doing") consumer = `claim:${task.id}:${task.owner}`;
+      else if (taskReady(run, task) && (!role2 || gate2(role2)) && (!prior || !taskReady(before, prior) || role2 && !oldGate(role2))) {
+        consumer = `ready:${task.id}`;
+      }
+    }
+    if (!consumer) return row3;
+    changed = true;
+    return { ...row3, release: { consumer, operationId: `${row3.resolutionId}:${consumer}` } };
   });
+  return changed ? { ...run, uiLedger: { ...ledger, resolutions } } : run;
 }
 function taskReady(run, task) {
-  return task.state === "todo" && waitingOn(run, task).length === 0;
+  return task.state === "todo" && !uiBlocked(task) && waitingOn(run, task).length === 0;
 }
 function mayTake(member, task, run) {
   return task.role === null || (run ? servesRole(run, member.role, task.role) : sameRole(task.role, member.role));
@@ -20974,6 +21011,7 @@ function claimTask(run, agentId3, id11, now2) {
   const ready2 = run.tasks.filter((task2) => taskReady(run, task2) && !taskNeedsLimitReassignment(run, task2) && gate2(task2.role ?? member.role) && mayTake(member, task2, run));
   const task = id11 ? taskOf(run, id11) : ready2.find((entry) => entry.role !== null) ?? ready2[0];
   if (!task) return { run, error: id11 ? `There is no task ${id11}.` : "No open task is ready for you." };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
   if (task.state === "doing") return { run, error: `${task.id} is already taken by ${task.ownerTitle ?? "another member"}.` };
   if (task.state !== "todo") return { run, error: `${task.id} is ${task.state}.` };
   if (!mayTake(member, task, run)) return { run, error: `${task.id} is for the ${task.role} role.` };
@@ -20990,19 +21028,31 @@ function claimTask(run, agentId3, id11, now2) {
   const taken = { ...task, state: "doing", owner: agentId3, ownerTitle: member.title, plan: null, returnedBy: null, returnedHow: null, updatedAt: now2 };
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? taken : entry) }, task: taken };
 }
-function completeTask(run, agentId3, id11, result2, now2, verdict2) {
+function completeTask(run, agentId3, id11, result2, now2, verdict2, evidenceCount = 0) {
   const task = taskOf(run, id11);
   if (!task) return { run, error: `There is no task ${id11}.` };
   if (task.owner !== agentId3 || task.state !== "doing") return { run, error: `${task.id} is not yours to finish (${task.state}${task.ownerTitle ? `, ${task.ownerTitle}` : ""}). Claim it first.` };
   if (run.planApproval && task.plan?.status !== "approved") return { run, error: `${task.id} needs an approved plan first: submit it (action "plan") and end your turn; the lead approves or sends it back.` };
   if (!result2.trim()) return { run, error: "Say what you changed and how you checked it in the result." };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
   const done = { ...task, state: "done", completionRevision: (task.completionRevision ?? 0) + 1, result: result2.trim(), verdict: verdict2, acceptedAt: void 0, updatedAt: now2 };
+  if (task.uiAssignment) {
+    done.uiCheck = {
+      state: "waiting",
+      check: task.uiAssignment.check,
+      since: now2,
+      evidenceCount,
+      role: memberOf(run, agentId3).role,
+      resolutionGeneration: 0,
+      undoneResolution: null
+    };
+  }
   const next = task.files.length ? releaseClaims(run, agentId3, task.files) : run;
   return { run: { ...next, updatedAt: now2, tasks: next.tasks.map((entry) => entry.id === task.id ? done : entry) }, task: done };
 }
 function acceptTasks(run, ids, now2) {
   const tasks = ids.map((id11) => taskOf(run, id11));
-  const errors = ids.flatMap((id11, index) => !tasks[index] ? [`There is no task ${id11}.`] : tasks[index].state !== "done" ? [`${tasks[index].id} is not done.`] : []);
+  const errors = ids.flatMap((id11, index) => !tasks[index] ? [`There is no task ${id11}.`] : tasks[index].state !== "done" || uiBlocked(tasks[index]) ? [`${tasks[index].id} is not done.`] : []);
   if (errors.length) return { run, errors };
   const accepted = new Set(tasks.map((task) => task.id));
   if (!run.tasks.some((task) => accepted.has(task.id) && !task.acceptedAt)) return { run, errors };
@@ -21020,7 +21070,7 @@ function closeMember(run, agentId3, now2) {
 }
 function releaseTask(run, agentId3, id11, now2) {
   const task = taskOf(run, id11);
-  if (!task || task.owner !== agentId3 || task.state !== "doing") return { run, error: `${id11} is not a task you are working on.` };
+  if (!task || task.owner !== agentId3 || task.state !== "doing" || uiBlocked(task)) return { run, error: `${id11} is not a task you are working on.` };
   const next = task.files.length ? releaseClaims(run, agentId3, task.files) : run;
   const ready2 = waitingOn(run, task).length === 0;
   const marks = ready2 ? { returnedBy: agentId3, returnedHow: "self", returns: (task.returns ?? 0) + 1 } : { returnedBy: null, returnedHow: null };
@@ -21033,6 +21083,10 @@ function updateTasks(run, changes, now2) {
     const task = taskOf(next, change.id);
     if (!task) {
       errors.push(`There is no task ${change.id}.`);
+      continue;
+    }
+    if (uiBlocked(task)) {
+      errors.push(`${task.id} waits for a UI check.`);
       continue;
     }
     let deps = task.deps;
@@ -21067,6 +21121,7 @@ function updateTasks(run, changes, now2) {
       deps,
       state: change.state ?? (reopen ? "todo" : task.state),
       ...reopen ? { verdict: void 0, acceptedAt: void 0 } : {},
+      ...reopen && task.uiCheck ? reserveUiRetry(task) : {},
       owner,
       ownerTitle: owner ? task.ownerTitle : null,
       plan: owner ? task.plan : null,
@@ -21083,11 +21138,11 @@ function updateTasks(run, changes, now2) {
   }
   return { run: next, errors };
 }
-function dispatchPlan(run, gate2 = () => true) {
+function dispatchPlan(run, gate2 = () => true, mayDispatch) {
   if (run.status !== "active" || run.mode !== "team") return [];
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
   const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner));
-  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
+  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES) && (!mayDispatch || mayDispatch(member)));
   const used = /* @__PURE__ */ new Set();
   const assignments = [];
   for (const task of run.tasks) {
@@ -21115,12 +21170,18 @@ function assignTasks(run, assignments, now2) {
   }
   return { ...next, updatedAt: now2 };
 }
+function reserveUiRetry(task) {
+  const next = (task.uiHighWater ?? task.uiCheck.check) + 1;
+  return { uiHighWater: next, uiReserved: next, uiCheck: void 0 };
+}
 function rejectTask(run, id11, feedback, now2) {
   const task = taskOf(run, id11);
   if (!task) return { run, error: `There is no task ${id11}.` };
+  if (uiBlocked(task)) return { run, error: `${task.id} waits for a UI check.` };
   if (task.state !== "done") return { run, error: `${task.id} is ${task.state}; only a done task can be sent back.` };
   if (!feedback.trim()) return { run, error: "Say what is wrong, so the next owner can fix it." };
   const reopened2 = { ...task, state: "todo", owner: null, ownerTitle: null, plan: null, verdict: void 0, acceptedAt: void 0, returnedBy: null, returnedHow: null, returns: 0, feedback: feedback.trim(), result: `previous attempt: ${excerpt(task.result, 300)}`, updatedAt: now2 };
+  if (task.uiCheck) Object.assign(reopened2, reserveUiRetry(task));
   return { run: { ...run, updatedAt: now2, tasks: run.tasks.map((entry) => entry.id === task.id ? reopened2 : entry) }, task: reopened2 };
 }
 function submitPlan(run, agentId3, id11, text3, now2) {
@@ -21511,7 +21572,8 @@ var ITEM_AWAITING_CODES = [
   "out-of-credits",
   "agent-off",
   "stalled",
-  "skill-missing"
+  "skill-missing",
+  "ui-check-waiting"
 ];
 var itemAwaitingSchema = external_exports.strictObject({
   kind: external_exports.enum(["stage-run", "exit-check", "decision", "command", "checks", "gate", "route", "escalation", "held"]),
@@ -21722,6 +21784,11 @@ var WORK_ITEM_KINDS = ["feature", "bug", "chore"];
 var WORK_ITEM_SOURCES = ["manual", "github", "dart"];
 var WORK_ITEM_STATUSES = ["open", "working", "waiting", "needs", "escalated", "shipped", "ended"];
 var FACTORY_EVENT_KINDS = ["conductor", "decision", "command", "automation", "github", "team", "you"];
+var EVIDENCE_EVENTS = {
+  team: ["evidence-added"],
+  conductor: ["app-started", "app-stopped", "app-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted"],
+  you: ["ui-check-passed", "ui-check-sent-back"]
+};
 var FACTORY_EVENT_ACTIONS = {
   conductor: [
     "routed",
@@ -21748,13 +21815,14 @@ var FACTORY_EVENT_ACTIONS = {
     "slot-wait",
     "quiet-started",
     "quiet-ended",
-    "notify-failed"
+    "notify-failed",
+    ...EVIDENCE_EVENTS.conductor
   ],
   decision: ["decided", "sent-to-you"],
   command: ["started", "finished", "timed-out", "warned"],
   automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"],
   github: ["labeled", "comment-failed"],
-  team: ["finished", "plan-approved"],
+  team: ["finished", "plan-approved", ...EVIDENCE_EVENTS.team],
   you: [
     "request-added",
     "brief-confirmed",
@@ -21778,7 +21846,8 @@ var FACTORY_EVENT_ACTIONS = {
     "workstream-deleted",
     "stopped",
     "jev-connected",
-    "jev-disconnected"
+    "jev-disconnected",
+    ...EVIDENCE_EVENTS.you
   ]
 };
 var eventDataSchema = external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).nullable().default(null);
@@ -22315,16 +22384,16 @@ var FactorySettingsSchema = external_exports.strictObject({
   jev: jev.optional()
 });
 function resolveM6Settings(settings) {
-  const { app, testers, evidence } = settings.uitest ?? {};
+  const { app, testers, evidence: evidence2 } = settings.uitest ?? {};
   const { enabled, model } = settings.jev ?? {};
   return {
     uitest: {
       app: { address: app?.address ?? "", start: app?.start ?? "", waitSeconds: app?.waitSeconds ?? 60 },
       testers: testers ?? [],
       evidence: {
-        screenshots: evidence?.screenshots ?? "steps",
-        recording: evidence?.recording ?? false,
-        onApproval: evidence?.onApproval ?? true,
+        screenshots: evidence2?.screenshots ?? "steps",
+        recording: evidence2?.recording ?? false,
+        onApproval: evidence2?.onApproval ?? true,
         jevReads: false
       }
     },
@@ -22797,10 +22866,10 @@ var boardInboxCommand = external_exports.discriminatedUnion("action", [
 
 // src/worker/main.ts
 import { chmodSync as chmodSync2, mkdirSync as mkdirSync9, realpathSync as realpathSync3 } from "node:fs";
-import { realpath as realpath13, stat as stat10 } from "node:fs/promises";
+import { realpath as realpath15, stat as stat11 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir as homedir5, userInfo as userInfo2 } from "node:os";
-import { dirname as dirname11, isAbsolute as isAbsolute20, join as join43 } from "node:path";
+import { dirname as dirname11, isAbsolute as isAbsolute21, join as join45 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/shared/json.ts
@@ -23030,13 +23099,13 @@ function durationMillis(text3) {
   }
   return total || NaN;
 }
-function parseReset(text3, format, now2) {
-  if (format === "none") return null;
+function parseReset(text3, format2, now2) {
+  if (format2 === "none") return null;
   text3 = text3.trim();
   const ms = now2.getTime();
   let instant;
-  if (format === "clock") instant = clockTime(text3, ms);
-  else if (format === "relative") instant = ms + durationMillis(text3);
+  if (format2 === "clock") instant = clockTime(text3, ms);
+  else if (format2 === "relative") instant = ms + durationMillis(text3);
   else {
     const stamp = /\b(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})(?![\w:])/i.exec(text3);
     const date5 = stamp && DATED.exec(stamp[1]);
@@ -23118,16 +23187,16 @@ function stateStat(path2) {
   }
 }
 function stateDirectory(path2) {
-  const stat11 = stateStat(path2);
-  if (stat11 && !stat11.isDirectory()) throw unsafeStatePath(path2);
-  return stat11;
+  const stat12 = stateStat(path2);
+  if (stat12 && !stat12.isDirectory()) throw unsafeStatePath(path2);
+  return stat12;
 }
 function conductorStateRoot(home2 = homedir()) {
   const root = join(home2, STATE_FOLDER);
-  const stat11 = stateDirectory(root);
-  if (stat11) {
+  const stat12 = stateDirectory(root);
+  if (stat12) {
     const uid = process.getuid?.();
-    if (uid !== void 0 && (stat11.uid !== uid || (stat11.mode & 63) !== 0)) throw unsafeStatePath(root);
+    if (uid !== void 0 && (stat12.uid !== uid || (stat12.mode & 63) !== 0)) throw unsafeStatePath(root);
     try {
       accessSync(root, constants.R_OK | constants.X_OK);
     } catch {
@@ -23137,9 +23206,9 @@ function conductorStateRoot(home2 = homedir()) {
   return root;
 }
 function validateStateFile(file2) {
-  const stat11 = stateStat(file2);
-  if (stat11 && (!stat11.isFile() || stat11.nlink !== 1)) throw unsafeStatePath(file2);
-  return stat11 !== void 0;
+  const stat12 = stateStat(file2);
+  if (stat12 && (!stat12.isFile() || stat12.nlink !== 1)) throw unsafeStatePath(file2);
+  return stat12 !== void 0;
 }
 function validateStorePaths(dir) {
   if (!stateDirectory(dir)) return [];
@@ -23221,8 +23290,8 @@ function holdsState(dir) {
   }
 }
 function keep(source) {
-  const stat11 = lstatSync2(source, { throwIfNoEntry: false });
-  if (!stat11 || stat11.isSymbolicLink()) return false;
+  const stat12 = lstatSync2(source, { throwIfNoEntry: false });
+  if (!stat12 || stat12.isSymbolicLink()) return false;
   const name3 = basename(source);
   return !name3.endsWith(".tmp") && !name3.endsWith(".lock") && name3 !== "index.json";
 }
@@ -23620,6 +23689,23 @@ var OrcaAdapter = class _OrcaAdapter {
     const rows = await this.listAgents(known.workspaceId);
     return !rows.length || rows.some((row3) => row3.sessionId === known.sessionId);
   }
+  /** Unlike terminalAlive, transport uncertainty cannot establish command ownership. */
+  async terminalStatus(terminalId) {
+    try {
+      const { terminal } = await this.runCli(["terminal", "show", "--terminal", terminalId], 15e3);
+      if (terminal.handle !== terminalId || typeof terminal.incarnationId !== "string" || !terminal.incarnationId || typeof terminal.worktreePath !== "string" || !terminal.worktreePath) throw new Error("Unverified terminal identity.");
+      const { terminals } = await this.runCli(
+        ["terminal", "list", "--worktree", `path:${terminal.worktreePath}`],
+        15e3
+      );
+      const matches3 = terminals.filter((row3) => row3.handle === terminalId);
+      if (matches3.length !== 1 || matches3[0].incarnationId !== terminal.incarnationId || matches3[0].worktreePath !== terminal.worktreePath) throw new Error("Terminal ownership changed.");
+      return matches3[0];
+    } catch (error62) {
+      if (error62 && typeof error62 === "object" && "code" in error62 && error62.code === "terminal_not_found") return null;
+      throw error62;
+    }
+  }
   /** Whether the terminal (or chat) still runs; a closed one is gone for good. */
   async terminalAlive(terminalId) {
     if (isChatHandle(terminalId)) return this.chatAlive(terminalId);
@@ -23922,10 +24008,10 @@ exec tail -f /dev/null`];
 };
 
 // src/worker/api.ts
-import { randomUUID as randomUUID17 } from "node:crypto";
+import { randomUUID as randomUUID19 } from "node:crypto";
 import { existsSync as existsSync3 } from "node:fs";
-import { lstat as lstat9, mkdir as mkdir11, writeFile as writeFile5 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute16, join as join30 } from "node:path";
+import { lstat as lstat10, mkdir as mkdir13, writeFile as writeFile7 } from "node:fs/promises";
+import { dirname as dirname5, isAbsolute as isAbsolute17, join as join32 } from "node:path";
 
 // src/shared/uitest.ts
 var UITEST_DEFAULTS = resolveM6Settings(defaultFactorySettings()).uitest;
@@ -23961,10 +24047,18 @@ function allTesters(settings) {
 function offeredTesters(settings) {
   return allTesters(settings).filter((t) => t.on);
 }
+function testerKind(id11, settings) {
+  if (BUILTIN_TESTERS.some((t) => t.id === id11)) return "orca";
+  return settings.testers.find((t) => t.id === id11 && t.kind !== "orca")?.kind;
+}
 function selected(role2, settings) {
   if (!role2.ui?.on) return [];
   const offered = offeredTesters(settings);
   return role2.ui.testers.flatMap((id11) => offered.find((t) => t.id === id11) ?? []);
+}
+function testerSource(role2, settings) {
+  const tester2 = selected(role2, settings).find((t) => t.kind !== "command");
+  return BUILTIN_TESTERS.find((t) => t.id === tester2?.id)?.name ?? tester2?.id;
 }
 function uiAdded(role2, settings) {
   const added = { skills: [], mcp: [] };
@@ -24026,14 +24120,14 @@ function writeAtomicSync(file2, text3, durable = false) {
     }
     renameSync2(temp, file2);
     if (durable) {
-      let directory3;
+      let directory4;
       try {
-        directory3 = openSync(dirname2(file2), "r");
-        fsyncSync(directory3);
+        directory4 = openSync(dirname2(file2), "r");
+        fsyncSync(directory4);
       } catch (error62) {
         if (!["EINVAL", "ENOTSUP", "EISDIR", "EPERM", "EBADF"].includes(error62.code ?? "")) throw error62;
       } finally {
-        if (directory3 !== void 0) closeSync(directory3);
+        if (directory4 !== void 0) closeSync(directory4);
       }
     }
   } catch (error62) {
@@ -24286,8 +24380,8 @@ async function locate(root) {
   let resolved = root;
   try {
     resolved = await realpath(root);
-    const directory3 = await stat(resolved, { bigint: true });
-    if (directory3.isDirectory()) return { ok: true, path: settingsPath(resolved), directory: directory3 };
+    const directory4 = await stat(resolved, { bigint: true });
+    if (directory4.isDirectory()) return { ok: true, path: settingsPath(resolved), directory: directory4 };
   } catch {
   }
   return failure2("read_failed", settingsPath(resolved));
@@ -24382,8 +24476,8 @@ async function replaceSettings(path2, current, options, settings, revision, befo
   let refused;
   try {
     if ("projectDirMissing" in current && current.projectDirMissing) await mkdir2(dirname3(path2));
-    const directory3 = await lstat2(dirname3(path2), { bigint: true });
-    if (!directory3.isDirectory()) return failure2("read_failed", path2);
+    const directory4 = await lstat2(dirname3(path2), { bigint: true });
+    if (!directory4.isDirectory()) return failure2("read_failed", path2);
     const document = { ...settings };
     for (const key6 of M5_SETTINGS_KEYS) {
       if (isDeepStrictEqual(settings[key6], FactorySettingsSchema.shape[key6].parse(void 0))) delete document[key6];
@@ -24401,7 +24495,7 @@ async function replaceSettings(path2, current, options, settings, revision, befo
         inspect(stagedFile)
       ]);
       if (!latest.ok) refused = latest;
-      else if (("revision" in latest ? latest.revision : "defaults") !== revision || directory3.dev !== parent.dev || directory3.ino !== parent.ino || directory3.birthtimeNs !== parent.birthtimeNs || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure2("stale_revision", path2);
+      else if (("revision" in latest ? latest.revision : "defaults") !== revision || directory4.dev !== parent.dev || directory4.ino !== parent.ino || directory4.birthtimeNs !== parent.birthtimeNs || !staged.ok || !("revision" in staged) || staged.revision !== writtenRevision) refused = failure2("stale_revision", path2);
       if (!refused && currentModel && !currentModel()) refused = failure2("jev_model_unavailable", path2);
       if (refused) throw new Error(refused.error.message);
     }, !!options.audit?.removal);
@@ -24417,8 +24511,8 @@ async function replaceSettings(path2, current, options, settings, revision, befo
 }
 async function fileIdentity(path2) {
   try {
-    const stat11 = await lstat2(path2, { bigint: true });
-    if (stat11.isFile()) return { dev: String(stat11.dev), ino: String(stat11.ino), birth: String(stat11.birthtimeNs) };
+    const stat12 = await lstat2(path2, { bigint: true });
+    if (stat12.isFile()) return { dev: String(stat12.dev), ino: String(stat12.ino), birth: String(stat12.birthtimeNs) };
   } catch (error62) {
     if (error62.code !== "ENOENT") throw error62;
   }
@@ -24794,19 +24888,19 @@ var TeamDirectoryReadError = class extends Error {
 };
 async function teamFiles(root) {
   const dir = join6(root, TEAMS_DIR);
-  let entries;
+  let entries2;
   try {
     for (const path2 of [join6(root, PROJECT_DIR), dir]) {
       if ((await lstat3(path2)).isSymbolicLink()) throw new Error("Unsafe team directory.");
     }
-    entries = await readdir3(dir, { withFileTypes: true });
+    entries2 = await readdir3(dir, { withFileTypes: true });
   } catch (reason2) {
     const error62 = reason2;
     if (error62.code === "ENOENT") return [];
     throw new TeamDirectoryReadError(`Could not read ${TEAMS_DIR}/ (${error62.code ?? error62.message}).`);
   }
   const files = [];
-  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+  for (const entry of entries2.sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
     const { name: name3 } = entry;
     if (!name3.endsWith(TEAM_SUFFIX)) continue;
     const file2 = `${TEAMS_DIR}/${name3}`;
@@ -24870,9 +24964,9 @@ async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot 
       if (path3 !== checkout) await mkdir3(path3).catch((error62) => {
         if (error62.code !== "EEXIST") throw error62;
       });
-      const stat11 = await lstat3(path3);
-      if (!stat11.isDirectory()) throw new Error("Unsafe team directory.");
-      identities.push(stat11);
+      const stat12 = await lstat3(path3);
+      if (!stat12.isDirectory()) throw new Error("Unsafe team directory.");
+      identities.push(stat12);
     }
     const path2 = file2 && join6(checkout, file2);
     const identity2 = path2 ? await lstat3(path2, { bigint: true }).catch((error62) => {
@@ -24885,14 +24979,14 @@ async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot 
     if (problems.length) throw new Error(problems.join("\n"));
     await ensureIgnored(checkout);
     const text3 = serializeTeam(checked2.team);
-    const recheck = async (relative7) => {
-      await checkSelection?.(checkout, relative7, checked2.team);
+    const recheck = async (relative8) => {
+      await checkSelection?.(checkout, relative8, checked2.team);
       await recheckRoot();
       await recheckTeamStarts(projectRoot, revision);
       if (await realpath3(root) !== checkout) throw new Error("Team checkout changed while saving.");
       for (const [index, path3] of paths.entries()) {
-        const stat11 = await lstat3(path3);
-        if (!stat11.isDirectory() || stat11.dev !== identities[index].dev || stat11.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
+        const stat12 = await lstat3(path3);
+        if (!stat12.isDirectory() || stat12.dev !== identities[index].dev || stat12.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
       }
     };
     if (file2 && path2) {
@@ -24913,11 +25007,11 @@ async function saveTeamFile(root, team, { file: file2, slug: slug2, projectRoot 
     }
     const stem = slug2 ?? teamFileName(teamTitle(checked2.team)).slice(0, -TEAM_SUFFIX.length);
     for (let index = 1; ; index += 1) {
-      const relative7 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
-      await recheck(relative7);
+      const relative8 = `${TEAMS_DIR}/${stem}${index === 1 ? "" : `-${index}`}${TEAM_SUFFIX}`;
+      await recheck(relative8);
       try {
-        await writeFile(join6(checkout, relative7), text3, { flag: "wx" });
-        return relative7;
+        await writeFile(join6(checkout, relative8), text3, { flag: "wx" });
+        return relative8;
       } catch (error62) {
         if (error62.code !== "EEXIST") throw error62;
       }
@@ -25001,16 +25095,16 @@ function mutatePresets(orca2, transform2, guard) {
       const seeded = new Set(stored.seeded);
       for (const { id: id11 } of presets) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
       for (const id11 of damagedIds) if (PRESET_TEAM_IDS.includes(id11)) seeded.add(id11);
-      const entries = [];
+      const entries2 = [];
       const next2 = remaining.values();
       const push = (preset2) => {
         if (PRESET_TEAM_IDS.includes(preset2.id)) seeded.add(preset2.id);
-        entries.push(originals.get(preset2) ?? PresetSchema.parse(preset2));
+        entries2.push(originals.get(preset2) ?? PresetSchema.parse(preset2));
       };
       for (let index = 0; index < stored.presets.length; index += 1) {
         if (damaged.has(index)) {
           const raw = damaged.get(index);
-          if (deleteId === void 0 || storedPresetId(raw) !== deleteId) entries.push(raw);
+          if (deleteId === void 0 || storedPresetId(raw) !== deleteId) entries2.push(raw);
         } else {
           const preset2 = next2.next();
           if (!preset2.done) push(preset2.value);
@@ -25021,7 +25115,7 @@ function mutatePresets(orca2, transform2, guard) {
         if (!isDeepStrictEqual2(stored, unpackPresets(await storage.get(PRESETS_KEY)))) {
           throw new PresetStoreError("Presets changed while saving. Reload and retry.");
         }
-        await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries, seeded: [...seeded] }));
+        await storage.set(PRESETS_KEY, toJson({ version: 1, presets: entries2, seeded: [...seeded] }));
       };
       if (guard) await guard(orca2, presets, remaining, commit);
       else await commit();
@@ -25579,12 +25673,23 @@ function teamKickoffPrompt(run, brief, roster, role2, header = "") {
 function coveredRoles(run, role2) {
   return Object.entries(run.tabs ?? {}).filter(([, home2]) => sameRole2(home2, role2)).map(([alias]) => alias);
 }
+function evidenceInstructions(settings) {
+  const capture = { steps: "at each step", failures: "on failure", end: "at the end" }[settings.evidence.screenshots];
+  return [
+    `Check ${M.evidence} status before testing. Take screenshots ${capture}.`,
+    `Use ${M.evidence} add <file> --attempt <binding> --label "<text>" [--step n] [--failed]. --failed marks a failing step.`,
+    `Copy the original assignment binding into every add and ${M.task} done <id> --result "<text>" --attempt <binding> (JSON: attempt), including retries. Never look up a newer binding. Add evidence before marking the task done.`,
+    TESTER_AVAILABLE["orca-browser"].screenshot ? 'Use orca screenshot or orca exec --command "screenshot PATH". The default temporary path expires; add promptly. Copy to the run worktree or OS temp folder first if needed.' : "",
+    RECORDING_AVAILABLE && settings.evidence.recording ? "For recordings only, supply --seconds with the measured duration." : ""
+  ].filter(Boolean).join(" ");
+}
 function assignmentPrompt(run, task, header = "") {
   const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole2(task.role, member.role));
   return [
     `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
     "",
     taskBrief(task),
+    ...task.uiAssignment ? [`UI attempt binding: ${task.uiAssignment.binding}`] : [],
     "",
     run.planApproval ? `Submit your plan for it (\`${M.task}\`, action "plan") and end your turn; do the work once the lead approves it.` : `Do it, then mark it done (\`${M.task}\`, action "done", with what you changed and how you checked it). Then take the next ready task, or post "done" and end your turn when none is left.`,
     ...verdictInstruction(run, task.role ? [task.role] : run.members.filter((member) => member.agentId === task.owner).map((member) => member.role)),
@@ -25635,11 +25740,11 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run, fallback = "team-lead") {
   if (run.mode === "team") {
-    const open10 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open11 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
     const stuck = stuckRoles(run, { fallback });
     const waiting = stuck.length ? ` Roles waiting for their start: ${stuck.map(({ role: role2, reason: reason2, text: text3 }) => `${role2} (${reason2}${text3 ? `; condition: ${text3}` : ""})`).join("; ")}. To start one, run \`${T.tasks} '{"startNow":["<role>"]}'\`.` : "";
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open10 ? ` with ${open10} task${open10 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open11 ? ` with ${open11} task${open11 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -25907,9 +26012,9 @@ function mergeTimes(previous, entry, keepReset) {
     resetsAt: keepReset ? previous.resetsAt : entry.resetsAt ?? previous.resetsAt
   }, overlap: true };
 }
-function mergeHit(previous, { entry, relative: relative7 }) {
+function mergeHit(previous, { entry, relative: relative8 }) {
   if (!previous) return entry;
-  const keepReset = relative7 && previous.quote === entry.quote;
+  const keepReset = relative8 && previous.quote === entry.quote;
   const { times, overlap } = mergeTimes(previous, entry, keepReset);
   const account = previous.account && entry.account ? mergeTimes(previous.account, entry.account, keepReset).times : entry.account ?? previous.account;
   return {
@@ -26056,7 +26161,7 @@ function createLimits(deps) {
     }
     return { entry, previous, cleared: committed && removed2.some(({ reason: reason2 }) => reason2 === remove?.reason) };
   }
-  async function recordHit(id11, session, workspaceId, matcherId, quote2, resetsAt, relative7, source, scope2 = "model", observedTurn) {
+  async function recordHit(id11, session, workspaceId, matcherId, quote2, resetsAt, relative8, source, scope2 = "model", observedTurn) {
     await enqueue(async () => {
       if (stopped) return;
       const at3 = deps.now().toISOString();
@@ -26066,7 +26171,7 @@ function createLimits(deps) {
       const runId2 = session.runId ?? null;
       if (session.itemId && runId2) itemIds.set(runId2, session.itemId);
       const account = scope2 === "account" ? { since: at3, lastHitAt: at3, resetsAt } : void 0;
-      const { entry, previous } = await update({ relative: relative7, entry: {
+      const { entry, previous } = await update({ relative: relative8, entry: {
         key: key6,
         agent: session.agent,
         model,
@@ -26217,7 +26322,7 @@ function createLimits(deps) {
         if (fingerprint !== turn.lastQuote || OUTCOME_FIRST_AGENTS.includes(session.agent) && observation.outcome === "failure") {
           turn.hit = true;
           turn.lastQuote = fingerprint;
-          const relative7 = matchers.find((candidate) => candidate.id === match.matcherId)?.reset === "relative";
+          const relative8 = matchers.find((candidate) => candidate.id === match.matcherId)?.reset === "relative";
           await recordHit(
             id11,
             session,
@@ -26225,7 +26330,7 @@ function createLimits(deps) {
             match.matcherId,
             match.quote,
             match.resetsAt,
-            relative7,
+            relative8,
             session.surface === "chat" ? "conversation" : "screen",
             match.scope,
             turn
@@ -26493,8 +26598,8 @@ function eligibleModels(settings, isLimited) {
 function decideOnLimit(policy, resetsAt, now2, key6, waitedOn) {
   if (policy.policy === "ask") return { kind: "ask" };
   if (policy.policy === "wait-or-switch" && resetsAt && !waitedOn.includes(key6)) {
-    const delay2 = Date.parse(resetsAt) - now2.getTime();
-    if (delay2 > 0 && delay2 <= policy.waitMaxMinutes * 6e4) return { kind: "wait", until: resetsAt };
+    const delay3 = Date.parse(resetsAt) - now2.getTime();
+    if (delay3 > 0 && delay3 <= policy.waitMaxMinutes * 6e4) return { kind: "wait", until: resetsAt };
   }
   return { kind: "switch" };
 }
@@ -26852,6 +26957,75 @@ function comingUp(items, flowsFor, runs, limit = 5) {
   };
 }
 
+// src/shared/evidence.ts
+var uiRevision = (runId2, taskId, hold) => `${runId2}:${taskId}:${hold.check}:${hold.resolutionGeneration + 1}:${hold.evidenceCount}:${hold.effective}`;
+function planEvidenceSweep(run, modified, period, now2) {
+  if (period !== "30" && period !== "90") return false;
+  if (run && (run.status !== "closed" || !run.endedAt || uiPending(run) || run.tasks.some((task) => task.uiRetiring || task.uiCheck?.state === "waiting"))) return false;
+  return (run ? Date.parse(run.endedAt) : modified) < now2 - Number(period) * 864e5;
+}
+function uiLedger(run) {
+  return run.uiLedger ?? { attempts: [], resolutions: [], outbox: [] };
+}
+function uiCheckRule(result2, failed) {
+  return result2?.exitCode === 0 && !result2.timedOut && !failed ? "pass" : "undecided";
+}
+function uiPending(run) {
+  const ledger = run.uiLedger;
+  return !!ledger && (!!ledger.undo || !!ledger.syncAwaiting || !!ledger.outbox.length || ledger.attempts.some((row3) => row3.receipt && !row3.cleaned) || !!ledger.handoffs?.some((intent) => !intent.delivered));
+}
+var IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+var RECORDING_MAX_BYTES = 50 * 1024 * 1024;
+var RECORDING_MAX_SECONDS = 60;
+var RUN_MAX_BYTES = 200 * 1024 * 1024;
+var RUN_MAX_ITEMS = 60;
+var evidenceInput = external_exports.discriminatedUnion("action", [
+  external_exports.strictObject({ action: external_exports.literal("status") }),
+  external_exports.strictObject({
+    action: external_exports.literal("add"),
+    file: external_exports.string().min(1).regex(/^[^\0]+$/),
+    attempt: external_exports.string().regex(/^\S+$/),
+    label: external_exports.string().min(1).max(120).regex(/^[^\r\n\u2028\u2029]+$/),
+    step: external_exports.number().int().min(1).max(999).optional(),
+    failed: external_exports.boolean().optional(),
+    seconds: external_exports.number().positive().max(RECORDING_MAX_SECONDS).optional()
+  })
+]);
+var EVIDENCE_USAGE = 'Usage: agent-team evidence status | agent-team evidence add <file> --attempt <binding> --label "<text>" [--step n] [--failed] [--seconds n]';
+function format(head, size) {
+  const prefix2 = String.fromCharCode(...head.subarray(0, 64));
+  if (prefix2.startsWith("PNG\r\n\n")) return "png";
+  if (prefix2.startsWith("ÿØÿ")) return "jpg";
+  if (prefix2.startsWith("RIFF") && /^WEBPVP8[ LX]/.test(prefix2.slice(8))) {
+    const length = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(4, true);
+    if (length >= 12 && length + 8 === size) return "webp";
+  }
+  if (prefix2.startsWith("Eß£") && prefix2.includes("Bwebm")) return "webm";
+  if (prefix2.slice(4, 8) === "ftyp") {
+    const length = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(0);
+    if (length >= 16 && length % 4 === 0 && length <= size) {
+      const brand = prefix2.slice(8, 12);
+      if (brand === "qt  ") return "mov";
+      if (/^(isom|iso[2-9]|mp4[12]|avc1|M4V |dash)$/.test(brand)) return "mp4";
+    }
+  }
+  if (/^\s*(-----BEGIN .*KEY|ssh-|sk-)/.test(prefix2)) throw new Error("Keys are not evidence.");
+  if (/^[\t\r\n -~]+$/.test(prefix2)) throw new Error("Text files are not evidence.");
+  throw new Error("Unknown evidence format.");
+}
+function checkEvidenceFile(head, size, name3) {
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Evidence file is empty or has an invalid size.");
+  const ext = format(head.subarray(0, size), size);
+  const suffix2 = /\.([a-z0-9]+)$/i.exec(name3)?.[1].toLowerCase();
+  if (ext !== suffix2 && !(ext === "jpg" && suffix2 === "jpeg")) throw new Error("Evidence extension does not match the file format.");
+  const recording = ext === "mp4" || ext === "mov" || ext === "webm";
+  if (recording && !RECORDING_AVAILABLE) throw new Error("Recording is unavailable on this Mac.");
+  if (size > (recording ? RECORDING_MAX_BYTES : IMAGE_MAX_BYTES)) {
+    throw new Error(recording ? "Recording exceeds 50 MB." : "Image exceeds 10 MB.");
+  }
+  return { kind: recording ? "recording" : "image", ext };
+}
+
 // src/worker/gates.ts
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 
@@ -26874,12 +27048,14 @@ function commandOutcome(mode, onFail, result2) {
 var markerToken = /^[a-zA-Z0-9_-]+$/;
 var captureExit = `if sh -c "$1"; then status=0; else status=$?; fi
 printf '\\n[conductor:cmd:%s] exit %s\\n' "$2" "$status"`;
-function wrapLine(line, token, resultPath) {
+function wrapLine(line, token, resultPath, announce = false) {
   if (!markerToken.test(token)) throw new Error("Invalid command marker token.");
   const quote2 = (word) => `'${word.replaceAll("'", "'\\''")}'`;
-  const wrapper = resultPath ? `export CONDUCTOR_RESULT_FILE="$3"
-${captureExit}` : `unset CONDUCTOR_RESULT_FILE
-${captureExit}`;
+  const env = resultPath ? `export CONDUCTOR_RESULT_FILE="$3"` : `unset CONDUCTOR_RESULT_FILE`;
+  const start = announce ? `printf '[conductor:cmd:%s] started\\n' "$2"
+` : "";
+  const wrapper = `${env}
+${start}${captureExit}`;
   return `sh -c ${quote2(wrapper)} conductor-command ${quote2(line)} ${quote2(token)}${resultPath ? ` ${quote2(resultPath)}` : ""}`;
 }
 function parseMarker(output2, token) {
@@ -27489,14 +27665,14 @@ function step(context, state, input4) {
       return;
     }
     const active = current.pendingEffect;
-    const matches2 = (signal, type) => active?.type === type && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
+    const matches3 = (signal, type) => active?.type === type && active.id === signal.effectId && active.visit === signal.visit && current.visit === signal.visit;
     if (current.held) {
       if (input4.type === "resume" && !holdReason && current.held.move) move(current.held.move);
       return;
     }
     switch (input4.type) {
       case "stage-started":
-        if (block2.kind !== "team" || !matches2(input4, "start-stage") || active?.type !== "start-stage" || active.started) return;
+        if (block2.kind !== "team" || !matches3(input4, "start-stage") || active?.type !== "start-stage" || active.started) return;
         edit().pendingEffect = { ...active, started: true };
         if (input4.runId && current.awaiting) edit().awaiting = { ...current.awaiting, runId: input4.runId };
         event({
@@ -27509,7 +27685,7 @@ function step(context, state, input4) {
         });
         return;
       case "stage-closed": {
-        if (block2.kind !== "team" || !matches2(input4, "start-stage") || current.awaiting?.runId && current.awaiting.runId !== input4.runId) return;
+        if (block2.kind !== "team" || !matches3(input4, "start-stage") || current.awaiting?.runId && current.awaiting.runId !== input4.runId) return;
         edit().lastResult = { outcome: input4.outcome, note: input4.note, planPath: input4.planPath ?? null, files: [...input4.files ?? []], failure: null };
         event({
           kind: "team",
@@ -27525,10 +27701,10 @@ function step(context, state, input4) {
         return;
       }
       case "exit-result":
-        if (block2.kind === "team" && active?.type === "evaluate-exit" && matches2(input4, "evaluate-exit")) finishExit(source, active.how, input4.result, input4.detail, input4.fallback);
+        if (block2.kind === "team" && active?.type === "evaluate-exit" && matches3(input4, "evaluate-exit")) finishExit(source, active.how, input4.result, input4.detail, input4.fallback);
         return;
       case "checks-result":
-        if (block2.kind === "team" && current.awaiting?.kind === "checks" && matches2(input4, "evaluate-exit") && input4.result !== "pending") {
+        if (block2.kind === "team" && current.awaiting?.kind === "checks" && matches3(input4, "evaluate-exit") && input4.result !== "pending") {
           finishExit(source, "pr-checks", input4.result, input4.detail);
         }
         return;
@@ -27566,7 +27742,7 @@ function step(context, state, input4) {
         return;
       }
       case "command-started":
-        if (block2.kind !== "command" || !matches2(input4, "run-command") || active?.type !== "run-command" || active.started) return;
+        if (block2.kind !== "command" || !matches3(input4, "run-command") || active?.type !== "run-command" || active.started) return;
         edit().pendingEffect = { ...active, started: true };
         event({
           kind: "command",
@@ -27577,7 +27753,7 @@ function step(context, state, input4) {
         });
         return;
       case "command-result": {
-        if (block2.kind !== "command" || !matches2(input4, "run-command") || active?.type !== "run-command") return;
+        if (block2.kind !== "command" || !matches3(input4, "run-command") || active?.type !== "run-command") return;
         const outcome = commandOutcome(active.mode, active.onFail, input4);
         const detail = commandDetail(block2.title, input4);
         const data = {
@@ -27917,9 +28093,9 @@ async function pin(base2) {
   if (!isAbsolute2(base2) || await realpath4(base2) !== base2) throw unsafe();
   const handle = await open4(base2, constants3.O_DIRECTORY | constants3.O_NOFOLLOW | constants3.O_RDONLY);
   try {
-    const stat11 = await handle.stat({ bigint: true });
-    if (!stat11.ino || !stat11.isDirectory() || stat11.uid !== BigInt(process.getuid()) || stat11.mode & 0o022n) throw unsafe();
-    return { base: base2, baseDev: String(stat11.dev), baseIno: String(stat11.ino) };
+    const stat12 = await handle.stat({ bigint: true });
+    if (!stat12.ino || !stat12.isDirectory() || stat12.uid !== BigInt(process.getuid()) || stat12.mode & 0o022n) throw unsafe();
+    return { base: base2, baseDev: String(stat12.dev), baseIno: String(stat12.ino) };
   } finally {
     await handle.close();
   }
@@ -27927,9 +28103,9 @@ async function pin(base2) {
 async function child(target5, op, privateDir, nonce) {
   const handle = await open4(target5.base, constants3.O_DIRECTORY | constants3.O_NOFOLLOW | constants3.O_RDONLY);
   try {
-    const stat11 = await handle.stat({ bigint: true });
-    if (String(stat11.dev) !== target5.baseDev || String(stat11.ino) !== target5.baseIno) throw unsafe();
-    if (privateDir && stat11.mode & 0o077n) throw unsafe();
+    const stat12 = await handle.stat({ bigint: true });
+    if (String(stat12.dev) !== target5.baseDev || String(stat12.ino) !== target5.baseIno) throw unsafe();
+    if (privateDir && stat12.mode & 0o077n) throw unsafe();
     const proc = exec(process.execPath, ["-e", pinned], {
       cwd: target5.base,
       env: {},
@@ -28074,7 +28250,20 @@ var commandHandleSchema = external_exports.strictObject({
   keepTerminal: external_exports.literal("on-fail").optional(),
   resultLocator: external_exports.strictObject({ base: id3, segments: external_exports.array(id3), dev: id3, ino: id3, baseDev: id3, baseIno: id3 }).optional()
 });
+var uiClaimSchema = external_exports.strictObject({
+  kind: external_exports.literal("uitest"),
+  projectId: id3,
+  runId: id3,
+  worktree: id3.refine(isAbsolute3),
+  commandId: id3,
+  invocationId: id3,
+  purpose: external_exports.discriminatedUnion("type", [
+    external_exports.strictObject({ type: external_exports.literal("app"), generation: id3 }),
+    external_exports.strictObject({ type: external_exports.literal("tester"), taskId: id3, check: external_exports.int().positive() })
+  ])
+});
 var commandClaimSchema = external_exports.discriminatedUnion("kind", [
+  uiClaimSchema,
   external_exports.strictObject({ kind: external_exports.literal("engine"), itemId: id3, effectId: id3, visit: id3 }),
   external_exports.strictObject({ kind: external_exports.literal("role"), runId: id3, role: id3, tries: external_exports.int().positive(), at: id3 })
 ]);
@@ -28272,7 +28461,7 @@ var CommandRunner = class {
       return recovery.launch(prepared);
     }
     const token = transaction?.token ?? randomUUID4();
-    const wrapped = wrapLine(line, token, resultLocator && join9(resultLocator.base, ...resultLocator.segments, "result.json"));
+    const wrapped = wrapLine(line, token, resultLocator && join9(resultLocator.base, ...resultLocator.segments, "result.json"), context?.trigger === "uitest");
     if (transaction) await transaction.dispatch();
     else if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
     const verify = context && resultLocator ? () => this.files.verify(context, resultLocator) : void 0;
@@ -28347,6 +28536,28 @@ var CommandRunner = class {
       } else result2.fileVerdict = "unclear";
     }
     return result2;
+  }
+  /** No command deadline here: managed servers live until the stage closes. */
+  async inspectUi(handle, worktree, incarnation) {
+    if (!this.adapter.terminalStatus || handle.context?.trigger !== "uitest") throw new Error("UI command identity is unavailable.");
+    const terminal = await this.adapter.terminalStatus(handle.terminalId);
+    if (!terminal) return { state: "gone" };
+    if (terminal.worktreePath !== worktree || incarnation && terminal.incarnationId !== incarnation) {
+      throw new Error("UI command terminal ownership changed.");
+    }
+    if (terminal.verdict === "exited") return { state: "gone" };
+    if (terminal.verdict !== "live") throw new Error("UI command status is unknown.");
+    const lines = await this.adapter.readTerminal(handle.terminalId, 400, true);
+    if (!Array.isArray(lines) || lines.some((line) => typeof line !== "string")) throw new Error("Malformed UI command output.");
+    const exitCode = parseMarker(`${lines.join("\n")}
+`, handle.token);
+    if (exitCode === null && lines.some((line) => line.startsWith(`[conductor:cmd:${handle.token}]`) && line.trim() !== `[conductor:cmd:${handle.token}] started`)) {
+      throw new Error("Incomplete UI command marker.");
+    }
+    if (!incarnation && exitCode === null && !lines.some((line) => line.trim() === `[conductor:cmd:${handle.token}] started`)) {
+      throw new Error("UI command marker unavailable.");
+    }
+    return { state: "owned", incarnation: terminal.incarnationId, exitCode };
   }
   alive(handle) {
     return this.adapter.terminalAlive(handle.terminalId);
@@ -28622,16 +28833,16 @@ var WorkItems = class {
   }
   /** Only a current, acknowledged F7 routing receipt can grant entry admission. */
   async engineRouteEntries(projectId3) {
-    const entries = [];
+    const entries2 = [];
     for await (const record3 of this.records()) {
       if (record3.item.projectId !== projectId3) continue;
       const entry = queuedEntry(record3);
       if (!entry) continue;
       const route = record3.receipts[entry.operationId].route;
       if (route?.outcome.outcome !== "routed" || route.operation.operationId !== entry.operationId || route.operation.projectId !== projectId3 || route.event.itemId !== entry.item.id || route.at !== entry.item.visits[entry.identity.ordinal].at) continue;
-      entries.push({ ...entry, target: route.outcome.target });
+      entries2.push({ ...entry, target: route.outcome.target });
     }
-    return entries;
+    return entries2;
   }
   async routeSnapshot(id11) {
     const record3 = isWorkItemId(id11) ? await this.read(id11) : void 0;
@@ -28832,10 +29043,10 @@ var WorkItems = class {
     return (await this.createInternal(input4, now2)).item;
   }
   /** The synchronous predicate must only check the item's identity. */
-  async createOnce(input4, now2, matches2) {
-    return this.createInternal(input4, now2, matches2);
+  async createOnce(input4, now2, matches3) {
+    return this.createInternal(input4, now2, matches3);
   }
-  async createInternal(input4, now2, matches2) {
+  async createInternal(input4, now2, matches3) {
     if (!isTimestamp(now2)) throw new Error("Invalid now timestamp.");
     const fields2 = normalizeCreateInput(input4);
     if (!fields2.ok) throw new Error(fields2.error);
@@ -28846,9 +29057,9 @@ var WorkItems = class {
       if (!validateFactoryPaths(stateRoot, this.dir, "items")) {
         await mkdir4(join10(this.dir, "items"), { recursive: true, mode: 448 });
       }
-      if (matches2) {
+      if (matches3) {
         for await (const record3 of this.records()) {
-          if (matches2(record3.item)) return { item: record3.item, created: false };
+          if (matches3(record3.item)) return { item: record3.item, created: false };
         }
       }
       const claimed = await this.claimed();
@@ -28998,8 +29209,8 @@ var WorkItems = class {
   async saveFlowLocked(id11, flow, status, now2, commit) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
     const normalized2 = normalizeItemFlow(flow);
-    const open10 = commit?.openVisit ? normalizeStageInput(commit.openVisit) : void 0;
-    if (open10 && !open10.ok) throw new Error(open10.error);
+    const open11 = commit?.openVisit ? normalizeStageInput(commit.openVisit) : void 0;
+    if (open11 && !open11.ok) throw new Error(open11.error);
     return this.updateLocked(id11, now2, (item2, record3) => {
       if (commit && record3.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
       const gate2 = commit?.gate;
@@ -29043,15 +29254,15 @@ var WorkItems = class {
         return true;
       }
       const launch = commit?.launch ?? record3.flowLaunch;
-      const matches2 = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
-      if (commit?.launch && !matches2) throw new Error("The launch does not belong to the current effect and visit.");
-      const nextLaunch = matches2 ? flowLaunchSchema.parse(launch) : void 0;
+      const matches3 = launch && pending?.id === launch.effectId && pending.visit === launch.visit;
+      if (commit?.launch && !matches3) throw new Error("The launch does not belong to the current effect and visit.");
+      const nextLaunch = matches3 ? flowLaunchSchema.parse(launch) : void 0;
       if (commit?.recoveryAck) {
         const ack = recoveryAckSchema.parse(commit.recoveryAck);
         const { binding, operationId, outcome } = ack;
         const completion = commit.events?.filter((entry) => entry.operationId === operationId);
         const event = completion?.[0]?.event;
-        if (gate2 || matches2 || commit.launch || outcome.kind !== "result" || completion?.length !== 1 || !matchesRecoveryFence({
+        if (gate2 || matches3 || commit.launch || outcome.kind !== "result" || completion?.length !== 1 || !matchesRecoveryFence({
           item: item2,
           revision: record3.revision,
           visit: visitIdentity(item2),
@@ -29065,7 +29276,7 @@ var WorkItems = class {
       const prior = record3.flowLaunch;
       const effect = item2.flow?.pendingEffect;
       const context = prior?.receipt?.kind === "command" ? prior.receipt.handle.context : void 0;
-      if (context && prior && effect?.started && !matches2 && prior.effectId === effect.id && prior.visit === effect.visit && item2.flow?.visit === effect.visit && item2.projectId === context.projectId && commit?.events) {
+      if (context && prior && effect?.started && !matches3 && prior.effectId === effect.id && prior.visit === effect.visit && item2.flow?.visit === effect.visit && item2.projectId === context.projectId && commit?.events) {
         const block2 = context.trigger === "block" && effect.type === "run-command" && effect.source !== "inline" && effect.command === context.commandId;
         const exit = context.trigger === "exit" && effect.type === "evaluate-exit" && effect.how === "command" && effect.runId === context.runId;
         if ((block2 || exit) && commit.events.some(({ event, operationId }) => event.kind === "command" && event.actor === "conductor" && (event.action === "finished" || event.action === "timed-out") && event.data?.command === context.commandId && operationId === (block2 ? `engine:${id11}:${item2.flow.seq + 1}:0` : `${effect.id}:exit-command:finished`))) {
@@ -29079,12 +29290,12 @@ var WorkItems = class {
           });
         }
       }
-      if (commit && !gate2 && !open10 && (commit.closeNote === void 0 || !visit5) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
+      if (commit && !gate2 && !open11 && (commit.closeNote === void 0 || !visit5) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
       if (nextLaunch) record3.flowLaunch = nextLaunch;
       else delete record3.flowLaunch;
-      if (open10 || commit?.closeNote !== void 0) closeVisit(item2, now2, commit?.closeNote);
-      if (open10) {
-        const { status: _status, ...stage } = open10.value;
+      if (open11 || commit?.closeNote !== void 0) closeVisit(item2, now2, commit?.closeNote);
+      if (open11) {
+        const { status: _status, ...stage } = open11.value;
         item2.visits.push({ ...stage, at: now2, leftAt: null });
       }
       retainWorktree(item2, normalized2);
@@ -29499,8 +29710,8 @@ var FactoryWriter = class {
     return this.items.create(input4, this.clock());
   }
   /** The synchronous predicate must only check the item's identity. */
-  createItemOnce(input4, matches2, at3) {
-    return this.items.createOnce(input4, at3 ?? this.clock(), matches2);
+  createItemOnce(input4, matches3, at3) {
+    return this.items.createOnce(input4, at3 ?? this.clock(), matches3);
   }
   async moveItem(id11, stage, audit) {
     const now2 = this.clock();
@@ -29794,18 +30005,18 @@ function createQuietReconciler({ dir, items, events, changed }) {
       const changedSettings = !previous || previous.enabled !== hours.enabled || previous.from !== hours.from || previous.to !== hours.to;
       if (!changedSettings && (!hours.enabled || previous?.checkedAt === at3)) return;
       const edges = [];
-      let open10 = previous?.openSince ?? null;
+      let open11 = previous?.openSince ?? null;
       let floor = null;
       const start = (edge, end2, schedule) => {
-        open10 = edge.toISOString();
-        edges.push({ action: "quiet-started", start: open10, at: open10, until: end2.toISOString(), schedule });
+        open11 = edge.toISOString();
+        edges.push({ action: "quiet-started", start: open11, at: open11, until: end2.toISOString(), schedule });
       };
       const end = (edge, schedule) => {
-        if (!open10) return;
+        if (!open11) return;
         const ended = edge.toISOString();
-        edges.push({ action: "quiet-ended", start: open10, at: ended, until: null, schedule });
+        edges.push({ action: "quiet-ended", start: open11, at: ended, until: null, schedule });
         floor = ended;
-        open10 = null;
+        open11 = null;
       };
       if (previous) {
         const checked2 = new Date(previous.checkedAt);
@@ -29822,7 +30033,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
         if (changedSettings) end(now3, old);
       }
       const currentEnd = quietEnd(hours, now3);
-      if (currentEnd && !open10) {
+      if (currentEnd && !open11) {
         const today = quietWindow(hours, now3);
         const window = today.start > now3 ? quietWindow(hours, now3, -1) : today;
         start(previous && changedSettings ? now3 : window.start, currentEnd, hours);
@@ -29858,7 +30069,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
           data: edge.until ? { heldCount, until: edge.until } : { heldCount }
         }, edge.at, lease);
       }
-      previous = state.projects[projectId3] = { ...hours, openSince: open10, checkedAt: at3 };
+      previous = state.projects[projectId3] = { ...hours, openSince: open11, checkedAt: at3 };
       await persist();
       if (edges.length) changed?.();
     }
@@ -29885,7 +30096,7 @@ function checksPass(run) {
   let counted = false;
   for (const task of run.tasks) {
     if (task.state === "dropped") continue;
-    if (task.state !== "done") return { result: "fail", detail: `Task ${task.id} (${task.title}) is not done.` };
+    if (!taskSettled(task)) return { result: "fail", detail: `Task ${task.id} (${task.title}) is not done.` };
     counted = true;
   }
   if (!counted) return { result: "unclear", detail: "The stage has no non-dropped tasks to check." };
@@ -30084,11 +30295,11 @@ function changesOf(tasks) {
   return [...new Set(tasks.flatMap((task) => task.files))].sort();
 }
 function timelineOf(run, events, runId2) {
-  const entries = [{ at: run.createdAt, text: "Run started" }];
-  for (const task of run.tasks) if (task.state === "done") entries.push({ at: task.updatedAt, text: task.title });
-  for (const event of events) if (event.runId === runId2 && event.actor !== "jev" && event.kind !== "decision") entries.push({ at: event.at, text: event.text });
-  if (run.endedAt) entries.push({ at: run.endedAt, text: run.endReason ? `Run closed: ${run.endReason}` : "Run closed" });
-  return entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const entries2 = [{ at: run.createdAt, text: "Run started" }];
+  for (const task of run.tasks) if (task.state === "done") entries2.push({ at: task.updatedAt, text: task.title });
+  for (const event of events) if (event.runId === runId2 && event.actor !== "jev" && event.kind !== "decision") entries2.push({ at: event.at, text: event.text });
+  if (run.endedAt) entries2.push({ at: run.endedAt, text: run.endReason ? `Run closed: ${run.endReason}` : "Run closed" });
+  return entries2.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 function archiveMarkdown(detail) {
   const lines = [`# ${detail.row.itemTitle ?? detail.row.title}`, "", `Run: ${detail.row.id}`, `Outcome: ${detail.row.outcome ?? "unknown"}`, `Team: ${detail.row.team ?? "unknown"}`, "", "## What happened", "", detail.closing.text, "", "## Journey", ""];
@@ -30543,7 +30754,7 @@ var Store = class {
   claimStop(binding, operationId, approvedAt, targets) {
     return this.mutate(binding.runId, (run) => {
       const lead = this.lead(binding.leadId);
-      if (run.stop || run.status !== "active" || run.createdAt !== binding.runCreatedAt || run.leadCreatedAt !== binding.leadCreatedAt || run.leadAgentId !== binding.leadId || run.workspaceId !== binding.workspaceId || this.leadRun(binding.leadId, false) !== run || !sameStopLead(lead, binding) || lead.endedAt || lead.agentSessionId !== binding.leadSessionId) return run;
+      if (run.stop || run.uiLedger?.undo || run.status !== "active" || run.createdAt !== binding.runCreatedAt || run.leadCreatedAt !== binding.leadCreatedAt || run.leadAgentId !== binding.leadId || run.workspaceId !== binding.workspaceId || this.leadRun(binding.leadId, false) !== run || !sameStopLead(lead, binding) || lead.endedAt || lead.agentSessionId !== binding.leadSessionId) return run;
       return { ...run, stop: { operationId, approvedAt, binding, phase: "claimed", targets: targets(run, lead) } };
     });
   }
@@ -30573,7 +30784,7 @@ var Store = class {
       return run;
     });
   }
-  /** Changes a run, one change at a time per run, saves it and traces the change; `trace: false` skips the trace. */
+  /** Serialize changes and trace unless `trace: false`. Async transitions may await local state only, never a host. */
   mutate(id11, change, options = {}) {
     const actor = actors.getStore() ?? "plugin";
     return this.queueRun(id11, async () => {
@@ -30587,8 +30798,10 @@ var Store = class {
         throw new Error(`Run ${id11} was not found.`);
       }
       if (before.stop?.operationId !== options.stopOperationId) return before;
-      const after = change(before);
-      if (after === before) return before;
+      const result2 = change(before);
+      const proposed = result2 instanceof Promise ? await result2 : result2;
+      if (proposed === before) return before;
+      const after = grantUiWork(before, proposed);
       const signals = diffSignals(before, after, actor);
       const recorded = after.signals === signals ? after : { ...after, signals };
       const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), (/* @__PURE__ */ new Date()).toISOString());
@@ -30661,11 +30874,16 @@ var Store = class {
     const saved = run.itemId === null ? { ...run, itemId: void 0 } : run;
     const path2 = join14(this.dir, "runs", `${run.id}.json`);
     try {
-      await writeAtomic(path2, JSON.stringify(saved, null, 2) + "\n", void 0, !!run.stop || !!run.pendingAgentEffects?.length);
+      await writeAtomic(
+        path2,
+        JSON.stringify(saved, null, 2) + "\n",
+        void 0,
+        !!run.stop || !!run.pendingAgentEffects?.length || !!run.uiLedger || run.tasks.some((task) => task.uiAssignment)
+      );
     } catch (error62) {
-      if (run.stop) {
+      if (run.stop || run.uiLedger || run.tasks.some((task) => task.uiAssignment)) {
         const actual = await this.readReservedRun(run.id);
-        if (actual?.stop?.operationId === run.stop.operationId) this.runs.set(run.id, actual);
+        if (actual && actual.stop?.operationId === run.stop?.operationId) this.runs.set(run.id, actual);
       }
       throw error62;
     }
@@ -30674,7 +30892,7 @@ var Store = class {
   }
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now, keep2) {
-    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && (!run.stop || run.stop.phase === "complete") && !keep2?.(run)).sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
+    const closed = [...this.runs.values()].filter((run) => run.status === "closed" && !run.planVoteOutbox?.length && !uiPending(run) && (!run.stop || run.stop.phase === "complete") && !keep2?.(run)).sort((a, b) => (b.endedAt ?? b.updatedAt).localeCompare(a.endedAt ?? a.updatedAt));
     for (const run of closed.slice(KEEP_CLOSED_IN_MEMORY)) await this.archiveRun(run.id);
   }
   archiveRun(id11) {
@@ -30682,6 +30900,7 @@ var Store = class {
       const run = this.runs.get(id11);
       if (run?.status !== "closed") return;
       if (run.planVoteOutbox?.length) throw new Error(`Run ${id11} has pending plan vote events.`);
+      if (uiPending(run)) throw new Error(`Run ${id11} has pending UI check events or cleanup.`);
       if (run.stop && run.stop.phase !== "complete") throw new Error(`Run ${id11} has pending Stop cleanup.`);
       if (!ARCHIVED_RUN_ID.test(id11)) throw new Error(`Invalid run id: ${id11}`);
       const path2 = join14(this.archiveDir, `${id11}.json`);
@@ -30695,6 +30914,14 @@ var Store = class {
       this.onChange(id11);
     });
   }
+  removeEvidence;
+  withEvidenceRun(id11, operation2) {
+    return this.queueRun(id11, async () => {
+      const run = await this.readReservedRun(id11);
+      if (!run && (this.runs.has(id11) || this.archiveIndex.has(id11))) throw new Error(`Missing run record: ${id11}`);
+      return operation2(run);
+    });
+  }
   /** Only retention removes archive files; archiveRun and archiveEnded only move them. */
   removeArchived(id11) {
     if (!ARCHIVED_RUN_ID.test(id11)) return Promise.reject(new Error(`Invalid run id: ${id11}`));
@@ -30704,6 +30931,11 @@ var Store = class {
       }
       const path2 = join14(this.archiveDir, `${id11}.json`);
       if (!validateStateFile(path2) || !this.archiveIndex.get(id11)) throw new Error(`Archived run ${id11} was not found.`);
+      const run = await this.readArchived(id11);
+      if (!run || uiPending(run) || run.tasks.some((task) => task.uiRetiring || task.uiCheck?.state === "waiting")) {
+        throw new Error(`Run ${id11} has pending UI work.`);
+      }
+      await this.removeEvidence?.(id11);
       await unlink4(path2);
       this.archiveIndex.delete(id11);
       for (let i = this.archivedRetryReceipts.length - 1; i >= 0; i--) {
@@ -32365,8 +32597,8 @@ var AbortedStaleGate = class extends ApprovalError {
 };
 function assertVisit(item2, { workstream, block: block2, visit: visit5, visitAt }) {
   const flow = item2.flow;
-  const open10 = currentVisit(item2);
-  if (!flow || flow.terminal || flow.takenOver || flow.workstream !== workstream || flow.block !== block2 || flow.visit !== visit5 || open10?.workstream !== workstream || open10.stage !== block2 || open10.at !== visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const open11 = currentVisit(item2);
+  if (!flow || flow.terminal || flow.takenOver || flow.workstream !== workstream || flow.block !== block2 || flow.visit !== visit5 || open11?.workstream !== workstream || open11.stage !== block2 || open11.at !== visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
   return flow;
 }
 function gateIn(project4, { workstream, block: block2 }) {
@@ -32397,9 +32629,9 @@ function waitingGate(item2, visit5) {
   return { flow, awaiting, timedOut };
 }
 function inspectApprovalGate(item2, projectId3, project4) {
-  const open10 = currentVisit(item2);
-  if (!open10 || !item2.flow?.visit) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-  const visit5 = { itemId: item2.id, workstream: open10.workstream, block: open10.stage, visit: item2.flow.visit, visitAt: open10.at };
+  const open11 = currentVisit(item2);
+  if (!open11 || !item2.flow?.visit) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const visit5 = { itemId: item2.id, workstream: open11.workstream, block: open11.stage, visit: item2.flow.visit, visitAt: open11.at };
   const { flow, awaiting } = waitingGate(item2, visit5);
   const { gate: gate2, graph } = gateIn(project4, visit5);
   const approved = resolvedGateDestination(project4, graph, gate2, visit5.workstream, "approved");
@@ -32435,8 +32667,8 @@ function reopenCandidate(snapshot, request3) {
   const held = flow.held?.move ?? flow.pendingHandoff;
   const before = item2.visits.findIndex((entry) => entry.workstream === workstream && entry.stage === block2 && entry.at === visitAt);
   const after = item2.visits[before + 1];
-  const matches2 = held ? flow.visit === visit5 && held.source.workstream === workstream && held.source.block === block2 && held.linkId === next.linkId && held.target.workstream === next.workstream && held.target.block === next.block : before >= 0 && after?.leftAt === null && after.via === next.linkId && after.workstream === next.workstream && after.stage === next.block && effect?.visit === flow.visit && (next.visit === visit5 || next.visit === flow.visit && effect?.id === next.effectId);
-  return matches2 ? { flow, prior } : null;
+  const matches3 = held ? flow.visit === visit5 && held.source.workstream === workstream && held.source.block === block2 && held.linkId === next.linkId && held.target.workstream === next.workstream && held.target.block === next.block : before >= 0 && after?.leftAt === null && after.via === next.linkId && after.workstream === next.workstream && after.stage === next.block && effect?.visit === flow.visit && (next.visit === visit5 || next.visit === flow.visit && effect?.id === next.effectId);
+  return matches3 ? { flow, prior } : null;
 }
 function canUndoGate(snapshot, request3) {
   return !snapshot.gateIntent && reopenCandidate(snapshot, request3) !== null;
@@ -32553,8 +32785,8 @@ function grantInput(item2, action2, principal, workspaceRoot) {
 function rejectedPlanTarget(item2, project4, { projectId: projectId3, effectId, visit: visit5 }) {
   const flow = item2.flow;
   const effect = flow?.pendingEffect;
-  const open10 = currentVisit(item2);
-  if (item2.projectId !== projectId3 || !flow || flow.terminal || flow.takenOver || flow.awaiting?.runId || open10?.runId || effect?.type !== "start-stage" || effect.id !== effectId || effect.visit !== visit5 || flow.visit !== visit5 || open10?.workstream !== effect.workstream || open10.stage !== effect.block || !flow.gateOutcome || flow.gateOutcome.decision === "changes") return;
+  const open11 = currentVisit(item2);
+  if (item2.projectId !== projectId3 || !flow || flow.terminal || flow.takenOver || flow.awaiting?.runId || open11?.runId || effect?.type !== "start-stage" || effect.id !== effectId || effect.visit !== visit5 || flow.visit !== visit5 || open11?.workstream !== effect.workstream || open11.stage !== effect.block || !flow.gateOutcome || flow.gateOutcome.decision === "changes") return;
   const workstream = effect.workstream;
   const loaded = project4.flows[workstream];
   if (!loaded || "error" in loaded) return;
@@ -32980,7 +33212,8 @@ var escalationReasons = {
   "out-of-credits": true,
   "agent-off": true,
   stalled: true,
-  "skill-missing": true
+  "skill-missing": true,
+  "ui-check-waiting": true
 };
 function baseCard(at3, since, required2) {
   return {
@@ -33106,6 +33339,52 @@ function createApprovalQueue(deps) {
       problems.push(`Work items: ${String(error62)}`);
       return [];
     }))).filter((item2) => !!item2 && inScope(context, approvalItemProject(item2, context)));
+    const sources = /* @__PURE__ */ new Map();
+    for (const run of runs) {
+      if (run.status !== "active" || run.stop || requestedRun && requestedRun !== run.id) continue;
+      const lead = leadById.get(run.leadAgentId);
+      const projectId3 = run.projectId ?? lead?.projectId;
+      if (!projectId3) continue;
+      const item2 = run.itemId ? items.find((entry) => entry.id === run.itemId) : void 0;
+      if (activityItems && !item2 || run.itemId && (!item2 || item2.flow?.takenOver || currentVisit(item2)?.runId !== run.id || approvalItemProject(item2, context) !== projectId3)) continue;
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (task.uiRetiring || hold?.state !== "waiting") continue;
+        const escalated = hold.effective === "escalate";
+        if (!escalated && hold.effective !== "send-to-owner") continue;
+        const awaiting = item2?.flow?.awaiting;
+        if (escalated && item2 && (awaiting?.kind !== "escalation" || awaiting.code !== "ui-check-waiting" || awaiting.runId !== run.id)) continue;
+        const kind2 = escalated ? "escalation" : "ui-check";
+        const id11 = `${kind2}:${run.id}:${task.id}:${hold.check}`;
+        if (cardId !== void 0 && cardId !== id11) continue;
+        if (!escalated && !sources.has(projectId3) && deps.uiCheckCards) {
+          sources.set(projectId3, await deps.uiCheckCards(projectId3).catch((error62) => {
+            problems.push(`UI checks for ${projectId3}: ${String(error62)}`);
+            return [];
+          }));
+        }
+        const source = sources.get(projectId3)?.find((entry) => entry.id === id11);
+        if (!escalated && !source) continue;
+        const workstream = item2?.flow?.workstream ?? null;
+        const stage = item2?.flow?.block ?? null;
+        const card2 = baseCard(at3, hold.since, {
+          id: id11,
+          kind: kind2,
+          revision: source?.revision ?? uiRevision(run.id, task.id, hold),
+          item: item2 ? { id: item2.id, label: itemLabel(item2), title: item2.title } : null,
+          project: projectFields(context, projectId3, item2?.projectPath ?? lead?.path ?? null, lead?.projectName ?? null),
+          where: { workstream, stage, text: workstream ? `${workstream} › ${stage}` : run.title },
+          title: `${task.id} · ${task.title}`,
+          summary: source?.summary ?? `${hold.role} finished ${task.id}. Its UI check needs a decision.`
+        });
+        card2.evidence = source?.evidence ?? null;
+        card2.run = { id: run.id, leadAgentId: run.leadAgentId, team: teamName(lead), round: run.round, rounds: run.rounds, progress: runCounts(run).tasks };
+        card2.worktreePath = item2?.flow?.workspacePath ?? lead?.path ?? null;
+        if (escalated) card2.escalation = { reason: "ui-check-waiting", round: run.round, retry: null, lastFinding: null };
+        Object.assign(card2, approvalControls(kind2, card2.escalation?.reason ?? null, { links: item2 ? ["run", "run-report", "item"] : ["run", "run-report"] }));
+        rows.push({ card: card2, ui: { runId: run.id, taskId: task.id }, planRoot: null });
+      }
+    }
     for (let item2 of items) {
       if (cardId !== void 0 && !cardId.startsWith(`gate:${item2.id}:`) && !cardId.startsWith(`escalation:${item2.id}:`) && !cardId.startsWith(`held:${item2.id}:`) && !cardId.startsWith(`decision:${item2.id}:`) && !cardId.startsWith(`route:${item2.id}:`)) continue;
       if (!item2.flow || item2.flow.takenOver || item2.status === "shipped" || item2.status === "ended") continue;
@@ -33121,7 +33400,7 @@ function createApprovalQueue(deps) {
         const project4 = await projectOf(projectId3);
         const flow = item2.flow;
         const awaiting = flow.awaiting;
-        if (!awaiting) continue;
+        if (!awaiting || awaiting.code === "ui-check-waiting") continue;
         const visit5 = currentVisit(item2);
         const gateWait = awaiting.kind === "gate" || awaiting.code === "gate-timeout";
         const gate2 = gateWait && project4 && projectId3 ? inspectApprovalGate(item2, projectId3, project4) : null;
@@ -33246,6 +33525,30 @@ function createApprovalQueue(deps) {
           return null;
         }) : null
       ]);
+      const limit = Math.min(200, Math.max(0, query.comingUpLimit ?? 5));
+      const upcoming = query.runId ? { entries: [], total: 0 } : comingUp(
+        data.items,
+        (item2) => data.graphs.get(approvalItemProject(item2, context) ?? ""),
+        runs.map((run) => ({ run, team: teamName(leadOf(run)) })),
+        limit
+      );
+      if (!query.runId) for (const run of runs) {
+        if (run.status !== "active" || run.stop) continue;
+        for (const task of run.tasks) {
+          if (task.state !== "doing" || !task.uiAssignment || task.uiRetiring) continue;
+          const item2 = data.items.find((row3) => row3.id === run.itemId);
+          upcoming.total++;
+          if (limit > 0) upcoming.entries.unshift({
+            gateKind: "ui-check",
+            gate: "UI check",
+            after: task.title,
+            uncertain: false,
+            hops: 1,
+            item: item2 ? { id: item2.id, label: itemLabel(item2), title: item2.title } : { id: run.id, label: run.id, title: run.title },
+            run: { id: run.id, team: teamName(leadOf(run)), progress: runCounts(run).tasks }
+          });
+        }
+      }
       return {
         scope: scope2,
         at: at3,
@@ -33253,12 +33556,7 @@ function createApprovalQueue(deps) {
         cards: selectApprovalCards(cards, query),
         counts: summarize(cards, plans, approved),
         last: last2 && inScope(context, last2.projectId) ? last2.last : null,
-        comingUp: query.runId ? { entries: [], total: 0 } : comingUp(
-          data.items,
-          (item2) => data.graphs.get(approvalItemProject(item2, context) ?? ""),
-          data.runs.map((run) => ({ run, team: teamName(leadOf(run)) })),
-          Math.min(200, Math.max(0, query.comingUpLimit ?? 5))
-        ),
+        comingUp: { entries: upcoming.entries.slice(0, limit), total: upcoming.total },
         memberPlans: plans,
         problems: data.problems
       };
@@ -33320,10 +33618,10 @@ function matchesCondition(when, facts) {
     return facts.labels.some((value2) => fold(value2) === wanted);
   })) return false;
   return !filesUnder || filesUnder.some((prefix2) => {
-    const directory3 = normalizeRepoPath(prefix2);
-    return directory3 !== null && facts.files.some((file2) => {
+    const directory4 = normalizeRepoPath(prefix2);
+    return directory4 !== null && facts.files.some((file2) => {
       const path2 = normalizeRepoPath(file2);
-      return path2 === directory3 || path2?.startsWith(`${directory3}/`);
+      return path2 === directory4 || path2?.startsWith(`${directory4}/`);
     });
   });
 }
@@ -33403,6 +33701,18 @@ function requireApprovalAction(source, revision, name3) {
   const action2 = source.card.actions.find((action3) => action3.name === name3);
   if (!action2?.enabled) throw new ApprovalActionRefused("unsupported", action2?.why ?? "This action is not available on the card.");
   return source;
+}
+function prepareUiAction(source, ref, name3, note, operationId, service) {
+  requireApprovalAction(source, ref.revision, name3);
+  if (!source.card.project.id || source.card.id !== ref.cardId) throw new ApprovalActionRefused("stale", "Review the UI check again.");
+  if (name3 === "send-back" && !note.trim()) throw new ApprovalActionRefused("note-required", "Add a note for the team.");
+  const verdict2 = name3 === "approve" ? "pass" : "send-back";
+  const input4 = { ...source.ui, expectedRevision: ref.revision, operationId, note, verdict: verdict2 };
+  return async (principal) => {
+    if (principal.type !== "owner" || principal.via !== "panel") throw new ApprovalError("GRANT_FORBIDDEN");
+    await service.resolveUiCheck(input4);
+    return { ok: true, message: verdict2 === "pass" ? "UI check passed" : "UI check sent back to the team", last: null };
+  };
 }
 function approvalFailure(error62, undo = false) {
   if (error62 instanceof ApprovalActionRefused) return { ok: false, error: error62.code, message: error62.message };
@@ -33592,12 +33902,12 @@ function prepareOwnerAction(source, ref, input4) {
       break;
     }
     case "retry": {
-      const open10 = currentVisit(item2);
+      const open11 = currentVisit(item2);
       const model = input4.model ?? (isCreditRetry(flow.awaiting) ? checked2.card.retryModel ?? void 0 : void 0);
-      if (open10 && flow.visit) return {
+      if (open11 && flow.visit) return {
         ...base2,
         name: "retry",
-        visit: { itemId: item2.id, workstream: open10.workstream, block: open10.stage, visit: flow.visit, visitAt: open10.at },
+        visit: { itemId: item2.id, workstream: open11.workstream, block: open11.stage, visit: flow.visit, visitAt: open11.at },
         ...model !== void 0 && { model }
       };
       break;
@@ -33916,9 +34226,9 @@ async function factoryRoot(adapter, selector3 = {}) {
         candidates = workspaces.flatMap((row3) => row3.id === focused && row3.projectId ? [row3.projectId] : []);
       }
     }
-    const matches2 = projects.filter((project5) => candidates.includes(project5.id));
-    if (matches2.length > 1) return failure4("ambiguous", workspacePath);
-    const [project4] = matches2;
+    const matches3 = projects.filter((project5) => candidates.includes(project5.id));
+    if (matches3.length > 1) return failure4("ambiguous", workspacePath);
+    const [project4] = matches3;
     if (!project4) return failure4("no_project", workspacePath);
     if (project4.hostId !== "local") return failure4("remote_project", project4.path ?? workspacePath);
     if (!project4.path || !isAbsolute4(project4.path)) return failure4("no_project", project4.path ?? workspacePath);
@@ -34061,20 +34371,20 @@ var tokenPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 var flags = constants5.O_RDWR | constants5.O_NONBLOCK | constants5.O_NOFOLLOW | 32;
 var unavailable2 = { kind: "unavailable" };
 var supported;
-function createJevLeases(stateRoot, { platform: platform2 = process.platform, open: open10 = openSync3 } = {}) {
+function createJevLeases(stateRoot, { platform: platform2 = process.platform, open: open11 = openSync3 } = {}) {
   const root = join17(stateRoot, "jev-leases");
   let privateRoot;
   function openLock(path2, extra) {
     let fd;
     try {
-      fd = open10(path2, flags | extra, 384);
-      const stat11 = fstatSync(fd, { bigint: true });
+      fd = open11(path2, flags | extra, 384);
+      const stat12 = fstatSync(fd, { bigint: true });
       const link3 = lstatSync4(path2, { bigint: true });
-      if (!stat11.isFile() || stat11.nlink !== 1n || stat11.uid !== BigInt(process.getuid()) || (stat11.mode & 0o777n) !== 0o600n || stat11.dev !== link3.dev || stat11.ino !== link3.ino) return unavailable2;
+      if (!stat12.isFile() || stat12.nlink !== 1n || stat12.uid !== BigInt(process.getuid()) || (stat12.mode & 0o777n) !== 0o600n || stat12.dev !== link3.dev || stat12.ino !== link3.ino) return unavailable2;
       const held = fd;
       fd = void 0;
       let released = false;
-      return { kind: "held", lock: { fd: held, dev: String(stat11.dev), ino: String(stat11.ino), release() {
+      return { kind: "held", lock: { fd: held, dev: String(stat12.dev), ino: String(stat12.ino), release() {
         if (!released) {
           released = true;
           closeSync3(held);
@@ -34098,7 +34408,7 @@ function createJevLeases(stateRoot, { platform: platform2 = process.platform, op
       if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 511) !== 448 || dir.dev !== parent.dev) return false;
       const path2 = realpathSync(root);
       if (!/^\/dev\/disk\d+(?:s\d+)*\s/m.test(execFileSync2("/bin/df", ["-l", "-P", path2], { encoding: "utf8", timeout: 1e3 }))) return false;
-      if (supported === void 0 || open10 !== openSync3) {
+      if (supported === void 0 || open11 !== openSync3) {
         const probe = join17(path2, `${randomUUID6()}.probe`);
         const first = openLock(probe, constants5.O_CREAT | constants5.O_EXCL);
         if (first.kind !== "held") return false;
@@ -34111,10 +34421,10 @@ function createJevLeases(stateRoot, { platform: platform2 = process.platform, op
           first.lock.release();
           unlinkSync2(probe);
         }
-        if (open10 === openSync3) supported = passed;
+        if (open11 === openSync3) supported = passed;
         if (!passed) return false;
       }
-      if (supported === false && open10 === openSync3) return false;
+      if (supported === false && open11 === openSync3) return false;
       privateRoot = path2;
       return true;
     } catch {
@@ -34135,8 +34445,8 @@ function createJevLeases(stateRoot, { platform: platform2 = process.platform, op
       if (!tokenPattern.test(lease.token) || !ready2()) return unavailable2;
       const path2 = join17(privateRoot, `${lease.token}.lock`);
       try {
-        const stat11 = lstatSync4(path2, { bigint: true });
-        if (!stat11.isFile() || stat11.nlink !== 1n || String(stat11.dev) !== lease.dev || String(stat11.ino) !== lease.ino) return unavailable2;
+        const stat12 = lstatSync4(path2, { bigint: true });
+        if (!stat12.isFile() || stat12.nlink !== 1n || String(stat12.dev) !== lease.dev || String(stat12.ino) !== lease.ino) return unavailable2;
         const held = openLock(path2, 0);
         if (held.kind !== "held") return held;
         if (held.lock.dev === lease.dev && held.lock.ino === lease.ino) return held;
@@ -34166,9 +34476,9 @@ var TYPESAFE_ORIGIN = "https://api.typesafe.ai";
 var MAX_RESPONSE = 1048576;
 var JevResponseTooLarge = class extends Error {
 };
-function createJevHttps(open10 = request2) {
+function createJevHttps(open11 = request2) {
   const dispatch2 = new AsyncLocalStorage3();
-  const fetch = async (input4, init) => {
+  const fetch2 = async (input4, init) => {
     const flight = dispatch2.getStore();
     const url2 = input4 instanceof URL ? input4 : void 0;
     const signal = init?.signal;
@@ -34181,7 +34491,7 @@ function createJevHttps(open10 = request2) {
     return new Promise((resolve5, reject) => {
       let reply;
       let failure9;
-      const outbound = open10(url2, {
+      const outbound = open11(url2, {
         method: init.method,
         agent: false,
         rejectUnauthorized: true,
@@ -34245,7 +34555,7 @@ function createJevHttps(open10 = request2) {
     });
   };
   return {
-    fetch,
+    fetch: fetch2,
     startTransport(send) {
       let started;
       const ready2 = new Promise((resolve5) => {
@@ -34375,12 +34685,12 @@ function decodeResponse(body, model, request3) {
   const score = probabilities && Object.hasOwn(probabilities, choice) ? probabilities[choice] : void 0;
   return typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 ? { kind: "answer", choice, score } : none("invalid-answer");
 }
-function createTypeSafe(fetch, now2, baseUrl = TYPESAFE_ORIGIN) {
+function createTypeSafe(fetch2, now2, baseUrl = TYPESAFE_ORIGIN) {
   async function send(key6, signal, path2, decode3, body) {
     if (signal.aborted) return none("timeout");
     let response;
     try {
-      response = await fetch(new URL(path2, baseUrl), {
+      response = await fetch2(new URL(path2, baseUrl), {
         method: body === void 0 ? "GET" : "POST",
         redirect: "error",
         signal,
@@ -34648,10 +34958,10 @@ function createJev(deps) {
     }
   }
   async function settle2(fn) {
-    for (let delay2 = 100; ; delay2 = Math.min(delay2 * 2, 5e3)) {
+    for (let delay3 = 100; ; delay3 = Math.min(delay3 * 2, 5e3)) {
       const result2 = await locked(fn, 1);
       if ("value" in result2) return result2.value;
-      await wait(delay2);
+      await wait(delay3);
     }
   }
   function track(operation2) {
@@ -34823,8 +35133,8 @@ function createJev(deps) {
               if (kind2 === "test") state.tests[flight.model] = { at: now2(), result: none(reply.reason) };
               if ("rejected" in reply && reply.rejected) state.rejected = true;
               if (kind2 !== "test") {
-                const delay2 = Math.max(MIN_REFRESH_WAIT, "retryAfter" in reply ? reply.retryAfter ?? 0 : 0);
-                state.retryAt = Math.max(state.retryAt, now2() + delay2);
+                const delay3 = Math.max(MIN_REFRESH_WAIT, "retryAfter" in reply ? reply.retryAfter ?? 0 : 0);
+                state.retryAt = Math.max(state.retryAt, now2() + delay3);
               }
             }
           }
@@ -34909,18 +35219,18 @@ function createJev(deps) {
       controllers.delete(controller);
     }
   }
-  function schedule(delay2 = 0) {
+  function schedule(delay3 = 0) {
     if (!scheduled || stopped || refreshing) return;
     if (tick !== void 0) clearTimer(tick);
     tick = timer(() => {
       tick = void 0;
       void runScheduler();
-    }, Math.min(delay2, 2147483647));
+    }, Math.min(delay3, 2147483647));
   }
   async function runScheduler() {
     if (refreshing || stopped || !scheduled) return;
     refreshing = true;
-    let delay2;
+    let delay3;
     try {
       const candidates = [];
       for (const project4 of await deps.projects()) {
@@ -34940,19 +35250,19 @@ function createJev(deps) {
         }
         return {};
       });
-      if ("issue" in result2) delay2 = result2.issue === "busy" ? SCHEDULER_CONTENTION_WAIT : MIN_REFRESH_WAIT;
+      if ("issue" in result2) delay3 = result2.issue === "busy" ? SCHEDULER_CONTENTION_WAIT : MIN_REFRESH_WAIT;
       else if (result2.value.project !== void 0) {
         const reply = await startFlight("auto", result2.value.project, result2.value.model, result2.value.generation);
-        delay2 = reply.result.kind === "busy" ? SCHEDULER_CONTENTION_WAIT : reply.result.kind === "state-unreadable" ? MIN_REFRESH_WAIT : 0;
-      } else delay2 = result2.value.delay;
+        delay3 = reply.result.kind === "busy" ? SCHEDULER_CONTENTION_WAIT : reply.result.kind === "state-unreadable" ? MIN_REFRESH_WAIT : 0;
+      } else delay3 = result2.value.delay;
     } catch {
-      delay2 = MIN_REFRESH_WAIT;
+      delay3 = MIN_REFRESH_WAIT;
     } finally {
       refreshing = false;
       if (settingsDirty) {
         settingsDirty = false;
         schedule();
-      } else if (delay2 !== void 0) schedule(delay2);
+      } else if (delay3 !== void 0) schedule(delay3);
     }
   }
   async function mutate(input4, action2, key6) {
@@ -35563,7 +35873,7 @@ ${prepared.detail}`,
         const panel = via === "panel" ? routeAction.safeParse(raw) : null;
         if (command?.success || panel?.success) return this.prepareIntakeRoute(command?.data, panel?.data);
       }
-      return this.prepareQueue(action2, raw);
+      return this.prepareQueue(action2, raw, via);
     }
     if ((via === "cli" || this.deps.queue) && rawGateAction(action2)) {
       throw new ApprovalError("GRANT_FORBIDDEN");
@@ -35720,7 +36030,7 @@ ${prepared.detail}`,
     };
     return this.preparedQueueAction("routeCard", payload, source?.card.title ?? snapshot.item.title, await this.deps.queue.journal.operationId());
   }
-  async prepareQueue(action2, raw) {
+  async prepareQueue(action2, raw, via) {
     const queue = this.deps.queue;
     const parsed = queueSchemas[action2].safeParse(raw);
     if (!parsed.success) throw new ApprovalActionRefused("unsupported", "Review the card and submit a valid owner request.");
@@ -35740,6 +36050,22 @@ ${prepared.detail}`,
       const ref = { cardId, revision };
       const source = await queue.reads.resolve(selector3, cardId);
       target5 = source?.card.title ?? cardId;
+      if (source && "ui" in source) {
+        if (via !== "panel" || !queue.ui?.panelOnly || action2 !== "approveCard" && action2 !== "sendBackCard") {
+          throw new ApprovalError("GRANT_FORBIDDEN");
+        }
+        const note = action2 === "sendBackCard" ? input4.note : "";
+        const perform = prepareUiAction(source, ref, action2 === "approveCard" ? "approve" : "send-back", note, operationId, queue.ui);
+        return {
+          action: action2,
+          operationId,
+          projectId: source.card.project.id,
+          target: target5,
+          queueAction: true,
+          perform,
+          detail: canonicalJson({ operationId, ...ref, action: action2, note })
+        };
+      }
       switch (action2) {
         case "approveCard":
           payload = prepareGateAction(source, ref, "approve");
@@ -36051,22 +36377,1278 @@ function skillsView(scan, project4) {
     }
   }
   const known = new Set(scan.entries.filter(({ kind: kind2 }) => kind2 !== "mcp").map(({ name: name3 }) => skillNameKey(name3)));
-  const entries = [...scan.entries];
+  const entries2 = [...scan.entries];
   for (const { name: name3, kind: kind2 } of problems) {
     if (kind2 !== "skill") continue;
     const key6 = skillNameKey(name3);
     if (known.has(key6)) continue;
     known.add(key6);
-    entries.push({ name: name3, kind: "skill", source: "", agents: [] });
+    entries2.push({ name: name3, kind: "skill", source: "", agents: [] });
   }
-  return { scan, entries, givenTo, problems };
+  return { scan, entries: entries2, givenTo, problems };
+}
+
+// src/worker/evidence.ts
+import { execFile as execFile5 } from "node:child_process";
+import { createHash as createHash8, randomUUID as randomUUID10 } from "node:crypto";
+
+// src/worker/app-under-test.ts
+import { randomUUID as randomUUID9 } from "node:crypto";
+import { mkdir as mkdir6, readFile as readFile11, readdir as readdir7, realpath as realpath6, unlink as unlink5, writeFile as writeFile3 } from "node:fs/promises";
+import { join as join19 } from "node:path";
+import { setTimeout as delay2 } from "node:timers/promises";
+import { isDeepStrictEqual as isDeepStrictEqual6 } from "node:util";
+var uiReceiptSchema = external_exports.strictObject({
+  claim: uiClaimSchema,
+  phase: external_exports.enum(["prepared", "dispatching", "running", "stopping", "finished"]),
+  handle: commandHandleSchema.optional(),
+  incarnation: external_exports.string().min(1).optional()
+});
+var lockSchema = external_exports.strictObject({
+  projectId: external_exports.string(),
+  runId: external_exports.string(),
+  agentId: external_exports.string(),
+  worktree: external_exports.string(),
+  since: external_exports.iso.datetime(),
+  address: external_exports.string(),
+  command: external_exports.string(),
+  generation: external_exports.uuid(),
+  itemId: external_exports.string().nullable(),
+  appReceipt: uiReceiptSchema.optional(),
+  started: external_exports.iso.datetime().optional(),
+  stopped: external_exports.iso.datetime().optional(),
+  failure: external_exports.strictObject({ reason: external_exports.enum(["busy", "exited", "timeout", "no-start"]), at: external_exports.iso.datetime() }).optional()
+});
+async function probeApp(address) {
+  try {
+    const response = await fetch(address, { signal: AbortSignal.timeout(900), redirect: "manual" });
+    await response.body?.cancel();
+    return true;
+  } catch {
+    return false;
+  }
+}
+function uiContext(claim2) {
+  const { projectId: projectId3, runId: runId2, commandId, invocationId } = claim2;
+  return { projectId: projectId3, runId: runId2, commandId, invocationId, trigger: "uitest", actor: "conductor", resultPolicy: "exit-only" };
+}
+async function reconcileUiReceipt({ journal }, receipt3) {
+  const { claim: claim2, handle } = receipt3;
+  const row3 = (await journal.executions()).find((entry) => entry.context.invocationId === claim2.invocationId);
+  if (!row3) {
+    if (receipt3.phase === "prepared" && !handle) return "unlaunched";
+    throw new Error("UI command reservation is missing.");
+  }
+  if (!isDeepStrictEqual6(row3.context, uiContext(claim2)) || !isDeepStrictEqual6(row3.claim, claim2) || row3.uncertain || handle && !isDeepStrictEqual6(handle, row3.handle)) throw new Error("UI command receipt mismatch.");
+  if (row3.phase === "prepared" && !row3.dispatching && !row3.handle && !handle && receipt3.phase === "prepared") return "unlaunched";
+  if (!row3.handle || !isDeepStrictEqual6(row3.handle.context, row3.context) || row3.phase !== "accepted") throw new Error("UI command dispatch is unconfirmed.");
+  return row3.handle;
+}
+async function stopUiReceipt(deps, receipt3, save) {
+  if (receipt3.phase !== "finished") {
+    const handle = await reconcileUiReceipt(deps, receipt3);
+    if (handle !== "unlaunched") {
+      const status = await deps.commandRunner.inspectUi(handle, receipt3.claim.worktree, receipt3.incarnation);
+      receipt3 = { ...receipt3, phase: "stopping", handle, incarnation: status.state === "owned" ? status.incarnation : receipt3.incarnation };
+      await save(receipt3);
+      if (status.state === "owned") {
+        if (!await deps.commandRunner.tryClose(handle) || (await deps.commandRunner.inspectUi(handle, receipt3.claim.worktree, receipt3.incarnation)).state !== "gone") {
+          throw new Error("UI command stop is unconfirmed.");
+        }
+      }
+    }
+    receipt3 = { ...receipt3, phase: "finished" };
+    await save(receipt3);
+  }
+  await deps.journal.releaseUi(receipt3.claim, receipt3.handle);
+}
+function createAppUnderTest(deps) {
+  const { store: store2, commandRunner, eventLog, clock: clock2, probe } = deps;
+  const directory4 = join19(store2.dir, "uitest-lock");
+  const ready2 = /* @__PURE__ */ new Set();
+  const pending = /* @__PURE__ */ new Map();
+  const jobs = /* @__PURE__ */ new Map();
+  const now2 = () => new Date(clock2()).toISOString();
+  function path2(projectId3) {
+    if (!projectId3 || /[\\/\0]/.test(projectId3)) throw new Error("Invalid project id.");
+    return join19(directory4, `${projectId3}.json`);
+  }
+  function save(lock) {
+    return writeAtomic(path2(lock.projectId), JSON.stringify(lock), void 0, true);
+  }
+  async function load(projectId3) {
+    try {
+      const lock = lockSchema.parse(JSON.parse(await readFile11(path2(projectId3), "utf8")));
+      const claim2 = lock.appReceipt?.claim;
+      if (lock.projectId !== projectId3 || claim2 && (claim2.projectId !== projectId3 || claim2.runId !== lock.runId || claim2.worktree !== lock.worktree || claim2.commandId !== lock.command || claim2.purpose.type !== "app" || claim2.purpose.generation !== lock.generation)) throw new Error("UI lock identity mismatch.");
+      return lock;
+    } catch (error62) {
+      if (error62.code === "ENOENT") return null;
+      throw error62;
+    }
+  }
+  async function serial(projectId3, work) {
+    const next = (jobs.get(projectId3) ?? Promise.resolve()).then(work, work);
+    jobs.set(projectId3, next);
+    try {
+      return await next;
+    } finally {
+      if (jobs.get(projectId3) === next) jobs.delete(projectId3);
+    }
+  }
+  async function events(lock) {
+    const { projectId: projectId3, runId: runId2, itemId, generation: generation2 } = lock;
+    const common3 = { projectId: projectId3, runId: runId2, itemId, kind: "conductor", actor: "conductor" };
+    if (lock.started) await eventLog.recordOnce(`app-started:${generation2}`, { ...common3, action: "app-started", text: "App started" }, lock.started);
+    if (lock.failure) {
+      const probeFailure = lock.failure.reason === "timeout" && (lock.started || !lock.command);
+      const operationId = probeFailure ? `app-failed:${generation2}:${lock.failure.at}` : `app-failed:${generation2}`;
+      await eventLog.recordOnce(operationId, {
+        ...common3,
+        action: "app-failed",
+        text: probeFailure ? "App did not respond" : "App failed to start",
+        data: { reason: lock.failure.reason }
+      }, lock.failure.at);
+    }
+    if (lock.stopped) await eventLog.recordOnce(`app-stopped:${generation2}`, { ...common3, action: "app-stopped", text: "App stopped" }, lock.stopped);
+  }
+  async function stop(lock) {
+    ready2.delete(lock.runId);
+    if (lock.appReceipt) {
+      await stopUiReceipt(deps, lock.appReceipt, async (receipt3) => {
+        lock.appReceipt = receipt3;
+        await save(lock);
+      });
+      if (lock.started && !lock.stopped) {
+        lock.stopped = now2();
+        await save(lock);
+      }
+    }
+    await events(lock);
+  }
+  async function fail3(lock, reason2) {
+    lock.failure ??= { reason: reason2, at: now2() };
+    await save(lock);
+    await stop(lock);
+    return { state: "failed", reason: lock.failure.reason };
+  }
+  async function active(runId2) {
+    const run = store2.get(runId2);
+    if (!run) throw new Error("Cannot verify UI lock holder.");
+    return run.status === "active" && !await deps.closed(run) ? run : null;
+  }
+  async function acquire(projectId3, runId2, agentId3) {
+    const run = await active(runId2);
+    const lead = run && store2.lead(run.leadAgentId);
+    if (!run || run.stop || !lead || (run.projectId ?? lead.projectId) !== projectId3) throw new Error("UI run is inactive or its project changed.");
+    let lock = await load(projectId3);
+    if (lock && lock.runId !== runId2) return { state: "waiting", holder: lock.runId };
+    const { root, app } = await deps.settings(projectId3);
+    const worktree = await realpath6(lead.path);
+    if (!lock) {
+      await mkdir6(directory4, { recursive: true, mode: 448 });
+      lock = {
+        projectId: projectId3,
+        runId: runId2,
+        agentId: agentId3 ?? run.leadAgentId,
+        worktree,
+        address: app.address,
+        command: app.start,
+        generation: randomUUID9(),
+        since: now2(),
+        itemId: run.itemId ?? null
+      };
+      await writeFile3(path2(projectId3), JSON.stringify(lock), { flag: "wx", mode: 384, flush: true });
+      await syncDirectory(directory4);
+    }
+    const holder = lock;
+    if (holder.worktree !== worktree || holder.address !== app.address || holder.command !== app.start) throw new Error("UI app configuration changed.");
+    if (agentId3 && agentId3 !== holder.agentId) {
+      holder.agentId = agentId3;
+      await save(holder);
+    }
+    if (holder.failure) {
+      const probeOnly = holder.failure.reason === "timeout" && (!app.start || holder.started && !holder.stopped && holder.appReceipt?.phase === "running");
+      if (!probeOnly) return fail3(holder, holder.failure.reason);
+      await events(holder);
+      delete holder.failure;
+      await save(holder);
+    }
+    if (!app.address) return { state: "not-managed" };
+    const saveReceipt = async (receipt3) => {
+      holder.appReceipt = receipt3;
+      await save(holder);
+    };
+    if (app.start) {
+      if (holder.appReceipt) {
+        const receipt3 = holder.appReceipt;
+        if (receipt3.phase === "stopping" || receipt3.phase === "finished") throw new Error("UI app cleanup pending.");
+        const handle = await reconcileUiReceipt(deps, receipt3);
+        if (handle === "unlaunched") {
+          await deps.journal.releaseUi(receipt3.claim);
+          delete holder.appReceipt;
+          await save(holder);
+        } else if (!receipt3.handle) await saveReceipt({ ...receipt3, phase: "running", handle });
+      }
+      if (!holder.appReceipt) {
+        if (await probe(app.address)) return fail3(holder, "busy");
+        const claim2 = {
+          kind: "uitest",
+          projectId: projectId3,
+          runId: runId2,
+          worktree,
+          commandId: app.start,
+          invocationId: randomUUID9(),
+          purpose: { type: "app", generation: holder.generation }
+        };
+        await saveReceipt({ claim: claim2, phase: "prepared" });
+        try {
+          const handle = await commandRunner.start({
+            path: worktree,
+            projectRoot: root,
+            workstream: run.workstream,
+            commandId: app.start,
+            context: uiContext(claim2),
+            claim: claim2,
+            beforeLaunch: async () => {
+              const current = await active(runId2);
+              if (!current || current.stop) return false;
+              await saveReceipt({ claim: claim2, phase: "dispatching" });
+              return true;
+            }
+          });
+          await saveReceipt({ claim: claim2, phase: "running", handle });
+        } catch (error62) {
+          const rows = await deps.journal.executions();
+          if (rows.some((row3) => row3.context.invocationId === claim2.invocationId && row3.dispatching)) throw error62;
+          await saveReceipt({ claim: claim2, phase: "prepared" });
+          return fail3(holder, "no-start");
+        }
+      }
+    }
+    const deadline = clock2() + app.waitSeconds * 1e3;
+    for (; ; ) {
+      const current = await active(runId2);
+      if (!current || current.stop) throw new Error("UI stage closed during startup.");
+      const responds = await probe(app.address);
+      if (!responds || clock2() > deadline) ready2.delete(runId2);
+      const receipt3 = holder.appReceipt;
+      if (receipt3) {
+        const handle = await reconcileUiReceipt(deps, receipt3);
+        if (handle === "unlaunched") throw new Error("Missing app dispatch.");
+        const status = await commandRunner.inspectUi(handle, worktree, receipt3.incarnation);
+        if (status.state === "gone" || status.exitCode !== null) return fail3(holder, "exited");
+        if (!receipt3.incarnation) await saveReceipt({ ...receipt3, incarnation: status.incarnation });
+      }
+      if (responds && clock2() <= deadline) {
+        if (receipt3 && !holder.started) {
+          holder.started = now2();
+          await save(holder);
+        }
+        await events(holder);
+        return { state: "ready", managed: !!receipt3 };
+      }
+      if (clock2() >= deadline) {
+        if (!holder.started) return fail3(holder, "timeout");
+        holder.failure = { reason: "timeout", at: now2() };
+        await save(holder);
+        await events(holder);
+        return { state: "failed", reason: "timeout" };
+      }
+      await (deps.sleep ?? delay2)(Math.min(1e3, deadline - clock2()));
+    }
+  }
+  async function ensure(projectId3, runId2, agentId3) {
+    pending.set(runId2, projectId3);
+    return serial(projectId3, async () => {
+      try {
+        const status = await acquire(projectId3, runId2, agentId3);
+        if (status.state === "not-managed" || status.state === "ready") ready2.add(runId2);
+        else ready2.delete(runId2);
+        return status;
+      } catch (error62) {
+        ready2.delete(runId2);
+        throw error62;
+      }
+    });
+  }
+  async function release(projectId3, runId2) {
+    pending.delete(runId2);
+    ready2.delete(runId2);
+    await serial(projectId3, async () => {
+      const lock = await load(projectId3);
+      if (!lock || lock.runId !== runId2) return;
+      const current = store2.get(runId2);
+      if (!current || uiPending(current)) throw new Error("UI check cleanup pending.");
+      await stop(lock);
+      await unlink5(path2(projectId3));
+      await syncDirectory(directory4);
+    });
+  }
+  async function poll() {
+    const names = await readdir7(directory4).catch((error62) => {
+      if (error62.code === "ENOENT") return [];
+      throw error62;
+    });
+    const projects = new Set(pending.values());
+    for (const name3 of names) if (name3.endsWith(".json")) projects.add(name3.slice(0, -5));
+    await Promise.all([...projects].map(async (projectId3) => {
+      try {
+        const holder = await load(projectId3);
+        if (holder) {
+          if (!await active(holder.runId)) await release(projectId3, holder.runId);
+          else pending.set(holder.runId, projectId3);
+        }
+      } catch (error62) {
+        deps.log(`UI testing blocked for project ${projectId3}: ${String(error62)}`);
+        return;
+      }
+      for (const [runId2, project4] of pending) {
+        if (project4 !== projectId3) continue;
+        try {
+          if (!await active(runId2)) {
+            pending.delete(runId2);
+            continue;
+          }
+          const wasReady = ready2.has(runId2);
+          await ensure(projectId3, runId2);
+          if (!wasReady && ready2.has(runId2)) await deps.resume(runId2);
+        } catch (error62) {
+          deps.log(`UI testing blocked for ${runId2}: ${String(error62)}`);
+        }
+      }
+    }));
+  }
+  return { ensure, ready: (runId2) => ready2.has(runId2), release, poll };
+}
+
+// src/worker/evidence.ts
+import { constants as constants7 } from "node:fs";
+import { lstat as lstat5, mkdir as mkdir7, mkdtemp, open as open7, readdir as readdir8, realpath as realpath8, rm, stat as stat3, writeFile as writeFile4 } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute as isAbsolute7, join as join21, relative as relative6 } from "node:path";
+import { promisify as promisify4 } from "node:util";
+
+// src/worker/project-protection-lock.ts
+import { createHash as createHash7 } from "node:crypto";
+import { realpath as realpath7 } from "node:fs/promises";
+import { isAbsolute as isAbsolute6, join as join20 } from "node:path";
+async function projectKey(root) {
+  if (!isAbsolute6(root)) throw new Error("Project root must be an absolute path.");
+  const canonical = await realpath7(root);
+  return createHash7("sha256").update(canonical).digest("hex");
+}
+async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
+  const key6 = await projectKey(root);
+  return acquireWorkLock(join20(stateRoot, `project-protection-${key6}`), { ...options, stateRoot });
+}
+
+// src/worker/evidence.ts
+var execute = promisify4(execFile5);
+var readFlags = constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK;
+var thumbnailBytes = (512 * 1024 - 1024) * 3 / 4;
+var itemSchema = external_exports.object({
+  id: external_exports.string().regex(/^E[1-9]\d*$/),
+  label: external_exports.string(),
+  step: external_exports.number().nullable(),
+  failed: external_exports.boolean(),
+  check: external_exports.number().int().positive(),
+  kind: external_exports.enum(["image", "recording"]),
+  bytes: external_exports.number().int().positive(),
+  sha256: external_exports.string().regex(/^[a-f0-9]{64}$/),
+  name: external_exports.string(),
+  addedAt: external_exports.string(),
+  seconds: external_exports.number().positive().optional(),
+  taskId: external_exports.string(),
+  role: external_exports.string()
+});
+var indexSchema = external_exports.object({
+  version: external_exports.literal(1),
+  projectId: external_exports.string().min(1),
+  runId: external_exports.string(),
+  items: external_exports.array(itemSchema).max(RUN_MAX_ITEMS)
+});
+async function directory(path2, create) {
+  if (create) await mkdir7(path2, { mode: 448 }).catch((error62) => {
+    if (error62.code !== "EEXIST") throw error62;
+  });
+  const info = await lstat5(path2);
+  if (!info.isDirectory()) throw new Error("Unsafe evidence directory.");
+}
+async function verifiedFile(path2, roots, max) {
+  if (!isAbsolute7(path2)) throw new Error("Evidence needs an absolute path.");
+  const before = await lstat5(path2, { bigint: true });
+  if (before.isSymbolicLink()) throw new Error("Evidence cannot be a symbolic link.");
+  if (!before.isFile()) throw new Error("Evidence must be a regular file.");
+  const canonical = await realpath8(path2);
+  if (!roots.some((root) => {
+    const part = relative6(root, canonical);
+    return part && part !== ".." && !part.startsWith("../") && !isAbsolute7(part);
+  })) throw new Error("Evidence is outside the allowed folders.");
+  const file2 = await open7(path2, readFlags);
+  try {
+    const opened = await file2.stat({ bigint: true });
+    const current = await stat3(canonical, { bigint: true });
+    if (!opened.isFile() || [before, current].some((s) => s.dev !== opened.dev || s.ino !== opened.ino) || await realpath8(path2) !== canonical || await realpath8(canonical) !== canonical) throw new Error("Evidence file changed while opening.");
+    const size = Number(opened.size);
+    if (size > max) throw new Error("File exceeds the evidence size limit.");
+    const bytes = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await file2.read(bytes, offset, size - offset, offset);
+      if (!bytesRead) throw new Error("Evidence file changed while reading.");
+      offset += bytesRead;
+    }
+    if ((await file2.stat({ bigint: true })).mtimeNs !== opened.mtimeNs) throw new Error("Evidence file changed while reading.");
+    return bytes;
+  } finally {
+    await file2.close();
+  }
+}
+function describeEvidence(record3, attempt, role2) {
+  const { projectId: projectId3, taskId, check: check2, settings } = attempt;
+  if (record3 && record3.projectId !== projectId3) throw new Error("Evidence project mismatch.");
+  const rows = record3?.items.filter((item2) => item2.taskId === taskId && item2.check === check2) ?? [];
+  const failed = rows.some((item2) => item2.failed);
+  const source = testerSource(role2, settings);
+  if (!source) return { view: null, failed };
+  const images = rows.filter((item2) => item2.kind === "image");
+  const show = settings.evidence.onApproval;
+  const clip2 = show && RECORDING_AVAILABLE && settings.evidence.recording && rows.find((item2) => item2.kind === "recording" && item2.failed);
+  const view = {
+    items: show ? images.map(({ id: id11, label, step: step2, failed: failed2, check: check3 }) => ({ id: id11, label, step: step2, failed: failed2, check: check3 })) : [],
+    total: images.length,
+    source,
+    recording: clip2 && clip2.seconds ? { id: clip2.id, seconds: clip2.seconds } : null,
+    failedStep: show ? rows.find((item2) => item2.failed && item2.step !== null)?.step ?? null : null
+  };
+  return { view, failed };
+}
+function createEvidenceStore({ root, clock: clock2, log }) {
+  const base2 = join21(root, "evidence");
+  const queues4 = /* @__PURE__ */ new Map();
+  async function serial(runId2, fn) {
+    const next = (queues4.get(runId2) ?? Promise.resolve()).then(fn, fn);
+    queues4.set(runId2, next);
+    try {
+      return await next;
+    } finally {
+      if (queues4.get(runId2) === next) queues4.delete(runId2);
+    }
+  }
+  async function folder(runId2, create = false) {
+    if (!REOPEN_RUN_ID.test(runId2)) throw new Error("Invalid evidence run id.");
+    await directory(base2, create);
+    const path2 = join21(base2, runId2);
+    await directory(path2, create);
+    return path2;
+  }
+  async function index(runId2) {
+    try {
+      const dir = await folder(runId2);
+      const bytes = await verifiedFile(join21(dir, "index.json"), [await realpath8(dir)], 1024 * 1024);
+      const result2 = indexSchema.parse(JSON.parse(bytes.toString("utf8")));
+      if (result2.runId !== runId2 || result2.items.some((item2, i) => item2.id !== `E${i + 1}` || !/^E[1-9]\d*\.(png|jpg|webp|mp4|mov|webm)$/.test(item2.name) || !item2.name.startsWith(`${item2.id}.`))) {
+        throw new Error("Invalid evidence index.");
+      }
+      return result2;
+    } catch (error62) {
+      if (error62.code === "ENOENT") return null;
+      throw error62;
+    }
+  }
+  async function list(runId2) {
+    return (await index(runId2))?.items ?? [];
+  }
+  async function stage(input4, worktree) {
+    const parsed = evidenceInput.parse(input4);
+    if (parsed.action !== "add") throw new Error("Expected evidence add.");
+    const roots = await Promise.all([realpath8(worktree), realpath8(tmpdir())]);
+    const bytes = await verifiedFile(parsed.file, roots, RECORDING_MAX_BYTES);
+    const { kind: kind2, ext } = checkEvidenceFile(bytes, bytes.length, parsed.file);
+    if (kind2 === "recording" && parsed.seconds === void 0) throw new Error("Recordings require --seconds.");
+    if (kind2 === "image" && parsed.seconds !== void 0) throw new Error("Use --seconds only for recordings.");
+    const sha256 = createHash8("sha256").update(bytes).digest("hex");
+    let thumbnail;
+    if (kind2 === "image") {
+      let staging;
+      try {
+        staging = await mkdtemp(join21(root, "evidence-stage-"));
+        const source = join21(staging, `source.${ext}`);
+        const target5 = join21(staging, "thumb.jpg");
+        await writeFile4(source, bytes, { mode: 384, flag: "wx" });
+        await execute("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", source, "--out", target5], { timeout: 1e4 });
+        thumbnail = await verifiedFile(target5, [await realpath8(staging)], thumbnailBytes);
+      } catch {
+        log("Evidence thumbnail unavailable; keeping the original.");
+      } finally {
+        if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {
+          throw new Error("Could not clean up temporary evidence.");
+        });
+      }
+    }
+    return (attempt) => serial(attempt.runId, async () => {
+      const { projectId: projectId3, runId: runId2, taskId, check: check2, role: role2, settings } = attempt;
+      if (attempt.worktree !== worktree) throw new Error("Evidence worktree changed.");
+      if (kind2 === "recording" && (!RECORDING_AVAILABLE || !settings.evidence.recording)) throw new Error("Recording is disabled.");
+      const record3 = await index(runId2) ?? { version: 1, projectId: projectId3, runId: runId2, items: [] };
+      if (record3.projectId !== projectId3) throw new Error("Evidence project mismatch.");
+      const prior = record3.items.find((item3) => item3.taskId === taskId && item3.check === check2 && item3.sha256 === sha256 && item3.label === parsed.label);
+      if (prior) return prior;
+      if (record3.items.length >= RUN_MAX_ITEMS) throw new Error("This run already has 60 pieces of evidence. Keep the failed ones.");
+      if (record3.items.reduce((n, item3) => n + item3.bytes, bytes.length) > RUN_MAX_BYTES) throw new Error("This run would exceed 200 MB of evidence. Keep the failed ones.");
+      const dir = await folder(runId2, true);
+      const id11 = `E${record3.items.length + 1}`;
+      for (const name4 of await readdir8(dir)) {
+        if (name4.startsWith(`${id11}.`)) await rm(join21(dir, name4));
+      }
+      const name3 = `${id11}.${ext}`;
+      const path2 = join21(dir, name3);
+      await writeFile4(path2, bytes, { mode: 384, flag: "wx", flush: true });
+      if (thumbnail) await writeFile4(join21(dir, `${id11}.thumb.jpg`), thumbnail, { mode: 384, flag: "wx", flush: true });
+      const item2 = {
+        id: id11,
+        taskId,
+        check: check2,
+        role: role2,
+        label: parsed.label,
+        step: parsed.step ?? null,
+        failed: parsed.failed ?? false,
+        kind: kind2,
+        bytes: bytes.length,
+        sha256,
+        name: name3,
+        addedAt: clock2().toISOString(),
+        seconds: parsed.seconds
+      };
+      record3.items.push(item2);
+      await writeAtomic(join21(dir, "index.json"), JSON.stringify(record3), void 0, true);
+      return item2;
+    });
+  }
+  async function add(attempt, input4) {
+    return (await stage(input4, attempt.worktree))(attempt);
+  }
+  async function view(attempt, role2) {
+    return describeEvidence(await index(attempt.runId), attempt, role2).view;
+  }
+  async function read(runId2, id11, thumbnail = false) {
+    const item2 = (await list(runId2)).find((item3) => item3.id === id11);
+    if (!item2 || thumbnail && item2.kind !== "image") throw new Error("Unknown evidence id.");
+    const dir = await folder(runId2);
+    const roots = [await realpath8(dir)];
+    if (thumbnail) {
+      try {
+        return await verifiedFile(join21(dir, `${id11}.thumb.jpg`), roots, thumbnailBytes);
+      } catch (error62) {
+        if (error62.code !== "ENOENT") throw error62;
+        if (item2.bytes > thumbnailBytes) throw new Error("too-large");
+      }
+    }
+    return verifiedFile(join21(dir, item2.name), roots, thumbnail ? thumbnailBytes : RECORDING_MAX_BYTES);
+  }
+  function removeRun(runId2) {
+    return serial(runId2, async () => {
+      try {
+        await rm(await folder(runId2), { recursive: true });
+      } catch (error62) {
+        if (error62.code !== "ENOENT") throw error62;
+      }
+    });
+  }
+  return { add, stage, index, list, view, read, removeRun };
+}
+var deletionSchema = external_exports.strictObject({
+  operationId: external_exports.uuid(),
+  at: external_exports.iso.datetime(),
+  event: external_exports.strictObject({
+    projectId: external_exports.string().min(1),
+    runId: external_exports.string().regex(REOPEN_RUN_ID),
+    itemId: external_exports.string().nullish(),
+    kind: external_exports.literal("conductor"),
+    actor: external_exports.literal("conductor"),
+    action: external_exports.literal("evidence-deleted"),
+    text: external_exports.string(),
+    data: external_exports.strictObject({ count: external_exports.number().int().nonnegative(), period: external_exports.enum(["30", "90"]) })
+  })
+});
+async function entries(path2) {
+  try {
+    await directory(path2, false);
+    return await readdir8(path2);
+  } catch (error62) {
+    if (error62.code === "ENOENT") return [];
+    throw error62;
+  }
+}
+function createEvidenceSweeper(deps) {
+  const { store: store2, evidence: evidence2 } = deps;
+  const base2 = join21(store2.dir, "evidence");
+  const journal = join21(store2.dir, "evidence-deletions");
+  const path2 = (id11) => join21(journal, `${id11}.json`);
+  const blocked = (id11, error62) => deps.log(`Evidence cleanup blocked for ${id11}: ${String(error62)}`);
+  async function pending(id11) {
+    const bytes = await verifiedFile(path2(id11), [await realpath8(journal)], 16384);
+    const intent = deletionSchema.parse(JSON.parse(bytes.toString("utf8")));
+    if (intent.event.runId !== id11) throw new Error("Deletion identity mismatch.");
+    return intent;
+  }
+  async function publish(intent) {
+    await deps.eventLog.recordOnce(intent.operationId, intent.event, intent.at);
+    await rm(path2(intent.event.runId));
+  }
+  async function consider(runId2, projectId3, root, at3, estimate, prior) {
+    return store2.withEvidenceRun(runId2, async (run) => {
+      const dir = join21(base2, runId2);
+      await directory(base2, false);
+      await directory(dir, false);
+      const index = await evidence2.index(runId2);
+      if (run?.projectId && run.projectId !== projectId3 || index && index.projectId !== projectId3) throw new Error("Evidence project changed.");
+      if (!index && !prior) throw new Error("Missing evidence index.");
+      const period = await deps.period(root);
+      if (!period || period === "keep" || !planEvidenceSweep(run, (await lstat5(dir)).mtimeMs, period, Date.parse(at3))) {
+        if (prior && !estimate) await rm(path2(runId2));
+        return;
+      }
+      const impact = { bytes: 0, files: 0, runs: 1 };
+      for (const name3 of await readdir8(dir)) {
+        const info = await lstat5(join21(dir, name3));
+        if (!info.isFile()) throw new Error("Unsafe evidence file.");
+        impact.bytes += info.size;
+        impact.files++;
+      }
+      if (estimate) return { impact };
+      const count2 = index?.items.length ?? prior.event.data.count;
+      let intent = prior;
+      if (!intent || intent.event.data.period !== period || intent.event.data.count !== count2) {
+        intent = { operationId: randomUUID10(), at: at3, event: {
+          projectId: projectId3,
+          runId: runId2,
+          itemId: run?.itemId ?? prior?.event.itemId,
+          kind: "conductor",
+          actor: "conductor",
+          action: "evidence-deleted",
+          text: `Deleted ${count2} screenshots and recordings of ${runId2}`,
+          data: { count: count2, period }
+        } };
+        await directory(journal, true);
+        await writeAtomic(path2(runId2), JSON.stringify(intent), void 0, true);
+      }
+      await evidence2.removeRun(runId2);
+      return { impact, intent };
+    });
+  }
+  async function scan(at3, mode, selector3) {
+    const total = { bytes: 0, files: 0, runs: 0 };
+    const project4 = selector3 && await deps.project(selector3);
+    const folders = new Set((await entries(base2)).filter((id11) => REOPEN_RUN_ID.test(id11)));
+    const intents = new Set((await entries(journal)).filter((name3) => name3.endsWith(".json") && REOPEN_RUN_ID.test(name3.slice(0, -5))).map((name3) => name3.slice(0, -5)));
+    if (mode !== "estimate") for (const id11 of intents) {
+      if (!folders.has(id11)) {
+        try {
+          await publish(await pending(id11));
+        } catch (error62) {
+          blocked(id11, error62);
+        }
+      }
+    }
+    for (const id11 of folders) {
+      if (mode === "recover" && !intents.has(id11)) continue;
+      try {
+        const prior = intents.has(id11) ? await pending(id11) : void 0;
+        const projectId3 = prior?.event.projectId ?? (await evidence2.index(id11))?.projectId;
+        if (!projectId3) throw new Error("Unknown evidence project.");
+        if (project4 && project4.projectId !== projectId3) continue;
+        const resolved = project4 ?? await deps.project({ projectId: projectId3 });
+        if (resolved.projectId !== projectId3) throw new Error("Project identity changed.");
+        const estimate = mode === "estimate";
+        const lock = estimate ? null : await acquireProjectProtectionLock(deps.stateRoot, resolved.root);
+        let result2;
+        try {
+          result2 = await consider(id11, projectId3, resolved.root, at3, estimate, prior);
+        } finally {
+          await lock?.release();
+        }
+        if (!result2) continue;
+        total.bytes += result2.impact.bytes;
+        total.files += result2.impact.files;
+        total.runs++;
+        if (result2.intent) await publish(result2.intent);
+      } catch (error62) {
+        blocked(id11, error62);
+      }
+    }
+    return total;
+  }
+  return {
+    name: "evidence",
+    estimate: (selector3) => scan(deps.clock(), "estimate", selector3),
+    run: (now2) => scan(now2, "run"),
+    recover: () => scan(deps.clock(), "recover")
+  };
+}
+var matches = (source) => (row3) => row3.taskId === source.taskId && row3.check === source.check;
+var answered = "This check was already answered.";
+function replaceTask(run, task) {
+  return { ...run, tasks: run.tasks.map((row3) => row3.id === task.id ? task : row3) };
+}
+function withAttempt(run, attempt) {
+  const ledger = uiLedger(run);
+  return { ...run, uiLedger: { ...ledger, attempts: [...ledger.attempts.filter((row3) => !matches(attempt)(row3)), attempt] } };
+}
+function openCheck(run, source) {
+  const task = taskOf(run, source.taskId);
+  if (run.status !== "active" || run.stop || task?.uiRetiring || task?.uiCheck?.state !== "waiting" || task.uiCheck.check !== source.check || task.uiCheck.resolutionGeneration + 1 !== source.resolutionGeneration) return;
+  return task;
+}
+function createUiCheck(deps) {
+  const { store: store2, evidence: evidence2, commandRunner, journal, app, clock: clock2 } = deps;
+  const now2 = () => new Date(clock2()).toISOString();
+  const running = /* @__PURE__ */ new Map();
+  const launching = /* @__PURE__ */ new Set();
+  const timers = /* @__PURE__ */ new Map();
+  const failures = /* @__PURE__ */ new Map();
+  let stopped = false;
+  function project4(run) {
+    const id11 = run.projectId ?? store2.lead(run.leadAgentId)?.projectId;
+    if (!id11) throw new Error("Missing UI project.");
+    return id11;
+  }
+  function selected2(run, role2) {
+    return store2.lead(run.leadAgentId)?.team.roles.find((row3) => row3.name.toLowerCase() === role2.toLowerCase());
+  }
+  async function items(runId2, source) {
+    return (await evidence2.list(runId2)).filter(matches(source));
+  }
+  async function flush(runId2) {
+    const pending = store2.get(runId2)?.uiLedger?.outbox ?? [];
+    for (const { operationId, event, at: at3 } of pending) {
+      await deps.eventLog.recordOnce(operationId, event, at3);
+      await store2.mutate(runId2, (current) => {
+        const ledger = uiLedger(current);
+        if (!ledger.outbox.some((entry) => entry.operationId === operationId)) return current;
+        return { ...current, uiLedger: { ...ledger, outbox: ledger.outbox.filter((entry) => entry.operationId !== operationId) } };
+      }, { trace: false, stopOperationId: store2.get(runId2)?.stop?.operationId });
+    }
+  }
+  async function settle2(runId2, source, answer, note, expectedRevision) {
+    let committed = false;
+    const saved = await store2.mutate(runId2, async (run) => {
+      const ledger = uiLedger(run);
+      const prior = ledger.resolutions.find((row3) => row3.operationId === answer.operationId);
+      if (prior) {
+        if (prior.taskId !== source.taskId || prior.actor !== answer.actor) throw new Error(answered);
+        return run;
+      }
+      const task = openCheck(run, source);
+      const hold = task?.uiCheck;
+      if (!task || !hold || (answer.actor === "user" ? hold.effective !== "send-to-owner" && hold.effective !== "escalate" : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
+      if (answer.actor === "user" && expectedRevision !== uiRevision(runId2, task.id, hold)) {
+        throw new Error("The UI check changed. Review the card again.");
+      }
+      const rows = await items(runId2, source);
+      if (answer.actor === "conductor" && rows.some((row3) => row3.failed)) return run;
+      const at3 = now2();
+      const resolutionId = randomUUID10();
+      const resolution2 = { ...source, ...answer, resolutionId, original: task };
+      const pass = answer.verdict === "pass";
+      const auto = answer.actor === "conductor";
+      const jev2 = answer.actor === "jev";
+      const text3 = auto ? `UI check passed by ${note}` : `UI check ${pass ? "passed" : "sent back"}${jev2 ? " by Jev" : ""}`;
+      const data = { ...source, resolutionId, screenshotCount: rows.filter((row3) => row3.kind === "image").length, note: jev2 ? text3 : note };
+      const common3 = { projectId: project4(run), itemId: run.itemId, runId: runId2, actor: answer.actor, text: text3, data };
+      const intent = { operationId: `ui-check:${resolutionId}`, at: at3, event: auto ? { ...common3, kind: "conductor", action: "ui-check-auto-passed" } : { ...common3, kind: "you", action: pass ? "ui-check-passed" : "ui-check-sent-back" } };
+      let next = replaceTask(run, { ...task, updatedAt: at3, uiCheck: {
+        ...hold,
+        evidenceCount: rows.length,
+        state: pass ? "passed" : "sent-back",
+        resolutionGeneration: source.resolutionGeneration
+      } });
+      if (!pass) {
+        const feedback = jev2 ? text3 : note;
+        const rejected = rejectTask(next, task.id, feedback, at3);
+        if (rejected.error) throw new Error(rejected.error);
+        next = addPost(rejected.run, {
+          author: "plugin",
+          agentId: "plugin",
+          kind: "note",
+          text: feedback,
+          to: [hold.role],
+          files: []
+        }, at3).run;
+      }
+      committed = true;
+      next = addPost(next, {
+        author: "plugin",
+        agentId: "plugin",
+        kind: "note",
+        text: `${task.id}: ${text3}.`,
+        to: ["lead"],
+        files: []
+      }, at3).run;
+      return { ...next, updatedAt: at3, uiLedger: {
+        ...ledger,
+        syncAwaiting: !!run.itemId,
+        resolutions: [...ledger.resolutions, resolution2],
+        outbox: [...ledger.outbox, intent]
+      } };
+    });
+    const resolution = saved.uiLedger?.resolutions.find((row3) => row3.operationId === answer.operationId);
+    if (committed) await deps.advance(runId2);
+    return resolution;
+  }
+  async function resolveUiCheck(input4) {
+    const run = store2.get(input4.runId);
+    const hold = run && taskOf(run, input4.taskId)?.uiCheck;
+    const prior = run?.uiLedger?.resolutions.find((row3) => row3.operationId === input4.operationId);
+    if (prior && prior.actor === "user" && prior.taskId === input4.taskId) return { verdict: prior.verdict, resolutionId: prior.resolutionId };
+    if (!hold || !input4.operationId || input4.verdict === "send-back" && !input4.note.trim()) throw new Error(answered);
+    const saved = await settle2(
+      input4.runId,
+      { taskId: input4.taskId, check: hold.check, resolutionGeneration: hold.resolutionGeneration + 1 },
+      { actor: "user", verdict: input4.verdict, operationId: input4.operationId },
+      input4.note,
+      input4.expectedRevision
+    );
+    if (!saved) throw new Error(answered);
+    return { verdict: saved.verdict, resolutionId: saved.resolutionId };
+  }
+  async function updateReceipt(runId2, key6, receipt3, patch2 = {}) {
+    return store2.mutate(runId2, (current) => {
+      const row3 = current.uiLedger?.attempts.find(matches(key6));
+      if (!row3?.receipt || row3.cleaned || uiReceiptSchema.parse(row3.receipt).claim.invocationId !== receipt3.claim.invocationId) {
+        throw new Error("Tester invocation changed.");
+      }
+      return withAttempt(current, { ...row3, ...row3.retired && !patch2.cleaned ? {} : patch2, receipt: receipt3 });
+    }, { trace: false, stopOperationId: store2.get(runId2)?.stop?.operationId });
+  }
+  async function cleanup(runId2, attempt) {
+    if (!attempt.receipt || attempt.cleaned) return;
+    const receipt3 = uiReceiptSchema.parse(attempt.receipt);
+    if (launching.has(receipt3.claim.invocationId)) throw new Error("Tester launch pending.");
+    const key6 = { taskId: attempt.taskId, check: attempt.check, resolutionGeneration: 1 };
+    if (receipt3.claim.runId !== runId2 || receipt3.claim.purpose.type !== "tester" || !matches(attempt)(receipt3.claim.purpose)) {
+      throw new Error("Tester receipt mismatch.");
+    }
+    let final = receipt3;
+    await stopUiReceipt(deps, receipt3, async (next) => {
+      await updateReceipt(runId2, key6, next);
+      final = next;
+    });
+    await updateReceipt(runId2, key6, final, { cleaned: true });
+  }
+  async function tester2(run, key6, root, settings, role2) {
+    let row3 = run.uiLedger?.attempts.find(matches(key6));
+    if (row3?.retired) return;
+    if (!row3) {
+      const ui = resolveM6Settings(settings).uitest;
+      const offered = offeredTesters(ui);
+      const command = selected2(run, role2)?.ui?.testers.flatMap((id11) => offered.some((t) => t.id === id11) && testerKind(id11, ui) === "command" ? resolveCommand(settings.commands, id11, run.workstream ?? "") ?? [] : [])[0];
+      if (!command) return { taskId: key6.taskId, check: key6.check };
+      const worktree = await realpath8(store2.lead(run.leadAgentId).path);
+      const claim2 = {
+        kind: "uitest",
+        projectId: project4(run),
+        runId: run.id,
+        worktree,
+        invocationId: randomUUID10(),
+        commandId: command.id,
+        purpose: { type: "tester", taskId: key6.taskId, check: key6.check }
+      };
+      const receipt3 = { claim: claim2, phase: "prepared" };
+      const prepared = await store2.mutate(run.id, (current) => {
+        if (!openCheck(current, key6) || !app.ready(run.id) || current.uiLedger?.attempts.some(matches(key6))) return current;
+        return withAttempt(current, { taskId: key6.taskId, check: key6.check, tester: command.name, receipt: receipt3 });
+      });
+      row3 = prepared.uiLedger?.attempts.find(matches(key6));
+      if (!row3 || uiReceiptSchema.parse(row3.receipt).claim.invocationId !== claim2.invocationId) return;
+      launching.add(claim2.invocationId);
+      try {
+        const handle = await commandRunner.start({
+          path: worktree,
+          projectRoot: root,
+          commandId: command.id,
+          workstream: run.workstream,
+          context: uiContext(claim2),
+          claim: claim2,
+          beforeLaunch: async () => {
+            const saved2 = await updateReceipt(run.id, key6, { claim: claim2, phase: "dispatching" });
+            return !!openCheck(saved2, key6) && app.ready(run.id);
+          }
+        });
+        const saved = await updateReceipt(run.id, key6, { claim: claim2, phase: "running", handle });
+        row3 = saved.uiLedger.attempts.find(matches(key6));
+      } catch (error62) {
+        if ((await journal.executions()).some((entry) => entry.context.invocationId === claim2.invocationId && entry.dispatching)) throw error62;
+        await journal.releaseUi(claim2);
+        const saved = await updateReceipt(run.id, key6, { claim: claim2, phase: "finished" }, { result: { exitCode: null, timedOut: false }, cleaned: true });
+        return saved.uiLedger.attempts.find(matches(key6));
+      } finally {
+        launching.delete(claim2.invocationId);
+      }
+    }
+    if (row3.retired) return;
+    if (!row3.result) {
+      const receipt3 = uiReceiptSchema.parse(row3.receipt);
+      if (receipt3.claim.runId !== run.id || receipt3.claim.projectId !== project4(run) || receipt3.claim.purpose.type !== "tester" || !matches(key6)(receipt3.claim.purpose) || receipt3.claim.worktree !== await realpath8(store2.lead(run.leadAgentId).path)) {
+        throw new Error("Tester ownership changed.");
+      }
+      const handle = await reconcileUiReceipt(deps, receipt3);
+      if (handle === "unlaunched") {
+        await journal.releaseUi(receipt3.claim);
+        await store2.mutate(run.id, (current) => {
+          const ledger = uiLedger(current);
+          if (!openCheck(current, key6)) return current;
+          return { ...current, uiLedger: { ...ledger, attempts: ledger.attempts.filter((entry) => !matches(key6)(entry)) } };
+        });
+        return;
+      }
+      const proof = await commandRunner.inspectUi(handle, receipt3.claim.worktree, receipt3.incarnation);
+      const timedOut = commandTimedOut(clock2() - handle.startedAt, handle.timeoutMinutes);
+      const exitCode = proof.state === "owned" ? proof.exitCode : null;
+      const result2 = timedOut || exitCode !== null || proof.state === "gone" ? { exitCode, timedOut } : void 0;
+      const saved = await updateReceipt(run.id, key6, {
+        ...receipt3,
+        handle,
+        phase: "running",
+        incarnation: proof.state === "owned" ? proof.incarnation : receipt3.incarnation
+      }, { result: result2 });
+      if (!result2) return;
+      row3 = saved.uiLedger.attempts.find(matches(key6));
+    }
+    await cleanup(run.id, row3);
+    return row3.retired ? void 0 : row3;
+  }
+  async function evaluate(run, task, hold) {
+    const key6 = { taskId: task.id, check: hold.check, resolutionGeneration: hold.resolutionGeneration + 1 };
+    const projectId3 = project4(run);
+    const status = await app.ensure(projectId3, run.id);
+    if (status.state === "failed" || status.state === "waiting") return;
+    const { root, settings } = await deps.settings(projectId3);
+    const attempt = await tester2(run, key6, root, settings, hold.role);
+    if (!attempt || attempt.retired) return;
+    const operationId = `uicheck:${run.id}:${task.id}:${hold.check}:${key6.resolutionGeneration}`;
+    let rows = await items(run.id, key6);
+    if (uiCheckRule(attempt.result, rows.some((row3) => row3.failed)) === "pass") {
+      if (await settle2(run.id, key6, { operationId, actor: "conductor", verdict: "pass" }, attempt.tester)) return;
+      rows = await items(run.id, key6);
+    }
+    const current = store2.get(run.id);
+    if (!current || !openCheck(current, key6)) return;
+    const decision3 = await deps.askDecision?.({
+      ...key6,
+      runId: run.id,
+      point: "uicheck",
+      rule: "undecided",
+      evidence: rows.map(({ label, step: step2, failed }) => ({ label, step: step2, failed }))
+    });
+    if (decision3 && decision3.answer !== "undecided") {
+      await settle2(run.id, key6, { operationId, actor: "jev", verdict: decision3.answer, decisionId: decision3.decisionId }, "");
+      return;
+    }
+    const resolved = resolveDecision({ kind: "decision", point: "uicheck", by: "rules-then-jev" }, "undecided", settings);
+    const effective = resolved.answer === null && (resolved.fallback === "escalate" || resolved.fallback === "hold") ? resolved.fallback : "send-to-owner";
+    await store2.mutate(run.id, (current2) => {
+      const live = openCheck(current2, key6);
+      if (!live?.uiCheck || live.uiCheck.effective) return current2;
+      const next = replaceTask(current2, { ...live, uiCheck: { ...live.uiCheck, effective } });
+      if (effective === "hold") return next;
+      const ledger = { ...uiLedger(next), syncAwaiting: !!run.itemId };
+      if (effective === "escalate") return { ...next, uiLedger: ledger };
+      const intent = { operationId: `waiting:${operationId}`, at: now2(), event: {
+        projectId: projectId3,
+        runId: run.id,
+        itemId: run.itemId,
+        kind: "conductor",
+        actor: "conductor",
+        action: "ui-check-waiting",
+        text: "UI check waits for you",
+        data: key6
+      } };
+      return { ...next, uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
+    });
+  }
+  async function uiCheckCards(projectId3) {
+    const cards = [];
+    for (const run of store2.activeRuns()) {
+      if (run.stop || (run.projectId ?? store2.lead(run.leadAgentId)?.projectId) !== projectId3) continue;
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (task.uiRetiring || hold?.state !== "waiting" || hold.effective !== "send-to-owner") continue;
+        const { check: check2, role: role2, since } = hold;
+        const { settings } = await deps.settings(projectId3);
+        const attempt = {
+          projectId: projectId3,
+          runId: run.id,
+          taskId: task.id,
+          check: check2,
+          role: role2,
+          worktree: store2.lead(run.leadAgentId)?.path ?? "",
+          settings: resolveM6Settings(settings).uitest
+        };
+        const { view, failed } = describeEvidence(await evidence2.index(run.id), attempt, selected2(run, role2) ?? {});
+        const failedStep = view?.failedStep ?? null;
+        if (store2.get(run.id)?.tasks.find((row3) => row3.id === task.id) !== task) continue;
+        cards.push({
+          id: `ui-check:${run.id}:${task.id}:${check2}`,
+          runId: run.id,
+          taskId: task.id,
+          itemId: run.itemId ?? null,
+          role: role2,
+          check: check2,
+          since,
+          revision: uiRevision(run.id, task.id, hold),
+          evidence: view,
+          failedStep,
+          summary: `${role2} finished ${task.id} and its UI check ${failed ? "found a failed step." : "needs a look."}`
+        });
+      }
+    }
+    return cards;
+  }
+  function evidenceVerdict(runId2) {
+    const run = store2.get(runId2);
+    const tasks = run?.tasks.filter((task) => task.uiHighWater) ?? [];
+    if (!tasks.length || tasks.some((task) => task.uiRetiring)) return "waiting";
+    if (tasks.some((task) => task.uiCheck?.state !== "passed" && run?.uiLedger?.resolutions.some((row3) => row3.taskId === task.id && row3.verdict === "send-back" && !row3.undone))) return "fail";
+    return tasks.every((task) => task.uiCheck?.state === "passed") ? "pass" : "waiting";
+  }
+  async function commitUiRelease(runId2, sources, grant) {
+    const saved = await store2.mutate(runId2, (run) => {
+      const ledger = uiLedger(run);
+      if (run.stop || !sources.length || !grant.operationId || !grant.consumer || !grant.visit || ledger.undo || run.factoryVisit?.visitAt !== grant.visit || run.status === "closed" && run.endReason !== "lead-closed") throw new Error("Stale UI handoff.");
+      const required2 = ledger.resolutions.filter((row3) => {
+        const task = taskOf(run, row3.taskId);
+        return row3.verdict === "pass" && !row3.undone && task?.uiCheck?.state === "passed" && task.uiCheck.check === row3.check && task.uiCheck.resolutionGeneration === row3.resolutionGeneration;
+      });
+      if (required2.some((row3) => !sources.some((source) => matches(source)(row3) && source.resolutionGeneration === row3.resolutionGeneration))) {
+        throw new Error("Missing UI release source.");
+      }
+      const resolutions = [...ledger.resolutions];
+      for (const source of sources) {
+        const task = taskOf(run, source.taskId);
+        const index = resolutions.findIndex((row4) => matches(source)(row4) && row4.resolutionGeneration === source.resolutionGeneration);
+        const row3 = resolutions[index];
+        if (!row3 || row3.verdict !== "pass" || row3.undone || task?.uiRetiring || task?.uiCheck?.state !== "passed" || task.uiCheck.check !== source.check || task.uiCheck.resolutionGeneration !== source.resolutionGeneration) {
+          throw new Error("Stale UI release source.");
+        }
+        if (!row3.release) resolutions[index] = { ...row3, release: grant };
+      }
+      const prior = ledger.handoffs?.find((entry) => entry.operationId === grant.operationId);
+      if (prior) {
+        if (prior.visit !== grant.visit || prior.consumer !== grant.consumer || prior.sources.length !== sources.length || prior.sources.some((old, i) => !matches(old)(sources[i]) || old.resolutionGeneration !== sources[i].resolutionGeneration)) {
+          throw new Error("Stale UI handoff.");
+        }
+        return run;
+      }
+      return { ...run, uiLedger: { ...ledger, resolutions, handoffs: [...ledger.handoffs ?? [], { ...grant, sources }] } };
+    });
+    const intent = saved.uiLedger?.handoffs?.find((entry) => entry.operationId === grant.operationId);
+    if (!intent) throw new Error("UI release not committed.");
+    return intent;
+  }
+  async function beginUiUndo(runId2, decisionId, operationId) {
+    const saved = await store2.mutate(runId2, (run) => {
+      const ledger = uiLedger(run);
+      const target5 = ledger.resolutions.find((row3) => row3.actor === "jev" && row3.decisionId === decisionId);
+      if (!target5 || !operationId || run.stop || run.status === "closed" && run.endReason !== "lead-closed") {
+        throw new Error("UI decision unavailable.");
+      }
+      if (target5.undone === operationId || ledger.undo?.operationId === operationId && ledger.undo.decisionId === decisionId) return run;
+      if (target5.undone || ledger.undo) throw new Error("UI decision unavailable.");
+      if (ledger.resolutions.some((row3) => row3.taskId === target5.taskId && row3.check >= target5.check && row3.release)) {
+        throw new Error("downstream-released");
+      }
+      const task = taskOf(run, target5.taskId);
+      if (!task) throw new Error("UI task unavailable.");
+      const check2 = task.uiReserved ?? task.uiAssignment?.check ?? task.uiHighWater;
+      let next = run;
+      if (check2 && check2 > target5.check) {
+        const prior = ledger.attempts.find(matches({ taskId: task.id, check: check2 }));
+        next = withAttempt(run, { ...prior, taskId: task.id, check: check2, retired: true });
+        if (task.state === "doing" && task.owner) next = releaseClaims(next, task.owner, task.files);
+      }
+      const fenced = replaceTask(next, { ...task, uiRetiring: true });
+      return { ...fenced, uiLedger: { ...uiLedger(fenced), undo: { operationId, decisionId, taskId: task.id } } };
+    });
+    if (saved.uiLedger?.undo?.operationId === operationId) return "pending";
+    if (saved.uiLedger?.resolutions.some((row3) => row3.undone === operationId)) return "restored";
+    throw new Error("UI decision unavailable.");
+  }
+  async function finishUiUndo(runId2, operationId) {
+    const snapshot = store2.get(runId2)?.uiLedger;
+    if (snapshot?.resolutions.some((row3) => row3.undone === operationId)) return;
+    if (snapshot?.undo?.operationId !== operationId) throw new Error("No matching UI Undo.");
+    for (const row3 of snapshot.attempts) {
+      if (row3.retired && row3.taskId === snapshot.undo.taskId) await cleanup(runId2, row3);
+    }
+    const saved = await store2.mutate(runId2, (run) => {
+      const ledger = uiLedger(run);
+      const undo = ledger.undo;
+      if (!undo || undo.operationId !== operationId) return run;
+      if (run.stop || run.status === "closed" && run.endReason !== "lead-closed") throw new Error("UI decision unavailable.");
+      const target5 = ledger.resolutions.find((row3) => row3.decisionId === undo.decisionId);
+      const task = taskOf(run, target5.taskId);
+      if (!task.uiRetiring || ledger.attempts.some((row3) => row3.taskId === task.id && row3.retired && row3.receipt && !row3.cleaned)) {
+        throw new Error("UI cleanup pending.");
+      }
+      const original = target5.original;
+      const assignment = original.uiAssignment;
+      const binding = randomUUID10();
+      const restored = {
+        ...task,
+        owner: original.owner,
+        ownerTitle: original.ownerTitle,
+        state: "done",
+        result: original.result,
+        verdict: original.verdict,
+        plan: original.plan,
+        feedback: original.feedback,
+        acceptedAt: original.acceptedAt,
+        uiRetiring: void 0,
+        uiReserved: void 0,
+        updatedAt: now2(),
+        returnedBy: null,
+        returnedHow: null,
+        uiAssignment: { ...assignment, binding, generation: (task.uiAssignment?.generation ?? assignment.generation) + 1, addOnly: true },
+        uiCheck: {
+          ...original.uiCheck,
+          state: "waiting",
+          effective: "send-to-owner",
+          resolutionGeneration: target5.resolutionGeneration,
+          undoneResolution: { decisionId: undo.decisionId, resolutionGeneration: target5.resolutionGeneration }
+        }
+      };
+      const active = run.status === "active" ? run : {
+        ...run,
+        status: "active",
+        endedAt: null,
+        endReason: null,
+        derivedOutcome: null,
+        outcome: null,
+        outcomeBy: null,
+        outcomeNote: "",
+        closingNote: void 0,
+        updatedAt: restored.updatedAt
+      };
+      return { ...replaceTask(active, restored), uiLedger: {
+        ...ledger,
+        undo: void 0,
+        syncAwaiting: !!run.itemId,
+        resolutions: ledger.resolutions.map((row3) => row3 === target5 ? { ...row3, undone: operationId } : row3)
+      } };
+    });
+    if (!saved.uiLedger?.resolutions.some((row3) => row3.undone === operationId)) throw new Error("UI Undo not committed.");
+  }
+  async function syncAwaiting(runId2) {
+    const work = deps.workItems;
+    const snapshot = store2.get(runId2);
+    if (!work || !snapshot?.uiLedger?.syncAwaiting) return;
+    if (snapshot.stop) {
+      await store2.mutate(
+        runId2,
+        (run) => run.uiLedger?.syncAwaiting ? { ...run, uiLedger: { ...run.uiLedger, syncAwaiting: false } } : run,
+        { trace: false, stopOperationId: snapshot.stop.operationId }
+      );
+      return;
+    }
+    await work.withFlowLock(async (save) => {
+      await store2.mutate(runId2, async (run) => {
+        if (!run.uiLedger?.syncAwaiting || !run.itemId) return run;
+        const item2 = await work.get(run.itemId);
+        const visit5 = item2 && currentVisit(item2);
+        const flow = item2?.flow;
+        const previous = flow?.awaiting;
+        if (item2 && flow && !flow.takenOver && visit5?.runId === runId2 && item2.projectId === project4(run) && (!run.factoryVisit || visit5.at === run.factoryVisit.visitAt && visit5.stage === run.factoryVisit.blockId) && (previous?.code === "stage-run" || previous?.code === "ui-check-waiting")) {
+          const holds = run.tasks.filter((task2) => !task2.uiRetiring && task2.uiCheck?.state === "waiting");
+          const escalated = holds.find((task2) => task2.uiCheck?.effective === "escalate");
+          const task = escalated ?? holds.find((task2) => task2.uiCheck?.effective === "send-to-owner");
+          const at3 = now2();
+          if (task || previous.code === "ui-check-waiting") {
+            const awaiting = task ? {
+              ...previous,
+              kind: escalated ? "escalation" : "stage-run",
+              code: "ui-check-waiting",
+              runId: runId2,
+              at: task.uiCheck.since
+            } : { ...previous, kind: "stage-run", code: "stage-run", at: visit5.at };
+            await save(item2.id, { ...flow, awaiting }, escalated ? "escalated" : "working", at3);
+          }
+        }
+        return { ...run, uiLedger: { ...run.uiLedger, syncAwaiting: false } };
+      }, { trace: false });
+    });
+  }
+  async function drain(runId2) {
+    const run = store2.get(runId2);
+    if (!run) return;
+    await flush(runId2);
+    for (const grant of run.uiLedger?.handoffs ?? []) {
+      if (grant.delivered || !deps.handoff) continue;
+      if (store2.get(runId2)?.factoryVisit?.visitAt !== grant.visit) throw new Error("Stale UI handoff.");
+      await deps.handoff(runId2, grant);
+      await store2.mutate(runId2, (current) => {
+        const ledger = uiLedger(current);
+        const handoffs = ledger.handoffs?.map((row3) => row3.operationId === grant.operationId ? { ...row3, delivered: true } : row3);
+        return { ...current, uiLedger: { ...ledger, handoffs } };
+      });
+    }
+    for (const row3 of run.uiLedger?.attempts ?? []) {
+      if (row3.retired || run.status === "closed" || run.stop) await cleanup(runId2, row3);
+    }
+    if (run.uiLedger?.undo) {
+      await finishUiUndo(runId2, run.uiLedger.undo.operationId);
+      return;
+    }
+    if (run.status === "active" && !run.stop) {
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (hold?.state === "waiting" && !task.uiRetiring && !hold.effective && !hold.undoneResolution) await evaluate(run, task, hold);
+      }
+    }
+    await syncAwaiting(runId2);
+    await flush(runId2);
+  }
+  function recover(runId2) {
+    const existing = running.get(runId2);
+    if (existing) return existing;
+    const work = drain(runId2).finally(() => running.delete(runId2));
+    running.set(runId2, work);
+    return work;
+  }
+  function schedule(runId2, ms = 0) {
+    if (stopped || timers.has(runId2) || running.has(runId2)) return;
+    const run = store2.get(runId2);
+    if (!run || !run.uiLedger?.outbox.length && !run.uiLedger?.undo && !(deps.workItems && run.uiLedger?.syncAwaiting) && !(run.status === "active" && !run.stop && run.tasks.some((task) => task.uiCheck?.state === "waiting" && !task.uiCheck.effective)) && !(deps.handoff && run.uiLedger?.handoffs?.some((intent) => !intent.delivered)) && !run.uiLedger?.attempts.some((row3) => row3.receipt && !row3.cleaned)) return;
+    const timer = setTimeout(async () => {
+      timers.delete(runId2);
+      try {
+        await recover(runId2);
+        failures.delete(runId2);
+        schedule(runId2, 1e3);
+      } catch (error62) {
+        deps.log(`UI check recovery pending for ${runId2}: ${String(error62)}`);
+        const count2 = Math.min(7, 1 + (failures.get(runId2) ?? 0));
+        failures.set(runId2, count2);
+        schedule(runId2, Math.min(3e4, 250 * 2 ** (count2 - 1)));
+      }
+    }, ms);
+    timer.unref();
+    timers.set(runId2, timer);
+  }
+  function stop() {
+    stopped = true;
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+  }
+  return { resolveUiCheck, uiCheckCards, evidenceVerdict, recover, schedule, stop, commitUiRelease, beginUiUndo, finishUiUndo };
 }
 
 // src/worker/collab.ts
-import { randomUUID as randomUUID10 } from "node:crypto";
-import { readFile as readFile12, stat as stat3 } from "node:fs/promises";
-import { isAbsolute as isAbsolute6, join as join20 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual6 } from "node:util";
+import { randomUUID as randomUUID12 } from "node:crypto";
+import { readFile as readFile13, stat as stat4 } from "node:fs/promises";
+import { isAbsolute as isAbsolute8, join as join23 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual7 } from "node:util";
 
 // src/worker/orchestra.ts
 var supported2 = null;
@@ -36272,9 +37854,9 @@ var Orchestra = class {
 };
 
 // src/worker/role-start-check.ts
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID11 } from "node:crypto";
 var key2 = (role2) => role2.trim().toLowerCase();
-var doneTasks = (run) => run.tasks.filter((task) => task.state === "done").map((task) => `${task.id}\0${task.completionRevision ?? 0}`);
+var doneTasks = (run) => run.tasks.filter((task) => task.state === "done" && taskSettled(task)).map((task) => `${task.id}\0${task.completionRevision ?? 0}`);
 var seq = (run) => run.posts.at(-1)?.seq ?? 0;
 var lastPost = (run) => {
   const post = run.posts.at(-1);
@@ -36508,7 +38090,7 @@ function createRoleStartCheck({ store: store2, commands, settings, advance: adva
           beforeLaunch: valid,
           claim: { kind: "role", runId: run.id, role: role2, tries: claimed.tries, at: claimed.at },
           context: projectId3 ? {
-            invocationId: randomUUID9(),
+            invocationId: randomUUID11(),
             projectId: projectId3,
             commandId,
             trigger: "rolestart",
@@ -36585,7 +38167,7 @@ function createRoleStartCheck({ store: store2, commands, settings, advance: adva
               at: new Date(token2?.admission?.until ?? Date.parse(prior.at)).toISOString(),
               token: JSON.stringify({ done: token2?.done, lastPost: token2?.lastPost, handle: token2?.handle })
             } : void 0,
-            admission: { invocationId: randomUUID9(), commandId }
+            admission: { invocationId: randomUUID11(), commandId }
           })
         };
         return { ...current, startChecks: { ...current.startChecks, [role2]: claimed } };
@@ -36707,13 +38289,13 @@ function createRoleStartCheck({ store: store2, commands, settings, advance: adva
 }
 
 // src/worker/transcripts.ts
-import { readFile as readFile11 } from "node:fs/promises";
+import { readFile as readFile12 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import { join as join19 } from "node:path";
+import { join as join22 } from "node:path";
 function claudeProjectDirs(cwd) {
-  const base2 = process.env.CLAUDE_CONFIG_DIR || join19(homedir3(), ".claude");
+  const base2 = process.env.CLAUDE_CONFIG_DIR || join22(homedir3(), ".claude");
   const variants = /* @__PURE__ */ new Set([cwd, cwd.replace(/^\/private\//, "/"), cwd.startsWith("/tmp/") ? `/private${cwd}` : cwd]);
-  return [...variants].map((dir) => join19(base2, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
+  return [...variants].map((dir) => join22(base2, "projects", dir.replace(/[^A-Za-z0-9]/g, "-")));
 }
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -36725,7 +38307,7 @@ async function claudeTranscript(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile11(join19(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile12(join22(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -36750,7 +38332,7 @@ async function claudeTurn(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile11(join19(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile12(join22(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -36855,9 +38437,9 @@ async function orcaConversation(cli, orcaSessionId) {
   } catch {
     return null;
   }
-  const entries = result2?.entries;
-  if (!Array.isArray(entries)) return null;
-  return entries.flatMap((entry) => {
+  const entries2 = result2?.entries;
+  if (!Array.isArray(entries2)) return null;
+  return entries2.flatMap((entry) => {
     const { kind: kind2, role: role2, text: text3 } = entry && typeof entry === "object" ? entry : {};
     if (kind2 !== "message" || role2 !== "user" && role2 !== "assistant" || typeof text3 !== "string" || !text3.trim()) return [];
     return [{ role: role2, text: text3 }];
@@ -36918,6 +38500,8 @@ function defineTool(tool) {
 var adapterRef = null;
 var orca = () => adapterRef;
 var store = null;
+var evidence;
+var uiApp;
 var readTeamRef = async (lead) => ({ team: lead.team, source: "the session's copy" });
 var orchestra = null;
 var approvalKickoff;
@@ -36930,9 +38514,11 @@ var limitRecovery = /* @__PURE__ */ new Set();
 var chatMisses = /* @__PURE__ */ new Map();
 var scopedChatMisses = /* @__PURE__ */ new Map();
 var closingLeads = /* @__PURE__ */ new Set();
-function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", approvals, commands, limits, snapshot) {
+function initCollaboration(adapter, runs, readTeam, teamBin = "agent-team", approvals, commands, limits, snapshot, app, evidenceStore) {
+  uiApp = app;
   adapterRef = adapter;
   store = runs;
+  evidence = evidenceStore ?? createEvidenceStore({ root: runs.dir, clock: () => /* @__PURE__ */ new Date(), log: (message3) => adapter.orca.log(message3) });
   readTeamRef = readTeam;
   approvalKickoff = approvals;
   memberLimits = limits;
@@ -37068,12 +38654,20 @@ function tabSpec(ctx, aliases2, name3, run) {
   return { ...spec, folders: [.../* @__PURE__ */ new Set([...spec.folders, ...covered.flatMap((role2) => role2.folders)])], instructions: [spec.instructions.trim(), ...notes].filter(Boolean).join("\n\n") };
 }
 var headerFor = (spec) => spec.formed ? roleHeader(spec) : "";
-async function withUiCapabilities(run, spec) {
+async function uiSettings(run) {
+  if (memberLimits) {
+    const result2 = await memberLimits.settings(run);
+    if (!result2.ok) throw new Error(result2.message);
+    return resolveM6Settings(result2.settings).uitest;
+  }
   const { projectRoot } = await roleCheckLocation(run);
   if (!projectRoot) throw new Error("Could not resolve the project for UI testing.");
   const config2 = await readFactorySettings(projectRoot);
   if (!config2.ok) throw new Error(config2.error.message);
-  const added = uiAdded(spec, resolveM6Settings(config2.settings).uitest);
+  return resolveM6Settings(config2.settings).uitest;
+}
+async function withUiCapabilities(run, spec, settings) {
+  const added = uiAdded(spec, settings ?? await uiSettings(run));
   const scan = skillsSnapshot?.();
   const catalog2 = scan ? await capabilityCatalog(orca(), scan).catch(() => null) : null;
   return { ...spec, capabilities: capabilityPlan(spec, {
@@ -37115,15 +38709,68 @@ function noteAgentWorking(terminalId) {
   seenWorking.set(terminalId, Date.now());
   orca().noteWorking(terminalId);
 }
+var noUi = "This role has no UI testing; ask the lead.";
+var staleUi = "This UI attempt is missing or no longer active.";
+var notReadyUi = "App not ready. Check evidence status and retry with the same attempt.";
+async function uiReadiness(run, agentId3) {
+  const projectId3 = run.projectId ?? store.lead(run.leadAgentId)?.projectId;
+  if (!projectId3 || !uiApp) throw new Error("UI testing is unavailable for this project.");
+  const status = await uiApp.ensure(projectId3, run.id, agentId3);
+  if (status.state === "waiting") return `Waiting for ${status.holder} to finish UI testing.`;
+  if (status.state === "failed") return `App not ready: ${status.reason}.`;
+  return null;
+}
+function mayDispatchUi(run, member) {
+  if (!store.member(member.agentId)?.uiLaunch) return true;
+  return !!uiMember(run, member.agentId) && !!uiApp?.ready(run.id);
+}
+function isolatedRole(run, role2) {
+  return servesRole(run, role2, role2) && !Object.entries(run.tabs ?? {}).some(([alias, home2]) => key3(home2) === key3(role2) && key3(alias) !== key3(role2));
+}
+function uiMember(run, agentId3) {
+  const session = store.member(agentId3);
+  const member = memberOf(run, agentId3);
+  if (!member || member.retired || memberLimitPending(member) || !session?.uiLaunch || !session.launchedFor || session.leadTerminalId !== run.leadAgentId || session.launchedFor.leadCreatedAt !== store.lead(run.leadAgentId)?.createdAt || key3(session.role) !== key3(member.role) || !isolatedRole(run, member.role)) return;
+  return { role: member.role, launchId: session.launchedFor.launchId };
+}
+function bindUiAssignments(before, after) {
+  if (before === after) return after;
+  let changed = false;
+  const tasks = after.tasks.map((task) => {
+    if (task.state !== "doing" || !task.owner || taskOf(before, task.id)?.state === "doing") return task;
+    const member = uiMember(after, task.owner);
+    if (!member) {
+      if (!task.uiAssignment) return task;
+      changed = true;
+      return { ...task, uiAssignment: void 0 };
+    }
+    changed = true;
+    const check2 = task.uiReserved ?? (task.uiHighWater ?? 0) + 1;
+    return { ...task, uiHighWater: check2, uiReserved: void 0, uiAssignment: {
+      binding: randomUUID12(),
+      member: task.owner,
+      launchId: member.launchId,
+      generation: (task.uiAssignment?.generation ?? 0) + 1,
+      check: check2
+    } };
+  });
+  return changed ? { ...after, tasks } : after;
+}
+function boundUiTask(run, agentId3, binding) {
+  const member = uiMember(run, agentId3);
+  if (!member || !binding || run.mode !== "team" || run.status !== "active" || run.stop) return;
+  return run.tasks.find((task) => !task.uiRetiring && (task.state === "doing" || task.uiCheck?.state === "waiting" && task.uiCheck.check === task.uiAssignment?.check) && task.owner === agentId3 && task.uiAssignment?.member === agentId3 && task.uiAssignment.launchId === member.launchId && task.uiAssignment.binding === binding && (!task.role || key3(task.role) === key3(member.role) && servesRole(run, member.role, task.role)));
+}
 async function reusableMember(leadId, spec) {
   const lead = store.lead(leadId);
-  const mine = store.members().filter((member) => member.leadTerminalId === leadId && (!member.launchedFor || member.launchedFor.leadCreatedAt === lead?.createdAt) && key3(member.role) === key3(spec.name) && sameRuntime(member, spec)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const mine = store.members().filter((member) => member.leadTerminalId === leadId && (!member.launchedFor || member.launchedFor.leadCreatedAt === lead?.createdAt) && !!member.uiLaunch === !!spec.ui?.on && key3(member.role) === key3(spec.name) && sameRuntime(member, spec)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const run = store.leadRun(leadId, false);
   let busy5 = false;
   for (const member of mine) {
     const previousId = member.dispatchedFor ?? member.launchedFor?.runId;
     const previous = previousId && store.get(previousId);
     const entry = run && memberOf(run, member.terminalId) || (previous ? memberOf(previous, member.terminalId) : void 0);
+    if (spec.ui?.on && (!member.launchedFor || previous && !isolatedRole(previous, member.role) || entry?.retired)) continue;
     if (closingMembers.has(member.terminalId) || entry?.closedAt || entry?.limit && (entry.retired || memberLimitPending(entry))) continue;
     if (!await agentAlive(member.terminalId, lead?.workspaceId ?? null)) continue;
     if (await isIdleAgent(member.terminalId, lead?.workspaceId ?? null)) return member.terminalId;
@@ -37133,9 +38780,26 @@ async function reusableMember(leadId, spec) {
 }
 async function dispatch(ctx, run, spec, prompt) {
   const leadId = run.leadAgentId;
-  const valid = () => admitsAgentWork(run, ctx.lead);
+  const valid = () => {
+    const current = store.get(run.id);
+    if (!current || !admitsAgentWork(run, ctx.lead) || spec.ui?.on && !uiApp?.ready(run.id)) return false;
+    if (current.mode !== "team" || !current.uiLedger) return true;
+    if (current.uiLedger.undo || !openRole(current)(spec.name)) return false;
+    return run.tasks.every((task) => !task.uiCheck || task.uiCheck.state !== "passed" || taskOf(current, task.id)?.uiCheck === task.uiCheck);
+  };
+  if (spec.ui?.on && run.mode !== "team") {
+    const blocked = await uiReadiness(run);
+    if (blocked) throw new Error(blocked);
+  }
   if (!valid()) throw new Error("The run is no longer admitting members.");
-  if (spec.ui?.on) spec = await withUiCapabilities(run, spec);
+  if (spec.ui?.on) {
+    if (!isolatedRole(run, spec.name)) throw new Error(noUi);
+    const settings = await uiSettings(run);
+    spec = await withUiCapabilities(run, spec, settings);
+    if (run.mode === "team") prompt += `
+
+${evidenceInstructions(settings)}`;
+  }
   const existing = await reusableMember(leadId, spec);
   if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
@@ -37176,7 +38840,8 @@ ${currentCapabilityAdvice(spec)}` : prompt;
     title: title2,
     launchedFor,
     skills,
-    skillsMissing
+    skillsMissing,
+    ...spec.ui?.on ? { uiLaunch: true } : {}
   };
   await store.addLaunch({ id: launchId, kind: "member", prompt, systemPrompt, member, model, effort: spec.effort, createdAt: now() });
   if (!valid() || !await store.admitAgentEffect(run, { kind: "launch", id: launchId, name: `${title2} launch` })) {
@@ -37262,7 +38927,7 @@ async function attachWorker(ctx, teamRun, member, spec) {
   const orcaRun = teamRun.orcaRunId ?? await orchestra.runFor(teamRun.id, leadId, `${teamRun.id} ${teamRun.title}`);
   if (!orcaRun || !valid()) return null;
   if (teamRun.orcaRunId !== orcaRun) await store.mutate(teamRun.id, (current2) => ({ ...current2, orcaRunId: orcaRun }));
-  const effectId = randomUUID10();
+  const effectId = randomUUID12();
   if (!await store.admitAgentEffect(teamRun, { kind: "launch", id: effectId, name: `${member.title} dispatch` })) return null;
   if (!valid()) {
     await store.settleAgentEffect(teamRun.id, effectId);
@@ -37329,7 +38994,7 @@ async function sendMember(id11, text3, valid = () => true, resume) {
   let pendingFallback;
   if (orchestra?.governs(member) && member.leadTerminalId && member.surface === "chat") {
     if (!allowed()) return false;
-    const effectId = run?.status === "active" ? randomUUID10() : void 0;
+    const effectId = run?.status === "active" ? randomUUID12() : void 0;
     if (effectId && !await store.admitAgentEffect(run, { kind: "launch", id: effectId, name: `${member.title} follow-up` })) return false;
     if (!allowed()) {
       if (effectId) await store.settleAgentEffect(run.id, effectId);
@@ -37455,7 +39120,7 @@ async function memberTurnEnded(terminalId, member) {
   return { ended: agent !== "claude" && worked && Date.now() - since > 15e3, text: null };
 }
 var factoryStaffingInFlight = (run) => Boolean(run.itemId) && isStaffing(run.id);
-var canEndRun = (run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && (run.members.length === 0 || roundComplete(run));
+var canEndRun = (run) => !run.stop && !run.restarting && !factoryStaffingInFlight(run) && !run.tasks.some(uiBlocked) && (run.members.length === 0 || roundComplete(run));
 function admitsAgentWork(run, lead) {
   const latest = store.get(run.id);
   return latest?.status === "active" && !latest.stop && !latest.restarting && latest.createdAt === run.createdAt && store.leadRun(run.leadAgentId, false)?.id === run.id && store.lead(run.leadAgentId)?.createdAt === lead.createdAt;
@@ -37506,7 +39171,7 @@ async function selectedFactoryVisit(ctx, pending, mark) {
   if (authority) {
     const gate2 = flow.gateOutcome;
     const plan = flow.planImport;
-    if (!pending.plan || !mark.planGate || !mark.planVisit || gate2?.visit !== mark.planVisit || plan?.repo !== ctx.lead.projectId || plan.canonicalPath !== pending.plan.path || plan.digest !== pending.plan.digest || plan.phase !== pending.plan.phase || !isDeepStrictEqual6(plan.tasks, pending.tasks) || !isDeepStrictEqual6(plan.labels, pending.plan.labels) || (authority.kind === "skip" ? gate2.decision !== "skipped" : gate2.decision !== "approved") || authority.kind === "approved" && gate2.approvalId !== authority.approvalId) {
+    if (!pending.plan || !mark.planGate || !mark.planVisit || gate2?.visit !== mark.planVisit || plan?.repo !== ctx.lead.projectId || plan.canonicalPath !== pending.plan.path || plan.digest !== pending.plan.digest || plan.phase !== pending.plan.phase || !isDeepStrictEqual7(plan.tasks, pending.tasks) || !isDeepStrictEqual7(plan.labels, pending.plan.labels) || (authority.kind === "skip" ? gate2.decision !== "skipped" : gate2.decision !== "approved") || authority.kind === "approved" && gate2.approvalId !== authority.approvalId) {
       if (authority.kind === "approved") await deps.refusePlanStart?.(mark.itemId, mark.effectId, mark.visit, "APPROVAL_SCOPE_MISMATCH");
       return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
     }
@@ -37514,7 +39179,7 @@ async function selectedFactoryVisit(ctx, pending, mark) {
       const prior = store.get(authority.priorRunId) ?? await store.readArchived(authority.priorRunId);
       const priorLead = prior && store.lead(prior.leadAgentId);
       const admissible = authority.kind === "retry" ? authority.authorizationId === mark.effectId && prior && checksPass(prior).result === "pass" : authority.successorRunId === mark.successorRunId && authority.successorRunId !== authority.priorRunId;
-      if (!admissible || !prior || !priorLead || prior.itemId !== mark.itemId || prior.projectId !== ctx.lead.projectId || prior.workstream !== mark.workstream || prior.block !== mark.blockId || !isDeepStrictEqual6(prior.plan, pending.plan) || (await verifyStageBinding(store.dir, priorLead))?.planVisit !== mark.planVisit) {
+      if (!admissible || !prior || !priorLead || prior.itemId !== mark.itemId || prior.projectId !== ctx.lead.projectId || prior.workstream !== mark.workstream || prior.block !== mark.blockId || !isDeepStrictEqual7(prior.plan, pending.plan) || (await verifyStageBinding(store.dir, priorLead))?.planVisit !== mark.planVisit) {
         return refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark);
       }
       if (store.hasFactoryRetry(mark.itemId, authority.authorizationId)) return refuseKickoff("APPROVAL_USED");
@@ -37593,7 +39258,7 @@ async function materializeApprovalKickoff(runs, intent, deps) {
     return refuse("APPROVAL_UNREADABLE");
   }
   if (persisted) {
-    if (persisted.approvalId !== approvalId || persisted.leadAgentId !== run.leadAgentId || persisted.workspaceId !== run.workspaceId || persisted.createdAt !== run.createdAt || (persisted.itemId ?? null) !== (run.itemId ?? null) || !isDeepStrictEqual6(persisted.factoryVisit, run.factoryVisit) || !isDeepStrictEqual6(persisted.plan, run.plan) || !isDeepStrictEqual6(persisted.tasks, run.tasks) || !isDeepStrictEqual6(persisted.brief, run.brief)) {
+    if (persisted.approvalId !== approvalId || persisted.leadAgentId !== run.leadAgentId || persisted.workspaceId !== run.workspaceId || persisted.createdAt !== run.createdAt || (persisted.itemId ?? null) !== (run.itemId ?? null) || !isDeepStrictEqual7(persisted.factoryVisit, run.factoryVisit) || !isDeepStrictEqual7(persisted.plan, run.plan) || !isDeepStrictEqual7(persisted.tasks, run.tasks) || !isDeepStrictEqual7(persisted.brief, run.brief)) {
       return refuse("APPROVAL_SCOPE_MISMATCH");
     }
   } else {
@@ -37617,7 +39282,7 @@ async function materializeApprovalKickoff(runs, intent, deps) {
   }
   const pending = runs.pendingBrief(run.leadAgentId);
   const { userConfirmation: _confirmation, ...brief } = run.brief;
-  if (!binding && pending && isDeepStrictEqual6(pending.plan, run.plan) && isDeepStrictEqual6(pending.brief, brief)) {
+  if (!binding && pending && isDeepStrictEqual7(pending.plan, run.plan) && isDeepStrictEqual7(pending.brief, brief)) {
     await runs.updateIndex((index) => {
       const lead2 = index.leads[run.leadAgentId];
       if (lead2?.brief === pending) index.leads[run.leadAgentId] = { ...lead2, brief: null };
@@ -37629,7 +39294,7 @@ async function workspaceRemoved(lead, workspaces) {
   const project4 = workspaces?.filter((row3) => row3.projectId && row3.projectId === lead.projectId) ?? [];
   if (!project4.length || project4.some((row3) => row3.hostId !== "local")) return false;
   if (workspaces.some((row3) => row3.id === lead.workspaceId || row3.path === lead.path)) return false;
-  return stat3(lead.path).then(() => false, (error62) => error62.code === "ENOENT");
+  return stat4(lead.path).then(() => false, (error62) => error62.code === "ENOENT");
 }
 function abandonable(run) {
   if (!run || run.status !== "active" || run.stop || run.restarting || factoryStaffingInFlight(run)) return [];
@@ -37672,6 +39337,7 @@ async function dispatchForRun(ctx, run, spec, prompt) {
   if (run.itemId) {
     if (!await approvalKickoff?.admitStaffing?.(run) || store.get(run.id)?.status !== "active") return null;
   }
+  if (spec.ui?.on && await uiReadiness(run)) return null;
   try {
     return await dispatch(ctx, run, spec, prompt);
   } catch (error62) {
@@ -37844,7 +39510,7 @@ function advance(runId2, depth = 0) {
 async function roleCheckLocation(run) {
   const lead = store.lead(run.leadAgentId);
   const path2 = lead?.path ?? "";
-  if (!isAbsolute6(path2)) return { path: path2 };
+  if (!isAbsolute8(path2)) return { path: path2 };
   const projectId3 = run.projectId ?? lead?.projectId;
   const project4 = await factoryRoot(orca(), projectId3 ? { projectId: projectId3 } : { workspacePath: path2 }).catch((error62) => {
     orca().orca.log(`[conductor] run ${run.id}: could not resolve project root: ${String(error62)}`);
@@ -38424,6 +40090,10 @@ async function moveAlong(runId2, depth) {
   const runAtStart = store.get(runId2);
   if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
   await staff(runId2).catch((error62) => console.error(`[conductor] staffing ${runId2} failed`, error62));
+  const tester2 = runAtStart.members.find((member) => !member.retired && store.member(member.agentId)?.uiLaunch);
+  if (tester2 && runAtStart.mode === "team") {
+    await uiReadiness(runAtStart, tester2.agentId).catch((error62) => orca().orca.log(`UI dispatch blocked for ${runId2}: ${String(error62)}`));
+  }
   const location = runAtStart.roleStart ? await roleCheckLocation(runAtStart) : void 0;
   if (roleChecks && location && Object.values(runAtStart.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
     for (const role2 of Object.keys(runAtStart.roleStart ?? {})) await roleChecks.evaluate(runAtStart, role2, location);
@@ -38434,9 +40104,9 @@ async function moveAlong(runId2, depth) {
   try {
     await store.mutate(runId2, (current) => {
       if (leadUnavailable(current) || current.members.some((member) => closingMembers.has(member.agentId))) return current;
-      const step2 = nextStep(current, { fallback, commandNotices: !!roleChecks });
+      const step2 = nextStep(current, { fallback, commandNotices: !!roleChecks, mayDispatch: (member) => mayDispatchUi(current, member) });
       if (step2.kind === "dispatch") {
-        const next = assignTasks(current, step2.assignments, now());
+        const next = bindUiAssignments(current, assignTasks(current, step2.assignments, now()));
         action2 = { kind: "dispatch", run: next, assignments: step2.assignments };
         return next;
       }
@@ -38515,7 +40185,7 @@ async function moveAlong(runId2, depth) {
       const valid = () => {
         const current = store.get(runId2);
         const currentMember = current && memberOf(current, agentId3);
-        return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current) && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember) && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
+        return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current) && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember) && mayDispatchUi(current, currentMember) && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
       let sent2 = false;
       try {
@@ -38780,8 +40450,8 @@ async function onAgentStatus(payload) {
   const planner = store.planner(terminalId);
   if (planner && planner.status === "planning" && payload.state === "done") await finishPlanner(terminalId);
   if (lead && payload.state === "done") {
-    for (const delay2 of [0, 1500, 4e3, 9e3]) {
-      if (delay2) await sleep(delay2);
+    for (const delay3 of [0, 1500, 4e3, 9e3]) {
+      if (delay3) await sleep(delay3);
       if (await trySummarize(terminalId)) break;
     }
     const led = store.leadRun(terminalId, true);
@@ -38792,11 +40462,11 @@ async function finishPlanner(terminalId) {
   const job = store.planner(terminalId);
   if (!job || job.status !== "planning") return;
   const since = Date.parse(job.startedAt);
-  for (const delay2 of [0, 1500, 4e3]) {
-    if (delay2) await sleep(delay2);
+  for (const delay3 of [0, 1500, 4e3]) {
+    if (delay3) await sleep(delay3);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile12(join20(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile13(join23(job.root, job.file), "utf8").catch(() => ""));
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
@@ -38857,6 +40527,8 @@ ${extra}` };
 async function withMail(runId2, agentId3, result2) {
   const run = store.get(runId2);
   if (!run || memberLimitPending(memberOf(run, agentId3)) || memberOf(run, agentId3)?.retired && memberOf(run, agentId3)?.limit) return result2;
+  const restored = run.tasks.filter((task) => task.uiAssignment?.addOnly && task.uiCheck?.state === "waiting" && boundUiTask(run, agentId3, task.uiAssignment.binding) === task);
+  if (restored.length) result2 = { ...result2, text: [result2.text, ...restored.map((task) => `${task.id} was restored for owner review. Add evidence only. UI attempt binding: ${task.uiAssignment.binding}`)].join("\n") };
   const mail = inboxOf(run, agentId3);
   const verdicts = undeliveredVerdicts(run).filter((task) => task.owner === agentId3);
   if (!mail.length && !verdicts.length) return result2;
@@ -38888,11 +40560,11 @@ function leadTeamRun(leadId) {
   const run = store.leadRun(leadId, false);
   return run?.mode === "team" ? run : void 0;
 }
-async function memberTeamRun(agentId3) {
+async function memberTeamRun(agentId3, touch = true) {
   const found = store.memberRun(agentId3);
   const seen = found ? memberOf(found, agentId3) : void 0;
   if (!found || !seen || found.mode !== "team") return null;
-  const run = seen.state === "done" && !seen.retired && !memberLimitPending(seen) ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId3)) ? current : touchMember(current, agentId3, now())) : found;
+  const run = touch && seen.state === "done" && !seen.retired && !memberLimitPending(seen) ? await store.mutate(found.id, (current) => memberLimitPending(memberOf(current, agentId3)) ? current : touchMember(current, agentId3, now())) : found;
   return { run, member: memberOf(run, agentId3) };
 }
 function overlappingRoles(specs) {
@@ -39298,8 +40970,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       if (!result2.ok) return fail(formatPlanErrors(result2.errors));
       const selected2 = result2.team.source;
       const active = ctx.lead.source;
-      const matches2 = active.kind === "file" ? selected2.kind === "file" && selected2.file === active.file : active.kind === "preset" ? selected2.kind === "preset" && selected2.presetId === active.presetId : isDeepStrictEqual6(result2.team.team, ctx.team);
-      if (!matches2) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
+      const matches3 = active.kind === "file" ? selected2.kind === "file" && selected2.file === active.file : active.kind === "preset" ? selected2.kind === "preset" && selected2.presetId === active.presetId : isDeepStrictEqual7(result2.team.team, ctx.team);
+      if (!matches3) return fail("The plan's selected team does not match this lead's active team. Start a session with the plan's team, or correct the plan.");
       const transcript = await orca().readTerminal(agent.id, 400);
       const chat = await chatSnapshot(agent.id);
       const pending = { ...result2.pending, seq: 0, at: now(), transcript, ...chat ? { chat } : {} };
@@ -39360,7 +41032,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         }
         if (reservation) {
           const persisted = await store.readReservedRun(reservation.run.id);
-          if (persisted) return refuseKickoff(persisted.itemId === mark.itemId && persisted.leadAgentId === agent.id && (persisted.approvalId ?? void 0) === selectedId && persisted.createdAt === reservation.run.createdAt && isDeepStrictEqual6(persisted.plan, reservation.run.plan) ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
+          if (persisted) return refuseKickoff(persisted.itemId === mark.itemId && persisted.leadAgentId === agent.id && (persisted.approvalId ?? void 0) === selectedId && persisted.createdAt === reservation.run.createdAt && isDeepStrictEqual7(persisted.plan, reservation.run.plan) ? "APPROVAL_USED" : "APPROVAL_SCOPE_MISMATCH");
         }
         if (mark) visit5 = await selectedFactoryVisit(ctx, pending, mark);
         if (!authorized && (!userConfirmation || !await userConfirmed(agent.id, pending, userConfirmation))) {
@@ -39433,7 +41105,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         if (board.errors.length) return authorized ? refuseKickoff("APPROVAL_SCOPE_MISMATCH", mark) : fail(board.errors.join("\n"));
         const initial = initialTeamRoles(board.run, specs.map(({ name: name3 }) => name3), sessionsOf(ctx.team).lazyStart);
         if (mark && initial.length && (!reservation || reservation.run.initialStaffing)) board.run.initialStaffing = initial;
-        if (reservation && !isDeepStrictEqual6(reservation.run, board.run)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
+        if (reservation && !isDeepStrictEqual7(reservation.run, board.run)) return refuseKickoff("APPROVAL_SCOPE_MISMATCH");
         run = reservation?.run ?? board.run;
         if (mark && !reservation) await store.reserveFactoryKickoff(agent.id, candidate, mark.effectId, run);
         const locks = specs.map((spec) => `${run.id}:${key3(spec.name)}`);
@@ -39495,7 +41167,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
               if (digest7 !== pending.plan.digest) return refuseKickoff(digest7 === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
-            run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
+            const held = mark ? initial : specs.filter((spec) => spec.ui?.on && initial.includes(spec.name)).map((spec) => spec.name);
+            run = await store.create(held.length && !run.initialStaffing ? { ...run, initialStaffing: held } : run);
             if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
@@ -39508,7 +41181,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             try {
               const started = await dispatchForRun(ctx, run, spec, teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
               if (!started) {
-                lines.push(`- ${spec.name}: staffing held until the factory can start members`);
+                lines.push(spec.ui?.on ? `- ${spec.name}: UI testing waits for app readiness or project availability` : `- ${spec.name}: staffing held until the factory can start members`);
                 continue;
               }
               run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), {
@@ -39634,7 +41307,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             if (verdict2.approve && result2.task) {
               const { id: id11, title: title2, updatedAt } = result2.task;
               state = { ...state, planVoteOutbox: [...state.planVoteOutbox ?? [], {
-                operationId: `plan-vote:${run.id}:${id11}:${randomUUID10()}`,
+                operationId: `plan-vote:${run.id}:${id11}:${randomUUID12()}`,
                 taskId: id11,
                 title: title2,
                 at: updatedAt,
@@ -39840,11 +41513,11 @@ ${page.text}`));
           if (result2.stopped) stopped += 1;
         }
       }
-      const open10 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open10.map((task) => task.id).join(", ");
+      const open11 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open11.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
       const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
-      return ok2(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open10.length ? ` ${open10.length} task${open10.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok2(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open11.length ? ` ${open11.length} task${open11.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -39960,12 +41633,75 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       return withMail(found.run.id, agent.id, ok2(`Claimed ${paths.join(", ")}. Your claims are released when you post "done" or your turn ends.`));
     }
   });
+  const evidenceTool = defineTool({
+    name: MEMBER_TOOLS.evidence,
+    title: "Add UI evidence or check readiness",
+    description: EVIDENCE_USAGE,
+    input: evidenceInput,
+    async execute(input4, { agent }) {
+      const run = store.memberRun(agent.id);
+      if (!run || run.mode !== "team") return fail(notInTeam);
+      if (!uiMember(run, agent.id)) return fail(noUi);
+      if (input4.action === "add" && !boundUiTask(run, agent.id, input4.attempt)) return fail(staleUi);
+      const settings = await uiSettings(run);
+      const blocked = await uiReadiness(run, agent.id);
+      if (input4.action === "status") return ok2(blocked ?? (settings.app.address ? "App ready." : "App not managed."));
+      if (blocked) return fail(blocked);
+      const lead = store.lead(run.leadAgentId);
+      const projectId3 = run.projectId ?? lead?.projectId;
+      if (!projectId3 || !lead) return fail("Could not resolve the project for UI testing.");
+      const publish = await evidence.stage(input4, lead.path);
+      let added;
+      let refusal2 = staleUi;
+      await store.mutate(run.id, async (current) => {
+        const task = boundUiTask(current, agent.id, input4.attempt);
+        const member = uiMember(current, agent.id);
+        if (!task?.uiAssignment || !member || current.createdAt !== run.createdAt || store.lead(current.leadAgentId)?.path !== lead.path) return current;
+        if (!uiApp?.ready(current.id)) {
+          refusal2 = notReadyUi;
+          return current;
+        }
+        const item2 = await publish({
+          projectId: projectId3,
+          runId: run.id,
+          taskId: task.id,
+          check: task.uiAssignment.check,
+          role: member.role,
+          worktree: lead.path,
+          settings
+        });
+        added = item2.id;
+        const ledger = uiLedger(current);
+        const operationId = `evidence-added:${run.id}:${item2.id}`;
+        if (ledger.outbox.some((entry) => entry.operationId === operationId) || current.evidencePublished?.includes(item2.id)) return current;
+        const intent = { operationId, at: item2.addedAt, event: {
+          projectId: projectId3,
+          runId: current.id,
+          itemId: current.itemId,
+          kind: "team",
+          action: "evidence-added",
+          actor: member.role,
+          text: `Evidence added: ${item2.label}`,
+          data: { taskId: task.id, check: item2.check }
+        } };
+        const tasks = task.uiCheck ? current.tasks.map((row3) => row3 === task && row3.uiCheck ? { ...row3, uiCheck: { ...row3.uiCheck, evidenceCount: row3.uiCheck.evidenceCount + 1 } } : row3) : current.tasks;
+        return {
+          ...current,
+          tasks,
+          evidencePublished: [...current.evidencePublished ?? [], item2.id],
+          uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] }
+        };
+      });
+      return added ? ok2(`Evidence added: ${added}`) : fail(refusal2);
+    }
+  });
   const taskTool = defineTool({
     name: MEMBER_TOOLS.task,
     title: "Work with the task board",
     description: `Your team run's task board. action "claim": take a ready task (the given id, or the next ready one for you); "done": finish your task with a result (what you changed and how you checked it); "release": put your task back; "add": add a task for work you found (title, detail, role, after, files); "plan": submit your plan for a task when the run needs plan approval; "reject": send another member's done task back to its role with a reason (review); "show": one task in full (id), with its whole result.`,
     input: object({
       action: _enum2(["claim", "done", "release", "add", "plan", "reject", "show"]),
+      attempt: string2().optional().describe("For UI done: the original assignment binding"),
       id: string2().optional().describe("The task, such as T3"),
       result: string2().optional().describe('For "done": what you changed and how you checked it'),
       verdict: _enum2(["pass", "fail"]).optional().describe('For "done": the check result'),
@@ -39979,11 +41715,20 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
     }),
     async execute(input4, { agent }) {
       await store.load();
-      const found = await memberTeamRun(agent.id);
+      const found = await memberTeamRun(agent.id, input4.action !== "done" || !input4.attempt && !store.member(agent.id)?.uiLaunch);
       if (!found) return fail(notInTeam);
       const { member } = found;
       const runId2 = found.run.id;
       const need = (value2, what) => value2?.trim() ? null : `Give ${what}.`;
+      if ((input4.action === "claim" || input4.action === "done") && store.member(agent.id)?.uiLaunch) {
+        if (!uiMember(found.run, agent.id)) return fail(noUi);
+        if (input4.action === "done") {
+          const bound = boundUiTask(found.run, agent.id, input4.attempt);
+          if (!bound || bound.state !== "doing" || bound.id !== input4.id?.toUpperCase()) return fail(staleUi);
+        }
+        const blocked = await uiReadiness(found.run, agent.id);
+        if (blocked) return fail(blocked);
+      }
       let error62;
       let reply = "";
       if (input4.action === "show") {
@@ -39994,14 +41739,20 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         if (member.retired) return withMail(runId2, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
         let task;
         await store.mutate(runId2, (current) => {
+          if (!mayDispatchUi(current, member)) {
+            error62 = "App not ready.";
+            return current;
+          }
           const result2 = claimTask(current, agent.id, input4.id, now());
           error62 = result2.error;
-          task = result2.task;
-          return result2.run;
+          const next = bindUiAssignments(current, result2.run);
+          task = result2.task && taskOf(next, result2.task.id);
+          return next;
         });
         if (task) {
           reply = [
             `${task.id} is yours: ${task.title}`,
+            task.uiAssignment ? `UI attempt binding: ${task.uiAssignment.binding}` : "",
             task.detail,
             task.files.length ? `Files (claimed for you): ${task.files.join(", ")}` : "",
             task.feedback ? `Sent back before: ${task.feedback}` : "",
@@ -40010,15 +41761,30 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
         }
       } else if (input4.action === "done") {
         error62 = need(input4.id, "the task id") ?? need(input4.result, "a result: what you changed and how you checked it") ?? void 0;
-        if (!error62) await store.mutate(runId2, (current) => {
+        let held = false;
+        if (!error62) await store.mutate(runId2, async (current) => {
           if (memberLimitPending(memberOf(current, agent.id))) {
             error62 = LIMIT_CLAIMS_HELD;
             return current;
           }
-          const result2 = completeTask(current, agent.id, input4.id, input4.result, now(), input4.verdict);
+          const owned = taskOf(current, input4.id);
+          if (owned?.uiAssignment || store.member(agent.id)?.uiLaunch || input4.attempt !== void 0) {
+            if (!owned || owned.state !== "doing" || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input4.attempt) !== owned) {
+              error62 = staleUi;
+              return current;
+            }
+            if (!uiApp?.ready(current.id)) {
+              error62 = notReadyUi;
+              return current;
+            }
+          }
+          const count2 = owned?.uiAssignment ? (await evidence.list(runId2)).filter((item2) => item2.taskId === owned.id && item2.check === owned.uiAssignment.check).length : 0;
+          const result2 = completeTask(current, agent.id, input4.id, input4.result, now(), input4.verdict, count2);
           error62 = result2.error;
-          return noteRoleVerdict(result2.run, result2.task);
+          held = !!result2.task?.uiCheck;
+          return held ? result2.run : noteRoleVerdict(result2.run, result2.task);
         });
+        if (held) return ok2(`${input4.id.toUpperCase()} is done and waits for a UI check. End your turn.`);
         if (!error62) {
           const run = store.get(runId2);
           const ready2 = run.tasks.filter((task) => taskReady(run, task) && mayTake(member, task, run)).map((task) => task.id);
@@ -40082,6 +41848,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
           if (rejected) reply = `${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`;
         }
       }
+      if (error62 === staleUi || error62 === notReadyUi) return fail(error62);
       if (error62) return withMail(runId2, agent.id, fail(error62));
       await advance(runId2);
       return withMail(runId2, agent.id, ok2(reply));
@@ -40135,7 +41902,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
   });
   return {
     lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
-    member: [readTool, taskTool, postTool, claimTool, reportTool].map((tool) => as(tool, (agentId3) => agentId3))
+    member: [readTool, taskTool, postTool, claimTool, reportTool, evidenceTool].map((tool) => as(tool, (agentId3) => agentId3))
   };
 }
 var TOOLS = buildTools();
@@ -40171,15 +41938,15 @@ async function handleShim(request3, caller = null) {
   if (request3.command.trim().toLowerCase() === "check-team") {
     const given = String(request3.input?.file ?? request3.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
-    const path2 = isAbsolute6(given) ? given : join20(request3.cwd, given);
-    const parsed2 = parseTeam(await readFile12(path2, "utf8").catch(() => ""));
+    const path2 = isAbsolute8(given) ? given : join23(request3.cwd, given);
+    const parsed2 = parseTeam(await readFile13(path2, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
   }
   const lead = store.lead(terminalId);
   const member = store.member(terminalId);
   const tools = lead ? TOOLS.lead : member ? TOOLS.member : [];
-  if (!tools.length) {
+  if (!tools.length || lead && request3.command.trim().toLowerCase() === "evidence") {
     return { isError: true, text: "This terminal is not part of an agent team. Start a team session from the Conductor panel, or begin a new agent's first prompt with @team." };
   }
   const name3 = request3.command.trim().toLowerCase();
@@ -40199,6 +41966,7 @@ ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
   if (!tool) return { isError: true, text: `Unknown command "${name3}". Commands: ${tools.map((entry2) => entry2.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request3.input ?? {});
   if (!parsed.success) {
+    if (tool.name === MEMBER_TOOLS.evidence) return { isError: true, text: EVIDENCE_USAGE };
     const issues = parsed.error.issues.map((issue3) => `${issue3.path.join(".") || "(input)"}: ${issue3.message}`).join("; ");
     return { isError: true, text: `${tool.name}: ${issues}
 Fields:
@@ -40365,12 +42133,12 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   if (cursor && activity !== (cursor.status !== void 0)) throw new Error("This cursor is not valid: start from the first page.");
   const leadId = resolveLead(leadText, liveRuns, archivedRows, leads);
   const leadMap = new Map(leads.map((lead) => [lead.terminalId, lead]));
-  const entries = [];
+  const entries2 = [];
   if (scope2 === "live" || scope2 === "all") {
     for (const run of liveRuns) {
       if (query.waitingOn && (run.status !== "closed" || !waitsForChecks2?.(run))) continue;
       const lead = leadMap.get(run.leadAgentId);
-      if (!projectId3 || lead?.projectId === projectId3) entries.push(runEntry(run, lead));
+      if (!projectId3 || lead?.projectId === projectId3) entries2.push(runEntry(run, lead));
     }
   }
   if (!query.waitingOn && (scope2 === "archived" || scope2 === "all")) {
@@ -40380,10 +42148,10 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
       if (liveIds.has(row3.id)) continue;
       const lead = leadMap.get(row3.leadAgentId);
       const entry = archivedEntry(row3, lead, row3.projectPath ? pathProjects.get(row3.projectPath) ?? null : null);
-      if (!projectId3 || entry.projectId === projectId3) entries.push(entry);
+      if (!projectId3 || entry.projectId === projectId3) entries2.push(entry);
     }
   }
-  const matching = entries.filter((entry) => {
+  const matching = entries2.filter((entry) => {
     if (status && entry.status !== status) return false;
     if (endedAfter !== void 0 && !(entry.endedAt !== null && Date.parse(entry.endedAt) >= endedAfter)) return false;
     if (outcomes && outcomes.length > 0) {
@@ -40444,14 +42212,14 @@ function resolveLead(text3, liveRuns, archivedRows, leads) {
   for (const run of liveRuns) ids.add(run.leadAgentId);
   for (const row3 of archivedRows) ids.add(row3.leadAgentId);
   if (ids.has(text3)) return text3;
-  const matches2 = [...ids].filter((id11) => id11.startsWith(text3)).sort();
-  if (matches2.length === 0) throw new Error(`No lead matches "${text3}".`);
-  if (matches2.length > 1) {
-    const shown2 = matches2.slice(0, 5).join(", ");
-    const more = matches2.length > 5 ? ` and ${matches2.length - 5} more` : "";
-    throw new Error(`"${text3}" matches ${matches2.length} leads: ${shown2}${more}.`);
+  const matches3 = [...ids].filter((id11) => id11.startsWith(text3)).sort();
+  if (matches3.length === 0) throw new Error(`No lead matches "${text3}".`);
+  if (matches3.length > 1) {
+    const shown2 = matches3.slice(0, 5).join(", ");
+    const more = matches3.length > 5 ? ` and ${matches3.length - 5} more` : "";
+    throw new Error(`"${text3}" matches ${matches3.length} leads: ${shown2}${more}.`);
   }
-  return matches2[0];
+  return matches3[0];
 }
 
 // src/worker/model-choices.ts
@@ -40559,11 +42327,11 @@ function stallStep(previous, input4) {
 }
 
 // src/worker/github.ts
-import { execFile as execFile5 } from "node:child_process";
-import { accessSync as accessSync3, constants as constants7 } from "node:fs";
-import { stat as stat4 } from "node:fs/promises";
-import { delimiter as delimiter2, join as join21 } from "node:path";
-import { promisify as promisify4 } from "node:util";
+import { execFile as execFile6 } from "node:child_process";
+import { accessSync as accessSync3, constants as constants8 } from "node:fs";
+import { stat as stat5 } from "node:fs/promises";
+import { delimiter as delimiter2, join as join24 } from "node:path";
+import { promisify as promisify5 } from "node:util";
 var GithubError = class extends Error {
   constructor(code, message3, uncertain = false) {
     super(message3);
@@ -40575,11 +42343,11 @@ var GithubError = class extends Error {
 var GH_TIMEOUT_MS = 6e4;
 var execRunner = async (binary, args, options) => {
   try {
-    const { stdout } = await promisify4(execFile5)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await promisify5(execFile6)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     return stdout;
   } catch (error62) {
     if (error62.code === "ENOENT") {
-      const cwd = await stat4(options.cwd).catch((failure9) => {
+      const cwd = await stat5(options.cwd).catch((failure9) => {
         if (failure9.code !== "ENOENT" && failure9.code !== "ENOTDIR") throw failure9;
       });
       if (!cwd?.isDirectory()) throw new GithubError("cwd-missing", "The project working directory is missing.");
@@ -40591,9 +42359,9 @@ function findBinary(env) {
   if (env.ORCA_CONDUCTOR_GH) return env.ORCA_CONDUCTOR_GH;
   const paths = [...(env.PATH ?? "").split(delimiter2).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
   for (const path2 of paths) {
-    const candidate = join21(path2, process.platform === "win32" ? "gh.exe" : "gh");
+    const candidate = join24(path2, process.platform === "win32" ? "gh.exe" : "gh");
     try {
-      accessSync3(candidate, constants7.X_OK);
+      accessSync3(candidate, constants8.X_OK);
       return candidate;
     } catch {
     }
@@ -40725,18 +42493,18 @@ function createGithubClient(options) {
     return rows;
   }
   async function findIssuesByMarkers(markers) {
-    const matches2 = new Map(markers.map((marker) => [marker, []]));
-    if (matches2.size === 0) return matches2;
+    const matches3 = new Map(markers.map((marker) => [marker, []]));
+    if (matches3.size === 0) return matches3;
     for await (const row3 of issues({ state: "all" })) {
       const seen = /* @__PURE__ */ new Set();
       for (const line of row3.body.split(/\r?\n/)) {
-        const bucket = matches2.get(line);
+        const bucket = matches3.get(line);
         if (!bucket || seen.has(line)) continue;
         seen.add(line);
         bucket.push(row3);
       }
     }
-    return matches2;
+    return matches3;
   }
   return {
     listIssues,
@@ -40744,8 +42512,8 @@ function createGithubClient(options) {
       const all = await listIssues({ state: "open" });
       const inFactory = all.filter((row3) => row3.labels.includes(query.label)).length;
       const search = query.search?.toLowerCase() ?? "";
-      const matches2 = all.filter((row3) => row3.title.toLowerCase().includes(search));
-      return { counts: { all: all.length, in: inFactory, notIn: all.length - inFactory }, issues: query.limit === void 0 ? matches2 : matches2.slice(0, Math.max(0, query.limit)) };
+      const matches3 = all.filter((row3) => row3.title.toLowerCase().includes(search));
+      return { counts: { all: all.length, in: inFactory, notIn: all.length - inFactory }, issues: query.limit === void 0 ? matches3 : matches3.slice(0, Math.max(0, query.limit)) };
     },
     async getIssue(number4) {
       try {
@@ -40841,9 +42609,9 @@ function createGithubClient(options) {
 }
 
 // src/worker/intake-store.ts
-import { createHash as createHash7, randomBytes as randomBytes2, randomUUID as randomUUID11 } from "node:crypto";
-import { lstat as lstat5, mkdir as mkdir6, readFile as readFile13, readdir as readdir7, rename as rename4, unlink as unlink5 } from "node:fs/promises";
-import { join as join22 } from "node:path";
+import { createHash as createHash9, randomBytes as randomBytes2, randomUUID as randomUUID13 } from "node:crypto";
+import { lstat as lstat6, mkdir as mkdir8, readFile as readFile14, readdir as readdir9, rename as rename4, unlink as unlink6 } from "node:fs/promises";
+import { join as join25 } from "node:path";
 var nonempty = external_exports.string().min(1);
 var timestamp6 = external_exports.iso.datetime();
 var repositoryName = external_exports.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i);
@@ -40852,7 +42620,7 @@ var createRegistry = Symbol.for("orca-conductor.active-intake-creates");
 var processScope = globalThis;
 var localCreateTokens = processScope[createRegistry] ??= /* @__PURE__ */ new Set();
 function trackIntakeOperation() {
-  const owner = { pid: process.pid, token: randomUUID11() };
+  const owner = { pid: process.pid, token: randomUUID13() };
   localCreateTokens.add(owner.token);
   return { owner, release: () => {
     localCreateTokens.delete(owner.token);
@@ -40930,7 +42698,7 @@ var IntakeStoreError = class extends Error {
     this.name = "IntakeStoreError";
   }
 };
-var digest3 = (key6) => createHash7("sha256").update(key6).digest("hex");
+var digest3 = (key6) => createHash9("sha256").update(key6).digest("hex");
 var sendFile = (projectId3, sendId) => `send-${digest3(JSON.stringify([projectId3, sendId]))}.json`;
 var claimFile = (key6) => `claim-${digest3(key6)}.json`;
 var attemptFile = (projectId3, attemptId) => `attempt-${digest3(JSON.stringify([projectId3, attemptId]))}.json`;
@@ -40972,7 +42740,7 @@ function requireNotAbandoned(entry) {
 var IntakeStore = class {
   constructor(dir, options = {}) {
     this.dir = dir;
-    this.folder = join22(dir, "intake");
+    this.folder = join25(dir, "intake");
     this.lockOptions = { ...options, loggedBusy: options.loggedBusy ?? /* @__PURE__ */ new Set() };
   }
   folder;
@@ -40983,19 +42751,19 @@ var IntakeStore = class {
   }
   async files() {
     if (!this.exists()) return [];
-    const names = await readdir7(this.folder);
+    const names = await readdir9(this.folder);
     for (const name3 of names) {
       if (name3.endsWith(".json") && name3 !== sweepFile && name3 !== inventoryFile && !isActiveName(name3) && !historicalName.test(name3)) throw this.damaged(name3);
     }
     return names;
   }
   damaged(name3, cause) {
-    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join22(this.dir, folderFor(name3), name3)}.`, { cause });
+    return new IntakeStoreError("intake-state-damaged", `Damaged intake state: ${join25(this.dir, folderFor(name3), name3)}.`, { cause });
   }
   async read(name3, schema) {
     if (!this.exists(name3)) return null;
     try {
-      return schema.parse(JSON.parse(await readFile13(join22(this.dir, folderFor(name3), name3), "utf8")));
+      return schema.parse(JSON.parse(await readFile14(join25(this.dir, folderFor(name3), name3), "utf8")));
     } catch (error62) {
       if (error62.code === "ENOENT") return null;
       throw this.damaged(name3, error62);
@@ -41007,7 +42775,7 @@ var IntakeStore = class {
     let revised = false;
     const reviseInventory = async () => {
       if (revised) return;
-      await writeAtomic(join22(this.folder, inventoryFile), JSON.stringify(randomUUID11()), async () => {
+      await writeAtomic(join25(this.folder, inventoryFile), JSON.stringify(randomUUID13()), async () => {
         this.exists(inventoryFile);
       }, !this.exists(inventoryFile));
       revised = true;
@@ -41016,13 +42784,13 @@ var IntakeStore = class {
       return await callback({
         put: async (name3, data) => {
           const folder = folderFor(name3);
-          const path2 = join22(this.dir, folder);
+          const path2 = join25(this.dir, folder);
           if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, folder)) {
-            await mkdir6(path2, { mode: 448 });
+            await mkdir8(path2, { mode: 448 });
             await syncDirectory(this.dir);
           }
           if (!this.exists(name3) && isActiveName(name3)) await reviseInventory();
-          await writeAtomic(join22(path2, name3), `${JSON.stringify(data)}
+          await writeAtomic(join25(path2, name3), `${JSON.stringify(data)}
 `, async () => {
             this.exists(name3);
           }, true);
@@ -41031,15 +42799,15 @@ var IntakeStore = class {
         move: async (from, to) => {
           if (!this.exists(from) || this.exists(to)) throw this.damaged(from);
           if (isActiveName(from) || isActiveName(to)) await reviseInventory();
-          await rename4(join22(this.folder, from), join22(this.folder, to));
+          await rename4(join25(this.folder, from), join25(this.folder, to));
           await syncDirectory(this.folder);
           changed = true;
         },
         remove: async (name3) => {
           if (!this.exists(name3)) return;
           if (isActiveName(name3)) await reviseInventory();
-          const folder = join22(this.dir, folderFor(name3));
-          await unlink5(join22(folder, name3));
+          const folder = join25(this.dir, folderFor(name3));
+          await unlink6(join25(folder, name3));
           await syncDirectory(folder);
           changed = true;
         }
@@ -41082,7 +42850,7 @@ var IntakeStore = class {
     const repo = repository.toLowerCase();
     let names;
     try {
-      names = await readdir7(join22(this.dir, "intake-attempts"));
+      names = await readdir9(join25(this.dir, "intake-attempts"));
     } catch (error62) {
       if (error62.code === "ENOENT") return [];
       throw error62;
@@ -41106,8 +42874,8 @@ var IntakeStore = class {
     await this.transaction(async (tx) => {
       const current = await this.read(name3, duplicateCloseSchema);
       if (current?.phase === "closed" && next?.phase === "closed" && current.original === next.original) return;
-      const matches2 = expected === null ? current === null : current !== null && current.phase === expected.phase && current.original === expected.original;
-      if (!matches2) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
+      const matches3 = expected === null ? current === null : current !== null && current.phase === expected.phase && current.original === expected.original;
+      if (!matches3) throw new IntakeStoreError("duplicate-stale", "Duplicate review changed. Refresh the Inbox.");
       if (next === null) await tx.remove(name3);
       else await tx.put(name3, { version: 1, repository: repo, number: number4, ...next });
     });
@@ -41142,7 +42910,7 @@ var IntakeStore = class {
   async inventoryVersion() {
     if (!this.exists()) return null;
     const revision = await this.read(inventoryFile, revisionSchema);
-    const { dev, ino, mtimeNs, ctimeNs } = await lstat5(this.folder, { bigint: true });
+    const { dev, ino, mtimeNs, ctimeNs } = await lstat6(this.folder, { bigint: true });
     return `${revision}:${dev}:${ino}:${mtimeNs}:${ctimeNs}`;
   }
   async snapshot(projectId3) {
@@ -41214,7 +42982,7 @@ var IntakeStore = class {
     for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
       const first = await this.transaction(async (tx) => {
         if (this.exists(name3)) return { found: true, value: await use(tx, null) };
-        if (bind && !this.exists(inventoryFile)) await tx.put(inventoryFile, randomUUID11());
+        if (bind && !this.exists(inventoryFile)) await tx.put(inventoryFile, randomUUID13());
         return { found: false, revision: await this.inventoryVersion() };
       });
       if (first.found) return first.value;
@@ -41273,7 +43041,7 @@ var IntakeStore = class {
         createFailure: null,
         openIssue: input4.openIssue ? {
           repository: repository.toLowerCase(),
-          marker: `<!-- conductor-intake:${id11}:${randomUUID11()} -->`,
+          marker: `<!-- conductor-intake:${id11}:${randomUUID13()} -->`,
           state: "unattempted"
         } : null,
         createdAt: at3,
@@ -41582,10 +43350,10 @@ function intakeError(error62) {
 function intakeEligibility(context, source, phase) {
   return !context.hold.held && (phase === "committed-audit" || context.settings.intake[source].enabled && (source === "manual" || context.settings.intake.github.repository !== null));
 }
-function verifiedMarker(matches2, marker) {
-  if (matches2?.length !== 1) return void 0;
-  const markers = matches2[0].body.split(/\r?\n/).filter((line) => intakeMarker.test(line));
-  if (markers.length === 1 && markers[0] === marker) return matches2[0];
+function verifiedMarker(matches3, marker) {
+  if (matches3?.length !== 1) return void 0;
+  const markers = matches3[0].body.split(/\r?\n/).filter((line) => intakeMarker.test(line));
+  if (markers.length === 1 && markers[0] === marker) return matches3[0];
 }
 function issueRepository(link3, fallback) {
   const match = link3 ? /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+\/?$/i.exec(link3.url) : null;
@@ -41852,8 +43620,8 @@ ${marker}`, settings.intake.github.label);
   async hasSendEvidence(chunk, number4, operationId) {
     if (!this.deps.sendEvidence) return false;
     const expected = { operationId, actor: "user", repository: chunk.repository, number: number4, label: chunk.label };
-    const evidence = await this.deps.sendEvidence(expected);
-    return evidence !== null && evidence.operationId === operationId && evidence.actor === "user" && evidence.repository === chunk.repository && evidence.number === number4 && evidence.label === chunk.label;
+    const evidence2 = await this.deps.sendEvidence(expected);
+    return evidence2 !== null && evidence2.operationId === operationId && evidence2.actor === "user" && evidence2.repository === chunk.repository && evidence2.number === number4 && evidence2.label === chunk.label;
   }
   async auditSend({ chunk, number: number4, operationId, at: at3, confirmed }) {
     if (!confirmed) await this.store.recordSendResult(chunk, { number: number4, result: "labelled" }, operationId);
@@ -42228,10 +43996,10 @@ ${marker}`);
     }
     for (const [repository, group] of unresolved) {
       try {
-        const matches2 = await this.github(context, repository).findIssuesByMarkers(group.map((request3) => request3.openIssue.marker));
+        const matches3 = await this.github(context, repository).findIssuesByMarkers(group.map((request3) => request3.openIssue.marker));
         for (const request3 of group) {
           const marker = request3.openIssue.marker;
-          const issue3 = verifiedMarker(matches2.get(marker), marker);
+          const issue3 = verifiedMarker(matches3.get(marker), marker);
           if (!issue3) continue;
           const requestKey = sourceKeyOf(projectId3, { kind: "manual", requestId: request3.id });
           const key6 = sourceKeyOf(projectId3, { kind: "github", repository: issueRepository(issue3, repository), number: issue3.number });
@@ -42586,11 +44354,11 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
 }
 
 // src/worker/workstream-flows.ts
-import { createHash as createHash8, randomUUID as randomUUID12 } from "node:crypto";
-import { constants as constants8 } from "node:fs";
-import { link, lstat as lstat6, mkdir as mkdir7, open as open7, readdir as readdir8, realpath as realpath6, unlink as unlink6 } from "node:fs/promises";
-import { join as join23 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual7 } from "node:util";
+import { createHash as createHash10, randomUUID as randomUUID14 } from "node:crypto";
+import { constants as constants9 } from "node:fs";
+import { link, lstat as lstat7, mkdir as mkdir9, open as open8, readdir as readdir10, realpath as realpath9, unlink as unlink7 } from "node:fs/promises";
+import { join as join26 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual8 } from "node:util";
 
 // src/shared/command-uses.ts
 function namedBlockCommand(block2) {
@@ -42759,26 +44527,26 @@ function failure6(code, path2, message3) {
 }
 async function lstatIfPresent2(path2) {
   try {
-    return await lstat6(path2);
+    return await lstat7(path2);
   } catch (error62) {
     if (error62.code !== "ENOENT") throw error62;
   }
 }
 async function flowDirectory(root, create = false) {
-  const parent = join23(await realpath6(root), PROJECT_DIR);
-  const path2 = join23(parent, WORKSTREAMS_DIR);
+  const parent = join26(await realpath9(root), PROJECT_DIR);
+  const path2 = join26(parent, WORKSTREAMS_DIR);
   for (const dir of [parent, path2]) {
-    let stat11 = await lstatIfPresent2(dir);
-    if (!stat11 && create) {
+    let stat12 = await lstatIfPresent2(dir);
+    if (!stat12 && create) {
       try {
-        await mkdir7(dir);
+        await mkdir9(dir);
       } catch (error62) {
         if (error62.code !== "EEXIST") throw error62;
       }
-      stat11 = await lstat6(dir);
+      stat12 = await lstat7(dir);
     }
-    if (!stat11) return { path: path2, present: false };
-    if (!stat11.isDirectory()) throw new Error("Unsafe workstream directory.");
+    if (!stat12) return { path: path2, present: false };
+    if (!stat12.isDirectory()) throw new Error("Unsafe workstream directory.");
   }
   return { path: path2, present: true };
 }
@@ -42787,23 +44555,23 @@ function unreadable(id11, path2, code = "read_failed", message3 = "Cannot read t
 }
 async function readFlow(path2, id11, onSource) {
   try {
-    const stat11 = await lstatIfPresent2(path2);
-    if (!stat11) return null;
-    if (!stat11.isFile()) return unreadable(id11, path2);
-    if (stat11.size > MAX_FLOW_BYTES) return unreadable(id11, path2, "invalid_flow", "Flow exceeds 256 KB.");
-    const file2 = await open7(path2, constants8.O_RDONLY | constants8.O_NOFOLLOW);
+    const stat12 = await lstatIfPresent2(path2);
+    if (!stat12) return null;
+    if (!stat12.isFile()) return unreadable(id11, path2);
+    if (stat12.size > MAX_FLOW_BYTES) return unreadable(id11, path2, "invalid_flow", "Flow exceeds 256 KB.");
+    const file2 = await open8(path2, constants9.O_RDONLY | constants9.O_NOFOLLOW);
     let bytes;
     try {
       const checked2 = await file2.stat();
-      if (!checked2.isFile() || checked2.dev !== stat11.dev || checked2.ino !== stat11.ino || checked2.size !== stat11.size) return unreadable(id11, path2);
-      const buffer = Buffer.allocUnsafe(stat11.size + 1);
+      if (!checked2.isFile() || checked2.dev !== stat12.dev || checked2.ino !== stat12.ino || checked2.size !== stat12.size) return unreadable(id11, path2);
+      const buffer = Buffer.allocUnsafe(stat12.size + 1);
       let size = 0;
       while (size < buffer.length) {
         const { bytesRead } = await file2.read(buffer, size, buffer.length - size, null);
         if (bytesRead === 0) break;
         size += bytesRead;
       }
-      if (size !== stat11.size) return unreadable(id11, path2);
+      if (size !== stat12.size) return unreadable(id11, path2);
       bytes = buffer.subarray(0, size);
     } finally {
       await file2.close();
@@ -42817,29 +44585,29 @@ async function readFlow(path2, id11, onSource) {
     const result2 = parseFlow(text3);
     if (!result2.ok) return { id: id11, path: path2, code: result2.code, message: result2.message, ...result2.path && { issuePath: result2.path } };
     onSource?.(text3);
-    return { id: id11, path: path2, flow: result2.flow, digest: createHash8("sha256").update(bytes).digest("hex"), modifiedAt: stat11.mtime.toISOString() };
+    return { id: id11, path: path2, flow: result2.flow, digest: createHash10("sha256").update(bytes).digest("hex"), modifiedAt: stat12.mtime.toISOString() };
   } catch {
     return unreadable(id11, path2);
   }
 }
 async function readConfirmedFlowSource(root, id11, digest7) {
-  const directory3 = await flowDirectory(root);
-  if (!directory3.present || !workstreamIdSchema.safeParse(id11).success) return null;
+  const directory4 = await flowDirectory(root);
+  if (!directory4.present || !workstreamIdSchema.safeParse(id11).success) return null;
   let source = null;
-  const entry = await readFlow(join23(directory3.path, `${id11}${SUFFIX}`), id11, (text3) => {
+  const entry = await readFlow(join26(directory4.path, `${id11}${SUFFIX}`), id11, (text3) => {
     source = text3;
   });
   return entry && "digest" in entry && entry.digest === digest7 ? source : null;
 }
 async function readWorkstreamCatalog(root) {
-  const directory3 = await flowDirectory(root);
+  const directory4 = await flowDirectory(root);
   const files = [];
   const bad = [];
-  if (directory3.present) {
-    for (const name3 of (await readdir8(directory3.path)).sort()) {
+  if (directory4.present) {
+    for (const name3 of (await readdir10(directory4.path)).sort()) {
       if (!name3.endsWith(SUFFIX)) continue;
       const id11 = name3.slice(0, -SUFFIX.length);
-      const path2 = join23(directory3.path, name3);
+      const path2 = join26(directory4.path, name3);
       const item2 = workstreamIdSchema.safeParse(id11).success ? await readFlow(path2, id11) : unreadable(id11, path2, "invalid_flow", "Invalid workstream file name.");
       if (!item2) continue;
       if ("code" in item2) bad.push(item2);
@@ -42890,8 +44658,8 @@ async function listWorkstreamFlows(project4, resolveTeam) {
     const presets = FLOW_PRESETS.map(({ flow: _flow, ...preset2 }) => ({ ...preset2, installed: present.has(preset2.id) }));
     return { ...project4, flows: files.map((file2) => flowView(file2, context)), bad, presets };
   } catch (error62) {
-    if (error62 instanceof TeamDirectoryReadError) return failure6("read_failed", join23(root, TEAMS_DIR), error62.message);
-    return failure6("read_failed", join23(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
+    if (error62 instanceof TeamDirectoryReadError) return failure6("read_failed", join26(root, TEAMS_DIR), error62.message);
+    return failure6("read_failed", join26(root, PROJECT_DIR, WORKSTREAMS_DIR), "Could not read the project's workstreams or teams.");
   }
 }
 async function hasRoutingTarget(root, { workstream, block: block2 }) {
@@ -42899,7 +44667,7 @@ async function hasRoutingTarget(root, { workstream, block: block2 }) {
   try {
     const { path: path2, present } = await flowDirectory(root);
     if (!present) return false;
-    const loaded = await readFlow(join23(path2, `${workstream}${SUFFIX}`), workstream);
+    const loaded = await readFlow(join26(path2, `${workstream}${SUFFIX}`), workstream);
     return !!loaded && "flow" in loaded && (block2 === null || loaded.flow.blocks.some(({ id: id11 }) => id11 === block2));
   } catch {
     return false;
@@ -42911,13 +44679,13 @@ function saveWorkstreamFlow(project4, id11, input4, resolveTeam, confirmed, held
 }
 async function installFlowPreset(project4, name3, id11, resolveTeam, held) {
   const preset2 = typeof name3 === "string" && FLOW_PRESETS.find((entry) => entry.id === name3.trim().toLowerCase());
-  if (!preset2) return failure6("unknown_preset", join23(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
+  if (!preset2) return failure6("unknown_preset", join26(project4.root, PROJECT_DIR, WORKSTREAMS_DIR), "Unknown workstream preset.");
   const write = (lock) => writeFlow(project4, id11 ?? preset2.id, preset2.flow, resolveTeam, lock, true);
   return held ? write(held) : withCommandReferences(project4.root, (recheck) => write({ recheck }));
 }
 async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheckRoot, checkSelection }, createOnly, confirmed) {
   const { root } = project4;
-  const folder = join23(root, PROJECT_DIR, WORKSTREAMS_DIR);
+  const folder = join26(root, PROJECT_DIR, WORKSTREAMS_DIR);
   if (!workstreamIdSchema.safeParse(id11).success) return failure6("invalid_id", folder, "Invalid workstream id.");
   let parsed;
   try {
@@ -42925,14 +44693,14 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
   } catch {
     return failure6("invalid_flow", folder, "Flow must be JSON serializable.");
   }
-  if (!parsed.ok) return failure6(parsed.code, join23(folder, `${id11}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
+  if (!parsed.ok) return failure6(parsed.code, join26(folder, `${id11}${SUFFIX}`), parsed.path ? `${parsed.path}: ${parsed.message}` : parsed.message);
   const flow = parsed.flow;
   const body = `${JSON.stringify(flow, null, 2)}
 `;
   if (Buffer.byteLength(body) > MAX_FLOW_BYTES) return failure6("invalid_flow", folder, "Flow exceeds 256 KB.");
   let path2;
   try {
-    path2 = join23((await flowDirectory(root)).path, `${id11}${SUFFIX}`);
+    path2 = join26((await flowDirectory(root)).path, `${id11}${SUFFIX}`);
   } catch {
     return failure6("read_failed", folder, "Could not read the workstream directory.");
   }
@@ -42971,13 +44739,13 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
   try {
     confirmed?.admit?.();
     await recheckRoot();
-    const directory3 = await flowDirectory(root, true);
-    const expectedDir = parent ?? await lstat6(directory3.path);
+    const directory4 = await flowDirectory(root, true);
+    const expectedDir = parent ?? await lstat7(directory4.path);
     const check2 = async () => {
       await checkSelection?.(root, id11, flow, original?.flow);
       await recheckRoot();
       const settings = await readFactorySettings(root);
-      const dir = await lstat6((await flowDirectory(root)).path);
+      const dir = await lstat7((await flowDirectory(root)).path);
       if (!settings.ok || settings.revision !== revision || dir.dev !== expectedDir.dev || dir.ino !== expectedDir.ino) throw stale7;
       if (original) {
         const latest = await readFlow(path2, id11);
@@ -42991,7 +44759,7 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
       confirmed?.admit?.();
     };
     if (!original) {
-      const staged = `${path2}.${randomUUID12()}.new`;
+      const staged = `${path2}.${randomUUID14()}.new`;
       await writeAtomic(staged, body, void 0, true);
       try {
         await check2();
@@ -43001,16 +44769,16 @@ async function writeFlow(project4, id11, input4, resolveTeam, { recheck: recheck
         if (error62.code === "EEXIST") return exists2();
         throw error62;
       } finally {
-        await unlink6(staged);
+        await unlink7(staged);
       }
-    } else if (confirmed && isDeepStrictEqual7(original.flow, flow)) {
+    } else if (confirmed && isDeepStrictEqual8(original.flow, flow)) {
       await check2();
       return { ...project4, ...flowView(original, context) };
     } else {
       await writeAtomic(path2, body, check2, !!confirmed);
     }
-    const modifiedAt = (await lstat6(path2)).mtime.toISOString();
-    const digest7 = createHash8("sha256").update(body).digest("hex");
+    const modifiedAt = (await lstat7(path2)).mtime.toISOString();
+    const digest7 = createHash10("sha256").update(body).digest("hex");
     return { ...project4, ...flowView({ id: id11, path: path2, flow, modifiedAt, digest: digest7 }, context) };
   } catch (error62) {
     if (error62 === stale7) return damaged ? { ok: false, error: damaged } : stale7;
@@ -43072,10 +44840,10 @@ async function readWorkstreams(project4, deps) {
   const { projectId: projectId3, projectName, root } = project4;
   const files = await teamFiles(root);
   const teams = /* @__PURE__ */ new Map();
-  const entries = /* @__PURE__ */ new Map();
+  const entries2 = /* @__PURE__ */ new Map();
   function resolveTeam(name3) {
     if (!name3) return Promise.resolve(null);
-    let entry = entries.get(name3);
+    let entry = entries2.get(name3);
     if (!entry) {
       if (name3.startsWith("preset:")) {
         const presetId = name3.slice("preset:".length);
@@ -43087,7 +44855,7 @@ async function readWorkstreams(project4, deps) {
           throw error62;
         });
       }
-      entries.set(name3, entry);
+      entries2.set(name3, entry);
     }
     return entry;
   }
@@ -43210,8 +44978,8 @@ async function readWorkstreams(project4, deps) {
 }
 
 // src/worker/command-references.ts
-import { stat as stat5 } from "node:fs/promises";
-import { isAbsolute as isAbsolute7 } from "node:path";
+import { stat as stat6 } from "node:fs/promises";
+import { isAbsolute as isAbsolute9 } from "node:path";
 function selections2(flows, files, presets) {
   const readable = files.filter((file2) => file2.team);
   const selected2 = [];
@@ -43301,8 +45069,8 @@ var guardPresetWrite = async (orca2, before, after, commit) => {
     return additions(selections2(flows, teams, before).selected, selections2(flows, teams, after).selected);
   };
   for (const { hostId, path: path2 } of projects) {
-    if (hostId !== "local" || !path2 || !isAbsolute7(path2)) continue;
-    const { dev, ino } = await stat5(path2, { bigint: true });
+    if (hostId !== "local" || !path2 || !isAbsolute9(path2)) continue;
+    const { dev, ino } = await stat6(path2, { bigint: true });
     const key6 = `${dev}:${ino}`;
     if (!affected.has(key6) && (await newUses(path2)).length) affected.set(key6, path2);
   }
@@ -43327,10 +45095,10 @@ var guardPresetWrite = async (orca2, before, after, commit) => {
 };
 
 // src/worker/command-results.ts
-import { createHash as createHash9 } from "node:crypto";
-import { lstat as lstat7, readFile as readFile14, realpath as realpath7, stat as stat6 } from "node:fs/promises";
-import { isAbsolute as isAbsolute8, join as join24 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual8 } from "node:util";
+import { createHash as createHash11 } from "node:crypto";
+import { lstat as lstat8, readFile as readFile15, realpath as realpath10, stat as stat7 } from "node:fs/promises";
+import { isAbsolute as isAbsolute10, join as join27 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual9 } from "node:util";
 
 // src/shared/command-result.ts
 function resultOutcome(result2) {
@@ -43369,8 +45137,8 @@ function createRoleCommandAdmission(items, journal, runner, enabled) {
         const cancelled = await journal.roleCancellation(context, claim2, lease);
         if (cancelled === "unknown-command") throw new CommandRefused("unknown-command", context.commandId, "Command is not defined for this workstream.");
         if (cancelled === "pre-fence-cancelled") throw new RoleAdmissionCancelled();
-        const cwd = await realpath7(input4.path);
-        if (!(await stat6(cwd)).isDirectory()) return null;
+        const cwd = await realpath10(input4.path);
+        if (!(await stat7(cwd)).isDirectory()) return null;
         try {
           await journal.prepareFlowDispatch(context, claim2, cwd, lease);
         } catch (error62) {
@@ -43474,7 +45242,7 @@ var activeSchema = external_exports.strictObject({
   const { context, handle, uncertain, result: result2, recoveryIdentity, settlement, flowLeaseAdmission, cwd, claim: claim2 } = row3;
   const binding = recoveryIdentity ?? row3.recoveryPreparation;
   const file2 = binding?.target.resultFile;
-  return (!handle || handle.context?.invocationId === context.invocationId) && (!uncertain || result2?.outcome === "interrupted") && (!settlement || !!recoveryIdentity) && (!binding || flowLeaseAdmission && !handle && binding.cwd === cwd && row3.resultTarget === (file2 && resultTarget(file2)) && isDeepStrictEqual8(binding.context, context) && isDeepStrictEqual8(binding.claim, claim2));
+  return (!handle || handle.context?.invocationId === context.invocationId) && (!uncertain || result2?.outcome === "interrupted") && (!settlement || !!recoveryIdentity) && (!binding || flowLeaseAdmission && !handle && binding.cwd === cwd && row3.resultTarget === (file2 && resultTarget(file2)) && isDeepStrictEqual9(binding.context, context) && isDeepStrictEqual9(binding.claim, claim2));
 });
 function runAdmissionConflict(entry, projectId3, commandId, runId2, cwd) {
   if (entry.context.projectId === projectId3 && entry.context.commandId === commandId && (entry.uncertain || entry.phase === "orphan" || entry.phase === "closing" || entry.dispatching && !entry.handle)) return "held";
@@ -43526,9 +45294,9 @@ var liveRemovals = /* @__PURE__ */ new Set();
 var journalWrites = /* @__PURE__ */ new Map();
 var recoveryError = "Command removal could not be verified. History is protected; resolve the pending settings save before trying again.";
 var unavailableJournal = "Command state is unavailable. Restore it before running commands.";
-var digest4 = (text3) => createHash9("sha256").update(text3).digest("hex");
+var digest4 = (text3) => createHash11("sha256").update(text3).digest("hex");
 var witnessSchema = external_exports.strictObject({ version: external_exports.literal(1), state: external_exports.enum(["committed", "pending"]), hash: external_exports.string().regex(/^[0-9a-f]{64}$/) });
-var matches = (projectId3, commandId) => (entry) => entry.projectId === projectId3 && entry.commandId === commandId;
+var matches2 = (projectId3, commandId) => (entry) => entry.projectId === projectId3 && entry.commandId === commandId;
 function dead(pid) {
   if (pid === process.pid) return false;
   try {
@@ -43539,7 +45307,7 @@ function dead(pid) {
   return false;
 }
 async function ownership({ context, claim: claim2, handle }, { items, store: store2 }) {
-  const match = (candidate) => isDeepStrictEqual8(candidate.context, context) && (!handle || isDeepStrictEqual8(handle, candidate));
+  const match = (candidate) => isDeepStrictEqual9(candidate.context, context) && (!handle || isDeepStrictEqual9(handle, candidate));
   if (context.trigger === "rolestart") {
     if (!context.runId || claim2 && (claim2.kind !== "role" || claim2.runId !== context.runId)) return "unknown";
     const run = await store2.readReservedRun(context.runId);
@@ -43579,7 +45347,7 @@ var CommandResults = class {
     this.files = files;
     this.currency = currency;
     this.recovery = recovery;
-    this.file = join24(dir, "command-results.json");
+    this.file = join27(dir, "command-results.json");
   }
   file;
   retries = /* @__PURE__ */ new Map();
@@ -43587,11 +45355,11 @@ var CommandResults = class {
   recovering = false;
   witnessPath() {
     if (!this.stateRoot) throw new Error(unavailableJournal);
-    return join24(this.stateRoot, `command-witness-${digest4(this.dir)}.json`);
+    return join27(this.stateRoot, `command-witness-${digest4(this.dir)}.json`);
   }
   async privateFile(path2) {
     if (!validateStateFile(path2)) return false;
-    const file2 = await lstat7(path2);
+    const file2 = await lstat8(path2);
     const uid = process.getuid?.();
     if (!file2.isFile() || file2.nlink !== 1 || uid !== void 0 && (file2.uid !== uid || (file2.mode & 63) !== 0)) {
       throw new Error(unavailableJournal);
@@ -43603,8 +45371,8 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !await this.privateFile(this.file) || !await this.privateFile(witness)) {
       throw new Error(unavailableJournal);
     }
-    const text3 = await readFile14(this.file, "utf8");
-    const proof = witnessSchema.parse(JSON.parse(await readFile14(witness, "utf8")));
+    const text3 = await readFile15(this.file, "utf8");
+    const proof = witnessSchema.parse(JSON.parse(await readFile15(witness, "utf8")));
     if (proof.state !== "committed" || proof.hash !== digest4(text3)) throw new Error(unavailableJournal);
     return text3;
   }
@@ -43613,7 +45381,7 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir)) throw new Error(unavailableJournal);
     const witness = this.witnessPath();
     if (await this.privateFile(witness)) return;
-    const text3 = await this.privateFile(this.file) ? await readFile14(this.file, "utf8") : null;
+    const text3 = await this.privateFile(this.file) ? await readFile15(this.file, "utf8") : null;
     if (!await this.currency.bootstrap({ namespace: this.dir, journal: text3 })) throw new Error(unavailableJournal);
     const journal = text3 ?? JSON.stringify({ version: 1, active: [], latest: [], removals: [], runStatuses: [], runOperations: [] });
     stateSchema3.parse(JSON.parse(journal));
@@ -43680,7 +45448,7 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !validateStateFile(this.file)) {
       return { version: 1, active: [], latest: [], removals: [] };
     }
-    const parsed = stateSchema3.safeParse(JSON.parse(await readFile14(this.file, "utf8")));
+    const parsed = stateSchema3.safeParse(JSON.parse(await readFile15(this.file, "utf8")));
     if (!parsed.success) throw new Error("Command results are damaged. Launch is blocked.");
     return parsed.data;
   }
@@ -43717,10 +45485,10 @@ var CommandResults = class {
     }
   }
   async lastResult(projectId3, commandId) {
-    return (await this.read()).latest.find(matches(projectId3, commandId))?.result ?? null;
+    return (await this.read()).latest.find(matches2(projectId3, commandId))?.result ?? null;
   }
   async running(projectId3, commandId) {
-    const active = (await this.read()).active.find(({ context }) => matches(projectId3, commandId)(context));
+    const active = (await this.read()).active.find(({ context }) => matches2(projectId3, commandId)(context));
     return active ? { since: active.since } : null;
   }
   async executions(lease) {
@@ -43765,7 +45533,7 @@ var CommandResults = class {
   }
   /** Admit a run invocation and publish its initial status in one witnessed replacement. */
   async reserveRun(context, cwd, status, lease, identity2) {
-    if (identity2 && (identity2.invocationId !== context.invocationId || !identity2.token) || !this.currency || context.trigger !== "manual" || context.actor !== "user" || !context.runId || context.runId !== status.runId || context.invocationId !== status.invocationId || context.commandId !== status.commandId || context.from !== status.from || status.state !== "pending-approval" || !isAbsolute8(cwd)) throw new Error("Invalid run command admission.");
+    if (identity2 && (identity2.invocationId !== context.invocationId || !identity2.token) || !this.currency || context.trigger !== "manual" || context.actor !== "user" || !context.runId || context.runId !== status.runId || context.invocationId !== status.invocationId || context.commandId !== status.commandId || context.from !== status.from || status.state !== "pending-approval" || !isAbsolute10(cwd)) throw new Error("Invalid run command admission.");
     const parsed = runStatusSchema.parse(status);
     await this.update((state) => {
       if (!state.runStatuses || !state.runOperations) throw new Error(unavailableJournal);
@@ -43773,7 +45541,7 @@ var CommandResults = class {
       if (state.runOperations.some((operation2) => operation2.operationId === context.invocationId) && !pending || state.active.some((entry) => entry.context.invocationId === context.invocationId) || state.latest.some((entry) => entry.invocationId === context.invocationId) || state.terminated?.some((entry) => entry.handle.context?.invocationId === context.invocationId)) {
         throw new CommandRefused("already-running", context.commandId, "This command operation was already used.");
       }
-      if (state.removals.some(matches(context.projectId, context.commandId)) || state.active.some((entry) => runAdmissionConflict(entry, context.projectId, context.commandId, context.runId, cwd))) {
+      if (state.removals.some(matches2(context.projectId, context.commandId)) || state.active.some((entry) => runAdmissionConflict(entry, context.projectId, context.commandId, context.runId, cwd))) {
         throw new CommandRefused("already-running", context.commandId, "The command is already reserved.");
       }
       state.active.push({ context, cwd, runAdmission: true, ...identity2 && { runIdentity: identity2 }, owner: process.pid, since: new Date(this.now()).toISOString(), dispatching: false, phase: "prepared" });
@@ -43785,12 +45553,13 @@ var CommandResults = class {
     }, lease);
   }
   async reserve(context, claim2, lease) {
+    if (context.trigger === "uitest" && (claim2?.kind !== "uitest" || claim2.projectId !== context.projectId || claim2.runId !== context.runId || claim2.commandId !== context.commandId || claim2.invocationId !== context.invocationId || context.actor !== "conductor" || context.resultPolicy !== "exit-only")) throw new Error("Invalid UI command claim.");
     await this.reserveExecution(context, claim2, lease);
   }
   /** Settings admission checks the witnessed journal and canonical cwd under the namespace lock. */
   async reserveSettings(context, cwd) {
     if (!this.currency) return this.reserve(context);
-    if (context.trigger !== "manual" || context.from !== "settings" || !isAbsolute8(cwd)) throw new Error(unavailableJournal);
+    if (context.trigger !== "manual" || context.from !== "settings" || !isAbsolute10(cwd)) throw new Error(unavailableJournal);
     try {
       await this.reserveExecution(context, void 0, void 0, void 0, cwd);
     } catch (error62) {
@@ -43800,9 +45569,9 @@ var CommandResults = class {
   }
   async reserveExecution(context, claim2, lease, flowLeaseAdmission, cwd, inline = false) {
     const { projectId: projectId3, commandId, invocationId } = context;
-    const same = matches(projectId3, commandId);
+    const same = matches2(projectId3, commandId);
     await this.update(({ active, removals, latest, runOperations, terminated, retiredRecovery }) => {
-      if (retiredRecovery?.some(({ ack }) => ack.binding.context.invocationId === invocationId) || runOperations?.some((operation2) => operation2.operationId === invocationId) || terminated?.some((entry) => entry.handle.context?.invocationId === invocationId) || removals.some(same) || latest.some((entry) => entry.invocationId === invocationId) || active.some((entry) => entry.context.invocationId === invocationId || cwd !== void 0 && (!entry.cwd || entry.cwd === cwd) || same(entry.context) && (context.trigger === "manual" || !cwd && entry.context.trigger === "manual" || entry.uncertain || entry.phase === "orphan" || entry.phase === "closing" || cwd !== void 0 && entry.dispatching && !entry.handle || claim2 && isDeepStrictEqual8(claim2, entry.claim)))) {
+      if (retiredRecovery?.some(({ ack }) => ack.binding.context.invocationId === invocationId) || runOperations?.some((operation2) => operation2.operationId === invocationId) || terminated?.some((entry) => entry.handle.context?.invocationId === invocationId) || removals.some(same) || latest.some((entry) => entry.invocationId === invocationId) || active.some((entry) => entry.context.invocationId === invocationId || cwd !== void 0 && (!entry.cwd || entry.cwd === cwd) || same(entry.context) && (context.trigger === "manual" || !cwd && entry.context.trigger === "manual" || entry.uncertain || entry.phase === "orphan" || entry.phase === "closing" || cwd !== void 0 && entry.dispatching && !entry.handle || claim2 && isDeepStrictEqual9(claim2, entry.claim)))) {
         throw new CommandRefused("already-running", commandId, "The command is already reserved.");
       }
       active.push({
@@ -43821,10 +45590,10 @@ var CommandResults = class {
   /** A proven-unsent reservation precedes result-file preparation and the item fence. */
   async prepareFlowDispatch(context, claim2, cwd, lease, state = "waiting", inline = false) {
     this.requireFlowJournal(lease);
-    if (!isAbsolute8(cwd) || !(claim2.kind === "engine" && (context.trigger === "block" || context.trigger === "exit") || claim2.kind === "role" && context.trigger === "rolestart" && claim2.runId === context.runId)) throw new Error("Invalid flow command admission.");
+    if (!isAbsolute10(cwd) || !(claim2.kind === "engine" && (context.trigger === "block" || context.trigger === "exit") || claim2.kind === "role" && context.trigger === "rolestart" && claim2.runId === context.runId)) throw new Error("Invalid flow command admission.");
     const prior = (await this.executions(lease)).find((row3) => row3.context.invocationId === context.invocationId);
     if (!prior && state === "waiting") return this.reserveExecution(context, claim2, lease, true, cwd, inline);
-    if (!prior?.flowLeaseAdmission || Boolean(prior.inline) !== inline || prior.cwd !== cwd || prior.phase !== "prepared" || prior.dispatching || prior.handle || prior.result || prior.observation || prior.uncertain || !isDeepStrictEqual8(prior.context, context) || !isDeepStrictEqual8(prior.claim, claim2)) {
+    if (!prior?.flowLeaseAdmission || Boolean(prior.inline) !== inline || prior.cwd !== cwd || prior.phase !== "prepared" || prior.dispatching || prior.handle || prior.result || prior.observation || prior.uncertain || !isDeepStrictEqual9(prior.context, context) || !isDeepStrictEqual9(prior.claim, claim2)) {
       throw new Error("Command preparation could not be verified.");
     }
     if (prior.owner !== process.pid && !recoveryOwned(prior)) {
@@ -43842,10 +45611,10 @@ var CommandResults = class {
     this.requireFlowJournal(lease);
     if (!this.recovery) throw new Error(unavailableJournal);
     const binding = reserveBindingSchema.parse(input4);
-    const exactPrepared = (row3) => row3.flowLeaseAdmission && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && row3.cwd === binding.cwd && row3.resultTarget === (binding.target.resultFile && resultTarget(binding.target.resultFile)) && isDeepStrictEqual8(row3.context, binding.context) && isDeepStrictEqual8(row3.claim, binding.claim);
+    const exactPrepared = (row3) => row3.flowLeaseAdmission && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && row3.cwd === binding.cwd && row3.resultTarget === (binding.target.resultFile && resultTarget(binding.target.resultFile)) && isDeepStrictEqual9(row3.context, binding.context) && isDeepStrictEqual9(row3.claim, binding.claim);
     await this.update(({ active }) => {
       const row3 = active.find((row4) => row4.context.invocationId === binding.context.invocationId);
-      if (!row3 || !exactPrepared(row3) || row3.recoveryPreparation && !isDeepStrictEqual8(row3.recoveryPreparation, binding)) {
+      if (!row3 || !exactPrepared(row3) || row3.recoveryPreparation && !isDeepStrictEqual9(row3.recoveryPreparation, binding)) {
         throw new Error("Recovery preparation changed.");
       }
       if (row3.recoveryPreparation) return false;
@@ -43857,7 +45626,7 @@ var CommandResults = class {
     const bound = recoveryBindingSchema.parse({ ...binding, generation: reserved?.generation });
     await this.update(({ active }) => {
       const row3 = active.find((row4) => row4.context.invocationId === binding.context.invocationId);
-      if (!row3 || !exactPrepared(row3) || !isDeepStrictEqual8(row3.recoveryPreparation, binding) || row3.recoveryIdentity && !isDeepStrictEqual8(row3.recoveryIdentity, bound)) throw new Error("Recovery reservation changed.");
+      if (!row3 || !exactPrepared(row3) || !isDeepStrictEqual9(row3.recoveryPreparation, binding) || row3.recoveryIdentity && !isDeepStrictEqual9(row3.recoveryIdentity, bound)) throw new Error("Recovery reservation changed.");
       if (row3.recoveryIdentity) return false;
       row3.recoveryIdentity = bound;
       return true;
@@ -43875,7 +45644,7 @@ var CommandResults = class {
       prepare: (binding) => this.prepareRecovery(binding, lease),
       dispatch: async (binding) => {
         this.requireFlowJournal(lease);
-        const exact = (row3) => row3.phase === "prepared" && !row3.dispatching && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.claim, claim2) && isDeepStrictEqual8(row3.recoveryIdentity, binding);
+        const exact = (row3) => row3.phase === "prepared" && !row3.dispatching && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.claim, claim2) && isDeepStrictEqual9(row3.recoveryIdentity, binding);
         if (!(await this.executions(lease)).some(exact)) throw new Error("Recovery dispatch binding changed.");
         await persistFence();
         await this.update(({ active }) => {
@@ -43889,7 +45658,7 @@ var CommandResults = class {
       },
       launch: async (binding) => {
         this.requireFlowJournal(lease);
-        if (!dispatched || !isDeepStrictEqual8(dispatched, binding)) throw new Error("Recovery dispatch is not authorized.");
+        if (!dispatched || !isDeepStrictEqual9(dispatched, binding)) throw new Error("Recovery dispatch is not authorized.");
         dispatched = void 0;
         await capability.launch(this.recoveryKey(context), structuredClone(binding));
       }
@@ -43903,7 +45672,7 @@ var CommandResults = class {
       if (wait.state !== "waiting") throw new Error("Command preparation could not be verified.");
       await this.reserveExecution(context, claim2, lease, true);
     } else {
-      if (recoveryOwned(prior) || !prior.flowLeaseAdmission || prior.phase !== "prepared" || prior.dispatching || prior.handle || prior.result || prior.resultTarget && !prior.cwd || prior.observation || prior.uncertain || !isDeepStrictEqual8(prior.context, context) || !isDeepStrictEqual8(prior.claim, claim2)) {
+      if (recoveryOwned(prior) || !prior.flowLeaseAdmission || prior.phase !== "prepared" || prior.dispatching || prior.handle || prior.result || prior.resultTarget && !prior.cwd || prior.observation || prior.uncertain || !isDeepStrictEqual9(prior.context, context) || !isDeepStrictEqual9(prior.claim, claim2)) {
         throw new Error("Command preparation could not be verified.");
       }
       if (prior.owner !== process.pid) {
@@ -43921,14 +45690,14 @@ var CommandResults = class {
     this.requireFlowJournal(lease);
     const { active } = await this.read(lease);
     const row3 = active.find((entry) => entry.context.invocationId === invocationId);
-    if (!row3?.flowLeaseAdmission || !row3.dispatching || row3.phase !== "accepted" || row3.uncertain || !row3.handle || row3.context.projectId !== projectId3 || !isDeepStrictEqual8(row3.claim, claim2) || claim2.kind === "role" && (row3.context.trigger !== "rolestart" || row3.context.runId !== claim2.runId) || !isDeepStrictEqual8(row3.handle.context, row3.context)) return null;
+    if (!row3?.flowLeaseAdmission || !row3.dispatching || row3.phase !== "accepted" || row3.uncertain || !row3.handle || row3.context.projectId !== projectId3 || !isDeepStrictEqual9(row3.claim, claim2) || claim2.kind === "role" && (row3.context.trigger !== "rolestart" || row3.context.runId !== claim2.runId) || !isDeepStrictEqual9(row3.handle.context, row3.context)) return null;
     return row3.handle;
   }
   async acceptFlowReceipt(context, handle, lease) {
     this.requireFlowJournal(lease);
-    if (!isDeepStrictEqual8(handle.context, context)) throw new Error("Flow command receipt identity changed.");
+    if (!isDeepStrictEqual9(handle.context, context)) throw new Error("Flow command receipt identity changed.");
     await this.update(({ active }) => {
-      const row3 = active.find((entry) => isDeepStrictEqual8(entry.context, context));
+      const row3 = active.find((entry) => isDeepStrictEqual9(entry.context, context));
       if (!row3?.flowLeaseAdmission || recoveryOwned(row3) || row3.phase !== "dispatching" || !row3.dispatching || row3.owner !== process.pid || row3.handle || row3.result || row3.uncertain) throw new Error("Flow command dispatch changed.");
       row3.handle = handle;
       row3.phase = "accepted";
@@ -43940,7 +45709,7 @@ var CommandResults = class {
   }
   async reserveTarget(context, target5, lease) {
     await this.update(({ active }) => {
-      const row3 = active.find((entry) => isDeepStrictEqual8(entry.context, context));
+      const row3 = active.find((entry) => isDeepStrictEqual9(entry.context, context));
       if (lease && row3?.flowLeaseAdmission && row3.phase === "prepared" && (row3.owner === process.pid || recoveryOwned(row3)) && !row3.dispatching && row3.resultTarget === target5) return false;
       if (!row3 || recoveryOwned(row3) || row3.owner !== process.pid || row3.dispatching || row3.resultTarget || active.some((entry) => entry.resultTarget === target5)) {
         throw new CommandRefused("already-running", context.commandId, "The command result file is already reserved.");
@@ -43950,12 +45719,12 @@ var CommandResults = class {
     }, lease);
   }
   async ownsTarget(handle, target5) {
-    return (await this.read()).active.some((row3) => row3.resultTarget === target5 && isDeepStrictEqual8(row3.handle, handle));
+    return (await this.read()).active.some((row3) => row3.resultTarget === target5 && isDeepStrictEqual9(row3.handle, handle));
   }
   async recoverPreparedRun(context, lease) {
     let removed2 = false;
     await this.update((state) => {
-      const index = state.active.findIndex((row4) => row4.runAdmission && isDeepStrictEqual8(row4.context, context));
+      const index = state.active.findIndex((row4) => row4.runAdmission && isDeepStrictEqual9(row4.context, context));
       const row3 = state.active[index];
       if (!row3 || row3.phase !== "prepared" || row3.dispatching || row3.handle || !row3.runIdentity || !dead(row3.owner) || row3.result || row3.observation || row3.uncertain || row3.dispatchedAt) return false;
       const status = state.runStatuses?.find((entry) => entry.runId === context.runId && entry.invocationId === context.invocationId);
@@ -43970,7 +45739,7 @@ var CommandResults = class {
   /** A PREPARED reservation is unsent; cancellation requires a live namespace lease. */
   async cancelPreparedRun(context, lease) {
     await this.update((state) => {
-      const index = state.active.findIndex((row4) => row4.runAdmission && isDeepStrictEqual8(row4.context, context));
+      const index = state.active.findIndex((row4) => row4.runAdmission && isDeepStrictEqual9(row4.context, context));
       const row3 = state.active[index];
       if (!row3 || row3.phase !== "prepared" || row3.dispatching || row3.handle || row3.owner !== process.pid || row3.result || row3.observation || row3.uncertain || row3.dispatchedAt) {
         throw new Error("Run command is not provably unsent.");
@@ -43987,7 +45756,7 @@ var CommandResults = class {
     if (!this.currency) throw new Error(unavailableJournal);
     let changed = false;
     await this.update((state) => {
-      const row3 = state.active.find((entry) => isDeepStrictEqual8(entry.context, context));
+      const row3 = state.active.find((entry) => isDeepStrictEqual9(entry.context, context));
       const status = state.runStatuses?.find((entry) => entry.runId === context.runId && entry.invocationId === context.invocationId);
       if (!row3?.runAdmission || row3.phase !== "dispatching" || !row3.dispatching || row3.handle || status?.state !== "pending-approval") return false;
       status.state = hostDetail ? "refused" : "held";
@@ -44000,9 +45769,9 @@ var CommandResults = class {
   }
   /** Publish a run receipt only after its exact DISPATCHING reservation is durable. */
   async acceptRun(context, handle, lease) {
-    if (!this.currency || !isDeepStrictEqual8(handle.context, context)) throw new Error("Run command receipt identity changed.");
+    if (!this.currency || !isDeepStrictEqual9(handle.context, context)) throw new Error("Run command receipt identity changed.");
     await this.update((state) => {
-      const row3 = state.active.find((entry) => isDeepStrictEqual8(entry.context, context));
+      const row3 = state.active.find((entry) => isDeepStrictEqual9(entry.context, context));
       const status = state.runStatuses?.find((entry) => entry.runId === context.runId && entry.invocationId === context.invocationId);
       if (!row3 || !row3.runAdmission || row3.phase !== "dispatching" || !row3.dispatching || row3.handle || row3.runIdentity && (row3.runIdentity.invocationId !== context.invocationId || row3.runIdentity.token !== handle.token || !row3.runIdentity.line || !row3.runIdentity.timeoutMinutes || handle.line !== row3.runIdentity.line || handle.timeoutMinutes !== row3.runIdentity.timeoutMinutes || handle.keepTerminal !== "on-fail" || handle.resultLocator) || !row3.runIdentity && row3.owner !== process.pid || !status || status.state !== "pending-approval" && !(status.state === "held" && row3.runIdentity)) {
         throw new Error("Run command dispatch changed.");
@@ -44016,11 +45785,11 @@ var CommandResults = class {
     }, lease);
   }
   async releaseRun(context, handle, verify, lease) {
-    const current = (await this.executions(lease)).find((row3) => isDeepStrictEqual8(row3.context, context));
-    if (!current?.runAdmission || !current.result || !current.ended || !current.runIdentity || (current.result.outcome === "passed" || current.result.outcome === "timed-out" || current.result.outcome === "cancelled") && !current.terminalClosed || !isDeepStrictEqual8(current.handle, handle) || !await verify()) return false;
+    const current = (await this.executions(lease)).find((row3) => isDeepStrictEqual9(row3.context, context));
+    if (!current?.runAdmission || !current.result || !current.ended || !current.runIdentity || (current.result.outcome === "passed" || current.result.outcome === "timed-out" || current.result.outcome === "cancelled") && !current.terminalClosed || !isDeepStrictEqual9(current.handle, handle) || !await verify()) return false;
     let released = false;
     await this.update(({ active }) => {
-      const index = active.findIndex((row3) => row3.runAdmission && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.handle, handle) && row3.ended && row3.result);
+      const index = active.findIndex((row3) => row3.runAdmission && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.handle, handle) && row3.ended && row3.result);
       if (index < 0) return false;
       active.splice(index, 1);
       released = true;
@@ -44031,7 +45800,7 @@ var CommandResults = class {
   async holdRunForCleanup(context, handle, ownerMustBeDead = false) {
     let changed = false;
     await this.update(({ active }) => {
-      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.handle, handle));
+      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.handle, handle));
       if (!entry || entry.phase === "closing" || ownerMustBeDead && !dead(entry.owner)) return false;
       entry.phase = "closing";
       changed = true;
@@ -44041,7 +45810,7 @@ var CommandResults = class {
   }
   async markRunTerminalClosed(context, handle) {
     await this.update(({ active, runStatuses }) => {
-      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.handle, handle));
+      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.handle, handle));
       if (!entry?.result || entry.terminalClosed) return false;
       entry.terminalClosed = true;
       const status = runStatuses?.find((row3) => row3.runId === context.runId && row3.invocationId === context.invocationId);
@@ -44051,7 +45820,7 @@ var CommandResults = class {
   }
   async recordRunResultEvent(context, lease) {
     await this.update(({ active, runStatuses }) => {
-      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual8(row3.context, context));
+      const entry = active.find((row3) => row3.runAdmission && isDeepStrictEqual9(row3.context, context));
       const status = runStatuses?.find((row3) => row3.runId === context.runId && row3.invocationId === context.invocationId);
       if (!entry?.result || !entry.started || !status) throw new Error("Run command result event does not match its reservation.");
       if (entry.ended && status.resultEvent) return false;
@@ -44090,6 +45859,18 @@ var CommandResults = class {
       return true;
     }, lease);
   }
+  /** Only the durable UI owner may retire its reservation, after recording positive termination. */
+  async releaseUi(claim2, handle) {
+    await this.drain(claim2.invocationId);
+    await this.update(({ active }) => {
+      const index = active.findIndex((row4) => row4.context.invocationId === claim2.invocationId);
+      if (index < 0) return false;
+      const row3 = active[index];
+      if (!isDeepStrictEqual9(row3.claim, claim2) || row3.context.trigger !== "uitest" || row3.uncertain || !isDeepStrictEqual9(row3.handle, handle) || (handle ? !isDeepStrictEqual9(row3.context, handle.context) : row3.phase !== "prepared" || row3.dispatching)) throw new Error("UI command reservation is not safe to release.");
+      active.splice(index, 1);
+      return true;
+    });
+  }
   async release(invocationId, lease) {
     await this.update(({ active }) => {
       const index = active.findIndex(({ context }) => context.invocationId === invocationId);
@@ -44101,18 +45882,18 @@ var CommandResults = class {
   async roleCancellation(context, claim2, lease) {
     this.requireFlowJournal(lease);
     const state = await this.read(lease);
-    const row3 = state.roleCancellations?.find((entry) => isDeepStrictEqual8(entry.context, context) && isDeepStrictEqual8(entry.claim, claim2));
+    const row3 = state.roleCancellations?.find((entry) => isDeepStrictEqual9(entry.context, context) && isDeepStrictEqual9(entry.claim, claim2));
     return row3 ? row3.reason ?? "unknown-command" : null;
   }
   async cancelStoppedRole(context, claim2, lease) {
     this.requireFlowJournal(lease);
     let proven = false;
     await this.update((state) => {
-      if (state.roleCancellations?.some((row3) => isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.claim, claim2))) {
+      if (state.roleCancellations?.some((row3) => isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.claim, claim2))) {
         proven = true;
         return false;
       }
-      const index = state.active.findIndex((row3) => row3.flowLeaseAdmission && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.claim, claim2) && (row3.owner === process.pid || dead(row3.owner)));
+      const index = state.active.findIndex((row3) => row3.flowLeaseAdmission && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.claim, claim2) && (row3.owner === process.pid || dead(row3.owner)));
       if (!state.runOperations) return false;
       if (index < 0 && (state.active.some((row3) => row3.context.invocationId === context.invocationId) || state.runOperations.some((row3) => row3.operationId === context.invocationId) || state.latest.some((row3) => row3.invocationId === context.invocationId) || state.terminated?.some((row3) => row3.handle.context?.invocationId === context.invocationId))) return false;
       state.runOperations.push({ projectId: context.projectId, operationId: context.invocationId });
@@ -44126,7 +45907,7 @@ var CommandResults = class {
   async cancelPreparedRole(context, claim2, lease, reason2) {
     this.requireFlowJournal(lease);
     await this.update((state) => {
-      const index = state.active.findIndex((row3) => row3.flowLeaseAdmission && row3.owner === process.pid && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.claim, claim2));
+      const index = state.active.findIndex((row3) => row3.flowLeaseAdmission && row3.owner === process.pid && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.claim, claim2));
       if (index < 0 || !state.runOperations) throw new Error("Role command preparation could not be retired.");
       state.runOperations.push({ projectId: context.projectId, operationId: context.invocationId });
       (state.roleCancellations ??= []).push({ context, claim: claim2, reason: reason2 });
@@ -44136,7 +45917,7 @@ var CommandResults = class {
   }
   async cancelPrepared(context, claim2) {
     await this.update(({ active }) => {
-      const index = active.findIndex((row3) => !row3.runAdmission && !recoveryOwned(row3) && row3.owner === process.pid && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual8(row3.context, context) && isDeepStrictEqual8(row3.claim, claim2));
+      const index = active.findIndex((row3) => !row3.runAdmission && !recoveryOwned(row3) && row3.owner === process.pid && row3.phase === "prepared" && !row3.dispatching && !row3.handle && !row3.result && !row3.observation && !row3.uncertain && isDeepStrictEqual9(row3.context, context) && isDeepStrictEqual9(row3.claim, claim2));
       if (index < 0) throw new Error("Command preparation no longer belongs to this launch.");
       active.splice(index, 1);
       return true;
@@ -44147,7 +45928,7 @@ var CommandResults = class {
   }
   async dispatch(context, lease) {
     await this.revise(context.invocationId, (entry) => {
-      if (entry.phase !== "prepared" || entry.owner !== process.pid || !isDeepStrictEqual8(entry.context, context)) {
+      if (entry.phase !== "prepared" || entry.owner !== process.pid || !isDeepStrictEqual9(entry.context, context)) {
         throw new Error("Command reservation changed.");
       }
       entry.phase = "dispatching";
@@ -44212,7 +45993,7 @@ var CommandResults = class {
       const { active } = state;
       const index = active.findIndex(({ context }) => context.invocationId === id11);
       const entry = active[index];
-      if (!entry?.result || entry.runAdmission || entry.uncertain || recoveryOwned(entry) || entry.handle && !isDeepStrictEqual8(entry.handle, handle)) return false;
+      if (!entry?.result || entry.runAdmission || entry.uncertain || recoveryOwned(entry) || entry.handle && !isDeepStrictEqual9(entry.handle, handle)) return false;
       if (terminated) {
         if (entry.claim?.kind === "engine" && !entry.acknowledged && entry.observation) {
           (state.terminated ??= []).push({ claim: entry.claim, handle, observation: entry.observation });
@@ -44231,7 +46012,7 @@ var CommandResults = class {
     if (!lease) await this.drain(context.invocationId);
     await this.update(({ active }) => {
       const row3 = active.find((entry) => entry.context.invocationId === context.invocationId);
-      if (!row3 || recoveryOwned(row3) || row3.observation || !isDeepStrictEqual8(row3.context, context)) return false;
+      if (!row3 || recoveryOwned(row3) || row3.observation || !isDeepStrictEqual9(row3.context, context)) return false;
       row3.observation = { ...result2, completedAt: result2.completedAt ?? new Date(this.now()).toISOString() };
       return true;
     }, lease);
@@ -44239,15 +46020,15 @@ var CommandResults = class {
   async recoveryProof(identity2) {
     const capability = this.recovery;
     if (!capability) return { status: "unavailable" };
-    let evidence;
+    let evidence2;
     try {
-      evidence = await capability.attest(structuredClone(identity2));
+      evidence2 = await capability.attest(structuredClone(identity2));
     } catch {
       return { status: "transport-failure" };
     }
-    if (evidence == null) return { status: "unknown" };
-    const proof = recoveryEvidenceSchema.safeParse(evidence);
-    if (!proof.success || proof.data.authority !== capability.authority || !isDeepStrictEqual8(proof.data.identity, identity2) || Date.parse(proof.data.startedAt) > this.now() || proof.data.outcome.kind === "result" && (!matchesRecoveryResult(identity2, proof.data.outcome.result) || identity2.target.resultFile && !proof.data.targetVerified)) return { status: "mismatch" };
+    if (evidence2 == null) return { status: "unknown" };
+    const proof = recoveryEvidenceSchema.safeParse(evidence2);
+    if (!proof.success || proof.data.authority !== capability.authority || !isDeepStrictEqual9(proof.data.identity, identity2) || Date.parse(proof.data.startedAt) > this.now() || proof.data.outcome.kind === "result" && (!matchesRecoveryResult(identity2, proof.data.outcome.result) || identity2.target.resultFile && !proof.data.targetVerified)) return { status: "mismatch" };
     return { status: "verified", proof: proof.data };
   }
   async observeRecoveryFinals(items, onIntegrityHold) {
@@ -44279,21 +46060,21 @@ var CommandResults = class {
       let integrityHold = false;
       await this.update(({ active, retiredRecovery }) => {
         if (!(Date.parse(proof.validUntil) > this.now())) return false;
-        const retired = retiredRecovery?.find((entry) => isDeepStrictEqual8(entry.ack.binding, identity2));
-        const row3 = active.find((entry) => isDeepStrictEqual8(entry.recoveryIdentity, identity2));
+        const retired = retiredRecovery?.find((entry) => isDeepStrictEqual9(entry.ack.binding, identity2));
+        const row3 = active.find((entry) => isDeepStrictEqual9(entry.recoveryIdentity, identity2));
         if (!retired && (!row3?.dispatching || row3.phase !== "dispatching")) return false;
         const selected2 = retired?.ack.outcome ?? row3?.settlement?.outcome;
-        if (ack && (!selected2 || !isDeepStrictEqual8(ack, retired?.ack ?? recoveryAckFor(identity2, selected2)))) {
+        if (ack && (!selected2 || !isDeepStrictEqual9(ack, retired?.ack ?? recoveryAckFor(identity2, selected2)))) {
           integrityHold = true;
           return false;
         }
-        if (selected2?.kind === "result" && isDeepStrictEqual8(selected2.result, observation)) return false;
+        if (selected2?.kind === "result" && isDeepStrictEqual9(selected2.result, observation)) return false;
         if (retired) return this.appendRecoveryObservation(retired.late ??= [], observation);
         if (!row3) return false;
         if (ack && row3.settlement) return this.appendRecoveryObservation(row3.settlement.late ??= [], observation);
         if (row3.settlement) return this.appendRecoveryObservation(row3.settlement.contradictions ??= [], observation);
         const observations = row3.recoveryObservations ??= [];
-        const existing = observations.find((entry) => isDeepStrictEqual8(entry.result, observation));
+        const existing = observations.find((entry) => isDeepStrictEqual9(entry.result, observation));
         if (existing) {
           if (existing.validUntil >= proof.validUntil) return false;
           existing.validUntil = proof.validUntil;
@@ -44307,7 +46088,7 @@ var CommandResults = class {
     });
   }
   appendRecoveryObservation(observations, result2) {
-    if (observations.length >= 8 || observations.some((value2) => isDeepStrictEqual8(value2, result2))) return false;
+    if (observations.length >= 8 || observations.some((value2) => isDeepStrictEqual9(value2, result2))) return false;
     observations.push(result2);
     return true;
   }
@@ -44325,17 +46106,17 @@ var CommandResults = class {
     const ack = recoveryAckSchema.parse(input4);
     const { binding, outcome } = ack;
     const invocationId = binding.context.invocationId;
-    if (outcome.kind !== "result" || !isDeepStrictEqual8(await items.recoveryAck(binding.claim.itemId, invocationId, lease), ack)) return "hold";
+    if (outcome.kind !== "result" || !isDeepStrictEqual9(await items.recoveryAck(binding.claim.itemId, invocationId, lease), ack)) return "hold";
     let status = "hold";
     await this.update((state) => {
       const index = state.active.findIndex((row4) => row4.context.invocationId === invocationId);
       const retired = state.retiredRecovery?.find((entry) => entry.ack.binding.context.invocationId === invocationId);
       if (retired) {
-        if (index < 0 && isDeepStrictEqual8(retired.ack, ack)) status = "already-retired-exact";
+        if (index < 0 && isDeepStrictEqual9(retired.ack, ack)) status = "already-retired-exact";
         return false;
       }
       const row3 = state.active[index];
-      if (!row3?.settlement || row3.phase !== "dispatching" || !row3.dispatching || row3.handle || row3.settlement.contradictions?.length || !isDeepStrictEqual8(row3.recoveryIdentity, binding) || !isDeepStrictEqual8(row3.settlement.outcome, outcome)) return false;
+      if (!row3?.settlement || row3.phase !== "dispatching" || !row3.dispatching || row3.handle || row3.settlement.contradictions?.length || !isDeepStrictEqual9(row3.recoveryIdentity, binding) || !isDeepStrictEqual9(row3.settlement.outcome, outcome)) return false;
       (state.retiredRecovery ??= []).push({ ack, ...row3.settlement.late?.length && { late: row3.settlement.late } });
       state.active.splice(index, 1);
       status = "retired";
@@ -44360,7 +46141,7 @@ var CommandResults = class {
     const { claim: claim2 } = identity2;
     const exactFence = async (snapshot) => {
       const workspace = snapshot.item.flow?.workspacePath ?? snapshot.item.workspacePath;
-      return matchesRecoveryFence(snapshot, identity2) && !!workspace && await realpath7(workspace).catch(() => null) === identity2.cwd && await readConfigRevision(snapshot.item) === identity2.target.configRevision;
+      return matchesRecoveryFence(snapshot, identity2) && !!workspace && await realpath10(workspace).catch(() => null) === identity2.cwd && await readConfigRevision(snapshot.item) === identity2.target.configRevision;
     };
     const priorItem = await items.routeSnapshot(claim2.itemId);
     if (!priorItem || !await exactFence(priorItem)) return "fence-changed";
@@ -44373,12 +46154,12 @@ var CommandResults = class {
       const currentItem = await items.routeSnapshot(claim2.itemId);
       if (currentItem?.revision !== priorItem.revision || !await exactFence(currentItem)) return "fence-changed";
       const current = (await this.executions(lease)).find((row3) => row3.context.invocationId === invocationId);
-      if (!current || !isDeepStrictEqual8({ ...current, recoveryObservations: void 0 }, { ...before, recoveryObservations: void 0 }) || current.observation || current.result || current.settlement?.contradictions?.length) return "row-changed";
+      if (!current || !isDeepStrictEqual9({ ...current, recoveryObservations: void 0 }, { ...before, recoveryObservations: void 0 }) || current.observation || current.result || current.settlement?.contradictions?.length) return "row-changed";
       if (!(Date.parse(proof.validUntil) > this.now())) return "expired";
       const observations = current.recoveryObservations ?? [];
       if (observations.length > 1) return "row-changed";
       const final = observations[0];
-      if (final && proof.outcome.kind === "result" && !isDeepStrictEqual8(final.result, proof.outcome.result)) {
+      if (final && proof.outcome.kind === "result" && !isDeepStrictEqual9(final.result, proof.outcome.result)) {
         await this.update(({ active }) => {
           const row3 = active.find((entry) => entry.context.invocationId === invocationId);
           if (!row3?.recoveryObservations || proof.outcome.kind !== "result") return false;
@@ -44391,7 +46172,7 @@ var CommandResults = class {
       if (!(Date.parse(validUntil) > this.now())) return "expired";
       const outcome = final ? { kind: "result", result: final.result } : proof.outcome;
       if (outcome.kind !== "result") return "termination-only";
-      if (current.settlement && !isDeepStrictEqual8(current.settlement.outcome, outcome)) {
+      if (current.settlement && !isDeepStrictEqual9(current.settlement.outcome, outcome)) {
         await this.update(({ active }) => {
           const settlement = active.find((row3) => row3.context.invocationId === invocationId)?.settlement;
           return !!settlement && this.appendRecoveryObservation(settlement.contradictions ??= [], outcome.result);
@@ -44400,7 +46181,7 @@ var CommandResults = class {
       }
       if (!current.settlement) await this.update(({ active }) => {
         const row3 = active.find((entry) => entry.context.invocationId === invocationId);
-        if (!row3 || !isDeepStrictEqual8(row3, current)) throw new Error("Recovery selection changed.");
+        if (!row3 || !isDeepStrictEqual9(row3, current)) throw new Error("Recovery selection changed.");
         row3.settlement = { authority: proof.authority, proofId: proof.proofId, revision: currentItem.revision, outcome };
         return true;
       }, lease);
@@ -44436,11 +46217,11 @@ var CommandResults = class {
     const { active, latest, terminated } = await this.read();
     const saved = terminated?.find((row4) => row4.handle.context?.invocationId === context.invocationId);
     if (saved) {
-      if (!isDeepStrictEqual8(handle, saved.handle)) throw new Error("Command receipt mismatch.");
+      if (!isDeepStrictEqual9(handle, saved.handle)) throw new Error("Command receipt mismatch.");
       return { terminated: saved.observation };
     }
     const row3 = active.find((entry) => entry.context.invocationId === context.invocationId);
-    if (row3?.resultTarget && handle && (!handle.resultLocator || row3.handle && !isDeepStrictEqual8(row3.handle, handle))) {
+    if (row3?.resultTarget && handle && (!handle.resultLocator || row3.handle && !isDeepStrictEqual9(row3.handle, handle))) {
       throw new Error("Command result receipt mismatch.");
     }
     if (row3) return row3.observation;
@@ -44458,7 +46239,7 @@ var CommandResults = class {
   async finishRecoveredRun(context, handle, identity2, result2, outcome) {
     let recorded = false;
     await this.update(({ active, runStatuses }) => {
-      const row3 = active.find((entry) => entry.runAdmission && isDeepStrictEqual8(entry.context, context) && isDeepStrictEqual8(entry.handle, handle) && isDeepStrictEqual8(entry.runIdentity, identity2));
+      const row3 = active.find((entry) => entry.runAdmission && isDeepStrictEqual9(entry.context, context) && isDeepStrictEqual9(entry.handle, handle) && isDeepStrictEqual9(entry.runIdentity, identity2));
       if (!row3 || !dead(row3.owner) || row3.result || row3.observation) return false;
       const at3 = result2.completedAt ?? new Date(this.now()).toISOString();
       row3.result = {
@@ -44518,7 +46299,7 @@ var CommandResults = class {
         status.exitCode = value2.exitCode;
         status.durationMs = value2.durationMs;
       } else if (!entry.inline) {
-        const prior = latest.find(matches(projectId3, commandId));
+        const prior = latest.find(matches2(projectId3, commandId));
         if (!prior) latest.push({ projectId: projectId3, commandId, invocationId, result: value2 });
         else if (prior.result.at <= value2.at) Object.assign(prior, { invocationId, result: value2, absentSince: void 0 });
       }
@@ -44537,7 +46318,7 @@ var CommandResults = class {
         }
       }
       for (const entry of await this.executions()) {
-        if (entry.context.trigger === "manual" || entry.uncertain || entry.flowLeaseAdmission) continue;
+        if (entry.context.trigger === "manual" || entry.context.trigger === "uitest" || entry.uncertain || entry.flowLeaseAdmission) continue;
         try {
           await this.reconcileExecution(entry, deps);
         } catch {
@@ -44559,7 +46340,7 @@ var CommandResults = class {
       if (receipt3 === "completed-role") {
         if (!handle || !entry.result && !observation) return;
         await this.revise(id11, (row3) => {
-          if (row3.owner !== owner || !row3.result || row3.uncertain || !isDeepStrictEqual8(row3.claim, entry.claim) || !isDeepStrictEqual8(row3.handle, handle)) throw new Error("Role command ownership changed.");
+          if (row3.owner !== owner || !row3.result || row3.uncertain || !isDeepStrictEqual9(row3.claim, entry.claim) || !isDeepStrictEqual9(row3.handle, handle)) throw new Error("Role command ownership changed.");
           row3.owner = process.pid;
           row3.phase = "closing";
         });
@@ -44588,7 +46369,7 @@ var CommandResults = class {
       }
       if (receipt3 !== "unreceipted" || phase !== "accepted") return;
       await this.revise(id11, (row3) => {
-        if (row3.owner !== owner || row3.phase !== "accepted" || !isDeepStrictEqual8(row3.handle, handle)) {
+        if (row3.owner !== owner || row3.phase !== "accepted" || !isDeepStrictEqual9(row3.handle, handle)) {
           throw new Error("Command ownership changed.");
         }
         row3.owner = process.pid;
@@ -44618,7 +46399,7 @@ var CommandResults = class {
     }
   }
   async prepareRemoval(projectId3, commandId, revision, operationId) {
-    const same = matches(projectId3, commandId);
+    const same = matches2(projectId3, commandId);
     await this.update(({ active, removals }) => {
       if (active.some(({ context }) => same(context)) || removals.some(same)) {
         throw new CommandRefused("already-running", commandId, "The command is still outstanding.");
@@ -44628,7 +46409,7 @@ var CommandResults = class {
     });
   }
   async settleRemoval(projectId3, commandId, committed, operationId) {
-    const same = matches(projectId3, commandId);
+    const same = matches2(projectId3, commandId);
     await this.update((state) => {
       const intent = state.removals.find(same);
       if (!intent) {
@@ -44651,7 +46432,7 @@ var CommandResults = class {
       const before = state.removals.length;
       state.removals = state.removals.filter((entry) => {
         if (entry.projectId !== projectId3) return true;
-        if (!entry.operationId || !entry.owner || entry.revision !== revision || !pending.some((previous) => isDeepStrictEqual8(previous, entry)) || (entry.owner === process.pid ? liveRemovals.has(entry.operationId) : !dead(entry.owner))) throw new Error(recoveryError);
+        if (!entry.operationId || !entry.owner || entry.revision !== revision || !pending.some((previous) => isDeepStrictEqual9(previous, entry)) || (entry.owner === process.pid ? liveRemovals.has(entry.operationId) : !dead(entry.owner))) throw new Error(recoveryError);
         return false;
       });
       return before !== state.removals.length;
@@ -44698,10 +46479,10 @@ var CommandResults = class {
 };
 
 // src/worker/commands-api.ts
-import { randomUUID as randomUUID14 } from "node:crypto";
-import { realpath as realpath8, stat as stat7 } from "node:fs/promises";
-import { basename as basename3, isAbsolute as isAbsolute9 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual9 } from "node:util";
+import { randomUUID as randomUUID16 } from "node:crypto";
+import { realpath as realpath11, stat as stat8 } from "node:fs/promises";
+import { basename as basename3, isAbsolute as isAbsolute11 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual10 } from "node:util";
 
 // src/shared/settings-review.ts
 function commandIdForName(name3, ids) {
@@ -44734,7 +46515,7 @@ var settingsProposal = external_exports.union([
 ]);
 
 // src/worker/settings-review.ts
-import { randomUUID as randomUUID13 } from "node:crypto";
+import { randomUUID as randomUUID15 } from "node:crypto";
 
 // src/shared/limit-model-label.ts
 function claudeModelLabel(model) {
@@ -44837,6 +46618,7 @@ var PATCHABLE_PATHS = [
     [["intake", "github", "repository"], "intake", "Repository", (value2) => value2 ? String(value2) : "(empty)"],
     [["intake", "manual", "enabled"], "intake", "Manual requests", text],
     [["archive", "keepDays"], "archive", "Keep ended runs", days],
+    [["archive", "evidence"], "archive", "Keep screenshots and recordings", (value2) => value2 == null || value2 === "keep" ? "Forever" : days(value2)],
     [["archive", "keepAtLeast"], "archive", "Always keep at least", (value2) => `${value2} runs`],
     [["skills", "stageCheck"], "skills", "When a stage's skill is missing", (value2) => value2 === "warn" ? "Start anyway and warn" : "Stop the item (recommended)"],
     [["quietHours", "enabled"], "automations", "Quiet hours", text],
@@ -44993,7 +46775,7 @@ var ReviewError = class extends Error {
 var stale = "This settings review expired or changed. Review the settings again.";
 var answerSchema = external_exports.strictObject({ token: external_exports.uuid(), projectId: external_exports.string().min(1), approve: external_exports.boolean() });
 var cancelSchema = external_exports.strictObject({ projectId: external_exports.string().min(1) });
-function registerSettingsReview(panels, fromBoard, inspect2, inScope3, execute, commands) {
+function registerSettingsReview(panels, fromBoard, inspect2, inScope3, execute2, commands) {
   let pending;
   let active;
   let stopped = false;
@@ -45078,7 +46860,7 @@ function registerSettingsReview(panels, fromBoard, inspect2, inScope3, execute, 
     external_exports.strictObject({}).parse(input4);
     const entry = pending;
     if (!entry || entry.expiresAt <= Date.now() || !await inScope3(entry.snapshot) || pending !== entry || entry.expiresAt <= Date.now()) return false;
-    const token = entry.tokens.get(id11) ?? randomUUID13();
+    const token = entry.tokens.get(id11) ?? randomUUID15();
     entry.tokens.set(id11, token);
     const { projectId: projectId3, projectName, root, file: file2, changes } = entry.snapshot;
     panels.post("settings-review", toJson({ projectId: projectId3, projectName, root, file: file2, changes, token, expiresAt: entry.expiresAt }), { panel: id11 });
@@ -45110,7 +46892,7 @@ function registerSettingsReview(panels, fromBoard, inspect2, inScope3, execute, 
     try {
       await recheck();
       const { command } = entry.snapshot;
-      const result2 = "patches" in command ? await execute({ ...entry.snapshot, command }, recheck) : await commands.execute({ ...entry.snapshot, command }, recheck);
+      const result2 = "patches" in command ? await execute2({ ...entry.snapshot, command }, recheck) : await commands.execute({ ...entry.snapshot, command }, recheck);
       entry.resolve(result2);
       return result2;
     } catch (error62) {
@@ -45129,7 +46911,7 @@ function registerSettingsReview(panels, fromBoard, inspect2, inScope3, execute, 
 }
 
 // src/worker/commands-api.ts
-var selector = external_exports.strictObject({ projectId: external_exports.string().min(1).optional(), workspacePath: external_exports.string().refine(isAbsolute9).optional() }).refine((input4) => !(input4.projectId && input4.workspacePath));
+var selector = external_exports.strictObject({ projectId: external_exports.string().min(1).optional(), workspacePath: external_exports.string().refine(isAbsolute11).optional() }).refine((input4) => !(input4.projectId && input4.workspacePath));
 var failure7 = (code, message3) => ({ ok: false, error: { code, message: message3 } });
 var stale2 = () => new ReviewError("stale", "Factory settings changed. Reload and review the command again.");
 var busy3 = () => new ReviewError("busy", "Command state is busy. Try again.");
@@ -45140,12 +46922,12 @@ var staleRecheck = (error62) => {
 };
 var invalid = () => new ReviewError("invalid", "Check the command fields and try again.");
 var trusted = (adapter) => adapter.trustedCommandOwner?.() === true;
-async function directory(root) {
+async function directory2(root) {
   try {
-    const cwd = await realpath8(root);
-    const directory3 = await stat7(cwd, { bigint: true });
-    if (!directory3.isDirectory()) throw new Error("Not a directory.");
-    return { cwd, dev: directory3.dev, ino: directory3.ino, birthtimeNs: directory3.birthtimeNs };
+    const cwd = await realpath11(root);
+    const directory4 = await stat8(cwd, { bigint: true });
+    if (!directory4.isDirectory()) throw new Error("Not a directory.");
+    return { cwd, dev: directory4.dev, ino: directory4.ino, birthtimeNs: directory4.birthtimeNs };
   } catch {
     throw new ReviewError("bad-path", "The project directory is unavailable.");
   }
@@ -45254,7 +47036,7 @@ function planChange({ command }, settings, dependencies, fileAvailable) {
     if (id11 !== commandIdForName(command.value.name, commands.map((row3) => row3.id))) throw invalid();
   } else {
     if (!before) throw new ReviewError("unknown", "This command no longer exists.");
-    if (!isDeepStrictEqual9(command.expect, before)) throw stale2();
+    if (!isDeepStrictEqual10(command.expect, before)) throw stale2();
   }
   const after = command.kind === "remove" ? void 0 : { ...command.value };
   if (after) {
@@ -45320,7 +47102,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
       const project4 = await factoryRoot(adapter, { projectId: projectId3 });
       if (!project4.ok) throw new ReviewError("file", project4.error.message);
       const { root } = project4;
-      identities.set(command, await directory(root));
+      identities.set(command, await directory2(root));
       const { plan } = await inspect2(root, command);
       return {
         command,
@@ -45336,7 +47118,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
         return await withCommandReferences(root, async (checkRoot) => {
           const { revision } = command;
           const identity2 = identities.get(command);
-          if (!isDeepStrictEqual9(identity2, await directory(root))) throw stale2();
+          if (!isDeepStrictEqual10(identity2, await directory2(root))) throw stale2();
           if (results.witnessed) {
             try {
               await results.verifiedExecutions();
@@ -45346,7 +47128,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
           }
           await storage.recover({ ok: true, projectId: projectId3, root });
           const { plan, deps, settings } = await inspect2(root, command);
-          const removal = !plan.after ? { commandId: plan.id, operationId: randomUUID14() } : void 0;
+          const removal = !plan.after ? { commandId: plan.id, operationId: randomUUID16() } : void 0;
           const save = async () => {
             const result2 = await updateFactorySettings(root, (current) => ({ ...current, commands: plan.next }), {
               expectedRevision: revision,
@@ -45354,7 +47136,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
               async recheck() {
                 await recheck().catch(staleRecheck);
                 const latest = await readCommandDependencies(root, adapter.orca);
-                if (!isDeepStrictEqual9(deps, latest)) {
+                if (!isDeepStrictEqual10(deps, latest)) {
                   planChange(command, settings, latest, !!results.files);
                   throw stale2();
                 }
@@ -45454,13 +47236,13 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
   async function revalidate(snapshot, verifyTarget) {
     checkAuthority(snapshot.expiresAt);
     await current(snapshot);
-    if (!isDeepStrictEqual9(await directory(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
+    if (!isDeepStrictEqual10(await directory2(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
     if (snapshot.command.resultFile && await results.files?.manualPath(snapshot.requestId) !== snapshot.resultPath) throw stale2();
     await verifyTarget?.();
     const command = await resolve5(snapshot, snapshot.command.id, snapshot.revision);
-    if (!isDeepStrictEqual9(command, snapshot.command)) throw stale2();
+    if (!isDeepStrictEqual10(command, snapshot.command)) throw stale2();
     await current(snapshot);
-    if (!isDeepStrictEqual9(await directory(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
+    if (!isDeepStrictEqual10(await directory2(snapshot.root), snapshot.identity)) throw new ReviewError("bad-path", "The project directory changed.");
     checkAuthority(snapshot.expiresAt);
     if (snapshot.generation !== generation2) throw unavailable3();
   }
@@ -45492,7 +47274,7 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
           throw stateError(error62);
         }
       }
-      const identity2 = Object.freeze(await directory(project4.root));
+      const identity2 = Object.freeze(await directory2(project4.root));
       const command = await withCommandReferences(project4.root, async (checkRoot) => {
         await storage.recover(project4);
         if (await results.running(projectId3, id11)) throw new ReviewError("already-running", "This command is already running.");
@@ -45500,7 +47282,7 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
         await checkRoot();
         return command2;
       });
-      const requestId = randomUUID14();
+      const requestId = randomUUID16();
       const resultPath = command.resultFile ? await results.files.manualPath(requestId) : null;
       checkAuthority(expiresAt2);
       if (context.signal?.aborted || !inspecting.delete(abort)) throw expired();
@@ -45552,7 +47334,7 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
       refuse(entry, "bad-path");
       return null;
     }
-    const token = randomUUID14();
+    const token = randomUUID16();
     entry.tokens.set(sidebar, token);
     const { name: name3, line, scope: scope2, timeoutMinutes } = command;
     const cwd = entry.kind === "run" ? entry.snapshot.cwd : entry.snapshot.identity.cwd;
@@ -45688,10 +47470,10 @@ function registerCommandRuns(adapter, results, manual, storage, reserved, fromBo
 }
 
 // src/worker/run-command.ts
-import { randomUUID as randomUUID15 } from "node:crypto";
-import { realpath as realpath9, stat as stat8 } from "node:fs/promises";
-import { isAbsolute as isAbsolute10 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual10 } from "node:util";
+import { randomUUID as randomUUID17 } from "node:crypto";
+import { realpath as realpath12, stat as stat9 } from "node:fs/promises";
+import { isAbsolute as isAbsolute12 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual11 } from "node:util";
 var input2 = external_exports.strictObject({ runId: external_exports.string().regex(REOPEN_RUN_ID) });
 var proposal = input2.extend({ commandId: external_exports.string().min(1), expectedRevision: external_exports.string().min(1), operationId: external_exports.uuid() });
 var failure8 = (code, message3) => ({ ok: false, error: { code, message: message3 } });
@@ -45720,30 +47502,30 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
       const workstream = item2 ? currentVisit(item2)?.workstream ?? "" : "";
       const commands = config2.settings.commands.filter((command) => resolveCommand(config2.settings.commands, command.id, workstream) === command);
       const rows = await adapter.listWorkspaces();
-      const matches2 = rows.filter((row3) => row3.id === run.workspaceId);
-      const workspace = matches2.length === 1 ? matches2[0] : void 0;
-      if (!workspace || workspace.kind !== "worktree" || workspace.projectId !== projectId3 || workspace.hostId !== "local" || !isAbsolute10(workspace.path)) {
+      const matches3 = rows.filter((row3) => row3.id === run.workspaceId);
+      const workspace = matches3.length === 1 ? matches3[0] : void 0;
+      if (!workspace || workspace.kind !== "worktree" || workspace.projectId !== projectId3 || workspace.hostId !== "local" || !isAbsolute12(workspace.path)) {
         return { ok: true, menu: { ...menu2, revision: config2.revision, commands, state: "no-worktree" } };
       }
       let cwd;
       try {
-        const root = await realpath9(project4.root);
-        cwd = await realpath9(workspace.path);
-        if (cwd === root || !(await stat8(cwd)).isDirectory()) throw new Error("Not a run worktree.");
+        const root = await realpath12(project4.root);
+        cwd = await realpath12(workspace.path);
+        if (cwd === root || !(await stat9(cwd)).isDirectory()) throw new Error("Not a run worktree.");
       } catch {
         return { ok: true, menu: { ...menu2, revision: config2.revision, commands, state: "no-worktree" } };
       }
       if (!review?.trusted() || !runner || !writer || !discovery?.available()) {
         return { ok: true, menu: { ...menu2, revision: config2.revision, commands, state: "disabled-untrusted" } };
       }
-      let entries;
+      let entries2;
       try {
-        entries = await results.verifiedExecutions(lease);
+        entries2 = await results.verifiedExecutions(lease);
       } catch (error62) {
         if (error62 instanceof WorkLockBusyError) return failure8("busy", "Command state is busy. Try again.");
         return { ok: true, menu: { ...menu2, revision: config2.revision, commands, state: "command-state-unavailable" } };
       }
-      const occupied = entries.find((entry) => entry.context.trigger === "manual" && entry.context.runId === runId2 || !entry.cwd || entry.cwd === cwd);
+      const occupied = entries2.find((entry) => entry.context.trigger === "manual" && entry.context.runId === runId2 || !entry.cwd || entry.cwd === cwd);
       const held = occupied && commands.some((command) => runAdmissionConflict(occupied, projectId3, command.id, runId2, cwd) === "held");
       const state = held ? "held" : "ready";
       const busy5 = occupied ? {
@@ -45753,7 +47535,7 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
       return {
         ok: true,
         menu: { ...menu2, revision: config2.revision, commands, state, busy: busy5 },
-        target: { run, projectId: projectId3, root: project4.root, cwd, entries }
+        target: { run, projectId: projectId3, root: project4.root, cwd, entries: entries2 }
       };
     } catch (error62) {
       return failure8("read_failed", error62 instanceof Error ? error62.message : "Could not read the run.");
@@ -45808,16 +47590,16 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
     if (!commands.some((command2) => command2.id === parsed.data.commandId)) return failure8("unknown-command", runCommandRefusalText("unknown-command"));
     if (!review?.trusted() || !runner || !writer || !discovery?.available()) return failure8("disabled-untrusted", runCommandRefusalText("disabled-untrusted"));
     if (!view.target) return failure8("stale", runCommandRefusalText("stale"));
-    const { run, projectId: projectId3, root, cwd, entries } = view.target;
-    const conflicts = entries.map((entry) => runAdmissionConflict(entry, projectId3, parsed.data.commandId, run.id, cwd));
+    const { run, projectId: projectId3, root, cwd, entries: entries2 } = view.target;
+    const conflicts = entries2.map((entry) => runAdmissionConflict(entry, projectId3, parsed.data.commandId, run.id, cwd));
     const conflict = conflicts.includes("held") ? "held" : conflicts.includes("busy") ? "busy" : null;
     if (conflict) return failure8(conflict, runCommandRefusalText(conflict));
-    const identity2 = await stat8(cwd, { bigint: true }).catch(() => null);
+    const identity2 = await stat9(cwd, { bigint: true }).catch(() => null);
     if (!identity2?.isDirectory()) return failure8("stale", runCommandRefusalText("stale"));
     const sameWorktree = async () => {
       try {
-        if (await realpath9(cwd) !== cwd) return false;
-        const current = await stat8(cwd, { bigint: true });
+        if (await realpath12(cwd) !== cwd) return false;
+        const current = await stat9(cwd, { bigint: true });
         return current.isDirectory() && identity2.dev === current.dev && identity2.ino === current.ino && identity2.birthtimeNs === current.birthtimeNs;
       } catch {
         return false;
@@ -45929,7 +47711,7 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
                 if (conflict2) return { ok: false, code: conflict2, error: runCommandRefusalText(conflict2) };
               }
               const rows = (await adapter.listWorkspaces()).filter((row3) => row3.id === run.workspaceId);
-              if (!currentProject.ok || currentProject.root !== snapshot.root || !fresh || fresh.status !== "active" || fresh.stop || fresh.projectId !== projectId3 || fresh.workspaceId !== run.workspaceId || fresh.itemId !== run.itemId || !freshMenu.ok || freshMenu.menu.state === "ended" || freshMenu.menu.state === "no-project" || freshMenu.menu.state === "no-worktree" || freshMenu.menu.revision !== parsed.data.expectedRevision || !isDeepStrictEqual10(freshMenu.menu.commands.find((row3) => row3.id === command.id), command) || rows.length !== 1 || rows[0].projectId !== projectId3 || rows[0].kind !== "worktree" || rows[0].hostId !== "local" || await realpath9(rows[0].path) !== snapshot.cwd || !await sameWorktree() || !permitted()) throw new Error("stale");
+              if (!currentProject.ok || currentProject.root !== snapshot.root || !fresh || fresh.status !== "active" || fresh.stop || fresh.projectId !== projectId3 || fresh.workspaceId !== run.workspaceId || fresh.itemId !== run.itemId || !freshMenu.ok || freshMenu.menu.state === "ended" || freshMenu.menu.state === "no-project" || freshMenu.menu.state === "no-worktree" || freshMenu.menu.revision !== parsed.data.expectedRevision || !isDeepStrictEqual11(freshMenu.menu.commands.find((row3) => row3.id === command.id), command) || rows.length !== 1 || rows[0].projectId !== projectId3 || rows[0].kind !== "worktree" || rows[0].hostId !== "local" || await realpath12(rows[0].path) !== snapshot.cwd || !await sameWorktree() || !permitted()) throw new Error("stale");
               const context = {
                 invocationId: snapshot.operationId,
                 projectId: snapshot.projectId,
@@ -45940,7 +47722,7 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
                 from: snapshot.from,
                 resultPolicy: "exit-only"
               };
-              const identity3 = { invocationId: snapshot.operationId, token: randomUUID15(), line: command.line, timeoutMinutes: command.timeoutMinutes };
+              const identity3 = { invocationId: snapshot.operationId, token: randomUUID17(), line: command.line, timeoutMinutes: command.timeoutMinutes };
               await results.reserveRun(context, snapshot.cwd, {
                 runId: snapshot.runId,
                 invocationId: snapshot.operationId,
@@ -46065,7 +47847,7 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
         if (!entry.runAdmission || entry.phase !== "dispatching" || entry.handle || !entry.runIdentity) continue;
         try {
           const candidate = commandHandleSchema.safeParse(await discovery.find(entry.runIdentity));
-          if (!candidate.success || !entry.runIdentity.line || !entry.runIdentity.timeoutMinutes || candidate.data.token !== entry.runIdentity.token || candidate.data.line !== entry.runIdentity.line || candidate.data.timeoutMinutes !== entry.runIdentity.timeoutMinutes || candidate.data.keepTerminal !== "on-fail" || candidate.data.resultLocator || !isDeepStrictEqual10(candidate.data.context, entry.context)) continue;
+          if (!candidate.success || !entry.runIdentity.line || !entry.runIdentity.timeoutMinutes || candidate.data.token !== entry.runIdentity.token || candidate.data.line !== entry.runIdentity.line || candidate.data.timeoutMinutes !== entry.runIdentity.timeoutMinutes || candidate.data.keepTerminal !== "on-fail" || candidate.data.resultLocator || !isDeepStrictEqual11(candidate.data.context, entry.context)) continue;
           await items.withFlowLock(async (_save, lease) => {
             if (!lease) throw new Error("Command admission lock unavailable.");
             await results.acceptRun(entry.context, candidate.data, lease);
@@ -46170,9 +47952,9 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
             } else if (!entry.result) {
               if (entry.owner !== process.pid) {
                 if (await results.holdRunForCleanup(context, handle, true)) changed?.();
-                const evidence = await discovery.finalEvidence?.(runIdentity);
-                if (!evidence || evidence.kind === "unknown") continue;
-                if (evidence.kind === "absent") {
+                const evidence2 = await discovery.finalEvidence?.(runIdentity);
+                if (!evidence2 || evidence2.kind === "unknown") continue;
+                if (evidence2.kind === "absent") {
                   if (!await discovery.terminated(runIdentity)) continue;
                   if (await results.finishRecoveredRun(context, handle, runIdentity, {
                     exitCode: null,
@@ -46180,7 +47962,7 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
                     durationMs: Math.max(0, Date.now() - handle.startedAt)
                   }, "interrupted")) changed?.();
                 } else {
-                  const result2 = evidence.result;
+                  const result2 = evidence2.result;
                   if (await results.finishRecoveredRun(
                     context,
                     handle,
@@ -46221,8 +48003,8 @@ function createRunCommands({ adapter, store: store2, items, results, review, run
 }
 
 // src/worker/board-api.ts
-import { mkdir as mkdir8, writeFile as writeFile3 } from "node:fs/promises";
-import { isAbsolute as isAbsolute11, join as join25 } from "node:path";
+import { mkdir as mkdir10, writeFile as writeFile5 } from "node:fs/promises";
+import { isAbsolute as isAbsolute13, join as join28 } from "node:path";
 
 // src/shared/board-views.ts
 var BOARD_TABS = [
@@ -46265,19 +48047,19 @@ var ITEM_STATE_ICONS = {
 // src/worker/board-api.ts
 var inputSchema = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute11).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute13).optional(),
   route: boardRouteSchema.optional()
 });
-var relative6 = `${PROJECT_DIR}/runs/factory.factory-board.json`;
+var relative7 = `${PROJECT_DIR}/runs/factory.factory-board.json`;
 async function boardFile(root, projectId3) {
-  await mkdir8(join25(root, PROJECT_DIR, "runs"), { recursive: true });
+  await mkdir10(join28(root, PROJECT_DIR, "runs"), { recursive: true });
   const writeOnce = async (path2, contents) => {
-    await writeFile3(path2, contents, { flag: "wx" }).catch((error62) => {
+    await writeFile5(path2, contents, { flag: "wx" }).catch((error62) => {
       if (error62.code !== "EEXIST") throw error62;
     });
   };
-  await writeOnce(join25(root, PROJECT_DIR, ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n");
-  await writeOnce(join25(root, relative6), JSON.stringify({ conductorBoard: "factory", projectId: projectId3, note: "Opens the Conductor factory board." }, null, 2) + "\n");
+  await writeOnce(join28(root, PROJECT_DIR, ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n");
+  await writeOnce(join28(root, relative7), JSON.stringify({ conductorBoard: "factory", projectId: projectId3, note: "Opens the Conductor factory board." }, null, 2) + "\n");
 }
 async function boardProjectRoots(orca2) {
   const { projects } = await orca2.host.call("project.list", {});
@@ -46287,7 +48069,7 @@ async function boardProjectRoots(orca2) {
     if (seen.has(id11)) duplicates.add(id11);
     seen.add(id11);
   }
-  return projects.flatMap((project4) => project4.hostId === "local" && !project4.hidden && project4.path && isAbsolute11(project4.path) ? [{ projectId: project4.id, name: project4.name || project4.id, path: project4.path, ambiguous: !project4.id || duplicates.has(project4.id) }] : []);
+  return projects.flatMap((project4) => project4.hostId === "local" && !project4.hidden && project4.path && isAbsolute13(project4.path) ? [{ projectId: project4.id, name: project4.name || project4.id, path: project4.path, ambiguous: !project4.id || duplicates.has(project4.id) }] : []);
 }
 function createBoardApi({ adapter, changed }) {
   const routes = /* @__PURE__ */ new Map();
@@ -46304,7 +48086,7 @@ function createBoardApi({ adapter, changed }) {
         if (!workspace) return { ok: false, error: { code: "no_project", path: project4.root, message: "The project's root workspace is not available in Orca." } };
         await boardFile(project4.root, project4.projectId);
         await adapter.orca.host.call("workspace.open", { workspaceId: workspace.id });
-        await adapter.openFile(workspace.id, relative6);
+        await adapter.openFile(workspace.id, relative7);
         if (route) {
           routes.set(project4.projectId, route);
           changed(project4.projectId);
@@ -46324,27 +48106,27 @@ function createBoardApi({ adapter, changed }) {
 }
 
 // src/worker/team-board-files.ts
-import { createHash as createHash10, randomUUID as randomUUID16 } from "node:crypto";
-import { constants as constants9 } from "node:fs";
-import { chmod as chmod2, link as link2, lstat as lstat8, mkdir as mkdir9, open as open8, realpath as realpath10, unlink as unlink7, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join26 } from "node:path";
+import { createHash as createHash12, randomUUID as randomUUID18 } from "node:crypto";
+import { constants as constants10 } from "node:fs";
+import { chmod as chmod2, link as link2, lstat as lstat9, mkdir as mkdir11, open as open9, realpath as realpath13, unlink as unlink8, writeFile as writeFile6 } from "node:fs/promises";
+import { join as join29 } from "node:path";
 var NEW_TEAM_FILE_MODE = 420;
 function validFile(file2) {
   return typeof file2 === "string" && !file2.includes("\\") && file2 === `${TEAMS_DIR}/${baseName(file2)}` && baseName(file2).length > TEAM_SUFFIX.length && file2.endsWith(TEAM_SUFFIX);
 }
-async function directory2(root, create) {
-  const parent = join26(await realpath10(root), PROJECT_DIR);
-  const dir = join26(parent, "teams");
+async function directory3(root, create) {
+  const parent = join29(await realpath13(root), PROJECT_DIR);
+  const dir = join29(parent, "teams");
   const paths = [parent, dir];
   const identities = [];
   for (const path2 of paths) {
     try {
-      if (create) await mkdir9(path2).catch((error62) => {
+      if (create) await mkdir11(path2).catch((error62) => {
         if (error62.code !== "EEXIST") throw error62;
       });
-      const stat11 = await lstat8(path2);
-      if (!stat11.isDirectory()) throw new Error("Unsafe team directory.");
-      identities.push(stat11);
+      const stat12 = await lstat9(path2);
+      if (!stat12.isDirectory()) throw new Error("Unsafe team directory.");
+      identities.push(stat12);
     } catch (error62) {
       if (error62.code === "ENOENT" && !create) return null;
       throw error62;
@@ -46352,15 +48134,15 @@ async function directory2(root, create) {
   }
   return { dir, check: async () => {
     for (const [index, path2] of paths.entries()) {
-      const stat11 = await lstat8(path2);
-      if (!stat11.isDirectory() || stat11.dev !== identities[index].dev || stat11.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
+      const stat12 = await lstat9(path2);
+      if (!stat12.isDirectory() || stat12.dev !== identities[index].dev || stat12.ino !== identities[index].ino) throw new Error("Unsafe team directory.");
     }
   } };
 }
 async function readFileAt(path2) {
   let handle;
   try {
-    handle = await open8(path2, constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK);
+    handle = await open9(path2, constants10.O_RDONLY | constants10.O_NOFOLLOW | constants10.O_NONBLOCK);
   } catch (error62) {
     if (error62.code === "ENOENT") return { ok: false, error: "missing" };
     throw error62;
@@ -46368,15 +48150,15 @@ async function readFileAt(path2) {
   try {
     if (!(await handle.stat()).isFile()) throw new Error("Unsafe team file.");
     const bytes = await handle.readFile();
-    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash10("sha256").update(bytes).digest("hex") };
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), digest: createHash12("sha256").update(bytes).digest("hex") };
   } finally {
     await handle.close();
   }
 }
 async function readBoardTeamFile(project4, file2) {
   if (!validFile(file2)) return { ok: false, error: "outside-teams-dir" };
-  const dir = await directory2(project4.root, false);
-  return dir ? readFileAt(join26(dir.dir, baseName(file2))) : { ok: false, error: "missing" };
+  const dir = await directory3(project4.root, false);
+  return dir ? readFileAt(join29(dir.dir, baseName(file2))) : { ok: false, error: "missing" };
 }
 function saveBoardTeamFile(context, input4) {
   return withCommandReferences(context.project.root, (check2) => saveTeamUnderLock(context, input4, check2));
@@ -46392,14 +48174,14 @@ async function saveTeamUnderLock(context, input4, recheckRoot) {
   if (!parsed.ok) return { ok: false, error: "invalid", errors: parsed.errors };
   const lock = await acquireWorkLock(context.lockDir, context.lockOptions);
   try {
-    const dir = await directory2(project4.root, !!input4.create);
+    const dir = await directory3(project4.root, !!input4.create);
     if (!dir) return { ok: false, error: "missing" };
-    const path2 = join26(dir.dir, name3);
+    const path2 = join29(dir.dir, name3);
     const current = input4.create ? void 0 : await readFileAt(path2);
     if (current && !current.ok) return current;
     if (current && (!input4.baseDigest || current.digest !== input4.baseDigest)) return { ok: false, error: "changed-outside", digest: current.digest };
     const previous = current && parseTeam(current.text);
-    const identity2 = current && await lstat8(path2);
+    const identity2 = current && await lstat9(path2);
     const { problems, revision } = await inspectTeamStarts(project4.root, parsed.team, previous?.ok ? previous.team : void 0);
     if (problems.length) return { ok: false, error: "invalid", errors: problems };
     const recheck = async () => {
@@ -46410,12 +48192,12 @@ async function saveTeamUnderLock(context, input4, recheckRoot) {
     };
     if (!identity2) {
       await dir.check();
-      await writeFile4(join26(dir.dir, "..", ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch((error62) => {
+      await writeFile6(join29(dir.dir, "..", ".gitignore"), "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch((error62) => {
         if (error62.code !== "EEXIST") throw error62;
       });
-      const temp = join26(dir.dir, `.${randomUUID16()}.tmp`);
+      const temp = join29(dir.dir, `.${randomUUID18()}.tmp`);
       await dir.check();
-      const handle = await open8(temp, "wx", 384);
+      const handle = await open9(temp, "wx", 384);
       try {
         try {
           await handle.chmod(NEW_TEAM_FILE_MODE);
@@ -46431,7 +48213,7 @@ async function saveTeamUnderLock(context, input4, recheckRoot) {
           throw error62;
         }
       } finally {
-        await unlink7(temp).catch(() => void 0);
+        await unlink8(temp).catch(() => void 0);
       }
     } else {
       const state = {};
@@ -46440,7 +48222,7 @@ async function saveTeamUnderLock(context, input4, recheckRoot) {
         await chmod2(staged, identity2.mode & 511);
         await recheck();
         const latest = await readFileAt(path2);
-        const actual = latest.ok && await lstat8(path2);
+        const actual = latest.ok && await lstat9(path2);
         if (!latest.ok || latest.digest !== input4.baseDigest || !actual || actual.dev !== identity2.dev || actual.ino !== identity2.ino) {
           state.conflict = latest;
           throw new Error("Team file changed while saving.");
@@ -46450,7 +48232,7 @@ async function saveTeamUnderLock(context, input4, recheckRoot) {
       });
       if (state.conflict) return state.conflict.ok ? { ok: false, error: "changed-outside", digest: state.conflict.digest } : state.conflict;
     }
-    const digest7 = createHash10("sha256").update(input4.text).digest("hex");
+    const digest7 = createHash12("sha256").update(input4.text).digest("hex");
     return {
       ok: true,
       file: input4.file,
@@ -46466,13 +48248,13 @@ async function deleteBoardTeamFile(context, input4, usageOf) {
   if (!validFile(file2)) return { ok: false, error: "outside-teams-dir" };
   const lock = await acquireWorkLock(context.lockDir, context.lockOptions);
   try {
-    const dir = await directory2(context.project.root, false);
+    const dir = await directory3(context.project.root, false);
     if (!dir) return { ok: false, error: "missing" };
-    const path2 = join26(dir.dir, baseName(file2));
+    const path2 = join29(dir.dir, baseName(file2));
     const current = await readFileAt(path2);
     if (!current.ok) return current;
     if (!input4.baseDigest || current.digest !== input4.baseDigest) return { ok: false, error: "changed-outside", digest: current.digest };
-    const identity2 = await lstat8(path2);
+    const identity2 = await lstat9(path2);
     const usedBy = await usageOf(context.project, file2);
     if (usedBy === null) return { ok: false, error: "usage-unavailable" };
     if (usedBy.length) return { ok: false, error: "team-in-use", usedBy };
@@ -46480,34 +48262,20 @@ async function deleteBoardTeamFile(context, input4, usageOf) {
     await dir.check();
     const latest = await readFileAt(path2);
     if (!latest.ok) return latest;
-    const latestIdentity = await lstat8(path2);
+    const latestIdentity = await lstat9(path2);
     if (!latestIdentity.isFile() || latestIdentity.dev !== identity2.dev || latestIdentity.ino !== identity2.ino || latest.digest !== current.digest) {
       return { ok: false, error: "changed-outside", digest: latest.digest };
     }
     await dir.check();
-    await unlink7(path2);
+    await unlink8(path2);
     return { ok: true };
   } finally {
     await lock.release();
   }
 }
 
-// src/worker/project-protection-lock.ts
-import { createHash as createHash11 } from "node:crypto";
-import { realpath as realpath11 } from "node:fs/promises";
-import { isAbsolute as isAbsolute12, join as join27 } from "node:path";
-async function projectKey(root) {
-  if (!isAbsolute12(root)) throw new Error("Project root must be an absolute path.");
-  const canonical = await realpath11(root);
-  return createHash11("sha256").update(canonical).digest("hex");
-}
-async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
-  const key6 = await projectKey(root);
-  return acquireWorkLock(join27(stateRoot, `project-protection-${key6}`), { ...options, stateRoot });
-}
-
 // src/worker/workstream-edit.ts
-import { isAbsolute as isAbsolute13, join as join28 } from "node:path";
+import { isAbsolute as isAbsolute14, join as join30 } from "node:path";
 
 // src/shared/workstream-impact.ts
 function inScope2(item2, project4) {
@@ -46530,9 +48298,9 @@ function planned(item2, blockId2, blocks, effect) {
     identity: [item2.visits.length, visit5?.at, item2.flow?.seq, item2.updatedAt]
   };
 }
-function result(entries, rules = [], crossLinks = []) {
-  entries.sort((a, b) => a.row.itemId < b.row.itemId ? -1 : a.row.itemId > b.row.itemId ? 1 : 0);
-  return { items: entries.map((entry) => entry.row), rules, crossLinks, token: digestBrief({ entries, rules, crossLinks }) };
+function result(entries2, rules = [], crossLinks = []) {
+  entries2.sort((a, b) => a.row.itemId < b.row.itemId ? -1 : a.row.itemId > b.row.itemId ? 1 : 0);
+  return { items: entries2.map((entry) => entry.row), rules, crossLinks, token: digestBrief({ entries: entries2, rules, crossLinks }) };
 }
 function changedBlock(old, next, block2) {
   const updated = next.blocks.find((candidate) => candidate.id === block2.id);
@@ -46592,7 +48360,7 @@ function planDelete(project4, id11, old, items, queued, rules, siblings) {
 // src/worker/workstream-edit.ts
 var selectorSchema4 = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute13).optional()
+  workspacePath: external_exports.string().refine(isAbsolute14).optional()
 });
 var impactSchema = selectorSchema4.extend({
   baseDigest: external_exports.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
@@ -46643,7 +48411,7 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
     const { projectId: projectId3, root } = project4;
     const scope2 = { projectId: projectId3, projectPath: root };
     const { id: id11 } = op;
-    const path2 = join28(root, PROJECT_DIR, "workstreams", `${id11}.flow.json`);
+    const path2 = join30(root, PROJECT_DIR, "workstreams", `${id11}.flow.json`);
     try {
       const { files, bad } = await readWorkstreamCatalog(root);
       const damaged = bad.find((entry) => entry.id === id11);
@@ -46678,8 +48446,8 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
         return { ok: false, code: "missing", message: "This workstream no longer exists." };
       }
       const items = await workItems.all();
-      const entries = await workItems.engineRouteEntries(projectId3);
-      const queued = new Map(entries.map(({ item: item2, target: target5 }) => [item2.id, target5]));
+      const entries2 = await workItems.engineRouteEntries(projectId3);
+      const queued = new Map(entries2.map(({ item: item2, target: target5 }) => [item2.id, target5]));
       const impact = draft ? planSave(scope2, id11, current?.flow, draft, items, queued) : planDelete(scope2, id11, current.flow, items, queued, rules, files);
       return {
         ok: true,
@@ -46855,14 +48623,14 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
           links: { intake: true, decisions: true }
         };
       } catch {
-        return { ok: false, error: { code: "read_failed", path: join28(root, PROJECT_DIR, "workstreams"), message: "Could not read the project's workstreams or teams." } };
+        return { ok: false, error: { code: "read_failed", path: join30(root, PROJECT_DIR, "workstreams"), message: "Could not read the project's workstreams or teams." } };
       }
     }
   };
 }
 
 // src/worker/board-activity-api.ts
-import { isAbsolute as isAbsolute14 } from "node:path";
+import { isAbsolute as isAbsolute15 } from "node:path";
 
 // src/shared/board-activity.ts
 var ACTIVITY_FILTERS = ["all", "conductor", "command", "automation", "github", "team", "you"];
@@ -46874,7 +48642,11 @@ var HIDDEN_ACTIVITY_ACTIONS = {
   "approval-used": true,
   "approval-refused": true,
   "approval-expired": true,
-  held: true
+  held: true,
+  "app-started": true,
+  "app-stopped": true,
+  "app-failed": true,
+  "evidence-added": true
 };
 var itemFirst = {
   conductor: ["routed", "needs-route", "returned-to-inbox", "gate-waiting", "escalated"],
@@ -46901,7 +48673,7 @@ var querySchema = external_exports.strictObject({
   limit: external_exports.int().min(0).max(100).default(50),
   tabs: external_exports.array(external_exports.enum(BOARD_TABS.map((tab) => tab.id))).optional(),
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute14).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute15).optional(),
   allProjects: external_exports.boolean().optional()
 }).refine((query) => !query.allProjects || !query.projectId && !query.workspacePath, "Select one project or all projects.");
 var limitClock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -47063,7 +48835,7 @@ function boardActivity(deps) {
 }
 
 // src/worker/board-archive-api.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 var reopenMessages = {
   "run-gone": "The ended run is no longer available.",
   "item-gone": "The work item is no longer available.",
@@ -47128,7 +48900,7 @@ function createBoardArchiveApi(deps) {
     }
     const q = input4.q?.trim().toLocaleLowerCase() || void 0;
     const direction = input4.sort === "oldest" ? 1 : -1;
-    const queryKey = createHash12("sha256").update(JSON.stringify([
+    const queryKey = createHash13("sha256").update(JSON.stringify([
       projectId3,
       q,
       input4.workstream,
@@ -47289,7 +49061,7 @@ async function reopenArchivedItem(deps, input4) {
 }
 
 // src/worker/capacity.ts
-import { isAbsolute as isAbsolute15 } from "node:path";
+import { isAbsolute as isAbsolute16 } from "node:path";
 var defaultInFlight = defaultFactorySettings().capacity.itemsInFlight;
 var defaultWorkstreamCap = 1;
 var unreadable2 = { ok: false, limit: "settings", used: 0, max: 0 };
@@ -47437,9 +49209,9 @@ function slotReason({ limit, used, max, agent }) {
   }
   return `Waiting for a free slot (${used} of ${max} slots)`;
 }
-function waitingCandidates(items, projectId3, entries, flows, settingsReadable = true) {
+function waitingCandidates(items, projectId3, entries2, flows, settingsReadable = true) {
   const candidates = [];
-  for (const { item: item2, identity: identity2, target: target5 } of entries) {
+  for (const { item: item2, identity: identity2, target: target5 } of entries2) {
     const visit5 = item2.visits[identity2.ordinal];
     if (!visit5 || visit5.leftAt || visit5.workstream !== target5.workstream) continue;
     const flow = flows[target5.workstream];
@@ -47504,7 +49276,7 @@ function createCapacityApi({ adapter, store: store2, items, state, readSettings,
     let projects;
     if (allProjects) {
       const result2 = await adapter.orca.host.call("project.list", {});
-      projects = result2.projects.flatMap(({ id: id11, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute15(path2) ? [{ projectId: id11, root: path2 }] : []);
+      projects = result2.projects.flatMap(({ id: id11, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute16(path2) ? [{ projectId: id11, root: path2 }] : []);
     } else {
       const project4 = await factoryRoot(adapter, selection);
       if (!project4.ok) throw new Error(project4.error.message);
@@ -47547,8 +49319,8 @@ function createCapacityApi({ adapter, store: store2, items, state, readSettings,
       const limits = config2.ok ? readCapacity(config2.settings, /* @__PURE__ */ new Set([...Object.keys(flows), ...slots.perWorkstream.keys()]), agents) : null;
       const waiting = [];
       if (allowed) {
-        const entries = await items.engineRouteEntries(projectId3);
-        const candidates = waitingCandidates(allItems, projectId3, entries, flows, config2.ok);
+        const entries2 = await items.engineRouteEntries(projectId3);
+        const candidates = waitingCandidates(allItems, projectId3, entries2, flows, config2.ok);
         for (const item2 of allItems) {
           const flow = item2.flow;
           const effect = flow?.pendingEffect;
@@ -47825,7 +49597,7 @@ var selector2 = {
 var runsSchema = external_exports.strictObject({ ...selector2, filter: external_exports.enum(["all", "needs", "working"]).default("all") }).refine((input4) => !input4.allProjects || !input4.projectId, "Select one project or all projects.");
 var infoSchema = external_exports.strictObject({ ...selector2, runId: external_exports.string().min(1) }).refine((input4) => !input4.allProjects || !input4.projectId, "Select one project or all projects.");
 function createBoardRunsApi(deps) {
-  async function entries(query, rows) {
+  async function entries2(query, rows) {
     let cursor;
     do {
       const page = await deps.runs({ ...query, limit: 200, cursor });
@@ -47844,8 +49616,8 @@ function createBoardRunsApi(deps) {
       const rows = /* @__PURE__ */ new Map();
       const [leads] = await Promise.all([
         deps.leadsWithoutRuns(),
-        entries({ scope: "live", status: "active", projectId: projectId3 }, rows),
-        entries({ scope: "all", status: "closed", projectId: projectId3, endedAfter }, rows)
+        entries2({ scope: "live", status: "active", projectId: projectId3 }, rows),
+        entries2({ scope: "all", status: "closed", projectId: projectId3, endedAfter }, rows)
       ]);
       const result2 = Array.from(rows.values(), (row3) => {
         const factory = row3.factory ?? null;
@@ -48179,8 +49951,8 @@ function overviewSweep(events, projectId3, settings, paused) {
 }
 
 // src/worker/digest.ts
-import { mkdir as mkdir10, readdir as readdir9, readFile as readFile15, unlink as unlink8 } from "node:fs/promises";
-import { join as join29 } from "node:path";
+import { mkdir as mkdir12, readdir as readdir11, readFile as readFile16, unlink as unlink9 } from "node:fs/promises";
+import { join as join31 } from "node:path";
 
 // src/shared/notify.ts
 var NOTIFY_ACTIONS = {
@@ -48259,15 +50031,15 @@ function notifyText(kind2, event, item2, _now) {
   }
   return notice(label ? `${label}: ${message3}` : message3, " Open Activity.");
 }
-function summaryText(entries) {
+function summaryText(entries2) {
   const counts = { gate: 0, escalation: 0, limit: 0 };
-  for (const { kind: kind2 } of entries) counts[kind2]++;
+  for (const { kind: kind2 } of entries2) counts[kind2]++;
   const parts = [];
   for (const kind2 of ["gate", "escalation", "limit"]) {
     const count2 = counts[kind2];
     if (count2) parts.push(`${count2} ${kind2}${count2 === 1 ? "" : "s"}`);
   }
-  return notice(`${entries.length} things wait for you: ${parts.join(", ")}`, " Open Approvals.");
+  return notice(`${entries2.length} things wait for you: ${parts.join(", ")}`, " Open Approvals.");
 }
 function digestText({ shipped, waiting, escalated }) {
   return notice(`Daily digest: ${shipped} shipped, ${waiting} wait for you, ${escalated} escalated`, " Open Activity.");
@@ -48406,11 +50178,11 @@ function dueSlots({ projects, finishedSlots = {}, now: now2 }) {
       const id11 = `${localSlot(day2).date}-${slot.replace(":", "")}`;
       if (Object.hasOwn(finishedSlots, id11)) continue;
       const at3 = new Date(day2.getFullYear(), day2.getMonth(), day2.getDate(), hour, minute2);
-      const delay2 = now2.getTime() - at3.getTime();
-      if (delay2 < 0 || delay2 >= dayMs / 2) continue;
+      const delay3 = now2.getTime() - at3.getTime();
+      if (delay3 < 0 || delay3 >= dayMs / 2) continue;
       const group = slots.get(id11);
       if (group) group.projects.push(project4);
-      else slots.set(id11, { id: id11, slot, at: at3.toISOString(), late: delay2 >= minuteMs, projects: [project4] });
+      else slots.set(id11, { id: id11, slot, at: at3.toISOString(), late: delay3 >= minuteMs, projects: [project4] });
     }
   }
   return [...slots.values()].sort((a, b) => compareTimestamps(a.at, b.at) || a.id.localeCompare(b.id, "en"));
@@ -48440,21 +50212,21 @@ var savedDigestSchema = external_exports.object({
   scheduledProjects: external_exports.array(external_exports.string())
 });
 function digestStorage(stateDir) {
-  const folder = join29(stateDir, "digests");
-  const directory3 = () => validateFactoryPaths(void 0, stateDir) && validateFactoryPaths(void 0, folder);
+  const folder = join31(stateDir, "digests");
+  const directory4 = () => validateFactoryPaths(void 0, stateDir) && validateFactoryPaths(void 0, folder);
   return {
     async ids() {
-      if (!directory3()) return [];
-      return (await readdir9(folder)).flatMap((name3) => {
+      if (!directory4()) return [];
+      return (await readdir11(folder)).flatMap((name3) => {
         const id11 = name3.endsWith(".json") ? name3.slice(0, -5) : "";
         return digestId.test(id11) ? [id11] : [];
       }).sort().reverse();
     },
     async read(id11) {
-      if (!digestId.test(id11) || !directory3()) return null;
-      const path2 = join29(folder, `${id11}.json`);
+      if (!digestId.test(id11) || !directory4()) return null;
+      const path2 = join31(folder, `${id11}.json`);
       if (!validateStateFile(path2)) return null;
-      const contents = await readFile15(path2, "utf8").catch((error62) => {
+      const contents = await readFile16(path2, "utf8").catch((error62) => {
         if (error62.code === "ENOENT") return null;
         throw error62;
       });
@@ -48464,20 +50236,20 @@ function digestStorage(stateDir) {
       return view;
     },
     async save(view) {
-      if (!directory3()) {
+      if (!directory4()) {
         if (!validateFactoryPaths(void 0, stateDir)) throw new Error("Digest state directory is missing.");
-        await mkdir10(folder, { mode: 448, recursive: true });
+        await mkdir12(folder, { mode: 448, recursive: true });
         validateFactoryPaths(void 0, folder);
       }
-      const path2 = join29(folder, `${view.id}.json`);
+      const path2 = join31(folder, `${view.id}.json`);
       validateStateFile(path2);
       await writeAtomic(path2, JSON.stringify(view), async (staged) => {
         validateStateFile(staged);
       }, true);
     },
     async remove(id11) {
-      const path2 = join29(folder, `${id11}.json`);
-      if (directory3() && validateStateFile(path2)) await unlink8(path2);
+      const path2 = join31(folder, `${id11}.json`);
+      if (directory4() && validateStateFile(path2)) await unlink9(path2);
     }
   };
 }
@@ -48702,7 +50474,7 @@ function runView(run, memberOf2 = () => void 0, factory, size = "full") {
         skillsMissing: member.skillsMissing ?? []
       };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: excerpt(task.title, 160), role: task.role, state: task.state, ownerTitle: task.ownerTitle, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], plan: task.plan?.status ?? null, sentBack: task.feedback !== "" && task.state !== "done" })),
     posts: (compact ? [] : run.posts.slice(-40)).map((post) => ({ seq: post.seq, round: post.round, author: post.author, kind: post.kind, text: excerpt(post.text, 600), to: post.to, at: post.at })),
     postCount: run.posts.length,
     claims: run.claims.map((claim2) => ({ role: claim2.role, path: claim2.path || "." })),
@@ -48767,7 +50539,7 @@ function detailView(run, deps, archived, factory) {
         skillsMissing: member.skillsMissing ?? []
       };
     }),
-    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? task.deps.filter((dep) => taskOf(run, dep)?.state !== "done") : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
+    tasks: run.tasks.map((task) => ({ id: task.id, title: task.title, detail: task.detail, role: task.role, deps: task.deps, waitingOn: task.state === "todo" ? waitingOn(run, task) : [], files: task.files, state: task.state, owner: task.owner, ownerTitle: task.ownerTitle, result: task.result, plan: task.plan ? { text: task.plan.text, status: task.plan.status, feedback: task.plan.feedback, delivered: task.plan.delivered } : null, feedback: task.feedback, createdBy: task.createdBy, updatedAt: task.updatedAt })),
     posts: run.posts.slice(-300).map((post) => ({ ...post, text: excerpt(post.text, 6e3) })),
     claims: run.claims.map((claim2) => ({ ...claim2, path: claim2.path || "." })),
     events: run.events,
@@ -48839,15 +50611,15 @@ async function leadView(deps, lead, describe3, size = "full") {
   };
 }
 async function runReportFile(root, runId2) {
-  const relative7 = `${PROJECT_DIR}/runs/${runId2}.team-run.json`;
-  await mkdir11(join30(root, PROJECT_DIR, "runs"), { recursive: true });
-  const ignore = join30(root, PROJECT_DIR, ".gitignore");
-  await writeFile5(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
+  const relative8 = `${PROJECT_DIR}/runs/${runId2}.team-run.json`;
+  await mkdir13(join32(root, PROJECT_DIR, "runs"), { recursive: true });
+  const ignore = join32(root, PROJECT_DIR, ".gitignore");
+  await writeFile7(ignore, "# Conductor plugin: run report links are local; team files are shared.\nruns/\n", { flag: "wx" }).catch(() => void 0);
   const contents = JSON.stringify({ agentTeamRun: runId2, note: "Opens the Conductor run report. The run itself is kept by the plugin." }, null, 2) + "\n";
-  await writeFile5(join30(root, relative7), contents, { flag: "wx" }).catch((error62) => {
+  await writeFile7(join32(root, relative8), contents, { flag: "wx" }).catch((error62) => {
     if (error62.code !== "EEXIST") throw error62;
   });
-  return relative7;
+  return relative8;
 }
 function validateLimit(limit) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("limit must be an integer from 1 to 200.");
@@ -48938,7 +50710,7 @@ async function focusedProjectInfo(adapter, workspaces, projects) {
 }
 var approvalsSelector = external_exports.strictObject({
   projectId: external_exports.string().min(1).optional(),
-  workspacePath: external_exports.string().refine(isAbsolute16).optional(),
+  workspacePath: external_exports.string().refine(isAbsolute17).optional(),
   allProjects: external_exports.boolean().optional()
 });
 var approvalsQuery = approvalsSelector.extend({
@@ -48962,6 +50734,7 @@ function createApprovalReads({ adapter, store: store2, workItems, eventLog, rout
     last: options.last,
     retryModels: options.retryModels,
     clock: options.clock ?? (() => (/* @__PURE__ */ new Date()).toISOString()),
+    uiCheckCards: options.uiCheckCards,
     project: options.project ?? (async (projectId3) => {
       const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
       if (!selected2.ok) return null;
@@ -49162,7 +50935,7 @@ function createApi(deps) {
   async function writeSettings(selector3, action2, payload, ownerContext, save) {
     const project4 = await factoryRoot(adapter, selector3);
     if (!project4.ok) return project4;
-    const path2 = join30(project4.root, PROJECT_DIR, "factory.json");
+    const path2 = join32(project4.root, PROJECT_DIR, "factory.json");
     if (ownerContext === void 0 || !await deps.authorizeFactoryWrite?.({ ...project4, action: action2, payload }, ownerContext)) {
       return { ok: false, error: { code: "owner_unverified", path: path2, message: "Only the verified owner can save factory settings." } };
     }
@@ -49529,14 +51302,14 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       return { ok: false, error: error62 instanceof Error ? error62.message : String(error62) };
     }
   }
-  async function approvalRecords(selector3 = {}, matches2) {
+  async function approvalRecords(selector3 = {}, matches3) {
     const { allProjects, projectId: projectId3, workspacePath } = selector3;
     if (allProjects !== void 0 && typeof allProjects !== "boolean") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (allProjects && (projectId3 !== void 0 || workspacePath !== void 0)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
     const project4 = allProjects ? null : await approvalWorkspace(adapter, { projectId: projectId3, workspacePath });
     const records = (await deps.approvals.readApprovalRecords(true)).filter(
-      (record3) => (!project4 || record3.scope.repo === project4.projectId) && (!matches2 || matches2(record3))
+      (record3) => (!project4 || record3.scope.repo === project4.projectId) && (!matches3 || matches3(record3))
     );
     const roots = /* @__PURE__ */ new Map();
     const now2 = Date.now();
@@ -49569,6 +51342,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
       if (card2.revision !== revision) return { ok: false, error: "stale", message: "This approval card changed. Review it again." };
       if (!card2.links.some((link3) => link3.kind === kind2)) return { ok: false, error: "unsupported", message: "This link is not available on the card." };
       if (kind2 === "item" && "item" in source) return { ok: true, target: { kind: "item", itemId: source.item.id } };
+      if (kind2 === "item" && "ui" in source && source.card.item) return { ok: true, target: { kind: "item", itemId: source.card.item.id } };
       if (kind2 === "run" && card2.run) return { ok: true, target: { kind: "run", runId: card2.run.id } };
       if (kind2 === "lead" && "lead" in source) {
         await orca2.host.call("terminal.focus", { terminalId: source.lead.terminalId });
@@ -49639,7 +51413,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     planTeam: async ({ root, goal, name: name3, agent, model }) => {
       notInWsl(root);
       let file2 = `${TEAMS_DIR}/${teamFileName(name3 || "team")}`;
-      for (let index = 2; existsSync3(join30(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name3 || "team"}-${index}`)}`;
+      for (let index = 2; existsSync3(join32(root, file2)); index += 1) file2 = `${TEAMS_DIR}/${teamFileName(`${name3 || "team"}-${index}`)}`;
       const launchId = newLaunchId();
       const prompt = plannerPrompt(goal, file2, await adapter.installedAgents() ?? KNOWN_AGENTS);
       await store2.addLaunch({ id: launchId, kind: "planner", prompt, systemPrompt: "", planner: { root, file: file2, goal }, createdAt: (/* @__PURE__ */ new Date()).toISOString() });
@@ -49697,7 +51471,7 @@ ${prompt}`, focus: false });
           ...where ? { where } : {},
           team: lead ? {
             title: teamTitle(lead.team, file2 ?? void 0),
-            file: project4?.ok && path2 && existsSync3(join30(project4.root, path2)) ? path2 : null
+            file: project4?.ok && path2 && existsSync3(join32(project4.root, path2)) ? path2 : null
           } : null
         };
       }
@@ -49756,7 +51530,7 @@ ${prompt}`, focus: false });
         return { ok: true, projectId: project4.projectId, rows: chainView(settings, deps.limits?.isLimited ?? (() => null), teams) };
       } catch (error62) {
         if (!(error62 instanceof TeamDirectoryReadError)) throw error62;
-        return { ok: false, error: { code: "read_failed", path: join30(project4.root, TEAMS_DIR), message: error62.message } };
+        return { ok: false, error: { code: "read_failed", path: join32(project4.root, TEAMS_DIR), message: error62.message } };
       }
     },
     async settingsOpenFile({ projectId: projectId3 } = {}) {
@@ -49765,7 +51539,7 @@ ${prompt}`, focus: false });
       if (!project4.ok) return { ok: false, error: project4.error.message };
       const file2 = `${PROJECT_DIR}/factory.json`;
       try {
-        if ((await lstat9(join30(project4.root, PROJECT_DIR))).isDirectory() && (await lstat9(join30(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
+        if ((await lstat10(join32(project4.root, PROJECT_DIR))).isDirectory() && (await lstat10(join32(project4.root, file2))).isFile()) return openFileAt(project4.root, file2, project4.projectId);
       } catch {
       }
       return { ok: false, error: "There is no accessible factory.json file in this project." };
@@ -49774,7 +51548,7 @@ ${prompt}`, focus: false });
     pause: (selector3 = {}, source = "socket", reviewed) => factoryControl(selector3, true, source, reviewed),
     saveFactorySettings: (input4, ownerContext) => {
       const { settings, expectedRevision } = input4;
-      return writeSettings(input4, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join30(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
+      return writeSettings(input4, "saveFactorySettings", { settings, expectedRevision }, ownerContext, (root, options) => typeof expectedRevision === "string" && expectedRevision ? saveFactorySettings(root, settings, { ...options, expectedRevision }) : Promise.resolve({ ok: false, error: { code: "stale_revision", path: join32(root, PROJECT_DIR, "factory.json"), message: "Read the factory settings revision before saving." } }));
     },
     routing: async ({ allProjects, ...selector3 } = {}) => {
       if (allProjects !== void 0 && typeof allProjects !== "boolean") return routingFailure("invalid_selector", "Select one project or all projects.");
@@ -49785,7 +51559,7 @@ ${prompt}`, focus: false });
       if (selector3.projectId !== void 0 || selector3.workspacePath !== void 0) return routingFailure("invalid_selector", "Select one project or all projects.");
       const listed = await orca2.host.call("project.list", {}).catch(() => null);
       if (!listed) return routingFailure("host_failed", "Could not read the projects from the Orca host.");
-      const reads = listed.projects.flatMap(({ id: id11, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute16(path2) ? [projectRouting({ ok: true, projectId: id11, root: path2 }).then((view) => ({ ...view, projectId: id11 }))] : []);
+      const reads = listed.projects.flatMap(({ id: id11, path: path2, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute17(path2) ? [projectRouting({ ok: true, projectId: id11, root: path2 }).then((view) => ({ ...view, projectId: id11 }))] : []);
       return { ok: true, projects: await Promise.all(reads) };
     },
     routingTest: async (input4 = {}) => {
@@ -49822,7 +51596,7 @@ ${prompt}`, focus: false });
       const selected2 = allProjects ? null : await factoryRoot(adapter, selector3);
       if (selected2 && !selected2.ok) throw new Error(selected2.error.message);
       const { projects: projects2 } = await orca2.host.call("project.list", {});
-      const readers = selected2?.ok ? [{ ...selected2, projectName: projects2.find(({ id: id11 }) => id11 === selected2.projectId)?.name || baseName(selected2.root) }] : projects2.flatMap(({ id: id11, path: path2, hostId, name: name3, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute16(path2) ? [{ ok: true, projectId: id11, root: path2, projectName: name3 || baseName(path2) }] : []);
+      const readers = selected2?.ok ? [{ ...selected2, projectName: projects2.find(({ id: id11 }) => id11 === selected2.projectId)?.name || baseName(selected2.root) }] : projects2.flatMap(({ id: id11, path: path2, hostId, name: name3, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute17(path2) ? [{ ok: true, projectId: id11, root: path2, projectName: name3 || baseName(path2) }] : []);
       if (!readers.length) return { workstreams: [], teams: [] };
       await store2.load();
       const [items, presets] = await Promise.all([workItems.all(), readPresets(orca2)]);
@@ -49883,7 +51657,7 @@ ${prompt}`, focus: false });
       if (kind2 !== void 0 && !WORK_ITEM_KINDS.includes(kind2)) throw new Error("Invalid kind.");
       if (projectPath !== void 0 && typeof projectPath !== "string") throw new Error("projectPath must be a string.");
       if (projectId3 !== void 0 && (typeof projectId3 !== "string" || projectId3.length === 0)) throw new Error("projectId must be a non-empty string.");
-      const matches2 = [];
+      const matches3 = [];
       const project4 = projectViews();
       for (const item2 of await workItems.all()) {
         if (status !== void 0 && item2.status !== status) continue;
@@ -49892,10 +51666,10 @@ ${prompt}`, focus: false });
         if (projectId3 !== void 0 && item2.projectId !== projectId3) continue;
         const { id: id11, title: title2, projectName, workspaceId, labels, goesTo: goesTo2, updatedAt } = item2;
         const flow = projectItemFlow(item2, item2.flow && item2.projectId ? await project4(item2.projectId) : null);
-        matches2.push({ id: id11, label: itemLabel(item2), title: title2, kind: item2.kind, status: item2.status, ...itemProgress(item2), projectName, projectId: item2.projectId, workspaceId, labels, goesTo: goesTo2, flow, updatedAt });
-        if (matches2.length === limit) break;
+        matches3.push({ id: id11, label: itemLabel(item2), title: title2, kind: item2.kind, status: item2.status, ...itemProgress(item2), projectName, projectId: item2.projectId, workspaceId, labels, goesTo: goesTo2, flow, updatedAt });
+        if (matches3.length === limit) break;
       }
-      return matches2;
+      return matches3;
     },
     item: async (input4) => {
       if (!isWorkItemId(input4?.id)) throw new Error("Invalid work item id.");
@@ -50238,7 +52012,7 @@ ${prompt}`, focus: false });
         const { file: file2 } = lead.source;
         if (file2 !== `${TEAMS_DIR}/${baseName(file2)}` || !file2.endsWith(TEAM_SUFFIX)) return;
         const selected2 = await factoryRoot(adapter, { projectId: projectId3 });
-        if (selected2.ok && existsSync3(join30(selected2.root, file2))) return file2;
+        if (selected2.ok && existsSync3(join32(selected2.root, file2))) return file2;
       },
       workspaceExists: existsSync3,
       item: (id11) => workItems.getForArchive(id11),
@@ -50264,7 +52038,7 @@ ${prompt}`, focus: false });
         };
         const fixed = original.team.roles.map(({ name: name3 }) => name3);
         const available = new Map([...fixed, ...original.roles.map(({ name: name3 }) => name3), ...original.team.candidates.map(({ name: name3 }) => name3)].map((name3) => [name3.toLowerCase(), name3]));
-        const remaining = run.tasks.filter(({ state: state2 }) => state2 !== "done" && state2 !== "dropped");
+        const remaining = openTasks(run);
         const positions = new Map(remaining.map(({ id: id11 }, index) => [id11, index + 1]));
         const tasks = remaining.map(({ title: title2, detail, role: role2, files, deps: deps2 }) => ({
           title: title2,
@@ -50301,7 +52075,7 @@ ${prompt}`, focus: false });
         if (!snapshot) return { ok: false, reason: "item-gone" };
         return reopenArchivedItem(
           { store: store2, items: workItems, writer: deps.factoryWriter, stateRoot: deps.stateRoot, log: (message3) => orca2.log(message3) },
-          { runId: runId2, itemId, projectId: projectId3, projectRoot: project4.root, expectedRevision: snapshot.revision, operationId: randomUUID17(), now: (/* @__PURE__ */ new Date()).toISOString() }
+          { runId: runId2, itemId, projectId: projectId3, projectRoot: project4.root, expectedRevision: snapshot.revision, operationId: randomUUID19(), now: (/* @__PURE__ */ new Date()).toISOString() }
         );
       }
     }),
@@ -50361,7 +52135,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId3 });
-      const lockDir = join30(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const lockDir = join32(stateRoot, `team-files-${await projectKey(project4.root)}`);
       const result2 = await withPresetSelection(orca2, () => withCommandReferences(project4.root, (recheck) => workItems.withFlowLock(() => deleteBoardTeamFile(
         { project: project4, lockDir, lockOptions: { stateRoot }, checkSelection: async (...args) => {
           await checkSelection(...args);
@@ -50403,7 +52177,7 @@ ${prompt}`, focus: false });
       const stateRoot = deps.stateRoot;
       if (!stateRoot) throw new Error("Team file writes are not available.");
       const project4 = await requireProject({ projectId: projectId3 });
-      const lockDir = join30(stateRoot, `team-files-${await projectKey(project4.root)}`);
+      const lockDir = join32(stateRoot, `team-files-${await projectKey(project4.root)}`);
       const result2 = await withPresetSelection(orca2, () => saveBoardTeamFile({ project: project4, lockDir, lockOptions: { stateRoot }, checkSelection }, save));
       if (result2.ok) {
         try {
@@ -50462,8 +52236,8 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
       const related = await items.all();
       const caps = readCapacity(selected2.settings, Object.keys(selected2.flows), []).caps;
       if (workstreamBusy(flow.workstream, related, itemId, caps.get(flow.workstream), projectId3)) return { ok: false, reason: "workstream-busy" };
-      const entries = await items.engineRouteEntries(projectId3);
-      const candidates = waitingCandidates(related, projectId3, entries, selected2.flows);
+      const entries2 = await items.engineRouteEntries(projectId3);
+      const candidates = waitingCandidates(related, projectId3, entries2, selected2.flows);
       const queued = candidates.filter(({ kind: kind2 }) => kind2 === "start").map(({ itemId: itemId2, workstreamId, at: at4 }) => ({ itemId: itemId2, workstream: workstreamId, at: at4 }));
       const denials = /* @__PURE__ */ new Map();
       if (capacity && prepared) for (const candidate of candidates) {
@@ -50491,10 +52265,10 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
 }
 
 // src/worker/approvals-log.ts
-import { randomUUID as randomUUID18 } from "node:crypto";
-import { readFile as readFile16 } from "node:fs/promises";
-import { join as join31, resolve } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual11 } from "node:util";
+import { randomUUID as randomUUID20 } from "node:crypto";
+import { readFile as readFile17 } from "node:fs/promises";
+import { join as join33, resolve } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual12 } from "node:util";
 var REPLAY_WINDOW = 200;
 var issuedOperation = /^owner:(\d+):[0-9a-f-]{36}$/;
 var id10 = external_exports.string().min(1);
@@ -50528,7 +52302,7 @@ var ApprovalJournal = class {
     this.dir = dir;
     this.stateRoot = stateRoot;
     this.authority = resolve(dir, "approval-journal.json");
-    this.materialized = join31(dir, "last.json");
+    this.materialized = join33(dir, "last.json");
   }
   authority;
   materialized;
@@ -50543,7 +52317,7 @@ var ApprovalJournal = class {
   }
   async read(file2) {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !validateStateFile(file2)) return null;
-    return readFile16(file2, "utf8");
+    return readFile17(file2, "utf8");
   }
   async save(file2, value2) {
     if (!validateFactoryPaths(this.stateRoot, this.dir)) throw new Error("Approval journal namespace is missing.");
@@ -50571,7 +52345,7 @@ var ApprovalJournal = class {
     return (await this.state()).committed.at(-1)?.entry ?? null;
   }
   async operationId() {
-    return `owner:${(await this.current())?.sequence ?? 0}:${randomUUID18()}`;
+    return `owner:${(await this.current())?.sequence ?? 0}:${randomUUID20()}`;
   }
   /** Keep owner operations serialized; an Undo must validate current() here, not from a snapshot read earlier. */
   transact(work) {
@@ -50590,7 +52364,7 @@ var ApprovalJournal = class {
           const parsed = pendingSchema.parse({ operationId, payload });
           const replay = lookup(operationId);
           if (replay || state.pending?.operationId === operationId) {
-            if (!isDeepStrictEqual11(replay ? replay.payload : state.pending?.payload, parsed.payload)) throw new Error("Approval operation payload does not match.");
+            if (!isDeepStrictEqual12(replay ? replay.payload : state.pending?.payload, parsed.payload)) throw new Error("Approval operation payload does not match.");
             return;
           }
           if (state.pending) throw new Error("Another approval operation is pending recovery.");
@@ -50606,7 +52380,7 @@ var ApprovalJournal = class {
         commit: async (operationId, record3) => {
           const replay = lookup(operationId);
           if (replay) {
-            if (!isDeepStrictEqual11(replay.entry.record, record3)) throw new Error("Committed approval record does not match.");
+            if (!isDeepStrictEqual12(replay.entry.record, record3)) throw new Error("Committed approval record does not match.");
             return replay.entry;
           }
           if (state.pending?.operationId !== operationId) throw new Error("Approval operation was not prepared.");
@@ -50640,7 +52414,7 @@ var ApprovalJournal = class {
       } catch {
       }
       const previous = entrySchema2.safeParse(value2);
-      if (previous.success && (previous.data.sequence > current.sequence || isDeepStrictEqual11(previous.data, current))) return false;
+      if (previous.success && (previous.data.sequence > current.sequence || isDeepStrictEqual12(previous.data, current))) return false;
     }
     await this.save(this.materialized, current);
     return true;
@@ -50648,15 +52422,15 @@ var ApprovalJournal = class {
 };
 
 // src/worker/approvals.ts
-import { randomBytes as randomBytes4, randomUUID as randomUUID19 } from "node:crypto";
-import { lstat as lstat11, mkdir as mkdir13, readdir as readdir11, readFile as readFile17 } from "node:fs/promises";
-import { join as join33 } from "node:path";
+import { randomBytes as randomBytes4, randomUUID as randomUUID21 } from "node:crypto";
+import { lstat as lstat12, mkdir as mkdir15, readdir as readdir13, readFile as readFile18 } from "node:fs/promises";
+import { join as join35 } from "node:path";
 
 // src/worker/approval-store.ts
 import { createHmac as createHmac2, randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { constants as constants10 } from "node:fs";
-import { lstat as lstat10, mkdir as mkdir12, open as open9, readdir as readdir10, rename as rename5 } from "node:fs/promises";
-import { join as join32 } from "node:path";
+import { constants as constants11 } from "node:fs";
+import { lstat as lstat11, mkdir as mkdir14, open as open10, readdir as readdir12, rename as rename5 } from "node:fs/promises";
+import { join as join34 } from "node:path";
 var recordName = /^APR-[0-9a-f]{8}\.json$/;
 var hexKey = /^[0-9a-f]{64}$/;
 async function checked(operation2) {
@@ -50667,16 +52441,16 @@ async function checked(operation2) {
     throw new ApprovalError("APPROVAL_UNREADABLE");
   }
 }
-function checkPrivate(stat11, mode) {
+function checkPrivate(stat12, mode) {
   const uid = process.getuid?.();
-  if (uid !== void 0 && (stat11.uid !== uid || (stat11.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
+  if (uid !== void 0 && (stat12.uid !== uid || (stat12.mode & 511) !== mode)) throw new ApprovalError("APPROVAL_UNREADABLE");
 }
 async function readPrivateFile(path2) {
-  const handle = await open9(path2, constants10.O_RDONLY | constants10.O_NOFOLLOW | constants10.O_NONBLOCK);
+  const handle = await open10(path2, constants11.O_RDONLY | constants11.O_NOFOLLOW | constants11.O_NONBLOCK);
   try {
-    const stat11 = await handle.stat();
-    if (!stat11.isFile() || stat11.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat11, 384);
+    const stat12 = await handle.stat();
+    if (!stat12.isFile() || stat12.nlink !== 1) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat12, 384);
     return await handle.readFile("utf8");
   } finally {
     await handle.close();
@@ -50689,8 +52463,8 @@ var ApprovalStore = class {
   constructor(dir, lockOptions = {}) {
     this.dir = dir;
     this.lockOptions = lockOptions;
-    this.folder = join32(dir, "approvals");
-    this.keyPath = join32(dir, "approvals.key");
+    this.folder = join34(dir, "approvals");
+    this.keyPath = join34(dir, "approvals.key");
   }
   folder;
   keyPath;
@@ -50740,10 +52514,10 @@ var ApprovalStore = class {
   }
   async names() {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) return [];
-    const stat11 = await lstat10(this.folder);
-    if (!stat11.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
-    checkPrivate(stat11, 448);
-    const names = await readdir10(this.folder);
+    const stat12 = await lstat11(this.folder);
+    if (!stat12.isDirectory()) throw new ApprovalError("APPROVAL_UNREADABLE");
+    checkPrivate(stat12, 448);
+    const names = await readdir12(this.folder);
     for (const name3 of names) if (!recordName.test(name3)) this.skip(name3, "is not an approval record");
     return names.filter((name3) => recordName.test(name3));
   }
@@ -50762,7 +52536,7 @@ var ApprovalStore = class {
   }
   async read(name3, key6) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name3)) throw new ApprovalError("APPROVAL_UNREADABLE");
-    const record3 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join32(this.folder, name3))));
+    const record3 = ApprovalRecordSchema.parse(JSON.parse(await readPrivateFile(join34(this.folder, name3))));
     const { mac: mac3, ...fields2 } = record3;
     if (`${record3.id}.json` !== name3 || !timingSafeEqual3(Buffer.from(mac3, "hex"), macFor(key6, fields2))) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
@@ -50794,13 +52568,13 @@ var ApprovalStore = class {
     if (intent?.expectedMac !== void 0 && intent.expectedMac !== record3.mac) throw new ApprovalError("APPROVAL_UNREADABLE");
     await intent?.prepare?.(record3);
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals")) {
-      await mkdir12(this.folder, { mode: 448 });
+      await mkdir14(this.folder, { mode: 448 });
     }
-    const staged = join32(this.dir, "approval-record.pending");
+    const staged = join34(this.dir, "approval-record.pending");
     validateStateFile(staged);
     await writeAtomic(staged, canonicalJson(record3));
     validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "approvals", name3);
-    await rename5(staged, join32(this.folder, name3));
+    await rename5(staged, join34(this.folder, name3));
     return record3;
   }
 };
@@ -50903,7 +52677,7 @@ var ApprovalService = class {
   constructor(dir, deps) {
     this.dir = dir;
     this.deps = deps;
-    this.folder = join33(dir, "approval-transitions");
+    this.folder = join35(dir, "approval-transitions");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
@@ -50970,7 +52744,7 @@ var ApprovalService = class {
         entry,
         { ...record3, status: "used", usedBy: { kind: "kickoff", runId: input4.run.id, at: tx.at } },
         "approval-used",
-        randomUUID19(),
+        randomUUID21(),
         { workspaceRoot: input4.workspaceRoot, run: input4.run }
       );
     });
@@ -51096,13 +52870,13 @@ var ApprovalService = class {
       }
       const { userConfirmation: _userConfirmation, ...brief } = run.brief;
       if (digestBrief(brief) !== record3.briefDigest) throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
-      return this.terminal(tx, entry, { ...record3, status: "used", usedBy: { kind: "kickoff", runId: run.id, at: tx.at } }, "approval-used", randomUUID19());
+      return this.terminal(tx, entry, { ...record3, status: "used", usedBy: { kind: "kickoff", runId: run.id, at: tx.at } }, "approval-used", randomUUID21());
     });
   }
-  undoApproval(approvalId, principal, repo, operationId = randomUUID19()) {
+  undoApproval(approvalId, principal, repo, operationId = randomUUID21()) {
     return this.withdraw(approvalId, principal, repo, "approval-undone", operationId);
   }
-  revokeApproval(approvalId, principal, repo, operationId = randomUUID19()) {
+  revokeApproval(approvalId, principal, repo, operationId = randomUUID21()) {
     return this.withdraw(approvalId, principal, repo, "approval-revoked", operationId);
   }
   readApprovalRecords(includeKickoffStatus = false) {
@@ -51200,12 +52974,12 @@ var ApprovalService = class {
     if (result2.error) throw result2.error;
     return result2.value;
   }
-  async recordAudit(tx, action2, scope2, operationId = randomUUID19()) {
-    const name3 = `audit-${randomUUID19()}.json`;
+  async recordAudit(tx, action2, scope2, operationId = randomUUID21()) {
+    const name3 = `audit-${randomUUID21()}.json`;
     await this.writeJournal(name3, { type: "audit", version: 1, rows: [row2(tx.at, operationId, action2, scope2)] });
     tx.changed.add(name3);
   }
-  async grant(tx, fields2, principal, operationId = randomUUID19(), bound) {
+  async grant(tx, fields2, principal, operationId = randomUUID21(), bound) {
     if (!opId.safeParse(operationId).success) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     let order = 0;
     for (const name4 of await this.names()) {
@@ -51330,20 +53104,20 @@ var ApprovalService = class {
   }
   async folderExists() {
     if (!validateFactoryPaths(this.deps.stateRoot, this.dir)) return false;
-    const stat11 = await lstat11(this.folder).catch((error62) => {
+    const stat12 = await lstat12(this.folder).catch((error62) => {
       if (error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     });
-    if (!stat11) return false;
+    if (!stat12) return false;
     const uid = process.getuid?.();
-    if (!stat11.isDirectory() || uid !== void 0 && (stat11.uid !== uid || (stat11.mode & 511) !== 448)) {
+    if (!stat12.isDirectory() || uid !== void 0 && (stat12.uid !== uid || (stat12.mode & 511) !== 448)) {
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
     return true;
   }
   async names() {
     if (!await this.folderExists()) return [];
-    const names = (await readdir11(this.folder)).filter((name3) => name3.endsWith(".json"));
+    const names = (await readdir13(this.folder)).filter((name3) => name3.endsWith(".json"));
     for (const name3 of names) {
       if (!approvalName.test(name3) && !auditName.test(name3) && !this.reported.has(name3)) {
         this.reported.add(name3);
@@ -51353,10 +53127,10 @@ var ApprovalService = class {
     return names.filter((name3) => approvalName.test(name3) || auditName.test(name3));
   }
   async readJournal(name3) {
-    const path2 = join33(this.folder, name3);
+    const path2 = join35(this.folder, name3);
     try {
       if (!await this.folderExists() || !validateStateFile(path2)) return void 0;
-      const entry = journalSchema.parse(JSON.parse(await readFile17(path2, "utf8")));
+      const entry = journalSchema.parse(JSON.parse(await readFile18(path2, "utf8")));
       if (entry.type === "approval" ? name3 !== `${entry.grant.id}.json` : !auditName.test(name3)) throw new ApprovalError("APPROVAL_UNREADABLE");
       return entry;
     } catch {
@@ -51365,8 +53139,8 @@ var ApprovalService = class {
   }
   async writeJournal(name3, entry) {
     try {
-      if (!await this.folderExists()) await mkdir13(this.folder, { mode: 448 });
-      const path2 = join33(this.folder, name3);
+      if (!await this.folderExists()) await mkdir15(this.folder, { mode: 448 });
+      const path2 = join35(this.folder, name3);
       validateStateFile(path2);
       await writeAtomic(path2, canonicalJson(journalSchema.parse(entry)));
     } catch {
@@ -51397,7 +53171,7 @@ var ApprovalService = class {
 };
 
 // src/worker/automations.ts
-import { isAbsolute as isAbsolute17 } from "node:path";
+import { isAbsolute as isAbsolute18 } from "node:path";
 var unverifiedAutomationPort = {
   async list() {
     return { kind: "unsupported" };
@@ -51410,7 +53184,7 @@ function quote(value2) {
   return `'${value2.replace(/'/g, "'\\''")}'`;
 }
 function automationSpecs(settings) {
-  if (!isAbsolute17(settings.executable)) throw new Error("Automation executable must be an absolute path");
+  if (!isAbsolute18(settings.executable)) throw new Error("Automation executable must be an absolute path");
   const cli = quote(settings.executable);
   const project4 = quote(settings.project);
   const specs = [{
@@ -51570,7 +53344,7 @@ A typical run, for an agent driving it:
   ${CLIENT_BIN} report <lead>      # what each member did`;
 
 // src/worker/client.ts
-import { randomUUID as randomUUID20 } from "node:crypto";
+import { randomUUID as randomUUID22 } from "node:crypto";
 import { realpathSync as realpathSync2 } from "node:fs";
 import { resolve as resolve2 } from "node:path";
 
@@ -51836,9 +53610,9 @@ function pickLead(leads, given) {
   if (!given) return leads.filter((lead) => !lead.ended).length === 1 ? leads.find((lead) => !lead.ended) : `Name the session: its lead id, from \`${CLIENT_BIN} sessions\`.`;
   const exact = leads.find((lead) => lead.terminalId === given);
   if (exact) return exact;
-  const matches2 = leads.filter((lead) => lead.terminalId.startsWith(given) || lead.terminalId.includes(given));
-  if (matches2.length === 1) return matches2[0];
-  return matches2.length ? `"${given}" matches ${matches2.length} sessions: ${matches2.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`${CLIENT_BIN} sessions\` lists them.`;
+  const matches3 = leads.filter((lead) => lead.terminalId.startsWith(given) || lead.terminalId.includes(given));
+  if (matches3.length === 1) return matches3[0];
+  return matches3.length ? `"${given}" matches ${matches3.length} sessions: ${matches3.map((lead) => lead.terminalId).join(", ")}.` : `No session "${given}". \`${CLIENT_BIN} sessions\` lists them.`;
 }
 var normalized = (path2) => path2.replace(/\/+$/, "");
 var realOr = (path2) => {
@@ -52222,7 +53996,7 @@ async function handleIntake(request3, api, { words, flags: flags2 }, factory) {
       ], outcome);
     }
     const input4 = request3.input;
-    const operationId = () => typeof input4?.operationId === "string" ? input4.operationId : randomUUID20();
+    const operationId = () => typeof input4?.operationId === "string" ? input4.operationId : randomUUID22();
     switch (action2) {
       case "add": {
         if (args.length !== 1) throw new Error('Usage: orca-conductor intake add "<title>".');
@@ -52474,12 +54248,12 @@ async function handleClient(request3, deps) {
       const selector3 = project4 ? factorySelector(request3.cwd, project4) : {};
       try {
         const view = await (rescan ? api.skillsRescan(selector3) : api.skills(selector3));
-        const { scan, entries, givenTo, problems } = view;
+        const { scan, entries: entries2, givenTo, problems } = view;
         const diagnostic = Object.values(scan.agents).find((agent) => agent?.skillsError)?.skillsError?.text;
         const status = scan.cli === "missing" ? "Could not read skills from Orca: the CLI was not found." : diagnostic ? `Could not read skills from Orca: ${diagnostic}` : scan.scanning ? "Scanning skills on this Mac…" : !scan.scannedAt ? "Not scanned yet." : `Mac · scanned ${age(scan.scannedAt, now2())} ago`;
         return ok3([
           status,
-          ...entries.map(({ name: name3, kind: kind2, agents }) => {
+          ...entries2.map(({ name: name3, kind: kind2, agents }) => {
             const key6 = skillNameKey(name3);
             const uses = Object.hasOwn(givenTo, key6) ? givenTo[key6] : [];
             return `${name3} · ${kind2} · ${agents.join(", ") || "—"}${uses.map(({ label }) => ` · ${label}`).join("")}`;
@@ -52898,9 +54672,9 @@ function workstreamTables(workstreams) {
 
 // src/worker/client-install.ts
 import { closeSync as closeSync5, fchmodSync, mkdirSync as mkdirSync5, openSync as openSync5, renameSync as renameSync4, unlinkSync as unlinkSync4, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname6, join as join34, resolve as resolve3 } from "node:path";
+import { dirname as dirname6, join as join36, resolve as resolve3 } from "node:path";
 function clientPathsFile(home2) {
-  return join34(dirname6(currentFile(home2)), "client-paths");
+  return join36(dirname6(currentFile(home2)), "client-paths");
 }
 function replaceFile(file2, text3, pid, mode) {
   const temp = `${file2}.${pid}.tmp`;
@@ -53048,9 +54822,9 @@ function clientScript(file2) {
   ].join("\n");
 }
 function installClientCommand(home2) {
-  const dir = join34(home2, ".local", "bin");
+  const dir = join36(home2, ".local", "bin");
   mkdirSync5(dir, { recursive: true });
-  const path2 = join34(dir, CLIENT_BIN);
+  const path2 = join36(dir, CLIENT_BIN);
   replaceFile(path2, clientScript(resolve3(clientPathsFile(home2))), process.pid, 493);
   return path2;
 }
@@ -53281,10 +55055,10 @@ var ManualCommands = class {
 };
 
 // src/worker/decisions.ts
-import { execFile as execFile6 } from "node:child_process";
-import { access, mkdir as mkdir14, readFile as readFile18 } from "node:fs/promises";
-import { dirname as dirname7, join as join35 } from "node:path";
-import { promisify as promisify5 } from "node:util";
+import { execFile as execFile7 } from "node:child_process";
+import { access, mkdir as mkdir16, readFile as readFile19 } from "node:fs/promises";
+import { dirname as dirname7, join as join37 } from "node:path";
+import { promisify as promisify6 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
   selections: external_exports.record(external_exports.string(), external_exports.object({
@@ -53295,7 +55069,7 @@ var selectionsSchema = external_exports.object({
 });
 var PlanSelectionError = class extends Error {
 };
-var gitExec = promisify5(execFile6);
+var gitExec = promisify6(execFile7);
 var defaultGit = async (args, cwd) => {
   const { stdout } = await gitExec("git", args, { cwd, timeout: 1e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
   return stdout;
@@ -53350,13 +55124,13 @@ var Decider = class {
   git;
   memory = /* @__PURE__ */ new Map();
   stateFile() {
-    return this.deps.dir ? join35(this.deps.dir, "plan-decisions.json") : null;
+    return this.deps.dir ? join37(this.deps.dir, "plan-decisions.json") : null;
   }
   async loadSelections() {
     const file2 = this.stateFile();
     if (!file2) return Object.fromEntries(this.memory);
     try {
-      const raw = await readFile18(file2, "utf8");
+      const raw = await readFile19(file2, "utf8");
       return selectionsSchema.parse(JSON.parse(raw)).selections;
     } catch (error62) {
       if (error62.code === "ENOENT") return {};
@@ -53371,7 +55145,7 @@ var Decider = class {
     }
     const dir = dirname7(file2);
     try {
-      await mkdir14(dir, { recursive: true, mode: 448 });
+      await mkdir16(dir, { recursive: true, mode: 448 });
       const lock = await acquireWorkLock(dir, { stateRoot: dirname7(dir) });
       try {
         const all = await this.loadSelections();
@@ -53448,7 +55222,7 @@ var Decider = class {
     if (candidates.length === 1) {
       selectedPath = candidates[0];
       await this.saveSelection(key6, { workspacePath, baseline, selectedPath });
-    } else if (existing?.selectedPath && await fileExists(join35(workspacePath, existing.selectedPath))) {
+    } else if (existing?.selectedPath && await fileExists(join37(workspacePath, existing.selectedPath))) {
       selectedPath = existing.selectedPath;
     } else {
       await this.saveSelection(key6, { workspacePath, baseline, selectedPath: null });
@@ -53612,7 +55386,7 @@ ${item2.details}`, project4.settings.intake.github.repository), ...flowState.las
 };
 
 // src/worker/engine.ts
-import { randomUUID as randomUUID21 } from "node:crypto";
+import { randomUUID as randomUUID23 } from "node:crypto";
 function launchEffect(effect) {
   return effect?.type === "start-stage" || effect?.type === "run-command" || effect?.type === "evaluate-exit" && effect.how === "command";
 }
@@ -53950,17 +55724,17 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const denials = /* @__PURE__ */ new Map();
       let waiters;
       if (admission) {
-        const entries = await items.engineRouteEntries(projectId3);
+        const entries2 = await items.engineRouteEntries(projectId3);
         if (input4.type === "enter") {
-          const entry = entries.find(({ item: item3 }) => item3.id === id11);
+          const entry = entries2.find(({ item: item3 }) => item3.id === id11);
           if (!entry || entry.operationId !== input4.receiptId || entry.target.workstream !== input4.workstream || entryBlock(selected2, entry) !== input4.block || entry.item.visits[entry.identity.ordinal]?.at !== input4.at) return item2;
         }
-        for (const entry of entries) if (entryBlock(selected2, entry)) {
+        for (const entry of entries2) if (entryBlock(selected2, entry)) {
           queued.push({ workstream: entry.target.workstream, itemId: entry.item.id, at: entry.item.visits[entry.identity.ordinal].at });
         }
         if (capacity && (input4.type === "enter" || input4.type === "handoff-admitted")) {
           if (!prepared || !related || ownerProject !== projectId3 || input4.type === "handoff-admitted" && (before?.revision !== revision || flow?.visit !== input4.visit || flow.pendingHandoff?.linkId !== input4.linkId)) return item2;
-          const candidates = waitingCandidates(related, projectId3, entries, selected2.flows);
+          const candidates = waitingCandidates(related, projectId3, entries2, selected2.flows);
           waiters = new Set(candidates.map(({ itemId }) => itemId));
           const current = candidates.find(({ itemId }) => itemId === id11);
           if (!current) return item2;
@@ -54316,7 +56090,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
             };
           }
           if (!reconcile2 && (!current || !canStart || recoverOnly || !await startAllowed({ state, quietHours }, projectId3, now2))) return;
-          const waiting = (recovering ? launch.admissionWait ?? launch.admissionFence : void 0) ?? { invocationId: randomUUID21(), since: at3 };
+          const waiting = (recovering ? launch.admissionWait ?? launch.admissionFence : void 0) ?? { invocationId: randomUUID23(), since: at3 };
           const seed = { effectId: effect2.id, visit: effect2.visit, at: recovering ? launch.at : at3 };
           let currentRevision = revision;
           if (!recovering) {
@@ -55051,9 +56825,9 @@ async function gatePass({ items, writer, project: project4, state, reconcileQuie
 }
 
 // src/worker/board-inbox-actions.ts
-import { createHash as createHash13, randomUUID as randomUUID22 } from "node:crypto";
+import { createHash as createHash14, randomUUID as randomUUID24 } from "node:crypto";
 import { closeSync as closeSync6, fsyncSync as fsyncSync4, mkdirSync as mkdirSync6, openSync as openSync6, readFileSync as readFileSync4, renameSync as renameSync5, unlinkSync as unlinkSync5, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join36, resolve as resolve4 } from "node:path";
+import { join as join38, resolve as resolve4 } from "node:path";
 var queues3 = /* @__PURE__ */ new Map();
 var adding = /* @__PURE__ */ new Set();
 function syncDirectory2(dir) {
@@ -55070,9 +56844,9 @@ function syncDirectory2(dir) {
 function createBoardInboxActions(dir, api, stateRoot, store2) {
   const root = resolve4(dir, "board-inbox-journal");
   const file2 = (key6) => {
-    const name3 = createHash13("sha256").update(key6).digest("hex") + ".json";
+    const name3 = createHash14("sha256").update(key6).digest("hex") + ".json";
     validateFactoryPaths(stateRoot, dir, "board-inbox-journal", name3);
-    return join36(root, name3);
+    return join38(root, name3);
   };
   const storage = {
     getItem(key6) {
@@ -55090,7 +56864,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
         syncDirectory2(dir);
       }
       const target5 = file2(key6);
-      const temp = `${target5}.${randomUUID22()}.tmp`;
+      const temp = `${target5}.${randomUUID24()}.tmp`;
       try {
         const fd = openSync6(temp, "wx", 384);
         try {
@@ -55173,8 +56947,8 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
 }
 
 // src/worker/board-owner.ts
-import { isAbsolute as isAbsolute18 } from "node:path";
-import { isDeepStrictEqual as isDeepStrictEqual12 } from "node:util";
+import { isAbsolute as isAbsolute19 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual13 } from "node:util";
 var input3 = external_exports.strictObject({ runId: external_exports.string().regex(REOPEN_RUN_ID) });
 var StopRefused = class extends Error {
 };
@@ -55261,7 +57035,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
     if (!run) throw new StopRefused("The active run was not found.");
     if (run.stop || run.status !== "active") throw new StopRefused("The run has already ended or is stopping.");
     const lead = store2.lead(run.leadAgentId);
-    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute18(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
+    if (!lead || lead.endedAt || !lead.projectId || !lead.workspaceId || !isAbsolute19(lead.path) || run.leadCreatedAt !== lead.createdAt || lead.workspaceId !== run.workspaceId || run.projectId && run.projectId !== lead.projectId || store2.leadRun(lead.terminalId, false) !== run || (run.itemId ? lead.factory?.itemId !== run.itemId || run.projectId !== lead.projectId : !!lead.factory)) {
       throw new StopRefused("The run no longer has the same lead and workspace binding.");
     }
     return { run, binding: {
@@ -55333,7 +57107,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
     const stop = run.stop;
     const { operationId, approvedAt, binding } = stop;
     const bound = binding.item;
-    if (!snapshot || !exactPark(snapshot, stop) && !isDeepStrictEqual12(bound, itemBinding(snapshot, run, binding))) {
+    if (!snapshot || !exactPark(snapshot, stop) && !isDeepStrictEqual13(bound, itemBinding(snapshot, run, binding))) {
       throw new Error("The approved item visit cannot be parked safely.");
     }
     if (!exactPark(snapshot, stop)) {
@@ -55424,7 +57198,7 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
     draining.set(run.id, pending);
     return pending;
   }
-  async function execute(prepared, owner) {
+  async function execute2(prepared, owner) {
     const { binding } = prepared;
     const { operationId } = owner;
     try {
@@ -55433,21 +57207,21 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
       }
       const { run, binding: selected2 } = current(binding.runId);
       const { item: bound, ...base2 } = binding;
-      if (!isDeepStrictEqual12(selected2, base2) || (run.itemId ?? void 0) !== bound?.id) {
+      if (!isDeepStrictEqual13(selected2, base2) || (run.itemId ?? void 0) !== bound?.id) {
         throw new StopRefused("The run's binding changed. Review it again.");
       }
       await checkWorkspace(binding);
       const checked2 = await verifyTargets(run, binding);
-      if (!isDeepStrictEqual12(checked2, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
+      if (!isDeepStrictEqual13(checked2, prepared.verified)) throw new StopRefused("The run's agents changed. Review it again.");
       const claim2 = () => store2.claimStop(binding, operationId, clock2(), (current2, lead) => {
         const latest = targets(current2, lead);
         if (!checked2) return latest;
-        if (!isDeepStrictEqual12(checked2, latest)) throw new StopRefused("The run's agents changed. Review it again.");
+        if (!isDeepStrictEqual13(checked2, latest)) throw new StopRefused("The run's agents changed. Review it again.");
         return checked2;
       });
       const claimed = bound ? await items.withFlowLock(async (save) => {
         const snapshot = await items.routeSnapshot(bound.id);
-        if (snapshot?.revision !== prepared.revision || !isDeepStrictEqual12(bound, itemBinding(snapshot, run, binding))) {
+        if (snapshot?.revision !== prepared.revision || !isDeepStrictEqual13(bound, itemBinding(snapshot, run, binding))) {
           throw new StopRefused("The current item visit changed. Review it again.");
         }
         const accepted = await claim2();
@@ -55522,11 +57296,11 @@ function createBoardOwner({ store: store2, items, workspaces, cleanup, clock: cl
       } else await resume(run).catch((error62) => log?.(`Stop ${run.id} recovery: ${String(error62)}`));
     }
   }
-  return { prepare, execute, confirmCleanup, recover };
+  return { prepare, execute: execute2, confirmCleanup, recover };
 }
 
 // src/worker/inbox-review.ts
-import { randomUUID as randomUUID23 } from "node:crypto";
+import { randomUUID as randomUUID25 } from "node:crypto";
 var decision = external_exports.strictObject({ token: external_exports.uuid(), projectId: external_exports.string().min(1), approve: external_exports.boolean() });
 var stale4 = "This Inbox review expired or changed. Review the action again.";
 var lifetime = 6e4;
@@ -55535,7 +57309,7 @@ function dashboard(context) {
   if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar to review Inbox actions.");
   return panel.id;
 }
-function registerInboxReview(panels, inspect2, execute) {
+function registerInboxReview(panels, inspect2, execute2) {
   let pending;
   let active = false;
   let stopped = false;
@@ -55555,7 +57329,7 @@ function registerInboxReview(panels, inspect2, execute) {
     external_exports.strictObject({}).parse(input4);
     const entry = pending;
     if (!entry || entry.expiresAt <= Date.now()) return false;
-    const token = entry.tokens.get(id11) ?? randomUUID23();
+    const token = entry.tokens.get(id11) ?? randomUUID25();
     entry.tokens.set(id11, token);
     panels.post("inbox-review", toJson({ ...entry.snapshot, token, expiresAt: entry.expiresAt }), { panel: id11 });
     return true;
@@ -55573,7 +57347,7 @@ function registerInboxReview(panels, inspect2, execute) {
     try {
       const current = () => !stopped && !entry.signal?.aborted && Date.now() < entry.expiresAt;
       if (!current() || JSON.stringify(await inspect2(entry.snapshot.command)) !== JSON.stringify(entry.snapshot) || !current()) throw new Error(stale4);
-      entry.resolve(await execute(entry.snapshot.command, entry.snapshot));
+      entry.resolve(await execute2(entry.snapshot.command, entry.snapshot));
       return null;
     } catch (error62) {
       entry.reject(error62);
@@ -55623,8 +57397,8 @@ function registerInboxReview(panels, inspect2, execute) {
 }
 
 // src/worker/bulk-factory-review.ts
-import { randomUUID as randomUUID24 } from "node:crypto";
-import { realpath as realpath12 } from "node:fs/promises";
+import { randomUUID as randomUUID26 } from "node:crypto";
+import { realpath as realpath14 } from "node:fs/promises";
 var proposal2 = external_exports.strictObject({ action: external_exports.enum(["pause", "resume"]), projectId: external_exports.string().min(1).optional() });
 var decision2 = external_exports.strictObject({ token: external_exports.uuid(), approve: external_exports.boolean() });
 var empty = external_exports.strictObject({});
@@ -55643,7 +57417,7 @@ function dashboard2(context) {
 }
 async function sameProject(catalog2, bound) {
   const row3 = catalog2.find(({ projectId: projectId3 }) => projectId3 === bound.projectId);
-  return !!row3 && !row3.ambiguous && row3.name === bound.name && row3.path === bound.path && await realpath12(row3.path).catch(() => null) === bound.root;
+  return !!row3 && !row3.ambiguous && row3.name === bound.name && row3.path === bound.path && await realpath14(row3.path).catch(() => null) === bound.root;
 }
 function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedProject) {
   const { panels } = orca2;
@@ -55676,7 +57450,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
     const selected2 = [];
     for (const { ambiguous, ...row3 } of targets.sort((a, b) => a.projectId.localeCompare(b.projectId))) {
       if (ambiguous) throw new Error(`The project identity for ${row3.name} is ambiguous.`);
-      const root = await realpath12(row3.path).catch(() => {
+      const root = await realpath14(row3.path).catch(() => {
         throw new Error(`Could not resolve the project root for ${row3.name}.`);
       });
       if (roots.has(root)) throw new Error(`More than one project uses the root ${root}.`);
@@ -55751,7 +57525,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
       empty.parse(input4);
       const entry = pending;
       if (!entry?.current()) return false;
-      const token = entry.tokens.get(id11) ?? randomUUID24();
+      const token = entry.tokens.get(id11) ?? randomUUID26();
       entry.tokens.set(id11, token);
       const projects = entry.projects.map(({ projectId: projectId3, name: name3, root, paused }) => ({ projectId: projectId3, name: name3, root, paused }));
       panels.post("bulk-factory-review", {
@@ -55786,7 +57560,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
         }
         if (!await inScope3(entry.projectId)) throw new Error(entry.projectId === void 0 ? stale5 : wrongScope);
         if (!entry.current()) throw new Error(staleReason());
-        const result2 = await execute(entry, context);
+        const result2 = await execute2(entry, context);
         entry.resolve(result2);
         return result2;
       } catch (error62) {
@@ -55795,7 +57569,7 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
       }
     })
   ];
-  async function execute({ projects, action: action2, projectId: target5 }, context) {
+  async function execute2({ projects, action: action2, projectId: target5 }, context) {
     const writeErrors = /* @__PURE__ */ new Map();
     for (const project4 of projects) {
       const { projectId: projectId3, path: path2, generation: generation2 } = project4;
@@ -55818,14 +57592,14 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
     }
     const reads = await Promise.allSettled(projects.map(async ({ projectId: projectId3 }) => api.factoryStatus({ projectId: projectId3 })));
     const latest = await catalog2().catch(() => null);
-    const matches2 = await Promise.all(projects.map((row3) => latest ? sameProject(latest, row3) : false));
+    const matches3 = await Promise.all(projects.map((row3) => latest ? sameProject(latest, row3) : false));
     return {
-      matchingCatalog: (target5 !== void 0 || latest?.length === projects.length) && matches2.every(Boolean),
+      matchingCatalog: (target5 !== void 0 || latest?.length === projects.length) && matches3.every(Boolean),
       projects: projects.map(({ projectId: projectId3, name: name3, root }, index) => {
         const read = reads[index];
         const writeError = writeErrors.get(projectId3) ?? null;
         const status = read.status === "fulfilled" ? read.value : null;
-        const paused = matches2[index] && status?.ok && status.projectId === projectId3 ? status.paused : null;
+        const paused = matches3[index] && status?.ok && status.projectId === projectId3 ? status.paused : null;
         const readError = read.status === "rejected" ? message2(read.reason) : status && !status.ok ? status.error.message : paused === null ? "Could not verify the current state of the reviewed project." : paused !== (action2 === "pause") ? "The verified state does not match the requested action." : null;
         return { projectId: projectId3, name: name3, root, paused, writeError, readError };
       })
@@ -55846,10 +57620,10 @@ function registerBulkFactoryReview(orca2, state, owner, api, fromBoard, focusedP
 
 // src/worker/owner-lockout.ts
 import { existsSync as existsSync4, readFileSync as readFileSync5, renameSync as renameSync6, unlinkSync as unlinkSync6, writeFileSync as writeFileSync7 } from "node:fs";
-import { join as join37 } from "node:path";
+import { join as join39 } from "node:path";
 var FIELDS = ["failures", "lockLevel", "lockedUntil", "lastLockAt", "lastFailureAt"];
 function lockoutFile(dir, log) {
-  const file2 = join37(dir, "owner-lockout.json");
+  const file2 = join39(dir, "owner-lockout.json");
   return {
     load() {
       try {
@@ -55903,7 +57677,7 @@ var ProjectProblems = class {
 };
 
 // src/worker/intake-sweep.ts
-import { randomUUID as randomUUID25 } from "node:crypto";
+import { randomUUID as randomUUID27 } from "node:crypto";
 function intakeRoutingReceipt(routing) {
   return {
     route: async (item2, operation2, admit) => {
@@ -56213,7 +57987,7 @@ var IntakeSweep = class {
         data: { result: outcome, reason: reason2, claimed: result2.claimed.length, automation: "Intake sweep" }
       };
       if (stopped) await this.deps.writer.recordUnlessStopped(event, result2.at, stopped);
-      else await this.deps.writer.recordOnce(`intake-sweep:${randomUUID25()}`, event, result2.at);
+      else await this.deps.writer.recordOnce(`intake-sweep:${randomUUID27()}`, event, result2.at);
     } catch (error62) {
       result2.errors.push({ source: "sweep", ...intakeError(error62) });
     }
@@ -56221,8 +57995,8 @@ var IntakeSweep = class {
 };
 
 // src/worker/notify.ts
-import { readFile as readFile19 } from "node:fs/promises";
-import { join as join38 } from "node:path";
+import { readFile as readFile20 } from "node:fs/promises";
+import { join as join40 } from "node:path";
 var minute = 6e4;
 var day = 24 * 60 * minute;
 var outboxEntrySchema = external_exports.object({
@@ -56292,7 +58066,7 @@ function newerThan(id11, cursor) {
   return month === previousMonth ? Number(id11.slice(8)) > Number(cursor.slice(8)) : month > previousMonth;
 }
 function createNotifier(deps) {
-  const file2 = join38(deps.stateDir, "notify-state.json");
+  const file2 = join40(deps.stateDir, "notify-state.json");
   const defaults = defaultNotifications();
   let tail = Promise.resolve();
   let stopped = false;
@@ -56308,7 +58082,7 @@ function createNotifier(deps) {
   }
   async function load() {
     if (!validateFactoryPaths(void 0, deps.stateDir)) throw new Error("Notification state directory is missing.");
-    if (validateStateFile(file2)) return stateSchema5.parse(JSON.parse(await readFile19(file2, "utf8")));
+    if (validateStateFile(file2)) return stateSchema5.parse(JSON.parse(await readFile20(file2, "utf8")));
   }
   async function save(state) {
     if (stopped) return;
@@ -56610,9 +58384,9 @@ function createNotifier(deps) {
 }
 
 // src/worker/stall-watch.ts
-import { createHash as createHash14, randomUUID as randomUUID26 } from "node:crypto";
-import { readFile as readFile20 } from "node:fs/promises";
-import { join as join39 } from "node:path";
+import { createHash as createHash15, randomUUID as randomUUID28 } from "node:crypto";
+import { readFile as readFile21 } from "node:fs/promises";
+import { join as join41 } from "node:path";
 var nudgeSchema = external_exports.strictObject({
   at: external_exports.string(),
   projectId: external_exports.string(),
@@ -56682,7 +58456,7 @@ function progressLabel(run, previous, at3) {
   return description?.replace(/\s+/g, " ").trim().slice(0, 100) || void 0;
 }
 function createStallWatch({ dir, items, runs, events, state, settings, adapter, readChat, clock: clock2, log }) {
-  const path2 = join39(dir, "stall-watch.json");
+  const path2 = join41(dir, "stall-watch.json");
   let tick;
   async function emitNudge(episode, entry) {
     const { at: at3, projectId: projectId3, itemId, runId: runId2, team, nudge, silentMinutes, after, item: item2 } = entry;
@@ -56709,7 +58483,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
         const lines = chat ? null : await adapter.readScreen(id11);
         const value2 = lines ? JSON.stringify(stableRows(withoutNudgeEcho(lines))) : await readChat(id11);
         if (value2 === null) return;
-        const hash2 = createHash14("sha256").update(value2).digest("hex");
+        const hash2 = createHash15("sha256").update(value2).digest("hex");
         if (Object.hasOwn(record3.screenHash, id11) && record3.screenHash[id11] !== hash2) changed = true;
         record3.screenHash[id11] = hash2;
       } catch (error62) {
@@ -56751,7 +58525,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
   }
   async function watch() {
     validateFactoryPaths(void 0, dir);
-    const disk = validateStateFile(path2) ? fileSchema2.parse(JSON.parse(await readFile20(path2, "utf8"))) : { version: 1, runs: {} };
+    const disk = validateStateFile(path2) ? fileSchema2.parse(JSON.parse(await readFile21(path2, "utf8"))) : { version: 1, runs: {} };
     const records = new Map(Object.entries(disk.runs));
     const at3 = clock2();
     const now2 = Date.parse(at3);
@@ -56806,7 +58580,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
         if (!current && !previous) continue;
         const signature = current || !previous ? progressSignature(run) : previous.signature;
         const effective = resolveStallWatch(config2 ?? void 0);
-        const input4 = { signature, now: now2, watched: !!current, settings: effective, episodeId: randomUUID26 };
+        const input4 = { signature, now: now2, watched: !!current, settings: effective, episodeId: randomUUID28 };
         const wait = current ? roleWaitTiming(run, previous?.lastTickAt ?? now2, now2) : void 0;
         const excluded = current && previous?.watched && now2 - previous.lastTickAt <= 12e4 ? wait?.excludedMs ?? 0 : 0;
         let { state: step2, action: action2 } = stallStep(previous ? {
@@ -56899,10 +58673,10 @@ function privateSocketFolder(path2, uid = process.getuid?.(), home2 = homedir4()
   const dir = dirname8(path2);
   try {
     mkdirSync7(dir, { recursive: true, mode: 448 });
-    const stat11 = dir.startsWith(home2 + sep6) ? statSync(dir) : lstatSync6(dir);
-    if (!stat11.isDirectory()) return `${dir} is not a folder`;
-    if (uid !== void 0 && stat11.uid !== uid) return `${dir} belongs to another user`;
-    if ((stat11.mode & 63) !== 0) chmodSync(dir, 448);
+    const stat12 = dir.startsWith(home2 + sep6) ? statSync(dir) : lstatSync6(dir);
+    if (!stat12.isDirectory()) return `${dir} is not a folder`;
+    if (uid !== void 0 && stat12.uid !== uid) return `${dir} belongs to another user`;
+    if ((stat12.mode & 63) !== 0) chmodSync(dir, 448);
     return null;
   } catch (error62) {
     return String(error62);
@@ -56940,17 +58714,17 @@ function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, option
   const attempt = () => {
     if (closed) return;
     if (path2.startsWith("\\\\")) return void server.listen(path2);
-    let stat11;
+    let stat12;
     try {
-      stat11 = lstatSync6(path2, { throwIfNoEntry: false });
+      stat12 = lstatSync6(path2, { throwIfNoEntry: false });
     } catch (error62) {
       return fail3(error62);
     }
-    if (!stat11) return void server.listen(path2);
-    if (!stat11.isSocket()) return fail3(new Error("not a socket; not serving it"));
+    if (!stat12) return void server.listen(path2);
+    if (!stat12.isSocket()) return fail3(new Error("not a socket; not serving it"));
     const uid = process.getuid?.();
-    if (uid !== void 0 && stat11.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
-    const stale7 = stat11;
+    if (uid !== void 0 && stat12.uid !== uid) return fail3(new Error("belongs to another user; not serving it"));
+    const stale7 = stat12;
     const pending = probe = connect(path2);
     pending.once("connect", () => {
       pending.destroy();
@@ -56981,8 +58755,8 @@ function listenWhenFree(server, path2, log, attempts = 60, delayMs = 1e3, option
 }
 
 // src/worker/pr-checks.ts
-import { execFile as execFile7 } from "node:child_process";
-import { promisify as promisify6 } from "node:util";
+import { execFile as execFile8 } from "node:child_process";
+import { promisify as promisify7 } from "node:util";
 var DEFAULT_TIMEOUT_MS = 3e4;
 var DISCOVERY_GRACE_MS = 12e4;
 var NO_CHECKS = "No pull request checks were reported.";
@@ -57007,7 +58781,7 @@ var STATE_STATUS = {
 function createGhRunner(timeoutMs) {
   return async (binary, args, options) => {
     try {
-      const { stdout } = await promisify6(execFile7)(binary, args, {
+      const { stdout } = await promisify7(execFile8)(binary, args, {
         cwd: options.cwd,
         env: options.env,
         timeout: timeoutMs,
@@ -57121,18 +58895,31 @@ async function pollPrChecks(port, item2, now2 = Date.now()) {
 }
 
 // src/worker/retention.ts
-import { readdir as readdir12, readFile as readFile21, stat as stat9 } from "node:fs/promises";
-import { join as join40 } from "node:path";
+import { readdir as readdir14, readFile as readFile22, stat as stat10 } from "node:fs/promises";
+import { join as join42 } from "node:path";
 var isItemsError = (error62) => typeof error62 === "object" && error62 !== null && "code" in error62 && error62.code === "items_unreadable";
+async function protectEvidenceSave(stateRoot, root, patches, save) {
+  if (!patches.some(({ path: path2 }) => path2[0] === "archive" && path2[1] === "evidence")) return save();
+  const lock = await acquireProjectProtectionLock(stateRoot, root);
+  try {
+    return await save();
+  } finally {
+    await lock.release();
+  }
+}
 function createRetention(deps) {
-  const statePath = join40(deps.stateDir, "retention-state.json");
+  const statePath = join42(deps.stateDir, "retention-state.json");
+  const sweepers = /* @__PURE__ */ new Map();
+  function registerSweeper(sweeper) {
+    sweepers.set(sweeper.name, sweeper);
+  }
   let timer;
   let flight;
   let stopped = false;
   async function state() {
     try {
       if (!validateStateFile(statePath)) return null;
-      const value2 = JSON.parse(await readFile21(statePath, "utf8"));
+      const value2 = JSON.parse(await readFile22(statePath, "utf8"));
       if (!value2 || typeof value2 !== "object") return null;
       const s = value2;
       return typeof s.lastRunAt === "string" && (s.lastOkAt === null || typeof s.lastOkAt === "string") && typeof s.removed === "number" && typeof s.bytes === "number" && (s.error === null || typeof s.error === "string") ? s : null;
@@ -57143,11 +58930,11 @@ function createRetention(deps) {
   async function protectedRuns() {
     const result2 = /* @__PURE__ */ new Set();
     if (!validateFactoryPaths(deps.stateRoot, deps.stateDir, "items")) return result2;
-    for (const name3 of await readdir12(join40(deps.stateDir, "items"))) {
+    for (const name3 of await readdir14(join42(deps.stateDir, "items"))) {
       if (!name3.endsWith(".json")) continue;
       const id11 = name3.slice(0, -5);
       if (!isWorkItemId(id11) || !validateFactoryPaths(deps.stateRoot, deps.stateDir, "items", name3)) throw new Error(`Unreadable work item ${name3}.`);
-      const raw = JSON.parse(await readFile21(join40(deps.stateDir, "items", name3), "utf8"));
+      const raw = JSON.parse(await readFile22(join42(deps.stateDir, "items", name3), "utf8"));
       const obj = raw && typeof raw === "object" && "recordVersion" in raw && "item" in raw ? raw.item : raw;
       if (!obj || typeof obj !== "object" || !("visits" in obj) || !Array.isArray(obj.visits) || obj.visits.some((visit5) => !visit5 || typeof visit5 !== "object" || !("runId" in visit5))) {
         throw new Error(`Incomplete work item ${name3}.`);
@@ -57176,7 +58963,7 @@ function createRetention(deps) {
     }
     const snapshot = await deps.store.retentionRuns();
     const key6 = await projectKey(project4.root);
-    const matches2 = async (path2, required2 = false) => {
+    const matches3 = async (path2, required2 = false) => {
       if (!path2) return false;
       const found = await deps.projects.factoryRoot({ workspacePath: path2 });
       if (!found.ok) {
@@ -57192,13 +58979,13 @@ function createRetention(deps) {
       const run = await deps.store.readArchived(row3.id);
       if (!run) throw new Error(`Unreadable archived run ${row3.id}.`);
       allRuns.push(run);
-      if (await matches2(row3.projectPath)) rows.push(row3);
+      if (await matches3(row3.projectPath)) rows.push(row3);
     }
     for (const run of snapshot.runs) {
       if (run.status !== "closed") continue;
       const lead = deps.store.lead(run.leadAgentId);
       if (!lead?.path) throw new Error(`Cannot resolve project for closed run ${run.id}.`);
-      if (await matches2(lead.path, true)) closed.push(run);
+      if (await matches3(lead.path, true)) closed.push(run);
     }
     const chainKept = /* @__PURE__ */ new Set();
     let result2 = planRetention({ rows, closed, openRunIds, chainKept, settings: settings.settings.archive, now: now2 });
@@ -57214,9 +59001,9 @@ function createRetention(deps) {
     }
     let bytes = 0;
     for (const row3 of result2.remove) {
-      const path2 = join40(deps.stateDir, "archive", `${row3.id}.json`);
+      const path2 = join42(deps.stateDir, "archive", `${row3.id}.json`);
       if (!validateStateFile(path2)) throw new Error(`Archived run ${row3.id} is missing.`);
-      bytes += (await stat9(path2)).size;
+      bytes += (await stat10(path2)).size;
     }
     return { ...result2, bytes, ended: rows.length + closed.length, settings: settings.settings.archive };
   }
@@ -57224,6 +59011,8 @@ function createRetention(deps) {
     const project4 = await resolve5(selector3);
     const result2 = await plan(project4, Date.parse(deps.clock()));
     const last2 = await state();
+    const estimates = {};
+    for (const [name3, sweeper] of sweepers) estimates[name3] = await sweeper.estimate({ projectId: project4.projectId });
     return {
       keepDays: result2.settings.keepDays,
       keepAtLeast: result2.settings.keepAtLeast,
@@ -57234,13 +59023,22 @@ function createRetention(deps) {
       keptByOpenItem: result2.keptByOpenItem,
       keptByChain: result2.keptByChain,
       last: last2 ? { at: last2.lastRunAt, removed: last2.removed, bytes: last2.bytes, error: last2.error } : null,
-      storePath: deps.store.dir
+      storePath: deps.store.dir,
+      ...estimates
     };
   }
-  async function execute(now2) {
+  async function execute2(now2) {
     const prior = await state();
     const current = { lastRunAt: now2, lastOkAt: prior?.lastOkAt ?? null, removed: 0, bytes: 0, error: null };
     const errors = [];
+    for (const sweeper of sweepers.values()) {
+      if (stopped) break;
+      try {
+        current.bytes += (await sweeper.run(now2)).bytes;
+      } catch (error62) {
+        errors.push(`${sweeper.name}: ${String(error62)}`);
+      }
+    }
     try {
       const snapshot = await deps.store.retentionRuns();
       await protectedRuns();
@@ -57276,7 +59074,7 @@ function createRetention(deps) {
             try {
               const fresh = await plan(project4, Date.parse(now2));
               if (stopped || !fresh.remove.some((candidate) => candidate.id === row3.id)) continue;
-              const size = (await stat9(join40(deps.stateDir, "archive", `${row3.id}.json`))).size;
+              const size = (await stat10(join42(deps.stateDir, "archive", `${row3.id}.json`))).size;
               await deps.store.removeArchived(row3.id);
               current.removed++;
               current.bytes += size;
@@ -57315,7 +59113,7 @@ function createRetention(deps) {
   }
   function runOnce(now2 = deps.clock()) {
     if (!flight) {
-      flight = execute(now2);
+      flight = execute2(now2);
       void flight.finally(() => {
         flight = void 0;
       }).catch(() => void 0);
@@ -57345,12 +59143,12 @@ function createRetention(deps) {
     clearInterval(timer);
     timer = void 0;
   }
-  return { start, stop, runOnce, preview };
+  return { start, stop, runOnce, preview, registerSweeper };
 }
 
 // src/worker/skills-scan.ts
 import { mkdirSync as mkdirSync8, readFileSync as readFileSync6 } from "node:fs";
-import { dirname as dirname9, join as join41 } from "node:path";
+import { dirname as dirname9, join as join43 } from "node:path";
 var providerAgents = { claude: "claude", codex: "codex", "agent-skills": null };
 var MCP_SCAN_ENABLED = true;
 var mcpAgents = ["claude", "codex", "opencode", "copilot", "pi", "amp", "grok", "cursor", "droid", "antigravity"];
@@ -57430,14 +59228,14 @@ function readCache(file2, mcpEnabled) {
   }
 }
 function projectSkills(skills) {
-  const entries = /* @__PURE__ */ new Map();
+  const entries2 = /* @__PURE__ */ new Map();
   const sharedSkillNames = /* @__PURE__ */ new Set();
   for (const row3 of skills) {
     const key6 = skillNameKey(row3.name);
-    let entry = entries.get(key6);
+    let entry = entries2.get(key6);
     if (!entry) {
       entry = { name: row3.name, kind: row3.sourceKind === "plugin" ? "plugin-skill" : "skill", source: row3.sourceLabel, agents: [] };
-      entries.set(key6, entry);
+      entries2.set(key6, entry);
     }
     for (const provider of row3.providers) {
       if (provider === "agent-skills") sharedSkillNames.add(key6);
@@ -57445,7 +59243,7 @@ function projectSkills(skills) {
       if (agent && !entry.agents.includes(agent)) entry.agents.push(agent);
     }
   }
-  return { entries: [...entries.values()], sharedSkillNames: [...sharedSkillNames] };
+  return { entries: [...entries2.values()], sharedSkillNames: [...sharedSkillNames] };
 }
 function saveCache(path2, scan) {
   const dir = dirname9(path2);
@@ -57455,7 +59253,7 @@ function saveCache(path2, scan) {
   writeAtomicSync(path2, JSON.stringify(scan));
 }
 function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabled = MCP_SCAN_ENABLED }) {
-  const cachePath = () => file2 ?? join41(conductorStateRoot(), "skills-scan.json");
+  const cachePath = () => file2 ?? join43(conductorStateRoot(), "skills-scan.json");
   let current = {
     scannedAt: null,
     scanning: false,
@@ -57542,10 +59340,10 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
 }
 
 // src/worker/workstream-delete.ts
-import { mkdir as mkdir15, mkdtemp, readFile as readFile22, readdir as readdir13, rename as rename6, rm, unlink as unlink9 } from "node:fs/promises";
-import { dirname as dirname10, isAbsolute as isAbsolute19, join as join42 } from "node:path";
+import { mkdir as mkdir17, mkdtemp as mkdtemp2, readFile as readFile23, readdir as readdir15, rename as rename6, rm as rm2, unlink as unlink10 } from "node:fs/promises";
+import { dirname as dirname10, isAbsolute as isAbsolute20, join as join44 } from "node:path";
 var digest5 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
-var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute19), id: workstreamIdSchema });
+var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute20), id: workstreamIdSchema });
 var item = external_exports.strictObject({
   itemId: external_exports.string().refine(isWorkItemId),
   label: external_exports.string(),
@@ -57575,10 +59373,10 @@ var moves = (row3) => row3.effect === "returns-to-inbox" || row3.effect === "goe
 function managedPath(root, dir, folders, file2) {
   if (!validateFactoryPaths(root, dir)) return false;
   for (const folder of folders) {
-    dir = join42(dir, folder);
+    dir = join44(dir, folder);
     if (!validateFactoryPaths(void 0, dir)) return false;
   }
-  return file2 === void 0 || validateStateFile(join42(dir, file2));
+  return file2 === void 0 || validateStateFile(join44(dir, file2));
 }
 var key5 = ({ projectId: projectId3, operationId }) => workstreamDeleteKey([projectId3, operationId]);
 var WorkstreamDeletes = class {
@@ -57595,7 +59393,7 @@ var WorkstreamDeletes = class {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2])) return null;
     try {
       managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-      const journal = journalSchema2.parse(JSON.parse(await readFile22(join42(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
+      const journal = journalSchema2.parse(JSON.parse(await readFile23(join44(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
       if (key5(journal) !== operation2 || !parseFlow(journal.original).ok || journal.step > this.total(journal) || journal.complete !== (journal.step === this.total(journal))) {
         throw new Error("Inconsistent workstream deletion journal.");
       }
@@ -57608,33 +59406,33 @@ var WorkstreamDeletes = class {
     return 3 + journal.impact.items.filter(moves).length + journal.impact.items.filter((row3) => row3.effect === "returns-to-inbox").length;
   }
   async publish(journal, admit) {
-    const parent = join42(this.namespace, workstreamDeleteJournalDir);
+    const parent = join44(this.namespace, workstreamDeleteJournalDir);
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir])) {
-      await mkdir15(join42(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
+      await mkdir17(join44(this.namespace, workstreamDeleteJournalDir), { mode: 448 });
       await syncDirectory(this.namespace);
     }
-    const stage = await mkdtemp(join42(parent, ".new-"));
+    const stage = await mkdtemp2(join44(parent, ".new-"));
     try {
-      const pending = join42(stage, "pending");
-      await mkdir15(pending, { mode: 448 });
+      const pending = join44(stage, "pending");
+      await mkdir17(pending, { mode: 448 });
       const markers = [
         ["project", journal.projectId, journal.id],
         ["path", journal.projectPath, journal.id],
         ...journal.impact.items.map((row3) => ["item", row3.itemId])
       ];
-      for (const marker of markers) await writeAtomic(join42(pending, workstreamDeleteKey(marker)), "", void 0, true);
-      await writeAtomic(join42(stage, "journal.json"), JSON.stringify(journal), void 0, true);
+      for (const marker of markers) await writeAtomic(join44(pending, workstreamDeleteKey(marker)), "", void 0, true);
+      await writeAtomic(join44(stage, "journal.json"), JSON.stringify(journal), void 0, true);
       admit?.();
-      await rename6(stage, join42(parent, key5(journal)));
+      await rename6(stage, join44(parent, key5(journal)));
       await syncDirectory(parent);
     } finally {
-      await rm(stage, { recursive: true, force: true });
+      await rm2(stage, { recursive: true, force: true });
     }
   }
   async checkpoint(journal) {
     const operation2 = key5(journal);
     managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-    await writeAtomic(join42(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
+    await writeAtomic(join44(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), JSON.stringify(journalSchema2.parse(journal)), void 0, true);
   }
   async retry(lease, input4, admit) {
     this.check(lease);
@@ -57664,7 +59462,7 @@ var WorkstreamDeletes = class {
   async replay(lease, resolve5) {
     this.check(lease);
     if (!this.hasJournals()) return;
-    for (const file2 of (await readdir13(join42(this.namespace, workstreamDeleteJournalDir))).sort()) {
+    for (const file2 of (await readdir15(join44(this.namespace, workstreamDeleteJournalDir))).sort()) {
       if (!/^[a-f0-9]{64}$/.test(file2)) continue;
       const journal = await this.read(file2);
       if (!journal) continue;
@@ -57678,17 +59476,17 @@ var WorkstreamDeletes = class {
   }
   async clearAdmission(operation2) {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2, "pending"])) return;
-    const dir = join42(this.namespace, workstreamDeleteJournalDir, operation2);
-    await rm(join42(dir, "pending"), { recursive: true, force: true });
+    const dir = join44(this.namespace, workstreamDeleteJournalDir, operation2);
+    await rm2(join44(dir, "pending"), { recursive: true, force: true });
     await syncDirectory(dir);
   }
   async apply(lease, journal) {
     const operation2 = key5(journal);
     const project4 = workstreamDeleteKey(journal.projectId);
     const backup = `${journal.id}.${journal.at.replaceAll(":", "-")}.${operation2}.flow.json`;
-    const keptAt = join42(this.namespace, "deleted-flows", project4, backup);
-    const targetDir = join42(journal.projectPath, PROJECT_DIR, "workstreams");
-    const target5 = join42(targetDir, `${journal.id}.flow.json`);
+    const keptAt = join44(this.namespace, "deleted-flows", project4, backup);
+    const targetDir = join44(journal.projectPath, PROJECT_DIR, "workstreams");
+    const target5 = join44(targetDir, `${journal.id}.flow.json`);
     const affected = journal.impact.items.filter(moves);
     const returned = affected.filter((row3) => row3.effect === "returns-to-inbox");
     const total = 3 + affected.length + returned.length;
@@ -57706,11 +59504,11 @@ var WorkstreamDeletes = class {
     };
     await step2(0, async () => {
       managedPath(this.stateRoot, this.namespace, ["deleted-flows", project4], backup);
-      await mkdir15(dirname10(keptAt), { recursive: true, mode: 448 });
+      await mkdir17(dirname10(keptAt), { recursive: true, mode: 448 });
       await syncDirectory(this.namespace);
       await syncDirectory(dirname10(dirname10(keptAt)));
       if (managedPath(this.stateRoot, this.namespace, ["deleted-flows", project4], backup)) {
-        if (await readFile22(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
+        if (await readFile23(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
       } else await writeAtomic(keptAt, journal.original, void 0, true);
     });
     let position = 1;
@@ -57755,8 +59553,8 @@ var WorkstreamDeletes = class {
     }
     await step2(position, async () => {
       if (managedPath(void 0, journal.projectPath, [PROJECT_DIR, "workstreams"], `${journal.id}.flow.json`)) {
-        if (await readFile22(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
-        await unlink9(target5);
+        if (await readFile23(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
+        await unlink10(target5);
         await syncDirectory(targetDir);
       }
     });
@@ -57860,7 +59658,7 @@ function registerWorkstreamDrafts(adapter, fromBoard) {
 }
 
 // src/worker/workstream-review.ts
-import { randomUUID as randomUUID27 } from "node:crypto";
+import { randomUUID as randomUUID29 } from "node:crypto";
 
 // src/shared/workstream-review.ts
 var common2 = {
@@ -57886,7 +59684,7 @@ function dashboard3(context) {
   if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar to review workstream changes.");
   return panel.id;
 }
-function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute) {
+function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute2) {
   let pending;
   let active = false;
   let stopped = false;
@@ -57940,7 +59738,7 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
     readSchema.parse(input4);
     const entry = pending;
     if (!entry || entry.expiresAt <= Date.now() || !await inScope3(entry.snapshot) || pending !== entry || entry.expiresAt <= Date.now()) return false;
-    const token = entry.tokens.get(id11) ?? randomUUID27();
+    const token = entry.tokens.get(id11) ?? randomUUID29();
     entry.tokens.set(id11, token);
     panels.post("workstream-review", toJson({ ...entry.snapshot, token, expiresAt: entry.expiresAt }), { panel: id11 });
     return true;
@@ -57965,7 +59763,7 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
     };
     try {
       await recheck();
-      const applied = await execute(entry.snapshot, { root: entry.snapshot.root, recheck, admit });
+      const applied = await execute2(entry.snapshot, { root: entry.snapshot.root, recheck, admit });
       entry.resolve(applied);
       return applied;
     } catch (error62) {
@@ -57987,9 +59785,9 @@ function registerWorkstreamReview(panels, fromBoard, inspect2, inScope3, execute
 var pluginRoot = (() => {
   const here = dirname11(fileURLToPath(import.meta.url));
   try {
-    return realpathSync3(join43(here, ".."));
+    return realpathSync3(join45(here, ".."));
   } catch {
-    return join43(here, "..");
+    return join45(here, "..");
   }
 })();
 var debugStatus = false;
@@ -58114,7 +59912,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (!projects2.length || !workspaces.length) throw new Error("Checkout inventory is unavailable.");
         return [...projects2, ...workspaces].flatMap((row3) => {
           if (row3.hostId && row3.hostId !== "local") return [];
-          if (!row3.path || !isAbsolute20(row3.path)) throw new Error("Checkout inventory is incomplete.");
+          if (!row3.path || !isAbsolute21(row3.path)) throw new Error("Checkout inventory is incomplete.");
           return [row3.path];
         });
       },
@@ -58125,8 +59923,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (!lead || lead.path !== cwd || lead.projectId && lead.projectId !== projectId3) return false;
         const project4 = await factoryRoot(adapter, { workspacePath: cwd });
         if (!project4.ok || project4.projectId !== projectId3) return false;
-        const matches2 = (await adapter.listWorkspaces()).filter((row3) => row3.id === run.workspaceId);
-        return matches2.length === 1 && matches2[0].kind === "worktree" && matches2[0].path === cwd && matches2[0].projectId === projectId3 && matches2[0].hostId === "local";
+        const matches3 = (await adapter.listWorkspaces()).filter((row3) => row3.id === run.workspaceId);
+        return matches3.length === 1 && matches3[0].kind === "worktree" && matches3[0].path === cwd && matches3[0].projectId === projectId3 && matches3[0].hostId === "local";
       }
     });
     const commandResults2 = new CommandResults(namespace, Date.now, root, files, commandJournalProof && { bootstrap: commandJournalProof }, automatedRecovery);
@@ -58195,13 +59993,13 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       openVisit: async (repo, itemId, blockId2) => {
         const item2 = await workItems.get(itemId);
         if (!item2 || item2.projectId !== repo || item2.status === "shipped" || item2.status === "ended" || item2.flow?.takenOver) return null;
-        const open10 = currentVisit(item2);
-        if (open10?.stage === blockId2) return open10.at;
+        const open11 = currentVisit(item2);
+        if (open11?.stage === blockId2) return open11.at;
         const intent = continuation.getStore();
         const flow = item2.flow;
         const grant = intent?.factoryGrant;
-        if (!intent || intent.repo !== repo || grant?.itemId !== itemId || grant.blockId !== blockId2 || !open10 || flow?.pendingEffect?.type !== "start-stage" || flow.block !== open10.stage || flow.gateOutcome?.decision !== "approved" || flow.gateOutcome.approvalId !== intent.approvalId || !flow.gateOutcome.visit.endsWith(`:${open10.workstream}/${blockId2}`)) return null;
-        return item2.visits.findLast((visit5) => visit5.workstream === open10.workstream && visit5.stage === blockId2)?.at ?? null;
+        if (!intent || intent.repo !== repo || grant?.itemId !== itemId || grant.blockId !== blockId2 || !open11 || flow?.pendingEffect?.type !== "start-stage" || flow.block !== open11.stage || flow.gateOutcome?.decision !== "approved" || flow.gateOutcome.approvalId !== intent.approvalId || !flow.gateOutcome.visit.endsWith(`:${open11.workstream}/${blockId2}`)) return null;
+        return item2.visits.findLast((visit5) => visit5.workstream === open11.workstream && visit5.stage === blockId2)?.at ?? null;
       }
     });
     const projects = engineProjects(adapter, workItems, factoryState, clock2, projectProblems);
@@ -58229,7 +60027,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         if (resolved) return leadRuntime(resolved);
       }
     });
-    const scanner = createSkillsScan({ adapter, file: join43(root, "skills-scan.json"), now: () => Date.parse(clock2()) });
+    const scanner = createSkillsScan({ adapter, file: join45(root, "skills-scan.json"), now: () => Date.parse(clock2()) });
     closers.push(scanner.stop);
     let announced;
     const skillsScan = {
@@ -58308,8 +60106,8 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         const inline = effect.type === "run-command" && effect.source === "inline" ? effect : null;
         const commandId = inline ? `inline:${effect.id}` : effect.type === "run-command" ? effect.command : stageExitCommand(item2.flow, project4);
         if (!path2 || !commandId) return null;
-        const cwd = await realpath13(path2);
-        if (!(await stat10(cwd)).isDirectory()) return null;
+        const cwd = await realpath15(path2);
+        if (!(await stat11(cwd)).isDirectory()) return null;
         const runId2 = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item2)?.runId;
         const context = {
           invocationId: admission.invocationId,
@@ -58371,7 +60169,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
           workstream,
           claim: { kind: "engine", itemId: item2.id, effectId: effect.id, visit: effect.visit },
           context: {
-            invocationId: randomUUID28(),
+            invocationId: randomUUID30(),
             projectId: item2.projectId,
             commandId,
             ...runId2 && { runId: runId2 },
@@ -58501,7 +60299,13 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const approvalReads = createApprovalReads({ adapter, store: store2, workItems, eventLog, routing }, { project: projects.project, clock: clock2, last: gateActions.last, retryModels });
+    const approvalReads = createApprovalReads({ adapter, store: store2, workItems, eventLog, routing }, {
+      project: projects.project,
+      clock: clock2,
+      last: gateActions.last,
+      retryModels,
+      uiCheckCards: async (id11) => approvalQueue.ui?.uiCheckCards(id11) ?? []
+    });
     const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store2.leads(), clock: clock2 };
     if (cancelled) throw cancelledError;
     const returnToFactory = createReturnToFactory({
@@ -58790,7 +60594,7 @@ function publishRunChanges(store2, items, publish, observeRun) {
   return { schedule, stop: () => clearTimeout(pending ?? void 0) };
 }
 async function localFactoryProjects(orca2) {
-  return (await factoryProjectRows(orca2)).flatMap(({ id: id11, path: path2, name: name3, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute20(path2) ? [{ projectId: id11, projectPath: path2, projectName: name3 || baseName(path2) }] : []);
+  return (await factoryProjectRows(orca2)).flatMap(({ id: id11, path: path2, name: name3, hostId, hidden }) => hostId === "local" && !hidden && path2 && isAbsolute21(path2) ? [{ projectId: id11, projectPath: path2, projectName: name3 || baseName(path2) }] : []);
 }
 async function factoryProjectRows(orca2) {
   return (await orca2.host.call("project.list", {}))?.projects ?? [];
@@ -58896,7 +60700,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       const { project: project4, settings: settings2 } = create ? await intake.actionContext(input4) : await intake.context(input4);
       const { repository, label } = settings2.intake.github;
       return ensureAutomations({
-        executable: join43(pluginRoot, "bin", "orca-conductor"),
+        executable: join45(pluginRoot, "bin", "orca-conductor"),
         project: project4.projectId,
         repository,
         label,
@@ -59004,7 +60808,71 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     const config2 = await readFactorySettings(selected2.root);
     return config2.ok ? { ok: true, settings: config2.settings } : { ok: false, message: `${config2.error.path}: ${config2.error.message}` };
   }
-  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join43(pluginRoot, "bin", "agent-team"), kickoff, commands, {
+  const uiSettings2 = async (projectId3) => {
+    const project4 = await factoryRoot(adapter, { projectId: projectId3 });
+    if (!project4.ok) throw new Error(project4.error.message);
+    const config2 = await readFactorySettings(project4.root);
+    if (!config2.ok) throw new Error(config2.error.message);
+    return { root: project4.root, settings: config2.settings };
+  };
+  const evidence2 = createEvidenceStore({ root: store2.dir, clock: () => /* @__PURE__ */ new Date(), log: (message3) => orca2.log(message3) });
+  store2.removeEvidence = evidence2.removeRun;
+  const sweeper = createEvidenceSweeper({
+    store: store2,
+    evidence: evidence2,
+    stateRoot,
+    eventLog: factoryWriter,
+    log: (message3) => orca2.log(message3),
+    clock: () => (/* @__PURE__ */ new Date()).toISOString(),
+    project: async (selector3) => {
+      const resolved = await factoryRoot(adapter, selector3);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      return resolved;
+    },
+    period: async (root) => {
+      const result2 = await readFactorySettings(root);
+      if (!result2.ok) throw new Error(result2.error.message);
+      return result2.settings.archive.evidence;
+    }
+  });
+  retention.registerSweeper(sweeper);
+  await sweeper.recover();
+  const uiApp2 = createAppUnderTest({
+    commandRunner: commands,
+    journal: commandResults2,
+    eventLog: factoryWriter,
+    store: store2,
+    clock: Date.now,
+    probe: probeApp,
+    log: (message3) => orca2.log(message3),
+    resume: advance,
+    async settings(projectId3) {
+      const { root, settings: settings2 } = await uiSettings2(projectId3);
+      return { root, app: resolveM6Settings(settings2).uitest.app };
+    },
+    async closed(run) {
+      if (!run.itemId) return false;
+      const item2 = await workItems.get(run.itemId);
+      if (!item2 || item2.projectId !== run.projectId) throw new Error("UI stage identity unavailable.");
+      const visit5 = currentVisit(item2);
+      return item2.status === "ended" || item2.status === "shipped" || !!(visit5?.runId && visit5.runId !== run.id) || !!run.factoryVisit && (visit5?.at !== run.factoryVisit.visitAt || visit5.stage !== run.factoryVisit.blockId);
+    }
+  });
+  const uiChecks = createUiCheck({
+    store: store2,
+    workItems,
+    evidence: evidence2,
+    app: uiApp2,
+    eventLog: factoryWriter,
+    clock: Date.now,
+    advance,
+    commandRunner: commands,
+    journal: commandResults2,
+    settings: uiSettings2,
+    log: (message3) => orca2.log(message3)
+  });
+  approvalQueue.ui = { panelOnly: true, uiCheckCards: uiChecks.uiCheckCards, resolveUiCheck: uiChecks.resolveUiCheck };
+  initCollaboration(adapter, store2, (lead) => teamOfLead(orca2, lead), join45(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store2.lead(run.leadAgentId);
       return limitSettings(run.projectId ?? lead?.projectId, lead?.path);
@@ -59014,7 +60882,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input4, at3) => eventLog.append(input4, at3)
-  }, skillsScan.snapshot);
+  }, skillsScan.snapshot, uiApp2, evidence2);
   const limitDecisions = /* @__PURE__ */ new Map();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;
@@ -59196,13 +61064,13 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     const project4 = await api.factorySettings({});
     return project4.ok && !project4.stateError && project4.projectId === command.projectId && project4.root === root && !await api.panelScope({});
   }, async ({ command, root }, recheck) => {
-    const saved = await updateFactorySettings(root, (current) => {
+    const saved = await protectEvidenceSave(stateRoot, root, command.patches, () => updateFactorySettings(root, (current) => {
       const result2 = validateSettingsPatches(current, command.patches);
       return result2.ok ? result2.settings : "invalid_settings";
     }, { expectedRevision: command.revision, recheck: async () => {
       await checkTesterChange(root, command);
       await recheck();
-    }, audit: storage.audit(command.projectId), withJevModelSelection: jev2.withModelSelection });
+    }, audit: storage.audit(command.projectId), withJevModelSelection: jev2.withModelSelection }));
     if (saved.ok) {
       jev2.settingsChanged();
       postChanged();
@@ -59321,7 +61189,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       if (context.signal?.aborted) return { ok: false, code: "refused", error: "The sidebar request expired." };
       return await stop.execute(prepared, {
         projectId: prepared.binding.projectId,
-        operationId: randomUUID28(),
+        operationId: randomUUID30(),
         principal: { type: "owner", via: "panel", osUser: userInfo2().username }
       });
     } catch (error62) {
@@ -59466,6 +61334,27 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     const itemId = store2.get(runId2)?.itemId;
     if (itemId) void engine.observeItem(itemId).catch((error62) => orca2.log(`Factory run observation: ${String(error62)}`));
   });
+  const previousChange = store2.onChange;
+  const reportUi = (error62) => orca2.log(`UI testing recovery blocked: ${String(error62)}`);
+  store2.onChange = (runId2) => {
+    previousChange(runId2);
+    if (!runId2) return;
+    const run = store2.get(runId2);
+    const projectId3 = run && (run.projectId ?? store2.lead(run.leadAgentId)?.projectId);
+    uiChecks.schedule(runId2);
+    if (projectId3 && run?.status === "closed" && !uiPending(run)) void uiApp2.release(projectId3, runId2).catch(reportUi);
+  };
+  const recoverUi = async () => {
+    for (const run of store2.allRuns()) uiChecks.schedule(run.id);
+    await uiApp2.poll();
+    for (const run of store2.activeRuns()) {
+      if (run.initialStaffing?.some((role2) => store2.lead(run.leadAgentId)?.team.roles.some((spec) => spec.name === role2 && spec.ui?.on))) {
+        await advance(run.id);
+      }
+    }
+  };
+  const stopUiTick = engine.onTick("ui-testing", recoverUi);
+  void recoverUi().catch(reportUi);
   eventLog.onChange = (event) => {
     overviewHistory.observe(event);
     runChanges.schedule();
@@ -59600,6 +61489,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
+      stopUiTick();
+      uiChecks.stop();
       stopRunCommandsTick();
       limits.stop();
       reviews.stop();

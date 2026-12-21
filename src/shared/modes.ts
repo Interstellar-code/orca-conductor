@@ -81,6 +81,7 @@ export const LEAD_TOOLS = {
 
 /** Member commands, as agents type them. */
 export const MEMBER_TOOLS = {
+  evidence: `${TEAM_BIN} evidence`,
   read: `${TEAM_BIN} read`,
   post: `${TEAM_BIN} post`,
   claim: `${TEAM_BIN} claim`,

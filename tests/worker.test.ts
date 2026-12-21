@@ -2977,7 +2977,8 @@ describe("delegation through agent-team", () => {
       entries: [{ name: "browser-skill", kind: "skill", source: "test", agents: ["claude"] },
         { name: "chrome", kind: "mcp", source: "", agents: ["codex", "claude"] }] };
     initCollaboration(fake, store, async leadSession => ({ team: leadSession.team, source: "the test team" }),
-      "/plugins/conductor/bin/agent-team", undefined, undefined, undefined, () => scan);
+      "/plugins/conductor/bin/agent-team", undefined, undefined, undefined, () => scan,
+      { ensure: async () => ({ state: "not-managed" }), ready: () => true, release: vi.fn(), poll: vi.fn() });
     const delegate = async () => {
       writeFileSync(join(project, ".conductor", "factory.json"), JSON.stringify({ version: 1, uitest: settings }));
       const result = await shim("lead1", "delegate", { tasks: [{ role: role.name, task: "Check page" }] });
@@ -3362,8 +3363,8 @@ describe("members that ride Orca's orchestration", () => {
     const run = await memberRun("term_reservation");
     await store.mutate(run.id, (current) => addTasks(updateMember(current, "term_reservation", { state: "done" }, new Date().toISOString()), [{ title: "Work", role: "writer" }], "lead", new Date().toISOString()).run);
     const mutate = store.mutate.bind(store);
-    vi.spyOn(store, "mutate").mockImplementation((id, change, options) => mutate(id, (current) => {
-      const next = change(current);
+    vi.spyOn(store, "mutate").mockImplementation((id, change, options) => mutate(id, async (current) => {
+      const next = await change(current);
       if (next.tasks.some((task) => task.state === "doing")) throw new Error("disk full");
       return next;
     }, options));

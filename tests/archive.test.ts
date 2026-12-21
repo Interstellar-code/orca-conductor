@@ -7,6 +7,8 @@ import { checkTeam } from "../src/shared/team";
 import { archiveFactoryRuns } from "../src/worker/main";
 import { Store, type LeadSession } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { createEvidenceStore } from "../src/worker/evidence";
+import { mkdir, writeFile } from "node:fs/promises";
 
 const T = "2026-12-01T00:00:00.000Z";
 
@@ -275,6 +277,25 @@ describe("archiving ended runs", () => {
     const reopened = new Store(store.dir);
     await reopened.load();
     expect(reopened.archivedRuns()).toEqual([]);
+  });
+
+  it("keeps the archived record on evidence failure and retries just that run even with keep", async () => {
+    const id = runId(42), adjacent = runId(43);
+    const evidence = createEvidenceStore({ root: store.dir, clock: () => new Date(T), log: message => logged.push(message) });
+    await store.create(closedRun(id, T));
+    await store.archiveRun(id);
+    const folder = (run: string) => join(store.dir, "evidence", run);
+    await mkdir(folder(adjacent), { recursive: true });
+    await writeFile(folder(id), "unsafe");
+    store.removeEvidence = evidence.removeRun;
+    await expect(store.removeArchived(id)).rejects.toThrow("Unsafe evidence directory");
+    expect(await store.readArchived(id)).toMatchObject({ id });
+    rmSync(folder(id));
+    await mkdir(folder(id));
+    await store.removeArchived(id);
+    expect(await store.readArchived(id)).toBeUndefined();
+    expect(existsSync(folder(id))).toBe(false);
+    expect(existsSync(folder(adjacent))).toBe(true);
   });
 
   it("serializes an archive move followed by retention removal", async () => {

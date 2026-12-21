@@ -14,6 +14,8 @@ import type { Flow } from "../shared/workstream-flow";
 import type { ApprovalJournalRecord } from "./approvals-log";
 import type { EngineProject } from "./engine";
 import type { EventLog } from "./event-log";
+import { uiRevision } from "../shared/evidence";
+import type { createUiCheck } from "./evidence";
 import { leadRuntime, modelKey, NO_FREE_MODEL } from "./fallback";
 import { inspectApprovalGate, type createRetryModels } from "./gates";
 import { countApprovalsToday, type LeadSession, type Store } from "./store";
@@ -57,17 +59,19 @@ export interface ApprovalQueueDeps {
   targets(projectId: string): Promise<{ workstream: string; block: string | null; title: string }[]>;
   clock(): string;
   last?(): Promise<ApprovalJournalRecord | null>;
+  uiCheckCards?: ReturnType<typeof createUiCheck>["uiCheckCards"];
   retryModels?: Pick<ReturnType<typeof createRetryModels>, "limitedLead" | "recommend" | "select">;
 }
 
 export type ApprovalSource =
+  | { card: ApprovalCard; ui: { runId: string; taskId: string }; planRoot: null }
   | { card: ApprovalCard; lead: LeadSession; planRoot: string | null }
   | { card: ApprovalCard; item: WorkItem; gate: WaitingApprovalGate | null; route: Pick<RouteSnapshot, "revision" | "visit"> | null; planRoot: string | null };
 
 const escalationReasons: Record<EscalationReason, true> = {
   "rework-limit": true, "gate-timeout": true, "stage-time": true, "lead-never-started": true,
   "approval-missing": true, "flow-problems": true, "command-stopped": true, "handoff-capacity-cycle": true,
-  "out-of-credits": true, "agent-off": true, stalled: true, "skill-missing": true,
+  "out-of-credits": true, "agent-off": true, stalled: true, "skill-missing": true, "ui-check-waiting": true,
 };
 
 function baseCard(at: string, since: string, required: Pick<ApprovalCard, "id" | "revision" | "kind" | "project" | "where" | "item" | "title" | "summary">): ApprovalCard {
@@ -167,6 +171,48 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
       ? requestedItem ? [await deps.items.get(requestedItem).catch((error) => { problems.push(`Work item: ${String(error)}`); return null; })] : []
       : await deps.items.all().catch((error) => { problems.push(`Work items: ${String(error)}`); return []; })))
       .filter((item): item is WorkItem => !!item && inScope(context, approvalItemProject(item, context)));
+    const sources = new Map<string, Awaited<ReturnType<NonNullable<ApprovalQueueDeps["uiCheckCards"]>>>>();
+    for (const run of runs) {
+      if (run.status !== "active" || run.stop || requestedRun && requestedRun !== run.id) continue;
+      const lead = leadById.get(run.leadAgentId);
+      const projectId = run.projectId ?? lead?.projectId;
+      if (!projectId) continue;
+      const item = run.itemId ? items.find(entry => entry.id === run.itemId) : undefined;
+      if ((activityItems && !item) || (run.itemId && (!item || item.flow?.takenOver || currentVisit(item)?.runId !== run.id
+        || approvalItemProject(item, context) !== projectId))) continue;
+      for (const task of run.tasks) {
+        const hold = task.uiCheck;
+        if (task.uiRetiring || hold?.state !== "waiting") continue;
+        const escalated = hold.effective === "escalate";
+        if (!escalated && hold.effective !== "send-to-owner") continue;
+        const awaiting = item?.flow?.awaiting;
+        if (escalated && item && (awaiting?.kind !== "escalation" || awaiting.code !== "ui-check-waiting" || awaiting.runId !== run.id)) continue;
+        const kind = escalated ? "escalation" : "ui-check";
+        const id = `${kind}:${run.id}:${task.id}:${hold.check}`;
+        if (cardId !== undefined && cardId !== id) continue;
+        if (!escalated && !sources.has(projectId) && deps.uiCheckCards) {
+          sources.set(projectId, await deps.uiCheckCards(projectId).catch(error => {
+            problems.push(`UI checks for ${projectId}: ${String(error)}`);
+            return [];
+          }));
+        }
+        const source = sources.get(projectId)?.find(entry => entry.id === id);
+        if (!escalated && !source) continue;
+        const workstream = item?.flow?.workstream ?? null;
+        const stage = item?.flow?.block ?? null;
+        const card = baseCard(at, hold.since, { id, kind, revision: source?.revision ?? uiRevision(run.id, task.id, hold),
+          item: item ? { id: item.id, label: itemLabel(item), title: item.title } : null,
+          project: projectFields(context, projectId, item?.projectPath ?? lead?.path ?? null, lead?.projectName ?? null),
+          where: { workstream, stage, text: workstream ? `${workstream} › ${stage}` : run.title },
+          title: `${task.id} · ${task.title}`, summary: source?.summary ?? `${hold.role} finished ${task.id}. Its UI check needs a decision.` });
+        card.evidence = source?.evidence ?? null;
+        card.run = { id: run.id, leadAgentId: run.leadAgentId, team: teamName(lead), round: run.round, rounds: run.rounds, progress: runCounts(run).tasks };
+        card.worktreePath = item?.flow?.workspacePath ?? lead?.path ?? null;
+        if (escalated) card.escalation = { reason: "ui-check-waiting", round: run.round, retry: null, lastFinding: null };
+        Object.assign(card, approvalControls(kind, card.escalation?.reason ?? null, { links: item ? ["run", "run-report", "item"] : ["run", "run-report"] }));
+        rows.push({ card, ui: { runId: run.id, taskId: task.id }, planRoot: null });
+      }
+    }
     for (let item of items) {
       if (cardId !== undefined && !cardId.startsWith(`gate:${item.id}:`) && !cardId.startsWith(`escalation:${item.id}:`)
         && !cardId.startsWith(`held:${item.id}:`) && !cardId.startsWith(`decision:${item.id}:`) && !cardId.startsWith(`route:${item.id}:`)) continue;
@@ -185,7 +231,7 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         const project = await projectOf(projectId);
         const flow = item.flow!;
         const awaiting = flow.awaiting;
-        if (!awaiting) continue;
+        if (!awaiting || awaiting.code === "ui-check-waiting") continue;
         const visit = currentVisit(item);
         const gateWait = awaiting.kind === "gate" || awaiting.code === "gate-timeout";
         const gate = gateWait && project && projectId ? inspectApprovalGate(item, projectId, project) : null;
@@ -301,10 +347,24 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         eventScope ? countApprovalsToday(deps.events, eventScope, new Date(at)).catch((error) => { data.problems.push(`Approval events: ${String(error)}`); return { byYou: 0, byLeads: 0 }; }) : { byYou: 0, byLeads: 0 },
         eventScope ? deps.last?.().catch((error) => { data.problems.push(`Last action: ${String(error)}`); return null; }) : null,
       ]);
+      const limit = Math.min(200, Math.max(0, query.comingUpLimit ?? 5));
+      const upcoming = query.runId ? { entries: [], total: 0 } : comingUp(data.items,
+        item => data.graphs.get(approvalItemProject(item, context) ?? ""),
+        runs.map(run => ({ run, team: teamName(leadOf(run)) })), limit);
+      if (!query.runId) for (const run of runs) {
+        if (run.status !== "active" || run.stop) continue;
+        for (const task of run.tasks) {
+          if (task.state !== "doing" || !task.uiAssignment || task.uiRetiring) continue;
+          const item = data.items.find(row => row.id === run.itemId);
+          upcoming.total++;
+          if (limit > 0) upcoming.entries.unshift({ gateKind: "ui-check", gate: "UI check", after: task.title, uncertain: false, hops: 1,
+            item: item ? { id: item.id, label: itemLabel(item), title: item.title } : { id: run.id, label: run.id, title: run.title },
+            run: { id: run.id, team: teamName(leadOf(run)), progress: runCounts(run).tasks } });
+        }
+      }
       return { scope, at, filter: query.filter ?? "all", cards: selectApprovalCards(cards, query), counts: summarize(cards, plans, approved),
         last: last && inScope(context, last.projectId) ? last.last : null,
-        comingUp: query.runId ? { entries: [], total: 0 } : comingUp(data.items, (item) => data.graphs.get(approvalItemProject(item, context) ?? ""),
-          data.runs.map((run) => ({ run, team: teamName(leadOf(run)) })), Math.min(200, Math.max(0, query.comingUpLimit ?? 5))),
+        comingUp: { entries: upcoming.entries.slice(0, limit), total: upcoming.total },
         memberPlans: plans, problems: data.problems };
     },
     async activityCards(context: ApprovalQueueScope, items: readonly WorkItem[]) {

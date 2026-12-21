@@ -2,6 +2,7 @@
 // the `agent-team` command the plugin puts on their PATH: `agent-team <command> '<json>'`, or the JSON on stdin.
 import { briefText, inboxText, servesRole, stalledTasks, taskBoardText, taskReady, TO_ALL, type BoardPost, type BoardTask, type Brief, type PendingBrief, type Run, type RunMember } from "./collab";
 import { LEAD_TOOLS, MEMBER_TOOLS, MODE_SPECS, PLUGIN_MESSAGE_PREFIX, TEAM_BIN, type TeamMode } from "./modes";
+import { RECORDING_AVAILABLE, TESTER_AVAILABLE, type UiTestSettings } from "./uitest";
 import { runtimeLabel, startOf, startSummary, usesStart, type Role, type Team } from "./team";
 import { openRole, stuckRoles, waitingOnRole } from "./role-start";
 import { capabilityPlan, type CapabilityPlan } from "./capabilities";
@@ -305,6 +306,17 @@ function coveredRoles(run: Run, role: string): string[] {
   return Object.entries(run.tabs ?? {}).filter(([, home]) => sameRole(home, role)).map(([alias]) => alias);
 }
 
+export function evidenceInstructions(settings: UiTestSettings): string {
+  const capture = { steps: "at each step", failures: "on failure", end: "at the end" }[settings.evidence.screenshots];
+  return [
+    `Check ${M.evidence} status before testing. Take screenshots ${capture}.`,
+    `Use ${M.evidence} add <file> --attempt <binding> --label "<text>" [--step n] [--failed]. --failed marks a failing step.`,
+    `Copy the original assignment binding into every add and ${M.task} done <id> --result "<text>" --attempt <binding> (JSON: attempt), including retries. Never look up a newer binding. Add evidence before marking the task done.`,
+    TESTER_AVAILABLE["orca-browser"].screenshot ? 'Use orca screenshot or orca exec --command "screenshot PATH". The default temporary path expires; add promptly. Copy to the run worktree or OS temp folder first if needed.' : "",
+    RECORDING_AVAILABLE && settings.evidence.recording ? "For recordings only, supply --seconds with the measured duration." : "",
+  ].filter(Boolean).join(" ");
+}
+
 /** A task the plugin handed to an idle member. */
 export function assignmentPrompt(run: Run, task: BoardTask, header = ""): string {
   const shared = task.role && task.owner && run.members.find((member) => member.agentId === task.owner && !sameRole(task.role, member.role));
@@ -312,6 +324,7 @@ export function assignmentPrompt(run: Run, task: BoardTask, header = ""): string
     `${PLUGIN_MESSAGE_PREFIX} Task ${task.id} on team run ${run.id} is yours now (claimed for you).${header ? ` ${header}` : ""}${shared ? ` It is a ${task.role} task, a role you cover in this run: follow that role's notes.` : ""}`,
     "",
     taskBrief(task),
+    ...(task.uiAssignment ? [`UI attempt binding: ${task.uiAssignment.binding}`] : []),
     "",
     run.planApproval
       ? `Submit your plan for it (\`${M.task}\`, action "plan") and end your turn; do the work once the lead approves it.`
