@@ -55,7 +55,8 @@ export interface SwapRecord {
   role: string | null;
   cause: "limit" | "agent-off" | "retry";
   source: "screen" | "conversation" | "start-failure" | "agent-off" | "retry";
-  from: ModelRef;
+  from: ModelRef & { selectedFallback?: string };
+  decisionId?: string;
   to: ModelRef | null;
   fromAgentId: string;
   toAgentId: string | null;

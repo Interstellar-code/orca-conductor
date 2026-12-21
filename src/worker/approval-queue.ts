@@ -331,8 +331,9 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
             ...action, enabled: false, why: gate?.purpose === "plan" && !gate.reviewed ? "The Plan visit has no reviewed provenance." : "The action target could not be resolved.",
           });
         }
-        const point = card.decision?.point ?? awaiting.point ?? (kind === "plan-gate" ? "plan" : kind === "route" ? "route"
-          : credit ? "stuck" : null);
+        const point = gate ? gate.purpose === "plan" ? "plan" : gate.purpose === "release" ? null : "review"
+          : card.decision?.point ?? awaiting.point ?? (kind === "route" ? "route"
+            : credit || awaiting.code === "rework-limit" ? "stuck" : null);
         if (projectId && deps.adviceFor && isJevPoint(point) && point !== "uicheck") {
           card.advice = await deps.adviceFor(projectId, { itemId: item.id }, point)
             .catch(error => { problems.push(`Decision advice: ${String(error)}`); return null; });

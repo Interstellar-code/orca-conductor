@@ -35,6 +35,10 @@ export function createDecisionEffects(): DecisionEffects {
   };
 }
 
+export function cardDecisionKey(itemId: string, visit: string, waitingAt: string) {
+  return `card:${itemId}:${visit}:${waitingAt}`;
+}
+
 /** Evaluate against the locked subject, never the pre-ask snapshot. */
 export function stillCurrent(result: AskedDecision, key: string, point: AppliedReceipt["point"]) {
   return !result.reused && result.decisionId === `${point}:${key}`;

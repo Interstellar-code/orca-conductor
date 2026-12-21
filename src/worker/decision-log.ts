@@ -11,6 +11,7 @@ import {
   appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, undoVerdict, UNDO_WINDOW_MS,
   type AppliedReceipt, type DecisionRecord, type UndoFacts,
 } from "../shared/decision-log";
+import { cardDecisionKey } from "./decision-effects";
 import { buildJevRequest } from "../shared/jev";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { AppendFactoryEventInput } from "../shared/work-items";
@@ -503,6 +504,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     if (!config || (point === "uicheck") !== ("runId" in target)) return null;
     let since: string;
     let generation: number | undefined;
+    let cardId: string | undefined;
     if ("runId" in target) {
       const run = deps.store?.get(target.runId);
       const task = run?.tasks.find(t => t.id === target.taskId);
@@ -521,11 +523,12 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       if (!item || item.projectId !== projectId || item.status === "shipped" || item.status === "ended"
         || item.flow?.takenOver || !waiting || (waiting.point && waiting.point !== point)) return null;
       since = waiting.at;
+      if (item.flow?.visit) cardId = `${point}:${cardDecisionKey(item.id, item.flow.visit, since)}`;
     }
     const row = (await load(projectId, path(projectId))).find(r => r.point === point && r.answer !== null && r.score !== null
       && (r.outcome === "advice" || r.outcome === "sent-to-you") && Date.parse(r.at) >= Date.parse(since)
       && ("runId" in target ? r.runId === target.runId && r.taskId === target.taskId && r.check === target.check
-        && r.resolutionGeneration === generation : r.itemId === target.itemId));
+          && r.resolutionGeneration === generation : r.itemId === target.itemId && (!r.id.startsWith(`${point}:card:`) || r.id === cardId)));
     if (!row || row.answer === null || row.score === null) return null;
     const { answer, score, note, eventId } = row;
     const text = row.outcome === "advice" ? row.answerText

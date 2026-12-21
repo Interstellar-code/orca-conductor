@@ -660,6 +660,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (!snapshot || !item || !flow || !item.projectId || !flow.block || !flow.workstream || flow.visit !== hit.visit
         || flow.takenOver || flow.held || isHeldForOwner(flow.awaiting) || ["ended", "shipped", "escalated"].includes(item.status)
         || effect?.type !== "start-stage" || !launch || (runId && replacement.runs.get(runId)?.stop)) return;
+      const decision = hit.decision;
+      if (decision && (decision.itemId !== id || decision.projectId !== item.projectId
+        || decision.revision !== snapshot.revision + 1 && decision.decisionId !== launch.earlyLeadLimit?.decision?.decisionId)) return;
       if (!launch.receipt) {
         // The listener has verified the signed lead. Buffer only for its exact admission, never an old lead.
         if (hit.effectId !== launch.effectId || hit.successorRunId !== launch.successorRunId || launch.earlyLeadLimit) return;
@@ -670,8 +673,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (hit.to) {
         const intent: ReplacementIntent = { id: replacement.runs.newId(), visit: hit.visit, predecessorLeadId: hit.leadId,
           predecessorRunId: runId, successorRunId: replacement.runs.newId(), cause: "limit", origin: "auto",
-          to: hit.to, state: "pending", at: hit.at };
-        await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch });
+          to: hit.to, state: "pending", at: hit.at, ...(decision && { decisionId: decision.decisionId }) };
+        await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch, decision });
         await fencePredecessor(intent.predecessorRunId);
         return;
       }
@@ -680,9 +683,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         ...(hit.hold && { point: "stuck" }), runId: flow.awaiting?.runId ?? runId ?? undefined,
         continuation: { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } };
       await save(id, { ...flow, pendingEffect: null, awaiting, seq: flow.seq + 1 }, hit.hold ? "waiting" : "escalated", hit.at,
-        { expectedRevision: snapshot.revision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
+        { expectedRevision: snapshot.revision, decision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
           event: { kind: "conductor", action: hit.hold ? "held" : "escalated", actor: "conductor", text: hit.reason, runId,
-            data: { code, reason: hit.reason, blockId: flow.block } } }] });
+            data: { code, reason: hit.reason, blockId: flow.block, ...(decision && { decisionId: decision.decisionId }) } } }] });
       await fencePredecessor(awaiting.runId);
     });
     await mirror();
@@ -759,7 +762,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         kind: "conductor", action: "stage-restarted", actor: "conductor",
         text: `Restarted ${flow.block} on ${modelKey(intent.to)}${receipt.skillWarnings ? `; ${receipt.skillWarnings}` : ""}`,
         runId: intent.successorRunId, data: { blockId: flow.block, from: old ? modelKey(old.runtime ?? old.team.lead) : "unknown",
-          to: modelKey(intent.to), cause: intent.cause, ...(receipt.skillWarnings && { skillWarnings: receipt.skillWarnings }) },
+          to: modelKey(intent.to), cause: intent.cause, ...(intent.decisionId && { decisionId: intent.decisionId }),
+          ...(receipt.skillWarnings && { skillWarnings: receipt.skillWarnings }) },
       } }],
     });
   }

@@ -110,6 +110,7 @@ const restartCauseSchema = z.enum(["limit", "agent-off", "retry"]);
 const replacementSchema = z.strictObject({
   id, visit: id, predecessorLeadId: id, predecessorRunId: id.nullable(), successorRunId: id,
   cause: restartCauseSchema, origin: z.enum(["auto", "owner-retry"]), to: modelRefSchema,
+  decisionId: id.optional(),
   state: z.enum(["pending", "failed"]), waitingSince: id.optional(), at: id,
 });
 export type ReplacementIntent = z.infer<typeof replacementSchema>;

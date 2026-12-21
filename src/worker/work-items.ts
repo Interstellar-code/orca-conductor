@@ -99,6 +99,7 @@ const leadLimitedSchema = z.strictObject({
   type: z.literal("lead-limited"), leadId: id, runId: id.nullable(), visit: id,
   effectId: id.optional(), successorRunId: id.optional(), from: modelRefSchema, to: modelRefSchema.nullable(),
   hold: z.boolean(), reason: id, at: z.string().refine(isTimestamp),
+  decision: appliedReceiptSchema.optional(),
 });
 export type LeadLimited = z.infer<typeof leadLimitedSchema>;
 
@@ -385,6 +386,19 @@ export class WorkItems {
       }
     }
     return pending;
+  }
+
+  /** Card advice is an outbox write, not a new owner-visible card revision. */
+  async saveAdvice(receipt: AppliedReceipt): Promise<boolean> {
+    if (!receipt.itemId || receipt.effect.kind !== "none") throw new Error("Invalid card advice.");
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    try {
+      const record = await this.requireRecord(receipt.itemId);
+      if (record.revision !== receipt.revision || record.item.projectId !== receipt.projectId
+        || record.decisionReceipts?.some(r => r.decisionId === receipt.decisionId)) return false;
+      await this.write({ ...record, decisionReceipts: [...record.decisionReceipts ?? [], receipt] }, true);
+      return true;
+    } finally { await lock.release(); }
   }
 
   async completeDecision(projectId: string, decisionId: string) {

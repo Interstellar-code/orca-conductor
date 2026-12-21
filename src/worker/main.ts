@@ -83,6 +83,8 @@ import { resolvePoint } from "../shared/jev";
 import { createAskDecision } from "./ask-decision";
 import { createDecisionEffects, type RunDecisions } from "./decision-effects";
 import { createUiCheckDecision } from "./ui-check-decision";
+import { createStuckDecision, linkSwapEvent } from "./stuck-decision";
+import { createCardAdvice } from "./advice";
 import { createRoleDecisions } from "./role-start-check";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
@@ -705,6 +707,11 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     jev.start();
+    const advice = createCardAdvice({ items: workItems, project: projects.project, retryModels, clock, askDecision,
+      record: receipt => decisionLog.record(receipt), live: jev.live, log });
+    const onItemsChanged = workItems.onChange;
+    workItems.onChange = () => { onItemsChanged?.(); advice.schedule(); };
+    closers.push(advice.dispose, engine.onTick("card-advice", async () => advice.schedule()));
     const previousEventChange = eventLog.onChange;
     eventLog.onChange = (event) => {
       previousEventChange?.(event);
@@ -1108,6 +1115,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   });
   const roleDecisions = createRoleDecisions({ ...decisions, store, settings: uiSettings, live: jev.live, now: Date.now,
     advance, log: message => orca.log(message) });
+  store.stuckDecision = createStuckDecision({ ...decisions, store, items: workItems, settings: uiSettings, live: jev.live, now: Date.now });
   const uiChecks = createUiCheck({ store, workItems, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
     decisions: createUiCheckDecision({ ...decisions, store }), handoff: engine.replayUiHandoff,
     commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
@@ -1126,7 +1134,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     leadLimited: (id, input) => engine.handle(id, input),
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
-    appendEvent: (input, at) => eventLog.append(input, at),
+    appendEvent: (input, at) => eventLog.append(linkSwapEvent(store, input), at),
   }, skillsScan.snapshot, uiApp, evidence);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
@@ -1615,6 +1623,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopLimitTick();
       stopUiTick();
       roleDecisions.dispose();
+      store.stuckDecision = undefined;
       stopDecisions();
       uiChecks.stop();
       stopRunCommandsTick();

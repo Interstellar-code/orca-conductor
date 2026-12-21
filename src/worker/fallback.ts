@@ -43,7 +43,7 @@ function unavailable(settings: Settings, isLimited: LimitLookup, { agent, model 
 }
 
 export function resolveFallback(input: {
-  from: ModelRef;
+  from: SwapRecord["from"];
   settings: Settings;
   isLimited: LimitLookup;
   roleFallback?: { agent: string; model: string };
@@ -52,7 +52,10 @@ export function resolveFallback(input: {
 }): { ok: true; next: ModelRef; tried: string[] } | { ok: false; reasons: FallbackReason[] } {
   const current = modelKey(input.from);
   const chain = input.settings.fallbacks[current] ?? [];
-  const candidates = input.roleFallback ? [modelKey(input.roleFallback), ...chain] : chain;
+  const combined = input.roleFallback ? [modelKey(input.roleFallback), ...chain] : chain;
+  // A queued Jev swap must still be eligible at idle; never substitute a different choice.
+  const selected = input.from.selectedFallback;
+  const candidates = selected ? combined.filter(key => key === selected) : combined;
   if (!candidates.length) return { ok: false, reasons: [{ key: current, why: "no-chain" }] };
 
   const tried = [...input.tried ?? []];

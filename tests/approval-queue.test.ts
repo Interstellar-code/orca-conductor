@@ -77,6 +77,19 @@ function withFlow(workstream: string, flow: Flow) {
 }
 
 describe("worker approvals queue", () => {
+  it("reads only advice for the current gate purpose and keeps approval with the owner", async () => {
+    const plan = await park("development", "pgate");
+    const docs = await park("docs", "dgate");
+    await park("development", "rgate");
+    const calls = new Map<string, string>();
+    const queue = createApprovalQueue({ items, events: new EventLog(namespace, { stateRoot: root }), store: { allRuns: () => [] },
+      project: async () => selected, targets: async () => [], clock: () => now,
+      adviceFor: async (_, target, point) => { calls.set(target.itemId!, point); return null; } });
+    expect((await queue.read(context)).cards).toHaveLength(3);
+    expect(calls).toEqual(new Map([[plan.itemId, "plan"], [docs.itemId, "review"]]));
+    expect((await items.get(docs.itemId))?.flow?.awaiting?.kind).toBe("gate");
+  });
+
   it("keeps Retry disabled if a held card has no verified predecessor even when the stage model is free", async () => {
     const workstream = "development";
     const block = "qa";
