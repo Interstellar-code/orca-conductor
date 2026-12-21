@@ -117,6 +117,14 @@
       "x": 2960,
       "y": 9900
     },
+    "FactoryEvidenceStates.dc.html": {
+      "h": 7600,
+      "page": "factory",
+      "title": "Factory · Evidence states",
+      "w": 1400,
+      "x": 4440,
+      "y": 9900
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -247,6 +255,7 @@
     "notifyDelta",
     "runCommandDelta",
     "uiTestingDelta",
+    "evidenceDelta",
     "boardHidden",
     "sfTitle",
     "sfWidth",
@@ -295,6 +304,14 @@
       "w": 340,
       "x": 2960,
       "y": 14980
+    },
+    "evidenceDelta": {
+      "fill": "blue",
+      "page": "factory",
+      "text": "Evidence: live UI checks replace the concept’s placeholder tiles. The board hands owner actions off to the sidebar. The report and Archive keep task-attempt history and known counts after media deletion, including retired checks; the concept’s advice and score rows are absent. Export reveals a folder, not a zip. Full-size open and Finder reveal are disabled independently until visually proven on this Mac; no playable recording link while open is unavailable. Settings › Archive proposes media retention for sidebar confirmation and keeps the runs estimate when the evidence estimate fails.",
+      "w": 340,
+      "x": 4440,
+      "y": 17580
     },
     "boardHidden": {
       "fill": "blue",
@@ -390,6 +407,7 @@
     "FactoryCommandsStates.dc.html",
     "FactoryRunCommandStates.dc.html",
     "FactoryUiTestingStates.dc.html",
+    "FactoryEvidenceStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",

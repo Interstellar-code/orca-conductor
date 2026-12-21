@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factory · Evidence states</title>
+</head>
+<body><x-dc><helmet><style>
+@import url("../../../src/ui/styles.css");
+.evidence-sheet { width: min(100%, 1400px); padding: 32px; }
+.evidence-sheet :is(h1, h2, h3, p, ul) { margin: 0; }
+.evidence-sheet h1 { font-size: 24px; }
+.evidence-sheet h2 { font-size: 17px; margin-bottom: 4px; }
+.evidence-sheet > section { margin-top: 30px; }
+.evidence-sheet nav { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.specimens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; align-items: start; }
+.specimens article { display: grid; gap: 8px; min-width: 0; }
+.specimens h3 { font-size: 12px; color: var(--muted-fg); }
+.specimens .compact { width: min(100%, 480px); }
+.specimens :is(p, strong, h3) { overflow-wrap: anywhere; }
+.specimens img { display: block; width: auto; max-width: 100%; height: auto; border-radius: var(--radius); }
+.evidence-setting, .export-menu { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; }
+.export-menu { max-width: 240px; }
+.export-menu button { justify-content: flex-start; }
+.export-menu [aria-disabled="true"] { opacity: .5; }
+#activity ul { list-style: none; padding: 0; }
+#activity li { padding: 8px 0; }
+#activity li + li { border-top: 1px solid var(--border); }
+@media (max-width: 800px) { .evidence-sheet { padding: 16px; } .specimens { grid-template-columns: minmax(0, 1fr); } }
+</style></helmet>
+<main class="evidence-sheet">
+  <header class="stack">
+    <h1>Factory · Evidence states</h1>
+    <p class="muted">F21.3 · Extends the <a href="Factory.dc.html">Factory concept</a>, <a href="SidebarApprovals.dc.html">sidebar Approvals</a> and <a href="RunReportOutcome.dc.html">run report</a>. Media specimens use the harness’s synthetic screenshots; controls are illustrative.</p>
+    <nav aria-label="State groups"><a href="#approvals">Approvals</a><a href="#history">Run report and Archive</a><a href="#export">Export</a><a href="#activity">Activity</a><a href="#settings">Settings</a></nav>
+  </header>
+
+  <section id="approvals" aria-labelledby="approvals-heading">
+    <h2 id="approvals-heading">Approvals · UI check</h2>
+    <p class="muted">Board actions hand off to the sidebar. Media problems do not remove the owner actions.</p>
+    <div class="specimens">
+      <article id="ui-check-sidebar" class="compact"><h3>Sidebar · 480 px</h3><img src="../../../tests/ui/__snapshots__/evidence/sidebar-ui-check-480-dark-darwin.png" alt="UI check with three labelled thumbnails, + 9 screenshots, a 12 s recording link and the three owner and navigation buttons"></article>
+      <article id="ui-check-unavailable"><h3>Board · full-size open unavailable</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-unavailable-1100-dark-darwin.png" alt="Thumbnails remain visible but disabled. Opening evidence is unavailable on this Mac. No recording link."></article>
+      <article id="ui-check-loading"><h3>Thumbnails loading</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-loading-1100-dark-darwin.png" alt="Three neutral tiles with Loading… and the screenshot labels"></article>
+      <article id="ui-check-missing"><h3>Screenshot missing</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-missing-1100-dark-darwin.png" alt="Screenshot missing; the other thumbnails and buttons remain"></article>
+      <article id="ui-check-load-fails"><h3>Could not load · read failed</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-load-fails-1100-dark-darwin.png" alt="Could not load with Retry, at the screenshot that failed to load"></article>
+      <article id="ui-check-too-large"><h3>Could not load · too large</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-too-large-1100-dark-darwin.png" alt="Could not load with Retry; the oversized screenshot is not drawn"></article>
+      <article id="ui-check-failed-step"><h3>Failed step · text and border</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-failed-step-1100-dark-darwin.png" alt="Label cut off · failed, with a red thumbnail border"></article>
+      <article id="ui-check-no-recording"><h3>No recording</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-no-recording-1100-dark-darwin.png" alt="Evidence: 12 screenshots from the Orca browser. No recording control."></article>
+      <article id="ui-check-few"><h3>Two screenshots · no overflow tile</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-few-1100-dark-darwin.png" alt="Two screenshots and no overflow count"></article>
+      <article id="ui-check-count-only"><h3>Count only · no thumbnails</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-count-only-1100-dark-darwin.png" alt="Evidence line and + 12 screenshots, without thumbnail tiles"></article>
+      <article id="ui-check-none"><h3>No screenshots recorded</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-none-1100-dark-darwin.png" alt="No screenshots were recorded for this check. Pass it and Send back to the team remain."></article>
+      <article id="ui-check-open-fails"><h3>Full-size open fails</h3><img src="../../../tests/ui/__snapshots__/evidence/board-ui-check-open-fails-1100-dark-darwin.png" alt="Could not open it on this Mac: No application available."></article>
+      <article id="ui-check-send-back" class="compact"><h3>Sidebar · required Send back note</h3><img src="../../../tests/ui/__snapshots__/evidence/sidebar-ui-check-send-back-480-dark-darwin.png" alt="Send back note with Tell the team what needs to change, Send back and Cancel"></article>
+      <article id="ui-check-refused" class="compact"><h3>Sidebar · refusal leaves the card</h3><img src="../../../tests/ui/__snapshots__/evidence/sidebar-ui-check-refused-480-dark-darwin.png" alt="This card has changed. Check it again. The card remains in Approvals."></article>
+    </div>
+  </section>
+
+  <section id="history" aria-labelledby="history-heading">
+    <h2 id="history-heading">Run report and Archive · evidence history</h2>
+    <p class="muted">UI checks follows the run outcome. Archive puts attempt history in Decisions and checks. Two tasks can each have try 1.</p>
+    <div class="specimens">
+      <article id="evidence-run"><h3>Run report · evidence available</h3><img src="../../../tests/ui/__snapshots__/evidence/evidence-run-560-dark-darwin.png" alt="UI checks: task T3, try 1, 9 screenshots, sent back by you, three thumbnails and a recording"></article>
+      <article id="evidence"><h3>Archive · evidence available</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-560-dark-darwin.png" alt="Decisions and checks: existing plan approval and T3’s evidence strip and verdict"></article>
+      <article id="evidence-run-sent-back"><h3>Run report · send-back, retry and another task</h3><img src="../../../tests/ui/__snapshots__/evidence/evidence-run-sent-back-560-dark-darwin.png" alt="T3 try 1 sent back, T3 try 2 passed by you, T4 try 1 passed by exit code"></article>
+      <article id="evidence-sent-back"><h3>Archive · send-back, retry and another task</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-sent-back-560-dark-darwin.png" alt="Three distinct task-attempt rows alongside the original approval history"></article>
+      <article id="evidence-run-retired"><h3>Run report · Retired with media, no verdict</h3><img src="../../../tests/ui/__snapshots__/evidence/evidence-run-retired-560-dark-darwin.png" alt="T3 · UI check · try 1 · screenshot count unknown · Retired, with available media"></article>
+      <article id="evidence-retired"><h3>Archive · Retired with media, no verdict</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-retired-560-dark-darwin.png" alt="T3 · UI check · try 1 · screenshot count unknown · Retired, with available media"></article>
+      <article id="evidence-run-retired-verdict"><h3>Run report · Retired with historical verdict</h3><img src="../../../tests/ui/__snapshots__/evidence/evidence-run-retired-verdict-560-dark-darwin.png" alt="T3 · UI check · try 1 · 9 screenshots · sent back by you · Retired, with available media"></article>
+      <article id="evidence-retired-verdict"><h3>Archive · Retired with historical verdict</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-retired-verdict-560-dark-darwin.png" alt="T3 · UI check · try 1 · 9 screenshots · sent back by you · Retired, with available media"></article>
+      <article id="evidence-run-retired-deleted"><h3>Run report · Retired after retention</h3><img src="../../../tests/ui/__snapshots__/evidence/evidence-run-retired-deleted-560-dark-darwin.png" alt="T3 Retired with unknown screenshot count; T4 Retired with 9 historical screenshots and sent back by you; deleted on 14 Jan. No media or owner action."></article>
+      <article id="evidence-retired-deleted"><h3>Archive · Retired after retention</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-retired-deleted-560-dark-darwin.png" alt="T3 Retired with unknown screenshot count; T4 Retired with 9 historical screenshots and sent back by you; deleted on 14 Jan. No media or owner action."></article>
+      <article id="evidence-run-deleted"><h3>Run report · media deleted</h3><div class="card stack"><strong>UI checks</strong><p><strong>T3</strong> · UI check · try 1 · 9 screenshots · sent back by you</p><p class="muted">Deleted on 14 Jan: Settings › Archive deletes screenshots after 30 days.</p></div></article>
+      <article id="evidence-deleted"><h3>Archive · media deleted</h3><div class="card stack"><strong>Decisions and checks</strong><p><strong>T3</strong> · UI check · try 1 · 9 screenshots · sent back by you</p><p class="muted">Deleted on 14 Jan: Settings › Archive deletes screenshots after 30 days.</p></div></article>
+      <article id="evidence-run-error"><h3>Run report · independent read error</h3><div class="card stack"><strong>UI checks</strong><div class="callout row wrap between" style="--tone: var(--bad)"><span>Could not read this run's evidence</span><button class="btn sm">Retry</button></div></div></article>
+      <article id="evidence-error"><h3>Archive · independent read error</h3><div class="card stack"><strong>Decisions and checks</strong><p>Approve plan · approved by you</p><div class="callout row wrap between" style="--tone: var(--bad)"><span>Could not read this run's evidence</span><button class="btn sm">Retry</button></div></div></article>
+      <article id="evidence-run-loading"><h3>Run report · loading</h3><div class="card stack"><strong>UI checks</strong><p class="muted" role="status">Loading…</p></div></article>
+      <article id="brief-against-result"><h3>Archive · criterion linked by the lead</h3><div class="card stack"><strong>Brief against result</strong><p>Dark theme stays readable at 400 px.</p><p class="muted">UI check · 9 screenshots</p></div></article>
+      <article id="evidence-open-unavailable"><h3>Archive · full-size open independently unavailable</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-open-unavailable-560-dark-darwin.png" alt="Screenshots remain visible; Opening evidence is unavailable on this Mac."></article>
+    </div>
+  </section>
+
+  <section id="export" aria-labelledby="export-heading">
+    <h2 id="export-heading">Archive · Export</h2>
+    <p class="muted">Full-size open and Finder reveal have separate availability. Enabled outcomes are harness examples, not proof on an installed Mac.</p>
+    <div class="specimens">
+      <article id="evidence-export"><h3>Finder reveal succeeds</h3><div class="card stack"><div><button class="btn sm">Export ▾</button></div><div class="export-menu stack" role="menu" aria-label="Export"><button role="menuitem" class="btn sm ghost">Markdown summary</button><button role="menuitem" class="btn sm ghost">JSON (whole run)</button><button role="menuitem" class="btn sm ghost">Screenshots (folder)</button></div><p role="status">Opened the screenshots folder for R8B9E4100.</p></div></article>
+      <article id="evidence-export-fails"><h3>Finder reveal fails</h3><div class="card stack"><div><button class="btn sm">Export ▾</button></div><div class="export-menu stack" role="menu" aria-label="Export"><button role="menuitem" class="btn sm ghost">Markdown summary</button><button role="menuitem" class="btn sm ghost">JSON (whole run)</button><button role="menuitem" class="btn sm ghost">Screenshots (folder)</button></div><p role="alert">Could not open it on this Mac: The Mac could not open this file.</p></div></article>
+      <article id="evidence-none"><h3>No retained screenshots</h3><div class="card stack"><div><button class="btn sm">Export ▾</button></div><div class="export-menu stack" role="menu" aria-label="Export"><button role="menuitem" class="btn sm ghost">Markdown summary</button><button role="menuitem" class="btn sm ghost">JSON (whole run)</button><button role="menuitem" class="btn sm ghost" aria-disabled="true" aria-describedby="no-media">Screenshots (folder)</button></div><p id="no-media" class="muted">No screenshots were kept for this run.</p></div></article>
+      <article id="evidence-reveal-unavailable"><h3>Finder reveal unavailable on this Mac</h3><div class="card stack"><div><button class="btn sm">Export ▾</button></div><div class="export-menu stack" role="menu" aria-label="Export"><button role="menuitem" class="btn sm ghost">Markdown summary</button><button role="menuitem" class="btn sm ghost">JSON (whole run)</button><button role="menuitem" class="btn sm ghost" aria-disabled="true" aria-describedby="no-finder">Screenshots (folder)</button></div><p id="no-finder" class="muted">Opening the screenshots folder is unavailable on this Mac.</p></div></article>
+    </div>
+  </section>
+
+  <section id="activity" aria-labelledby="activity-heading">
+    <h2 id="activity-heading">Activity · UI check rows</h2>
+    <p class="muted">Rows retain the worker’s wording and kind and open the item’s run or Archive entry.</p>
+    <div class="specimens"><article id="ui-check-rows"><h3>Worker rows · You and Conductor</h3><div class="card"><ul>
+      <li class="row wrap"><span class="badge">Conductor</span><strong>Screenshots deleted for #52</strong><span class="muted tiny">#52 · UI check</span></li>
+      <li class="row wrap"><span class="badge">Conductor</span><strong>UI check passed by exit code</strong><span class="muted tiny">#52 · UI check</span></li>
+      <li class="row wrap"><span class="badge">You</span><strong>UI check passed · 9 screenshots</strong><span class="muted tiny">#52 · UI check</span></li>
+      <li class="row wrap"><span class="badge">You</span><strong>UI check sent back to ui</strong><span class="muted tiny">#52 · UI check</span></li>
+      <li class="row wrap"><span class="badge">Conductor</span><strong>UI check waits for you</strong><span class="muted tiny">#52 · UI check</span></li>
+    </ul></div></article></div>
+  </section>
+
+  <section id="settings" aria-labelledby="settings-heading">
+    <h2 id="settings-heading">Settings › Archive · Evidence</h2>
+    <p class="muted">Changing the setting proposes a review in the sidebar. Nothing is saved before confirmation.</p>
+    <div class="specimens">
+      <article id="archive-evidence"><h3>Recording supported · 30 days</h3><div class="card stack"><strong>Archive</strong><div class="row between"><span>Keep ended runs</span><span class="badge">90 days</span></div><section class="evidence-setting stack" aria-label="Evidence"><strong>Evidence</strong><strong class="small">Delete screenshots and recordings after</strong><div class="row wrap" role="tablist" aria-label="Evidence retention"><button role="tab" aria-selected="true" class="btn sm primary">30 days</button><button role="tab" aria-selected="false" class="btn sm">90 days</button><button role="tab" aria-selected="false" class="btn sm">Keep with the run</button></div><p class="muted tiny">Kept on this Mac with the run. Deleting them never changes the run's record.</p></section><p id="archive-evidence-impact" role="status" class="muted small">Now: 12 runs would be removed, about 38 MB. Screenshots of 4 more runs would be deleted, about 210 MB. Changes apply at the next nightly clean-up.</p></div></article>
+      <article id="archive-evidence-no-recording"><h3>Screenshots only · runs removed first</h3><div class="card stack"><strong>Archive</strong><div class="row between"><span>Keep ended runs</span><span class="badge">30 days</span></div><section class="evidence-setting stack" aria-label="Evidence"><strong>Evidence</strong><strong class="small">Delete screenshots after</strong><div class="row wrap" role="tablist" aria-label="Evidence retention"><button role="tab" aria-selected="false" class="btn sm">30 days</button><button role="tab" aria-selected="true" class="btn sm primary">90 days</button><button role="tab" aria-selected="false" class="btn sm">Keep with the run</button></div><p class="muted tiny">Kept on this Mac with the run. Deleting them never changes the run's record.</p><p id="archive-evidence-warning" class="warn small">Runs are removed first: their screenshots go with them after 30 days.</p></section></div></article>
+      <article id="archive-evidence-keep"><h3>Keep with the run · including older settings</h3><div class="card stack"><strong>Evidence</strong><strong class="small">Delete screenshots and recordings after</strong><div class="row wrap" role="tablist" aria-label="Evidence retention"><button role="tab" aria-selected="false" class="btn sm">30 days</button><button role="tab" aria-selected="false" class="btn sm">90 days</button><button role="tab" aria-selected="true" class="btn sm primary">Keep with the run</button></div><p class="muted small">Now: 12 runs would be removed, about 38 MB. Changes apply at the next nightly clean-up.</p></div></article>
+      <article id="archive-evidence-estimate-fails"><h3>Evidence estimate failed · runs estimate remains</h3><div class="card stack"><p class="muted small">Now: 12 runs would be removed, about 38 MB. Changes apply at the next nightly clean-up.</p><p class="warn small">Could not estimate screenshots: Could not read the evidence index.</p></div></article>
+      <article id="archive-evidence-save-fails"><h3>Review request refused · applied setting remains</h3><img src="../../../tests/ui/__snapshots__/evidence/archive-evidence-save-fails-1100-dark-darwin.png" alt="Could not request review. The previous evidence policy remains selected."></article>
+    </div>
+  </section>
+</main>
+</x-dc></body>
+</html>
