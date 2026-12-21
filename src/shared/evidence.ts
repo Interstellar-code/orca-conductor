@@ -32,6 +32,7 @@ export interface UiResolution extends UiSource {
   original: BoardTask;
   release?: { consumer: string; operationId: string; visit?: string };
   undone?: string;
+  undoneAt?: string;
 }
 
 export interface UiEventIntent {
@@ -57,7 +58,7 @@ export interface UiLedger {
   attempts: UiAttempt[];
   resolutions: UiResolution[];
   outbox: UiEventIntent[];
-  undo?: { operationId: string; decisionId: string; taskId: string };
+  undo?: { operationId: string; decisionId: string; taskId: string; managed?: boolean; visitAt?: string };
   handoffs?: UiHandoff[];
   syncAwaiting?: boolean;
 }

@@ -90,6 +90,8 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} approvals route <card-id> <workstream>[/<block>]
   ${CLIENT_BIN} approvals undo                       Undo the last eligible action
                                                  Changes need the panel-shown code in an owner terminal
+  ${CLIENT_BIN} decisions list [--outcome decided|advice|sent-to-you|no-answer] [--limit n] [--all] [--json]
+  ${CLIENT_BIN} decisions undo <id>                  Undo a Jev decision with the sidebar code in an owner terminal
   ${CLIENT_BIN} mode <lead> <auto|team|delegation|none>   Switch the session's mode (until auto has chosen)
   ${CLIENT_BIN} items [--status <status>] [--kind <kind>] [--project <path>] [--limit <n>]
                                                  Work items: label, status, title, stage, project, runs
@@ -427,7 +429,9 @@ async function main() {
   }
   const invocation = verb === "intake" ? intakeInvocation(args) : void 0;
   const approvalsAction = verb === "approvals" && ["approve", "send-back", "retry", "take-over", "undo", "answer", "route"].includes(args[0]);
-  const ownerVerb = approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "factory" && args[0] === "pause" && args.includes("--owner") ? "factory-pause" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
+  const decisionUndo = verb === "decisions" && args[0] === "undo";
+  const pinnedAction = approvalsAction || decisionUndo;
+  const ownerVerb = decisionUndo ? "decisions" : approvalsAction ? "approvals" : invocation?.action === "route" ? "intake-route" : verb === "factory" && args[0] === "resume" ? "factory-resume" : verb === "factory" && args[0] === "pause" && args.includes("--owner") ? "factory-pause" : verb === "approve" || verb === "revoke" || verb === "undo" ? verb : null;
   if (ownerVerb && !ownerTerminalAllowed(process.stdin.isTTY === true, process.env)) {
     const refusal = terminalRefusal("GRANT_FORBIDDEN", "Use an interactive owner terminal outside an Orca agent session.");
     process.stderr.write(json ? `${JSON.stringify(refusal.data)}
@@ -467,8 +471,8 @@ async function main() {
       cwd: process.cwd(),
       client: true
     }, timeoutMs);
-    if (approvalsAction && res) approvalSocket = res.path;
-    return res ? res.answer : approvalsAction && cmd === "owner-action-redeem" ? "dropped" : "unreachable";
+    if (pinnedAction && res) approvalSocket = res.path;
+    return res ? res.answer : pinnedAction && cmd === "owner-action-redeem" ? "dropped" : "unreachable";
   };
   const separator = args.indexOf("--");
   const list = args.indexOf("--list");
@@ -490,7 +494,7 @@ async function main() {
   }
   if (!reached) {
     const message = "orca-conductor: Orca with the Conductor plugin is not running (open Orca and enable the plugin in Settings → Plugins).";
-    const data = approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
+    const data = pinnedAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message };
     process.stderr.write(json ? `${stringifyStrict(data)}
 ` : `${message}
 `);
@@ -509,17 +513,19 @@ async function main() {
       message += `
 The outcome is unknown (${identity}: ${operationId}). Do not resubmit. Look it up:
   ${recoveryCommand}`;
+    } else if (decisionUndo) {
+      message += " The outcome is unknown. Check `orca-conductor decisions list --all` before trying again.";
     } else if (approvalsAction) {
       message += ` The outcome is unknown. Refresh the approvals queue before trying again.`;
     } else {
       message += " Check with `orca-conductor sessions` before trying again.";
     }
-    process.stderr.write(json ? `${stringifyStrict(approvalsAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}
+    process.stderr.write(json ? `${stringifyStrict(pinnedAction ? { ok: false, error: "transport-failed", message } : { ok: false, error: message, ...data })}
 ` : `${message}
 `);
     return 3;
   }
-  const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary");
+  const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary" || verb === "decisions" && (args[0] === "list" || decisionUndo));
   if (json) process.stdout.write(`${stringifyStrict(exactView ? answer.data : { ok: !answer.isError, ...answer.data ?? { text: answer.text } }, 2)}
 `);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}
