@@ -1,0 +1,40 @@
+- heading "Approvals" [level=2]
+- paragraph: Review what's waiting here. Take owner actions in the Conductor sidebar panel.
+- strong: "1"
+- text: Waiting on you
+- strong: "0"
+- text: Waiting on a team lead
+- strong: "0"
+- text: Escalated
+- strong: "0"
+- text: "Approved today: 0 by you, 0 by team leads"
+- heading "Waiting on you" [level=3]
+- text: "1"
+- 'article /#\d+ Dark mode: Settings › Appearance after T3/':
+  - strong: UI check
+  - text: · One-off run · tester waiting 3 min
+  - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
+  - text: "/The tester found the toggle label cut off at \\d+ px in Settings › Appearance\\. Evidence: \\d+ screenshots and a \\d+ s recording from the Orca browser\\./"
+  - 'button "Open screenshot: 1 · Settings opens"':
+    - img "1 · Settings opens"
+  - text: 1 · Settings opens
+  - 'button "Open screenshot: 2 · Dark theme on"':
+    - img "2 · Dark theme on"
+  - text: 2 · Dark theme on
+  - 'button "Open screenshot: 3 · Label cut off"':
+    - img "3 · Label cut off"
+  - text: 3 · Label cut off
+  - strong: · failed
+  - text: + 9 screenshots
+  - button /▶ \d+ s recording/
+  - complementary "Advice only":
+    - strong: /Jev leans pass \(\d+\.\d+\) but needs \d+\.\d+, so it is yours/
+    - text: "/\\d+\\.\\d+ Decision point: UI check Advice only Jev: Looks right/"
+  - text: Pass it and Send back to the team open the sidebar for confirmation.
+  - button "Open run report"
+  - button "Send back to the team"
+  - button "Pass it"
+- text: No decisions by Jev yet.
+- heading "Plans the team lead approves, not you" [level=3]
+- strong: No active team runs
+- paragraph: Member plans appear here when a team run is active.

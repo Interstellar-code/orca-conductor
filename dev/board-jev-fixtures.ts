@@ -16,7 +16,7 @@ export const jevScenarios = [
   "agents-jev-line", "agents-stuck-off", "agents-stuck-advise", "agents-jev-off",
   "uitest-jev-off", "uitest-jev-live-text-only", "settings-jev-never-connected", "settings-jev-rules",
 ] as const;
-export type JevScenario = typeof jevScenarios[number];
+export type JevScenario = typeof jevScenarios[number] | typeof approvalScenes[number] | typeof inboxScenes[number];
 export const jevNow = Date.parse("2026-12-08T17:00:00Z");
 export const published = ["jev-1.14.0", "jev-latest"];
 

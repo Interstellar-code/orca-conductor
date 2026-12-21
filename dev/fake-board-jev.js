@@ -29,6 +29,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
   let saved;
   let review;
   let statusReads = 0;
+  let waitingStatus;
   let modelReads = 0;
   const refused = message => ({ ok: false, error: { message } });
 
@@ -144,9 +145,11 @@ export function fakeBoardJev(scenario, projectId, changed) {
       if (window.__jevWorker) return window.__jevWorker(name, input);
       if (name === "api.jevStatus") {
         if (input.projectId !== projectId) return { kind: "unavailable" };
+        if (scenario === "advice-loading") return waitingStatus ??= new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
+        if (scenario === "advice-error" && statusReads < 2) { statusReads++; throw new Error("Connection read failed."); }
         if (statusReads++ === 0) {
-          if (scenario === "decisions-status-loading" || scenario === "advice-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
-          if (scenario === "decisions-status-error" || scenario === "advice-error") throw new Error("Connection read failed.");
+          if (scenario === "decisions-status-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
+          if (scenario === "decisions-status-error") throw new Error("Connection read failed.");
           if (scenario === "decisions-status-unavailable") return { kind: "unavailable" };
         }
         return status;

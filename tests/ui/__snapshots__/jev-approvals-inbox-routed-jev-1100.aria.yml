@@ -1,0 +1,70 @@
+- heading "Inbox" [level=2]
+- paragraph: "Add work to the factory: write a request or select GitHub issues for the next intake sweep."
+- text: "Sweep estimate: in 4 min · every 5 min"
+- button "Run sweep now"
+- region "Add a request":
+  - heading "Add a request" [level=2]
+  - paragraph: "Manual intake: an idea, a feature or a bug you noticed"
+  - text: Title
+  - textbox "Title":
+    - /placeholder: What needs to be done?
+  - text: Details
+  - textbox "Details":
+    - /placeholder: What should happen, and how will you know it works?
+  - group "Kind":
+    - text: ""
+    - tablist:
+      - tab "Feature" [selected]
+      - tab "Bug"
+      - tab "Chore"
+  - text: Goes to
+  - combobox "Goes to":
+    - option "Auto · intake rules decide, then Jev" [selected]
+    - option "Conductor decides (Jev)"
+    - option "Development · Planning"
+  - text: Also open a GitHub issue
+  - paragraph: Title and details go to the configured repository and are visible to people with issue access.
+  - switch "Also open a GitHub issue" [disabled]
+  - button "Add to factory" [disabled]
+- list:
+  - listitem:
+    - strong: /#\d+ · Fix checkout/
+    - text: /Routed by Jev · \d+\.\d+ Jev · Triage \d+\.\d+/
+  - listitem:
+    - strong: /#\d+ · Restore search/
+    - text: /Routed by Jev · \d+\.\d+ Jev · Triage \d+\.\d+/
+- region "Waiting for the next sweep":
+  - heading "Waiting for the next sweep" [level=3]
+  - text: "2"
+  - list:
+    - listitem:
+      - strong: Export the run report as Markdown
+      - paragraph: Manual · Feature · 1 min ago
+    - listitem:
+      - strong: /#\d+ · Handle spaces in the Windows launcher/
+      - paragraph: /GitHub · \d+ h ago/
+- region "GitHub issues":
+  - heading "GitHub issues" [level=3]
+  - paragraph: Select open issues to send to the factory, or see which are already there.
+  - text: example/software
+  - group "Filter issues":
+    - button "Not in factory (2)" [pressed]
+    - button "In factory (1)"
+    - button "All open (3)"
+  - text: Search open issues
+  - searchbox "Search open issues"
+  - list:
+    - listitem:
+      - checkbox /#\d+ Keep report filters after a refresh robin · \d+ h ago/
+      - text: /#\d+/
+      - strong: Keep report filters after a refresh
+      - text: /robin · \d+ h ago bug/
+    - listitem:
+      - checkbox /#\d+ Pin an agent per role robin · \d+ h ago/
+      - text: /#\d+/
+      - strong: Pin an agent per role
+      - text: /robin · \d+ h ago enhancement/
+  - paragraph: 0 selected
+  - button "Open on GitHub"
+  - button "Copy GitHub link"
+  - button "Send 0 to factory" [disabled]

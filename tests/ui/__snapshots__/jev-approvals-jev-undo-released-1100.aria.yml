@@ -1,0 +1,22 @@
+- heading "Approvals" [level=2]
+- paragraph: Review what's waiting here. Take owner actions in the Conductor sidebar panel.
+- strong: "0"
+- text: Waiting on you
+- strong: "0"
+- text: Waiting on a team lead
+- strong: "0"
+- text: Escalated
+- strong: "0"
+- text: "Approved today: 0 by you, 0 by team leads"
+- heading "Waiting on you" [level=3]
+- text: 0 New approvals show up here, oldest first.
+- heading /Decided by Jev · showing 2 of \d+/ [level=3]
+- article:
+  - strong: /#\d+ Update checkout/
+  - text: "/1 min ago Stage exit · Pass \\d+\\.\\d+ Undo unavailable: this UI check or a later one already released dependent work or handed off the stage\\./"
+- article:
+  - strong: /#\d+ Update checkout/
+  - text: "/2 min ago Stuck · Switched ui to Sonnet 5\\.5 instead of waiting \\d+\\.\\d+ Undo unavailable: this item has passed an owner gate\\./"
+- heading "Plans the team lead approves, not you" [level=3]
+- strong: No active team runs
+- paragraph: Member plans appear here when a team run is active.

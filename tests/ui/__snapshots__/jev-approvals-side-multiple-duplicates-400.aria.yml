@@ -1,0 +1,30 @@
+- tabpanel "Inbox 2":
+  - button "Add in Factory Board"
+  - list:
+    - listitem:
+      - strong: /#\d+ · Fix checkout/
+      - text: "/Is this the same as #\\d+\\?/"
+      - 'button /Same as #\d+, close it/'
+      - text: "/Is this the same as #\\d+\\?/"
+      - 'button /Same as #\d+, close it/'
+      - button "Not a duplicate"
+    - listitem:
+      - strong: /#\d+ · Restore search/
+      - text: "/Is this the same as #\\d+\\?/"
+      - 'button /Same as #\d+, close it/'
+      - button "Not a duplicate"
+    - listitem:
+      - strong: Manual · Check receipts
+      - text: "/Is this the same as #\\d+\\?/"
+      - button "Not a duplicate"
+  - region "Waiting for the next sweep":
+    - heading "Waiting for the next sweep · 2" [level=2]
+    - list:
+      - listitem:
+        - strong: Polish keyboard shortcuts
+        - paragraph: 2 min ago
+        - text: Chore
+      - listitem:
+        - strong: /#\d+ · Rerun the slow integration tests/
+        - paragraph: Age unknown
+    - status: "Sweep estimate: in 4 min · every 5 min"
