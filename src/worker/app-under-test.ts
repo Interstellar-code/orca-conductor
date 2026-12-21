@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Run } from "../shared/collab";
+import { uiPending } from "../shared/evidence";
 import type { UiTestSettings } from "../shared/uitest";
 import { syncDirectory, writeAtomic } from "./atomic-write";
 import type { CommandResults } from "./command-results";
@@ -247,6 +248,8 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
     await serial(projectId, async () => {
       const lock = await load(projectId);
       if (!lock || lock.runId !== runId) return;
+      const current = store.get(runId);
+      if (!current || uiPending(current)) throw new Error("UI check cleanup pending.");
       await stop(lock);
       await unlink(path(projectId));
       await syncDirectory(directory);
@@ -257,22 +260,29 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
       if (error.code === "ENOENT") return [];
       throw error;
     });
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const projectId = name.slice(0, -5);
-      const holder = await load(projectId);
-      if (!holder) continue;
-      if (!await active(holder.runId)) await release(projectId, holder.runId);
-      else pending.set(holder.runId, projectId);
-    }
-    for (const [runId, projectId] of pending) {
-      if (!await active(runId)) { pending.delete(runId); continue; }
-      const wasReady = ready.has(runId);
+    const projects = new Set(pending.values());
+    for (const name of names) if (name.endsWith(".json")) projects.add(name.slice(0, -5));
+    await Promise.all([...projects].map(async projectId => {
       try {
-        await ensure(projectId, runId);
-        if (!wasReady && ready.has(runId)) await deps.resume(runId);
-      } catch (error) { deps.log(`UI testing blocked for ${runId}: ${String(error)}`); }
-    }
+        const holder = await load(projectId);
+        if (holder) {
+          if (!await active(holder.runId)) await release(projectId, holder.runId);
+          else pending.set(holder.runId, projectId);
+        }
+      } catch (error) {
+        deps.log(`UI testing blocked for project ${projectId}: ${String(error)}`);
+        return;
+      }
+      for (const [runId, project] of pending) {
+        if (project !== projectId) continue;
+        try {
+          if (!await active(runId)) { pending.delete(runId); continue; }
+          const wasReady = ready.has(runId);
+          await ensure(projectId, runId);
+          if (!wasReady && ready.has(runId)) await deps.resume(runId);
+        } catch (error) { deps.log(`UI testing blocked for ${runId}: ${String(error)}`); }
+      }
+    }));
   }
   return { ensure, ready: runId => ready.has(runId), release, poll };
 }

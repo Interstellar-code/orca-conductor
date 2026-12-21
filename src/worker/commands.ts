@@ -382,7 +382,7 @@ export class CommandRunner {
     if (exitCode === null && lines.some(line => line.startsWith(`[conductor:cmd:${handle.token}]`) && line.trim() !== `[conductor:cmd:${handle.token}] started`)) {
       throw new Error("Incomplete UI command marker.");
     }
-    if (exitCode === null && !lines.some(line => line.trim() === `[conductor:cmd:${handle.token}] started`)) {
+    if (!incarnation && exitCode === null && !lines.some(line => line.trim() === `[conductor:cmd:${handle.token}] started`)) {
       throw new Error("UI command marker unavailable.");
     }
     return { state: "owned", incarnation: terminal.incarnationId, exitCode } as const;

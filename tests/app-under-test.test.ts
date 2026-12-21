@@ -43,13 +43,15 @@ async function fixture() {
   const journal = new CommandResults(join(dir, "work"), clock, dir);
   const commandRunner = new CommandRunner(adapter, clock, journal);
   const app = { start: "serve", address: "http://localhost:3000", waitSeconds: 2 };
-  const probe = vi.fn(async () => terminals.size > 0);
+  const probe = vi.fn(async (_address: string) => terminals.size > 0);
+  const log = vi.fn();
   const events = new Map<string, unknown>();
   const recordOnce = vi.fn(async (id, event) => { events.set(id, event); return event; });
   const resume = vi.fn();
-  const restart = () => createAppUnderTest({ store, commandRunner, journal, settings: async () => ({ app, root: dir }), probe,
-    eventLog: { recordOnce }, clock, sleep: async ms => advance(ms), closed: async () => false, log: vi.fn(), resume });
-  return { dir, runs, adapter, journal, app, probe, events, advance, restart, service: restart(), resume, terminals };
+  const restart = () => createAppUnderTest({ store, commandRunner, journal,
+    settings: async project => ({ app: project === "p2" && app.address ? { ...app, address: "http://localhost:3001", start: "" } : app, root: dir }),
+    probe, eventLog: { recordOnce }, clock, sleep: async ms => advance(ms), closed: async () => false, log, resume });
+  return { dir, runs, adapter, journal, app, probe, events, advance, restart, service: restart(), resume, terminals, log };
 }
 
 it("retains the owned invocation past its command deadline, recovers and hands over only after confirmed stop", async () => {
@@ -67,7 +69,8 @@ it("retains the owned invocation past its command deadline, recovers and hands o
     claim: { worktree: join(f.dir, "A"), purpose: { type: "app" } } });
   f.runs[0].status = "closed";
   f.adapter.closeTerminal.mockImplementationOnce(async () => {});
-  await expect(again.poll()).rejects.toThrow("unconfirmed");
+  await again.poll();
+  expect(f.log).toHaveBeenCalledWith(expect.stringContaining("unconfirmed"));
   expect(await again.ensure("p", "B")).toMatchObject({ state: "waiting" });
   const recovered = f.restart();
   await recovered.poll();
@@ -107,13 +110,56 @@ it("locks external and unmanaged runs without stopping a responder or blocking a
   expect(f.adapter.closeTerminal).not.toHaveBeenCalled();
 });
 
-it.each(["transport", "malformed", "partial", "missing", "identity", "worktree", "verdict"])("does not adopt or kill an app on %s uncertainty", async reason => {
+it("requires a startup marker on initial adoption", async () => {
+  const f = await fixture();
+  f.adapter.readTerminal.mockResolvedValue(["[conductor:cmd:another] started"]);
+  await expect(f.service.ensure("p", "A")).rejects.toThrow("marker unavailable");
+  expect(f.service.ready("A")).toBe(false);
+  await expect(f.service.release("p", "A")).rejects.toThrow("marker unavailable");
+  expect(f.adapter.closeTerminal).not.toHaveBeenCalled();
+});
+
+it("recovers a noisy verified incarnation after marker eviction and hands off after confirmed stop", async () => {
+  const f = await fixture();
+  await f.service.ensure("p", "A");
+  f.adapter.readTerminal.mockResolvedValueOnce(Array(400).fill("request log"));
+  const again = f.restart();
+  await again.poll();
+  expect(again.ready("A")).toBe(true);
+  f.adapter.readTerminal.mockResolvedValueOnce(Array(400).fill("request log"));
+  f.runs[0].status = "closed";
+  await again.poll();
+  expect(f.terminals.size).toBe(0);
+  expect(await again.ensure("p", "B")).toMatchObject({ state: "ready" });
+});
+
+it.each(["failed stop", "slow probe"])("recovers a second project independently of a %s", async reason => {
+  const f = await fixture();
+  await f.service.ensure("p", "A");
+  await f.service.ensure("p2", "C");
+  let unblock!: () => void;
+  const barrier = new Promise<void>(resolve => { unblock = resolve; });
+  if (reason === "failed stop") {
+    f.runs[0].status = "closed";
+    f.adapter.closeTerminal.mockImplementationOnce(async () => {});
+  } else f.probe.mockImplementation(async address => {
+    if (address.endsWith("3000")) await barrier;
+    return true;
+  });
+  const again = f.restart();
+  const work = again.poll();
+  try { await vi.waitFor(() => expect(f.resume).toHaveBeenCalledWith("C")); }
+  finally { unblock(); await work; }
+  expect(again.ready("C")).toBe(true);
+  expect(await again.ensure("p", "B")).toMatchObject({ state: "waiting", holder: "A" });
+});
+
+it.each(["transport", "malformed", "partial", "identity", "worktree", "verdict"])("does not adopt or kill an app on %s uncertainty", async reason => {
   const f = await fixture();
   await f.service.ensure("p", "A");
   if (reason === "transport") f.adapter.terminalStatus.mockRejectedValue(new Error("unavailable"));
   if (reason === "malformed") f.adapter.readTerminal.mockResolvedValue([null] as unknown as string[]);
   if (reason === "partial") f.adapter.readTerminal.mockImplementation(async id => [`[conductor:cmd:${id}] started`, `[conductor:cmd:${id}] exit `]);
-  if (reason === "missing") f.adapter.readTerminal.mockResolvedValue(["[conductor:cmd:another] started"]);
   if (["identity", "worktree", "verdict"].includes(reason)) f.adapter.terminalStatus.mockImplementation(async handle => ({ handle,
     worktreePath: join(f.dir, reason === "worktree" ? "B" : "A"), incarnationId: reason === "identity" ? "other" : handle,
     verdict: reason === "verdict" ? "unknown" : "live" }));
