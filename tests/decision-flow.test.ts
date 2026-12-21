@@ -65,7 +65,8 @@ async function fixture(scores: number[]) {
       const item = (await items.get(record.itemId))!;
       await save(item.id, { ...item.flow!, pendingEffect: null, block: effect.before.block, awaiting: {
         kind: "decision", code: "decision-sent-to-you", point: "exit", at: visitAt, reason: "Waiting for you",
-      } }, "needs", visitAt);
+      } }, "needs", now);
+      return { reopenedAt: now };
     },
   });
   const deps = { adapter, store, workItems: items, eventLog: events };

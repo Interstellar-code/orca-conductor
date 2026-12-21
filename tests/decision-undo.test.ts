@@ -9,7 +9,7 @@ import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { endRunByOwner } from "../src/worker/approval-actions";
-import { createDecisionLog, type DecisionLogDeps } from "../src/worker/decision-log";
+import { createDecisionLog, jevDigestSection, type DecisionLogDeps } from "../src/worker/decision-log";
 import { createEvidenceStore, createUiCheck } from "../src/worker/evidence";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
@@ -49,12 +49,16 @@ async function fixture() {
     confirmed: true, failures: [], workspaceId: "workspace", worktreePath: root,
   }));
   const reopenAtPoint = vi.fn<NonNullable<DecisionLogDeps["reopenAtPoint"]>>(async (_effect, ctx) => {
-    if (!ctx.record.itemId) return;
-    const current = (await items.get(ctx.record.itemId))!;
-    if (current.flow?.awaiting?.at === ctx.visitAt) return;
-    if (!ctx.save) throw new Error("Missing engine lease");
+    const snapshot = ctx.record.itemId ? await items.routeSnapshot(ctx.record.itemId) : undefined;
+    if (!snapshot?.item.flow || !ctx.save) throw new Error("Missing reopen fixture");
+    const { item: current, revision } = snapshot;
+    const prior = current.visits.find(visit => visit.via === ctx.operationId);
+    if (prior) return { reopenedAt: prior.at };
+    const reopenedAt = iso();
     await ctx.save(current.id, { ...current.flow!, awaiting: { kind: "decision", code: "decision-sent-to-you",
-      point: ctx.record.point, reason: "Waiting for you", at: ctx.visitAt } }, "needs", ctx.visitAt);
+      point: ctx.record.point, reason: "Waiting for you", at: ctx.visitAt } }, "needs", reopenedAt,
+    { expectedRevision: revision, openVisit: { workstream, stage: block, via: ctx.operationId } });
+    return { reopenedAt };
   });
   const transition: NonNullable<DecisionLogDeps["transition"]> = work => items.withFlowLock(work);
   const evidence = createEvidenceStore({ root: dir, clock: () => new Date(time), log: vi.fn() });
@@ -161,6 +165,48 @@ it("reports confirmed-stop residual cleanup separately from an unreadable stop w
     workspaceId: "workspace", worktreePath: f.item.projectPath });
   expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: "exit" } } });
   expect(await f.audits()).toHaveLength(1);
+});
+
+it("counts a non-UI Undo on the durable reopen day after stop delay and a restart before the log journal", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace", title: "QA",
+    mode: "team", now: when }), projectId, itemId: f.item.id });
+  const receipt = f.receipt();
+  if (receipt.effect.kind !== "exit") throw new Error("Missing exit fixture");
+  await worker.record({ ...receipt, effect: { ...receipt.effect, startedRunId: runId } });
+  const admissionAt = new Date(f.clock()).toISOString();
+  f.stopStartedRun.mockResolvedValueOnce({ confirmed: false, failures: [], workspaceId: "workspace", worktreePath: null });
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "pending-not-reopened" });
+
+  const midnight = new Date(2026, 11, 20).toISOString();
+  const reopenedAt = new Date(2026, 11, 20, 0, 1).toISOString();
+  const resumedAt = new Date(2026, 11, 20, 1).toISOString();
+  f.setTime(Date.parse(reopenedAt));
+  closeStartedRun(f, worker);
+  const saveReopen = f.reopenAtPoint.getMockImplementation()!;
+  f.reopenAtPoint.mockImplementationOnce(async (...args) => {
+    await saveReopen(...args);
+    throw new Error("Interrupted after durable reopen, before its log mirror");
+  });
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  expect(await f.audits()).toEqual([]);
+  const reopened = await f.items.get(f.item.id);
+  expect(reopened).toMatchObject({ status: "needs", updatedAt: reopenedAt, flow: { awaiting: { point: "exit", at: admissionAt } } });
+
+  f.setTime(Date.parse(resumedAt));
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted);
+  await restarted.log.resume(projectId);
+  expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(await f.items.get(f.item.id)).toEqual(reopened);
+  expect(await f.audits()).toMatchObject([{ at: reopenedAt, data: { decisionId: receipt.decisionId } }]);
+  expect(await restarted.log.list(query)).toMatchObject({ counts: { decided: 0, undone: 1, undoable: 0 } });
+  const digest = jevDigestSection(restarted.log);
+  expect(await digest.build({ since: new Date(Date.parse(when) - 1).toISOString(), until: midnight }, projectId))
+    .toMatchObject({ counts: { decided: 1, undone: 0 } });
+  expect(await digest.build({ since: midnight, until: resumedAt }, projectId))
+    .toMatchObject({ counts: { decided: 0, undone: 1 } });
 });
 
 it.each([

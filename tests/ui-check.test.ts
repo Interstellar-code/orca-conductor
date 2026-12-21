@@ -140,17 +140,18 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
     return createDecisionLog({ stateRoot: root, clock, projects: async () => [projectId], store, runStore: store, ui: service,
       writer: decisionWriter, audit: decisionWriter, transition: task => workItems.withFlowLock(task), items: workItems,
       reopenAtPoint: async (_effect, { record, save, visitAt }) => {
-        if (!record.itemId) return;
+        if (!record.itemId) throw new Error("Missing linked reopen item");
         const snapshot = (await workItems.routeSnapshot(record.itemId))!;
         const { item, revision, launch } = snapshot;
         const effect = item.flow?.pendingEffect;
         if (!save || !launch || effect?.type !== "start-stage") throw new Error("Missing linked reopen fixture");
-        if (item.visits.at(-1)?.at === visitAt) return;
+        if (item.visits.at(-1)?.at === visitAt) return { reopenedAt: visitAt };
         const freshVisit = `${effect.id}:${visitAt}`;
         await save(item.id, { ...item.flow!, visit: freshVisit, pendingEffect: { ...effect, visit: freshVisit },
           awaiting: { kind: "stage-run", code: "ui-check-waiting", runId: id, at: visitAt, reason: "Waiting for owner" } },
         "working", visitAt, { expectedRevision: revision, openVisit: { workstream: "development", stage: "qa", runId: id },
           launch: { ...launch, visit: freshVisit } });
+        return { reopenedAt: visitAt };
       },
       onChange: () => {}, receipts: { pending: async () => [...pendingReceipts.values()],
         async complete(_projectId, decisionId) { pendingReceipts.delete(decisionId); } },

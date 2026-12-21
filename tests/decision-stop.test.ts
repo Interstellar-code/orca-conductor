@@ -83,6 +83,7 @@ it.each(["verified", "unavailable", "wrong-worktree"] as const)("cleans up only 
     await save(current.id, { ...current.flow!, pendingEffect: null, awaiting: {
       kind: "decision", code: "decision-sent-to-you", point: "exit", at: visitAt, reason: "Waiting for you",
     } }, "needs", visitAt);
+    return { reopenedAt: visitAt };
   });
   const reassign = (id: string) => ({ ...member(id, true), incarnationId: "replacement-incarnation",
     launchedFor: { runId: "RCAFEBABE", leadCreatedAt: at, runCreatedAt: at, launchId: "new-launch" } });
