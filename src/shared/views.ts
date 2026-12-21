@@ -575,9 +575,14 @@ export interface EventsQuery {
   since?: string;
 }
 
+export interface DecisionActivity extends Pick<UndoVerdict, "state" | "reason" | "message"> {
+  decisionId: string;
+  revision: number;
+}
+
 /** One page of factory events, newest first. */
 export interface FactoryEventPage {
-  events: FactoryEvent[];
+  events: (FactoryEvent & { undo?: DecisionActivity })[];
   /** The id to page from next, or null when the page is the last one. */
   nextBefore: string | null;
 }
@@ -715,7 +720,7 @@ export interface ApprovalCard {
     source: string;
     failedStep: number | null;
   } | null;
-  advice: { point: string; answer: string; score: number | null; text: string; note: string | null } | null;
+  advice: { point: string; answer: string; score: number | null; text: string; note: string | null; eventId?: string } | null;
   run: { id: string; leadAgentId: string; team: string | null; round: number; rounds: number; progress: { done: number; total: number } } | null;
   worktreePath: string | null;
   links: ApprovalLink[];

@@ -1,5 +1,7 @@
 import { ApprovalError, approvalControls, digestBrief, selectApprovalCards, summarize } from "../shared/approvals";
 import type { Run } from "../shared/collab";
+import { isJevPoint } from "../shared/jev-points";
+import type { DecisionReads } from "./decision-log";
 import { comingUp } from "../shared/coming-up";
 import { escalationWhy, reworkState } from "../shared/gates";
 import { isCreditRetry, isHeldForOwner } from "../shared/item-flow";
@@ -60,6 +62,7 @@ export interface ApprovalQueueDeps {
   clock(): string;
   last?(): Promise<ApprovalJournalRecord | null>;
   uiCheckCards?: ReturnType<typeof createUiCheck>["uiCheckCards"];
+  adviceFor?: DecisionReads["adviceFor"];
   retryModels?: Pick<ReturnType<typeof createRetryModels>, "limitedLead" | "recommend" | "select">;
 }
 
@@ -206,6 +209,10 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
           where: { workstream, stage, text: workstream ? `${workstream} › ${stage}` : run.title },
           title: `${task.id} · ${task.title}`, summary: source?.summary ?? `${hold.role} finished ${task.id}. Its UI check needs a decision.` });
         card.evidence = source?.evidence ?? null;
+        if (deps.adviceFor) {
+          card.advice = await deps.adviceFor(projectId, { runId: run.id, taskId: task.id, check: hold.check, itemId: item?.id }, "uicheck")
+            .catch(error => { problems.push(`Decision advice: ${String(error)}`); return null; });
+        }
         card.run = { id: run.id, leadAgentId: run.leadAgentId, team: teamName(lead), round: run.round, rounds: run.rounds, progress: runCounts(run).tasks };
         card.worktreePath = item?.flow?.workspacePath ?? lead?.path ?? null;
         if (escalated) card.escalation = { reason: "ui-check-waiting", round: run.round, retry: null, lastFinding: null };
@@ -323,6 +330,12 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
           card.actions = card.actions.map((action) => action.name === "send-back" && item.projectId ? action : {
             ...action, enabled: false, why: gate?.purpose === "plan" && !gate.reviewed ? "The Plan visit has no reviewed provenance." : "The action target could not be resolved.",
           });
+        }
+        const point = card.decision?.point ?? awaiting.point ?? (kind === "plan-gate" ? "plan" : kind === "route" ? "route"
+          : credit ? "stuck" : null);
+        if (projectId && deps.adviceFor && isJevPoint(point) && point !== "uicheck") {
+          card.advice = await deps.adviceFor(projectId, { itemId: item.id }, point)
+            .catch(error => { problems.push(`Decision advice: ${String(error)}`); return null; });
         }
         rows.push({ card, item, gate, route, planRoot: card.worktreePath ?? project?.root ?? null });
       } catch (error) {

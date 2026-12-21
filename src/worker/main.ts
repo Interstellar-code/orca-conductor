@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { toJson } from "../shared/json";
 import { LIMIT_AGENTS } from "../shared/limits";
 import { PLUGIN_MESSAGE_PREFIX } from "../shared/modes";
-import { currentVisit } from "../shared/work-items";
+import { currentVisit, type FactoryEvent } from "../shared/work-items";
 import { adoptLegacyState } from "./adopt-state";
 import { baseName, conductorStateRoot, currentFile, dataDir, legacyDataDirs, otherVersions, socketPath, validateStateFile, validateStorePaths } from "../shared/paths";
 import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../shared/ipc";
@@ -78,6 +78,8 @@ import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
 import { createGithubClient } from "./github";
 import { createJev, type JevDeps } from "./jev";
+import { createDecisionLog, type DecisionReads } from "./decision-log";
+import { resolvePoint } from "../shared/jev";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
 import { createNotifier } from "./notify";
@@ -532,8 +534,30 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
+    const decisionLog = createDecisionLog({
+      stateRoot: root, clock: Date.now, onChange: changed, items: workItems, store, writer: factoryWriter,
+      projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),
+      async readSettings(projectId, point) {
+        const project = await factoryRoot(adapter, { projectId });
+        if (!project.ok) return;
+        const config = await readFactorySettings(project.root);
+        if (!config.ok) return;
+        const { jev } = config.settings;
+        return { enabled: !!jev?.enabled, model: jev?.model ?? "", threshold: point && resolvePoint(point, config.settings).threshold };
+      },
+      async events(projectId, since) {
+        const events: FactoryEvent[] = [];
+        let before: string | undefined;
+        do {
+          const page = await eventLog.list({ scope: { projectId }, since, before, limit: 200 });
+          events.push(...page.events.filter(e => e.action === "gate-approved" || e.action === "shipped"));
+          before = page.nextBefore ?? undefined;
+        } while (before);
+        return events;
+      },
+    });
     const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock,
-      last: gateActions.last, retryModels, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
+      last: gateActions.last, retryModels, adviceFor: decisionLog.adviceFor, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
     const approvalQueue: ApprovalQueueRegistry = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
@@ -620,7 +644,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     const attached = await attachWorker(orca, adapter, store, workItems, eventLog, factoryWriter, root, kickoff, changed, ownSocket, intakeStore, factoryState, routing, engine, factoryActions, approvalQueue, scheduledIntake, projectProblems, () => {
       if (cancelled) throw cancelledError;
     }, roleCommands, { commandResults, manualCommands, storage, commandJournalAvailable: !!commandJournalProof, runCommandProof: commandJournalProof ? runCommandProof : undefined }, stop, workstreamEdits,
-    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, intakePorts);
+    { models, choices, setLimit: (lookup) => { currentLimit = lookup; } }, skillsScan, resolveStageTeam, digester, jev, decisionLog, intakePorts);
     closers.push(attached.stop);
     if (cancelled) throw cancelledError;
     jev.start();
@@ -807,7 +831,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   stop: BoardOwner | undefined, workstreamEdits: ReturnType<typeof createBoardWorkstreamEditApi>,
   modelPorts: { models: OrcaModels; choices(agent: string): Promise<Awaited<ReturnType<typeof modelChoices>>["models"]>; setLimit(lookup: LimitLookup): void },
   skillsScan: NonNullable<ApiDeps["skillsScan"]>, resolveStageTeam: ResolveStageTeam, digester: DigestService,
-  jev: ReturnType<typeof createJev>, intakePorts?: ActivateOptions["intakePorts"]) {
+  jev: ReturnType<typeof createJev>, decisionLog: DecisionReads, intakePorts?: ActivateOptions["intakePorts"]) {
   const { approvals } = kickoff;
   const projectRows = () => factoryProjectRows(orca);
   const listProjects = () => localFactoryProjects(orca);
@@ -1057,7 +1081,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const stopRunCommandsTick = commandJournalAvailable ? engine.onTick("run-command-recovery", () => runCommands.recover()) : () => {};
   const api = createApi({
     adapter, store, workItems, eventLog, overviewHistory, factoryWriter, stateRoot, factoryState, approvals, routing, intake: intakeApi, settings, limits, models: modelPorts.models, skillsScan, runCommands,
-    approvalReads: approvalQueue.reads, resolveStageTeam,
+    approvalReads: approvalQueue.reads, resolveStageTeam, decisionLog,
     jev, retention, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
     problems: () => problems, projectProblems,
@@ -1068,7 +1092,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
     "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
     "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands", "uitest",
-    "capabilityCatalog", "capacity", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
+    "capabilityCatalog", "capacity", "decisions", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
     "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
     "deletePreset", "panelScope", "presets", "proposeRunCommand", "routeTargets", "routing", "runCommandMenu", "runCommandStatus", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
   ] satisfies (keyof Api)[]);

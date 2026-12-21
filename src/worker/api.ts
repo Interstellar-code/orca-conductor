@@ -20,7 +20,7 @@ import { blankTeam, checkTeam, matchPreset, newPresetId, teamTitle, type Preset,
 import type { AppState, ApprovalLookup, ApprovalSelector, ApprovalView, ArchivedRunView, EventsQuery, FactoryEventPage, FactorySettingsView, FlowsView, FlowWriteView, IntakeApi, ItemsQuery, LeadView, PendingBriefView, ProjectSelector, ProjectView, RunDetail, RunListQuery, RunView, StartInput, WorkItemSummary, WorkItemView } from "../shared/views";
 import type { OwnerRouteInput, RoutingFailure, RoutesByProject, RoutingTestView, RoutingView, RouteTargetsView } from "../shared/views";
 import type { FactoryStartHoldView, FactoryStatusResult, WorkItemFlowView } from "../shared/views";
-import type { ApprovalLink, ApprovalsQuery, ApprovalsView } from "../shared/views";
+import type { ApprovalLink, ApprovalsQuery, ApprovalsView, DecisionsQuery } from "../shared/views";
 import type { WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import type { ClearLimitResult, LimitsView, RunFactory, SkillsScan, SkillsView } from "../shared/views";
 import { isWorkItemId } from "../shared/factory-ids";
@@ -80,6 +80,7 @@ import { createOverviewHistory, overviewSweep } from "./board-overview-history";
 import { createBoardRunsApi } from "./board-runs-api";
 import { createDigestReader } from "./digest";
 import type { createJev } from "./jev";
+import type { DecisionReads } from "./decision-log";
 
 export interface ApiDeps {
   /** An agent's state, events first, then a probe of its terminal. */
@@ -99,6 +100,7 @@ export interface ApiDeps {
   intake?: IntakeApi;
   factoryWriter?: FactoryWriter;
   jev?: Pick<ReturnType<typeof createJev>, "status" | "models">;
+  decisionLog?: DecisionReads;
   commandResults?: CommandResults;
   runCommands?: ReturnType<typeof createRunCommands>;
   onCommandTrustLost?: () => void;
@@ -419,11 +421,11 @@ export interface ApprovalReads {
 export function createApprovalReads(
   { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
   options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null>;
-    retryModels?: ApprovalQueueDeps["retryModels"]; uiCheckCards?: ApprovalQueueDeps["uiCheckCards"] } = {},
+    adviceFor?: ApprovalQueueDeps["adviceFor"]; retryModels?: ApprovalQueueDeps["retryModels"]; uiCheckCards?: ApprovalQueueDeps["uiCheckCards"] } = {},
 ): ApprovalReads {
   const queue = createApprovalQueue({
     items: workItems, store, events: eventLog, last: options.last, retryModels: options.retryModels, clock: options.clock ?? (() => new Date().toISOString()),
-    uiCheckCards: options.uiCheckCards,
+    uiCheckCards: options.uiCheckCards, adviceFor: options.adviceFor,
     project: options.project ?? (async (projectId) => {
       const selected = await factoryRoot(adapter, { projectId });
       if (!selected.ok) return null;
@@ -506,7 +508,7 @@ export function createApi(deps: ApiDeps) {
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
   const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
-  const approvalReads = deps.approvalReads ?? createApprovalReads(deps);
+  const approvalReads = deps.approvalReads ?? createApprovalReads(deps, { adviceFor: deps.decisionLog?.adviceFor });
   const orca = adapter.orca;
   const checkSelection = checkTeamSelection.bind(null, orca);
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -1079,6 +1081,10 @@ export function createApi(deps: ApiDeps) {
     proposeRunCommand: runCommands.propose,
     state,
     approvals: approvalReads.read,
+    async decisions(query: DecisionsQuery) {
+      if (!deps.decisionLog) throw new Error("Decision log unavailable.");
+      return deps.decisionLog.list(query);
+    },
     openApprovalLink,
     openWorktree,
     factorySummary: async (selector: ApprovalSelector = {}) => {
@@ -1383,7 +1389,8 @@ export function createApi(deps: ApiDeps) {
       if (itemId !== undefined && typeof itemId !== "string") throw new Error("itemId must be a string.");
       if (runId !== undefined && typeof runId !== "string") throw new Error("runId must be a string.");
       if (kind !== undefined && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
-      return eventLog.list({ limit, before, itemId, runId, kind, scope, since });
+      const page = await eventLog.list({ limit, before, itemId, runId, kind, scope, since });
+      return deps.decisionLog ? deps.decisionLog.projectActivity(page) : page;
     },
     runs: async (query: RunListQuery = {}) => {
       await store.load();

@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
+import type { Run } from "../shared/collab";
+import type { Advice, DecisionActivity, DecisionsPage, DecisionsQuery, DecisionView, FactoryEventPage } from "../shared/views";
+import { itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  appliedReceiptSchema, decisionRecordSchema, decisionText, UNDO_WINDOW_MS, type AppliedReceipt, type DecisionRecord,
+  appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, undoVerdict, UNDO_WINDOW_MS,
+  type AppliedReceipt, type DecisionRecord, type UndoFacts,
 } from "../shared/decision-log";
 import { buildJevRequest } from "../shared/jev";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
@@ -29,10 +34,38 @@ function decisionEvent(receipt: AppliedReceipt): DecisionEvent {
   };
 }
 
+type Point = DecisionRecord["point"];
+type Target = { itemId: string } | { runId: string; taskId: string; check: number; itemId?: string };
+export interface DecisionReads {
+  list(query: DecisionsQuery): Promise<DecisionsPage>;
+  projectActivity(page: FactoryEventPage): Promise<FactoryEventPage>;
+  adviceFor(projectId: string, target: Target, point: Point): Promise<Advice | null>;
+}
+
+const querySchema = z.strictObject({
+  scope: z.union([z.strictObject({ projectId: z.string().min(1) }), z.strictObject({ allProjects: z.literal(true) })]),
+  limit: z.int().positive().max(100).default(20), since: z.iso.datetime({ offset: true }).optional(),
+  before: z.string().min(1).optional(), outcome: z.enum(["advice", "decided", "sent-to-you", "no-answer"]).optional(),
+});
+
+function compare(a: DecisionRecord, b: DecisionRecord) {
+  return Date.parse(b.at) - Date.parse(a.at) || b.commitSequence - a.commitSequence
+    || a.projectId.localeCompare(b.projectId) || a.id.localeCompare(b.id);
+}
+
+function cursor(row: DecisionRecord) {
+  return createHash("sha256").update(JSON.stringify([row.projectId, row.id])).digest("base64url");
+}
+
 export interface DecisionLogDeps {
+  projects?: () => Promise<readonly string[]>;
+  readSettings?: (projectId: string, point?: Point) => Promise<{ enabled: boolean; model: string; threshold?: number } | undefined>;
+  items?: { get(id: string): Promise<WorkItem | null | undefined> };
+  store?: { get(id: string): Run | undefined };
+  events?: (projectId: string, since: string) => Promise<FactoryEvent[]>;
   stateRoot: string;
   clock: () => number;
-  receipts: {
+  receipts?: {
     /** Only committed, not yet acknowledged publications. Never raw model inputs or context. */
     pending(projectId: string): Promise<readonly AppliedReceipt[]>;
     complete(projectId: string, decisionId: string): Promise<void>;
@@ -66,7 +99,7 @@ function safeReceipt(value: AppliedReceipt, projectId: string): AppliedReceipt {
 }
 
 function retain(records: DecisionRecord[], pending: ReadonlySet<string>, now: number) {
-  records.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.commitSequence - a.commitSequence);
+  records.sort(compare);
   return records.filter((row, index) => {
     const age = now - Date.parse(row.at);
     return age < UNDO_WINDOW_MS || row.undo?.state === "doing" || pending.has(row.id)
@@ -74,7 +107,8 @@ function retain(records: DecisionRecord[], pending: ReadonlySet<string>, now: nu
   });
 }
 
-export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange }: DecisionLogDeps) {
+export function createDecisionLog(deps: DecisionLogDeps) {
+  const { stateRoot, clock, receipts, writer, onChange } = deps;
   const dir = resolve(stateRoot, "decisions");
   function path(projectId: string) {
     if (!projectId) throw new Error("invalid project id");
@@ -98,7 +132,7 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
   async function byDecisionId(projectId: string, decisionId: string) {
     const file = path(projectId);
     // Read the outbox first: a handoff between reads can yield both copies, never neither.
-    const pending = await receipts.pending(projectId);
+    const pending = await receipts?.pending(projectId) ?? [];
     const record = (await load(projectId, file)).find(row => row.id === decisionId);
     if (record) return record;
     const receipt = pending.find(row => row.decisionId === decisionId);
@@ -108,6 +142,7 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
   async function publish(projectId: string, decisionId?: string): Promise<DecisionRecord | null> {
     const file = path(projectId);
     const work = async () => {
+      if (!receipts) throw new Error("Decision publication unavailable.");
       const records = await load(projectId, file);
       const pending = await receipts.pending(projectId);
       const selected = decisionId === undefined ? pending : pending.filter(row => row.decisionId === decisionId);
@@ -165,9 +200,150 @@ export function createDecisionLog({ stateRoot, clock, receipts, writer, onChange
     }
   }
 
+  async function projectIds() {
+    if (!deps.projects) throw new Error("Project scope unavailable.");
+    return [...new Set(await deps.projects())];
+  }
+
+  async function settings(projectId: string, point?: Point) {
+    const value = await deps.readSettings?.(projectId, point);
+    return value?.enabled && value.model && value.model !== "rules" ? value : null;
+  }
+
+  async function snapshot(projectId: string) {
+    const pending = await receipts?.pending(projectId) ?? [];
+    const records = await load(projectId, path(projectId));
+    const facts = new Map<DecisionRecord, UndoFacts>();
+    const labels = new Map<DecisionRecord, string>();
+    const items = new Map<string, WorkItem>();
+    const standing: UndoFacts["decisions"][number][] = [];
+    const byId = new Set(records.map(row => row.id));
+    const linked = records.filter(row => row.itemId && row.outcome === "decided");
+    const events = linked.length && deps.events ? await deps.events(projectId, linked[linked.length - 1].at) : [];
+    for (const id of new Set(records.map(row => row.itemId))) {
+      if (!id) continue;
+      const item = await deps.items?.get(id);
+      if (item?.projectId === projectId) items.set(id, item);
+    }
+    for (const row of records) {
+      const item = row.itemId ? items.get(row.itemId) : undefined;
+      const run = row.runId ? deps.store?.get(row.runId) : undefined;
+      labels.set(row, item ? itemLabel(item) : row.itemId ?? run?.title ?? row.runId ?? "");
+      const ledger = row.point === "uicheck" && run?.projectId === projectId ? run.uiLedger : undefined;
+      const resolution = ledger?.resolutions.find(r => r.actor === "jev" && r.decisionId === row.id
+        && r.taskId === row.taskId && r.check === row.check && r.resolutionGeneration === row.resolutionGeneration);
+      const retired = !!ledger?.attempts.some(a => a.taskId === row.taskId && a.check === row.check && a.retired)
+        || !!ledger?.resolutions.some(r => r.taskId === row.taskId && r.check === row.check
+          && r.resolutionGeneration > row.resolutionGeneration!);
+      const reopenedAt = resolution?.undone ? run!.updatedAt : null;
+      const since = Date.parse(row.at);
+      const after = (event: FactoryEvent) => event.itemId === row.itemId && event.projectId === projectId && Date.parse(event.at) > since;
+      facts.set(row, {
+        gone: (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
+        passedGate: !!item && events.some(e => after(e) && e.action === "gate-approved" && e.actor === "user"),
+        shipped: item?.status === "shipped" || item?.status === "ended" || (!!item && events.some(e => after(e) && e.action === "shipped")),
+        pending: ledger?.undo?.decisionId === row.id, retired, reopenedAt, decisions: standing,
+        releases: ledger?.resolutions.filter(r => r.release).map(r => ({ source: { runId: run!.id, taskId: r.taskId, check: r.check } })) ?? [],
+      });
+      if (!retired && !reopenedAt && row.outcome === "decided" && row.undo?.state !== "done") standing.push(row);
+    }
+    for (const receipt of pending) if (!byId.has(receipt.decisionId)) standing.push(receipt);
+    return { records, facts, labels };
+  }
+
+  async function list(query: DecisionsQuery): Promise<DecisionsPage> {
+    const { scope, outcome, limit, before, since } = querySchema.parse(query);
+    const ids = "projectId" in scope ? [scope.projectId] : await projectIds();
+    const projects = await Promise.all(ids.map(async id => ({ ...await snapshot(id), enabled: !!await settings(id) })));
+    const byProject = new Map(ids.map((id, i) => [id, projects[i]]));
+    const records = projects.flatMap(p => p.records).sort(compare);
+    const now = clock();
+    const factsFor = (row: DecisionRecord) => byProject.get(row.projectId)!.facts.get(row)!;
+    const label = (row: DecisionRecord) => byProject.get(row.projectId)!.labels.get(row)!;
+    const start = since ? Date.parse(since) : -Infinity;
+    const matches = records.filter(row => (!outcome || row.outcome === outcome) && Date.parse(row.at) >= start);
+    const offset = before ? matches.findIndex(row => cursor(row) === before) + 1 : 0;
+    if (before && !offset) throw new Error("Invalid before cursor.");
+    const page = matches.slice(offset, offset + limit);
+    const rows = page.map((row): DecisionView => {
+      const { id, revision, projectId, itemId, runId, taskId, point, pointLabel, question, answer, answerText, score, note, outcome, at } = row;
+      return { id, revision, projectId, itemId, runId, taskId, point, pointLabel, question, answer, answerText, score, note, outcome, at,
+        itemLabel: label(row), undo: undoVerdict(row, factsFor(row), now) };
+    });
+    const roundTrips = records.slice(0, 5).map(row => {
+      const { id, at, point, question, answer, score, note, outcome, latencyMs } = row;
+      return { id, at, point, question, answer, score, note, outcome, latencyMs, itemLabel: label(row) };
+    });
+    return { enabled: projects.some(p => p.enabled), rows, total: matches.length, counts: countsFor(records, now, factsFor), roundTrips,
+      nextBefore: offset + limit < matches.length ? cursor(page[page.length - 1]) : null };
+  }
+
+  function activity(row: DecisionRecord, facts: UndoFacts, now: number): DecisionActivity {
+    const { state, reason, message } = undoVerdict(row, facts, now);
+    return { decisionId: row.id, revision: row.revision, state, reason, message };
+  }
+
+  async function undoFor(decisionId: string) {
+    for (const id of await projectIds()) {
+      const { records, facts } = await snapshot(id);
+      const row = records.find(r => r.id === decisionId);
+      if (row) return activity(row, facts.get(row)!, clock());
+    }
+    return null;
+  }
+
+  async function projectActivity(page: FactoryEventPage): Promise<FactoryEventPage> {
+    const now = clock();
+    const projects = new Map<string, Map<string, DecisionActivity>>();
+    for (const event of page.events) {
+      if (event.actor !== "jev" || event.kind !== "decision" || !event.projectId || !event.data?.decisionId) continue;
+      let index = projects.get(event.projectId);
+      if (!index) {
+        const { records, facts } = await snapshot(event.projectId);
+        index = new Map(records.map(row => [row.eventId, activity(row, facts.get(row)!, now)]));
+        projects.set(event.projectId, index);
+      }
+      const undo = index.get(event.id);
+      if (undo?.decisionId === event.data.decisionId) event.undo = undo;
+    }
+    return page;
+  }
+
+  async function adviceFor(projectId: string, target: Target, point: Point): Promise<Advice | null> {
+    const config = await settings(projectId, point);
+    if (!config || (point === "uicheck") !== ("runId" in target)) return null;
+    let since: string;
+    let generation: number | undefined;
+    if ("runId" in target) {
+      const run = deps.store?.get(target.runId);
+      const task = run?.tasks.find(t => t.id === target.taskId);
+      const hold = task?.uiCheck;
+      if (!run || run.projectId !== projectId || run.status !== "active" || run.stop || task?.uiRetiring
+        || !hold || hold.state !== "waiting" || hold.check !== target.check || hold.undoneResolution
+        || (target.itemId && target.itemId !== run.itemId)) return null;
+      since = hold.since;
+      generation = hold.resolutionGeneration;
+    } else {
+      const item = await deps.items?.get(target.itemId);
+      const waiting = item?.flow?.awaiting;
+      if (!item || item.projectId !== projectId || item.status === "shipped" || item.status === "ended"
+        || item.flow?.takenOver || !waiting || (waiting.point && waiting.point !== point)) return null;
+      since = waiting.at;
+    }
+    const row = (await load(projectId, path(projectId))).find(r => r.point === point && r.answer !== null && r.score !== null
+      && (r.outcome === "advice" || r.outcome === "sent-to-you") && Date.parse(r.at) >= Date.parse(since)
+      && ("runId" in target ? r.runId === target.runId && r.taskId === target.taskId && r.check === target.check
+        && r.resolutionGeneration === generation : r.itemId === target.itemId));
+    if (!row || row.answer === null || row.score === null) return null;
+    const { answer, score, note, eventId } = row;
+    const text = row.outcome === "advice" ? row.answerText
+      : `Jev leans ${answer} (${score.toFixed(2)}) but needs ${(config.threshold ?? 0.85).toFixed(2)}`;
+    return { point, answer, score, note, eventId, text };
+  }
+
   return {
     async read(projectId: string) { return load(projectId, path(projectId)); },
-    byDecisionId,
+    byDecisionId, list, adviceFor, undoFor, projectActivity,
     async record({ projectId, decisionId }: AppliedReceipt) {
       if (!decisionId) throw new Error("invalid receipt");
       return publish(projectId, decisionId);

@@ -34,7 +34,7 @@ export const FACTORY_EVENT_ACTIONS = {
     "notify-failed",
     ...EVIDENCE_EVENTS.conductor,
   ],
-  decision: ["decided", "sent-to-you"],
+  decision: ["decided", "sent-to-you", "jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable"],
   command: ["started", "finished", "timed-out", "warned"],
   automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"],
   github: ["labeled", "comment-failed"],
