@@ -34,6 +34,7 @@ export function EvidenceMedia({ runId, media, canOpen, compact }: {
   const [error, setError] = useState<string>();
   const { shots, more } = visibleShots(media);
   const { recording } = media;
+  const clip = recording && canOpen ? t("board.evidence.play", { seconds: recording.seconds }) : null;
   async function open(id: string) {
     if (!canOpen || pending) return;
     setPending(true);
@@ -50,7 +51,9 @@ export function EvidenceMedia({ runId, media, canOpen, compact }: {
     <div className="ev-strip" data-compact={!!compact}>
       {shots.map(item => <Thumb key={`${runId}:${item.id}`} runId={runId} item={item} open={open} disabled={!canOpen || pending} />)}
       {more > 0 && <span className="ev-more muted tiny">+ {screenshots(more)}</span>}
-      {recording && canOpen && <Button size="sm" disabled={pending} onClick={() => void open(recording.id)}>{t("board.evidence.play", { seconds: recording.seconds })}</Button>}
+      {recording && clip && (compact
+        ? <button type="button" className="btn inline-link" disabled={pending} onClick={() => void open(recording.id)}>{clip}</button>
+        : <Button size="sm" disabled={pending} onClick={() => void open(recording.id)}>{clip}</Button>)}
     </div>
     {canOpen === false && (shots.length > 0 || recording) && <span className="tiny muted">{t("board.evidence.unavailable")}</span>}
     {pending && <span className="tiny muted" role="status">{t("board.evidence.opening")}</span>}

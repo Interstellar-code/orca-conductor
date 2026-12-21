@@ -124,7 +124,7 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
             <span className="tiny muted">{t("board.evidence.handoff")}</span>
             <div className="row wrap">
               {links}
-              {card.actions.map(action => <span className="stack" key={action.name}>
+              {card.actions.slice().sort((a, b) => Number(a.name === "approve") - Number(b.name === "approve")).map(action => <span className="stack" key={action.name}>
                 <Button size="sm" variant={action.name === "approve" ? "primary" : undefined}
                   disabled={openingPanel || !action.enabled} onClick={() => void openPanel()}>{action.label}</Button>
                 {!action.enabled && action.why && <span className="tiny muted">{action.why}</span>}
