@@ -6,6 +6,7 @@ export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
 export const HIDDEN_ACTIVITY_ACTIONS = {
   "approval-requested": true, "approval-granted": true, "approval-undone": true, "approval-revoked": true,
   "approval-used": true, "approval-refused": true, "approval-expired": true, held: true,
+  "app-started": true, "app-stopped": true, "app-failed": true, "evidence-added": true,
 } as const;
 
 const itemFirst: Partial<Record<FactoryEventKind, readonly string[]>> = {
