@@ -1,0 +1,20 @@
+- dialog "Jev API connection":
+  - heading "Jev API connection" [level=3]
+  - status:
+    - strong: Not connected
+    - text: No key saved Decisions disabled
+  - text: No model list API key
+  - textbox "API key"
+  - text: Kept in the macOS keychain, never written to .conductor/factory.json.
+  - button "Save key"
+  - button "Refresh models" [disabled]
+  - text: Default model
+  - combobox "Default model" [disabled]:
+    - option "Select a model" [disabled] [selected]
+  - button "Test connection" [disabled]
+  - text: Use Jev for decisions
+  - switch "Use Jev for decisions" [disabled]
+  - text: Select a published model, confirm it in the sidebar and test the saved model before enabling decisions.
+  - button "Disconnect" [disabled]
+  - paragraph: Only the question and the listed fields leave this Mac.
+  - button "Done"

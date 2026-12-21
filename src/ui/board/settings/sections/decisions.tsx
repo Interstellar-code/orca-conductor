@@ -8,7 +8,7 @@ import { DecisionTable } from "./decisions/table";
 import type { SettingsSectionProps } from "./index";
 
 export function Decisions(props: SettingsSectionProps) {
-  const { status, live, loading, error, retry } = useJev(props.projectId);
+  const { status, live, loading, error, retry } = useJev(props.projectId, props.readOnly ? null : props.settings);
   const catalog = useModels(status);
   const [open, setOpen] = useState(false);
   const disabled = props.disabled || !!props.readOnly;

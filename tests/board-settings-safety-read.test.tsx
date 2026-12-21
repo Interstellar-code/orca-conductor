@@ -25,14 +25,13 @@ describe("read-only safety settings", () => {
     settings.decisions.route = { fallback: "hold" };
     settings.decisions.rolestart = { fallback: "hold" };
     const html = renderToStaticMarkup(<Decisions {...props(settings)} />);
-    expect(html.match(/<th scope="row">/g)).toHaveLength(11);
-    expect(html).toContain("Inbox routing");
-    expect(html).toContain("Role start");
+    expect([...html.matchAll(/<th scope="row">([^<]+)/g)].map(match => match[1])).toEqual([
+      "Inbox routing", "Duplicate check", "Plan check", "Stage exit", "Command check", "UI check",
+      "Docs check", "Role start", "Stuck or out of credits", "Plan advice", "Review verdict",
+    ]);
+    expect(html).not.toMatch(/<select[^>]*aria-label="(?:Plan advice|Review verdict)"/);
     expect(html).toContain('value="&quot;hold&quot;" selected');
     expect(html).not.toContain("Injection screen");
-    expect(html).toContain("Duplicate check");
-    expect(html).toContain("Plan advice");
-    expect(html).toContain("Review verdict");
     expect(html).not.toContain("Approvals order");
     expect(html).toContain('<th scope="row">Stuck or out of credits');
     expect(html).toMatch(/<button[^>]*>Settings › Agents →<\/button>/);

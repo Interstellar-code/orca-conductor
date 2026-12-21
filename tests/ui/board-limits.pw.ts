@@ -278,6 +278,8 @@ test.describe("F16.3 board", () => {
       if (scenario === "decisions-stuck") {
         await expect(decisions.getByText("A member or the lead hits a usage limit")).toBeVisible();
         await expect(decisions.getByText("The Agents policy decides first")).toBeVisible();
+        await expect(decisions.getByText(/^Decisions are off/)).toBeVisible();
+        await expect(decisions.getByRole("columnheader", { name: /Mode|Sure at/ })).toHaveCount(0);
         await expect(decisions.getByRole("button", { name: "Settings › Agents →" })).toBeVisible();
         await expect(point.locator("option")).toHaveText(["Escalate to you", "Hold the item for you"]);
         await point.selectOption({ label: "Hold the item for you" });

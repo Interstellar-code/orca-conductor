@@ -1,0 +1,11 @@
+- dialog "Jev API connection":
+  - heading "Jev API connection" [level=3]
+  - status:
+    - strong: Not connected
+    - text: No key saved Decisions disabled
+  - text: No model list
+  - paragraph: "Setup unavailable: Orca does not yet verify the owner for this action."
+  - paragraph: Open the Conductor sidebar to check status. Setup is unavailable there too.
+  - button "Open Conductor sidebar"
+  - paragraph: Only the question and the listed fields leave this Mac.
+  - button "Done"

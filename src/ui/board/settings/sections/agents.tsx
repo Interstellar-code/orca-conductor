@@ -59,7 +59,7 @@ function useAgentModels(): ModelLists {
   return models;
 }
 
-export function Agents({ projectId, settings, decisions, draft, disabled, go }: SettingsSectionProps) {
+export function Agents({ projectId, settings, decisions, draft, disabled, go, readOnly }: SettingsSectionProps) {
   const agentDraft = agentsDraft(settings, draft);
   const limitsRead = useContext(BoardLimitsContext)?.value;
   const limits = limitsRead?.kind === "ready" ? limitsRead.limits : null;
@@ -96,7 +96,7 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go }: 
   const policy = (agentDraft.read(policyPath) ?? settings.onLimit.policy) as FactorySettings["onLimit"]["policy"];
   const title = t("board.settings.agents.title");
   const stuck = decisions.find(({ id }) => id === "stuck");
-  const { live } = useJev(projectId);
+  const { live } = useJev(projectId, readOnly ? null : settings);
   const rule = live && stuck ? resolvePoint("stuck", settings) : null;
   const stuckPath = ["decisions", "stuck", "fallback"];
   return <section className="bs-agents" aria-label={title}>

@@ -32,9 +32,10 @@ export async function jevHost(root: string, scenario: JevScenario, verified: boo
     if (!view.ok) throw new Error(view.error.message);
     return view.settings.jev ?? {};
   }
-  if (status.model) {
-    const seed = await updateFactorySettings(root, current => ({ ...current, decisions,
-      jev: { enabled: status.enabled, model: status.model } }), { withJevModelSelection: selection });
+  if (status.model || scenario === "decisions-sheet") {
+    const seed = await updateFactorySettings(root, current => status.model ? { ...current, decisions,
+      jev: { enabled: status.enabled, model: status.model } } : { ...current, decisions: { stuck: { mode: "off" } } },
+    { withJevModelSelection: selection });
     if (!seed.ok) throw new Error(seed.error.message);
   }
   function respond(action: () => JevOwnerReply | Promise<JevOwnerReply>) {
