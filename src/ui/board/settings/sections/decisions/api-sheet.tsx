@@ -85,10 +85,11 @@ export function DashboardSetup({ projectId, propose, close }: {
     {error && <p role="alert">{t("board.jev.error")} <Button size="sm" onClick={retry}>{t("board.jev.retry")}</Button></p>}
     {!status && !error && <p role="status">{t("board.jev.loading")}</p>}
     {status && status.blocked !== "state" && <>
-      <label>{t("board.jev.key")}<input className="bs-input" type="password" autoComplete="off" ref={key} disabled={blocked} /></label>
+      <label>{t("board.jev.key")}<input className="bs-input" type="password" autoComplete="off" required pattern=".*\S.*" ref={key} disabled={blocked} /></label>
       <small>{t("board.jev.keyHint")}</small>
       <div><Button size="sm" disabled={blocked} onClick={() => {
         const field = key.current!;
+        if (!field.reportValidity()) return;
         const request = jevSetKey(projectId, field.value);
         field.value = "";
         void run("key", request);
@@ -112,8 +113,8 @@ export function DashboardSetup({ projectId, propose, close }: {
       {feedback("test")}
       <div className="row"><b className="grow">{t("board.jev.switch")}</b>
         <button type="button" className="bs-switch" role="switch" aria-label={t("board.jev.switch")} aria-checked={status.enabled}
-          disabled={blocked || !canEnable} onClick={() => void review("switch", [{ path: ["jev", "enabled"], value: !status.enabled }])} /></div>
-      {!canEnable && <small>{t("board.jev.switchHint")}</small>}
+          disabled={blocked || (!status.enabled && !canEnable)} onClick={() => void review("switch", [{ path: ["jev", "enabled"], value: !status.enabled }])} /></div>
+      {!status.enabled && !canEnable && <small>{t("board.jev.switchHint")}</small>}
       {refused === "switch" && <p role="alert">{t("board.settings.decisions.patchFailed")}</p>}
       {pending === "review" && <p role="status">{t("board.jev.review")}</p>}
       {status.blocked && <Button size="sm" disabled={!!pending} onClick={() => void run("recover", jevRecover(projectId, status.generation))}>{t("board.jev.recover")}</Button>}

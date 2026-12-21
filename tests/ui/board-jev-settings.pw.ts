@@ -217,6 +217,89 @@ for (const scenario of jevScenarios) for (const theme of ["dark", "light"] as co
   });
 }
 
+async function burst(page: Page) {
+  await page.evaluate(() => {
+    const frame = window as unknown as { __boardFixture: { changed(): void } };
+    for (let i = 0; i < 50; i++) frame.__boardFixture.changed();
+  });
+}
+
+test("unrelated run changes preserve live controls, the open connection dialog and keyboard focus", async ({ page, context }) => {
+  const board = await context.newPage();
+  const scenario = "decisions-connected";
+  const env = await bind(page, scenario, false, undefined, board);
+  const reads = async () => (await requests(board)).filter(call => call.name === "api.jevStatus").length;
+  try {
+    await openBoardPage(board, { scenario });
+    const mode = board.getByLabel("Inbox routing Mode");
+    await expect(mode).toHaveValue('"decide"');
+    const original = await mode.elementHandle();
+    await button(board, setup).click();
+    const done = button(board, "Done");
+    await done.focus();
+    env.holdStatus();
+    await burst(board);
+    await expect.poll(reads).toBe(2);
+    await expect(done).toBeFocused();
+    expect(await original.evaluate(node => node.isConnected)).toBe(true);
+    env.resumeStatus();
+    await expect.poll(async () => (await requests(board)).filter(call => call.name === "api.jevModels").length).toBe(2);
+    expect(await original.evaluate(node => node.isConnected)).toBe(true);
+    await expect(done).toBeFocused();
+    expect(await reads()).toBeLessThanOrEqual(3);
+  } finally { await env.close(); }
+});
+
+test("blank keys never leave the field and unrelated changes preserve typing in the verified panel", async ({ page }) => {
+  const scenario = "decisions-sheet";
+  const env = await bind(page, scenario, true);
+  try {
+    await openBoardPage(page, { scenario, params: { jevDashboard: "1" } });
+    await button(page, setup).click();
+    const input = page.getByLabel("API key");
+    for (const blank of ["", "   "]) {
+      await input.fill(blank);
+      await button(page, "Save key").click();
+      await expect(input).toBeFocused();
+      expect(await input.evaluate(node => node.matches(":invalid"))).toBe(true);
+    }
+    await input.fill(key);
+    const original = await input.elementHandle();
+    await burst(page);
+    await expect.poll(async () => (await requests(page)).filter(call => call.name === "api.jevModels").length).toBe(2);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(key);
+    expect(await original.evaluate(node => node.isConnected)).toBe(true);
+    const calls = await requests(page);
+    expect(calls.filter(call => call.name === "api.jevStatus").length).toBeLessThanOrEqual(3);
+    expect(calls.filter(call => call.name === "api.jevSetKey")).toEqual([]);
+  } finally { await env.close(); }
+});
+
+for (const reason of ["expired", "failed"] as const) test(`a ${reason} proof allows disable but never re-enable`, async ({ page, context }) => {
+  const board = await context.newPage();
+  const sidebar = await context.newPage();
+  const scenario = "decisions-connected";
+  const env = await bind(page, scenario, true, sidebar, board);
+  try {
+    env.host.lapse(reason);
+    await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
+    await openBoardPage(board, { scenario });
+    await openBoardPage(page, { scenario, params: { jevDashboard: "1" } });
+    await button(page, setup).click();
+    const toggle = sheet(page).getByRole("switch");
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    const review = sidebar.getByRole("region", { name: "Review settings change" });
+    await expect(review).toContainText("Off");
+    await review.getByRole("button", { name: "Confirm save" }).click();
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeDisabled();
+    expect(await env.host.review.settings()).toMatchObject({ settings: { jev: { enabled: false, model: "jev-1.14.0" } } });
+  } finally { await env.close(); }
+});
+
 test("verified dashboard distinguishes key failures and a missing Activity event from a failed action", async ({ page }) => {
   const scenario = "decisions-sheet";
   const env = await bind(page, scenario, true);

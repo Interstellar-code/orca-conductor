@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FactorySettings } from "../../../shared/factory-settings";
-import { onChanged } from "../../orca";
+import { onSidebarChanged } from "../../panel/changed";
 import { jevStatus, type JevStatus } from "./data";
 import { jevLive } from "./model";
 
@@ -12,9 +12,8 @@ interface Read {
 export function useJev(projectId: string | undefined, settings?: FactorySettings | null) {
   const [read, setRead] = useState<Read>();
   const latest = useRef(0);
-  const retry = useCallback(() => {
+  const refresh = useCallback(() => {
     const request = ++latest.current;
-    setRead(undefined);
     if (!projectId) return;
     void jevStatus(projectId).then(reply => {
       if (request === latest.current) setRead({ projectId, status: "kind" in reply ? null : reply });
@@ -23,11 +22,16 @@ export function useJev(projectId: string | undefined, settings?: FactorySettings
     });
   }, [projectId]);
 
+  const retry = useCallback(() => {
+    setRead(undefined);
+    refresh();
+  }, [refresh]);
+
   useEffect(() => {
-    const unsubscribe = onChanged(retry);
+    const unsubscribe = onSidebarChanged(refresh);
     retry();
     return () => { latest.current++; unsubscribe(); };
-  }, [retry]);
+  }, [refresh, retry]);
 
   const current = read && read.projectId === projectId ? read.status : undefined;
   // Settings coalesces changes, while a connection change invalidates live controls immediately.

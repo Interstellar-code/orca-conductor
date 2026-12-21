@@ -83,6 +83,10 @@ export async function jevHost(root: string, scenario: JevScenario, verified: boo
   return {
     review,
     replyOnce(reply: JevOwnerReply) { next = reply; },
+    lapse(reason: "expired" | "failed") {
+      if (reason === "expired") freshness = "expired";
+      else tests.clear();
+    },
     async request(name: string, input: unknown, surface: "board" | "dashboard") {
       if (name === "api.jevModels") return { kind: "models", names: catalog, freshness };
       if (name === "api.jevStatus") {
