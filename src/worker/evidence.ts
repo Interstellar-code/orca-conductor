@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { addPost, rejectTask, releaseClaims, taskOf, type BoardTask, type Run } from "../shared/collab";
 import { commandTimedOut } from "../shared/command-block";
 import { resolveDecision } from "../shared/decision-fallbacks";
-import { uiCheckRule, uiLedger, type UiAttempt, type UiCheck, type UiEventIntent, type UiHandoff, type UiResolution, type UiSource } from "../shared/evidence";
+import { uiCheckRule, uiLedger, uiRevision, type UiAttempt, type UiCheck, type UiEventIntent, type UiHandoff, type UiResolution, type UiSource } from "../shared/evidence";
 import { resolveCommand, resolveM6Settings, type FactorySettings } from "../shared/factory-settings";
 import { offeredTesters, testerKind } from "../shared/uitest";
 import { reconcileUiReceipt, stopUiReceipt, uiContext, uiReceiptSchema, type AppUnderTest, type UiCommands, type UiReceipt } from "./app-under-test";
@@ -18,7 +18,8 @@ import { z } from "zod";
 import { checkEvidenceFile, evidenceInput, RECORDING_AVAILABLE, RECORDING_MAX_BYTES, RUN_MAX_BYTES, RUN_MAX_ITEMS, type EvidenceView } from "../shared/evidence";
 import type { Role } from "../shared/team";
 import { testerSource, type UiTestSettings } from "../shared/uitest";
-import { REOPEN_RUN_ID } from "../shared/work-items";
+import { currentVisit, REOPEN_RUN_ID } from "../shared/work-items";
+import type { WorkItems } from "./work-items";
 import { writeAtomic } from "./atomic-write";
 
 const execute = promisify(execFile);
@@ -243,6 +244,7 @@ interface UiDeps extends UiCommands {
   settings(projectId: string): Promise<{ root: string; settings: FactorySettings }>;
   advance(runId: string): Promise<void>;
   askDecision?(input: UiDecisionInput): Promise<Decision>;
+  workItems?: Pick<WorkItems, "withFlowLock" | "get">;
   /** The engine rechecks the visit under its lease and consumes idempotently by operationId. */
   handoff?(runId: string, grant: UiHandoff): Promise<void>;
   log(message: string): void;
@@ -257,7 +259,6 @@ export interface OwnerUiVerdict {
 }
 const matches = (source: Pick<UiSource, "taskId" | "check">) =>
   (row: Pick<UiSource, "taskId" | "check">) => row.taskId === source.taskId && row.check === source.check;
-const revision = (runId: string, taskId: string, hold: UiCheck) => `${runId}:${taskId}:${hold.check}:${hold.resolutionGeneration + 1}:${hold.evidenceCount}`;
 const answered = "This check was already answered.";
 
 function replaceTask(run: Run, task: BoardTask): Run {
@@ -320,8 +321,8 @@ export function createUiCheck(deps: UiDeps) {
       }
       const task = openCheck(run, source);
       const hold = task?.uiCheck;
-      if (!task || !hold || (answer.actor === "user" ? hold.effective !== "send-to-owner"
-        || expectedRevision !== revision(runId, task.id, hold) : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
+      if (!task || !hold || (answer.actor === "user" ? (hold.effective !== "send-to-owner" && hold.effective !== "escalate")
+        || expectedRevision !== uiRevision(runId, task.id, hold) : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
       const rows = await items(runId, source);
       if (answer.actor === "conductor" && rows.some(row => row.failed)) return run;
       const at = now();
@@ -346,7 +347,10 @@ export function createUiCheck(deps: UiDeps) {
           text: feedback, to: [hold.role], files: [] }, at).run;
       }
       committed = true;
-      return { ...next, updatedAt: at, uiLedger: { ...ledger, resolutions: [...ledger.resolutions, resolution], outbox: [...ledger.outbox, intent] } };
+      next = addPost(next, { author: "plugin", agentId: "plugin", kind: "note",
+        text: `${task.id}: ${text}.`, to: ["lead"], files: [] }, at).run;
+      return { ...next, updatedAt: at, uiLedger: { ...ledger, syncAwaiting: !!run.itemId,
+        resolutions: [...ledger.resolutions, resolution], outbox: [...ledger.outbox, intent] } };
     });
     const resolution = saved.uiLedger?.resolutions.find(row => row.operationId === answer.operationId);
     if (committed) await deps.advance(runId);
@@ -484,8 +488,9 @@ export function createUiCheck(deps: UiDeps) {
       const live = openCheck(current, key);
       if (!live?.uiCheck || live.uiCheck.effective) return current;
       const next = replaceTask(current, { ...live, uiCheck: { ...live.uiCheck, effective } });
-      if (effective !== "send-to-owner") return next;
-      const ledger = uiLedger(next);
+      if (effective === "hold") return next;
+      const ledger = { ...uiLedger(next), syncAwaiting: !!run.itemId };
+      if (effective === "escalate") return { ...next, uiLedger: ledger };
       const intent: UiEventIntent = { operationId: `waiting:${operationId}`, at: now(), event: { projectId, runId: run.id,
         itemId: run.itemId, kind: "conductor", actor: "conductor", action: "ui-check-waiting", text: "UI check waits for you", data: key } };
       return { ...next, uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
@@ -507,7 +512,7 @@ export function createUiCheck(deps: UiDeps) {
         const failedStep = view?.failedStep ?? null;
         if (store.get(run.id)?.tasks.find(row => row.id === task.id) !== task) continue;
         cards.push({ id: `ui-check:${run.id}:${task.id}:${check}`, runId: run.id, taskId: task.id, itemId: run.itemId ?? null,
-          role, check, since, revision: revision(run.id, task.id, hold), evidence: view, failedStep,
+          role, check, since, revision: uiRevision(run.id, task.id, hold), evidence: view, failedStep,
           summary: `${role} finished ${task.id} and its UI check ${failedStep === null ? "needs a look." : "found a failed step."}` });
       }
     }
@@ -615,10 +620,39 @@ export function createUiCheck(deps: UiDeps) {
         uiAssignment: { ...assignment, binding, generation: (task.uiAssignment?.generation ?? assignment.generation) + 1, addOnly: true },
         uiCheck: { ...original.uiCheck!, state: "waiting", effective: "send-to-owner", resolutionGeneration: target.resolutionGeneration,
           undoneResolution: { decisionId: undo.decisionId, resolutionGeneration: target.resolutionGeneration } } };
-      return { ...replaceTask(run, restored), uiLedger: { ...ledger, undo: undefined,
+      return { ...replaceTask(run, restored), uiLedger: { ...ledger, undo: undefined, syncAwaiting: !!run.itemId,
         resolutions: ledger.resolutions.map(row => row === target ? { ...row, undone: operationId } : row) } };
     });
     if (!saved.uiLedger?.resolutions.some(row => row.undone === operationId)) throw new Error("UI Undo not committed.");
+  }
+
+  async function syncAwaiting(runId: string) {
+    const work = deps.workItems;
+    if (!work || !store.get(runId)?.uiLedger?.syncAwaiting) return;
+    await work.withFlowLock(async save => {
+      await store.mutate(runId, async run => {
+        if (!run.uiLedger?.syncAwaiting || !run.itemId) return run;
+        const item = await work.get(run.itemId);
+        const visit = item && currentVisit(item);
+        const flow = item?.flow;
+        const previous = flow?.awaiting;
+        if (item && flow && !flow.takenOver && visit?.runId === runId && item.projectId === project(run)
+          && (!run.factoryVisit || (visit.at === run.factoryVisit.visitAt && visit.stage === run.factoryVisit.blockId))
+          && (previous?.code === "stage-run" || previous?.code === "ui-check-waiting")) {
+          const holds = run.tasks.filter(task => !task.uiRetiring && task.uiCheck?.state === "waiting");
+          const escalated = holds.find(task => task.uiCheck?.effective === "escalate");
+          const task = escalated ?? holds.find(task => task.uiCheck?.effective === "send-to-owner");
+          const at = now();
+          if (task || previous.code === "ui-check-waiting") {
+            const awaiting = task ? { ...previous, kind: escalated ? "escalation" as const : "stage-run" as const,
+              code: "ui-check-waiting" as const, runId, at: task.uiCheck!.since }
+              : { ...previous, kind: "stage-run" as const, code: "stage-run" as const, at: visit.at };
+            await save(item.id, { ...flow, awaiting }, escalated ? "escalated" : "working", at);
+          }
+        }
+        return { ...run, uiLedger: { ...run.uiLedger, syncAwaiting: false } };
+      }, { trace: false });
+    });
   }
 
   async function drain(runId: string) {
@@ -648,6 +682,7 @@ export function createUiCheck(deps: UiDeps) {
         if (hold?.state === "waiting" && !task.uiRetiring && !hold.effective && !hold.undoneResolution) await evaluate(run, task, hold);
       }
     }
+    await syncAwaiting(runId);
     await flush(runId);
   }
 
@@ -661,7 +696,8 @@ export function createUiCheck(deps: UiDeps) {
   function schedule(runId: string, ms = 0) {
     if (stopped || timers.has(runId) || running.has(runId)) return;
     const run = store.get(runId);
-    if (!run || (!run.uiLedger?.outbox.length && !run.uiLedger?.undo && !(run.status === "active" && !run.stop
+    if (!run || (!run.uiLedger?.outbox.length && !run.uiLedger?.undo && !(deps.workItems && run.uiLedger?.syncAwaiting)
+      && !(run.status === "active" && !run.stop
       && run.tasks.some(task => task.uiCheck?.state === "waiting" && !task.uiCheck.effective))
       && !(deps.handoff && run.uiLedger?.handoffs?.some(intent => !intent.delivered))
       && !run.uiLedger?.attempts.some(row => row.receipt && !row.cleaned))) return;

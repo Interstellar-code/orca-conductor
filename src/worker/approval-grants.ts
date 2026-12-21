@@ -13,7 +13,8 @@ import type { RouteOutcome } from "../shared/routing";
 import type { ApprovalResult, ApprovalSelector, ApprovalView, GrantRequestView, OwnerResult, ProjectSelector, RouteTargetsView } from "../shared/views";
 import type { OrcaAdapter } from "./adapter";
 import type { ApprovalReads } from "./api";
-import { ApprovalActionRefused, approvalFailure, prepareGateAction, requireApprovalAction, type ApprovalActions, type PreparedGateAction } from "./approval-actions";
+import { ApprovalActionRefused, approvalFailure, prepareGateAction, prepareUiAction, requireApprovalAction, type ApprovalActions, type PreparedGateAction } from "./approval-actions";
+import type { createUiCheck } from "./evidence";
 import { prepareOwnerAction, type ApprovalOwnerActions, type PreparedOwnerAction } from "./approval-owner-actions";
 import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
 import type { ApprovalService } from "./approvals";
@@ -138,6 +139,7 @@ type InjectedAction<K extends EffectName> = {
 export type FactoryOwnerActions = { [K in FactoryEffectName]: InjectedAction<K> };
 
 export interface ApprovalQueueRegistry {
+  ui?: { panelOnly: true } & Pick<ReturnType<typeof createUiCheck>, "uiCheckCards" | "resolveUiCheck">;
   reads: ApprovalReads;
   gates: ApprovalActions;
   items: ApprovalOwnerActions;
@@ -541,7 +543,7 @@ export class OwnerRegistry {
         const panel = via === "panel" ? routeAction.safeParse(raw) : null;
         if (command?.success || panel?.success) return this.prepareIntakeRoute(command?.data, panel?.data);
       }
-      return this.prepareQueue(action, raw);
+      return this.prepareQueue(action, raw, via);
     }
     if ((via === "cli" || this.deps.queue) && rawGateAction(action)) {
       throw new ApprovalError("GRANT_FORBIDDEN");
@@ -680,7 +682,7 @@ export class OwnerRegistry {
     return this.preparedQueueAction("routeCard", payload, source?.card.title ?? snapshot.item.title, await this.deps.queue!.journal.operationId());
   }
 
-  private async prepareQueue(action: QueueActionName, raw: unknown): Promise<PreparedAction> {
+  private async prepareQueue(action: QueueActionName, raw: unknown, via: ApprovalPrincipal["via"]): Promise<PreparedAction> {
     const queue = this.deps.queue!;
     const parsed = queueSchemas[action].safeParse(raw);
     if (!parsed.success) throw new ApprovalActionRefused("unsupported", "Review the card and submit a valid owner request.");
@@ -700,6 +702,15 @@ export class OwnerRegistry {
       const ref = { cardId, revision };
       const source = await queue.reads.resolve(selector, cardId);
       target = source?.card.title ?? cardId;
+      if (source && "ui" in source) {
+        if (via !== "panel" || !queue.ui?.panelOnly || (action !== "approveCard" && action !== "sendBackCard")) {
+          throw new ApprovalError("GRANT_FORBIDDEN");
+        }
+        const note = action === "sendBackCard" ? (input as z.output<typeof queueSchemas.sendBackCard>).note : "";
+        const perform = prepareUiAction(source, ref, action === "approveCard" ? "approve" : "send-back", note, operationId, queue.ui);
+        return { action, operationId, projectId: source.card.project.id!, target, queueAction: true, perform,
+          detail: canonicalJson({ operationId, ...ref, action, note }) };
+      }
       switch (action) {
         case "approveCard": payload = prepareGateAction(source, ref, "approve"); break;
         case "sendBackCard": payload = prepareGateAction(source, ref, "send-back", (input as z.output<typeof queueSchemas.sendBackCard>).note); break;

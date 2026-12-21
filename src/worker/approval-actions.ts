@@ -8,6 +8,7 @@ import type { ApprovalJournal, ApprovalJournalEntry, ApprovalJournalRecord } fro
 import { canUndoGate } from "./gates";
 import type { Store } from "./store";
 import type { GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
+import type { createUiCheck } from "./evidence";
 
 export interface ApprovalOwnerOperation {
   projectId: string;
@@ -33,6 +34,20 @@ export function requireApprovalAction(source: ApprovalSource | null, revision: s
   const action = source.card.actions.find((action) => action.name === name);
   if (!action?.enabled) throw new ApprovalActionRefused("unsupported", action?.why ?? "This action is not available on the card.");
   return source;
+}
+
+export function prepareUiAction(source: Extract<ApprovalSource, { ui: unknown }>, ref: ApprovalCardRef,
+  name: "approve" | "send-back", note: string, operationId: string, service: Pick<ReturnType<typeof createUiCheck>, "resolveUiCheck">) {
+  requireApprovalAction(source, ref.revision, name);
+  if (!source.card.project.id || source.card.id !== ref.cardId) throw new ApprovalActionRefused("stale", "Review the UI check again.");
+  if (name === "send-back" && !note.trim()) throw new ApprovalActionRefused("note-required", "Add a note for the team.");
+  const verdict = name === "approve" ? "pass" as const : "send-back" as const;
+  const input = { ...source.ui, expectedRevision: ref.revision, operationId, note, verdict };
+  return async (principal: ApprovalPrincipal): Promise<ApprovalResult> => {
+    if (principal.type !== "owner" || principal.via !== "panel") throw new ApprovalError("GRANT_FORBIDDEN");
+    await service.resolveUiCheck(input);
+    return { ok: true, message: verdict === "pass" ? "UI check passed" : "UI check sent back to the team", last: null };
+  };
 }
 
 export function approvalFailure(error: unknown, undo = false): Extract<ApprovalResult, { ok: false }> {

@@ -419,10 +419,11 @@ export interface ApprovalReads {
 export function createApprovalReads(
   { adapter, store, workItems, eventLog, routing }: Pick<ApiDeps, "adapter" | "store" | "workItems" | "eventLog" | "routing">,
   options: { project?: ApprovalQueueDeps["project"]; clock?: () => string; last?: () => Promise<ApprovalJournalRecord | null>;
-    retryModels?: ApprovalQueueDeps["retryModels"] } = {},
+    retryModels?: ApprovalQueueDeps["retryModels"]; uiCheckCards?: ApprovalQueueDeps["uiCheckCards"] } = {},
 ): ApprovalReads {
   const queue = createApprovalQueue({
     items: workItems, store, events: eventLog, last: options.last, retryModels: options.retryModels, clock: options.clock ?? (() => new Date().toISOString()),
+    uiCheckCards: options.uiCheckCards,
     project: options.project ?? (async (projectId) => {
       const selected = await factoryRoot(adapter, { projectId });
       if (!selected.ok) return null;
@@ -1043,6 +1044,7 @@ export function createApi(deps: ApiDeps) {
       if (card.revision !== revision) return { ok: false, error: "stale", message: "This approval card changed. Review it again." };
       if (!card.links.some((link) => link.kind === kind)) return { ok: false, error: "unsupported", message: "This link is not available on the card." };
       if (kind === "item" && "item" in source) return { ok: true, target: { kind: "item", itemId: source.item.id } };
+      if (kind === "item" && "ui" in source && source.card.item) return { ok: true, target: { kind: "item", itemId: source.card.item.id } };
       if (kind === "run" && card.run) return { ok: true, target: { kind: "run", runId: card.run.id } };
       if (kind === "lead" && "lead" in source) {
         await orca.host.call("terminal.focus", { terminalId: source.lead.terminalId });

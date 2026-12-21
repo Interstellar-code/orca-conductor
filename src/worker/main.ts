@@ -532,8 +532,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock, last: gateActions.last, retryModels });
-    const approvalQueue = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
+    const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock,
+      last: gateActions.last, retryModels, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
+    const approvalQueue: ApprovalQueueRegistry = { reads: approvalReads, gates: gateActions, items: itemActions, journal, writer: factoryWriter, leads: () => store.leads(), clock };
     if (cancelled) throw cancelledError;
 
     const returnToFactory = createReturnToFactory({
@@ -1011,8 +1012,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
         || !!run.factoryVisit && (visit?.at !== run.factoryVisit.visitAt || visit.stage !== run.factoryVisit.blockId);
     },
   });
-  const uiChecks = createUiCheck({ store, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
+  const uiChecks = createUiCheck({ store, workItems, evidence, app: uiApp, eventLog: factoryWriter, clock: Date.now, advance,
     commandRunner: commands, journal: commandResults, settings: uiSettings, log: message => orca.log(message) });
+  approvalQueue.ui = { panelOnly: true, uiCheckCards: uiChecks.uiCheckCards, resolveUiCheck: uiChecks.resolveUiCheck };
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store.lead(run.leadAgentId);

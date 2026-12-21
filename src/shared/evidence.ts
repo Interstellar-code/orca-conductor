@@ -14,6 +14,9 @@ export interface UiCheck {
   undoneResolution: { decisionId: string; resolutionGeneration: number } | null;
 }
 
+export const uiRevision = (runId: string, taskId: string, hold: UiCheck) =>
+  `${runId}:${taskId}:${hold.check}:${hold.resolutionGeneration + 1}:${hold.evidenceCount}:${hold.effective}`;
+
 export interface UiSource {
   taskId: string;
   check: number;
@@ -56,6 +59,7 @@ export interface UiLedger {
   outbox: UiEventIntent[];
   undo?: { operationId: string; decisionId: string; taskId: string };
   handoffs?: UiHandoff[];
+  syncAwaiting?: boolean;
 }
 
 export interface UiHandoff {
@@ -76,7 +80,7 @@ export function uiCheckRule(result: UiAttempt["result"], failed: boolean) {
 
 export function uiPending(run: Run) {
   const ledger = run.uiLedger;
-  return !!ledger && (!!ledger.undo || !!ledger.outbox.length || ledger.attempts.some(row => row.receipt && !row.cleaned)
+  return !!ledger && (!!ledger.undo || !!ledger.syncAwaiting || !!ledger.outbox.length || ledger.attempts.some(row => row.receipt && !row.cleaned)
     || !!ledger.handoffs?.some(intent => !intent.delivered));
 }
 
