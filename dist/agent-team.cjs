@@ -19969,6 +19969,7 @@ var ITEM_AWAITING_CODES = [
   "command",
   "checks",
   "decision-held",
+  "duplicate-suspected",
   "handoff-capacity",
   "out-of-credits",
   "agent-off",
@@ -20024,11 +20025,27 @@ var replacementSchema = external_exports.strictObject({
   cause: restartCauseSchema,
   origin: external_exports.enum(["auto", "owner-retry"]),
   to: modelRefSchema,
+  decisionId: id.optional(),
   state: external_exports.enum(["pending", "failed"]),
   waitingSince: id.optional(),
   at: id
 });
 var effectIdentity = { id, visit: id, started: external_exports.literal(true).optional() };
+var engineQuestion = external_exports.discriminatedUnion("point", [
+  external_exports.strictObject({ point: external_exports.literal("plancheck"), plans: external_exports.array(id).min(2) }),
+  external_exports.strictObject({ point: external_exports.literal("docscheck"), baseRevision: id, headRevision: id, files: external_exports.array(id), diff: external_exports.string().max(4e3) }),
+  external_exports.strictObject({ point: external_exports.literal("exit"), runId: id, taskStatuses: external_exports.string(), outcome: id }),
+  external_exports.strictObject({
+    point: external_exports.literal("cmdcheck"),
+    command: id,
+    executionId: id,
+    exitCode: external_exports.int().nullable(),
+    duration: external_exports.number().nonnegative(),
+    outputTail: external_exports.string().max(4e3).optional(),
+    exit: external_exports.boolean(),
+    original: external_exports.enum(["pass", "fail", "unclear"])
+  })
+]);
 var pendingEffectSchema = external_exports.discriminatedUnion("type", [
   external_exports.strictObject({
     ...effectIdentity,
@@ -20056,6 +20073,7 @@ var pendingEffectSchema = external_exports.discriminatedUnion("type", [
     timeoutMin: external_exports.int().positive()
   }),
   external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("decide") }),
+  external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("ask-decision"), question: engineQuestion, binding: id }),
   external_exports.strictObject({ ...effectIdentity, type: external_exports.literal("park") })
 ]);
 var gateOutcomeSchema = external_exports.strictObject({
@@ -20066,6 +20084,12 @@ var gateOutcomeSchema = external_exports.strictObject({
   approvalId: id.optional()
 });
 var itemFlowSchema = external_exports.strictObject({
+  uiSource: external_exports.strictObject({ runId: id, visit: id, sources: external_exports.array(external_exports.strictObject({
+    taskId: id,
+    check: external_exports.int().positive(),
+    resolutionGeneration: external_exports.int().nonnegative()
+  })).min(1) }).optional(),
+  uiGrant: external_exports.strictObject({ runId: id, visit: id, operationId: id, consumer: id, destination: id, effectId: id }).optional(),
   workstream: blockId.nullable(),
   block: blockId.nullable(),
   seq: count,
@@ -20173,7 +20197,7 @@ var FACTORY_EVENT_ACTIONS = {
   decision: ["decided", "sent-to-you", "jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable", "jev-undone"],
   command: ["started", "finished", "timed-out", "warned"],
   automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"],
-  github: ["labeled", "comment-failed"],
+  github: ["labeled", "comment-failed", "issue-closed", "close-failed"],
   team: ["finished", "plan-approved", ...EVIDENCE_EVENTS.team],
   you: [
     "request-added",
@@ -20199,6 +20223,8 @@ var FACTORY_EVENT_ACTIONS = {
     "stopped",
     "jev-connected",
     "jev-disconnected",
+    "duplicate-confirmed",
+    "duplicate-rejected",
     ...EVIDENCE_EVENTS.you
   ]
 };
@@ -20209,6 +20235,25 @@ var workItemRoutingSchema = external_exports.object({
   workspaceId: external_exports.string().nullable().default(null),
   labels: external_exports.array(external_exports.string()).default(() => []),
   goesTo: external_exports.strictObject({ workstream: external_exports.string().regex(/^[^/]+$/), block: external_exports.string().regex(/^[^/]+$/).nullable() }).nullable().default(null)
+});
+var decisionFields = external_exports.object({
+  route: external_exports.strictObject({
+    source: external_exports.enum(["rule", "owner", "jev", "fallback"]),
+    score: external_exports.number().min(0).max(1).nullable(),
+    decisionId: external_exports.string().optional(),
+    jev: external_exports.strictObject({ answer: external_exports.string(), score: external_exports.number().min(0).max(1), threshold: external_exports.number().min(0).max(1) }).nullable()
+  }).optional(),
+  duplicate: external_exports.strictObject({
+    candidates: external_exports.array(external_exports.string().min(1)).max(5),
+    decisionId: external_exports.string().min(1),
+    review: external_exports.strictObject({
+      operationId: external_exports.string().min(1),
+      expectedRevision: external_exports.int().nonnegative(),
+      ofRef: external_exports.string().optional(),
+      answer: external_exports.enum(["duplicate", "not-a-duplicate"]),
+      phase: external_exports.enum(["reserved", "failed", "closed", "released"])
+    }).optional()
+  }).optional()
 });
 
 // src/shared/factory-settings.ts
