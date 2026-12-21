@@ -702,7 +702,9 @@ export function createUiCheck(deps: UiDeps) {
     const saved = await store.mutate(runId, run => {
       const ledger = uiLedger(run);
       const target = ledger.resolutions.find(row => row.actor === "jev" && row.decisionId === decisionId);
-      if (!target || !operationId || run.stop) throw new Error("UI decision unavailable.");
+      if (!target || !operationId || run.stop || run.status === "closed" && run.endReason !== "lead-closed") {
+        throw new Error("UI decision unavailable.");
+      }
       if (target.undone === operationId || (ledger.undo?.operationId === operationId && ledger.undo.decisionId === decisionId)) return run;
       if (target.undone || ledger.undo) throw new Error("UI decision unavailable.");
       if (ledger.resolutions.some(row => row.taskId === target.taskId && row.check >= target.check && row.release)) {
@@ -736,6 +738,7 @@ export function createUiCheck(deps: UiDeps) {
       const ledger = uiLedger(run);
       const undo = ledger.undo;
       if (!undo || undo.operationId !== operationId) return run;
+      if (run.stop || run.status === "closed" && run.endReason !== "lead-closed") throw new Error("UI decision unavailable.");
       const target = ledger.resolutions.find(row => row.decisionId === undo.decisionId)!;
       const task = taskOf(run, target.taskId)!;
       if (!task.uiRetiring || ledger.attempts.some(row => row.taskId === task.id && row.retired && row.receipt && !row.cleaned)) {
@@ -750,7 +753,9 @@ export function createUiCheck(deps: UiDeps) {
         uiAssignment: { ...assignment, binding, generation: (task.uiAssignment?.generation ?? assignment.generation) + 1, addOnly: true },
         uiCheck: { ...original.uiCheck!, state: "waiting", effective: "send-to-owner", resolutionGeneration: target.resolutionGeneration,
           undoneResolution: { decisionId: undo.decisionId, resolutionGeneration: target.resolutionGeneration } } };
-      return { ...replaceTask(run, restored), uiLedger: { ...ledger, undo: undefined, syncAwaiting: !!run.itemId,
+      const active: Run = run.status === "active" ? run : { ...run, status: "active", endedAt: null, endReason: null,
+        derivedOutcome: null, outcome: null, outcomeBy: null, outcomeNote: "", closingNote: undefined, updatedAt: restored.updatedAt };
+      return { ...replaceTask(active, restored), uiLedger: { ...ledger, undo: undefined, syncAwaiting: !!run.itemId,
         resolutions: ledger.resolutions.map(row => row === target ? { ...row, undone: operationId } : row) } };
     });
     if (!saved.uiLedger?.resolutions.some(row => row.undone === operationId)) throw new Error("UI Undo not committed.");

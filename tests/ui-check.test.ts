@@ -363,6 +363,41 @@ it.each(["add", "done"] as const)("fences a paused %s request when Undo wins adm
   expect(f.current().tasks[0]).toMatchObject({ completionRevision: 1, uiCheck: { check: 1, state: "waiting" } });
 });
 
+it.each(["pass", "send-back"] as const)("reopens a lead-closed run for owner %s after Undo and restart", async verdict => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.store.mutate(id, run => endRun(run, { endReason: "lead-closed", now }));
+  await f.service.beginUiUndo(id, "D1", "undo");
+  await f.service.finishUiUndo(id, "undo");
+  await f.restart();
+  await f.service.recover(id);
+  expect(f.current()).toMatchObject({ status: "active", endReason: null, endedAt: null, outcome: null, derivedOutcome: null });
+  expect(await f.card()).toMatchObject({ taskId: "T1", check: 1 });
+  expect(f.askDecision).toHaveBeenCalledTimes(1);
+  f.advance.mockClear();
+  expect(await f.owner(verdict, "owner")).toMatchObject({ verdict });
+  expect(f.current().tasks[0]).toMatchObject(verdict === "pass" ? { uiCheck: { state: "passed", resolutionGeneration: 2 } }
+    : { state: "todo", uiReserved: 2, feedback: "Fix the menu" });
+  expect(f.advance).toHaveBeenCalledExactlyOnceWith(id);
+});
+
+it("does not revive an owner-stopped run for UI Undo", async () => {
+  const f = await fixture();
+  f.askDecision.mockResolvedValueOnce({ answer: "pass", decisionId: "D1" });
+  await f.complete();
+  await f.service.recover(id);
+  await f.store.mutate(id, run => ({ ...run, leadCreatedAt: now }));
+  await f.store.claimStop({ runId: id, runCreatedAt: now, leadId: "lead", leadCreatedAt: now, leadSessionId: null,
+    projectId, workspaceId: "ws", worktreePath: f.store.lead("lead")!.path }, "stop", now, () => []);
+  await f.store.mutate(id, run => ({ ...endRun(run, { endReason: "stopped", now }), stop: { ...run.stop!, phase: "complete" } }),
+    { stopOperationId: "stop" });
+  await expect(f.service.beginUiUndo(id, "D1", "undo")).rejects.toThrow("unavailable");
+  expect(f.current()).toMatchObject({ status: "closed", endReason: "stopped", stop: { operationId: "stop" } });
+  expect(await f.card()).toBeUndefined();
+});
+
 it("blocks automatic archive past the keep threshold until publication is acknowledged", async () => {
   const f = await fixture();
   await f.complete();
