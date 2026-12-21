@@ -296,8 +296,9 @@
   const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
   if (sideReadout) {
-    overviewCards[0].advice = { point: "plan", answer: "approve", score: 0.82, text: "Approve", note: null, eventId: "plan" };
-    overviewCards[1].advice = { point: "review", answer: "retry", score: 0.79, text: "Retry", note: null, eventId: "review" };
+    overviewCards.find(card => card.kind === "plan-gate").advice = { point: "plan", answer: "approve", score: 0.82, text: "Approve", note: null, eventId: "plan" };
+    overviewCards.find(card => card.kind === "ui-check").advice = { point: "uicheck", answer: "pass", score: 0.71,
+      text: "Jev leans pass (0.71) but needs 0.85", note: null, eventId: "ui-check" };
   }
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
   const targets = overview === "targets" || overview === "actionable-cap";
