@@ -53,6 +53,28 @@ it("keeps ordinary intake out of the supplemental read and scopes persisted rout
   expect((await api.boardInboxItems({ allProjects: true })).rows).toContainEqual(expect.objectContaining({ itemId: owner.id, route: picked }));
 });
 
+it("omits persisted routes without a Jev label but keeps scored history", async () => {
+  const { api, workItems, add } = await inbox();
+  const jev = { answer: "fix/start", score: 0.71, threshold: 0.85 };
+  for (const route of [
+    { source: "rule", score: null, jev: null },
+    { source: "fallback", score: 0.71, jev },
+    { source: "owner", score: null, jev: null },
+    { source: "owner", score: null, jev: { ...jev, score: 0.85 } },
+    { source: "owner", score: null, jev: { ...jev, answer: " " } },
+    { source: "jev", score: null, jev: null },
+  ] as const) {
+    const item = await add(route.source);
+    await workItems.setFlowState(item.id, null, "open", at, { expectedRevision: 0, route });
+  }
+  const history = await add("Scored history");
+  const route = { source: "jev", score: 0.91, jev: null } as const;
+  await workItems.setFlowState(history.id, null, "ended", at, { expectedRevision: 0, route });
+  expect((await api.boardInboxItems({ projectId: "first" })).rows).toEqual([
+    expect.objectContaining({ itemId: history.id, route }),
+  ]);
+});
+
 it("reads every held duplicate with the current revision, including failed closes and manual items", async () => {
   const { api, workItems, add } = await inbox();
   const issue = await add("Issue", "first", true);

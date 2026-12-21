@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { workstreamBusy } from "../shared/engine";
 import { compareTimestamps, itemLabel } from "../shared/work-items";
-import type { BoardComingUpView, BoardInboxItemsView, GithubUrlResult, TakenOverView } from "../shared/board-views";
+import { hasJevRouteLabel, type BoardComingUpView, type BoardInboxItemsView, type GithubUrlResult, type TakenOverView } from "../shared/board-views";
 import type { ApprovalSelector, FactorySettingsView } from "../shared/views";
 import type { ApprovalReads } from "./api";
 import { approvalItemProject } from "./approval-queue";
@@ -48,7 +48,7 @@ export function createBoardInboxApprovalsReads(deps: {
         const { route, duplicate, sourceRef } = item;
         const awaiting = item.flow?.awaiting;
         const review = snapshot && awaiting?.kind === "held" && awaiting.code === "duplicate-suspected";
-        if (!review && !route) continue;
+        if (!review && !hasJevRouteLabel(route)) continue;
         const number = review && sourceRef?.label && issueKeyForItem(item) ? Number(sourceRef.id) : 0;
         rows.push({
           itemId: item.id, projectId, label: itemLabel(item), title: item.title,

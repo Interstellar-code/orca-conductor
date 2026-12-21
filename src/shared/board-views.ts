@@ -250,6 +250,13 @@ export interface BoardInboxItem {
   issueNumber: number | null;
 }
 
+export function hasJevRouteLabel(route: BoardInboxItem["route"]): boolean {
+  if (!route) return false;
+  const { source, score, jev } = route;
+  if (source === "jev") return score !== null || !!jev?.answer.trim();
+  return source === "owner" && !!jev?.answer.trim() && jev.score < jev.threshold;
+}
+
 export interface BoardInboxItemsView {
   scope: ApprovalsView["scope"];
   rows: BoardInboxItem[];
