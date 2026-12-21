@@ -92,7 +92,11 @@ it.each(["no-start", "exited", "timeout", "busy"])("reports %s distinctly and le
   if (reason === "busy") expect(f.adapter.runInTerminal).not.toHaveBeenCalled();
   else expect(f.adapter.runInTerminal).toHaveBeenCalledOnce();
   if (reason === "timeout") expect(f.probe).toHaveBeenCalledTimes(4);
-  expect(await f.restart().ensure("p", "A")).toEqual({ state: "failed", reason });
+  const again = f.restart();
+  await again.poll();
+  // Automated advancement supplies the tester id, not permission to start a second invocation.
+  expect(await again.ensure("p", "A", "tester")).toEqual({ state: "failed", reason });
+  expect(f.resume).not.toHaveBeenCalled();
   expect(f.adapter.runInTerminal).toHaveBeenCalledTimes(reason === "busy" ? 0 : 1);
 });
 
