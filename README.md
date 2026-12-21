@@ -52,6 +52,27 @@ In **Settings › Capacity**, set the project's items-in-flight limit (across al
 
 **Jev (worker support)** is optional and off by default. Its TypeSafe key stays in the macOS Keychain, not in `.conductor/factory.json` or a CLI command. TypeSafe receives only the question and its allowlisted text fields, with recognized credentials and paths outside the repository scrubbed; never screenshots or recordings. Without an answer, the factory keeps its existing rules and fallbacks. Setup requires a verified sidebar owner to save the key, fetch the model list, select a published model, then explicitly test it. Current Orca installs cannot prove that authority, so setup, disconnect and recovery are unavailable. A stranded request blocks model discovery and connection tests until it settles or the verified owner can recover it. Recovery is refused unless the worker can prove that the request holder is gone; restart or elapsed time is not proof. Abort and recovery cannot recall a sent request: TypeSafe may still process and bill it.
 
+### Jev at the decision points
+
+A definite rule wins. If the rule cannot decide, the worker can ask a connected Jev to choose from the options it supplies. In **Decide**, it applies a valid answer only when the score meets or exceeds **Sure at**. A lower score keeps the answer, score and note as advice and uses the existing fallback. **Advise** never changes the outcome. Missing input, an invalid reply or a provider failure uses the existing fallback. With Jev off, disconnected, set to the `rules` model, or disabled for the point, the factory behaves as it did in M5 for that point without asking TypeSafe.
+
+| Point | When Jev can help |
+| --- | --- |
+| Route (`route`) | Suggest or pick an eligible workstream and block when no target or rule matches. An owner's pick takes precedence. |
+| Duplicate check (`dupe`) | Flag a likely duplicate for owner review before routing. Only the owner can confirm and close the GitHub issue. |
+| Plan check (`plancheck`) | Choose among several candidate plans. The selected plan still has to pass validation. |
+| Stage exit (`exit`) | Resolve an unclear `checks-then-jev` exit. A definite pass or fail stands. |
+| Command check (`cmdcheck`) | Judge the output of a check configured to use Jev. With `exit-then-jev`, exit zero passes without asking. Manual and run-mode commands never ask. |
+| UI check (`uicheck`) | Pass or send back an undecided test attempt using only text labels, steps and failure flags. Advice stays with that attempt. |
+| Docs check (`docscheck`) | Judge a docs decision with no rule, using changed file names and a bounded diff. |
+| Role start (`rolestart`) | Decide whether a Jev condition holds or help when the role's command cannot decide. |
+| Stuck (`stuck`) | On a usage limit, pick an eligible fallback model or wait for a known reset. On certain escalation cards, suggest retrying or taking over without acting. |
+| Plan (`plan`) and review (`review`) | Offer advice after a Plan approval or other review gate card exists. Never advise on the Release gate. |
+
+Jev cannot merge, release or ship, delete anything, or approve the Plan or Release gate. Passing a plan check or stage exit is not gate approval.
+
+Decision history distinguishes `jev-decided`, `jev-advised`, `jev-below-threshold` and `jev-unavailable`. An applied decision and its consequence share a decision ID. An owner Undo is recorded separately as `jev-undone`.
+
 ### Jev decision history and Undo
 
 ```sh
@@ -68,7 +89,7 @@ Current installs do not supply the proof needed to close the original terminals 
 
 Only the newest standing decision that applied a change can be undone, within 24 hours of that decision. Undo is refused after an owner gate, after shipping, or if the same or a later UI check has released dependent work or handed off the stage. Decisions that did not apply a change have nothing to undo. `decisions list` shows the reason for a blocked or pending Undo. This is separate from `approvals undo` and its “until the next block starts” rule.
 
-This is worker and CLI support. F22.2 supplies the decision-point integrations; the decision list, advice, and Undo controls do not appear on screen until F22.4b and F22.4c.
+The worker and CLI support these decision points and their history. The dedicated decision list, advice, and Undo controls are separate UI work.
 
 ### Settings › Commands
 
@@ -141,7 +162,7 @@ agent-team evidence add shot.png --attempt "<assignment binding>" --label "Menu 
 
 Use `--failed` to mark a failing step. Save the original in the run worktree or the OS temporary directory; if `orca screenshot` returns a temporary path, add it promptly. Use the binding from the assignment for both `evidence add` and `agent-team task done T1 --attempt "<assignment binding>" --result "Checked the menu"`. Use the new binding if the task is sent back. Conductor copies the file without moving the original and keeps it with the run under `~/.orca-conductor/<ns>/evidence/<runId>/`, outside the checkout. Failed-step recordings are accepted only when supported on the Mac and enabled for the project. Supply `--seconds <n>` with the measured duration (over 0 and at most 60 seconds) for recordings only.
 
-A finished testing task waits for a UI check before dependent work can start. A selected command tester can pass it with exit code 0 and no failed evidence on that attempt. With the default fallback, an undecided check waits for you. Only the owner can answer it: **Pass it** lets dependent work proceed; **Send back to the team** reopens just that task with your note. The screenshot gallery, recording player, and Archive evidence controls are separate UI work; the worker does not send files to Jev.
+A finished testing task waits for a UI check before dependent work can start. A selected command tester can pass it with exit code 0 and no failed evidence on that attempt. Connected Jev in **Decide** mode can pass or send back an otherwise undecided attempt. If it does not decide, the default fallback makes the check wait for you. **Pass it** lets dependent work proceed; **Send back to the team** reopens just that task with your note. An undone attempt waits for your answer without asking Jev again. The screenshot gallery, recording player, and Archive evidence controls are separate UI work; the worker does not send files to Jev.
 
 Evidence stays with the run unless `archive.evidence` is set to `"30"` or `"90"` in `.conductor/factory.json`. Those settings let the nightly sweep remove expired evidence, never evidence of a live run or one waiting for a UI check. `"keep"` or a missing key keeps it. Explicitly removing a run also removes its evidence, even with `"keep"`.
 
