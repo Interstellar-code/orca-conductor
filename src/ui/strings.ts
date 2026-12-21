@@ -1245,6 +1245,7 @@ export const STRINGS = {
   "board": {
    "title": "Software factory",
    "evidence": {
+    "checks": "UI checks",
     "open": "Open screenshot: {{label}}",
     "failed": "failed",
     "missing": "Screenshot missing",

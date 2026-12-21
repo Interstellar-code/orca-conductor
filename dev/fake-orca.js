@@ -39,6 +39,10 @@
     fixtures[id] = shift(run, Date.now() - ago - newest);
   }
   const fixtureId = params.get("run") || document.currentScript?.dataset.run || Object.keys(fixtures)[0];
+  if (fixtureId.startsWith("evidence-run")) {
+    const source = fixtureId === "evidence-run" ? "outcome-active" : "outcome-done";
+    fixtures[fixtureId] = { ...fixtures[source], id: fixtureId };
+  }
   const runCommandData = window.__RUN_COMMAND_FIXTURES;
   const runCommandKey = params.get("scenario") ?? fixtureId;
   const runCommandScene = runCommandData && Object.hasOwn(runCommandData.scenes, runCommandKey)
@@ -285,7 +289,7 @@
   const approvalsFixtures = window.__APPROVALS_FIXTURES;
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
   const [approvalsFamily, fixtureKey] = approvalsScenario.startsWith("ui-check") ? ["worker", approvalsScenario] : approvalsScenario.split(":");
-  const evidence = evidenceHarness.fakeEvidence(fixtureKey ?? "");
+  const evidence = evidenceHarness.fakeEvidence(fixtureId.startsWith("evidence-run") ? fixtureId : fixtureKey ?? "");
   if (fixtureKey?.startsWith("ui-check")) approvalsFixtures.worker[fixtureKey] = evidence.approvals;
   const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;

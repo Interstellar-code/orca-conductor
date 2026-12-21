@@ -1,4 +1,4 @@
-import { evidenceApprovals, evidencePng } from "./board-evidence-fixtures";
+import { evidenceApprovals, evidencePng, runEvidenceFixture } from "./board-evidence-fixtures";
 
 export function fakeEvidence(scene) {
   const requests = window.__evidenceRequests = [];
@@ -10,6 +10,12 @@ export function fakeEvidence(scene) {
     request(name, input) {
       if (/^api\.(evidence|runEvidence|openApprovalLink|approveCard|sendBackCard|openConductorPanel|settingsReview|cancelSettingsReview)/.test(name)) requests.push({ name, input });
       switch (name) {
+        case "api.runEvidence": {
+          if (scene === "evidence-run-loading") return new Promise(() => {});
+          const result = runEvidenceFixture(failed ? "evidence-run" : scene, input.runId);
+          if (result.problem) failed = true;
+          return result;
+        }
         case "api.evidenceCapabilities": return { canOpen: scene !== "ui-check-unavailable", canReveal: false };
         case "api.evidenceImage": {
           if (scene === "ui-check-loading") return new Promise(() => {});

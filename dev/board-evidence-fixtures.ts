@@ -1,5 +1,35 @@
 import { UI_APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
 import type { ApprovalsView } from "../src/shared/views";
+import type { RunEvidenceView, UiCheckView } from "../src/shared/board-views";
+
+export function runEvidenceFixture(scene: string, runId: string): RunEvidenceView {
+  const view: RunEvidenceView = { checks: [], deletedOn: null, deletedPeriod: null, problem: null, canOpen: true, canReveal: true };
+  if (!scene.startsWith("evidence") || scene === "evidence-none") return view;
+  if (scene.endsWith("-error")) return { ...view, problem: "Could not read this run's evidence" };
+  const deleted = scene.endsWith("-deleted");
+  const retired = scene.includes("-retired");
+  const media = UI_APPROVALS_FIXTURES["ui-check"].cards[0].evidence!;
+  const row: UiCheckView = {
+    runId, taskId: "T3", check: 1, retired, verdict: "sent-back", by: "user", historicalCount: 9,
+    items: deleted ? [] : media.items.map(item => ({ ...item, check: 1 })),
+    total: deleted ? 0 : 9, recording: deleted ? null : media.recording,
+  };
+  if (deleted) Object.assign(view, { deletedOn: "14 Jan", deletedPeriod: "30" });
+  if (retired && !scene.endsWith("-verdict")) {
+    view.checks.push({ ...row, verdict: null, by: null, historicalCount: null });
+    if (deleted) view.checks.push({ ...row, taskId: "T4" });
+  } else {
+    view.checks.push(row);
+    if (scene.endsWith("-sent-back")) {
+      for (const [taskId, check] of [["T3", 2], ["T4", 1]] as const) {
+        view.checks.push({ ...row, taskId, check, verdict: "passed", by: check === 2 ? "user" : "exit-code",
+          items: [{ id: `${taskId}-${check}`, label: "Appearance saved", step: 1, check, failed: false }],
+          total: 1, historicalCount: 1, recording: null });
+      }
+    }
+  }
+  return view;
+}
 
 export function evidenceApprovals(scene: string): ApprovalsView | undefined {
   if (!scene.startsWith("ui-check") || scene === "ui-check-rows") return;

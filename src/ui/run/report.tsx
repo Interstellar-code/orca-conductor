@@ -5,6 +5,7 @@ import { componentsOf } from "../../shared/flow";
 import type { RunDetail } from "../../shared/views";
 import type { BoardRoute } from "../../shared/board-views";
 import type { BoardScope } from "../board/tabs";
+import { ReportEvidence } from "../evidence/strip";
 import { t } from "../i18n";
 import { AgentAvatar, Badge, Button, Chip, Empty, Icon, Spinner, TONE, useNow } from "../kit";
 import { memberCounter, memberLegend, memberLimitState } from "../limits/model";
@@ -129,6 +130,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
       {failure}
       <RunHeader run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} status={status} title={title} team={team ?? run.boardLocator?.team?.title} answer={answer} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
+      <ReportEvidence runId={run.id} />
       {typeof actions === "function" ? actions(run) : actions}
       {embedded && <nav ref={tabs} className="r-tabs" role="tablist" aria-label={t("board.runs.reportParts")} onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
