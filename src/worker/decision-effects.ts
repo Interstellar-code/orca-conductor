@@ -7,7 +7,13 @@ type Reopen = NonNullable<DecisionLogDeps["reopenAtPoint"]>;
 type Subject = Pick<AppliedReceipt, "projectId" | "point" | "revision" | "commitSequence" | "at">
   & Partial<Pick<AppliedReceipt, "itemId" | "runId" | "taskId" | "check" | "resolutionGeneration">>;
 
-export function createDecisionEffects() {
+export interface DecisionEffects {
+  register(kind: Effect["kind"], reopen: Reopen): void;
+  reopenAtPoint: Reopen;
+  describeEffect(effect: Effect): Effect;
+}
+
+export function createDecisionEffects(): DecisionEffects {
   const handlers = new Map<Effect["kind"], Reopen>();
   const reopenAtPoint: Reopen = (effect, context) => {
     const reopen = handlers.get(effect.kind);

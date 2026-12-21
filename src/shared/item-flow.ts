@@ -50,7 +50,7 @@ export const ITEM_AWAITING_CODES = [
   "no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block", "gate-waiting",
   "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
-  "decision-held",
+  "decision-held", "duplicate-suspected",
   "handoff-capacity",
   "out-of-credits", "agent-off", "stalled", "skill-missing", "ui-check-waiting",
 ] as const;

@@ -44,10 +44,11 @@ const EXPECTED_OWNER_ACTIONS: readonly OwnerActionName[] = [
   "approveCard",
   "sendBackCard", "undoLast", "retryCard", "takeOverCard", "confirmBriefCard", "answerDecision", "routeCard",
   "pauseAsOwner", "resume", "returnToFactory", "gateDecide", "retry", "reopen",
-  "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover",
+  "duplicateAnswer", "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover",
 ];
+const duplicateAnswer = vi.fn(async () => ({ ok: true as const }));
 const panelOnlyGateActions = ["gateDecide", "retry", "reopen", "returnToFactory"] as const;
-const panelOnlyFactoryActions = [...panelOnlyGateActions, "commandRunNow", "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover"] as const;
+const panelOnlyFactoryActions = [...panelOnlyGateActions, "commandRunNow", "duplicateAnswer", "jevSetKey", "jevRefreshModels", "jevTest", "jevDisconnect", "jevRecover"] as const;
 /** Compile-time guard: no registered owner handler may ever become a key of ClientDeps or Api. */
 type OwnerHandlerName = keyof OwnerApi;
 const noOwnerActionInClientDeps: Extract<keyof ClientDeps, OwnerHandlerName> extends never
@@ -203,6 +204,7 @@ beforeEach(async () => {
   registry = createOwnerRegistry({
     approvals,
     store,
+    duplicate: { panelOnly: true, execute: duplicateAnswer.mockClear() },
     notify: async (terminalId, text) => {
       sentMessages.push({ terminalId, text });
       return true;
@@ -292,6 +294,7 @@ async function sampleInputs(): Promise<Record<OwnerActionName, Record<string, un
   const gate = { itemId: "WI-0001", workstream: "dev", block: "release", visit: "visit-1", visitAt: startedAt };
   const jev = { projectId: "repo", operationId: "11111111-1111-4111-8111-111111111111" };
   return {
+    duplicateAnswer: { itemId: gate.itemId, expectedRevision: 1, operationId: jev.operationId, answer: "duplicate", ofRef: "#33" },
     jevSetKey: { ...jev, key: "fake-key-only-for-boundary" },
     jevRefreshModels: jev,
     jevTest: { ...jev, model: "jev-latest" },
@@ -461,7 +464,8 @@ describe("layer 3: the code comes from the verified panel only", () => {
       const opened = await registry.request({ action, input: inputs[action] });
       if (panelOnlyFactoryActions.some((panelOnly) => action === panelOnly)) {
         expect(opened, `${action} must refuse the CLI challenge`).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
-        if (action === "commandRunNow") expect(await pending()).toEqual([]);
+        if (action === "commandRunNow" || action === "duplicateAnswer") expect(await pending()).toEqual([]);
+        if (action === "duplicateAnswer") expect(duplicateAnswer).not.toHaveBeenCalled();
         continue;
       }
       expect(opened, `${action} should open a challenge`).toMatchObject({ ok: true });

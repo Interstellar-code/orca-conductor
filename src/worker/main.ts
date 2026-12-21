@@ -61,7 +61,7 @@ import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
-import { createBoardOwner, StopRefused, type BoardOwner, type StopCleanupPort, type StopResult, type StopReview } from "./board-owner";
+import { createBoardOwner, duplicateOwner, StopRefused, type BoardOwner, type StopCleanupPort, type StopResult, type StopReview } from "./board-owner";
 import { registerInboxReview } from "./inbox-review";
 import { localStopCleanup } from "./stop-cleanup";
 import { registerBulkFactoryReview } from "./bulk-factory-review";
@@ -212,7 +212,9 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       }, new Date(at).toISOString()),
     });
     closers.push(() => { void jev.stop(); });
+    const effects = createDecisionEffects();
     const routing = createRouting({
+      decisions: { effects, askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
       items: workItems, writer: factoryWriter, log,
       clock: () => new Date().toISOString(),
       project: (projectId) => factoryRoot(adapter, { projectId }),
@@ -538,8 +540,11 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
-    const effects = createDecisionEffects();
     const decisionLog = createDecisionLog({
+      receipts: {
+        pending: projectId => workItems.pendingDecisions(projectId),
+        complete: (projectId, id) => workItems.completeDecision(projectId, id),
+      },
       stateRoot: root, clock: Date.now, onChange: changed, items: workItems, store, writer: factoryWriter,
       transition: work => workItems.withFlowLock(work), runStore: store, audit: factoryWriter, log,
       async endRun(id, { operationId }) {
@@ -942,7 +947,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     },
   });
   const receipt = scheduledIntake && typeof routing.routeIntake === "function" ? intakeRoutingReceipt(routing) : undefined;
-  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter, receipt });
+  const intakeSweep = new IntakeSweep({ intake, items: workItems, writer: factoryWriter, receipt, beforeRoute: routing.beforeRoute });
   const intakeApi: IntakeApi = {
     intakeStatus: (input) => intake.status(input),
     intakeAdd: (input) => intake.add(input),
@@ -1379,6 +1384,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   }
   const owner = createOwnerRegistry({
     approvals, store, commandRunNow: commandRuns.owner, decisionLog,
+    duplicate: { panelOnly: true, execute: duplicateOwner(workItems, intake, routing, factoryWriter, intake.now) },
     // This host supplies no independently verified Jev owner authority.
     jev: { panelOnly: true, actions: {
       jevSetKey: jev.setKey, jevRefreshModels: jev.refreshModels, jevTest: jev.test, jevDisconnect: jev.disconnect, jevRecover: jev.recover,

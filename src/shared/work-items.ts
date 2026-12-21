@@ -37,13 +37,14 @@ export const FACTORY_EVENT_ACTIONS = {
   decision: ["decided", "sent-to-you", "jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable", "jev-undone"],
   command: ["started", "finished", "timed-out", "warned"],
   automation: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged", "digest-built"],
-  github: ["labeled", "comment-failed"],
+  github: ["labeled", "comment-failed", "issue-closed", "close-failed"],
   team: ["finished", "plan-approved", ...EVIDENCE_EVENTS.team],
   you: [
     "request-added", "brief-confirmed", "gate-approved", "gate-sent-back", "retried", "taken-over",
     "undone", "paused", "resumed", "settings-changed", "approval-requested", "approval-granted",
     "approval-undone", "approval-revoked", "reopened", "follow-up-started", "returned-to-factory",
     "workstream-saved", "workstream-renamed", "workstream-deleted", "stopped", "jev-connected", "jev-disconnected",
+    "duplicate-confirmed", "duplicate-rejected",
     ...EVIDENCE_EVENTS.you,
   ],
 } as const satisfies Record<FactoryEventKind, readonly string[]>;
@@ -139,7 +140,24 @@ export interface WorkItemVisitIdentity {
   ordinal: number;
 }
 
+const decisionFields = z.object({
+  route: z.strictObject({
+    source: z.enum(["rule", "owner", "jev", "fallback"]), score: z.number().min(0).max(1).nullable(),
+    decisionId: z.string().optional(),
+    jev: z.strictObject({ answer: z.string(), score: z.number().min(0).max(1), threshold: z.number().min(0).max(1) }).nullable(),
+  }).optional(),
+  duplicate: z.strictObject({
+    candidates: z.array(z.string().min(1)).max(5), decisionId: z.string().min(1),
+    review: z.strictObject({
+      operationId: z.string().min(1), expectedRevision: z.int().nonnegative(), ofRef: z.string().optional(),
+      answer: z.enum(["duplicate", "not-a-duplicate"]), phase: z.enum(["reserved", "failed", "closed", "released"]),
+    }).optional(),
+  }).optional(),
+});
+
 export interface WorkItem extends WorkItemRouting {
+  route?: z.output<typeof decisionFields>["route"];
+  duplicate?: z.output<typeof decisionFields>["duplicate"];
   version: 1;
   id: string;
   title: string;
@@ -421,6 +439,7 @@ export function normalizeWorkItem(value: unknown): WorkItem | null {
   if (!isPlainObject(value)) return null;
   if (value.version !== 1) return null;
   if (!isWorkItemId(value.id)) return null;
+  if (!decisionFields.safeParse(value).success) return null;
   if (typeof value.title !== "string" || value.title.trim() === "") return null;
   if (!isKind(value.kind)) return null;
   if (!isSource(value.source)) return null;

@@ -9,6 +9,82 @@ import { endRunByOwner, type ApprovalOwnerOperation } from "./approval-actions";
 import { sameStopLead, type LeadSession, type Store } from "./store";
 import type { FlowSave, RouteSnapshot, WorkItems } from "./work-items";
 import { isRoleAdmissionUnreceipted, isRoleAdmissionWaiting } from "./role-start-check";
+import type { IntakeService } from "./intake";
+import type { RoutingService } from "./routing";
+import type { FactoryWriter } from "./factory-writer";
+
+const duplicateInput = z.strictObject({
+  itemId: z.string().min(1), operationId: z.string().trim().min(1).max(128), expectedRevision: z.int().nonnegative(),
+  answer: z.enum(["duplicate", "not-a-duplicate"]), ofRef: z.string().min(1).optional(),
+});
+
+export type DuplicateAnswer = z.infer<typeof duplicateInput>;
+
+export function duplicateOwner(items: WorkItems, intake: Pick<IntakeService, "closeHeldDuplicate">,
+  routing: Pick<RoutingService, "routeIntake">, writer: Pick<FactoryWriter, "recordOnce">, clock: () => string) {
+  return async (input: DuplicateAnswer) => {
+    const { itemId, ...answer } = duplicateInput.parse(input);
+    const snapshot = await items.routeSnapshot(itemId);
+    const item = snapshot?.item;
+    const duplicate = item?.duplicate;
+    if (!snapshot || !item?.projectId || !duplicate) throw new Error("Missing duplicate review.");
+    const { projectId } = item;
+    const key = `duplicate:${itemId}:${answer.operationId}`;
+    const release = () => routing.routeIntake(itemId, projectId, key);
+    const publish = () => items.replayFlowEvents((id, event, at) => writer.recordOnce(id, event, at));
+    if (duplicate.review) {
+      const { phase, ...original } = duplicate.review;
+      if (!isDeepStrictEqual(answer, original)) throw new Error("Duplicate review already answered.");
+      await publish();
+      if (phase === "released") await release();
+      else if (phase !== "closed") throw new Error("Close not confirmed. Check GitHub before taking further action.");
+      return { ok: true as const };
+    }
+    const closing = answer.answer === "duplicate";
+    if (snapshot.revision !== answer.expectedRevision || item.flow?.awaiting?.code !== "duplicate-suspected"
+      || (closing ? !answer.ofRef || !duplicate.candidates.includes(answer.ofRef) : answer.ofRef !== undefined)) {
+      throw new Error("The duplicate review changed.");
+    }
+    let reserved = false;
+    async function reserve() {
+      const at = clock();
+      await items.setFlowState(itemId, closing ? item!.flow : null, closing ? "needs" : "open", at, {
+        expectedRevision: answer.expectedRevision,
+        duplicate: { ...duplicate!, review: { ...answer, phase: closing ? "reserved" : "released" } },
+        events: [{ operationId: key, at, event: {
+          kind: "you", actor: "user", action: closing ? "duplicate-confirmed" : "duplicate-rejected",
+          text: closing ? "Duplicate confirmed" : "Not a duplicate", itemId, projectId,
+        } }],
+      });
+      reserved = true;
+    }
+    if (!closing) {
+      await reserve();
+      await publish();
+      await release();
+      return { ok: true as const };
+    }
+    let closed = false;
+    try {
+      await intake.closeHeldDuplicate(item, answer.ofRef!, reserve);
+      closed = true;
+    } finally {
+      if (reserved) {
+        const at = clock();
+        await items.setFlowState(itemId, closed ? null : item.flow, closed ? "ended" : "needs", at, {
+          expectedRevision: answer.expectedRevision + 1,
+          duplicate: { ...duplicate, review: { ...answer, phase: closed ? "closed" : "failed" } },
+          events: [{ operationId: `${key}:github`, at, event: {
+            kind: "github", actor: "github", action: closed ? "issue-closed" : "close-failed",
+            text: closed ? "Duplicate issue closed" : "Issue close not confirmed", itemId, projectId,
+          } }],
+        });
+        await publish();
+      }
+    }
+    return { ok: true as const };
+  };
+}
 
 const input = z.strictObject({ runId: z.string().regex(REOPEN_RUN_ID) });
 type PreparedStop = { binding: StopBinding; revision?: number; verified?: StopEndpoint[] };
