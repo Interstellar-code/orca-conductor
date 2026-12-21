@@ -100,6 +100,34 @@ test("projects only this attempt, hides paths and honors capture and approval sw
   expect(await store.view(attempt, role)).toEqual({ source: "Orca browser", items: [], total: 1, recording: null, failedStep: null });
 });
 
+test("enforces member-measured recording duration and never reads the switch without platform support", async () => {
+  const file = join(tree, "clip.mp4");
+  await fs.writeFile(file, Buffer.from("000000186674797069736f6d0000020069736f6d6d703432", "hex"));
+  const clip = { ...input("Failed", file), failed: true, seconds: 60 };
+  attempt.settings = { ...attempt.settings, evidence: { ...attempt.settings.evidence, recording: true } };
+  for (const seconds of [0, -1, 60.01, NaN, Infinity]) {
+    await expect(store.add(attempt, { ...clip, seconds })).rejects.toThrow();
+  }
+  await store.add(attempt, clip);
+  await store.add(attempt, { ...input("First"), step: 1 });
+  await store.add(attempt, { ...input("Second"), step: 2 });
+  expect(await store.view(attempt, role)).toMatchObject({ recording: { id: "E1", seconds: 60 }, total: 2,
+    items: [{ id: "E2", step: 1 }, { id: "E3", step: 2 }] });
+
+  vi.resetModules();
+  vi.doMock("../src/shared/uitest", async original => ({ ...await original<object>(), RECORDING_AVAILABLE: false }));
+  try {
+    Object.defineProperty(attempt.settings.evidence, "recording", { get() { throw new Error("Unreadable setting"); } });
+    const unsupported = (await import("../src/worker/evidence")).createEvidenceStore({ root, clock: () => new Date(0), log: vi.fn() });
+    await expect(unsupported.add(attempt, clip)).rejects.toThrow(/unavailable/);
+    expect(await unsupported.view(attempt, role)).toMatchObject({ total: 2, recording: null });
+    expect(await unsupported.list(runId)).toHaveLength(3);
+  } finally {
+    vi.doUnmock("../src/shared/uitest");
+    vi.resetModules();
+  }
+});
+
 test("a failed atomic replace leaves no indexed item; next add clears original and thumbnail orphans", async () => {
   vi.spyOn(atomic, "writeAtomic").mockRejectedValueOnce(new Error("Disk full"));
   await expect(store.add(attempt, input())).rejects.toThrow("Disk full");
