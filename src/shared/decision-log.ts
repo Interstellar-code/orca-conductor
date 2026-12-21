@@ -128,7 +128,10 @@ export function undoVerdict(row: DecisionRecord, facts: UndoFacts, now: number):
   if (row.undo?.state === "done" || facts.reopenedAt !== null) return { ...closed, state: "done", message: "Already undone." };
   if (row.outcome !== "decided" || row.effect.kind === "none") return { ...closed, state: "none", message: null };
   if (facts.pending || row.undo?.state === "doing") return {
-    ...closed, state: "pending-not-reopened", message: "Undo pending: waiting for the tester to stop. The check has not reopened.",
+    ...closed, state: "pending-not-reopened", message: row.point === "uicheck"
+      ? "Undo pending: waiting for the tester to stop. The check has not reopened."
+      : row.undo?.state === "doing" && row.undo.stopRunId
+        ? "Undo pending: waiting for the run to stop." : "Undo pending: waiting for the decision to reopen.",
   };
   if (facts.retired) return final("gone");
   if (row.point === "uicheck" && facts.releases.some(({ source }) => source.runId === row.runId

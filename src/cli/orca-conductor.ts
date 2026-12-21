@@ -315,7 +315,7 @@ async function main(): Promise<number> {
     return 3;
   }
   const exactView = !answer.isError && (verb === "approvals" && !approvalsAction || verb === "factory" && args[0] === "summary"
-    || verb === "decisions" && args[0] === "list");
+    || verb === "decisions" && (args[0] === "list" || decisionUndo));
   if (json) process.stdout.write(`${stringifyStrict(exactView ? answer.data : { ok: !answer.isError, ...((answer.data as object | undefined) ?? { text: answer.text }) }, 2)}\n`);
   else (answer.isError ? process.stderr : process.stdout).write(answer.text.endsWith("\n") ? answer.text : `${answer.text}\n`);
   return answer.exitCode ?? (answer.isError ? 1 : 0);

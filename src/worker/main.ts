@@ -586,7 +586,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         const events: FactoryEvent[] = [];
         let before: string | undefined;
         do {
-          const page = await eventLog.list({ scope: { projectId }, since, before, limit: 200 });
+          const page = await eventLog.list({ scope: { projectId }, kind: ["you", "conductor"], since, before, limit: 200 });
           events.push(...page.events.filter(e => e.action === "gate-approved" || e.action === "shipped"));
           before = page.nextBefore ?? undefined;
         } while (before);

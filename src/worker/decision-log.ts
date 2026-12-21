@@ -44,7 +44,7 @@ type Point = DecisionRecord["point"];
 type Target = { itemId: string } | { runId: string; taskId: string; check: number; itemId?: string };
 export interface DecisionReads {
   list(query: DecisionsQuery): Promise<DecisionsPage>;
-  projectActivity(page: FactoryEventPage): Promise<FactoryEventPage>;
+  projectActivity(page: FactoryEventPage, projectId?: string): Promise<FactoryEventPage>;
   adviceFor(projectId: string, target: Target, point: Point): Promise<Advice | null>;
 }
 
@@ -347,7 +347,16 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     return value?.enabled && value.model && value.model !== "rules" ? value : null;
   }
 
-  async function snapshot(projectId: string) {
+  async function readable<T>(id: string, work: () => Promise<T>, partial: boolean): Promise<T | undefined> {
+    try {
+      return await work();
+    } catch (error) {
+      if (!partial || !(error instanceof Error) || error.message !== "unreadable") throw error;
+      deps.log?.(`Decision log unreadable for project ${id}.`);
+    }
+  }
+
+  async function snapshot(projectId: string, target?: string) {
     const pending = await pendingFor(projectId);
     const records = await load(projectId, path(projectId));
     const facts = new Map<DecisionRecord, UndoFacts>();
@@ -355,9 +364,18 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     const items = new Map<string, WorkItem>();
     const standing: UndoFacts["decisions"][number][] = [];
     const byId = new Set(records.map(row => row.id));
-    const linked = records.filter(row => row.itemId && row.outcome === "decided");
-    const events = linked.length && deps.events ? await deps.events(projectId, linked[linked.length - 1].at) : [];
-    for (const id of new Set(records.map(row => row.itemId))) {
+    const selected = target ? records.filter(row => row.id === target) : records;
+    const oldest = selected.findLast(row => row.itemId && row.outcome === "decided" && !row.undo?.undoneAt);
+    const events = oldest && deps.events ? await deps.events(projectId, oldest.at) : [];
+    const approvals = new Map<string, number>();
+    const shipments = new Map<string, number>();
+    for (const event of events) {
+      if (event.projectId !== projectId || !event.itemId) continue;
+      const index = event.action === "shipped" ? shipments
+        : event.action === "gate-approved" && event.actor === "user" ? approvals : null;
+      if (index) index.set(event.itemId, Math.max(index.get(event.itemId) ?? -Infinity, Date.parse(event.at)));
+    }
+    for (const id of new Set(selected.map(row => row.itemId))) {
       if (!id) continue;
       const item = await deps.items?.get(id);
       if (item?.projectId === projectId) items.set(id, item);
@@ -379,12 +397,12 @@ export function createDecisionLog(deps: DecisionLogDeps) {
           && r.resolutionGeneration > row.resolutionGeneration!);
       const reopenedAt = resolution?.undoneAt ?? row.undo?.undoneAt ?? null;
       const since = Date.parse(row.at);
-      const after = (event: FactoryEvent) => event.itemId === row.itemId && event.projectId === projectId && Date.parse(event.at) > since;
+      const after = (index: Map<string, number>) => !!item && (index.get(item.id) ?? -Infinity) > since;
       facts.set(row, {
         gone: (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
-        passedGate: !!item && (events.some(e => after(e) && e.action === "gate-approved" && e.actor === "user")
+        passedGate: !!item && (after(approvals)
           || (item.flow?.gateOutcome?.decision === "approved" && Date.parse(item.flow.gateOutcome.visit) > since)),
-        shipped: item?.status === "shipped" || item?.status === "ended" || (!!item && events.some(e => after(e) && e.action === "shipped")),
+        shipped: item?.status === "shipped" || item?.status === "ended" || after(shipments),
         pending: ledger?.undo?.decisionId === row.id, retired, reopenedAt, decisions: standing,
         releases: ledger?.resolutions.filter(r => r.release).map(r => ({ source: { runId: run!.id, taskId: r.taskId, check: r.check } })) ?? [],
       });
@@ -397,8 +415,11 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   async function list(query: DecisionsQuery): Promise<DecisionsPage> {
     const { scope, outcome, limit, before, since } = querySchema.parse(query);
     const ids = "projectId" in scope ? [scope.projectId] : await projectIds();
-    const projects = await Promise.all(ids.map(async id => ({ ...await snapshot(id), enabled: !!await settings(id) })));
-    const byProject = new Map(ids.map((id, i) => [id, projects[i]]));
+    const results = await Promise.all(ids.map(id => readable(id, async () =>
+      ({ id, ...await snapshot(id), enabled: !!await settings(id) }), "allProjects" in scope)));
+    const unreadableProjects = ids.filter((_, i) => !results[i]);
+    const projects = results.filter(p => p !== undefined);
+    const byProject = new Map(projects.map(p => [p.id, p]));
     const records = projects.flatMap(p => p.records).sort(compare);
     const now = clock();
     const factsFor = (row: DecisionRecord) => byProject.get(row.projectId)!.facts.get(row)!;
@@ -418,6 +439,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       return { id, at, point, question, answer, score, note, outcome, latencyMs, itemLabel: label(row) };
     });
     return { enabled: projects.some(p => p.enabled), rows, total: matches.length, counts: countsFor(records, now, factsFor), roundTrips,
+      ...(unreadableProjects.length && { unreadableProjects }),
       nextBefore: offset + limit < matches.length ? cursor(page[page.length - 1]) : null };
   }
 
@@ -427,25 +449,27 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   }
 
   async function undoFor(decisionId: string) {
-    for (const id of await projectIds()) {
-      const { records, facts } = await snapshot(id);
-      const row = records.find(r => r.id === decisionId);
-      if (row) return activity(row, facts.get(row)!, clock());
-    }
-    return null;
+    const target = await uniqueRecord(decisionId);
+    if (!target) return null;
+    const { records, facts } = await snapshot(target.projectId, decisionId);
+    const row = records.find(r => r.id === decisionId);
+    return row ? activity(row, facts.get(row)!, clock()) : null;
   }
 
-  async function projectActivity(page: FactoryEventPage): Promise<FactoryEventPage> {
+  async function projectActivity(page: FactoryEventPage, projectId?: string): Promise<FactoryEventPage> {
     const now = clock();
     const projects = new Map<string, Map<string, DecisionActivity>>();
     for (const event of page.events) {
       if (event.actor !== "jev" || event.kind !== "decision" || !event.projectId || !event.data?.decisionId) continue;
       let index = projects.get(event.projectId);
       if (!index) {
-        const { records, facts } = await snapshot(event.projectId);
-        index = new Map(records.map(row => [row.eventId, activity(row, facts.get(row)!, now)]));
-        projects.set(event.projectId, index);
+        const id = event.projectId;
+        const state = await readable(id, () => snapshot(id), !projectId);
+        if (!state) (page.unreadableProjects ??= []).push(id);
+        index = new Map(state?.records.map(row => [row.eventId, activity(row, state.facts.get(row)!, now)]));
+        projects.set(id, index);
       }
+      delete event.undo;
       const undo = index.get(event.id);
       if (undo?.decisionId === event.data.decisionId) event.undo = undo;
     }
@@ -541,7 +565,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
 
   async function admit(initial: DecisionRecord, input: UndoInput): Promise<UndoResult | DecisionRecord> {
     return locked(initial, async ctx => {
-      const { records, facts } = await snapshot(initial.projectId);
+      const { records, facts } = await snapshot(initial.projectId, initial.id);
       const row = records.find(r => r.id === initial.id);
       if (!row) return gone;
       const { operationId, expectedRevision } = input;
@@ -625,7 +649,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     if (!intent.undoneAt) {
       const effect = row.effect;
       row = await locked(row, async ctx => {
-        const { records, facts } = await snapshot(row.projectId);
+        const { records, facts } = await snapshot(row.projectId, row.id);
         const current = records.find(r => r.id === row.id);
         if (!current || !isDeepStrictEqual(current.undo, intent)) throw new Error("Undo intent changed.");
         const proof = facts.get(current)!;
@@ -676,34 +700,37 @@ export function createDecisionLog(deps: DecisionLogDeps) {
 
   async function uniqueRecord(decisionId: string) {
     let found: DecisionRecord | undefined;
+    let incomplete = false;
     for (const projectId of await projectIds()) {
-      const row = (await load(projectId, path(projectId))).find(r => r.id === decisionId);
+      const records = await readable(projectId, () => load(projectId, path(projectId)), true);
+      if (!records) incomplete = true;
+      const row = records?.find(r => r.id === decisionId);
       if (!row) continue;
       if (found) throw new Error("unreadable");
       found = row;
     }
+    if (!found && incomplete) throw new Error("unreadable");
     return found;
   }
 
   async function undo(input: UndoInput, known?: DecisionRecord, projectId?: string): Promise<UndoResult> {
     const { decisionId, operationId } = input;
     if (!decisionId || !operationId || !Number.isSafeInteger(input.expectedRevision)) return workerError;
-    const running = active.get(decisionId);
-    if (running) return running.operationId === operationId ? running.result : busy;
-    const result = (async () => {
-      try {
-        const row = known ?? await uniqueRecord(decisionId);
-        if (!row || (projectId && row.projectId !== projectId)) return gone;
-        return await undoDecision(row, input);
-      } catch (error) {
-        if (error instanceof WorkLockBusyError) return busy;
-        if (error instanceof Error && error.message === "unreadable") return unreadable;
-        deps.log?.(`Undo failed for ${decisionId}.`);
-        return workerError;
-      }
-    })();
-    active.set(decisionId, { operationId, result });
-    try { return await result; } finally { active.delete(decisionId); }
+    try {
+      const row = known ?? await uniqueRecord(decisionId);
+      if (!row || (projectId && row.projectId !== projectId)) return gone;
+      const key = JSON.stringify([row.projectId, decisionId]);
+      const running = active.get(key);
+      if (running) return running.operationId === operationId ? await running.result : busy;
+      const result = undoDecision(row, input);
+      active.set(key, { operationId, result });
+      try { return await result; } finally { active.delete(key); }
+    } catch (error) {
+      if (error instanceof WorkLockBusyError) return busy;
+      if (error instanceof Error && error.message === "unreadable") return unreadable;
+      deps.log?.(`Undo failed for ${decisionId}.`);
+      return workerError;
+    }
   }
 
   async function resume(projectId?: string) {

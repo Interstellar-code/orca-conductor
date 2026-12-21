@@ -289,6 +289,7 @@ export function handleOwnerAction(request: ShimRequest,
     return owner.refuseDirect().then((result) => ownerResponse(result, ""));
   }
   if (command === "owner-action-redeem") return owner.redeem(request.input).then((result) => {
+    if (!("ok" in result)) return ok([result.message], result);
     const record = result.ok ? result.record as { id?: string; status?: string; expiresAt?: string | null } | undefined : undefined;
     const message = record?.status === "revoked" ? `Approval ${record.id} withdrawn.`
       : record ? `Approved ${record.id}${record.expiresAt ? `; expires ${record.expiresAt}` : ""}.` : "Owner action completed.";
@@ -1205,9 +1206,10 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
           ...(outcome && { outcome: outcome as DecisionsQuery["outcome"] }) });
         const lines = page.rows.map(row => {
           const undo = row.undo.state === "available" ? `undo until ${row.undo.until}` : row.undo.message;
-          return [row.id, row.pointLabel, row.itemLabel, `${row.answerText} ${row.score ?? "-"}`, row.outcome, undo]
+          return [row.id, row.point, row.itemLabel, `${row.answerText} ${row.score ?? "-"}`, row.outcome, undo]
             .filter(Boolean).join("  ").replace(/[\r\n]+/g, " ");
         });
+        if (page.unreadableProjects?.length) lines.push(`Decision history incomplete. Unreadable projects: ${page.unreadableProjects.join(", ")}.`);
         if (!lines.length) lines.push(page.roundTrips.length ? "No decisions match." : "Jev has made no decisions.");
         return ok(lines, page);
       } catch (error) {
@@ -1236,7 +1238,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
           .map(([name, value]) => shellQuote(`--${name}=${value}`));
         lines.push("", `More: ${[CLIENT_BIN, "events", ...given, "--before", shellQuote(page.nextBefore)].join(" ")}`);
       }
-      return ok(lines, { events: page.events, nextBefore: page.nextBefore });
+      if (page.unreadableProjects?.length) lines.push(`Undo status unavailable. Unreadable projects: ${page.unreadableProjects.join(", ")}.`);
+      return ok(lines, page);
     }
     case "end": {
       const found = await lead(words[0]);

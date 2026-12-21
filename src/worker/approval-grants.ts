@@ -116,8 +116,9 @@ type EffectName = "approveCard" | "sendBackCard" | "undoLast" | "retryCard" | "t
 type RecordAction = "grantApproval" | "grantGateApproval" | "grantBriefApproval" | "undoApproval" | "revokeApproval";
 type BriefOutcome = { outcome: "saved" | "notified" } | { outcome: "started"; runId: string };
 type QueuePanelResult = ApprovalResult & ({ ok: true } | { code: ApprovalErrorCode });
+type PendingUndo = { pending: true; kind: "pending-not-reopened"; message: string };
 export type OwnerApi = {
-  [K in PreparedActionName]: K extends "undoJevDecision" ? (input: OwnerInput<K>) => Promise<(UndoResult & { ok: boolean }) | OwnerResult<never>>
+  [K in PreparedActionName]: K extends "undoJevDecision" ? (input: OwnerInput<K>) => Promise<PendingUndo | (UndoResult & { ok: boolean }) | OwnerResult<never>>
     : K extends QueueActionName
     ? (input: z.output<(typeof queueSchemas)[K]>) => Promise<QueuePanelResult>
     : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
@@ -347,7 +348,9 @@ export class OwnerRegistry {
           }
           const prepared = await this.prepare(action, input, "panel");
           if (action === "undoJevDecision" && (identity.signal?.aborted || this.disposed)) throw new ApprovalError("GRANT_FORBIDDEN");
-          result = await this.execute(prepared, "panel");
+          const reply = await this.execute(prepared, "panel");
+          if (!("ok" in reply)) return reply;
+          result = reply;
         } catch (error) {
           result = await this.refusal(error);
         }
@@ -384,24 +387,23 @@ export class OwnerRegistry {
     });
   }
 
-  async requestDecisionUndo(decisionId: string): Promise<OwnerRequestResult> {
-    try {
-      const target = await this.deps.decisionLog?.target(decisionId);
-      if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      return this.request({ action: "undoJevDecision", input: { decisionId, expectedRevision: target.revision, operationId: randomUUID() } });
-    } catch (error) {
-      return this.refusal(error);
-    }
+  requestDecisionUndo(decisionId: string): Promise<OwnerRequestResult> {
+    return this.openChallenge(() => this.prepareDecisionUndo(decisionId, randomUUID()));
   }
 
   async request(raw: unknown): Promise<OwnerRequestResult> {
     const parsed = requestInput.safeParse(raw);
-    if (!parsed.success || this.disposed) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
+    return this.openChallenge(() => this.prepare(parsed.data.action, parsed.data.input, "cli"));
+  }
+
+  private async openChallenge(prepare: () => Promise<PreparedAction>): Promise<OwnerRequestResult> {
+    if (this.disposed) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
     this.expire();
     // Refused without an audit row: otherwise a flood of requests would write one durable file each.
     if (!this.admit()) return this.refusal(new ApprovalError("GRANT_RATE_LIMITED"), undefined, false);
     try {
-      const prepared = await this.prepare(parsed.data.action, parsed.data.input, "cli");
+      const prepared = await prepare();
       await this.deps.approvals.recordRequest(prepared.operationId, prepared.projectId);
       if (this.disposed) throw new ApprovalError("GRANT_REQUEST_EXPIRED");
       this.expire();
@@ -423,7 +425,7 @@ export class OwnerRegistry {
     }
   }
 
-  async redeem(raw: unknown): Promise<RegistryResult> {
+  async redeem(raw: unknown): Promise<RegistryResult | PendingUndo> {
     const parsed = redeemInput.safeParse(raw);
     if (!parsed.success) return this.refusal(new ApprovalError("GRANT_FORBIDDEN"));
     this.expire();
@@ -523,7 +525,7 @@ export class OwnerRegistry {
       ...(error instanceof ApprovalActionRefused && { approvalResult: { ...approvalFailure(error), message: typed.message } }) };
   }
 
-  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"], reviewed = false): Promise<RegistryResult> {
+  private async execute(prepared: PreparedAction, via: ApprovalPrincipal["via"], reviewed = false): Promise<RegistryResult | PendingUndo> {
     let osUser: string;
     try {
       osUser = this.deps.ownerUser?.() ?? userInfo().username;
@@ -534,7 +536,10 @@ export class OwnerRegistry {
     try {
       const result = await prepared.perform({ type: "owner", via, osUser });
       if (prepared.action === "undoJevDecision" && result.kind !== "ok" && result.kind !== "ok-with-cleanup-pending") {
-        return { ...result, ok: false, code: "APPROVAL_SCOPE_MISMATCH", error: String(result.message) };
+        if (result.kind === "pending-not-reopened") return { pending: true, kind: result.kind, message: String(result.message) };
+        const code = result.kind === "busy" ? "APPROVAL_LOCK_BUSY"
+          : result.kind === "unreadable" || result.kind === "worker-error" ? "APPROVAL_UNREADABLE" : "APPROVAL_SCOPE_MISMATCH";
+        return { ...result, ok: false, code, error: String(result.message) };
       }
       if (prepared.queueAction) {
         const approvalResult = result as ApprovalResult;
@@ -553,10 +558,24 @@ export class OwnerRegistry {
   async executeReviewedFactoryControl(action: "pauseAsOwner" | "resume", projectId: string, context: unknown, reviewed: ReviewedFactoryControl) {
     try {
       if (!this.allowPanel(action, context)) throw new ApprovalError("GRANT_WRONG_SURFACE");
-      return await this.execute(await this.prepare(action, { projectId }, "panel", reviewed), "panel", true);
+      const result = await this.execute(await this.prepare(action, { projectId }, "panel", reviewed), "panel", true);
+      if (!("ok" in result)) throw new ApprovalError("APPROVAL_UNREADABLE");
+      return result;
     } catch (error) {
       return this.refusal(error);
     }
+  }
+
+  private async prepareDecisionUndo(decisionId: string, operationId: string, revision?: number): Promise<PreparedAction> {
+    const log = this.deps.decisionLog;
+    if (!log) throw new ApprovalError("GRANT_FORBIDDEN");
+    const target = await log.target(decisionId);
+    if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    const { projectId, pointLabel } = target;
+    const input = Object.freeze({ decisionId, expectedRevision: revision ?? target.revision, operationId });
+    return { action: "undoJevDecision", operationId, projectId, target: decisionId,
+      detail: `Undo ${pointLabel} · revision ${input.expectedRevision}`,
+      perform: () => log.undo(input, projectId) };
   }
 
   private async prepare<K extends PreparedActionName>(action: K, raw: unknown, via: ApprovalPrincipal["via"], reviewed?: ReviewedFactoryControl): Promise<PreparedAction> {
@@ -597,15 +616,8 @@ export class OwnerRegistry {
     const operationId = randomUUID();
     if (action === "grantApproval") return this.preparePlan(parsed.data as OwnerInput<"grantApproval">, via, operationId);
     if (action === "undoJevDecision") {
-      const log = this.deps.decisionLog;
-      if (!log) throw new ApprovalError("GRANT_FORBIDDEN");
-      const input = Object.freeze(parsed.data as OwnerInput<"undoJevDecision">);
-      const target = await log.target(input.decisionId);
-      if (!target) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      const { projectId, pointLabel } = target;
-      return { action, operationId: input.operationId, projectId, target: input.decisionId,
-        detail: `Undo ${pointLabel} · revision ${input.expectedRevision}`,
-        perform: () => log.undo(input, projectId) };
+      const input = parsed.data as OwnerInput<"undoJevDecision">;
+      return this.prepareDecisionUndo(input.decisionId, input.operationId, input.expectedRevision);
     }
     const input = parsed.data as OwnerInput<Exclude<PreparedActionName, "grantApproval" | "undoJevDecision">>;
     const lead = "terminalId" in input ? this.currentBrief(input) : undefined;

@@ -58,6 +58,7 @@ export interface Advice extends Pick<DecisionRecord, "point" | "note" | "eventId
 }
 
 export interface DecisionsPage {
+  unreadableProjects?: string[];
   enabled: boolean;
   rows: DecisionView[];
   total: number;
@@ -582,6 +583,7 @@ export interface DecisionActivity extends Pick<UndoVerdict, "state" | "reason" |
 
 /** One page of factory events, newest first. */
 export interface FactoryEventPage {
+  unreadableProjects?: string[];
   events: (FactoryEvent & { undo?: DecisionActivity })[];
   /** The id to page from next, or null when the page is the last one. */
   nextBefore: string | null;

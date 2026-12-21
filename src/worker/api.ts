@@ -1390,7 +1390,7 @@ export function createApi(deps: ApiDeps) {
       if (runId !== undefined && typeof runId !== "string") throw new Error("runId must be a string.");
       if (kind !== undefined && (!Array.isArray(kind) || kind.some((entry) => !FACTORY_EVENT_KINDS.includes(entry)))) throw new Error("Invalid kind filter.");
       const page = await eventLog.list({ limit, before, itemId, runId, kind, scope, since });
-      return deps.decisionLog ? deps.decisionLog.projectActivity(page) : page;
+      return deps.decisionLog ? deps.decisionLog.projectActivity(page, scope?.projectId) : page;
     },
     runs: async (query: RunListQuery = {}) => {
       await store.load();
