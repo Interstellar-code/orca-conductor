@@ -137,13 +137,30 @@ it("dispatches every evidence method from the board and leaves unverified Mac op
   const lead = { terminalId: "lead", projectId, projectName: "Project", workspaceId: "ws", path: home,
     team: TeamSchema.parse({ version: 2, name: "Testing", mode: "team", lead: { agent: "omp" }, roles: [{ name: "qa", agent: "omp" }] }),
     source: { kind: "inline" as const }, mode: null, locked: "team" as const, roles: [], brief: null, agentSessionId: null, createdAt: at, endedAt: null };
+  const host = { open: vi.fn(), reveal: vi.fn() };
+  const enabled = createEvidenceApi(store, async () => [], evidence, host).handlers;
+  async function denied() {
+    expect((await enabled.evidenceOpen(request)).ok).toBe(false);
+    expect((await enabled.evidenceReveal({ runId })).ok).toBe(false);
+    expect(host.open).not.toHaveBeenCalled();
+    expect(host.reveal).not.toHaveBeenCalled();
+  }
+  await denied();
   await store.setLead({ ...lead, projectId: "different" });
   expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
   expect(await call("runEvidence", { runId })).toMatchObject({ checks: [], problem: expect.any(String) });
-  expect(read).not.toHaveBeenCalled();
+  await denied();
   await store.setLead(lead);
+  get.mockReturnValue({ ...run, projectId: "different" });
+  expect(await call("evidenceImage", image)).toEqual({ ok: false, reason: "read-failed" });
+  await denied();
+  expect(read).not.toHaveBeenCalled();
+  get.mockReturnValue(legacy);
   expect(await call("evidenceImage", image)).toMatchObject({ ok: true });
+  expect(await enabled.evidenceOpen(request)).toEqual({ ok: true });
+  expect(await enabled.evidenceReveal({ runId })).toEqual({ ok: true });
   get.mockRestore();
+  await store.setLead({ ...lead, projectId: "different" });
   expect(await call("evidenceImage", image)).toMatchObject({ ok: true, mime: expect.stringMatching("^image/(png|jpeg)$") });
   expect(await call("runEvidence", { runId })).toMatchObject({ checks: [{ taskId: "T1", total: 1 }], problem: null });
   expect(await call("evidenceOpen", request)).toMatchObject({ ok: false, error: expect.stringContaining("unavailable") });
