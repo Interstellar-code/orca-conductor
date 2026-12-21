@@ -13,7 +13,7 @@
 - time: 1 min ago
 - status: Decision undone. Run cleanup is pending.
 - status: /workspace-\d+ · \/fixtures\/web\/stage · Could not remove the stage workspace\./
-- text: Decision undone. Jev
+- text: Jev
 - strong: "/Jev advised: approve #\\d+'s plan · \\d+\\.\\d+/"
 - time: 2 min ago
 - text: Jev

@@ -1436,6 +1436,8 @@ export const STRINGS = {
     "ask": "ask",
     "answer": "answer + how sure",
     "trips": "Conductor ⇄ Jev · last round trips",
+    "showTrips": "Jev, the decision model. Show recent decisions",
+    "showTripsCount": "Jev, the decision model: {{count}} decided today. Show recent decisions",
     "today": "Today: {{decided}} decided · {{adviceOnly}} advice only · {{sentToYou}} sent to you",
     "settingsLink": "Decision settings →",
     "activityLink": "All in Activity →",

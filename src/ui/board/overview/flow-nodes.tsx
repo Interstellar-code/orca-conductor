@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { JevPopover, type JevPopoverProps } from "./jev-popover";
 import type { BoardOverviewView, OverviewDirectRun, OverviewGroup, OverviewTeam } from "../../../shared/board-views";
 import { TEAM_SUFFIX } from "../../../shared/team";
@@ -36,16 +36,17 @@ export function YouNode({ rect, view, ...nav }: { rect: Rect; view: BoardOvervie
 }
 
 export function JevNode({ rect, ...props }: { rect: Rect } & JevPopoverProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const label = "counts" in props.data ? t("board.jev.showTripsCount", { count: props.data.counts.decided }) : t("board.jev.showTrips");
   return <>
-    <button className="overview-node" type="button" aria-haspopup="dialog" style={{
+    <button className="overview-node" type="button" aria-label={label} aria-haspopup="dialog" style={{
       ...pos(rect), display: "grid", placeItems: "center", padding: 0, color: "var(--jev-ink)",
       background: mixOn("var(--jev-ink)", 14, flowColors.card), border: "1px solid currentColor", borderRadius: "var(--radius)",
-    }} onClick={() => dialog.current?.showModal()}>
+    }} onClick={event => setAnchor(event.currentTarget)}>
       <strong>{t("board.jev.name")}</strong>
       {"counts" in props.data && <span className="badge">{props.data.counts.decided}</span>}
     </button>
-    <JevPopover {...props} dialog={dialog} />
+    {anchor && <JevPopover {...props} anchor={anchor} onClose={() => setAnchor(null)} />}
   </>;
 }
 

@@ -1,4 +1,4 @@
-- button /Jev \d+/:
+- 'button /Jev, the decision model: \d+ decided today\. Show recent decisions/':
   - strong: Jev
   - text: ""
 - 'button "GitHub intake: open the Inbox"':

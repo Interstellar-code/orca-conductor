@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { BoardOverviewView } from "../../../shared/board-views";
 import { t } from "../../i18n";
 import { Button, Icon } from "../../kit";
@@ -6,9 +6,26 @@ import type { BoardGo } from "../tabs";
 
 export type JevPopoverProps = { data: NonNullable<BoardOverviewView["jev"]>; retry(): void; go: BoardGo };
 
-export function JevPopover({ dialog, data, go, retry }: JevPopoverProps & { dialog: RefObject<HTMLDialogElement | null> }) {
-  return <dialog ref={dialog} className="modal" aria-label={t("board.jev.trips")}
-    style={{ color: "var(--fg)", width: "min(470px, 94vw)", borderColor: "var(--jev-ink)" }}>
+export function JevPopover({ anchor, onClose, data, go, retry }: JevPopoverProps & { anchor: HTMLButtonElement; onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const panel = dialog.current!;
+    if (!panel.open) panel.showModal();
+    const place = () => {
+      const node = anchor.getBoundingClientRect();
+      const above = node.top - 16;
+      const below = window.innerHeight - node.bottom - 16;
+      const flip = below < panel.scrollHeight + 2 && above > below;
+      panel.style.maxHeight = `${flip ? above : below}px`;
+      panel.style.top = `${Math.round(flip ? node.top - panel.offsetHeight - 8 : node.bottom + 8)}px`;
+      panel.style.left = `${Math.round(Math.max(8, Math.min(node.left, window.innerWidth - panel.offsetWidth - 8)))}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }); // The diagram also rescales after its container observer updates the layout.
+  return <dialog ref={dialog} onClose={onClose} className="modal" aria-label={t("board.jev.trips")}
+    style={{ margin: 0, inset: "auto", color: "var(--fg)", width: "min(470px, 94vw)", borderColor: "var(--jev-ink)" }}>
     <div className="stack">
       <header className="row"><strong className="grow">{t("board.jev.trips")}</strong>
         <button type="button" className="btn sm ghost icon" aria-label={t("board.workstreams.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>

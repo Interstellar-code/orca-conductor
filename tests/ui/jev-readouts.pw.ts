@@ -63,33 +63,40 @@ for (const scenario of readoutScenes) {
           await look(alert);
           await expect(node).toHaveCount(0);
           await button(alert, "Retry").click();
-          await expect(node).toHaveAccessibleName("Jev 29");
+          await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
         } else if (scenario === "overview-jev-off" || scenario === "overview-jev-loading") {
           await expect(node).toHaveCount(0);
           await look(diagram);
           if (scenario === "overview-jev-loading") {
             await page.evaluate(() => window.__releaseJevStatus());
-            await expect(node).toHaveAccessibleName("Jev 29");
+            await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
           }
         } else {
           await expect(node).toBeVisible();
           await expect(diagram).toContainText("ask");
           await expect(diagram).toContainText("answer + how sure");
           if (scenario === "overview-jev") {
-            await expect(node).toHaveAccessibleName("Jev 29");
+            await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
             await look(diagram);
           } else {
-            await node.click();
+            await node.press("Enter");
             const dialog = page.getByRole("dialog", { name: "Conductor ⇄ Jev · last round trips" });
+            await expect(dialog).toBeVisible();
+            const position = (await node.boundingBox())!;
+            const box = (await dialog.boundingBox())!;
+            expect(box.y >= position.y + position.height || box.y + box.height <= position.y).toBe(true);
+            expect(box.y).toBeGreaterThanOrEqual(0);
+            expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
             if (scenario === "overview-jev-error") {
               await expect(dialog).toContainText("Decisions unknown");
+              await expect(node).toHaveAccessibleName("Jev, the decision model. Show recent decisions");
               await look(dialog);
               await button(dialog, "Retry").click();
-              await expect(node).toHaveAccessibleName("Jev 29");
+              await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
               if (!await dialog.isVisible()) await node.click();
             }
             if (scenario === "overview-jev-empty") {
-              await expect(node).toHaveAccessibleName("Jev 0");
+              await expect(node).toHaveAccessibleName("Jev, the decision model: 0 decided today. Show recent decisions");
               await expect(dialog).toContainText("No decisions by Jev yet.");
             } else {
               for (const text of ["Where should this go?", "Support/Triage", "0.91", "decided", "Approve this plan?", "0.82", "advice", "Today: 29 decided · 7 advice only · 3 sent to you"]) await expect(dialog).toContainText(text);
@@ -146,11 +153,16 @@ for (const scenario of readoutScenes) {
           } else {
             await expect(undo).toHaveCount(1);
             if (actions[scenario]) {
-              await undo.click();
+              await undo.press("Enter");
               await expect(row).toContainText(actions[scenario]);
-              if (scenario === "activity-jev-cleanup") await expect(row).toContainText("workspace-41 · /fixtures/web/stage · Could not remove the stage workspace.");
-              if (scenario === "activity-jev-undo-refused" || actions[scenario].startsWith("Decision undone")) await expect(undo).toHaveCount(0);
-              else await expect(row).not.toContainText("Decision undone.");
+              if (scenario === "activity-jev-cleanup") {
+                await expect(row).toContainText("workspace-41 · /fixtures/web/stage · Could not remove the stage workspace.");
+                await expect(row.getByText(/^Decision undone\./)).toHaveCount(1);
+              }
+              if (scenario === "activity-jev-undo-refused" || actions[scenario].startsWith("Decision undone")) {
+                await expect(undo).toHaveCount(0);
+                await expect(row.getByRole("status").filter({ hasText: actions[scenario] })).toBeFocused();
+              } else await expect(row).not.toContainText("Decision undone.");
             }
           }
           if (scenario !== "activity-jev-error") await look(feed);
