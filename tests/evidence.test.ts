@@ -50,6 +50,23 @@ test("deduplicates concurrent retries by attempt and preserves private bytes and
   expect((await store.list(runId)).map(row => [row.taskId, row.check, row.role])).toEqual([["T4", 1, "qa"], ["T4", 1, "qa"], ["T5", 1, "qa"], ["T4", 2, "qa"]]);
 });
 
+test("falls back to bounded originals when sips cannot decode the image without leaking staging paths", async () => {
+  const log = vi.fn();
+  store = createEvidenceStore({ root, clock: () => new Date(0), log });
+  const header = png.subarray(0, 8);
+  await fs.writeFile(file, header);
+  const small = await store.add(attempt, input());
+  expect(await store.read(runId, small.id, true)).toEqual(header);
+  const large = Buffer.concat([header, Buffer.alloc(512 * 1024)]);
+  await fs.writeFile(file, large);
+  const big = await store.add(attempt, input("large"));
+  await expect(store.read(runId, big.id, true)).rejects.toThrow("too-large");
+  expect((await store.read(runId, big.id)).equals(large)).toBe(true);
+  expect(log).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(log.mock.calls)).not.toContain(root);
+  expect((await fs.readdir(root)).some(name => name.startsWith("evidence-stage-"))).toBe(false);
+});
+
 test("stages the exact bytes hashed, not a later pathname replacement", async () => {
   const publish = await store.stage(input(), tree);
   await fs.rename(file, `${file}.old`);

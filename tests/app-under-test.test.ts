@@ -92,6 +92,31 @@ it.each(["no-start", "exited", "timeout", "busy"])("reports %s distinctly and le
   if (reason === "busy") expect(f.adapter.runInTerminal).not.toHaveBeenCalled();
   else expect(f.adapter.runInTerminal).toHaveBeenCalledOnce();
   if (reason === "timeout") expect(f.probe).toHaveBeenCalledTimes(4);
+  expect(await f.restart().ensure("p", "A")).toEqual({ state: "failed", reason });
+  expect(f.adapter.runInTerminal).toHaveBeenCalledTimes(reason === "busy" ? 0 : 1);
+});
+
+it.each([true, false])("recovers a missed health check on the same lock, managed=%s", async managed => {
+  const f = await fixture();
+  if (!managed) f.app.start = "";
+  f.probe.mockImplementation(async () => !managed || f.terminals.size > 0);
+  expect(await f.service.ensure("p", "A")).toEqual({ state: "ready", managed });
+  const original = [...f.terminals.keys()];
+  f.probe.mockResolvedValue(false);
+  expect(await f.service.ensure("p", "A")).toEqual({ state: "failed", reason: "timeout" });
+  expect(f.service.ready("A")).toBe(false);
+  expect(await f.service.ensure("p", "B")).toEqual({ state: "waiting", holder: "A" });
+  f.advance(60000);
+  f.probe.mockResolvedValueOnce(false).mockResolvedValue(true);
+  const again = f.restart();
+  await again.poll();
+  expect(f.resume).toHaveBeenCalledWith("A");
+  expect(again.ready("A")).toBe(true);
+  expect(JSON.parse(await readFile(join(f.dir, "uitest-lock/p.json"), "utf8")).failure).toBeUndefined();
+  expect(f.adapter.closeTerminal).not.toHaveBeenCalled();
+  expect([...f.terminals.keys()]).toEqual(original);
+  expect(f.adapter.runInTerminal).toHaveBeenCalledTimes(managed ? 1 : 0);
+  expect(await again.ensure("p", "B")).toEqual({ state: "waiting", holder: "A" });
 });
 
 it("locks external and unmanaged runs without stopping a responder or blocking another project", async () => {

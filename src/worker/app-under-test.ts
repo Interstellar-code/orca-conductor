@@ -135,7 +135,12 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
     const { projectId, runId, itemId, generation } = lock;
     const common = { projectId, runId, itemId, kind: "conductor", actor: "conductor" } as const;
     if (lock.started) await eventLog.recordOnce(`app-started:${generation}`, { ...common, action: "app-started", text: "App started" }, lock.started);
-    if (lock.failure) await eventLog.recordOnce(`app-failed:${generation}`, { ...common, action: "app-failed", text: "App failed to start", data: { reason: lock.failure.reason } }, lock.failure.at);
+    if (lock.failure) {
+      const probeFailure = lock.failure.reason === "timeout" && (lock.started || !lock.command);
+      const operationId = probeFailure ? `app-failed:${generation}:${lock.failure.at}` : `app-failed:${generation}`;
+      await eventLog.recordOnce(operationId, { ...common, action: "app-failed", text: probeFailure ? "App did not respond" : "App failed to start",
+        data: { reason: lock.failure.reason } }, lock.failure.at);
+    }
     if (lock.stopped) await eventLog.recordOnce(`app-stopped:${generation}`, { ...common, action: "app-stopped", text: "App stopped" }, lock.stopped);
   }
   async function stop(lock: Lock) {
@@ -175,7 +180,15 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
     const holder = lock;
     if (holder.worktree !== worktree || holder.address !== app.address || holder.command !== app.start) throw new Error("UI app configuration changed.");
     if (agentId && agentId !== holder.agentId) { holder.agentId = agentId; await save(holder); }
-    if (holder.failure) return fail(holder, holder.failure.reason);
+    if (holder.failure) {
+      // Only a probe can be retried. A managed launch that failed or exited must never be replayed.
+      const probeOnly = holder.failure.reason === "timeout" && (!app.start ||
+        holder.started && !holder.stopped && holder.appReceipt?.phase === "running");
+      if (!probeOnly) return fail(holder, holder.failure.reason);
+      await events(holder);
+      delete holder.failure;
+      await save(holder);
+    }
     if (!app.address) return { state: "not-managed" };
     const saveReceipt = async (receipt: UiReceipt) => { holder.appReceipt = receipt; await save(holder); };
     if (app.start) {
@@ -216,6 +229,7 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
       const current = await active(runId);
       if (!current || current.stop) throw new Error("UI stage closed during startup.");
       const responds = await probe(app.address);
+      if (!responds || clock() > deadline) ready.delete(runId);
       const receipt = holder.appReceipt;
       if (receipt) {
         const handle = await reconcileUiReceipt(deps, receipt);
@@ -229,17 +243,29 @@ export function createAppUnderTest(deps: AppDeps): AppUnderTest {
         await events(holder);
         return { state: "ready", managed: !!receipt };
       }
-      if (clock() >= deadline) return fail(holder, "timeout");
+      if (clock() >= deadline) {
+        if (!holder.started) return fail(holder, "timeout");
+        // A missed health probe does not revoke ownership of a verified, still-live server.
+        holder.failure = { reason: "timeout", at: now() };
+        await save(holder);
+        await events(holder);
+        return { state: "failed", reason: "timeout" };
+      }
       await (deps.sleep ?? delay)(Math.min(1000, deadline - clock()));
     }
   }
   async function ensure(projectId: string, runId: string, agentId?: string): Promise<AppStatus> {
     pending.set(runId, projectId);
     return serial(projectId, async () => {
-      ready.delete(runId);
-      const status = await acquire(projectId, runId, agentId);
-      if (status.state === "not-managed" || status.state === "ready") ready.add(runId);
-      return status;
+      try {
+        const status = await acquire(projectId, runId, agentId);
+        if (status.state === "not-managed" || status.state === "ready") ready.add(runId);
+        else ready.delete(runId);
+        return status;
+      } catch (error) {
+        ready.delete(runId);
+        throw error;
+      }
     });
   }
   async function release(projectId: string, runId: string) {

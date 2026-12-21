@@ -28,6 +28,8 @@ import type { SweepImpact } from "./retention";
 
 const execute = promisify(execFile);
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+// S3 I1: leave room for the data URL and response fields below 512 KiB after base64 expansion.
+const thumbnailBytes = (512 * 1024 - 1024) * 3 / 4;
 const itemSchema = z.object({
   id: z.string().regex(/^E[1-9]\d*$/), label: z.string(), step: z.number().nullable(), failed: z.boolean(),
   check: z.number().int().positive(), kind: z.enum(["image", "recording"]), bytes: z.number().int().positive(),
@@ -90,6 +92,24 @@ async function verifiedFile(path: string, roots: string[], max: number) {
 }
 
 type StoredItem = Index["items"][number];
+function describeEvidence(record: Index | null, attempt: EvidenceAttempt, role: Pick<Role, "ui">) {
+  const { projectId, taskId, check, settings } = attempt;
+  if (record && record.projectId !== projectId) throw new Error("Evidence project mismatch.");
+  const rows = record?.items.filter(item => item.taskId === taskId && item.check === check) ?? [];
+  const failed = rows.some(item => item.failed);
+  const source = testerSource(role, settings);
+  if (!source) return { view: null, failed };
+  const images = rows.filter(item => item.kind === "image");
+  const show = settings.evidence.onApproval;
+  const clip = show && RECORDING_AVAILABLE && settings.evidence.recording && rows.find(item => item.kind === "recording" && item.failed);
+  const view: EvidenceView = {
+    items: show ? images.map(({ id, label, step, failed, check }) => ({ id, label, step, failed, check })) : [],
+    total: images.length, source, recording: clip && clip.seconds ? { id: clip.id, seconds: clip.seconds } : null,
+    failedStep: show ? rows.find(item => item.failed && item.step !== null)?.step ?? null : null,
+  };
+  return { view, failed };
+}
+
 type Publish = (attempt: EvidenceAttempt) => Promise<StoredItem>;
 export interface EvidenceStore {
   stage(input: AddInput, worktree: string): Promise<Publish>;
@@ -152,18 +172,20 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     let thumbnail: Buffer | undefined;
     if (kind === "image") {
-      const staging = await mkdtemp(join(root, "evidence-stage-"));
+      let staging: string | undefined;
       try {
+        staging = await mkdtemp(join(root, "evidence-stage-"));
         const source = join(staging, `source.${ext}`);
         const target = join(staging, "thumb.jpg");
         await writeFile(source, bytes, { mode: 0o600, flag: "wx" });
         await execute("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "320", source, "--out", target], { timeout: 10000 });
-        thumbnail = await verifiedFile(target, [await realpath(staging)], 1024 * 1024);
-      } catch (error) {
-        log("Evidence thumbnail failed.");
-        throw error;
+        thumbnail = await verifiedFile(target, [await realpath(staging)], thumbnailBytes);
+      } catch {
+        log("Evidence thumbnail unavailable; keeping the original.");
       } finally {
-        await rm(staging, { recursive: true, force: true });
+        if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {
+          throw new Error("Could not clean up temporary evidence.");
+        });
       }
     }
     return (attempt: EvidenceAttempt) => serial(attempt.runId, async () => {
@@ -198,27 +220,22 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
   }
 
   async function view(attempt: EvidenceAttempt, role: Pick<Role, "ui">): Promise<EvidenceView | null> {
-    const { runId, taskId, check, settings } = attempt;
-    const source = testerSource(role, settings);
-    if (!source) return null;
-    const record = await index(runId);
-    if (record && record.projectId !== attempt.projectId) throw new Error("Evidence project mismatch.");
-    const rows = record?.items.filter(item => item.taskId === taskId && item.check === check) ?? [];
-    const images = rows.filter(item => item.kind === "image");
-    const show = settings.evidence.onApproval;
-    const clip = show && RECORDING_AVAILABLE && settings.evidence.recording && rows.find(item => item.kind === "recording" && item.failed);
-    return {
-      items: show ? images.map(({ id, label, step, failed, check }) => ({ id, label, step, failed, check })) : [],
-      total: images.length, source, recording: clip && clip.seconds ? { id: clip.id, seconds: clip.seconds } : null,
-      failedStep: show ? rows.find(item => item.failed && item.step !== null)?.step ?? null : null,
-    };
+    return describeEvidence(await index(attempt.runId), attempt, role).view;
   }
 
   async function read(runId: string, id: string, thumbnail = false) {
     const item = (await list(runId)).find(item => item.id === id);
     if (!item || (thumbnail && item.kind !== "image")) throw new Error("Unknown evidence id.");
     const dir = await folder(runId);
-    return verifiedFile(join(dir, thumbnail ? `${id}.thumb.jpg` : item.name), [await realpath(dir)], RECORDING_MAX_BYTES);
+    const roots = [await realpath(dir)];
+    if (thumbnail) {
+      try { return await verifiedFile(join(dir, `${id}.thumb.jpg`), roots, thumbnailBytes); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if (item.bytes > thumbnailBytes) throw new Error("too-large");
+      }
+    }
+    return verifiedFile(join(dir, item.name), roots, thumbnail ? thumbnailBytes : RECORDING_MAX_BYTES);
   }
 
   function removeRun(runId: string) {
@@ -451,8 +468,11 @@ export function createUiCheck(deps: UiDeps) {
       }
       const task = openCheck(run, source);
       const hold = task?.uiCheck;
-      if (!task || !hold || (answer.actor === "user" ? (hold.effective !== "send-to-owner" && hold.effective !== "escalate")
-        || expectedRevision !== uiRevision(runId, task.id, hold) : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
+      if (!task || !hold || (answer.actor === "user" ? hold.effective !== "send-to-owner" && hold.effective !== "escalate"
+        : !!hold.effective || !!hold.undoneResolution)) throw new Error(answered);
+      if (answer.actor === "user" && expectedRevision !== uiRevision(runId, task.id, hold)) {
+        throw new Error("The UI check changed. Review the card again.");
+      }
       const rows = await items(runId, source);
       if (answer.actor === "conductor" && rows.some(row => row.failed)) return run;
       const at = now();
@@ -638,12 +658,12 @@ export function createUiCheck(deps: UiDeps) {
         const { settings } = await deps.settings(projectId);
         const attempt = { projectId, runId: run.id, taskId: task.id, check, role, worktree: store.lead(run.leadAgentId)?.path ?? "",
           settings: resolveM6Settings(settings).uitest };
-        const view = await evidence.view(attempt, selected(run, role) ?? {});
+        const { view, failed } = describeEvidence(await evidence.index(run.id), attempt, selected(run, role) ?? {});
         const failedStep = view?.failedStep ?? null;
         if (store.get(run.id)?.tasks.find(row => row.id === task.id) !== task) continue;
         cards.push({ id: `ui-check:${run.id}:${task.id}:${check}`, runId: run.id, taskId: task.id, itemId: run.itemId ?? null,
           role, check, since, revision: uiRevision(run.id, task.id, hold), evidence: view, failedStep,
-          summary: `${role} finished ${task.id} and its UI check ${failedStep === null ? "needs a look." : "found a failed step."}` });
+          summary: `${role} finished ${task.id} and its UI check ${failed ? "found a failed step." : "needs a look."}` });
       }
     }
     return cards;

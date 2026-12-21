@@ -107,16 +107,60 @@ async function fixture(options: { fallback?: "escalate" | "hold"; tester?: boole
     verdict, operationId, note: "Fix the menu", runId: id, taskId: "T1", expectedRevision: expectedRevision ?? (await card()).revision });
   const detail = () => createApi({ adapter, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir),
     settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] }).runDetail({ runId: id });
-  const realApp = () => {
+  const realApp = (address = "", probe = vi.fn(async () => true)) => {
     const journal = new CommandResults(dir, clock, root);
     return createAppUnderTest({ store, clock, journal, commandRunner: new CommandRunner(host, clock, journal),
-      settings: async () => ({ root, app: { address: "", start: "", waitSeconds: 2 } }),
-      eventLog: { recordOnce }, probe: vi.fn(), log: vi.fn(), closed: async () => false, resume: vi.fn() });
+      settings: async () => ({ root, app: { address, start: "", waitSeconds: 2 } }),
+      eventLog: { recordOnce }, probe, log: vi.fn(), closed: async () => false, resume: vi.fn() });
   };
   return { current, get service() { return service; }, get store() { return store; }, add, done, claim, complete, card, owner, detail, handoff, app,
     restart, askDecision, events, advance, host, terminals, settings, recordOnce, evidence, adapter, request, realApp, workItems,
     tick: (ms: number) => { time += ms; } };
 }
+
+it.each(["add", "done"])("commits %s while the next health probe is in flight", async action => {
+  const f = await fixture();
+  const binding = await f.claim();
+  const probe = vi.fn(async () => true);
+  const app = f.realApp("http://localhost:3000", probe);
+  await app.ensure(projectId, id);
+  f.app.ready = app.ready.bind(null, id);
+  let unblock!: () => void;
+  const pending = new Promise<boolean>(resolve => { unblock = () => resolve(true); });
+  probe.mockImplementationOnce(() => pending);
+  const poll = app.poll();
+  try {
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    const reply = await (action === "done" ? f.done(binding) : f.add(binding, "during poll"));
+    expect(reply.isError, reply.text).toBe(false);
+    if (action === "done") expect(f.current().tasks[0].uiCheck?.state).toBe("waiting");
+    else expect(await f.evidence.list(id)).toMatchObject([{ label: "during poll" }]);
+  } finally { unblock(); await poll; }
+});
+
+it("distinguishes readiness loss at commit from a stale binding", async () => {
+  const f = await fixture();
+  const binding = await f.claim();
+  f.app.ready = () => false;
+  expect((await f.add(binding, "not ready")).text).toContain("App not ready");
+  expect((await f.done(binding)).text).toContain("App not ready");
+  expect(await f.evidence.list(id)).toEqual([]);
+  expect(f.current().tasks[0].state).toBe("doing");
+  f.app.ready = () => true;
+  expect((await f.done(binding)).isError).toBe(false);
+});
+
+it("asks for another review after new evidence and reports a failure even with details hidden", async () => {
+  const f = await fixture();
+  const binding = await f.complete();
+  await f.service.recover(id);
+  const { revision } = await f.card();
+  f.settings.uitest!.evidence = { ...resolveM6Settings(f.settings).uitest.evidence, onApproval: false };
+  expect((await f.add(binding, "hidden", true)).isError).toBe(false);
+  await expect(f.owner("pass", "stale", revision)).rejects.toThrow("Review the card again");
+  expect(await f.card()).toMatchObject({ summary: "qa finished T1 and its UI check found a failed step.",
+    evidence: { items: [], total: 1, failedStep: null }, failedStep: null });
+});
 
 it("stores the hold before returning, resumes once after restart and sends only bounded evidence fields", async () => {
   const f = await fixture({ dependent: true });

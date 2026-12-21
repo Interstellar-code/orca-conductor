@@ -409,6 +409,7 @@ export function noteAgentWorking(terminalId: string): void {
 
 const noUi = "This role has no UI testing; ask the lead.";
 const staleUi = "This UI attempt is missing or no longer active.";
+const notReadyUi = "App not ready. Check evidence status and retry with the same attempt.";
 
 async function uiReadiness(run: Run, agentId?: string) {
   const projectId = run.projectId ?? store.lead(run.leadAgentId)?.projectId;
@@ -3473,11 +3474,13 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!projectId || !lead) return fail("Could not resolve the project for UI testing.");
       const publish = await evidence.stage(input, lead.path);
       let added: string | undefined;
+      let refusal = staleUi;
       await store.mutate(run.id, async current => {
         const task = boundUiTask(current, agent.id, input.attempt);
         const member = uiMember(current, agent.id);
-        if (!task?.uiAssignment || !member || !uiApp?.ready(current.id) || current.createdAt !== run.createdAt
+        if (!task?.uiAssignment || !member || current.createdAt !== run.createdAt
           || store.lead(current.leadAgentId)?.path !== lead.path) return current;
+        if (!uiApp?.ready(current.id)) { refusal = notReadyUi; return current; }
         const item = await publish({ projectId, runId: run.id, taskId: task.id, check: task.uiAssignment.check,
           role: member.role, worktree: lead.path, settings });
         added = item.id;
@@ -3492,7 +3495,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         return { ...current, tasks, evidencePublished: [...current.evidencePublished ?? [], item.id],
           uiLedger: { ...ledger, outbox: [...ledger.outbox, intent] } };
       });
-      return added ? ok(`Evidence added: ${added}`) : fail(staleUi);
+      return added ? ok(`Evidence added: ${added}`) : fail(refusal);
     },
   });
 
@@ -3567,10 +3570,11 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           }
           const owned = taskOf(current, input.id!);
           if (owned?.uiAssignment || store.member(agent.id)?.uiLaunch || input.attempt !== undefined) {
-            if (!owned || owned.state !== "doing" || !uiApp?.ready(current.id) || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
+            if (!owned || owned.state !== "doing" || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
               error = staleUi;
               return current;
             }
+            if (!uiApp?.ready(current.id)) { error = notReadyUi; return current; }
           }
           const count = owned?.uiAssignment ? (await evidence.list(runId)).filter(item => item.taskId === owned.id && item.check === owned.uiAssignment!.check).length : 0;
           const result = completeTask(current, agent.id, input.id!, input.result!, now(), input.verdict, count);
@@ -3635,7 +3639,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           if (rejected) reply = `${rejected.id} goes back to ${rejected.role ?? "anyone"} with your reason.`;
         }
       }
-      if (error === staleUi) return fail(error);
+      if (error === staleUi || error === notReadyUi) return fail(error);
       if (error) return withMail(runId, agent.id, fail(error));
       await advance(runId);
       return withMail(runId, agent.id, ok(reply));
