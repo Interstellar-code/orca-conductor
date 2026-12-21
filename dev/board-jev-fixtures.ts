@@ -115,7 +115,10 @@ export function inboxRows(scene: string, projectId: string): BoardInboxItem[] {
       itemId: `item-${i}`, projectId, label: i === 2 ? "Manual" : `#${42 + i}`,
       title: ["Fix checkout", "Restore search", "Check receipts"][i], issueNumber: i === 2 ? null : 42 + i,
       revision: held ? 4 + i : null, flow: held ? { awaiting: { kind: "held", code: "duplicate-suspected" } } : null,
-      ...(held ? { duplicate: { candidates: i ? [`#${33 + i}`] : ["#33", "#31"], decisionId: `hold-${i}` } }
+      ...(held ? {
+        duplicate: { candidates: i ? [`#${33 + i}`] : ["#33", "#31"], decisionId: `hold-${i}` },
+        route: { source: "jev" as const, score: 0.91, jev: { answer: `#${33 + i}`, score: 0.91, threshold: 0.85 } },
+      }
         : { route: { source: owner ? "owner" as const : "jev" as const, score: owner ? null : score,
           jev: owner || i ? { answer: owner ? "Fix" : "Triage", score, threshold: 0.85 } : null } }),
     };

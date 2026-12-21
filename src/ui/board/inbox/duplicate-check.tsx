@@ -62,7 +62,8 @@ export function InboxReviews({ scope, sidebar = false }: { scope: DecisionsQuery
   if (!rows?.length) return null;
   return <ul className="stack inbox-issues">{rows.map(item => <li className="stack inbox-issue" key={`${item.projectId}:${item.itemId}`} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
     <strong className="ellipsis" title={item.title}>{item.label} · {item.title}</strong>
-    {!sidebar && item.route && <JevChips route={item.route} />}
-    {item.flow?.awaiting.code === "duplicate-suspected" && <DuplicateCheck item={item} sidebar={sidebar} refresh={retry} />}
+    {item.flow?.awaiting.code === "duplicate-suspected"
+      ? <DuplicateCheck item={item} sidebar={sidebar} refresh={retry} />
+      : !sidebar && item.route && <JevChips route={item.route} />}
   </li>)}</ul>;
 }

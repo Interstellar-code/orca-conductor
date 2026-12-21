@@ -102,6 +102,11 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     if (scenario === "jev-list") await expect(target).toContainText("Switched ui to Sonnet 5.5 instead of waiting");
     if (scenario === "inbox-no-principal") await expect(button(page, close)).toHaveCount(0);
     const supplemental = target.locator("ul.inbox-issues:has(+ .board-inbox-queue)");
+    if (scenario.startsWith("inbox-dupe") || scenario === "inbox-no-principal") {
+      await expect(supplemental).toContainText(question);
+      await expect(supplemental).not.toContainText(/Jev|0\.91/);
+      await expect(button(page, release)).toHaveCount(scenario === "inbox-no-principal" ? 0 : 1);
+    }
     if (scenario === "inbox-jev-off") {
       await expect(page.locator(".inbox-add-options select option").first()).toHaveText("Auto");
       await expect(target).not.toContainText(/Ordinary (rule|fallback) route/);
@@ -368,7 +373,8 @@ test("verified dashboard recovers an interrupted key change", async ({ page }) =
   } finally { await env.close(); }
 });
 
-for (const action of ["close", "fail", "release"]) test(`real registry: Undo reopens a held duplicate, then ${action}`, async ({ page }) => {
+for (const action of ["close", "fail", "release", "direct-close"]) test(`real registry: ${action === "direct-close"
+  ? "duplicate metadata is not routing history before or after close" : `Undo reopens a held duplicate, then ${action}`}`, async ({ page }) => {
   const root = await mkdtemp(join(tmpdir(), "jev-owner-"));
   const file = join(root, "owner.mjs");
   buildSync({ entryPoints: ["dev/jev-owner-host.ts"], outfile: file, platform: "node", format: "esm", bundle: true });
@@ -378,13 +384,22 @@ for (const action of ["close", "fail", "release"]) test(`real registry: Undo reo
   try {
     await page.exposeFunction("__jevReads", host.read);
     await page.exposeFunction("__jevOwner", host.owner);
-    await side(page, "side-disconnected-owner-actions");
-    const row = page.getByRole("article").filter({ hasText: "#42" });
-    await row.getByRole("button", { name: "Undo" }).click();
-    const [undo] = await calls(page, "undoJevDecision");
-    await expect.poll(async () => (await host.item())?.flow?.awaiting?.token).toBe(undo.operationId);
-    expect(host.writes).toEqual([]);
-    await page.getByRole("tab", { name: /^Inbox/ }).click();
+    if (action === "direct-close") {
+      expect((await host.item())?.route).toMatchObject({ source: "jev", jev: { answer: "#33", score: 0.91 } });
+      await openBoardPage(page, { scenario: "inbox-no-principal" });
+      const held = page.locator("li.inbox-issue").filter({ hasText: question });
+      await expect(held).toContainText("#42");
+      await expect(held).not.toContainText(/Jev|0\.91/);
+      await side(page, "side-disconnected-owner-actions", "Inbox");
+    } else {
+      await side(page, "side-disconnected-owner-actions");
+      const row = page.getByRole("article").filter({ hasText: "#42" });
+      await row.getByRole("button", { name: "Undo" }).click();
+      const [undo] = await calls(page, "undoJevDecision");
+      await expect.poll(async () => (await host.item())?.flow?.awaiting?.token).toBe(undo.operationId);
+      expect(host.writes).toEqual([]);
+      await page.getByRole("tab", { name: /^Inbox/ }).click();
+    }
     await expect(button(page, close)).toBeEnabled();
     expect(host.writes).toEqual([]);
     await button(page, action === "release" ? release : close).click();
@@ -399,6 +414,12 @@ for (const action of ["close", "fail", "release"]) test(`real registry: Undo reo
       const item = await host.item();
       expect(item?.duplicate?.review?.phase).toBe(action === "release" ? "released" : "closed");
       if (action === "release") expect(item?.visits).toHaveLength(1);
+      if (action === "direct-close") {
+        await openBoardPage(page, { scenario: "inbox-jev-history-off" });
+        const history = page.locator("ul.inbox-issues:has(+ .board-inbox-queue)");
+        await expect(history).toContainText("Jev · support/tri 0.91");
+        await expect(history).not.toContainText(/#42|#33/);
+      }
     }
     expect(host.writes).toEqual(action === "release" ? [] : [
       { action: "comment", number: 42, body: expect.stringContaining("#33") }, { action: "close", number: 42 },
