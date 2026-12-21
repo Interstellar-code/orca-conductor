@@ -35,6 +35,7 @@ export type CommandView = FactoryCommand & {
 export type CommandFailure = { ok: false; error: { code: string; message: string } };
 export type CommandsView = CommandFailure | {
   ok: true; projectId: string; root: string; revision: string; live: boolean;
+  verdictsUnavailable?: true;
   capabilities: { resultFile: boolean; runNow: boolean; runNowReason: "unauthorized" | null };
   commands: CommandView[];
 };

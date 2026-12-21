@@ -1114,7 +1114,7 @@ it("never joins a manual command to a Jev verdict", async () => {
   await journal.finish(manual, done, "passed");
   const read = vi.fn(async () => []);
   const state = await results().snapshot("repo", ["verify"], read);
-  expect(resultChipText(state.get("verify")!.last)).toBe("passed · exit 0 · 0s");
+  expect(resultChipText(state.rows.get("verify")!.last)).toBe("passed · exit 0 · 0s");
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -1328,7 +1328,7 @@ for (const trigger of ["block", "exit", "rolestart"] as const) {
       expect((await reopened.lastResult("repo", "verify"))?.outcome ?? null).toBe(outcome);
       expect((await reopened.running("repo", "verify")) !== null).toBe(guarded);
       if (boundary === "dispatching" || boundary === "legacy") {
-        expect((await reopened.snapshot("repo")).get("verify")).toMatchObject({
+        expect((await reopened.snapshot("repo")).rows.get("verify")).toMatchObject({
           guarded: true, running: null, last: { ok: false, outcome: "interrupted" },
         });
       }

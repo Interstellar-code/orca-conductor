@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -10,6 +10,13 @@ import { CommandResults } from "../src/worker/command-results";
 import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { resolvePoint } from "../src/shared/jev";
+import { currentVisit } from "../src/shared/work-items";
+import { createAskDecision } from "../src/worker/ask-decision";
+import { createDecisionEffects } from "../src/worker/decision-effects";
+import { Decider } from "../src/worker/decisions";
+import { createEngine, createStageObserver, stageExitCommand } from "../src/worker/engine";
+import { FactoryState } from "../src/worker/factory-state";
 import type { DecisionsQuery } from "../src/shared/views";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi, createApprovalReads } from "../src/worker/api";
@@ -101,7 +108,7 @@ async function fixture() {
     "working", at, { expectedRevision: 0, openVisit: { workstream, stage: block, runId } });
     return item.id;
   }
-  return { boot, linkedItem, model, items, root, readEvents };
+  return { boot, linkedItem, model, items, root, readEvents, writer, dir, settings, flows };
 }
 
 it("filters before paging and keeps history, scoped counts and all-outcome round trips with Jev off", async () => {
@@ -140,6 +147,75 @@ it("filters before paging and keeps history, scoped counts and all-outcome round
   expect(await restarted.api.decisions(query)).toEqual({ ...page, enabled: false });
 });
 
+it.each(["block", "exit"] as const)("projects a real %s cmdcheck receipt through the restarted command reader", async trigger => {
+  const f = await fixture();
+  const worker = await f.boot();
+  const projectId = "first", workstream = "development";
+  const root = join(f.root, projectId);
+  const block = trigger === "exit" ? "rel" : "build";
+  const command = trigger === "exit" ? "release" : "unit";
+  const settings = f.settings;
+  settings.commands = [{ id: command, name: "Check", line: "test", scope: null, timeoutMinutes: 1, judge: "jev" }];
+  settings.jev = { enabled: true, model: "jev-latest" };
+  settings.decisions.cmdcheck = { mode: "decide" };
+  await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify(settings));
+  const item = await f.items.create({ title: "Command check", kind: "bug", source: "manual", projectId }, at);
+  const routed = await f.items.route(item.id, { origin: "intake", operationId: "route", projectId }, at, () => ({
+    outcome: { outcome: "routed", target: { workstream, block }, via: "rule", reason: "Development" }, stage: block,
+  }));
+  await f.items.acknowledgeRoute(routed);
+  const journal = new CommandResults(f.dir, () => Date.parse(now), f.root);
+  const engine = createEngine({
+    items: f.items, writer: f.writer, clock: () => at, state: new FactoryState(f.root, f.dir),
+    project: async () => ({ root, settings, flows: f.flows }),
+    decisions: {
+      decider: new Decider({ resolveTeam: async () => null, baselineFor: async () => null }),
+      effects: createDecisionEffects(), run: () => undefined, live: async () => true, record: worker.record,
+      askDecision: createAskDecision({ resolvePoint, settings: () => settings, status: async () => ({ mode: "on" }),
+        model: { ask: async () => ({ kind: "answer", choice: trigger === "block" ? "yes" : "no", score: 0.96 }) },
+        now: () => Date.parse(at), byDecisionId: async () => null, log: vi.fn() }),
+    },
+    start: async ({ item, effect, project }) => {
+      if (effect.type === "start-stage") return { kind: "stage", leadId: "lead", workspacePath: root, runId };
+      const commandId = effect.type === "run-command" ? effect.command : stageExitCommand(item.flow, project)!;
+      const run = effect.type === "evaluate-exit" ? effect.runId : currentVisit(item)?.runId;
+      const context = { invocationId: `invocation-${effect.id}`, projectId, commandId, ...(run && { runId: run }),
+        trigger: effect.type === "run-command" ? "block" as const : "exit" as const, actor: "conductor" as const, resultPolicy: "configured" as const };
+      await journal.reserve(context);
+      return { kind: "command", handle: { terminalId: "terminal", token: "token", line: "test", startedAt: Date.parse(at), timeoutMinutes: 1, context } };
+    },
+    observe: createStageObserver({ runs: worker.store, terminalAlive: async () => true, commands: {
+      async poll(handle, _close, capture) {
+        const result = { exitCode: 1, timedOut: false, durationMs: 2000, outputTail: capture ? "Check failed" : undefined };
+        await journal.onFinished(handle.context!, result);
+        return result;
+      },
+    } }),
+  });
+  await engine.tick();
+  const stage = (await f.items.get(item.id))!.flow!.pendingEffect!;
+  await engine.handle(item.id, { type: "stage-closed", effectId: stage.id, visit: stage.visit, runId, outcome: "done",
+    by: "lead", endReason: "lead-closed", tasks: [{ state: "done" }], note: "Done", at });
+  if (trigger === "block") {
+    const exit = (await f.items.get(item.id))!.flow!.pendingEffect!;
+    await engine.handle(item.id, { type: "exit-result", effectId: exit.id, visit: exit.visit, result: "pass", detail: "Passed" });
+  }
+  await engine.tick(); // launch
+  await engine.tick(); // observe command and prepare question
+  await engine.tick(); // ask
+  await engine.tick(); // commit and publish
+  f.model.enabled = false;
+  const restarted = await f.boot();
+  const [record] = await restarted.log.read(projectId);
+  const last = await journal.lastResult(projectId, command);
+  expect(last?.trigger).toBe(trigger);
+  expect(last?.runId).toBe(trigger === "exit" ? runId : undefined);
+  expect(record).toMatchObject({ outcome: "decided", runId: last?.runId ?? null, effect: { kind: "cmdcheck", before: { commandId: command } } });
+  const view = await restarted.api.commands(first.scope);
+  if (!view.ok) throw new Error(view.error.message);
+  expect(resultChipText(view.commands[0].last)).toBe(`failed · Jev: ${trigger === "block" ? "pass" : "fail"} · 0.96`);
+});
+
 it("joins only the current named execution to a persisted command decision after disconnect", async () => {
   const f = await fixture();
   await writeFile(join(f.root, "first", ".conductor", "factory.json"), JSON.stringify({ version: 1,
@@ -155,7 +231,10 @@ it("joins only the current named execution to a persisted command decision after
     effect: { kind: "cmdcheck", visitId: at, afterId: "next", revision: 1, startedRunId: null,
       before: { workstream: "development", block: "test", commandId: "unit", executionId, exitCode: null } }, ...patch,
   });
-  await worker.record(decision(1, "other"), decision(2, "current", { runId }), decision(3, "current", { projectId: "second" }));
+  await worker.record(decision(1, "other"), decision(2, "current", { runId }), decision(3, "current", { projectId: "second" }),
+    decision(5, "current", { outcome: "advice", effect: { kind: "none" } }),
+    decision(6, "current", { effect: { kind: "cmdcheck", visitId: at, afterId: "next", revision: 1, startedRunId: null,
+      before: { workstream: "development", block: "test", commandId: "different", executionId: "current", exitCode: null } } }));
   async function chip() {
     const { api } = await f.boot();
     const view = await api.commands(first.scope);
@@ -169,10 +248,30 @@ it("joins only the current named execution to a persisted command decision after
   expect(await worker.api.workstreamEditContext(first.scope)).toMatchObject({
     ok: true, commands: [{ id: "unit", last: { jev: { verdict: "pass", score: 0.88 } } }],
   });
+  const file = join(f.root, "decisions", `${createHash("sha256").update("first").digest("hex")}.json`);
+  const records = JSON.parse(await readFile(file, "utf8"));
+  records.find((row: { id: string }) => row.id === "d4").undo = { state: "done", operationId: "undo", undoneAt: now };
+  await writeFile(file, JSON.stringify(records));
+  expect(await chip()).toBe("timed out · Jev: pass · 0.88");
+  const views = () => Promise.all([worker.api.commands(first.scope), worker.api.workstreamEditContext(first.scope)]);
+  const before = await views();
+  await writeFile(file, "truncated");
+  const unavailable = await views();
+  for (const view of unavailable) {
+    if (!view.ok) throw new Error(view.error.message);
+    expect(view.verdictsUnavailable).toBe(true);
+    expect(resultChipText(view.commands[0].last)).toBe("timed out · 2s");
+    expect(view.commands[0]).toMatchObject({ id: "unit", name: "Unit", line: "test", usedBy: [] });
+  }
+  expect(unavailable[0]).toMatchObject({ ok: true, capabilities: before[0].ok && before[0].capabilities });
+  await writeFile(file, JSON.stringify(records));
+  expect(await views()).toEqual(before);
   const next = { ...context, invocationId: "next" };
   await journal.reserve(next);
   await journal.onFinished(next, result);
   expect(await chip()).toBe("timed out · 2s");
+  await writeFile(join(f.dir, "command-results.json"), "truncated");
+  for (const view of await views()) expect(view.ok).toBe(false);
 });
 
 it("projects multiple Activity decisions in one scoped snapshot despite a corrupt unrelated project", async () => {

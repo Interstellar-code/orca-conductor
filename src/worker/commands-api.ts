@@ -73,18 +73,16 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
         const dependencies = await readCommandDependencies(root, adapter.orca);
         let state: Awaited<ReturnType<CommandResults["snapshot"]>>;
         try { state = await (consumer === "cli" ? results.snapshot(projectId) : results.snapshot(projectId, settings.commands.map(({ id }) => id), readDecisions)); }
-        catch (error) {
-          if (error instanceof Error && error.message === "unreadable") return failure("decision-log-unavailable", "Decision log unavailable.");
-          return stateError(error).failure();
-        }
+        catch (error) { return stateError(error).failure(); }
         const live = consumer !== "cli" && !!await liveGeneration(projectId, settings, status);
         await recheck();
         const refs = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);
         if (!runNow && consumer !== "cli") consumer?.();
         return { ...project, revision, live, capabilities: { resultFile: consumer !== "cli" && !!results.files, runNow, runNowReason: runNow ? null : "unauthorized" },
+          ...(state.verdictsUnavailable && { verdictsUnavailable: true }),
           commands: settings.commands.map(command => {
-            const row = state.get(command.id);
+            const row = state.rows.get(command.id);
             return { ...command, options: resolveCommandOptions(command), last: row?.last ?? null, running: row?.running ?? null,
               ...(row?.guarded && { guarded: row.guarded }), usedBy: commandUses(command.id, refs) };
           }) };

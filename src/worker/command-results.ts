@@ -1441,8 +1441,12 @@ export class CommandResults {
       rows.set(entry.commandId, { last: entry.result, running: null });
       if (entry.result.trigger === "block" || entry.result.trigger === "exit") executions?.set(entry.commandId, entry.invocationId);
     }
+    let verdictsUnavailable = false;
     if (executions?.size && readDecisions) {
-      for (const { projectId: owner, effect, answer, score, runId } of await readDecisions(projectId)) {
+      // Only the optional history read may degrade. Journal reads and maintenance must still fail closed.
+      const decisions = await readDecisions(projectId).catch(() => undefined);
+      verdictsUnavailable = !decisions;
+      for (const { projectId: owner, effect, answer, score, runId } of decisions ?? []) {
         if (owner !== projectId || effect.kind !== "cmdcheck" || score === null || (answer !== "yes" && answer !== "no")) continue;
         const { commandId, executionId } = effect.before;
         if (executions.get(commandId) !== executionId) continue;
@@ -1469,6 +1473,6 @@ export class CommandResults {
       });
       return true;
     });
-    return rows;
+    return { rows, ...(verdictsUnavailable && { verdictsUnavailable: true as const }) };
   }
 }
