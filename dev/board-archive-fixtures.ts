@@ -18,7 +18,7 @@ export function archiveFixture(projectId: string, scenario?: ArchiveScenario) {
     createdAt: "2026-12-08T09:00:00Z", endedAt: "2026-12-08T10:12:00Z", outcome: "done", team: "plan-review", workstream: development,
     stage: "Planning", stageId: "plan", round: 2, tasks: { total: 4, done: 4 }, followUpOf: "R40" };
   const mediaScene = scenario?.startsWith("evidence");
-  if (mediaScene) current.id = "R8B9E410";
+  if (mediaScene) current.id = "R8B9E4100";
   let retried = false;
   const original: ArchiveRow = { ...current, id: "R40", title: "Original intake", itemTitle: "Original intake", team: "plan-build", stage: "Build", stageId: "build",
     createdAt: "2026-10-28T09:00:00Z", endedAt: "2026-10-28T10:12:00Z", followUpOf: null };

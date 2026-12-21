@@ -27,7 +27,10 @@ export function fakeEvidence(scene) {
         runsRemovedFirst: scene === "archive-evidence-warning" ? 30 : null };
     },
     request(name, input) {
-      if (/^api\.(evidence|runEvidence|openApprovalLink|approveCard|sendBackCard|openConductorPanel|settingsReview|cancelSettingsReview)/.test(name)) requests.push({ name, input });
+      if (/^api\.(evidence|runEvidence|archiveDetail|archiveRetention|boardActivity|openApprovalLink|approveCard|sendBackCard|openConductorPanel|settingsReview|cancelSettingsReview)/.test(name)) requests.push({ name, input });
+      if (window.__evidenceWorker && ["api.evidenceCapabilities", "api.evidenceOpen", "api.evidenceReveal"].includes(name)) {
+        return window.__evidenceWorker(name, input);
+      }
       switch (name) {
         case "api.boardActivity":
           if (scene === "ui-check-rows") return evidenceActivityPage(input);
@@ -48,7 +51,7 @@ export function fakeEvidence(scene) {
         case "api.evidenceCapabilities": return { canOpen: scene !== "ui-check-unavailable", canReveal: false };
         case "api.evidenceImage": {
           if (scene === "ui-check-loading") return new Promise(() => {});
-          if (input.id === "shot2") {
+          if (input.id === "E2") {
             if (scene === "ui-check-missing") return { ok: false, reason: "missing" };
             if (scene === "ui-check-too-large") return { ok: false, reason: "too-large" };
             if (scene === "ui-check-load-fails" && !failed) {
