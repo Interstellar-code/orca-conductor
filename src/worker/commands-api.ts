@@ -16,7 +16,7 @@ import type { CommandResults } from "./command-results";
 import type { DecisionReads } from "./decision-log";
 import { CommandRefused } from "./commands";
 import { factoryRoot, type FactoryProject } from "./factory-root";
-import { readFactorySettings, recoverRemovalAudit, removalAuditProjects, updateFactorySettings, type SettingsWriteOptions } from "./factory-settings";
+import { readFactorySettings, recoverRemovalAudit, removalAuditProjects, updateFactorySettings, type JevModelSelection, type SettingsWriteOptions } from "./factory-settings";
 import type { FactoryWriter } from "./factory-writer";
 import { ReviewError, type registerSettingsReview } from "./settings-review";
 import { WorkLockBusyError } from "./work-lock";
@@ -41,8 +41,20 @@ async function directory(root: string) {
   } catch { throw new ReviewError("bad-path", "The project directory is unavailable."); }
 }
 
+type JudgeStatus = (projectId: string) => Promise<{
+  mode: string; enabled: boolean; connected: boolean; keySaved: boolean; model?: string; generation?: string;
+}>;
+
+async function liveGeneration(projectId: string, settings: FactorySettings, status?: JudgeStatus) {
+  const model = settings.jev?.model?.trim();
+  if (!status || !settings.jev?.enabled || !model || model === "rules") return;
+  const proof = await status(projectId);
+  if (proof.mode === "on" && proof.enabled && proof.connected && proof.keySaved && proof.model === model) return proof.generation;
+}
+
 /** Only worker composition selects CLI reads. They neither maintain history nor sample launch authority. */
-export function commandReader(adapter: OrcaAdapter, results: CommandResults, consumer?: "cli" | (() => void), readDecisions?: DecisionReads["read"]) {
+export function commandReader(adapter: OrcaAdapter, results: CommandResults, consumer?: "cli" | (() => void),
+  readDecisions?: DecisionReads["read"], status?: JudgeStatus) {
   return async (input: ProjectSelector = {}): Promise<CommandsView> => {
     const parsed = selector.safeParse(input);
     if (!parsed.success) return failure("invalid", "Select one local project.");
@@ -65,11 +77,12 @@ export function commandReader(adapter: OrcaAdapter, results: CommandResults, con
           if (error instanceof Error && error.message === "unreadable") return failure("decision-log-unavailable", "Decision log unavailable.");
           return stateError(error).failure();
         }
+        const live = consumer !== "cli" && !!await liveGeneration(projectId, settings, status);
         await recheck();
         const refs = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);
         if (!runNow && consumer !== "cli") consumer?.();
-        return { ...project, revision, live: false, capabilities: { resultFile: consumer !== "cli" && !!results.files, runNow, runNowReason: runNow ? null : "unauthorized" },
+        return { ...project, revision, live, capabilities: { resultFile: consumer !== "cli" && !!results.files, runNow, runNowReason: runNow ? null : "unauthorized" },
           commands: settings.commands.map(command => {
             const row = state.get(command.id);
             return { ...command, options: resolveCommandOptions(command), last: row?.last ?? null, running: row?.running ?? null,
@@ -132,9 +145,8 @@ function planChange({ command }: CommandProposal, settings: FactorySettings, dep
       if (dependencies.flows.some(row => !row.flow)) throw new ReviewError("unreadable", "The workstream could not be checked.");
       throw new ReviewError("invalid", "Select an existing workstream or Factory scope.");
     }
-    if (after.judge !== undefined && after.judge !== (before?.judge ?? "exit")) throw invalid();
-    if (before?.judge !== undefined) after.judge = before.judge;
-    else delete after.judge;
+    if (after.judge === undefined && before?.judge !== undefined) after.judge = before.judge;
+    if (after.judge === "exit" && before?.judge !== "exit") delete after.judge;
     if (after.resultFile === undefined && before?.resultFile !== undefined) after.resultFile = before.resultFile;
     if (!fileAvailable && !!after.resultFile !== !!before?.resultFile) throw invalid();
     if (!after.resultFile && before?.resultFile !== false) delete after.resultFile;
@@ -148,21 +160,29 @@ function planChange({ command }: CommandProposal, settings: FactorySettings, dep
   }
   const next = !after ? commands.filter(row => row.id !== id)
     : before ? commands.map(row => row.id === id ? after : row) : [...commands, after];
-  return { id, before, after, next };
+  const judgeChanged = !!after && (after.judge ?? "exit") !== (before?.judge ?? "exit");
+  return { id, before, after, next, judgeChanged };
 }
 
-function reviewRows({ id, before, after }: ReturnType<typeof planChange>) {
+function reviewRows({ id, before, after }: ReturnType<typeof planChange>, live: boolean) {
   const row = (label: string, text: (value: FactoryCommand) => string) => ({ section: "Commands", label,
     oldValue: before ? text(before) : "—", newValue: after ? text(after) : "—" });
   return [row("Command id", () => id), row("Name", value => value.name), row("Command", value => value.line),
     row("Scope", value => value.scope ?? "Factory"), row("Timeout", value => `${value.timeoutMinutes} min`),
-    row("Result", value => value.resultFile ? "The result file decides" : "Exit code decides")];
+    row("Result", value => {
+      if (live && value.judge === "jev") return "Jev reads the output";
+      if (live && value.judge === "exit-then-jev") return "Exit code, then Jev";
+      return value.resultFile ? "The result file decides" : "Exit code decides";
+    }),
+    ...(live && (before?.resultFile || after?.resultFile)
+      ? [row("Script writes a result file", value => value.resultFile ? "Yes" : "No")] : [])];
 }
 
 type ReviewPort = NonNullable<Parameters<typeof registerSettingsReview>[5]>;
 export function commandReviews(adapter: OrcaAdapter, results: CommandResults, storage: Storage, reserved: Set<string>,
-  projectName: (projectId: string) => Promise<string | undefined>, changed: () => void): ReviewPort {
-  const identities = new WeakMap<CommandProposal, Awaited<ReturnType<typeof directory>>>();
+  projectName: (projectId: string) => Promise<string | undefined>, changed: () => void,
+  jev?: { status: JudgeStatus; withModelSelection: JevModelSelection }): ReviewPort {
+  const identities = new WeakMap<CommandProposal, { directory: Awaited<ReturnType<typeof directory>>; generation?: string }>();
   async function inspect(root: string, proposal: CommandProposal) {
     if (results.witnessed) {
       try { await results.verifiedExecutions(); }
@@ -183,27 +203,32 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
       const project = await factoryRoot(adapter, { projectId });
       if (!project.ok) throw new ReviewError("file", project.error.message);
       const { root } = project;
-      identities.set(command, await directory(root));
-      const { plan } = await inspect(root, command);
+      const identity = await directory(root);
+      const { plan, settings } = await inspect(root, command);
+      const generation = await liveGeneration(projectId, settings, jev?.status);
+      if (plan.judgeChanged && !generation) throw invalid();
+      identities.set(command, { directory: identity, generation });
       return { command, projectId, root, projectName: await projectName(projectId) || basename(root),
-        file: ".conductor/factory.json", changes: reviewRows(plan) };
+        file: ".conductor/factory.json", changes: reviewRows(plan, !!generation) };
     },
     async execute({ command, root, projectId }, recheck) {
       try {
         return await withCommandReferences(root, async checkRoot => {
           const { revision } = command;
           const identity = identities.get(command);
-          if (!isDeepStrictEqual(identity, await directory(root))) throw stale();
+          if (!identity || !isDeepStrictEqual(identity.directory, await directory(root))) throw stale();
           if (results.witnessed) {
             try { await results.verifiedExecutions(); }
             catch (error) { throw stateError(error); }
           }
           await storage.recover({ ok: true, projectId, root });
           const { plan, deps, settings } = await inspect(root, command);
+          if (plan.judgeChanged && (!identity.generation || identity.generation !== await liveGeneration(projectId, settings, jev?.status))) throw stale();
           const removal = !plan.after ? { commandId: plan.id, operationId: randomUUID() } : undefined;
           const save = async () => {
             const result = await updateFactorySettings(root, current => ({ ...current, commands: plan.next }), {
               expectedRevision: revision, audit: { ...storage.audit(projectId), removal },
+              ...(plan.judgeChanged && { commandJudgeGeneration: identity.generation, withJevModelSelection: jev?.withModelSelection }),
               async recheck() {
                 await recheck().catch(staleRecheck);
                 const latest = await readCommandDependencies(root, adapter.orca);
@@ -216,7 +241,7 @@ export function commandReviews(adapter: OrcaAdapter, results: CommandResults, st
             });
             if (!result.ok) {
               const { code, message } = result.error;
-              if (code === "stale_revision") throw stale();
+              if (code === "stale_revision" || code === "jev_model_unavailable") throw stale();
               if (code === "event_failed") return failure("error", message);
               throw new ReviewError(code === "invalid_settings" ? "invalid" : "file", message);
             }

@@ -41,7 +41,7 @@ type Saved = { ok: true; path: string; settings: FactorySettings; revision: stri
 export type FactorySettingsReadResult = (Saved & { source: "file" | "defaults" }) | Failure<ReadErrorCode>;
 export type FactorySettingsSaveResult = (Saved & { source: "file" | "defaults" }) | Failure;
 
-export type JevModelSelection = <T>(model: string, requireTest: boolean, commit: (current: () => boolean) => Promise<T>) => Promise<T | undefined>;
+export type JevModelSelection = <T>(model: string, requireTest: boolean, commit: (current: () => boolean) => Promise<T>, expectedGeneration?: string) => Promise<T | undefined>;
 
 export function selectedJevModel(previous: FactorySettings, settings: FactorySettings) {
   const model = settings.jev?.model?.trim();
@@ -55,6 +55,7 @@ export interface SettingsWriteOptions {
   expectedRevision?: string;
   recheck?: () => Promise<void>;
   withJevModelSelection?: JevModelSelection;
+  commandJudgeGeneration?: string;
 }
 
 type SettingsEdit = (current: FactorySettings) => FactorySettings | "routing_rule_not_found" | "invalid_settings";
@@ -204,8 +205,13 @@ async function saveAt(
     if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure("duplicate_routing_condition", path);
     if (!await options.validateTarget?.(rule.goesTo)) return failure("invalid_routing_target", path);
   }
-  const model = selectedJevModel(previous, settings);
   const write = (currentModel?: () => boolean) => replaceSettings(path, current, options, settings, revision, beforeReplace, currentModel);
+  if (options.commandJudgeGeneration !== undefined) {
+    const model = settings.jev?.model?.trim();
+    if (!settings.jev?.enabled || !model || model === "rules") return failure("jev_model_unavailable", path);
+    return await options.withJevModelSelection?.(model, true, write, options.commandJudgeGeneration) ?? failure("jev_model_unavailable", path);
+  }
+  const model = selectedJevModel(previous, settings);
   if (!model) return write();
   return await options.withJevModelSelection?.(model, settings.jev?.enabled === true, write) ?? failure("jev_model_unavailable", path);
 }

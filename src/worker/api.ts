@@ -499,7 +499,7 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
 const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
 
 export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
-  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: CommandResults) {
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: Pick<CommandResults, "snapshot">) {
   return createWorkstreamEditApi({ adapter, workItems, writes, commandResults, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
 }
 
@@ -508,9 +508,11 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
   const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
-  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost, deps.decisionLog?.read);
+  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost, deps.decisionLog?.read, deps.jev?.status);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
-  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, {
+    snapshot: projectId => commandResults.snapshot(projectId, undefined, deps.decisionLog?.read),
+  });
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps, { adviceFor: deps.decisionLog?.adviceFor });
   const orca = adapter.orca;

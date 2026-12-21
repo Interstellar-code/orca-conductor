@@ -58,7 +58,7 @@ async function fixture() {
       throw new Error(`Unexpected host method: ${method}`);
     } },
     commands: { register: disposable }, events: { on: disposable }, hooks: { on: disposable },
-    panels: { handle: disposable, post() {} }, storage: { get: async () => false, set: async () => {} },
+    panels: { handle: disposable, post() {} }, storage: { get: async () => null, set: async () => {} },
     settings: { get: async () => null }, log() {},
   } satisfies OrcaWorker);
   const project = async (id: string) => {
@@ -166,6 +166,9 @@ it("joins only the current named execution to a persisted command decision after
   await worker.record(decision(4, "current"));
   f.model.enabled = false;
   expect(await chip()).toBe("timed out · Jev: pass · 0.88");
+  expect(await worker.api.workstreamEditContext(first.scope)).toMatchObject({
+    ok: true, commands: [{ id: "unit", last: { jev: { verdict: "pass", score: 0.88 } } }],
+  });
   const next = { ...context, invocationId: "next" };
   await journal.reserve(next);
   await journal.onFinished(next, result);

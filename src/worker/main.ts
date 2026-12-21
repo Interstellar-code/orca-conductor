@@ -1229,7 +1229,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       postChanged();
     }
     return toJson(saved);
-  }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged));
+  }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged, jev));
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
