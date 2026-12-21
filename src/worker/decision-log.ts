@@ -511,7 +511,10 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         || !hold || hold.state !== "waiting" || hold.check !== target.check || hold.undoneResolution
         || (target.itemId && target.itemId !== run.itemId)) return null;
       since = hold.since;
-      generation = hold.resolutionGeneration;
+      generation = hold.resolutionGeneration + 1;
+      if (run.uiLedger?.undo || run.uiLedger?.attempts.some(row => row.taskId === target.taskId && row.check === target.check && row.retired)
+        || run.uiLedger?.resolutions.some(row => row.taskId === target.taskId && (row.check > target.check
+          || row.check === target.check && row.resolutionGeneration > hold.resolutionGeneration))) return null;
     } else {
       const item = await deps.items?.get(target.itemId);
       const waiting = item?.flow?.awaiting;

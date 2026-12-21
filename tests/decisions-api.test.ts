@@ -190,7 +190,7 @@ it.each(["linked", "one-off"])("keeps %s approval-card advice scoped to the curr
       role: "qa", resolutionGeneration: 0, undoneResolution: null, effective: "send-to-owner" } };
   }
   await worker.store.create({ ...run, projectId: "first", itemId: itemId ?? undefined, tasks: [waiting(run.tasks[0], 1, at)] });
-  const attempt = { point: "uicheck", runId, taskId, itemId, resolutionGeneration: 0 } as const;
+  const attempt = { point: "uicheck", runId, taskId, itemId, resolutionGeneration: 1 } as const;
   await worker.record(receipt(1, { ...attempt, check: 1, note: "First attempt note" }));
   const reopened = await f.boot();
   const card = async () => {
@@ -210,6 +210,10 @@ it.each(["linked", "one-off"])("keeps %s approval-card advice scoped to the curr
   expect(current?.text).toContain("0.85");
   expect(latest.eventId).not.toBe(original.eventId);
   expect((await reopened.api.decisions(first)).rows[0]).toMatchObject({ id: "d2", outcome: "sent-to-you", undo: { state: "none" } });
+  await reopened.store.mutate(runId, current => ({ ...current, tasks: current.tasks.map(task => ({
+    ...task, uiCheck: { ...task.uiCheck!, resolutionGeneration: 1 },
+  })) }));
+  expect(await reopened.log.adviceFor("first", { runId, taskId, check: 2 }, "uicheck")).toBeNull();
 });
 
 it("selects the latest answered advice for the item's current waiting visit", async () => {
