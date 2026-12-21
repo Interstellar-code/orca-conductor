@@ -48,7 +48,7 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
     const command = commands.find(row => row.id === current);
     const origin = { from: "workstreams" as const, block: block.id };
     return <>
-      {command && <CommandJudge resultFile={!!command.resultFile} />}
+      {command && <CommandJudge live={!!jevSettings} judge={command.judge} resultFile={!!command.resultFile} />}
       {command?.last && <p className="wf-note">{t("board.settings.commands.last")}: {resultChipText(command.last)}</p>}
       {isRegistered("commands") && <div className="row wrap">
         <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", new: true }, origin)}>{t("board.settings.commands.pickerNew")}</button>

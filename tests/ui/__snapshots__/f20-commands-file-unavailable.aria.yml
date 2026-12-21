@@ -33,9 +33,10 @@
       - option "Support" [disabled]
     - text: Timeout (minutes)
     - spinbutton "Timeout (minutes)": /\d+/
-    - text: Pass or fail by ·
-    - strong: The result file decides
-    - text: Write JSON with a boolean “ok” to CONDUCTOR_RESULT_FILE. Run now uses a private file. Automated runs use .conductor/runs/<run>/result.json in the item’s worktree.
+    - text: Pass or fail by
+    - combobox "Pass or fail by" [disabled]:
+      - option "Exit code" [selected]
+    - text: The result file decides Write JSON with a boolean “ok” to CONDUCTOR_RESULT_FILE. Run now uses a private file. Automated runs use .conductor/runs/<run>/result.json in the item’s worktree.
     - paragraph: This host cannot verify result files. This command cannot run here.
     - text: /Last run passed · exit 0 · \d+[hmsp]+ 2 h ago Used by/
     - button "Development › Tests pass?"

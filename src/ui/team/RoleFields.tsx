@@ -8,6 +8,7 @@ import { usePolled } from "../panel/use-polled";
 import type { BoardRoute, CommandsView } from "../../shared/board-views";
 import { resultChipText } from "../../shared/command-result";
 import { isRegistered } from "../board/settings/sections";
+import { useJev } from "../board/jev/use-jev";
 import { t } from "../i18n";
 import { call, onChanged } from "../orca";
 import { agentChangeNote, capabilityPlan, type CapabilityFacts } from "../../shared/capabilities";
@@ -200,6 +201,20 @@ export function RoleCommands({ id, projectId, open, focus }: { id?: string; proj
   </div>;
 }
 
+export function StartCheck({ projectId, start, onChange, className }: {
+  projectId?: string | null; start: Extract<Start, { kind: "condition" }>; onChange(start: Start): void; className?: string;
+}) {
+  const { live, error, retry } = useJev(projectId ?? undefined);
+  return <>
+    <select className={className} value={start.check} onChange={event => onChange({ ...start, check: event.target.value === "jev" ? "jev" : "command" })}>
+      <option value="command">{live ? t("board.jev.commandThen") : "Command"}</option>
+      {(live || start.check === "jev") && <option value="jev" disabled={!live}>{live ? t("board.jev.name") : "Unavailable check"}</option>}
+    </select>
+    {live && start.check === "command" && <span className="tz-hint">{t("board.jev.unclear")}</span>}
+    {error && <span role="alert">{t("board.jev.error")} <button type="button" className="btn sm" onClick={retry}>{t("app.retry")}</button></span>}
+  </>;
+}
+
 export function StartsWhenField({ role, roles, field, onChange, openCommands }: { role: RoleDraft; roles: RoleDraft[]; field: string; onChange(start: Start | undefined): void; openCommands: OpenCommands }) {
   const projectId = useContext(EditorProject);
   const start = role.start ?? { kind: "lead" as const };
@@ -217,7 +232,7 @@ export function StartsWhenField({ role, roles, field, onChange, openCommands }: 
       <p>Waits until {start.roles.join(" and ") || "the selected roles"} report {start.result} on the board. Plain board state: no model call.</p>
     </> : start.kind === "condition" ? <>
       <label>Condition <textarea value={start.text} onChange={(event) => onChange({ ...start, text: event.target.value })} /></label>
-      <label>Checked by <select value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></label>
+      <label>Checked by <StartCheck projectId={projectId} start={start} onChange={onChange} /></label>
       {start.check === "command" ? <label>Command <input value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></label> : null}
       {start.check === "command" && <RoleCommands key={projectId} projectId={projectId ?? undefined} id={start.command} open={openCommands} />}
     </> : null}

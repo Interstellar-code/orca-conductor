@@ -13,6 +13,8 @@ export function fakeBoardCommands(scenario, base, dependencies, changed) {
   const { projectId, root } = base;
   const settings = { ...base.settings, commands: commandDefinitions(scenario) };
   const results = new Map(settings.commands.map(({ id }) => [id, commandResult(scenario, id)]));
+  if (dependencies.jevVerdict) results.set("unit", { ...results.get("unit"), trigger: "block", actor: "conductor",
+    outcome: "timed-out", ok: false, exitCode: null, jev: { verdict: "pass", score: 0.88 } });
   let revision = base.revision;
   let damaged = scenario === "commands-cold-damaged";
   let damageAfterRead = scenario === "commands-file-damaged";

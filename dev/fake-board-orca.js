@@ -84,7 +84,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const start = roleStartFixture(requested ?? "");
   const commandScene = requested?.startsWith("command-") && requested.includes("-jev")
-    ? requested.endsWith("-off") ? "commands-jev-off" : "commands-jev-on" : start ? "picker-links-role-start" : requested ?? "";
+    ? requested.endsWith("-off") ? "commands-jev-off" : requested === "command-judge-jev-file" ? "commands-result-file" : "commands-jev-on"
+    : start ? "picker-links-role-start" : requested ?? "";
   const commandsRoute = commandRoute(commandScene);
   const uiScene = requested?.startsWith("uitest");
   if (commandsRoute || runCommandScene || uiScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
@@ -294,6 +295,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
   const commandHost = commandsRoute ? fakeBoardCommands(commandScene, settingsFor(workstreamProject.projectId), {
     flows: requested === "commands-unreadable-flow" ? [{ id: "broken", flow: null }] : workstreams().flows,
+    jevVerdict: requested.startsWith("command-chip-jev"),
     teams: teamFiles,
   }, () => emit("changed", { runs: [] })) : null;
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
@@ -396,13 +398,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             && !(name === "api.settingsReview" && scenario === "notifications-save-fails")) return window.__settingsWorker(name, input);
         if (commandHost) {
           if (name === "api.factorySettings" && input.projectId === workstreamProject.projectId) return commandHost.settings();
-          if (name === "api.commands" && requested.startsWith("command-chip-jev")) {
-            const view = await commandHost.request(name, input);
-            const unit = view.commands.find(command => command.id === "unit");
-            unit.last = { ...unit.last, trigger: "block", actor: "conductor", outcome: "timed-out", ok: false, exitCode: null,
-              jev: { verdict: "pass", score: 0.88 } };
-            return view;
-          }
+          if (name === "api.commands" && requested === "command-judge-jev-file") return { ...await commandHost.request(name, input), live: true };
           if (commandCall || name === "api.settingsReview" && input.command || name === "api.cancelSettingsReview" || name === "api.openConductorPanel") return commandHost.request(name, input);
         }
         if (name === "api.commands") return { ok: true, projectId: workstreamProject.projectId, root: `/fixtures/${workstreamProject.projectId}`,

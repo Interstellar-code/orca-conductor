@@ -44,7 +44,7 @@ export const readoutScenes = [
   "activity-jev-stale", "activity-jev-transport", "activity-jev-registry",
   "digest-jev", "digest-jev-only", "digest-jev-off", "ws-jev-node", "ws-checks-then-jev", "ws-jev-off",
   "archive-jev-rows", "archive-jev-off", "archive-jev-history-off",
-  "command-judge-jev", "command-chip-jev", "command-judge-jev-off", "command-chip-jev-history-off",
+  "command-judge-jev", "command-judge-jev-file", "command-chip-jev", "command-judge-jev-off", "command-chip-jev-history-off",
   "role-start-jev", "role-start-jev-off", "side-overview-jev", "side-overview-jev-off", "jev-never-connected",
 ] as const;
 

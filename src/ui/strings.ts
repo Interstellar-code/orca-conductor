@@ -1447,6 +1447,8 @@ export const STRINGS = {
     "hint": "Yes or no: Jev (the decision model) or rules pick",
     "commandThen": "Command, then Jev",
     "unclear": "Only an unclear command result goes to Jev.",
+    "exitCode": "Exit code",
+    "judgeChanged": "Decision availability changed. Reopen this command before changing the judge.",
     "exitThen": "Exit code, then Jev",
     "readsOutput": "Jev reads the output",
     "archive": "who: Jev",
