@@ -24401,6 +24401,11 @@ var messages = {
   jev_model_unavailable: "Refresh the Jev model list in the Conductor sidebar before changing the model.",
   event_failed: "Factory settings were saved, but their activity could not be confirmed. Retry the save."
 };
+function selectedJevModel(previous, settings) {
+  const model = settings.jev?.model?.trim();
+  if (!model || model === "rules") return;
+  if (model !== previous.jev?.model?.trim() || settings.jev?.enabled && !previous.jev?.enabled) return model;
+}
 var settingsIntentSchema = external_exports.strictObject({
   version: external_exports.literal(1),
   operationId: external_exports.uuid(),
@@ -24513,10 +24518,10 @@ async function saveAt(path2, edit, options, beforeReplace) {
     if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure2("duplicate_routing_condition", path2);
     if (!await options.validateTarget?.(rule.goesTo)) return failure2("invalid_routing_target", path2);
   }
-  const model = settings.jev?.model?.trim();
+  const model = selectedJevModel(previous, settings);
   const write = (currentModel) => replaceSettings(path2, current, options, settings, revision2, beforeReplace, currentModel);
-  if (!model || model === "rules" || model === previous.jev?.model?.trim()) return write();
-  return await options.withJevModelSelection?.(model, write) ?? failure2("jev_model_unavailable", path2);
+  if (!model) return write();
+  return await options.withJevModelSelection?.(model, settings.jev?.enabled === true, write) ?? failure2("jev_model_unavailable", path2);
 }
 async function replaceSettings(path2, current, options, settings, revision2, beforeReplace, currentModel) {
   await options.recheck?.();
@@ -32446,6 +32451,14 @@ var boards = {
     x: 4440,
     y: 9900
   },
+  "FactoryJevStates.dc.html": {
+    h: 7500,
+    page: "factory",
+    title: "Factory · Jev states",
+    w: 1400,
+    x: 5920,
+    y: 9900
+  },
   "Main.dc.html": {
     h: 1860,
     page: "panel",
@@ -36040,10 +36053,10 @@ function createJev(deps) {
     test: (input4) => startFlight("test", input4.projectId, input4.model, void 0, input4.operationId),
     disconnect: (input4) => track(mutate(input4, "disconnect")),
     recover: (input4) => track(recover(input4)),
-    async withModelSelection(name3, commit) {
+    async withModelSelection(name3, requireTest, commit) {
       const result2 = await locked(async (state) => {
-        const current = () => !stopped && state.key === "ready" && !state.rejected && member(state, name3);
-        if (!current()) return void 0;
+        const current = () => !stopped && (requireTest ? !state.flight && connected(state, name3) : state.key === "ready" && !state.rejected && member(state, name3));
+        if (!current() || requireTest && !(await keychain.has()).ok) return void 0;
         try {
           return { value: await commit(current) };
         } catch (error62) {
@@ -47733,7 +47746,6 @@ function modelLabel(key6) {
 
 // src/shared/board-settings.ts
 var text = (value2) => Array.isArray(value2) ? value2.length ? value2.join(", ") : "None" : value2 === null || value2 === void 0 ? "None" : typeof value2 === "boolean" ? value2 ? "On" : "Off" : String(value2);
-var decisionLabels2 = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 var decisionValues = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 var STUCK_FALLBACK_CHOICES = ["escalate", "hold"];
 var SETTINGS_TITLES = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands", uitest: "UI testing" };
@@ -47748,7 +47760,31 @@ var policyValues = {
 };
 var days = (value2) => value2 === null ? "Forever" : `${value2} days`;
 var duration3 = (value2) => typeof value2 === "number" && value2 % 24 === 0 ? `${value2 / 24} ${value2 / 24 === 1 ? "day" : "days"}` : `${value2} h`;
-var decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id: id12, fallback }) => [id12, fallback]));
+var defaults = defaultFactorySettings();
+var decisionPaths = resolveDecisionPoints(defaults).flatMap(({ id: id12, name: name3, fallback }) => {
+  if (!isJevPoint(id12)) return [];
+  const paths = [
+    {
+      path: ["decisions", id12, "mode"],
+      section: "decisions",
+      label: () => `${name3} · Mode`,
+      valueText: (value2) => value2 === "decide" ? "Decide when sure" : value2 === "advise" ? "Advise" : value2 === "off" ? "Off" : "Default"
+    },
+    {
+      path: ["decisions", id12, "threshold"],
+      section: "decisions",
+      label: () => `${name3} · Sure at`,
+      valueText: (value2) => (typeof value2 === "number" ? value2 : resolvePoint(id12, defaults).threshold).toFixed(2)
+    }
+  ];
+  if (fallback !== null) paths.push({
+    path: ["decisions", id12, "fallback"],
+    section: "decisions",
+    label: () => name3,
+    valueText: (value2) => decisionValues[String(value2 ?? fallback)] ?? text(value2)
+  });
+  return paths;
+});
 var PATCHABLE_PATHS = [
   { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
   {
@@ -47820,17 +47856,10 @@ var PATCHABLE_PATHS = [
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value2) => `${value2} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration3],
+    [["jev", "enabled"], "decisions", "Use Jev for decisions", (value2) => text(value2 ?? false)],
     [["jev", "model"], "decisions", "Default model", (value2) => value2 === "rules" ? "Code rules only" : text(value2)]
   ].map(([path2, section, label, valueText]) => ({ path: path2, section, label: () => label, valueText })),
-  ...Object.entries(decisionLabels2).map(([id12, label]) => ({
-    path: ["decisions", id12, "fallback"],
-    section: "decisions",
-    label: () => label,
-    valueText: (value2, path2) => {
-      const resolved = value2 ?? decisionDefaults.get(path2[1]);
-      return typeof resolved === "string" ? decisionValues[resolved] ?? resolved : text(resolved);
-    }
-  }))
+  ...decisionPaths
 ];
 function settingsPathEntry(path2, registry2 = PATCHABLE_PATHS) {
   if (!path2.length || path2[0] === "commands" || path2.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return void 0;
@@ -47901,6 +47930,9 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
     if (samePath(path2, stuckFallbackPath) && value2 !== REMOVE && !STUCK_FALLBACK_CHOICES.some((choice) => choice === value2)) {
       return { ok: false, issues: [{ path: [...path2], code: "not_allowed" }] };
     }
+    if (path2[0] === "decisions" && (path2[1] === "plan" || path2[1] === "review") && path2[2] === "mode" && value2 === "decide") {
+      return { ok: false, issues: [{ path: [...path2], code: "not_allowed" }] };
+    }
     draft = applyPatch(draft, path2, value2, registry2);
   }
   const parsed = schema.safeParse(draft);
@@ -47909,6 +47941,9 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
       path: issue3.path.map(String),
       code: settingsIssueCode(issue3)
     })) };
+  }
+  if (patches.some((patch2) => patch2.path[0] === "jev" && patch2.path[1] === "enabled" && "value" in patch2 && patch2.value === true) && parsed.data.jev?.model?.trim() === "rules") {
+    return { ok: false, issues: [{ path: ["jev", "enabled"], code: "not_allowed" }] };
   }
   if (patches.some(({ path: path2 }) => path2[0] === "uitest" && (path2[1] === "testers" || path2[2] === "start"))) {
     const { uitest: uitest2, commands } = parsed.data;
@@ -47933,11 +47968,11 @@ function validateSettingsPatches(current, patches, registry2 = PATCHABLE_PATHS, 
 }
 
 // src/worker/settings-review.ts
-function settingsReviewChanges(current, command, registry2, schema) {
+function prepareReview(current, command, registry2, schema) {
   const validated = validateSettingsPatches(current, command.patches, registry2, schema);
   if (!validated.ok) throw new Error("The settings changes are invalid. Check the fields and try again.");
   const valueAt = (value2, path2) => path2.reduce((object2, key6) => object2 && typeof object2 === "object" ? object2[key6] : void 0, value2);
-  return command.patches.map(({ path: path2 }) => {
+  const changes = command.patches.map(({ path: path2 }) => {
     const entry = settingsPathEntry(path2, registry2);
     return {
       section: SETTINGS_TITLES[entry.section] ?? entry.section,
@@ -47946,6 +47981,17 @@ function settingsReviewChanges(current, command, registry2, schema) {
       newValue: entry.valueText(valueAt(validated.settings, path2), path2)
     };
   });
+  return { changes, settings: validated.settings };
+}
+async function reviewFactorySettings(current, command, withModelSelection) {
+  const { changes, settings } = prepareReview(current, command, PATCHABLE_PATHS, FactorySettingsSchema);
+  const model = selectedJevModel(current, settings);
+  if (!model) return changes;
+  const enabled = settings.jev?.enabled === true;
+  if (!await withModelSelection(model, enabled, async (current2) => current2())) {
+    throw new ReviewError("jev_model_unavailable", enabled ? "Test the selected model successfully before enabling Jev." : "Refresh the Jev model list before choosing a model.");
+  }
+  return changes;
 }
 var ReviewError = class extends Error {
   constructor(code, message3) {
@@ -61387,7 +61433,7 @@ function newerThan(id12, cursor2) {
 }
 function createNotifier(deps) {
   const file2 = join41(deps.stateDir, "notify-state.json");
-  const defaults = defaultNotifications();
+  const defaults2 = defaultNotifications();
   let tail = Promise.resolve();
   let stopped = false;
   let eventPass;
@@ -61446,7 +61492,7 @@ function createNotifier(deps) {
       const action2 = notifyAction(event);
       if (!action2 || queued.has(event.id)) continue;
       const settings = event.projectId ? await deps.readSettings(event.projectId) : void 0;
-      const enabled = (settings?.notifications ?? defaults)[action2.switch];
+      const enabled = (settings?.notifications ?? defaults2)[action2.switch];
       const commentEnabled = !!(deps.github && action2.kind === "escalation" && settings?.notifications.escalationIssueComment);
       if (!enabled && !commentEnabled) continue;
       const item2 = event.itemId ? await deps.store.get(event.itemId) : void 0;
@@ -61507,7 +61553,7 @@ function createNotifier(deps) {
       const cached2 = quietEnds.get(projectId3);
       if (cached2 !== void 0) return cached2;
       const settings = await deps.readSettings(projectId3);
-      const quiet = (settings?.notifications ?? defaults).duringQuietHours === "hold" ? await deps.quietNow(projectId3, now2) : null;
+      const quiet = (settings?.notifications ?? defaults2).duringQuietHours === "hold" ? await deps.quietNow(projectId3, now2) : null;
       const end = quiet?.active && quiet.until ? Date.parse(quiet.until) : 0;
       quietEnds.set(projectId3, end);
       return end;
@@ -64541,7 +64587,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     const current = await readFactorySettings(project4.root);
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
-    const changes = settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
+    const changes = await reviewFactorySettings(current.settings, command, jev2.withModelSelection);
     await checkTesterChange(project4.root, command);
     const row3 = (await projectRows()).find(({ id: id12 }) => id12 === project4.projectId);
     return { command, projectId: project4.projectId, projectName: row3?.name || baseName(project4.root), root: project4.root, file: ".conductor/factory.json", changes };

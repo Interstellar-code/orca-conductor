@@ -6,6 +6,7 @@ import { archiveFixture } from "./board-archive-fixtures";
 import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fixtures";
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
+import { fakeBoardJev } from "./fake-board-jev";
 import { fakeEvidence } from "./fake-board-evidence";
 import { notifyFixtureRoute } from "./board-notify-fixtures";
 import { fakeBoardNotify } from "./fake-board-notify";
@@ -103,7 +104,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
   const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
-  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : evidence.configure(fixture.settings(id));
+  const jev = fakeBoardJev(requested ?? "", workstreamProject.projectId, () => emit("changed", { runs: [] }));
+  const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : jev.configure(evidence.configure(fixture.settings(id)));
   const notify = fakeBoardNotify(scenario, settingsFor);
   let workstreamData;
   let failTeamPresets = params.has("failTeamPresets");
@@ -280,8 +282,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     });
     observer.observe(document.getElementById("root"), { childList: true, subtree: true });
   }
-  const notifyRoute = evidence.archive ? { tab: "settings", section: "archive" }
-    : uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes");
+  const notifyRoute = jev.route ?? (evidence.archive ? { tab: "settings", section: "archive" }
+    : uiScene ? { tab: "settings", section: "uitest" } : runCommandRoute ?? commandsRoute ?? notifyFixtureRoute(scenario, params.get("edit") === "yes"));
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
@@ -339,6 +341,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
         return { dispose: () => handlers.delete(handler) };
       },
       async request(name, input) {
+        const answer = jev.request(name, input);
+        if (answer !== undefined) return answer;
         requests.push({ name, input });
         limits.record(name, input);
         const media = evidence.request(name, input);

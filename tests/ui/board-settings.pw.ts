@@ -256,6 +256,11 @@ test("Settings shows the default gate values and actual decision fallbacks", asy
   await expect(decisions.getByRole("columnheader", { name: "Asked when" })).toBeVisible();
   await expect(decisions.getByRole("row").filter({ hasText: "Role start" })).toContainText("Team lead decides");
   await expect(decisions.getByText("Injection screen", { exact: true })).toHaveCount(0);
+  await expect(decisions.getByRole("rowheader")).toHaveCount(11);
+  await expect(decisions.getByRole("row", { name: /Duplicate check/ })).toContainText("Sent to you");
+  await expect(decisions.getByRole("columnheader")).toHaveText(["Decision point", "Asked when", "Otherwise"]);
+  await expect(decisions.getByText(/^Decisions are off/)).toBeVisible();
+  await expect(decisions.getByRole("combobox", { name: "Default model" })).toHaveValue("");
 });
 
 const designSections = [

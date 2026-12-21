@@ -125,6 +125,14 @@
       "x": 4440,
       "y": 9900
     },
+    "FactoryJevStates.dc.html": {
+      "h": 7500,
+      "page": "factory",
+      "title": "Factory · Jev states",
+      "w": 1400,
+      "x": 5920,
+      "y": 9900
+    },
     "Main.dc.html": {
       "h": 1860,
       "page": "panel",
@@ -268,7 +276,7 @@
     "factoryNote": {
       "fill": "blue",
       "page": "factory",
-      "text": "M6 Software Factory design. One interactive board with nine tabs: Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. The header has the factory pause switch. Settings: Automations, Intake, Capacity, Notifications, Agents, Skills, Commands, UI testing, Gates and guardrails, Decisions, Archive. This canvas uses illustrative data; the installed plugin reads live data. What stays hidden is listed in the note beside this one.\n\nReserved Factory states row: y 6200; F16.3 x 0, F17.1 x 1480, F17.2 x 2960, F18 x 4440, F19 x 5920.\n\nReserved M6 states row: y 9900; x = 1480 × slot. Slot 0: F20.1 (x 0); slot 1: F20.2 (x 1480); slot 2: F21.1 (x 2960); slot 3: F21.3 (x 4440); slot 4: F22.4a, F22.4b and F22.4c (x 5920), one FactoryJevStates.dc.html board with three sections.",
+      "text": "M6 Software Factory design. One interactive board with nine tabs: Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity and Settings. The header has the factory pause switch. Settings: Automations, Intake, Capacity, Notifications, Agents, Skills, Commands, UI testing, Gates and guardrails, Decisions, Archive. This canvas uses illustrative data; the installed plugin reads live data. What stays hidden is listed in the note beside this one.\n\nReserved Factory states row: y 6200; F16.3 x 0, F17.1 x 1480, F17.2 x 2960, F18 x 4440, F19 x 5920.\n\nReserved M6 states row: y 9900; x = 1480 × slot. Slot 0: F20.1 (x 0); slot 1: F20.2 (x 1480); slot 2: F21.1 (x 2960); slot 3: F21.3 (x 4440); slot 4: FactoryJevStates.dc.html (x 5920), Settings (F22.4a), Approvals and Inbox (F22.4b), Read-outs (F22.4c).",
       "w": 340,
       "x": 1480,
       "y": 0
@@ -408,6 +416,7 @@
     "FactoryRunCommandStates.dc.html",
     "FactoryUiTestingStates.dc.html",
     "FactoryEvidenceStates.dc.html",
+    "FactoryJevStates.dc.html",
     "SidebarOverview.dc.html",
     "SidebarOverviewPaused.dc.html",
     "SidebarInbox.dc.html",

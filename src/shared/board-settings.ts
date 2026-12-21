@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { defaultFactorySettings, FactorySettingsSchema, resolveDecisionPoints, workstreamIdSchema, type FactorySettings } from "./factory-settings";
+import { isJevPoint, resolvePoint } from "./jev";
 import { modelLabel } from "./limit-model-label";
 import { allTesters, BUILTIN_TESTERS, RECORDING_AVAILABLE, UITEST_DEFAULTS, type UiTester } from "./uitest";
 
@@ -11,7 +12,6 @@ export interface SettingsPathEntry {
   valueText(value: unknown, path: SettingsPath): string;
 }
 const text = (value: unknown): string => Array.isArray(value) ? (value.length ? value.join(", ") : "None") : value === null || value === undefined ? "None" : typeof value === "boolean" ? (value ? "On" : "Off") : String(value);
-const decisionLabels: Record<string, string> = { route: "Inbox routing", plancheck: "Plan check", exit: "Stage exit", cmdcheck: "Command check", uicheck: "UI check", docscheck: "Docs check", rolestart: "Role start", stuck: "Stuck or out of credits" };
 const decisionValues: Record<string, string> = { "send-to-owner": "Sent to you", "team-lead": "Team lead decides", hold: "Hold the item for you", escalate: "Escalate to you" };
 export const STUCK_FALLBACK_CHOICES = ["escalate", "hold"] as const;
 export const SETTINGS_TITLES: Record<string, string> = { automations: "Automations", intake: "Intake", archive: "Archive", capacity: "Capacity", notifications: "Notifications", skills: "Skills", agents: "Agents", gates: "Gates and guardrails", decisions: "Decisions", commands: "Commands", uitest: "UI testing" };
@@ -24,7 +24,21 @@ const policyValues: Record<string, string> = {
 };
 const days = (value: unknown) => value === null ? "Forever" : `${value} days`;
 const duration = (value: unknown) => typeof value === "number" && value % 24 === 0 ? `${value / 24} ${value / 24 === 1 ? "day" : "days"}` : `${value} h`;
-const decisionDefaults = new Map(resolveDecisionPoints(defaultFactorySettings()).map(({ id, fallback }) => [id as string, fallback]));
+const defaults = defaultFactorySettings();
+const decisionPaths = resolveDecisionPoints(defaults).flatMap<SettingsPathEntry>(({ id, name, fallback }) => {
+  if (!isJevPoint(id)) return [];
+  const paths: SettingsPathEntry[] = [
+    { path: ["decisions", id, "mode"], section: "decisions", label: () => `${name} · Mode`,
+      valueText: value => value === "decide" ? "Decide when sure" : value === "advise" ? "Advise" : value === "off" ? "Off" : "Default" },
+    { path: ["decisions", id, "threshold"], section: "decisions", label: () => `${name} · Sure at`,
+      valueText: value => (typeof value === "number" ? value : resolvePoint(id, defaults).threshold).toFixed(2) },
+  ];
+  if (fallback !== null) paths.push({
+    path: ["decisions", id, "fallback"], section: "decisions", label: () => name,
+    valueText: value => decisionValues[String(value ?? fallback)] ?? text(value),
+  });
+  return paths;
+});
 export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
   { path: ["capacity", "itemsInFlight"], section: "capacity", label: () => "Items in flight", valueText: String },
   { path: ["capacity", "perWorkstream", (segment) => workstreamIdSchema.safeParse(segment).success], section: "capacity",
@@ -80,13 +94,10 @@ export const PATCHABLE_PATHS: readonly SettingsPathEntry[] = [
     [["gates", "planApproval"], "gates", "Plan approval", text],
     [["gates", "reworkLimit"], "gates", "Default rework limit", (value: unknown) => `${value} rounds`],
     [["gates", "escalateAfterHours"], "gates", "Escalate after", duration],
+    [["jev", "enabled"], "decisions", "Use Jev for decisions", value => text(value ?? false)],
     [["jev", "model"], "decisions", "Default model", (value: unknown) => value === "rules" ? "Code rules only" : text(value)],
   ] as [string[], string, string, (value: unknown) => string][]).map(([path, section, label, valueText]) => ({ path, section, label: () => label, valueText })),
-  ...Object.entries(decisionLabels).map(([id, label]) => ({ path: ["decisions", id, "fallback"], section: "decisions", label: () => label,
-    valueText: (value: unknown, path: SettingsPath) => {
-      const resolved = value ?? decisionDefaults.get(path[1]!);
-      return typeof resolved === "string" ? decisionValues[resolved] ?? resolved : text(resolved);
-    } })),
+  ...decisionPaths,
 ];
 export function settingsPathEntry(path: SettingsPath, registry: readonly SettingsPathEntry[] = PATCHABLE_PATHS): SettingsPathEntry | undefined {
   if (!path.length || path[0] === "commands" || path.some((segment) => !segment || ["__proto__", "constructor", "prototype"].includes(segment))) return undefined;
@@ -173,6 +184,9 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
     if (samePath(path, stuckFallbackPath) && value !== REMOVE && !STUCK_FALLBACK_CHOICES.some((choice) => choice === value)) {
       return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
     }
+    if (path[0] === "decisions" && (path[1] === "plan" || path[1] === "review") && path[2] === "mode" && value === "decide") {
+      return { ok: false, issues: [{ path: [...path], code: "not_allowed" }] };
+    }
     draft = applyPatch(draft, path, value, registry);
   }
   const parsed = schema.safeParse(draft);
@@ -180,6 +194,10 @@ export function validateSettingsPatches<T = FactorySettings>(current: unknown, p
     return { ok: false, issues: parsed.error.issues.map((issue) => ({
       path: issue.path.map(String), code: settingsIssueCode(issue),
     })) };
+  }
+  if (patches.some(patch => patch.path[0] === "jev" && patch.path[1] === "enabled" && "value" in patch && patch.value === true)
+    && (parsed.data as FactorySettings).jev?.model?.trim() === "rules") {
+    return { ok: false, issues: [{ path: ["jev", "enabled"], code: "not_allowed" }] };
   }
   if (patches.some(({ path }) => path[0] === "uitest" && (path[1] === "testers" || path[2] === "start"))) {
     const { uitest, commands } = parsed.data as FactorySettings;

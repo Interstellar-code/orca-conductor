@@ -11,16 +11,28 @@
     - button "Intake"
     - button "Archive"
     - button "Capacity"
+    - button "Notifications"
     - heading "Agents and tools" [level=3]
     - button "Agents"
     - button "Skills"
+    - button "Commands"
+    - button "UI testing"
     - heading "Safety" [level=3]
     - button "Gates and guardrails"
     - button "Decisions"
   - region "Decisions":
     - heading "Decisions" [level=3]
     - paragraph: What the factory does when a rule cannot answer a question.
-    - paragraph: Decisions are off. Until a decision model is connected, you and the team leads make every call; each point below says what happens when it is asked.
+    - button "Set up the API"
+    - status:
+      - strong: Not connected
+      - text: No key saved Decisions disabled
+    - paragraph: Decisions are off. You and the team leads make every call. Each point below shows what happens instead.
+    - text: Default model
+    - combobox "Default model":
+      - option "Select a model" [disabled] [selected]
+      - option "Code rules only"
+    - text: No model list
     - table:
       - rowgroup:
         - row "Decision point Asked when Otherwise":
@@ -33,6 +45,13 @@
           - cell "Which workstream and stage a new item goes to"
           - cell "Sent to you":
             - combobox "Inbox routing":
+              - option "Sent to you" [selected]
+              - option "Hold the item for you"
+        - row "Duplicate check Whether a new item matches an existing one Sent to you":
+          - rowheader "Duplicate check"
+          - cell "Whether a new item matches an existing one"
+          - cell "Sent to you":
+            - combobox "Duplicate check":
               - option "Sent to you" [selected]
               - option "Hold the item for you"
         - row "Plan check Whether a plan is complete enough to reach your gate Sent to you":
@@ -57,9 +76,9 @@
             - combobox "Command check":
               - option "Sent to you" [selected]
               - option "Hold the item for you"
-        - row "UI check Whether a UI test passed, from the tester's report and screenshots Sent to you":
+        - row "UI check Whether a UI test passed, from the tester’s report and evidence labels Sent to you":
           - rowheader "UI check"
-          - cell "Whether a UI test passed, from the tester's report and screenshots"
+          - cell "Whether a UI test passed, from the tester’s report and evidence labels"
           - cell "Sent to you":
             - combobox "UI check":
               - option "Sent to you" [selected]
@@ -78,6 +97,14 @@
             - combobox "Role start":
               - option "Team lead decides" [selected]
               - option "Hold the item for you"
+        - row "Plan advice Advice only A plan reaches your gate You or the team lead still decide.":
+          - rowheader "Plan advice Advice only"
+          - cell "A plan reaches your gate"
+          - cell "You or the team lead still decide."
+        - row "Review verdict Advice only A review needs a verdict You or the team lead still decide.":
+          - rowheader "Review verdict Advice only"
+          - cell "A review needs a verdict"
+          - cell "You or the team lead still decide."
   - status: No changes.
   - button "Discard" [disabled]
   - button "Review changes" [disabled]

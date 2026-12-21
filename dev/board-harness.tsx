@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BOARD_TABS, parseBoardLink, type BoardProjectView, type BoardRoute } from "../src/shared/board-views";
+import { ApiSheet, DashboardSetup } from "../src/ui/board/settings/sections/decisions/api-sheet";
+import { useJev } from "../src/ui/board/jev/use-jev";
+import type { SettingsPatch } from "../src/shared/board-settings";
 import { BoardHeader } from "../src/ui/board/header";
 import { LimitChips } from "../src/ui/board/limit-chips";
 import { OverviewTab } from "../src/ui/board/overview/OverviewTab";
@@ -18,6 +21,7 @@ import type { BoardScenario, OverviewScenario } from "./board-fixtures";
 
 declare global {
   interface Window {
+    __jevPropose?: (patches: SettingsPatch[]) => Promise<boolean>;
     __boardFixture: {
       notifyRoute: BoardRoute | null;
       scenario: BoardScenario | OverviewScenario;
@@ -159,6 +163,19 @@ function FixtureBoard({ projectId }: { projectId: string }) {
   />;
 }
 
+function DashboardFixture() {
+  const [open, setOpen] = useState(false);
+  const propose = window.__jevPropose;
+  const { status } = useJev(propose ? undefined : "web");
+  const close = () => setOpen(false);
+  return <main className="stack">
+    <h2>Conductor sidebar</h2>
+    <div><Button onClick={() => setOpen(true)}>{t("board.jev.setup")}</Button></div>
+    {open && (propose ? <DashboardSetup projectId="web" propose={propose} close={close} /> : <ApiSheet status={status} close={close} />)}
+  </main>;
+}
+
 createRoot(document.getElementById("root")!).render(
-  <BoardHarness>{(projectId) => <FixtureBoard key={projectId} projectId={projectId} />}</BoardHarness>,
+  new URLSearchParams(location.search).has("jevDashboard") ? <DashboardFixture />
+    : <BoardHarness>{(projectId) => <FixtureBoard key={projectId} projectId={projectId} />}</BoardHarness>,
 );

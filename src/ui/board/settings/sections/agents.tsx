@@ -1,12 +1,15 @@
 import { useContext, useEffect, useState } from "react";
 import type { FactorySettings } from "../../../../shared/factory-settings";
 import { settingsPathEntry } from "../../../../shared/board-settings";
+import { resolvePoint } from "../../../../shared/jev";
 import type { LimitAgent } from "../../../../shared/limits";
 import type { SettingsDraft, SettingsPath } from "../../../../shared/settings-review";
 import { t } from "../../../i18n";
 import { Icon, Segmented, useNow } from "../../../kit";
 import { modelLabel } from "../../../limits/model";
 import { call } from "../../../orca";
+import { thresholdText } from "../../jev/model";
+import { useJev } from "../../jev/use-jev";
 import { BoardLimitsContext } from "../../use-limits";
 import { FieldError, Unsaved } from "../controls";
 import { ReadError, useSettingsRead } from "../read";
@@ -56,7 +59,7 @@ function useAgentModels(): ModelLists {
   return models;
 }
 
-export function Agents({ projectId, settings, decisions, draft, disabled, go }: SettingsSectionProps) {
+export function Agents({ projectId, settings, decisions, draft, disabled, go, readOnly }: SettingsSectionProps) {
   const agentDraft = agentsDraft(settings, draft);
   const limitsRead = useContext(BoardLimitsContext)?.value;
   const limits = limitsRead?.kind === "ready" ? limitsRead.limits : null;
@@ -93,6 +96,8 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go }: 
   const policy = (agentDraft.read(policyPath) ?? settings.onLimit.policy) as FactorySettings["onLimit"]["policy"];
   const title = t("board.settings.agents.title");
   const stuck = decisions.find(({ id }) => id === "stuck");
+  const { live } = useJev(projectId, readOnly ? null : settings);
+  const rule = live && stuck ? resolvePoint("stuck", settings) : null;
   const stuckPath = ["decisions", "stuck", "fallback"];
   return <section className="bs-agents" aria-label={title}>
     <header className="bs-section-head" data-icon="agents"><span aria-hidden="true"><Icon name="users" /></span>
@@ -118,7 +123,9 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go }: 
       <PhrasesSheet agents={agents} settings={settings} draft={agentDraft} disabled={disabled} builtin={limitsRead?.builtin} />
     </div>
     {stuck && <div className="bs-note row wrap">
-      <small>{t("board.settings.agents.policyRule", { point: stuck.name, value: settingsPathEntry(stuckPath)!.valueText(stuck.fallback === "hold" ? "hold" : "escalate", stuckPath) })}</small>
+      <small>{rule?.mode === "decide"
+        ? t("board.settings.decisions.agents", { threshold: thresholdText(rule.threshold) })
+        : t("board.settings.agents.policyRule", { point: stuck.name, value: settingsPathEntry(stuckPath)!.valueText(stuck.fallback === "hold" ? "hold" : "escalate", stuckPath) })}</small>
       <button type="button" className="btn sm" onClick={() => go({ tab: "settings", section: "decisions" })}>{t("board.settings.agents.decisionsLink")}</button>
     </div>}
   </section>;

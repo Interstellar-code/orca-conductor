@@ -49,11 +49,15 @@ function ProjectSettings({ projectId, route, section, go, hasWorkstreams }: { pr
       const issue = validation && !validation.ok
         ? validation.issues.find(item => item.path.length >= path.length && path.every((part, index) => item.path[index] === part))
         : undefined;
-      if (!issue) return undefined;
+      if (!issue) {
+        if (message && (path[0] === "jev" || path[0] === "decisions")
+          && patches.some(item => key(item.path) === key(path))) return t("board.settings.decisions.patchFailed");
+        return undefined;
+      }
       if (path[1] === "github" && path[2] === "repository") return "Use owner/name, for example Interstellar-code/orca-conductor.";
       if (path[1] === "github" && path[2] === "label") return "Use 1 to 50 characters without a comma.";
-      const { key: message, params } = settingsMessage(issue);
-      return t(message, params);
+      const { key: issueKey, params } = settingsMessage(issue);
+      return t(issueKey, params);
     },
   };
   const failure = value && !value.ok ? value.error : null;

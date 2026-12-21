@@ -1,0 +1,103 @@
+- region "Decisions":
+  - heading "Decisions" [level=3]
+  - paragraph: What the factory does when a rule cannot answer a question.
+  - button "Set up the API"
+  - status:
+    - strong: Not connected
+    - text: No key saved Decisions disabled
+  - paragraph: Decisions are off. You and the team leads make every call. Each point below shows what happens instead.
+  - text: Default model
+  - combobox "Default model":
+    - option "Select a model" [disabled] [selected]
+    - option "Code rules only"
+  - text: No model list
+  - table:
+    - rowgroup:
+      - row "Decision point Asked when Otherwise":
+        - columnheader "Decision point"
+        - columnheader "Asked when"
+        - columnheader "Otherwise"
+    - rowgroup:
+      - row "Inbox routing Which workstream and stage a new item goes to Otherwise Sent to you":
+        - rowheader "Inbox routing"
+        - cell "Which workstream and stage a new item goes to"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Inbox routing":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Duplicate check Whether a new item matches an existing one Otherwise Sent to you":
+        - rowheader "Duplicate check"
+        - cell "Whether a new item matches an existing one"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Duplicate check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Plan check Whether a plan is complete enough to reach your gate Otherwise Sent to you":
+        - rowheader "Plan check"
+        - cell "Whether a plan is complete enough to reach your gate"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Plan check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Stage exit Whether a stage met its exit condition Otherwise Team lead decides":
+        - rowheader "Stage exit"
+        - cell "Whether a stage met its exit condition"
+        - cell "Otherwise Team lead decides":
+          - text: ""
+          - combobox "Stage exit":
+            - option "Team lead decides" [selected]
+            - option "Sent to you"
+            - option "Hold the item for you"
+      - row "Command check Whether an unclear command result (timeout, flaky output) passed Otherwise Sent to you":
+        - rowheader "Command check"
+        - cell "Whether an unclear command result (timeout, flaky output) passed"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Command check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "UI check Whether a UI test passed, from the tester’s report and evidence labels Otherwise Sent to you":
+        - rowheader "UI check"
+        - cell "Whether a UI test passed, from the tester’s report and evidence labels"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "UI check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Docs check Whether the docs match the code before the Review gate Otherwise Sent to you":
+        - rowheader "Docs check"
+        - cell "Whether the docs match the code before the Review gate"
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Docs check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Role start Whether a role's start condition holds before the lead starts it Otherwise Team lead decides":
+        - rowheader "Role start"
+        - cell "Whether a role's start condition holds before the lead starts it"
+        - cell "Otherwise Team lead decides":
+          - text: ""
+          - combobox "Role start":
+            - option "Team lead decides" [selected]
+            - option "Hold the item for you"
+      - row "Stuck or out of credits A member or the lead hits a usage limit The Agents policy decides first Settings › Agents → Otherwise Escalate to you":
+        - rowheader "Stuck or out of credits"
+        - cell "A member or the lead hits a usage limit The Agents policy decides first Settings › Agents →":
+          - text: ""
+          - button "Settings › Agents →"
+        - cell "Otherwise Escalate to you":
+          - text: ""
+          - combobox "Stuck or out of credits":
+            - option "Escalate to you" [selected]
+            - option "Hold the item for you"
+      - row "Plan advice Advice only A plan reaches your gate Otherwise You or the team lead still decide.":
+        - rowheader "Plan advice Advice only"
+        - cell "A plan reaches your gate"
+        - cell "Otherwise You or the team lead still decide."
+      - row "Review verdict Advice only A review needs a verdict Otherwise You or the team lead still decide.":
+        - rowheader "Review verdict Advice only"
+        - cell "A review needs a verdict"
+        - cell "Otherwise You or the team lead still decide."

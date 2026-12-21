@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BoardScenario, OverviewScenario } from "../../dev/board-fixtures";
+import type { JevScenario } from "../../dev/board-jev-fixtures";
 import type { ArchiveScenario } from "../../dev/board-archive-fixtures";
 import type { BoardTab } from "../../src/shared/board-views";
 
@@ -12,7 +13,7 @@ const clock = new Date("2026-12-08T17:00:00Z");
 export const BOARD_WIDTHS = [1400, 1100, 800] as const;
 
 export async function openBoardPage(page: Page, { tab, scenario = "running", width = 1400, theme = "dark", feature, production = false, archive, params }: {
-  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario | `ui-check${string}` | `archive-evidence${string}` | `evidence${string}`
+  tab?: BoardTab; scenario?: BoardScenario | OverviewScenario | JevScenario | `ui-check${string}` | `archive-evidence${string}` | `evidence${string}`
     | "commands" | `commands-${string}` | `picker-${string}` | "uitest" | `uitest-${string}` | `${"role" | "wizard" | "page"}-ui${string}`;
   width?: number; theme?: "dark" | "light"; feature?: BoardTab; production?: boolean; archive?: ArchiveScenario;
   params?: Record<string, string>;
@@ -38,7 +39,9 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
   if (archive) query.set("archive", archive);
   url.search = query.toString();
   await page.goto(url.href);
-  if (scenario === "bad-file" || scenario === "missing-file") {
+  if (params?.jevDashboard) {
+    await expect(page.getByRole("heading", { name: "Conductor sidebar" })).toBeVisible();
+  } else if (scenario === "bad-file" || scenario === "missing-file") {
     await expect(page.getByText("This file doesn't point to a software factory.")).toBeVisible();
   } else {
     await expect(page.getByRole("heading", { name: "Software factory", exact: true })).toBeVisible();

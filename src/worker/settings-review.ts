@@ -1,22 +1,42 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { SETTINGS_TITLES, settingsPathEntry, validateSettingsPatches, type SettingsPathEntry } from "../shared/board-settings";
+import { PATCHABLE_PATHS, SETTINGS_TITLES, settingsPathEntry, validateSettingsPatches, type SettingsPathEntry } from "../shared/board-settings";
+import { FactorySettingsSchema, type FactorySettings } from "../shared/factory-settings";
 import { settingsProposal, type CommandProposal, type PatchProposal, type SettingsProposal, type SettingsReview } from "../shared/settings-review";
 import { toJson } from "../shared/json";
 import type { OrcaWorker } from "./adapter";
 import { fromPanel, panelId } from "./approval-grants";
+import { selectedJevModel, type JevModelSelection } from "./factory-settings";
 
-export function settingsReviewChanges<T>(current: unknown, command: PatchProposal, registry: readonly SettingsPathEntry[], schema: z.ZodType<T>) {
+function prepareReview<T>(current: unknown, command: PatchProposal, registry: readonly SettingsPathEntry[], schema: z.ZodType<T>) {
   const validated = validateSettingsPatches(current, command.patches, registry, schema);
   if (!validated.ok) throw new Error("The settings changes are invalid. Check the fields and try again.");
   const valueAt = (value: unknown, path: readonly string[]) => path.reduce<unknown>((object, key) =>
     object && typeof object === "object" ? (object as Record<string, unknown>)[key] : undefined, value);
-  return command.patches.map(({ path }) => {
+  const changes = command.patches.map(({ path }) => {
     const entry = settingsPathEntry(path, registry)!;
     return { section: SETTINGS_TITLES[entry.section] ?? entry.section, label: entry.label(path),
       oldValue: entry.valueText(valueAt(current, path), path),
       newValue: entry.valueText(valueAt(validated.settings, path), path) };
   });
+  return { changes, settings: validated.settings };
+}
+
+export function settingsReviewChanges<T>(current: unknown, command: PatchProposal, registry: readonly SettingsPathEntry[], schema: z.ZodType<T>) {
+  return prepareReview(current, command, registry, schema).changes;
+}
+
+export async function reviewFactorySettings(current: FactorySettings, command: PatchProposal, withModelSelection: JevModelSelection) {
+  const { changes, settings } = prepareReview(current, command, PATCHABLE_PATHS, FactorySettingsSchema);
+  const model = selectedJevModel(current, settings);
+  if (!model) return changes;
+  const enabled = settings.jev?.enabled === true;
+  if (!await withModelSelection(model, enabled, async current => current())) {
+    throw new ReviewError("jev_model_unavailable", enabled
+      ? "Test the selected model successfully before enabling Jev."
+      : "Refresh the Jev model list before choosing a model.");
+  }
+  return changes;
 }
 
 type Snapshot<P = SettingsProposal> = Omit<SettingsReview, "token" | "expiresAt"> & { command: P };

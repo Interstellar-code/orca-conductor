@@ -1,0 +1,235 @@
+- region "Decisions":
+  - heading "Decisions" [level=3]
+  - paragraph: What the factory does when a rule cannot answer a question.
+  - button "Set up the API"
+  - status:
+    - strong: Connected · on
+    - text: "/Key saved Decisions enabled jev-\\d+\\.\\d+\\.0 Last test: \\d+\\/8\\/\\d+, 4:\\d+:\\d+ PM · Connected · Jev answered/"
+  - paragraph: Jev, TypeSafe’s decision model, answers routine questions about routing, stage checks and usage limits. If its score falls below the threshold, the factory uses the fallback in Otherwise.
+  - text: Default model
+  - combobox "Default model":
+    - option "Select a model" [disabled]
+    - option /jev-\d+\.\d+\.0 · TypeSafe/ [selected]
+    - option "jev-latest · TypeSafe"
+    - option "Code rules only"
+  - text: Model list up to date
+  - table:
+    - rowgroup:
+      - row "Decision point Asked when Decided by Mode Sure at Otherwise":
+        - columnheader "Decision point"
+        - columnheader "Asked when"
+        - columnheader "Decided by"
+        - columnheader "Mode"
+        - columnheader "Sure at"
+        - columnheader "Otherwise"
+    - rowgroup:
+      - row /Inbox routing Which workstream and stage a new item goes to Decided by Jev Mode Decide when sure Sure at Decrease threshold for Inbox routing \d+\.\d+ Increase threshold for Inbox routing Otherwise Sent to you/:
+        - rowheader "Inbox routing"
+        - cell "Which workstream and stage a new item goes to"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Inbox routing Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Inbox routing \d+\.\d+ Increase threshold for Inbox routing/:
+          - text: ""
+          - button "Decrease threshold for Inbox routing": −
+          - text: ""
+          - button "Increase threshold for Inbox routing": +
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Inbox routing":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row /Duplicate check Whether a new item matches an existing one Decided by You Mode Advise Sure at Decrease threshold for Duplicate check \d+\.\d+ Increase threshold for Duplicate check Otherwise Hold the item for you/:
+        - rowheader "Duplicate check"
+        - cell "Whether a new item matches an existing one"
+        - cell "Decided by You"
+        - cell "Mode Advise":
+          - text: ""
+          - combobox "Duplicate check Mode":
+            - option "Off"
+            - option "Advise" [selected]
+            - option "Decide when sure"
+        - cell /Sure at Decrease threshold for Duplicate check \d+\.\d+ Increase threshold for Duplicate check/:
+          - text: ""
+          - button "Decrease threshold for Duplicate check": −
+          - text: ""
+          - button "Increase threshold for Duplicate check": +
+        - cell "Otherwise Hold the item for you":
+          - text: ""
+          - combobox "Duplicate check":
+            - option "Sent to you"
+            - option "Hold the item for you" [selected]
+      - row /Plan check Whether a plan is complete enough to reach your gate Decided by Jev Mode Decide when sure Sure at Decrease threshold for Plan check \d+\.\d+ Increase threshold for Plan check Otherwise Sent to you/:
+        - rowheader "Plan check"
+        - cell "Whether a plan is complete enough to reach your gate"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Plan check Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Plan check \d+\.\d+ Increase threshold for Plan check/:
+          - text: ""
+          - button "Decrease threshold for Plan check": −
+          - text: ""
+          - button "Increase threshold for Plan check": +
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Plan check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row "Stage exit Whether a stage met its exit condition Decided by Team lead Mode Off Otherwise Team lead decides":
+        - rowheader "Stage exit"
+        - cell "Whether a stage met its exit condition"
+        - cell "Decided by Team lead"
+        - cell "Mode Off":
+          - text: ""
+          - combobox "Stage exit Mode":
+            - option "Off" [selected]
+            - option "Advise"
+            - option "Decide when sure"
+        - cell "Otherwise Team lead decides":
+          - text: ""
+          - combobox "Stage exit":
+            - option "Team lead decides" [selected]
+            - option "Sent to you"
+            - option "Hold the item for you"
+      - row /Command check Whether an unclear command result \(timeout, flaky output\) passed Decided by Jev Mode Decide when sure Sure at Decrease threshold for Command check \d+\.\d+ Increase threshold for Command check Otherwise Sent to you/:
+        - rowheader "Command check"
+        - cell "Whether an unclear command result (timeout, flaky output) passed"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Command check Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Command check \d+\.\d+ Increase threshold for Command check/:
+          - text: ""
+          - button "Decrease threshold for Command check": −
+          - text: ""
+          - button "Increase threshold for Command check": +
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Command check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row /UI check Whether a UI test passed, from the tester’s report and evidence labels Decided by Jev Mode Decide when sure Sure at Decrease threshold for UI check \d+\.\d+ Increase threshold for UI check Otherwise Sent to you/:
+        - rowheader "UI check"
+        - cell "Whether a UI test passed, from the tester’s report and evidence labels"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "UI check Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for UI check \d+\.\d+ Increase threshold for UI check/:
+          - text: ""
+          - button "Decrease threshold for UI check": −
+          - text: ""
+          - button "Increase threshold for UI check": +
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "UI check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row /Docs check Whether the docs match the code before the Review gate Decided by Jev Mode Decide when sure Sure at Decrease threshold for Docs check \d+\.\d+ Increase threshold for Docs check Otherwise Sent to you/:
+        - rowheader "Docs check"
+        - cell "Whether the docs match the code before the Review gate"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Docs check Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Docs check \d+\.\d+ Increase threshold for Docs check/:
+          - text: ""
+          - button "Decrease threshold for Docs check": −
+          - text: ""
+          - button "Increase threshold for Docs check": +
+        - cell "Otherwise Sent to you":
+          - text: ""
+          - combobox "Docs check":
+            - option "Sent to you" [selected]
+            - option "Hold the item for you"
+      - row /Role start Whether a role's start condition holds before the lead starts it Decided by Jev Mode Decide when sure Sure at Decrease threshold for Role start \d+\.\d+ Increase threshold for Role start Otherwise Team lead decides/:
+        - rowheader "Role start"
+        - cell "Whether a role's start condition holds before the lead starts it"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Role start Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Role start \d+\.\d+ Increase threshold for Role start/:
+          - text: ""
+          - button "Decrease threshold for Role start": −
+          - text: ""
+          - button "Increase threshold for Role start": +
+        - cell "Otherwise Team lead decides":
+          - text: ""
+          - combobox "Role start":
+            - option "Team lead decides" [selected]
+            - option "Hold the item for you"
+      - row /Stuck or out of credits A member or the lead hits a usage limit Settings › Agents → Decided by Jev Mode Decide when sure Sure at Decrease threshold for Stuck or out of credits \d+\.\d+ Increase threshold for Stuck or out of credits Otherwise Escalate to you/:
+        - rowheader "Stuck or out of credits"
+        - cell "A member or the lead hits a usage limit Settings › Agents →":
+          - text: ""
+          - button "Settings › Agents →"
+        - cell "Decided by Jev"
+        - cell "Mode Decide when sure":
+          - text: ""
+          - combobox "Stuck or out of credits Mode":
+            - option "Off"
+            - option "Advise"
+            - option "Decide when sure" [selected]
+        - cell /Sure at Decrease threshold for Stuck or out of credits \d+\.\d+ Increase threshold for Stuck or out of credits/:
+          - text: ""
+          - button "Decrease threshold for Stuck or out of credits": −
+          - text: ""
+          - button "Increase threshold for Stuck or out of credits": +
+        - cell "Otherwise Escalate to you":
+          - text: ""
+          - combobox "Stuck or out of credits":
+            - option "Escalate to you" [selected]
+            - option "Hold the item for you"
+      - row /Plan advice Advice only A plan reaches your gate Decided by You Mode Advise Sure at Decrease threshold for Plan advice \d+\.\d+ Increase threshold for Plan advice Otherwise You or the team lead still decide\./:
+        - rowheader "Plan advice Advice only"
+        - cell "A plan reaches your gate"
+        - cell "Decided by You"
+        - cell "Mode Advise":
+          - text: ""
+          - combobox "Plan advice Mode":
+            - option "Off"
+            - option "Advise" [selected]
+        - cell /Sure at Decrease threshold for Plan advice \d+\.\d+ Increase threshold for Plan advice/:
+          - text: ""
+          - button "Decrease threshold for Plan advice": −
+          - text: ""
+          - button "Increase threshold for Plan advice": +
+        - cell "Otherwise You or the team lead still decide."
+      - row /Review verdict Advice only A review needs a verdict Decided by You Mode Advise Sure at Decrease threshold for Review verdict \d+\.\d+ Increase threshold for Review verdict Otherwise You or the team lead still decide\./:
+        - rowheader "Review verdict Advice only"
+        - cell "A review needs a verdict"
+        - cell "Decided by You"
+        - cell "Mode Advise":
+          - text: ""
+          - combobox "Review verdict Mode":
+            - option "Off"
+            - option "Advise" [selected]
+        - cell /Sure at Decrease threshold for Review verdict \d+\.\d+ Increase threshold for Review verdict/:
+          - text: ""
+          - button "Decrease threshold for Review verdict": −
+          - text: ""
+          - button "Increase threshold for Review verdict": +
+        - cell "Otherwise You or the team lead still decide."
+  - paragraph: Later · Model routing per task, test and CI failure triage, and PR risk tier.
+  - text: /Never decides alone Merge, release, deletion and plan gates stay yours\. Every answer is logged The log records the question, answer, score and who acted\. You can undo When available, Undo reopens the item for you for up to \d+ hours\. Passing a gate or releasing dependent work can close that window sooner\./

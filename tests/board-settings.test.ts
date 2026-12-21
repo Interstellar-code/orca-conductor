@@ -9,6 +9,8 @@ import {
   applyPatch, HIDDEN_SECTIONS, PATCHABLE_PATHS, REMOVE, SETTINGS_TITLES, settingsMessage, settingsPathEntry, validateSettingsPatch, validateSettingsPatches,
   type SettingsIssue,
 } from "../src/shared/board-settings";
+import { JEV_POINTS, resolvePoint } from "../src/shared/jev";
+import { fallbackChoices } from "../src/ui/board/settings/decision-points";
 import { isRegistered, SETTINGS_SECTIONS } from "../src/ui/board/settings/sections";
 import type { SettingsReview } from "../src/shared/settings-review";
 import type { OrcaWorker } from "../src/worker/adapter";
@@ -48,6 +50,7 @@ const reviewValues: [string[], [unknown, string][], string?][] = [
   [["gates", "reworkLimit"], [[2, "2 rounds"]]],
   [["gates", "escalateAfterHours"], [[4, "4 h"], [24, "1 day"], [48, "2 days"], [5, "5 h"]]],
   [["decisions", "route", "fallback"], [[undefined, "Sent to you"], ["hold", "Hold the item for you"]]],
+  [["decisions", "dupe", "fallback"], [[undefined, "Sent to you"], ["hold", "Hold the item for you"]]],
   [["decisions", "plancheck", "fallback"], [[undefined, "Sent to you"]]],
   [["decisions", "exit", "fallback"], [[undefined, "Team lead decides"]]],
   [["decisions", "cmdcheck", "fallback"], [[undefined, "Sent to you"]]],
@@ -95,8 +98,18 @@ describe("Settings patches", () => {
     [["uitest", "testers"], [{ id: "orca-browser", kind: "skill", on: true }], "duplicate"],
     [["uitest", "testers"], [{ id: "unknown", kind: "orca", on: true }], "not_allowed"],
     [["uitest", "evidence", "screenshots"], "always", "not_allowed"],
-    [["jev", "enabled"], true, "unknown_path"],
-    [["decisions", "route", "mode"], "decide", "unknown_path"],
+    [["jev", "enabled"], "on", "bad_format"],
+    [["jev", "model"], "typesafe", "not_allowed"],
+    [["decisions", "route", "mode"], "auto", "not_allowed"],
+    [["decisions", "route", "threshold"], -0.01, "out_of_range"],
+    [["decisions", "dupe", "threshold"], 1.01, "out_of_range"],
+    [["decisions", "plan", "mode"], "decide", "not_allowed"],
+    [["decisions", "review", "mode"], "decide", "not_allowed"],
+    [["decisions", "plan", "fallback"], "hold", "unknown_path"],
+    [["decisions", "review", "fallback"], "hold", "unknown_path"],
+    [["decisions", "order", "mode"], "off", "unknown_path"],
+    [["decisions", "inject", "threshold"], 0.8, "unknown_path"],
+    [["decisions", "other", "mode"], "advise", "unknown_path"],
     [["gates", "reworkLimit"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 0, "out_of_range"],
     [["capacity", "itemsInFlight"], 13, "out_of_range"],
@@ -139,6 +152,38 @@ describe("Settings patches", () => {
     expect(validateSettingsPatch({ ...current, jev: { enabled: false, model: "rules" } }, path, REMOVE))
       .toMatchObject({ ok: true, settings: { jev: { enabled: false } } });
     expect(validateSettingsPatch({ ...current, jev: { enabled: true, model: "rules" } }, path, REMOVE)).toMatchObject({ ok: false });
+  });
+
+  it("disables without losing the model and accepts an explicit clear in either order", () => {
+    const current = { ...defaultFactorySettings(), jev: { enabled: true, model: "jev-latest" } };
+    const disable = { path: ["jev", "enabled"], value: false };
+    const clear = { path: ["jev", "model"], remove: true } as const;
+    expect(validateSettingsPatches(current, [disable])).toEqual({ ok: true, settings: { ...current, jev: { enabled: false, model: "jev-latest" } } });
+    for (const patches of [[disable, clear], [clear, disable]]) {
+      expect(validateSettingsPatches(current, patches)).toEqual({ ok: true, settings: { ...current, jev: { enabled: false } } });
+    }
+    const rules = validateSettingsPatch(current, clear.path, "rules");
+    if (!rules.ok) throw new Error("Rules should be selectable");
+    expect(rules.settings.jev).toEqual({ enabled: true, model: "rules" });
+    expect(resolvePoint("route", rules.settings).mode).toBe("off");
+    expect(validateSettingsPatch(defaultFactorySettings(), disable.path, true).ok).toBe(false);
+    expect(validateSettingsPatch({ ...current, jev: { model: "rules" } }, disable.path, true).ok).toBe(false);
+  });
+
+  it.each(JEV_POINTS)("edits %s without filling in missing point overrides", id => {
+    const current = defaultFactorySettings();
+    for (const [field, value] of [["mode", "advise"], ["threshold", 0], ["threshold", 1]] as const) {
+      expect(validateSettingsPatch(current, ["decisions", id, field], value))
+        .toEqual({ ok: true, settings: { ...current, decisions: { [id]: { [field]: value } } } });
+    }
+    const choices = fallbackChoices(id);
+    if (id === "plan" || id === "review") expect(choices).toBeNull();
+    if (id === "dupe") expect(choices).toEqual(["send-to-owner", "hold"]);
+    if (id === "stuck") expect(choices).toEqual(["escalate", "hold"]);
+    for (const fallback of choices ?? []) {
+      expect(validateSettingsPatch(current, ["decisions", id, "fallback"], fallback))
+        .toEqual({ ok: true, settings: { ...current, decisions: { [id]: { fallback } } } });
+    }
   });
 
   it("stores an empty repository as null to use the project's origin", () => {
