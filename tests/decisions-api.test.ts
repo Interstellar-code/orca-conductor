@@ -154,7 +154,29 @@ it("projects multiple Activity decisions in one scoped snapshot despite a corrup
     expect.objectContaining({ undo: expect.objectContaining({ decisionId: "d2", revision: 2, state: "available" }) }),
   ]));
   expect(f.readEvents.mock.calls).toEqual([["first", at]]);
-  await expect(worker.api.decisions({ scope: { projectId: "second" } })).rejects.toThrow("unreadable");
+
+  const mixed = await worker.api.decisions(all);
+  expect(mixed).toMatchObject({ total: 2, rows: [{ id: "d2" }, { id: "d1" }], unreadableProjects: ["second"] });
+  const mixedActivity = await worker.api.events({ scope: all.scope });
+  expect(mixedActivity.unreadableProjects).toEqual(["second"]);
+  expect(mixedActivity.events.find(row => row.data?.decisionId === "d2")?.undo).toMatchObject({ state: "available" });
+  const unreadableRow = mixedActivity.events.find(row => row.data?.decisionId === "d3");
+  expect(unreadableRow).toMatchObject({ projectId: "second", action: "jev-advised" });
+  expect(unreadableRow).not.toHaveProperty("undo");
+  const second = { scope: { projectId: "second" } };
+  await expect(worker.api.decisions(second)).rejects.toThrow("unreadable");
+  await expect(worker.api.events(second)).rejects.toThrow("unreadable");
+});
+
+it("keeps an advice-only history readable without owner-gate evidence", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  const itemId = await f.linkedItem();
+  await worker.record(receipt(1, { itemId }));
+  f.readEvents.mockRejectedValue(new Error("Gate evidence unavailable"));
+  expect(await worker.api.decisions(first)).toMatchObject({
+    total: 1, rows: [{ id: "d1", outcome: "advice", undo: { state: "none" } }],
+  });
 });
 
 it.each(["linked", "one-off"])("keeps %s approval-card advice scoped to the current UI-check attempt after restart", async kind => {

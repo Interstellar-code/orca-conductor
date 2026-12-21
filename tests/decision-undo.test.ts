@@ -154,12 +154,18 @@ it("reports confirmed-stop residual cleanup separately from an unreadable stop w
   await worker.record({ ...r, effect: { ...r.effect, startedRunId: runId } });
   f.stopStartedRun.mockResolvedValueOnce({ confirmed: false, failures: ["terminal stop unconfirmed"], workspaceId: "workspace", worktreePath: null });
   const before = await f.items.get(f.item.id);
-  expect(await worker.log.undo(input)).not.toMatchObject({ kind: "ok" });
+  const message = "Undo pending: waiting for the run to stop.";
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "pending-not-reopened", message });
   expect(await f.items.get(f.item.id)).toEqual(before);
   expect(await f.audits()).toEqual([]);
   expect(f.reopenAtPoint).not.toHaveBeenCalled();
 
   const restarted = await f.boot();
+  const projection = { state: "pending-not-reopened", message, reason: null };
+  expect(await restarted.log.list(query)).toMatchObject({
+    rows: [{ id: r.decisionId, undo: { ...projection, preview: null } }], counts: { undoable: 0, undone: 0 },
+  });
+  expect(await restarted.log.undoFor(r.decisionId)).toMatchObject({ decisionId: r.decisionId, ...projection });
   closeStartedRun(f, restarted, ["workspace cleanup incomplete"]);
   expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok-with-cleanup-pending", failures: ["workspace cleanup incomplete"],
     workspaceId: "workspace", worktreePath: f.item.projectPath });
@@ -427,6 +433,36 @@ it("keeps an unreadable project's bytes and continues interrupted Undo in the ne
   expect(error).toHaveBeenCalled();
   expect(await restarted.log.read(projectId)).toMatchObject([{ undo: { state: "done" } }]);
   expect(await f.audits()).toHaveLength(1);
+});
+
+it("resolves and admits the readable project's eligible Undo without overwriting a corrupt unrelated history", async () => {
+  const f = await fixture();
+  const other = "unreadable-first";
+  const worker = await f.boot(undefined, { projects: async () => [other, projectId] });
+  await worker.record(f.receipt());
+  const damaged = join(f.root, "decisions", `${createHash("sha256").update(other).digest("hex")}.json`);
+  await writeFile(damaged, "[truncated", { mode: 0o600 });
+
+  const target = await worker.log.target(input.decisionId);
+  expect(target).toMatchObject({ projectId, revision: input.expectedRevision });
+  expect(await worker.log.undoFor(input.decisionId)).toMatchObject({ decisionId: input.decisionId, state: "available" });
+  expect(await worker.log.undo(input, target!.projectId)).toMatchObject({ kind: "ok" });
+  expect(await f.audits()).toHaveLength(1);
+  expect(await readFile(damaged, "utf8")).toBe("[truncated");
+});
+
+it("refuses an ambiguous decision id without admitting either project's Undo", async () => {
+  const f = await fixture();
+  const other = "other-project";
+  const worker = await f.boot(undefined, { projects: async () => [other, projectId] });
+  await worker.record(f.receipt());
+  await worker.record(f.receipt({ projectId: other, itemId: null }));
+  const before = await Promise.all([worker.log.read(projectId), worker.log.read(other)]);
+  await expect(worker.log.target(input.decisionId)).rejects.toThrow();
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "unreadable" });
+  expect(await Promise.all([worker.log.read(projectId), worker.log.read(other)])).toEqual(before);
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+  expect(await f.audits()).toEqual([]);
 });
 
 it("recovers after the run was stopped but before reopening, without touching unrelated runs", async () => {

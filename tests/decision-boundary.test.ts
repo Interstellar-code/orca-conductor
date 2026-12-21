@@ -95,6 +95,43 @@ it("refuses raw direct Undo on the socket and audits the refusal without invokin
   expect((await f.events.list({ limit: 50 })).events.map(row => row.action)).toContain("approval-refused");
 });
 
+it("redeems an admitted pending Undo as a neutral result, not a refusal", async () => {
+  const f = await fixture();
+  vi.setSystemTime(new Date(at));
+  const result = { kind: "pending-not-reopened", message: "Undo pending: waiting for the run to stop." } as const;
+  f.undo.mockResolvedValueOnce(result);
+  expect(await f.wire("owner-action-request", { action: undoName, input })).toMatchObject({ isError: false });
+  const [challenge] = await f.pending();
+  const reply = await f.wire("owner-action-redeem", { requestId: challenge.requestId, code: challenge.code });
+  expect(reply).toMatchObject({ isError: false, text: result.message, data: { ...result, pending: true } });
+  expect(reply.data).not.toHaveProperty("ok");
+  expect(reply.data).not.toHaveProperty("code");
+  expect(f.undo).toHaveBeenCalledExactlyOnceWith(input, projectId);
+});
+
+it("keeps a busy Undo distinct from a stale grant", async () => {
+  const f = await fixture();
+  vi.setSystemTime(new Date(at));
+  const result = { kind: "busy", message: "The decision is busy. Try again." } as const;
+  f.undo.mockResolvedValueOnce(result);
+  expect(await f.wire("owner-action-request", { action: undoName, input })).toMatchObject({ isError: false });
+  const [challenge] = await f.pending();
+  expect(await f.wire("owner-action-redeem", { requestId: challenge.requestId, code: challenge.code }))
+    .toMatchObject({ isError: true, data: { ok: false, code: "APPROVAL_LOCK_BUSY", ...result } });
+});
+
+it("never redirects an issued Undo code when canonical project lookup changes", async () => {
+  const f = await fixture();
+  vi.setSystemTime(new Date(at));
+  expect(await f.wire("owner-action-request", { action: undoName, input })).toMatchObject({ isError: false });
+  const [challenge] = await f.pending();
+  f.canonical.projectId = "other-project";
+  f.undo.mockResolvedValueOnce({ kind: "unreadable", message: "Decision log is unreadable." });
+  expect(await f.wire("owner-action-redeem", { requestId: challenge.requestId, code: challenge.code }))
+    .toMatchObject({ isError: true });
+  expect(f.undo).not.toHaveBeenCalledWith(expect.anything(), "other-project");
+});
+
 it("freezes the expected revision and identifiers, rejects wrong and expired codes and never exposes a code in the audit", async () => {
   const f = await fixture();
   vi.setSystemTime(new Date(at));

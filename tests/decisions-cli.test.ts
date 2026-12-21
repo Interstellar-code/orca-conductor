@@ -91,7 +91,7 @@ it("lists stored history with Jev off and prints the worker reason instead of a 
   expect(f.decisions).toHaveBeenCalledExactlyOnceWith({ scope: { projectId: "project" }, outcome: "decided", limit: 3 });
   expect(result).toMatchObject({ isError: false, data: { enabled: false, total: 3, rows } });
   expect(result.text.split("\n")).toEqual([
-    `D1  Stage exit  QA fixture  Pass 0.9  decided  undo until ${until}`,
+    `D1  exit  QA fixture  Pass 0.9  decided  undo until ${until}`,
     expect.stringMatching(/^D2 .*Undo unavailable:/), expect.stringMatching(/^D3 .*Undo pending:/),
   ]);
   expect(result.text).toContain(blocked);
@@ -111,6 +111,21 @@ it("passes all-project scope and distinguishes empty history from a filter with 
   expect(f.decisions).toHaveBeenCalledWith({ scope: { allProjects: true }, outcome: "advice" });
   f.decisions.mockResolvedValueOnce({ enabled: false, rows: [], total: 0, counts: { ...counts, decided: 0, undoable: 0 }, roundTrips: [], nextBefore: null });
   expect(await f.list(["--all"])).toMatchObject({ isError: false, text: expect.stringContaining("Jev has made no decisions") });
+});
+
+it("warns when partial list coverage would otherwise look like an empty history", async () => {
+  const f = client();
+  f.decisions.mockResolvedValue({ enabled: false, rows: [], total: 0, counts: { ...counts, decided: 0, undoable: 0 },
+    roundTrips: [], nextBefore: null, unreadableProjects: ["other-project"] });
+  const list = await f.list(["--all"]);
+  expect(list).toMatchObject({ isError: false, data: { unreadableProjects: ["other-project"] } });
+  expect(list.text).toMatch(/unreadable/i);
+  expect(list.text).toContain("other-project");
+  expect(list.text).not.toContain("Jev has made no decisions");
+  const path = await socket("partial", () => f.list(["--all"]));
+  const json = await invoke(["--socket", path, "decisions", "list", "--all", "--json"]);
+  expect(json.code).toBe(0);
+  expect(JSON.parse(json.stdout)).toMatchObject({ total: 0, rows: [], unreadableProjects: ["other-project"] });
 });
 
 it("ships offline help, refuses a non-TTY without calling the worker, and prints exact list JSON", async () => {
@@ -134,9 +149,9 @@ it.each([
     requestId: "00000000-0000-4000-8000-000000000001", target: id, expiresAt: new Date(Date.now() + 60_000).toISOString() }
     : { ok: false as const, code: "APPROVAL_SCOPE_MISMATCH" as const, error: "Decision not found." });
   const redeem = vi.fn(async () => outcome === "success" ? { ok: true as const, kind: "ok", message: "Decision undone." }
-    : { ok: false as const, code: "APPROVAL_SCOPE_MISMATCH" as const, error: outcome === "pending" ? pending : blocked,
-      kind: outcome === "pending" ? "pending-not-reopened" : "final", message: outcome === "pending" ? pending : blocked,
-      ...(outcome === "blocked" && { reason: "downstream-released" }) });
+    : outcome === "pending" ? { pending: true as const, kind: "pending-not-reopened" as const, message: pending }
+    : { ok: false as const, code: "APPROVAL_SCOPE_MISMATCH" as const, error: blocked,
+      kind: "final", message: blocked, reason: "downstream-released" });
   const unexpected = () => Promise.reject(new Error("Unexpected owner action dispatch"));
   const dispatch = vi.fn(async (request: ShimRequest) => {
     if (outcome === "dropped" && request.command === "owner-action-redeem") return null;
@@ -160,10 +175,15 @@ it.each([
     expect(requests[1].input).toEqual({ requestId: "00000000-0000-4000-8000-000000000001", code });
     if (outcome === "dropped") expect(result).toMatchObject({ code: 3, stderr: expect.stringContaining("outcome is unknown") });
     else if (outcome === "success") expect(result).toMatchObject({ code: 0, stdout: expect.stringContaining("Decision undone.") });
-    else {
-      const message = outcome === "pending" ? pending : blocked;
-      if (json) expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, kind: outcome === "pending" ? "pending-not-reopened" : "final", message });
-      else expect(`${result.stderr}${result.stdout}`).toContain(message);
+    else if (outcome === "pending") {
+      expect(result.code).toBe(0);
+      if (json) expect(JSON.parse(result.stdout)).toEqual({ pending: true, kind: "pending-not-reopened", message: pending });
+      else expect(result.stdout).toContain(pending);
+      expect(result.stdout).not.toContain("Decision undone.");
+    } else {
+      expect(result.code).toBe(1);
+      if (json) expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, kind: "final", message: blocked });
+      else expect(`${result.stderr}${result.stdout}`).toContain(blocked);
     }
   }
   expect(`${result.stderr}${result.stdout}`).not.toContain(code);
