@@ -101,6 +101,10 @@ export function decisionRows(scene: string, projectId: string): DecisionView[] {
 }
 
 export function inboxRows(scene: string, projectId: string): BoardInboxItem[] {
+  if (scene === "inbox-jev-off") return (["rule", "fallback"] as const).map(source => ({
+    itemId: `ordinary-${source}`, projectId, label: "Manual", title: `Ordinary ${source} route`,
+    route: { source, score: null, jev: null }, revision: null, flow: null, issueNumber: null,
+  }));
   const multiple = ["side-multiple-duplicates", "side-disconnected-owner-actions"].includes(scene);
   const held = multiple || scene.startsWith("inbox-dupe") || scene === "inbox-no-principal";
   const owner = scene === "inbox-you-routed";

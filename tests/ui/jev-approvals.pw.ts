@@ -101,9 +101,14 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     if (["side-approvals-jev", "jev-undo-pending", "jev-undo-released", "jev-undo-refused", "jev-undo", "approvals-no-principal"].includes(scenario)) await expect(button(page, "Undo")).toHaveCount(0);
     if (scenario === "jev-list") await expect(target).toContainText("Switched ui to Sonnet 5.5 instead of waiting");
     if (scenario === "inbox-no-principal") await expect(button(page, close)).toHaveCount(0);
-    if (scenario === "inbox-jev-off") await expect(page.locator(".inbox-add-options select option").first()).toHaveText("Auto");
+    const supplemental = target.locator("ul.inbox-issues:has(+ .board-inbox-queue)");
+    if (scenario === "inbox-jev-off") {
+      await expect(page.locator(".inbox-add-options select option").first()).toHaveText("Auto");
+      await expect(target).not.toContainText(/Ordinary (rule|fallback) route/);
+      await expect(supplemental).toHaveCount(0);
+    }
     if (scenario === "inbox-routed-jev" || scenario === "inbox-jev-history-off") {
-      await expect(target.locator(".badge").filter({ hasText: /Jev/ })).toHaveText(["Routed by Jev · 0.91", "Jev · Triage 0.92"]);
+      await expect(supplemental.locator(".badge").filter({ hasText: /Jev/ })).toHaveText(["Routed by Jev · 0.91", "Jev · Triage 0.92"]);
       await expect(target).not.toContainText(/Jev · Triage 0\.91|Routed by Jev · 0\.92/);
     }
     const select = page.locator(".inbox-add-options select");

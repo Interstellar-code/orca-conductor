@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { BoardInboxItem } from "../../../shared/board-views";
+import { hasJevRouteLabel, type BoardInboxItem } from "../../../shared/board-views";
 import type { DecisionsQuery } from "../../../shared/views";
 import { t } from "../../i18n";
 import { Banner, Button } from "../../kit";
@@ -58,7 +58,7 @@ function DuplicateCheck({ item, sidebar, refresh }: { item: BoardInboxItem; side
 export function InboxReviews({ scope, sidebar = false }: { scope: DecisionsQuery["scope"]; sidebar?: boolean }) {
   const { value, error, retry } = usePolled(JSON.stringify(scope), () => boardInboxItems(scope), 15000);
   if (error) return <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{t("board.jev.inboxError")}</Banner>;
-  const rows = value?.rows.filter(row => row.flow?.awaiting.code === "duplicate-suspected" || !sidebar && row.route);
+  const rows = value?.rows.filter(row => row.flow?.awaiting.code === "duplicate-suspected" || (!sidebar && hasJevRouteLabel(row.route)));
   if (!rows?.length) return null;
   return <ul className="stack inbox-issues">{rows.map(item => <li className="stack inbox-issue" key={`${item.projectId}:${item.itemId}`} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
     <strong className="ellipsis" title={item.title}>{item.label} · {item.title}</strong>
