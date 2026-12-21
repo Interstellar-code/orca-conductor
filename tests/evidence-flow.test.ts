@@ -193,6 +193,8 @@ it("keeps a managed UI check and its evidence through restart, retry, and projec
     for (const terminalId of [first.qa, "dev-a"]) await onAgentStatus({ terminalId, state: "done" });
     const close = await request(first, first.lead, "close", {});
     expect(close.isError, close.text).toBe(false);
+    // App handover is fenced until UI-check recovery durably drains the audit outbox.
+    await vi.waitFor(async () => expect((await load()).get(first.id)?.uiLedger?.outbox).toEqual([]), { timeout: 2500 });
     expect(tick).toBeDefined();
     await tick!();
     expect(appOperations).toEqual([["start", first.path], ["stop", first.path], ["start", second.path]]);

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { ApprovalAction, ApprovalCard as Card, ApprovalKind, ApprovalLink } from "../../shared/views";
 import { UiCheckCard } from "../approvals/ui-check";
+import { JevAdvice } from "../board/approvals/jev-advice";
 import { screenshots } from "../evidence/model";
 import { t } from "../i18n";
 import { Banner, Button, Icon } from "../kit";
@@ -137,7 +138,8 @@ function OpenLinks({ links, onOpen, disabled }: { links: ApprovalLink[]; onOpen(
   </>;
 }
 
-export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy, openAgents, compact = true }: {
+export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetRef, openBusy, openAgents, compact = true, showAdvice }: {
+  showAdvice?: boolean;
   compact?: boolean;
   card: Card; now: number; policy: ApprovalPolicy; onOpen(link: ApprovalLink): void;
   renderActions(policy: ApprovalPolicy, open: ReactNode): ReactNode;
@@ -154,6 +156,7 @@ export function ApprovalCard({ card, now, policy, onOpen, renderActions, targetR
     <Header card={card} now={now} />
     <strong>{card.title}</strong>
     {card.kind === "ui-check" ? <UiCheckCard card={card} compact={compact} /> : <CardDetail card={card} openAgents={openAgents} />}
+    {showAdvice && card.advice && card.project.id && <JevAdvice advice={card.advice} projectId={card.project.id} />}
     {renderActions(policy, report ? <Button size="sm" icon="external" onClick={() => onOpen(report)} disabled={openBusy}>
       {t("panel.evidence.report")}
     </Button> : <OpenLinks links={card.links} onOpen={onOpen} disabled={openBusy} />)}

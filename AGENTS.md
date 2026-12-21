@@ -100,6 +100,8 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 
   **Jev settings.** `tests/ui/board-jev-settings.pw.ts` covers Decisions, the API sheet, Agents, text-only UI testing and the Jev-off sweeps. Compare with `docs/designs/project/FactoryJevStates.dc.html#settings`. Open `dev/board-harness.html?scenario=decisions-sheet-setup-unavailable` and click **Set up the API** for the installed-authority refusal. Successful setup scenarios require Playwright’s verified dashboard fixture, which injects owner verification into the real registry with a fake provider; `jevDashboard=1` alone cannot authorize setup.
 
+  **Jev Approvals and Inbox.** `tests/ui/jev-approvals.pw.ts` covers advice, history, Undo, routing chips, held duplicate review, and installed board-to-sidebar hand-offs, including after disconnect. Compare with `docs/designs/project/FactoryJevStates.dc.html#approvals-inbox`. Open `dev/board-harness.html?scenario=advice-ui-below` for waiting advice or `dev/panel-harness.html?scenario=side-disconnected-owner-actions&sidebar=runs-none&approvals=worker:empty&inbox=board` and choose **Approvals** or **Inbox** for the owner actions. `side-jev-setup-unavailable` shows the installed refusal via **API connection** in Approvals. `side-jev-sheet` requires the verified dashboard binding in Playwright and does not prove live setup.
+
 ## Origin
 
 - Conductor began as a fork of [DueGin/orca-ensemble](https://github.com/DueGin/orca-ensemble) (MIT; keep its copyright notice in `LICENSE`). It has been independent since 0.8.2: no upstream remote, mirror branch, or inventory tracking. Evaluate useful upstream fixes or features individually and port them here by hand. The former inventory remains in Git history.

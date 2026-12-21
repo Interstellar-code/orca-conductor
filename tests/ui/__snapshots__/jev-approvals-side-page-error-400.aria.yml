@@ -1,0 +1,21 @@
+- tabpanel "Approvals":
+  - heading "Nothing waiting on you" [level=2]
+  - group "Filter approvals":
+    - button "All" [pressed]
+    - button "Plans"
+    - button "UI"
+    - button "Escalations"
+  - text: New approvals show up here, oldest first.
+  - status:
+    - text: Could not load more decisions.
+    - button "Retry"
+  - button /Decided by Jev today · 5\. Each can be undone for \d+ h in the factory\./
+  - article:
+    - strong: /#\d+ Update checkout/
+    - text: /1 min ago Stage exit · Pass \d+\.\d+/
+    - button "Undo"
+  - article:
+    - strong: /#\d+ Update checkout/
+    - text: /3 min ago Stage exit · Pass \d+\.\d+/
+    - button "Undo"
+  - button "API connection"

@@ -1238,6 +1238,12 @@ export const STRINGS = {
    "retry": "Retry"
   },
   "panel": {
+   "jev": {
+    "today": "Decided by Jev today · {{count}}. Each can be undone for 24 h in the factory.",
+    "history": "Decided by Jev",
+    "setup": "API connection",
+    "openError": "Could not open factory Approvals."
+   },
    "evidence": {
     "report": "Open run report"
    }
@@ -1425,6 +1431,38 @@ export const STRINGS = {
    },
    "jev": {
     "title": "Jev API connection",
+    "advises": "Jev advises: {{answer}}",
+    "only": "Advice only",
+    "planOnly": "Advice only: plan gates stay yours",
+    "below": "{{text}}, so it is yours",
+    "uiPoint": "Decision point: UI check",
+    "note": "Jev: {{note}}",
+    "round": "one more round on {{model}}",
+    "list": "Decided by Jev · showing {{shown}} of {{total}}",
+    "empty": "No decisions by Jev yet.",
+    "unknown": "Decisions unknown",
+    "partial": "Some projects’ decisions are unavailable.",
+    "moreError": "Could not load more decisions.",
+    "undo": "Undo",
+    "undoing": "Undo pending…",
+    "undoSidebar": "Undo in the Conductor sidebar under Approvals.",
+    "ownerRefused": "The owner action was refused: {{error}}",
+    "transport": "Could not reach the worker. Refresh to check the result.",
+    "refreshDecision": "Refresh",
+    "auto": "Auto · intake rules decide, then Jev",
+    "choose": "Conductor decides (Jev)",
+    "precedence": "Intake rules run first. Jev can decide when no rule matches.",
+    "routed": "Routed by Jev · {{score}}",
+    "route": "Jev · {{answer}} {{score}}",
+    "ownerRoute": "You routed (Jev said {{answer}} at {{score}}, below {{threshold}}, so you picked)",
+    "inboxError": "Could not load routes and duplicate checks.",
+    "same": "Is this the same as {{ref}}?",
+    "duplicate": "Possible duplicate",
+    "release": "Not a duplicate",
+    "close": "Same as {{ref}}, close it",
+    "closing": "Checking the issue close…",
+    "closeFailed": "Issue close not confirmed. This item is still held.",
+    "duplicateSidebar": "Review this duplicate in the Conductor sidebar under Inbox.",
     "setup": "Set up the API",
     "unavailable": "Setup unavailable: Orca does not yet verify the owner for this action.",
     "handoff": "Open the Conductor sidebar to check status. Setup is unavailable there too.",

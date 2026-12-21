@@ -13,6 +13,8 @@ import { RefreshEpoch, usePolled } from "../../panel/use-polled";
 import type { BoardTabProps } from "../tabs";
 import { boardInboxActions, useAwaitingReview } from "./bridge";
 import { InboxImport } from "./import";
+import { useJev } from "../jev/use-jev";
+import { InboxReviews } from "./duplicate-check";
 import "./inbox.css";
 
 export function BoardInboxTab(props: BoardTabProps) {
@@ -44,6 +46,7 @@ function InboxContent({ scope, selector, refresh }: { scope: PanelScope; selecto
   const model = pendingModel(snapshot.pending, snapshot.status, selector, now);
   const estimate = sweepEstimate(status, "allProjects" in selector, now);
   const projectId = "projectId" in selector ? selector.projectId : null;
+  const jev = useJev(projectId ?? undefined);
   const settings = usePolled(projectId, () => readInboxSettings({ projectId: projectId! }), 60_000, { restartOnRefresh: true });
   const target = projectId && settings.value ? inboxTarget(settings.value, { projectId }) : null;
   const settingsError = settings.error || (settings.value && !settings.value.ok ? settings.value.error.message : null);
@@ -82,7 +85,9 @@ function InboxContent({ scope, selector, refresh }: { scope: PanelScope; selecto
     {sweep.message && <p role="status">{sweep.message}</p>}
     {sweep.error && <Banner tone="error" action={sweep.rejected ? <Button onClick={sweep.retry}>{t("inbox.retry")}</Button> : undefined}>{sweep.error}</Banner>}
     <div className="board-inbox-columns"><div className="stack">
-      {projectId ? <InboxAdd projectId={projectId} status={source} target={target} submitLabel={t("board.inbox.add")} refresh={refreshReads} /> : <section className="card stack"><h3>{t("inbox.addTitle")}</h3><p className="small muted">{t("board.inbox.chooseProject")}</p></section>}
+      {jev.error && <Banner tone="error" action={<Button size="sm" onClick={jev.retry}>{t("app.retry")}</Button>}>{t("board.jev.error")}</Banner>}
+      {projectId ? <InboxAdd projectId={projectId} status={source} target={target} jevLive={jev.live} submitLabel={t("board.inbox.add")} refresh={refreshReads} /> : <section className="card stack"><h3>{t("inbox.addTitle")}</h3><p className="small muted">{t("board.inbox.chooseProject")}</p></section>}
+      <InboxReviews scope={selector} />
       <section className="card stack board-inbox-queue" aria-label={t("inbox.waiting")}>
         <header className="row between"><h3>{t("inbox.waiting")}</h3>{model.badge !== null && <Badge>{model.badge}</Badge>}</header>
         {snapshot.loading && <Spinner />}

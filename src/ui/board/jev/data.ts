@@ -7,6 +7,7 @@ import { call, callOwner } from "../../orca";
 export const jevStatus = (projectId: string) => call("jevStatus", { projectId });
 export const jevModels = () => call("jevModels");
 export const decisions = (query: DecisionsQuery) => call("decisions", query);
+export const boardInboxItems = (scope: DecisionsQuery["scope"]) => call("boardInboxItems", scope);
 type ReadReply<K extends keyof Api> = Awaited<ReturnType<Api[K]>>;
 export type JevStatus = Exclude<ReadReply<"jevStatus">, { kind: "unavailable" }>;
 export type JevModels = ReadReply<"jevModels">;

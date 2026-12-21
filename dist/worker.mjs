@@ -45454,10 +45454,13 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
       if (outcome.outcome !== "routed") return { outcome };
       const entry = flows.get(outcome.target.workstream);
       if (entry?.state !== "valid") throw new Error("A routed outcome must name an indexed flow.");
+      const prior = item2.route;
+      const wait = item2.flow?.awaiting;
+      const recommendation = request3.mode === "pick-target" && wait?.kind === "route" && wait.code === "no-rule" && prior?.source === "fallback" && prior.decisionId === `route:${item2.id}:${item2.visits.length}` && prior.decisionId !== item2.duplicate?.decisionId && prior.jev?.answer.trim() && prior.jev.score < prior.jev.threshold ? prior.jev : null;
       return {
         outcome,
         stage: outcome.target.block ?? entry.start,
-        ...item2.route && { route: { source: outcome.via === "explicit" ? "owner" : "rule", score: null, jev: null } }
+        ...prior && { route: { source: outcome.via === "explicit" ? "owner" : "rule", score: null, jev: recommendation } }
       };
     });
     return audit(receipt3);
@@ -49273,6 +49276,12 @@ var ITEM_STATE_ICONS = {
   escalated: "▲",
   shipped: "✓"
 };
+function hasJevRouteLabel(route) {
+  if (!route) return false;
+  const { source, score, jev: jev2 } = route;
+  if (source === "jev") return score !== null || !!jev2?.answer.trim();
+  return source === "owner" && !!jev2?.answer.trim() && jev2.score < jev2.threshold;
+}
 
 // src/worker/board-api.ts
 var inputSchema = external_exports.strictObject({
@@ -50856,6 +50865,38 @@ function githubIssuesUrl(repository, enabled, issue3) {
 }
 function createBoardInboxApprovalsReads(deps) {
   return {
+    async boardInboxItems(selector3) {
+      const { scope: scope2 } = await deps.approvals.context(selector3);
+      const rows = [];
+      for (const listed of await deps.items.all()) {
+        const { projectId: projectId3 } = listed;
+        if (!projectId3 || !scope2.allProjects && scope2.projectId !== projectId3) continue;
+        const held = listed.flow?.awaiting?.code === "duplicate-suspected";
+        if (!listed.route && !held) continue;
+        const snapshot = held ? await deps.items.routeSnapshot(listed.id) : null;
+        if (held && !snapshot) throw new Error("Duplicate review unavailable.");
+        const item2 = snapshot?.item ?? listed;
+        if (item2.projectId !== projectId3) continue;
+        const { duplicate, sourceRef } = item2;
+        const route = duplicate?.decisionId && item2.route?.decisionId === duplicate.decisionId ? void 0 : item2.route;
+        const awaiting = item2.flow?.awaiting;
+        const review = snapshot && awaiting?.kind === "held" && awaiting.code === "duplicate-suspected";
+        if (!review && !hasJevRouteLabel(route)) continue;
+        const number4 = review && sourceRef?.label && issueKeyForItem(item2) ? Number(sourceRef.id) : 0;
+        rows.push({
+          itemId: item2.id,
+          projectId: projectId3,
+          label: itemLabel(item2),
+          title: item2.title,
+          ...route && { route: { source: route.source, score: route.score, jev: route.jev } },
+          ...duplicate && { duplicate },
+          flow: review ? { awaiting: { kind: "held", code: "duplicate-suspected" } } : null,
+          revision: review ? snapshot.revision : null,
+          issueNumber: Number.isSafeInteger(number4) && number4 > 0 ? number4 : null
+        });
+      }
+      return { scope: scope2, rows };
+    },
     async boardTakenOver(selector3 = {}) {
       const context = await deps.approvals.context(selector3);
       const items = await deps.items.all();

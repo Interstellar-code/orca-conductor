@@ -1,0 +1,28 @@
+- heading "Approvals" [level=2]
+- paragraph: Review what's waiting here. Take owner actions in the Conductor sidebar panel.
+- strong: "1"
+- text: Waiting on you
+- strong: "0"
+- text: Waiting on a team lead
+- strong: "0"
+- text: Escalated
+- strong: "0"
+- text: "Approved today: 0 by you, 0 by team leads"
+- heading "Waiting on you" [level=3]
+- text: "1"
+- article /#\d+ Start team runs from an approved plan, without chat confirmation/:
+  - strong: Plan approval
+  - text: · Development › Plan approval waiting 2 h
+  - strong: /#\d+ Start team runs from an approved plan, without chat confirmation/
+  - text: Plan approval
+  - code: docs/plans/approved-start.md
+  - text: Sends the item to Build
+  - complementary "Advice only":
+    - strong: "Jev advises: approve"
+    - text: "/\\d+\\.\\d+ Advice only: plan gates stay yours Jev: approve, plan matches the brief/"
+  - button "Open in the Conductor panel"
+  - button "Open"
+- text: No decisions by Jev yet.
+- heading "Plans the team lead approves, not you" [level=3]
+- strong: No active team runs
+- paragraph: Member plans appear here when a team run is active.

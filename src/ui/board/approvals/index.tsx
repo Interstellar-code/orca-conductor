@@ -14,6 +14,8 @@ import type { PanelScope } from "../../panel/tabs";
 import { RefreshEpoch, usePolled } from "../../panel/use-polled";
 import type { BoardTabProps } from "../tabs";
 import { defaultPlanRun, planRunLabel, sortPlanRuns, sortPlans, statTiles } from "./approvals-model";
+import { JevAdvice } from "./jev-advice";
+import { DecidedByJev } from "./decided-by-jev";
 import "./approvals.css";
 
 const policy: ApprovalPolicy = () => ({ kind: "disabled", reason: t("board.approvals.unavailable") });
@@ -120,7 +122,10 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
         {view && !view.cards.length && !targetCard && !error && !view.problems.length && <div className="board-approval-empty small muted">{t("approvals.emptyHint")}</div>}
         {(targetCard ? [targetCard, ...(view?.cards ?? []).filter((card) => card.id !== targetCard.id)] : view?.cards ?? []).map((card) => <ApprovalCard key={`${card.id}:${card.revision}`} card={card} now={now} policy={policy} onOpen={(link) => void open(card, link)} targetRef={card.id === targetCard?.id ? targetRef : undefined}
           compact={false} openAgents={() => go({ tab: "settings", section: "agents" }, { from: "approvals" })}
-          renderActions={(_, links) => card.kind === "ui-check" ? <>
+          renderActions={(_, links) => <>
+            {card.advice && card.project.id && !(card === targetCard ? target.error : error) &&
+              <JevAdvice advice={card.advice} projectId={card.project.id} />}
+            {card.kind === "ui-check" ? <>
             <span className="tiny muted">{t("board.evidence.handoff")}</span>
             <div className="row wrap">
               {links}
@@ -134,7 +139,8 @@ function Approvals({ scope, selector, cardId, targetProject, runId, pickedId, on
             {card.escalation?.reason === "flow-problems" && card.escalation.workstreamId && card.project.id &&
               <Button size="sm" onClick={() => go({ tab: "workstreams", projectId: card.project.id!, workstream: card.escalation!.workstreamId, edit: true, problems: true }, { from: "approvals" })}>{t("board.workstreams.edit.openFromEscalation")}</Button>}
             <ApprovalActions ownerControls="view" openPanel={() => void openPanel()} opening={openingPanel} open={links} takeOver={card.escalation?.reason === "stalled"} />
-          </>} />)}
+          </>}</>} />)}
+        {!runId && <DecidedByJev scope={selector} now={now} openPanel={openPanel} opening={openingPanel} />}
         {!runId && <TakenOver scope={scope} owner={false} />}
         {!runId && view && <ComingUpList {...(showAll && fullComingUp.value ? fullComingUp.value : view.comingUp)} open={comingUp} limit={showAll ? 200 : 5} onToggle={() => setComingUp(!comingUp)} />}
         {comingUp && view && view.comingUp.total > 5 && !showAll && <Button size="sm" onClick={() => setShowAll(true)}>{t("board.approvals.seeAll")}</Button>}

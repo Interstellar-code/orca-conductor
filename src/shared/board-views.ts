@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
 import type { EvidenceView, UiCheck } from "./evidence";
 import type { ActivityFilter } from "./board-activity";
-import type { FactoryEventKind, WorkItemStatus } from "./work-items";
+import type { FactoryEventKind, WorkItem, WorkItemStatus } from "./work-items";
 import type { LastResult } from "./command-result";
 import type { UsedBy } from "./command-uses";
 import type { FactoryCommand, resolveCommandOptions } from "./factory-settings";
@@ -236,6 +236,30 @@ export interface TakenOverRow {
   canReturn: boolean;
   why: string | null;
   lands: "block" | "inbox";
+}
+
+export interface BoardInboxItem {
+  itemId: string;
+  projectId: string;
+  label: string;
+  title: string;
+  route?: Pick<NonNullable<WorkItem["route"]>, "source" | "score" | "jev">;
+  duplicate?: WorkItem["duplicate"];
+  flow: { awaiting: { kind: "held"; code: "duplicate-suspected" } } | null;
+  revision: number | null;
+  issueNumber: number | null;
+}
+
+export function hasJevRouteLabel(route: BoardInboxItem["route"]): boolean {
+  if (!route) return false;
+  const { source, score, jev } = route;
+  if (source === "jev") return score !== null || !!jev?.answer.trim();
+  return source === "owner" && !!jev?.answer.trim() && jev.score < jev.threshold;
+}
+
+export interface BoardInboxItemsView {
+  scope: ApprovalsView["scope"];
+  rows: BoardInboxItem[];
 }
 
 export interface TakenOverView {

@@ -207,8 +207,15 @@ export function createRouting({ items, writer, project, readFlows, readSettings 
       if (outcome.outcome !== "routed") return { outcome };
       const entry = flows.get(outcome.target.workstream);
       if (entry?.state !== "valid") throw new Error("A routed outcome must name an indexed flow.");
+      const prior = item.route;
+      const wait = item.flow?.awaiting;
+      // The recommendation is context only. The new route has no Jev score or decision identity.
+      const recommendation = request.mode === "pick-target" && wait?.kind === "route" && wait.code === "no-rule"
+        && prior?.source === "fallback" && prior.decisionId === `route:${item.id}:${item.visits.length}`
+        && prior.decisionId !== item.duplicate?.decisionId && prior.jev?.answer.trim() && prior.jev.score < prior.jev.threshold
+        ? prior.jev : null;
       return { outcome, stage: outcome.target.block ?? entry.start,
-        ...(item.route && { route: { source: outcome.via === "explicit" ? "owner" as const : "rule" as const, score: null, jev: null } }) };
+        ...(prior && { route: { source: outcome.via === "explicit" ? "owner" as const : "rule" as const, score: null, jev: recommendation } }) };
     });
     return audit(receipt);
   }

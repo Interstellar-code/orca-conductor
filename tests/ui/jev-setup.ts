@@ -16,6 +16,7 @@ export async function jevHost(root: string, scenario: JevScenario, verified: boo
   const tests = new Map<string, NonNullable<typeof status.lastTest>>();
   if (status.model && status.lastTest) tests.set(status.model, status.lastTest);
   let keySaved = status.keySaved;
+  let acceptedKey = false;
   let generation = status.generation ?? randomUUID();
   let blocked = status.blocked;
   let catalog = [...models.names];
@@ -50,6 +51,7 @@ export async function jevHost(root: string, scenario: JevScenario, verified: boo
       actions: {
         jevSetKey: ({ key }) => respond(() => {
           if (key !== "test-key-not-real" || scenario === "decisions-sheet-key-refused") return { result: { kind: "bad-key" } };
+          acceptedKey = true;
           keySaved = true; tests.clear(); catalog = []; freshness = "missing"; generation = randomUUID();
           return { result: { kind: "saved" } };
         }),
@@ -82,6 +84,7 @@ export async function jevHost(root: string, scenario: JevScenario, verified: boo
   registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; } });
   return {
     review,
+    acceptedKey: () => acceptedKey,
     replyOnce(reply: JevOwnerReply) { next = reply; },
     lapse(reason: "expired" | "failed") {
       if (reason === "expired") freshness = "expired";

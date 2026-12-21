@@ -286,6 +286,7 @@
     if (grantScenario === "two") window.__requestApproval({ action: "resume", target: "Support", detail: "Project other-project", expiresIn: 70_000 });
   }
   const refusal = (code, error) => ({ ok: false, code, error });
+  const jev = jevHarness.fakeBoardJev(params.get("scenario") ?? "", boardProject ? "web" : "project", changed);
   const approvalsFixtures = window.__APPROVALS_FIXTURES;
   const approvalsScenario = params.get("approvals") ?? "worker:empty";
   const [approvalsFamily, fixtureKey] = approvalsScenario.startsWith("ui-check") ? ["worker", approvalsScenario] : approvalsScenario.split(":");
@@ -928,6 +929,8 @@
           return !!review;
         }
         if (name === "api.answerWorkstream" && workstreamReview) return window.__answerWorkstreamReview(input);
+        const jevReply = jev.request(name, input);
+        if (jevReply !== undefined) return jevReply;
         if (boardProject && input?.projectId === "web") input = { ...input, projectId: "project" };
         if (window.__factoryReviewWorker && (name === "api.bulkFactoryReview" || name === "api.answerBulkFactory")) {
           return window.__factoryReviewWorker(name, input, focus === "other" || focus === "none" ? null : "web");

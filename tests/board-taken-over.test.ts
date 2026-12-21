@@ -15,7 +15,7 @@ it("scopes parked rows, reports capacity and removed destinations, and sorts old
     return { scope: { projectId: selector.projectId ?? null, allProjects: !!selector.allProjects, reason: null }, projectsByPath: new Map(), projects: [], leads: [] };
   } } as never;
   const settings = defaultFactorySettings();
-  const api = createBoardInboxApprovalsReads({ approvals, settings: null as never, items: { all: async () => [...items, busy] },
+  const api = createBoardInboxApprovalsReads({ approvals, settings: null as never, items: { all: async () => [...items, busy], routeSnapshot: async () => undefined },
     project: async () => ({ settings, flows: { dev: { flow: { name: "Development", blocks: [{ id: "build", title: "Build" }] }, problems: [] } } }) as never,
     runReason: () => null });
   const view = await api.boardTakenOver({ projectId: "p" });
