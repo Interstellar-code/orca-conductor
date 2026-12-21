@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { workstreamBusy } from "../shared/engine";
 import { compareTimestamps, itemLabel } from "../shared/work-items";
-import type { BoardComingUpView, GithubUrlResult, TakenOverView } from "../shared/board-views";
+import type { BoardComingUpView, BoardInboxItemsView, GithubUrlResult, TakenOverView } from "../shared/board-views";
 import type { ApprovalSelector, FactorySettingsView } from "../shared/views";
 import type { ApprovalReads } from "./api";
 import { approvalItemProject } from "./approval-queue";
 import { readCapacity } from "./capacity";
 import type { EngineProject } from "./engine";
+import { issueKeyForItem } from "./intake";
 import type { WorkItems } from "./work-items";
 
 const githubInput = z.strictObject({ projectId: z.string().min(1), issue: z.number().int().positive().optional() });
@@ -25,11 +26,41 @@ export function githubIssuesUrl(repository: string | null, enabled: boolean, iss
 export function createBoardInboxApprovalsReads(deps: {
   approvals: ApprovalReads;
   settings(selector: { projectId: string }): Promise<FactorySettingsView>;
-  items: Pick<WorkItems, "all">;
+  items: Pick<WorkItems, "all" | "routeSnapshot">;
   project(projectId: string): Promise<EngineProject | null>;
   runReason(runId: string): string | null;
 }) {
   return {
+    async boardInboxItems(selector: ApprovalSelector): Promise<BoardInboxItemsView> {
+      const { scope } = await deps.approvals.context(selector);
+      const rows: BoardInboxItemsView["rows"] = [];
+      for (const listed of await deps.items.all()) {
+        const { projectId } = listed;
+        if (!projectId || (!scope.allProjects && scope.projectId !== projectId)) continue;
+        const held = listed.flow?.awaiting?.code === "duplicate-suspected";
+        if (!listed.route && !held) continue;
+
+        // Only a held review needs a revision. Read its candidates and revision together.
+        const snapshot = held ? await deps.items.routeSnapshot(listed.id) : null;
+        if (held && !snapshot) throw new Error("Duplicate review unavailable.");
+        const item = snapshot?.item ?? listed;
+        if (item.projectId !== projectId) continue;
+        const { route, duplicate, sourceRef } = item;
+        const awaiting = item.flow?.awaiting;
+        const review = snapshot && awaiting?.kind === "held" && awaiting.code === "duplicate-suspected";
+        if (!review && !route) continue;
+        const number = review && sourceRef?.label && issueKeyForItem(item) ? Number(sourceRef.id) : 0;
+        rows.push({
+          itemId: item.id, projectId, label: itemLabel(item), title: item.title,
+          ...(route && { route: { source: route.source, score: route.score, jev: route.jev } }),
+          ...(duplicate && { duplicate }),
+          flow: review ? { awaiting: { kind: "held", code: "duplicate-suspected" } } : null,
+          revision: review ? snapshot.revision : null,
+          issueNumber: Number.isSafeInteger(number) && number > 0 ? number : null,
+        });
+      }
+      return { scope, rows };
+    },
     async boardTakenOver(selector: ApprovalSelector = {}): Promise<TakenOverView> {
       const context = await deps.approvals.context(selector);
       const items = await deps.items.all();

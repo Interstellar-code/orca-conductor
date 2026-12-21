@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
 import type { EvidenceView, UiCheck } from "./evidence";
 import type { ActivityFilter } from "./board-activity";
-import type { FactoryEventKind, WorkItemStatus } from "./work-items";
+import type { FactoryEventKind, WorkItem, WorkItemStatus } from "./work-items";
 import type { LastResult } from "./command-result";
 import type { UsedBy } from "./command-uses";
 import type { FactoryCommand, resolveCommandOptions } from "./factory-settings";
@@ -236,6 +236,23 @@ export interface TakenOverRow {
   canReturn: boolean;
   why: string | null;
   lands: "block" | "inbox";
+}
+
+export interface BoardInboxItem {
+  itemId: string;
+  projectId: string;
+  label: string;
+  title: string;
+  route?: Pick<NonNullable<WorkItem["route"]>, "source" | "score" | "jev">;
+  duplicate?: WorkItem["duplicate"];
+  flow: { awaiting: { kind: "held"; code: "duplicate-suspected" } } | null;
+  revision: number | null;
+  issueNumber: number | null;
+}
+
+export interface BoardInboxItemsView {
+  scope: ApprovalsView["scope"];
+  rows: BoardInboxItem[];
 }
 
 export interface TakenOverView {
