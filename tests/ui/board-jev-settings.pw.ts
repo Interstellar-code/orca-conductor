@@ -181,6 +181,23 @@ for (const scenario of jevScenarios) for (const theme of ["dark", "light"] as co
         }
         await expectNoSideScroll(page);
         expect(await target.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        if (!dialog && (scenario.startsWith("decisions-") || scenario.startsWith("settings-"))) {
+          const link = button(page, "Settings › Agents →");
+          expect(await link.evaluate(node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const label = range.getBoundingClientRect();
+            const bounds = node.getBoundingClientRect();
+            return range.getClientRects().length === 1 && label.top >= bounds.top && label.bottom <= bounds.bottom
+              && label.left >= bounds.left && label.right <= bounds.right;
+          })).toBe(true);
+          if (width === 800) {
+            const advice = target.getByRole("row").filter({ hasText: /Plan advice|Review verdict/ });
+            await expect(advice.locator("td:last-child")).toHaveCount(2);
+            expect(await advice.locator("td:last-child").evaluateAll(cells =>
+              cells.every(cell => getComputedStyle(cell).borderInlineEndWidth === "0px"))).toBe(true);
+          }
+        }
         await expect(target).toMatchAriaSnapshot({ name: `jev/${scenario}-${width}.aria.yml` });
         await expectLook(page, target, `jev/${scenario}-${theme}-${dialog ? "sheet" : width}.png`);
       }

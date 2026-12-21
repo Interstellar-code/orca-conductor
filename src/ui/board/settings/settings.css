@@ -75,12 +75,15 @@
 .bs-decisions[data-live="true"] .bs-col-otherwise { width: 174px; }
 .bs-decisions .bs-col-by { width: 11%; }
 .bs-decisions[data-live="true"] .bs-col-point { width: 15%; }
-.bs-decisions .bs-asked button { white-space: normal; }
+.bs-decisions .bs-asked button { white-space: normal; height: auto; min-height: 26px; }
+@media (min-width: 900px) and (max-width: 1150px) {
+  .bs-decisions[data-live="true"] .bs-asked button { padding-inline: 3px; font-size: 11px; }
+}
 @media (max-width: 899px) {
   .bs-decisions, .bs-decisions tbody { display: block; }
   .bs-decisions thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
   .bs-decisions tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px 18px; padding: 12px; margin-bottom: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
-  .bs-decisions tbody tr > :is(th, td) { border: none; padding: 0; min-width: 0; }
+  .bs-table.bs-decisions tbody tr > * { border: none; border-radius: 0; padding: 0; min-width: 0; }
   .bs-decisions tbody th, .bs-decisions .bs-asked { grid-column: 1 / -1; }
   .bs-decisions td[data-label] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
   .bs-decisions td[data-label]::before { content: attr(data-label); font-size: 11px; color: var(--muted-fg); }
