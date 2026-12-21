@@ -3,6 +3,7 @@ import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRo
 import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
 import { REOPEN_NOTE_MAX, trimReopenNote } from "../../../shared/work-items";
+import { checkRowParts, deletedNote } from "../../evidence/model";
 import { EvidenceRows } from "../../evidence/strip";
 import { t } from "../../i18n";
 import { AgentAvatar, Badge, Chip, Icon, Switch } from "../../kit";
@@ -31,7 +32,7 @@ const outcome = (row: ArchiveRow) => row.outcome ? t(`runEnd.outcome.${row.outco
 const outcomeOptions = ["done", "partial", "failed", "cancelled", "unknown"] as const;
 const outcomeColor = { done: "var(--ok)", partial: "var(--warn)", failed: "var(--bad)", cancelled: "var(--muted-fg)", unknown: "var(--muted-fg)" };
 const stateColor: Record<string, string> = {
-  done: "var(--ok)", approved: "var(--ok)", pass: "var(--ok)", failed: "var(--bad)", fail: "var(--bad)",
+  done: "var(--ok)", approved: "var(--ok)", pass: "var(--ok)", passed: "var(--ok)", failed: "var(--bad)", fail: "var(--bad)",
   dropped: "var(--warn)", attention: "var(--warn)", "sent back": "var(--warn)", escalated: "var(--warn)", warned: "var(--warn)",
 };
 const nowLabel: Record<ItemNow["kind"], string> = {
@@ -337,7 +338,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
   async function openReport() { setError(null); try { const result = await call("openReport", { runId: row.id }); if (!result.ok) setError(result.error ?? "Could not open report."); } catch (reason) { setError(message(reason)); } }
   const { evidence } = detail;
   const [revealing, setRevealing] = useState(false);
-  const revealWhy = evidence?.problem || (evidence?.deletedOn || !evidence?.checks.some(check => check.total || check.recording)
+  const revealWhy = evidence?.problem || (evidence && deletedNote(evidence)) || (!evidence?.checks.some(check => check.total || check.recording)
     ? t("board.evidence.noneKept") : !evidence.canReveal ? t("board.evidence.revealUnavailable") : null);
   async function exportRun(format: "markdown" | "json" | "folder") {
     if (format === "folder" && (revealWhy || revealing)) return;
@@ -437,9 +438,9 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     }}><button className="btn sm" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu" aria-label="Export">
       <button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button>
       <button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button>
-      <button role="menuitem" aria-disabled={!!revealWhy || revealing} aria-describedby={revealWhy ? `${tabId}-folder` : undefined}
+      <button role="menuitem" aria-disabled={!!revealWhy || revealing} aria-describedby={`${tabId}-folder`}
         onClick={() => void exportRun("folder")}>{t("board.evidence.folder")}</button>
-      {revealWhy && <span className="tiny muted" id={`${tabId}-folder`}>{revealWhy}</span>}
+      <span className="tiny muted" id={`${tabId}-folder`}>{revealWhy || t("board.evidence.finder")}</span>
     </span>}</span>
     {revealing && <span role="status" className="small muted">{t("board.evidence.opening")}</span>}
       <button className="btn sm" disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button>
@@ -506,7 +507,11 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
         mark={<Icon name={decision.by === "exit code" ? "terminal" : "clipboard"} />}
         label={<b>{decision.text}</b>} state={decision.result} result={<>by {decision.by} · {date(decision.at)}</>}
       />) : !evidence?.problem && !evidence?.checks.length && !evidence?.deletedOn && !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No decisions or checks recorded"><span>Review decisions and check results appear here.</span></ArchiveEmpty>)}
-      {tab === "Decisions and checks" && evidence && <EvidenceRows view={evidence} retry={retryDetail} />}
+      {tab === "Decisions and checks" && evidence && <EvidenceRows view={evidence} retry={retryDetail} heading={check => {
+        const { title, state, count, actor, history } = checkRowParts(check);
+        return <ArchiveEntry mark={<Icon name="eye" />} label={<b>{check.taskId} · {title}</b>} state={state}
+          result={[actor.trim(), count, history].filter(Boolean).join(" · ")} />;
+      }} />}
       {tab === "Changes" && (detail.changes.length ? <ul className="ba-paths ba-mono">{detail.changes.map(path => <li key={path}>{path}</li>)}</ul>
         : <ArchiveEmpty title="No files changed"><span>No changed paths were recorded for this run.</span></ArchiveEmpty>)}
       {tab === "Timeline" && (detail.timeline.length ? <ol className="ba-timeline">{detail.timeline.map((entry, index) => <li key={index}>

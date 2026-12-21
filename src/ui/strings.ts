@@ -1261,6 +1261,7 @@ export const STRINGS = {
     "impact_other": "Screenshots of {{count}} more runs would be deleted, about {{size}}.",
     "next": "Changes apply at the next nightly clean-up.",
     "folder": "Screenshots (folder)",
+    "finder": "Open in Finder",
     "noneKept": "No screenshots were kept for this run.",
     "revealUnavailable": "Opening the screenshots folder is unavailable on this Mac.",
     "revealed": "Opened the screenshots folder for {{runId}}.",

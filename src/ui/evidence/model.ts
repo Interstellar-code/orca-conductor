@@ -23,15 +23,20 @@ export function thumbState(result: ThumbResult | null) {
   return result.dataUrl ? "ready" : "retry";
 }
 
-export function checkRowText({ check, historicalCount, retired, verdict, by }: CheckSummary) {
-  const parts = [t("board.evidence.try", { check })];
-  parts.push(historicalCount === null ? t("board.evidence.unknown") : screenshots(historicalCount));
-  if (verdict) {
-    const actor = by === "user" ? t("board.evidence.user") : by === "exit-code" ? t("board.evidence.exitCode") : "";
-    parts.push(t(verdict === "passed" ? "board.evidence.passed" : "board.evidence.sentBack") + actor);
-  } else if (!retired) parts.push(t("board.evidence.waiting"));
-  if (retired) parts.push(t("board.evidence.retired"));
-  return parts.join(" · ");
+export function checkRowParts({ check, historicalCount, retired, verdict, by }: CheckSummary) {
+  return {
+    title: t("board.evidence.try", { check }),
+    count: historicalCount === null ? t("board.evidence.unknown") : screenshots(historicalCount),
+    state: verdict ? t(verdict === "passed" ? "board.evidence.passed" : "board.evidence.sentBack")
+      : retired ? t("board.evidence.retired") : t("board.evidence.waiting"),
+    actor: verdict && by === "user" ? t("board.evidence.user") : verdict && by === "exit-code" ? t("board.evidence.exitCode") : "",
+    history: retired && verdict ? t("board.evidence.retired") : "",
+  };
+}
+
+export function checkRowText(check: CheckSummary) {
+  const { title, count, state, actor, history } = checkRowParts(check);
+  return [title, count, state + actor, history].filter(Boolean).join(" · ");
 }
 
 export function deletedNote({ deletedOn, deletedPeriod }: Deletion) {

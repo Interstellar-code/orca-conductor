@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { RunEvidenceView } from "../../shared/board-views";
 import { EvidenceMedia } from "../approvals/ui-check";
 import { t } from "../i18n";
@@ -6,12 +7,14 @@ import { call } from "../orca";
 import { usePolled } from "../panel/use-polled";
 import { checkRowText, deletedNote } from "./model";
 
-export function EvidenceRows({ view, retry }: { view: RunEvidenceView; retry(): void }) {
+export function EvidenceRows({ view, retry, heading }: {
+  view: RunEvidenceView; retry(): void; heading?(check: RunEvidenceView["checks"][number]): ReactNode;
+}) {
   if (view.problem) return <Banner tone="error" action={<Button size="sm" onClick={retry}>{t("app.retry")}</Button>}>{view.problem}</Banner>;
   const note = deletedNote(view);
   return <>
     {view.checks.map(check => <div className="stack" key={JSON.stringify([check.runId, check.taskId, check.check])}>
-      <div className="small"><strong>{check.taskId}</strong> · {checkRowText(check)}</div>
+      {heading ? heading(check) : <div className="small"><strong>{check.taskId}</strong> · {checkRowText(check)}</div>}
       {!note && <EvidenceMedia runId={check.runId} media={check} canOpen={view.canOpen} />}
     </div>)}
     {note && <div className="small muted">{note}</div>}
