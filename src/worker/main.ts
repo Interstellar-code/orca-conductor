@@ -78,7 +78,7 @@ import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
 import { createGithubClient } from "./github";
 import { createJev, type JevDeps } from "./jev";
-import { createDecisionLog, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
+import { createDecisionLog, jevDigestSection, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
 import { resolvePoint } from "../shared/jev";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
@@ -666,6 +666,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
     const digester = createDigester({
+      sections: [jevDigestSection(decisionLog)],
       stateDir: store.dir, notifier, eventLog, store: workItems, now: () => new Date(),
       async projects() {
         const projects = await localFactoryProjects(orca);

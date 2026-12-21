@@ -263,6 +263,11 @@ export interface DigestService {
 }
 
 interface DigestDeps {
+  sections?: readonly {
+    id: string;
+    title: string;
+    build(window: { since: string; until: string }, projectId: string): Promise<{ text: string; counts: Record<string, number> } | null>;
+  }[];
   stateDir: string;
   notifier: DigestOutbox;
   eventLog: Pick<EventLog, "list" | "appendOnce">;
@@ -300,7 +305,20 @@ export function createDigester(deps: DigestDeps): DigestService {
     const waiting = items.filter((item) => (item.status === "needs" || item.status === "escalated") && !item.flow?.held);
     const approvalCards = waiting.length ? await deps.approvalCards?.(waiting) : undefined;
     const projects = approvalCards ? slot.projects.map((project) => ({ ...project, approvalCards })) : slot.projects;
-    const view = buildDigest({ events, items, projects, since: cutoff, until: slot.at, now });
+    let sections: Map<string, DigestSection[]> | undefined;
+    if (deps.sections?.length) {
+      for (const [projectId, since] of cutoff) {
+        for (const provider of deps.sections) {
+          const section = await provider.build({ since, until: slot.at }, projectId);
+          if (!section) continue;
+          sections ??= new Map();
+          const rows = sections.get(projectId) ?? [];
+          rows.push({ id: provider.id, title: provider.title, lines: [section.text] });
+          sections.set(projectId, rows);
+        }
+      }
+    }
+    const view = buildDigest({ events, items, projects, since: cutoff, until: slot.at, now, sections });
     return view && { ...view, id: slot.id, slot: slot.slot, late: slot.late, scheduledProjects: manual ? [] : [...ids] };
   }
 

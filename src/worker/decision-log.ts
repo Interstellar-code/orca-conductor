@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isChatHandle } from "../shared/agents";
 import type { Run, StopBinding, StopEndpoint } from "../shared/collab";
 import type { Advice, DecisionActivity, DecisionsPage, DecisionsQuery, DecisionView, FactoryEventPage } from "../shared/views";
-import { itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
+import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -61,6 +61,22 @@ function compare(a: DecisionRecord, b: DecisionRecord) {
 
 function cursor(row: DecisionRecord) {
   return createHash("sha256").update(JSON.stringify([row.projectId, row.id])).digest("base64url");
+}
+
+export function jevDigestSection(log: { read(projectId: string): Promise<readonly DecisionRecord[]> }) {
+  return {
+    id: "jev", title: "Jev",
+    async build({ since, until }: { since: string; until: string }, projectId: string) {
+      const included = (at: string) => compareTimestamps(at, since) > 0 && compareTimestamps(at, until) <= 0;
+      let decided = 0, undone = 0;
+      for (const row of await log.read(projectId)) {
+        if (row.outcome !== "decided") continue;
+        if (included(row.at)) decided++;
+        if (row.undo?.undoneAt && included(row.undo.undoneAt)) undone++;
+      }
+      return decided || undone ? { text: `Jev decided ${decided}, you undid ${undone}`, counts: { decided, undone } } : null;
+    },
+  };
 }
 
 export interface UndoInput {
