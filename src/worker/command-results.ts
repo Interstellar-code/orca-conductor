@@ -454,6 +454,9 @@ export class CommandResults {
   }
 
   async reserve(context: CommandContext, claim?: CommandClaim, lease?: FlowLease): Promise<void> {
+    if (context.trigger === "uitest" && (claim?.kind !== "uitest" || claim.projectId !== context.projectId
+      || claim.runId !== context.runId || claim.commandId !== context.commandId || claim.invocationId !== context.invocationId
+      || context.actor !== "conductor" || context.resultPolicy !== "exit-only")) throw new Error("Invalid UI command claim.");
     await this.reserveExecution(context, claim, lease);
   }
 
@@ -803,6 +806,21 @@ export class CommandResults {
       if (recoveryOwned(entry)) throw new Error("Recovery binding requires exact preparation.");
       return true;
     }, lease);
+  }
+
+  /** Only the durable UI owner may retire its reservation, after recording positive termination. */
+  async releaseUi(claim: Extract<CommandClaim, { kind: "uitest" }>, handle?: CommandHandle): Promise<void> {
+    await this.drain(claim.invocationId);
+    await this.update(({ active }) => {
+      const index = active.findIndex(row => row.context.invocationId === claim.invocationId);
+      if (index < 0) return false;
+      const row = active[index];
+      if (!isDeepStrictEqual(row.claim, claim) || row.context.trigger !== "uitest" || row.uncertain
+        || !isDeepStrictEqual(row.handle, handle) || (handle ? !isDeepStrictEqual(row.context, handle.context)
+          : row.phase !== "prepared" || row.dispatching)) throw new Error("UI command reservation is not safe to release.");
+      active.splice(index, 1);
+      return true;
+    });
   }
 
   async release(invocationId: string, lease?: FlowLease): Promise<void> {
@@ -1279,7 +1297,7 @@ export class CommandResults {
       for (const entry of await this.executions()) {
         // Lease-managed dispatches must be reconciled by their exact item-claim
         // transaction, not by legacy liveness or release heuristics.
-        if (entry.context.trigger === "manual" || entry.uncertain || entry.flowLeaseAdmission) continue;
+        if (entry.context.trigger === "manual" || entry.context.trigger === "uitest" || entry.uncertain || entry.flowLeaseAdmission) continue;
         try { await this.reconcileExecution(entry, deps); }
         catch { deps.log("Automated command recovery pending; reservation retained."); }
       }

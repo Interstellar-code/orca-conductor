@@ -40,7 +40,8 @@ export class CommandRefused extends Error {
   }
 }
 
-type CommandAdapter = Pick<OrcaAdapter, "runInTerminal" | "readTerminal" | "terminalAlive" | "closeTerminal">;
+type CommandAdapter = Pick<OrcaAdapter, "runInTerminal" | "readTerminal" | "terminalAlive" | "closeTerminal">
+  & Partial<Pick<OrcaAdapter, "terminalStatus">>;
 
 const id = z.string().min(1);
 export const commandContextSchema = z.strictObject({
@@ -59,7 +60,17 @@ export const commandHandleSchema = z.strictObject({
 });
 export type CommandHandle = z.infer<typeof commandHandleSchema>;
 
+export const uiClaimSchema = z.strictObject({
+  kind: z.literal("uitest"), projectId: id, runId: id, worktree: id.refine(isAbsolute), commandId: id, invocationId: id,
+  purpose: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("app"), generation: id }),
+    z.strictObject({ type: z.literal("tester"), taskId: id, check: z.int().positive() }),
+  ]),
+});
+export type UiClaim = z.infer<typeof uiClaimSchema>;
+
 export const commandClaimSchema = z.discriminatedUnion("kind", [
+  uiClaimSchema,
   z.strictObject({ kind: z.literal("engine"), itemId: id, effectId: id, visit: id }),
   z.strictObject({ kind: z.literal("role"), runId: id, role: id, tries: z.int().positive(), at: id }),
 ]);
@@ -285,7 +296,7 @@ export class CommandRunner {
       return recovery.launch(prepared);
     }
     const token = transaction?.token ?? randomUUID();
-    const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"));
+    const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"), context?.trigger === "uitest");
     if (transaction) await transaction.dispatch();
     else if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
     const verify = context && resultLocator ? () => this.files!.verify(context, resultLocator) : undefined;
@@ -353,6 +364,28 @@ export class CommandRunner {
       } else result.fileVerdict = "unclear";
     }
     return result;
+  }
+
+  /** No command deadline here: managed servers live until the stage closes. */
+  async inspectUi(handle: CommandHandle, worktree: string, incarnation?: string) {
+    if (!this.adapter.terminalStatus || handle.context?.trigger !== "uitest") throw new Error("UI command identity is unavailable.");
+    const terminal = await this.adapter.terminalStatus(handle.terminalId);
+    if (!terminal) return { state: "gone" } as const;
+    if (terminal.worktreePath !== worktree || (incarnation && terminal.incarnationId !== incarnation)) {
+      throw new Error("UI command terminal ownership changed.");
+    }
+    if (terminal.verdict === "exited") return { state: "gone" } as const;
+    if (terminal.verdict !== "live") throw new Error("UI command status is unknown.");
+    const lines = await this.adapter.readTerminal(handle.terminalId, 400, true);
+    if (!Array.isArray(lines) || lines.some(line => typeof line !== "string")) throw new Error("Malformed UI command output.");
+    const exitCode = parseMarker(`${lines.join("\n")}\n`, handle.token);
+    if (exitCode === null && lines.some(line => line.startsWith(`[conductor:cmd:${handle.token}]`) && line.trim() !== `[conductor:cmd:${handle.token}] started`)) {
+      throw new Error("Incomplete UI command marker.");
+    }
+    if (exitCode === null && !lines.some(line => line.trim() === `[conductor:cmd:${handle.token}] started`)) {
+      throw new Error("UI command marker unavailable.");
+    }
+    return { state: "owned", incarnation: terminal.incarnationId, exitCode } as const;
   }
 
   alive(handle: CommandHandle): Promise<boolean> {

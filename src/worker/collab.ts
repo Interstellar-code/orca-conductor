@@ -33,6 +33,7 @@ import { capabilityCatalog } from "./capability-catalog";
 import { uiAdded, type UiTestSettings } from "../shared/uitest";
 import { evidenceInput, EVIDENCE_USAGE } from "../shared/evidence";
 import { createEvidenceStore, type EvidenceStore } from "./evidence";
+import type { AppUnderTest } from "./app-under-test";
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -94,6 +95,7 @@ let adapterRef: OrcaAdapter | null = null;
 const orca = (): OrcaAdapter => adapterRef!;
 let store: Store = null as unknown as Store;
 let evidence: EvidenceStore;
+let uiApp: AppUnderTest | undefined;
 
 /** Reads a team for a lead: its team file again (edits apply), a preset, or the copy taken when the session started. */
 let readTeamRef: (lead: LeadSession) => Promise<{ team: Team; source: string }> = async (lead) => ({ team: lead.team, source: "the session's copy" });
@@ -138,7 +140,8 @@ const scopedChatMisses = new Map<string, number>();
 const closingLeads = new Set<string>();
 
 export function initCollaboration(adapter: OrcaAdapter, runs: Store, readTeam: typeof readTeamRef, teamBin = "agent-team",
-  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan): void {
+  approvals?: ApprovalKickoffDeps, commands?: CommandRunner, limits?: MemberLimitsDeps, snapshot?: () => SkillsScan, app?: AppUnderTest): void {
+  uiApp = app;
   adapterRef = adapter;
   store = runs;
   evidence = createEvidenceStore({ root: runs.dir, clock: () => new Date(), log: message => adapter.orca.log(message) });
@@ -405,6 +408,20 @@ export function noteAgentWorking(terminalId: string): void {
 const noUi = "This role has no UI testing; ask the lead.";
 const staleUi = "This UI attempt is missing or no longer active.";
 
+async function uiReadiness(run: Run, agentId?: string) {
+  const projectId = run.projectId ?? store.lead(run.leadAgentId)?.projectId;
+  if (!projectId || !uiApp) throw new Error("UI testing is unavailable for this project.");
+  const status = await uiApp.ensure(projectId, run.id, agentId);
+  if (status.state === "waiting") return `Waiting for ${status.holder} to finish UI testing.`;
+  if (status.state === "failed") return `App not ready: ${status.reason}.`;
+  return null;
+}
+
+function mayDispatchUi(run: Run, member: RunMember) {
+  if (!store.member(member.agentId)?.uiLaunch) return true;
+  return !!uiMember(run, member.agentId) && !!uiApp?.ready(run.id);
+}
+
 function isolatedRole(run: Run, role: string) {
   return servesRole(run, role, role) && !Object.entries(run.tabs ?? {}).some(([alias, home]) => key(home) === key(role) && key(alias) !== key(role));
 }
@@ -475,7 +492,11 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
 async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<
   Pick<RunMember, "agentId" | "title" | "skills" | "skillsMissing"> & { continued: boolean; surface: Surface; note: string | null }> {
   const leadId = run.leadAgentId;
-  const valid = () => admitsAgentWork(run, ctx.lead);
+  const valid = () => admitsAgentWork(run, ctx.lead) && (!spec.ui?.on || !!uiApp?.ready(run.id));
+  if (spec.ui?.on && run.mode !== "team") {
+    const blocked = await uiReadiness(run);
+    if (blocked) throw new Error(blocked);
+  }
   if (!valid()) throw new Error("The run is no longer admitting members.");
   if (spec.ui?.on) {
     if (!isolatedRole(run, spec.name)) throw new Error(noUi);
@@ -1064,6 +1085,7 @@ async function dispatchForRun(ctx: LeadContext, run: Run, spec: MemberSpec, prom
   if (run.itemId) {
     if (!await approvalKickoff?.admitStaffing?.(run) || store.get(run.id)?.status !== "active") return null;
   }
+  if (spec.ui?.on && await uiReadiness(run)) return null;
   try {
     return await dispatch(ctx, run, spec, prompt);
   } catch (error) {
@@ -1760,6 +1782,10 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   const runAtStart = store.get(runId);
   if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
   await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
+  const tester = runAtStart.members.find(member => !member.retired && store.member(member.agentId)?.uiLaunch);
+  if (tester && runAtStart.mode === "team") {
+    await uiReadiness(runAtStart, tester.agentId).catch(error => orca().orca.log(`UI dispatch blocked for ${runId}: ${String(error)}`));
+  }
   const location = runAtStart.roleStart ? await roleCheckLocation(runAtStart) : undefined;
   if (roleChecks && location && Object.values(runAtStart.roleStart ?? {}).some((start) => start.kind === "condition" && start.check === "command")) {
     for (const role of Object.keys(runAtStart.roleStart ?? {})) await roleChecks.evaluate(runAtStart, role, location);
@@ -1771,7 +1797,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
   try {
     await store.mutate(runId, (current) => {
     if (leadUnavailable(current) || current.members.some((member) => closingMembers.has(member.agentId))) return current;
-    const step = nextStep(current, { fallback, commandNotices: !!roleChecks });
+    const step = nextStep(current, { fallback, commandNotices: !!roleChecks, mayDispatch: member => mayDispatchUi(current, member) });
     if (step.kind === "dispatch") {
       const next = bindUiAssignments(current, assignTasks(current, step.assignments, now()));
       action = { kind: "dispatch", run: next, assignments: step.assignments };
@@ -1859,6 +1885,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
         const currentMember = current && memberOf(current, agentId);
         return !!current && !current.stop && !leadUnavailable(current) && current.status === "active" && sameAssignment(current)
           && currentMember?.state === "working" && !currentMember.retired && !memberLimitPending(currentMember)
+          && mayDispatchUi(current, currentMember)
           && waitingOn(current, task).length === 0 && openRole(current)(task.role ?? member.role);
       };
       let sent = false;
@@ -2936,7 +2963,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
               if (digest !== pending.plan.digest) return refuseKickoff(digest === null ? "APPROVAL_PLAN_UNREADABLE" : "APPROVAL_DIGEST_MISMATCH", mark);
             }
             if (mark) await lockIfAuto(ctx, agent.id, "team");
-            run = await store.create(mark && initial.length && !run.initialStaffing ? { ...run, initialStaffing: initial } : run);
+            const held = mark ? initial : specs.filter(spec => spec.ui?.on && initial.includes(spec.name)).map(spec => spec.name);
+            run = await store.create(held.length && !run.initialStaffing ? { ...run, initialStaffing: held } : run);
             if (!mark) await store.setPendingBrief(agent.id, null);
           }
           if (closing) await markSuperseded(closing.closedId, run.id);
@@ -2950,7 +2978,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             try {
               const started = await dispatchForRun(ctx, run, spec, P.teamKickoffPrompt(run, full, roster, spec, headerFor(spec)));
               if (!started) {
-                lines.push(`- ${spec.name}: staffing held until the factory can start members`);
+                lines.push(spec.ui?.on ? `- ${spec.name}: UI testing waits for app readiness or project availability` : `- ${spec.name}: staffing held until the factory can start members`);
                 continue;
               }
               run = await store.mutate(run.id, (current) => upsertMember(staffedInitialRole(current, spec.name), { role: spec.name, agentId: started.agentId, title: started.title,
@@ -3422,8 +3450,9 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!uiMember(run, agent.id)) return fail(noUi);
       if (input.action === "add" && !boundUiTask(run, agent.id, input.attempt)) return fail(staleUi);
       const settings = await uiSettings(run);
-      if (input.action === "status") return ok(settings.app.address ? "App not ready." : "App not managed.");
-      if (settings.app.address) return fail("App not ready.");
+      const blocked = await uiReadiness(run, agent.id);
+      if (input.action === "status") return ok(blocked ?? (settings.app.address ? "App ready." : "App not managed."));
+      if (blocked) return fail(blocked);
       const lead = store.lead(run.leadAgentId);
       const projectId = run.projectId ?? lead?.projectId;
       if (!projectId || !lead) return fail("Could not resolve the project for UI testing.");
@@ -3431,7 +3460,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       return store.withActiveRun(run.id, async current => {
         const task = boundUiTask(current, agent.id, input.attempt);
         const member = uiMember(current, agent.id);
-        if (!task?.uiAssignment || !member || current.createdAt !== run.createdAt || store.lead(current.leadAgentId)?.path !== lead.path) return fail(staleUi);
+        if (!task?.uiAssignment || !member || !uiApp?.ready(current.id) || current.createdAt !== run.createdAt
+          || store.lead(current.leadAgentId)?.path !== lead.path) return fail(staleUi);
         const item = await publish({ projectId, runId: run.id, taskId: task.id, check: task.uiAssignment.check,
           role: member.role, worktree: lead.path, settings });
         return ok(`Evidence added: ${item.id}`);
@@ -3464,6 +3494,12 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const { member } = found;
       const runId = found.run.id;
       const need = (value: string | undefined, what: string) => (value?.trim() ? null : `Give ${what}.`);
+      if ((input.action === "claim" || input.action === "done") && store.member(agent.id)?.uiLaunch) {
+        if (!uiMember(found.run, agent.id)) return fail(noUi);
+        if (input.action === "done" && boundUiTask(found.run, agent.id, input.attempt)?.id !== input.id?.toUpperCase()) return fail(staleUi);
+        const blocked = await uiReadiness(found.run, agent.id);
+        if (blocked) return fail(blocked);
+      }
       let error: string | undefined;
       let reply = "";
       if (input.action === "show") {
@@ -3474,6 +3510,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         if (member.retired) return withMail(runId, agent.id, fail("You were replaced in this run; take no more tasks. End your turn."));
         let task: BoardTask | undefined;
         await store.mutate(runId, (current) => {
+          if (!mayDispatchUi(current, member)) { error = "App not ready."; return current; }
           const result = claimTask(current, agent.id, input.id, now());
           error = result.error;
           const next = bindUiAssignments(current, result.run);
@@ -3499,7 +3536,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           }
           const owned = taskOf(current, input.id!);
           if (owned?.uiAssignment || store.member(agent.id)?.uiLaunch || input.attempt !== undefined) {
-            if (!owned || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
+            if (!owned || !uiApp?.ready(current.id) || owned.uiAssignment?.addOnly || boundUiTask(current, agent.id, input.attempt) !== owned) {
               error = staleUi;
               return current;
             }

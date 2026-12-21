@@ -28,7 +28,8 @@ beforeEach(async () => {
   const adapter = { orca: { log: vi.fn(), host: { call: async () => ({}) } }, learnProfile: vi.fn(), noteWorking: vi.fn(),
     listWorkspaces: async () => [], stateOf: () => null, send: async () => true } as unknown as OrcaAdapter;
   initCollaboration(adapter, store, async session => ({ team: session.team, source: "fixture" }), "agent-team", undefined, undefined,
-    { settings: async () => ({ ok: true, settings: defaultFactorySettings() }), isLimited: () => null, appendEvent: vi.fn() });
+    { settings: async () => ({ ok: true, settings: defaultFactorySettings() }), isLimited: () => null, appendEvent: vi.fn() },
+    undefined, { ensure: async () => ({ state: "not-managed" }), ready: () => true, release: vi.fn(), poll: vi.fn() });
   const team = TeamSchema.parse({ version: 2, name: "Testing", mode: "team", lead: { agent: "omp" }, roles: [
     { name: "qa", agent: "omp", ui: { on: true, testers: ["orca-browser"] } }, { name: "dev", agent: "omp" },
   ] });

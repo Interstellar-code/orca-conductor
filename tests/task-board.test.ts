@@ -24,6 +24,16 @@ function team(planApproval = false): Run {
 
 const idle = (run: Run, ...ids: string[]) => ids.reduce((state, id) => updateMember(state, id, { state: "done" }, T), run);
 
+it("withholds UI assignments including unassigned work and subsequent rounds until the app is ready", () => {
+  const run = idle(team(), "a", "u");
+  const mayDispatch = (member: Run["members"][number]) => member.agentId !== "u";
+  expect(dispatchPlan(run)).toHaveLength(2);
+  expect(nextStep(run, { mayDispatch })).toMatchObject({ kind: "dispatch", assignments: [{ agentId: "a" }] });
+  const finished = { ...run, tasks: [], rounds: 2 };
+  expect(nextStep(finished, { mayDispatch })).toEqual({ kind: "none" });
+  expect(nextStep(finished)).toMatchObject({ kind: "next-round" });
+});
+
 describe("usage limit transitions", () => {
   const until = "2026-11-12T00:20:00.000Z";
   const hit = {

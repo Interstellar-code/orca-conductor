@@ -34,7 +34,7 @@ import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN } from "../shared/client-help";
 import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
+import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { CommandResults, createRoleCommandAdmission, type AutomatedRecoveryCapability, type JournalBootstrapProof } from "./command-results";
 import { ManualCommands } from "./command-manual";
@@ -49,7 +49,8 @@ import { checkTesterChange } from "./board-uitest";
 import { createCommandResultFiles } from "./command-result-file";
 import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
-import { defaultFactorySettings, FactorySettingsSchema } from "../shared/factory-settings";
+import { defaultFactorySettings, FactorySettingsSchema, resolveM6Settings } from "../shared/factory-settings";
+import { createAppUnderTest, probeApp } from "./app-under-test";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
@@ -984,6 +985,25 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const config = await readFactorySettings(selected.root);
     return config.ok ? { ok: true, settings: config.settings } : { ok: false, message: `${config.error.path}: ${config.error.message}` };
   }
+  const uiApp = createAppUnderTest({
+    commandRunner: commands, journal: commandResults, eventLog: factoryWriter, store, clock: Date.now, probe: probeApp,
+    log: message => orca.log(message), resume: advance,
+    async settings(projectId) {
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) throw new Error(project.error.message);
+      const config = await readFactorySettings(project.root);
+      if (!config.ok) throw new Error(config.error.message);
+      return { root: project.root, app: resolveM6Settings(config.settings).uitest.app };
+    },
+    async closed(run) {
+      if (!run.itemId) return false;
+      const item = await workItems.get(run.itemId);
+      if (!item || item.projectId !== run.projectId) throw new Error("UI stage identity unavailable.");
+      const visit = currentVisit(item);
+      return item.status === "ended" || item.status === "shipped" || !!(visit?.runId && visit.runId !== run.id)
+        || !!run.factoryVisit && (visit?.at !== run.factoryVisit.visitAt || visit.stage !== run.factoryVisit.blockId);
+    },
+  });
   initCollaboration(adapter, store, (lead) => teamOfLead(orca, lead), join(pluginRoot, "bin", "agent-team"), kickoff, commands, {
     settings(run) {
       const lead = store.lead(run.leadAgentId);
@@ -994,7 +1014,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     isLimited: limits.isLimited,
     choices: modelPorts.choices,
     appendEvent: (input, at) => eventLog.append(input, at),
-  }, skillsScan.snapshot);
+  }, skillsScan.snapshot, uiApp);
   const limitDecisions = new Map<string, Promise<void>>();
   const stopLimitListener = limits.onLimitHit((hit) => {
     if (hit.role === "member" && !hit.runId) return;
@@ -1305,6 +1325,25 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const itemId = store.get(runId)?.itemId;
     if (itemId) void engine.observeItem(itemId).catch((error) => orca.log(`Factory run observation: ${String(error)}`));
   });
+  const previousChange = store.onChange;
+  const reportUi = (error: unknown) => orca.log(`UI testing recovery blocked: ${String(error)}`);
+  store.onChange = runId => {
+    previousChange(runId);
+    if (!runId) return;
+    const run = store.get(runId);
+    const projectId = run && (run.projectId ?? store.lead(run.leadAgentId)?.projectId);
+    if (projectId && run?.status === "closed") void uiApp.release(projectId, runId).catch(reportUi);
+  };
+  const recoverUi = async () => {
+    await uiApp.poll();
+    for (const run of store.activeRuns()) {
+      if (run.initialStaffing?.some(role => store.lead(run.leadAgentId)?.team.roles.some(spec => spec.name === role && spec.ui?.on))) {
+        await advance(run.id);
+      }
+    }
+  };
+  const stopUiTick = engine.onTick("ui-testing", recoverUi);
+  void recoverUi().catch(reportUi);
   eventLog.onChange = (event) => {
     overviewHistory.observe(event);
     runChanges.schedule();
@@ -1454,6 +1493,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
+      stopUiTick();
       stopRunCommandsTick();
       limits.stop();
       reviews.stop();

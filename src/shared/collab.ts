@@ -686,12 +686,12 @@ export function untoldForLead(run: Run): { mail: number; attention: string[] } {
  * start the next team round, tell the lead the round is done, or nothing yet. The lead never waits in a command for
  * any of it: it ends its turn, and these steps wake it.
  */
-export function nextStep(run: Run, options?: { fallback?: "team-lead" | "hold"; commandNotices?: boolean }): NextStep {
+export function nextStep(run: Run, options?: { fallback?: "team-lead" | "hold"; commandNotices?: boolean; mayDispatch?: (member: RunMember) => boolean }): NextStep {
   if (run.status !== "active") return { kind: "none" };
   const untold = untoldForLead(run);
   const tell: NextStep | null = untold.mail || untold.attention.length ? { kind: "tell-lead", ...untold } : null;
   if (run.mode === "team") {
-    const assignments = dispatchPlan(run, openRole(run));
+    const assignments = dispatchPlan(run, openRole(run), options?.mayDispatch);
     if (assignments.length) return { kind: "dispatch", assignments };
     const verdicts = undeliveredVerdicts(run);
     const idleOwners = verdicts.filter((task) => memberOf(run, task.owner!)?.state === "done").map((task) => task.id);
@@ -713,7 +713,10 @@ export function nextStep(run: Run, options?: { fallback?: "team-lead" | "hold"; 
     })) return { kind: "notify-lead" };
   if (run.initialStaffing?.length || !roundComplete(run)) return { kind: "none" };
   // The next (review) round starts once the round's work is done: an open task goes to the lead instead.
-  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) return { kind: "next-round", round: run.round + 1 };
+  if (run.mode === "team" && run.round < run.rounds && run.members.some((member) => member.state === "done") && !openTasks(run).length) {
+    if (options?.mayDispatch && run.members.some(member => !member.retired && member.state === "done" && !options.mayDispatch!(member))) return { kind: "none" };
+    return { kind: "next-round", round: run.round + 1 };
+  }
   if (run.notifiedRound >= run.round) return { kind: "none" };
   if (!run.members.some((member) => !member.collected)) return { kind: "none" };
   return { kind: "notify-lead" };
@@ -1068,12 +1071,13 @@ export interface Assignment {
  * Which ready, unowned tasks go to which idle members: a task for a role goes to an idle member of that role, a task
  * for anyone to any idle member; one task per member at a time, and at most MAX_DISPATCHES per member per round.
  */
-export function dispatchPlan(run: Run, gate: (role: string) => boolean = () => true): Assignment[] {
+export function dispatchPlan(run: Run, gate: (role: string) => boolean = () => true, mayDispatch?: (member: RunMember) => boolean): Assignment[] {
   if (run.status !== "active" || run.mode !== "team") return [];
   // After the lead was told the run finished, new work opens a new round (see assignTasks), with a fresh budget.
   const reopen = roundComplete(run) && run.notifiedRound >= run.round;
   const holding = new Set(run.tasks.filter((task) => task.state === "doing" && task.owner).map((task) => task.owner!));
-  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && !holding.has(member.agentId) && (reopen || member.dispatches < MAX_DISPATCHES));
+  const idle = run.members.filter((member) => member.state === "done" && !member.retired && !memberLimitPending(member) && !holding.has(member.agentId)
+    && (reopen || member.dispatches < MAX_DISPATCHES) && (!mayDispatch || mayDispatch(member)));
   const used = new Set<string>();
   const assignments: Assignment[] = [];
   for (const task of run.tasks) {
