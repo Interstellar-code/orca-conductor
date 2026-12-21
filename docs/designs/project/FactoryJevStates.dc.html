@@ -198,7 +198,7 @@
         <figure id="overview-jev-error"><figcaption>Decision history read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-error-1400-dark-darwin.png" alt="Decisions unknown and Retry inside the popover; no guessed counts or rounds."></a></figure>
         <figure id="overview-jev-empty"><figcaption>Live · no rounds yet</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-empty-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-empty-1400-dark-darwin.png" alt="No decisions by Jev yet; the known counts are zero."></a></figure>
         <figure id="overview-jev-loading"><figcaption>Connection status loading</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-loading-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-loading-1400-dark-darwin.png" alt="The existing diagram renders without any assumed Jev node or edges."></a></figure>
-        <figure id="overview-jev-status-error"><figcaption>Connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png" alt="Could not read the Jev connection, with Retry; the diagram has no Jev node."></a></figure>
+        <figure id="overview-jev-status-error"><figcaption>Connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png" alt="Could not read the decision model connection. Retry checks the current connection; until then no model node appears."></a></figure>
         <figure id="overview-jev-off"><figcaption>Off or disconnected · unchanged flow</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-off-1400-dark-darwin.png" alt="The existing flow diagram has no Jev node, edges or popover."></a></figure>
       </div>
     </details>
@@ -246,12 +246,13 @@
 
     <details name="read-out-states">
       <summary>Workstreams · decision and exit rules</summary>
-      <p class="muted">When live, the decision node uses the point’s Sure at; the palette describes a yes-or-no choice. Off or disconnected, saved Jev rules keep their values but read as Team lead decides.</p>
+      <p class="muted">When live, the decision node uses the point’s Sure at; the palette describes a yes-or-no choice. Off or disconnected, saved Jev rules keep their values but read as Team lead decides. If only verdict history is unavailable, the inspector stays editable; choose Done and reopen Edit flow to read it again.</p>
       <div class="specimens">
         <figure id="ws-jev-node"><figcaption>Decision · Rules, then Jev</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-node-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-node-1400-dark-darwin.png" alt="Decided by shows Rules, then Jev, with Jev reads the answer and Sure at 0.85."></a></figure>
         <figure id="ws-checks-then-jev"><figcaption>Stage exit · Checks, then Jev</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-checks-then-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-checks-then-jev-1400-dark-darwin.png" alt="Done when uses Checks, then Jev. Stage exit notes that Jev reads the answer, Sure at 0.88."></a></figure>
         <figure id="ws-jev-off"><figcaption>Off or disconnected · Team lead decides</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-off-1400-dark-darwin.png" alt="The decision rule shows Team lead decides with no live option or Sure at."></a></figure>
         <figure id="ws-jev-settings-error"><figcaption>Workstream settings read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-settings-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-settings-error-1400-dark-darwin.png" alt="The settings could not be read; the inspector does not assume any saved settings."></a></figure>
+        <figure id="ws-verdict-error"><figcaption>Command verdict history unavailable</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-verdict-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-verdict-error-1400-dark-darwin.png" alt="Could not read command verdict history. Last run still reads timed out · 9s without a verdict."></a></figure>
       </div>
     </details>
 
@@ -268,13 +269,14 @@
 
     <details name="read-out-states">
       <summary>Commands · judge and saved verdicts</summary>
-      <p class="muted">The live judge adds Exit code, then Jev and Jev reads the output. The Workstreams inspector remains read-only. Disconnect hides live choices but does not erase the latest result’s verdict.</p>
+      <p class="muted">The live judge adds Exit code, then Jev and Jev reads the output. The Workstreams judge remains read-only. Disconnect hides live choices but does not erase the latest result’s verdict. If verdict history cannot be read, Retry refreshes it without discarding command edits.</p>
       <div class="specimens">
         <figure id="command-judge-jev"><figcaption>Live · Pass or fail by</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-1400-dark-darwin.png" alt="The command editor has Exit code, then Jev selected."></a></figure>
         <figure id="command-judge-jev-file"><figcaption>Live · script writes a result file</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-file-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-file-1400-dark-darwin.png" alt="The judge remains editable in file mode."></a></figure>
         <figure id="command-judge-jev-off"><figcaption>Off · Exit code decides</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-off-1400-dark-darwin.png" alt="The judge falls back to Exit code; the saved preference is not overwritten."></a></figure>
         <figure id="command-chip-jev"><figcaption>Last run · verdict suffix</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-1400-dark-darwin.png" alt="The command chip reads timed out · Jev: pass · 0.88."></a></figure>
         <figure id="command-chip-jev-history-off"><figcaption>Disconnected · verdict remains</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-history-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-history-off-1400-dark-darwin.png" alt="Exit code decides, with the historical time-out and Jev verdict still visible."></a></figure>
+        <figure id="command-chip-jev-verdict-error"><figcaption>Verdict history unavailable · Retry</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-verdict-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-verdict-error-1400-dark-darwin.png" alt="Could not read command verdict history, with Retry. The list and editor remain usable; Last run reads timed out · 9s without a verdict."></a></figure>
       </div>
     </details>
 
@@ -293,6 +295,7 @@
       <p class="muted">Across the board tabs, Settings and sidebar, no Jev label appears before first connection except in Settings › Decisions and the API setup sheet.</p>
       <div class="specimens">
         <figure id="jev-never-connected"><figcaption>Never connected · Overview sample</figcaption><a href="../../../tests/ui/__snapshots__/readout-jev-never-connected-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-jev-never-connected-1400-dark-darwin.png" alt="The factory Overview shows the original flow; the sweep also checks all other tabs and Settings sections."></a></figure>
+        <figure id="overview-status-error-jev-off"><figcaption>Never connected · connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-status-error-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-status-error-jev-off-1400-dark-darwin.png" alt="Could not read the decision model connection. Retry clears the warning when the read succeeds; the original flow remains."></a></figure>
       </div>
     </details>
   </section>
