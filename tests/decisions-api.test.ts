@@ -189,6 +189,15 @@ it("projects multiple Activity decisions in one scoped snapshot despite a corrup
     expect.objectContaining({ undo: expect.objectContaining({ decisionId: "d2", revision: 2, state: "available" }) }),
   ]));
   expect(f.readEvents.mock.calls).toEqual([["first", at]]);
+  f.model.enabled = false;
+  const board = await worker.api.boardActivity({ projectId: "first", filter: "decision" });
+  expect(board.hasDecisions).toBe(true);
+  expect(board.rows.map(row => row.undo)).toEqual(activity.events.map(event => event.undo));
+  const partial = await worker.api.boardActivity({ allProjects: true });
+  expect(partial.unreadableProjects).toEqual(["second"]);
+  expect(partial.rows.find(row => row.undo?.decisionId === "d2")?.undo?.state).toBe("available");
+  expect(partial.rows.find(row => row.id === board.rows[0].id)?.text).toBe("Jev: Stage exit: Pass · 0.90");
+  await expect(worker.api.boardActivity({ projectId: "second" })).rejects.toThrow("unreadable");
 
   const mixed = await worker.api.decisions(all);
   expect(mixed).toMatchObject({ total: 2, rows: [{ id: "d2" }, { id: "d1" }], unreadableProjects: ["second"] });

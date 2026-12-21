@@ -115,8 +115,22 @@ describe("board activity", () => {
     const page = await fixture(events)({ limit: 50 });
     expect(page.rows).toEqual([]); expect(page.nextBefore).toBe(event(101).id);
   });
-  it("filters kinds, including engine decisions but excluding Jev", async () => {
-    const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }), event(3, { kind: "decision", actor: "jev" })]);
+  it("reports Jev beyond the page in scope, keeping owner Undo separate from engine decisions", async () => {
+    const jev = { kind: "decision", actor: "jev", action: "jev-decided", itemId, runId: "run" } as const;
+    const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }),
+      event(3, { ...jev, data: { point: "route", answerText: "Support/Triage", score: 0.91 } }),
+      event(4, { ...jev, action: "jev-advised", data: { point: "plan", answerText: "Approve", score: 0.82 } }),
+      event(5, { ...jev, action: "jev-below-threshold", data: { answerText: "Fix", score: 0.71, threshold: 0.85 } }),
+      event(6, { ...jev, actor: "user", action: "jev-undone", text: "You undid Routing" }),
+      event(7, { ...jev, projectId: "p2" })], { [itemId]: item("ended") });
+    expect(await read({ limit: 1 })).toMatchObject({ hasDecisions: true, rows: [{ actor: "user", kind: "decision" }] });
+    expect(await read({ filter: "decision" })).toMatchObject({ rows: [
+      { actor: "user", text: "You undid Routing" }, { meta: "Jev said Fix at 0.71, below 0.85" },
+      { text: "Jev advised: approve #52's plan · 0.82" }, { text: "Jev routed #52 to Support › Triage · 0.91" },
+    ] });
+    expect(await read({ projectId: "other" })).not.toHaveProperty("hasDecisions");
+    expect(await read({ runId: "other" })).not.toHaveProperty("hasDecisions");
+    expect(await read({ itemId, runId: "run", limit: 0 })).toMatchObject({ count: 4, hasDecisions: true });
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
@@ -280,7 +294,7 @@ describe("board activity", () => {
   });
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
-    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
+    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "bad" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
     const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0, countRun: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
     await expect(broken({})).rejects.toThrow("locked");
   });

@@ -29,7 +29,7 @@ describe("archive detail projections", () => {
     expect(itemNowOf({ id: "I1", status: "working", flow: null }, [{ id: "R2", itemId: "I1", status: "active" }]).kind).toBe("live");
     expect(itemNowOf({ id: "I1", status: "waiting", flow: null }, []).kind).toBe("moved");
   });
-  it("projects recorded decisions and omits Jev and unfinished commands", () => {
+  it("projects recorded decisions and omits unfinished commands", () => {
     const event = { at: "2026-01-01", actor: "conductor", text: "text", data: null };
     expect(decisionsOf([{ ...event, kind: "decision", action: "decided" }, { ...event, kind: "command", action: "started" }, { ...event, kind: "you", action: "gate-approved" }, { ...event, kind: "you", action: "gate-sent-back" }, { ...event, kind: "conductor", action: "escalated" }, { ...event, kind: "command", action: "finished", data: { exitCode: 0 } }, { ...event, kind: "command", action: "finished", data: { exitCode: 2 } }, { ...event, kind: "command", action: "warned" }, { ...event, kind: "command", action: "timed-out" }]).map((d) => d.result)).toEqual(["approved", "sent back", "escalated", "pass", "fail", "warned", "cancelled"]);
   });
@@ -44,24 +44,28 @@ describe("archive detail projections", () => {
     expect(changesOf([{ files: ["z", "a"] }, { files: ["a", "b"] }])).toEqual(["a", "b", "z"]);
     expect(timelineOf({ ...run, tasks: [{ id: "T1", title: "Done", state: "done", updatedAt: "2026-01-02T00:00:00Z" }] }, [{ at: "2026-01-02T12:00:00Z", actor: "conductor", kind: "team", text: "Event", runId: "R1" }, { at: "2026-01-02", actor: "conductor", kind: "team", text: "Other", runId: "R2" }], "R1").map((e) => e.text)).toEqual(["Run started", "Done", "Event", "Run closed: lead-closed"]);
   });
-  it("omits Jev actors and decision events from detail and its Markdown export", () => {
+  it("retains scoped Jev decisions once in detail and Markdown without unrelated actions", () => {
     const event = { at: "2026-01-02T00:00:00Z", runId: "R1", data: null };
     const events = [
+      { ...event, actor: "jev", kind: "decision", action: "jev-below-threshold", text: "UI check: Pass", data: { score: 0.62 } },
+      { ...event, runId: "R2", actor: "jev", kind: "decision", action: "jev-advised", text: "Other run" },
       { ...event, actor: "jev", kind: "you", action: "gate-approved", text: "Jev approval" },
       { ...event, actor: "jev", kind: "command", action: "warned", text: "Jev warning" },
       { ...event, actor: "conductor", kind: "decision", action: "sent-to-you", text: "Hidden decision" },
       { ...event, actor: "you", kind: "you", action: "gate-approved", text: "Visible approval" },
       { ...event, actor: "conductor", kind: "command", action: "warned", text: "Visible warning" },
     ];
-    const decisions = decisionsOf(events);
+    const decisions = decisionsOf(events, "R1");
     const timeline = timelineOf(run, events, "R1");
-    expect(decisions.map((entry) => entry.text)).toEqual(["Visible approval", "Visible warning"]);
+    expect(decisions.map((entry) => entry.text)).toEqual(["UI check: Pass", "Visible approval", "Visible warning"]);
+    expect(decisions[0]).toMatchObject({ by: "jev", score: 0.62, result: "unsure", outcome: "sent-to-you" });
     expect(timeline.map((entry) => entry.text)).toEqual(["Run started", "Visible approval", "Visible warning", "Run closed: lead-closed"]);
     const detail = { row, lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: false, criteria: [], journey: [], now: null, members: [], tasks: [], decisions, changes: [], timeline, followUp: { ok: true }, reopen: { ok: true }, problems: [] } as ArchiveDetail;
     const markdown = archiveMarkdown(detail);
     expect(markdown).toContain("Visible approval");
     expect(markdown).toContain("Visible warning");
-    expect(markdown).not.toMatch(/Jev approval|Jev warning|Hidden decision/);
+    expect(markdown).toContain("UI check: Pass (by Jev · 0.62 · unsure)");
+    expect(markdown).not.toMatch(/Jev approval|Jev warning|Hidden decision|Other run/);
   });
   it("exports every detail part without invented cost", () => {
     const detail = { row, lead: null, closing: { text: "Finished", source: "lead" }, hasBrief: true, criteria: [{ index: 1, text: "Works", verdict: { met: true, evidence: "checked" } }, { index: 2, text: "Unknown", verdict: null }], journey: [row], now: { kind: "ended", runId: null }, members: [], tasks: [], decisions: [], changes: [], timeline: [], followUp: { ok: true }, reopen: { ok: true }, problems: [] } as ArchiveDetail;

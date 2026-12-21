@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { ACTIVITY_FILTERS, activityFilterOf, evidenceActivity, targetOrderFor } from "../shared/board-activity";
+import { ACTIVITY_FILTERS, activityFilterOf, evidenceActivity, jevActivity, jevOutcome, targetOrderFor } from "../shared/board-activity";
 import type { Run } from "../shared/collab";
 import { BOARD_TABS, type ActivityPage, type ActivityQuery, type ActivityRow, type BoardRoute } from "../shared/board-views";
 import { WORK_ITEM_ID } from "../shared/factory-ids";
@@ -8,6 +8,7 @@ import { claudeModelLabel } from "../shared/limit-model-label";
 import type { LimitAgent } from "../shared/limits";
 import type { ProjectSelector } from "../shared/views";
 import { currentVisit, EVENT_ID, itemLabel, type FactoryEvent, type LimitEventData, type WorkItem } from "../shared/work-items";
+import type { DecisionReads } from "./decision-log";
 import type { EventLog } from "./event-log";
 import { parseModelKey } from "./fallback";
 
@@ -20,6 +21,7 @@ const querySchema = z.strictObject({
 }).refine((query) => !query.allProjects || (!query.projectId && !query.workspacePath), "Select one project or all projects.");
 
 export interface ActivityDeps {
+  projectActivity?: DecisionReads["projectActivity"];
   eventLog: Pick<EventLog, "scan" | "countItem" | "countRun">;
   store: { get(id: string): { status: string; tasks?: Run["tasks"] } | undefined; archivedRuns(): { id: string }[];
     readArchived?(id: string): Promise<Run | undefined> };
@@ -94,14 +96,19 @@ export function boardActivity(deps: ActivityDeps) {
       return pending;
     };
     const selectedItem = input.itemId ? await getItem(input.itemId) : null;
-    const count = input.runId ? await deps.eventLog.countRun(input.runId, scope, (event) =>
-      (!input.itemId || event.itemId === input.itemId) && activityFilterOf(event) !== null)
-      : input.itemId ? await deps.eventLog.countItem(input.itemId, scope, (event) => activityFilterOf(event) !== null) : null;
+    const presence: Pick<ActivityPage, "hasDecisions"> = {};
+    function visible(event: FactoryEvent) {
+      if (input.itemId && event.itemId !== input.itemId) return false;
+      if (jevOutcome(event)) presence.hasDecisions = true;
+      return activityFilterOf(event) !== null;
+    }
+    const count = input.runId ? await deps.eventLog.countRun(input.runId, scope, visible)
+      : input.itemId ? await deps.eventLog.countItem(input.itemId, scope, visible) : null;
     const item = selectedItem ? { id: selectedItem.id, label: itemLabel(selectedItem), title: selectedItem.title }
       : input.itemId ? { id: input.itemId, label: input.itemId, title: "" } : null;
-    if (input.limit === 0) return { rows: [], nextBefore: null, count, item };
+    if (input.limit === 0) return { rows: [], nextBefore: null, count, item, ...presence };
 
-    const { events, nextBefore } = await deps.eventLog.scan({
+    const page = await deps.eventLog.scan({
       before: input.before,
       through: input.through,
       limit: input.limit,
@@ -110,9 +117,22 @@ export function boardActivity(deps: ActivityDeps) {
         if ((input.itemId && event.itemId !== input.itemId) || (input.runId && event.runId !== input.runId)
           || (projectId !== undefined && event.projectId !== projectId)) return false;
         const filter = activityFilterOf(event);
+        if (filter === "decision" && event.actor === "jev") presence.hasDecisions = true;
         return filter !== null && (input.filter === "all" || input.filter === filter);
       },
     });
+    // Item/run counts already visit the full scope. Otherwise the pill must also
+    // account for decisions outside the requested page, regardless of filter.
+    if (!presence.hasDecisions && count === null && (input.before || input.through || page.nextBefore)) {
+      const match = await deps.eventLog.scan({
+        before: input.before ? undefined : page.nextBefore ?? undefined,
+        limit: 1, budget: Number.MAX_SAFE_INTEGER,
+        include: event => (!projectId || event.projectId === projectId) && !!jevOutcome(event),
+      });
+      if (match.events.length) presence.hasDecisions = true;
+    }
+    const { events, nextBefore, unreadableProjects } = deps.projectActivity && page.events.some(jevOutcome)
+      ? await deps.projectActivity(page, projectId) : page;
 
     let approvalCards: Promise<ReadonlyMap<string, string>> | undefined;
     async function readApprovalCards() {
@@ -187,10 +207,11 @@ export function boardActivity(deps: ActivityDeps) {
       if ((event.itemId && failedItems.has(event.itemId)) || (target && input.tabs && !input.tabs.includes(target.tab))) target = null;
       const label = value ? itemLabel(value) : null;
       const role = event.action === "ui-check-sent-back" ? await sentBackRole(event) : null;
-      const { text, meta } = evidenceActivity(event, label, role) ?? limitActivity(event, label);
+      const { text, meta } = jevActivity(event, label) ?? evidenceActivity(event, label, role) ?? limitActivity(event, label);
       return { id: event.id, at: event.at, kind: event.kind, filter: activityFilterOf(event)!, text, meta,
+        ...(event.undo && { undo: event.undo }),
         actor: event.actor, itemId: event.itemId, itemLabel: label ?? event.itemId, runId: event.runId, target };
     }));
-    return { rows, nextBefore, count, item };
+    return { rows, nextBefore, count, item, ...presence, ...(unreadableProjects && { unreadableProjects }) };
   };
 }

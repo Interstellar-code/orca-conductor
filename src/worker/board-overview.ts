@@ -6,6 +6,7 @@ import { isManualCommandEvent } from "../shared/run-command";
 import type { ApprovalCounts, EventsQuery, FactoryEventPage, FactoryStartHoldView, RunListEntry, WorkstreamRunningItem, WorkstreamsSelector, WorkstreamsView } from "../shared/views";
 import { compareTimestamps, itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { projectDirectRuns, type BoardRunRow } from "./board-runs-api";
+import type { DecisionReads } from "./decision-log";
 
 interface Scope { projectId: string | null; projectName: string | null; root: string | null; allProjects: boolean; reason: "no-focused-project" | null }
 type Project = { projectId: string; projectName: string; root: string };
@@ -14,6 +15,8 @@ type Automation = Omit<BoardOverviewView["automation"], "everyMinutes" | "quietU
 
 /** Read-only ports: the caller resolves a root checkout and supplies the existing project readers. */
 export interface OverviewDeps {
+  jevLive?(projectId: string): Promise<boolean>;
+  decisions?: DecisionReads["list"];
   now(): Date;
   resolveScope(selector: WorkstreamsSelector): Promise<Scope>;
   settings(project: Project): Promise<FactorySettings>;
@@ -142,6 +145,15 @@ export function createOverviewApi(deps: OverviewDeps) {
     ]);
     // The two reads share the Runs source. Keep factory teams visible if it is unavailable.
     if (!runs.ok && direct.error === null) throw runs.error;
+    if (settings.jev?.enabled && settings.jev.model !== "rules" && await deps.jevLive?.(project.projectId)) {
+      try {
+        if (!deps.decisions) throw new Error("Decision log unavailable.");
+        const { counts, roundTrips, enabled } = await deps.decisions({ scope: { projectId: project.projectId }, limit: 1 });
+        if (enabled) base.jev = { live: true, counts, roundTrips };
+      } catch (error) {
+        base.jev = { live: true, error: message(error) };
+      }
+    }
     base.intake.github = { enabled: settings.intake.github.enabled, label: settings.intake.github.label, today: 0 };
     base.intake.manual.enabled = settings.intake.manual.enabled;
     base.conductor.reworkLimit = settings.gates.reworkLimit;

@@ -1732,9 +1732,15 @@ export function createApi(deps: ApiDeps) {
     }),
     boardActivity: async (query?: ActivityQuery) => {
       await store.load();
-      return boardActivity({ eventLog, store, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
+      return boardActivity({ eventLog, store, workItems, resolveProject, approvalCards: approvalReads.activityCards,
+        projectActivity: deps.decisionLog?.projectActivity })(query);
     },
     ...createOverviewApi({
+      jevLive: async projectId => {
+        const status = await api.jevStatus({ projectId });
+        return !("kind" in status) && status.mode === "on" && status.model !== "rules";
+      },
+      decisions: api.decisions,
       now: () => new Date(),
       async resolveScope(selector) {
         const { projects, scope } = await approvalReads.context({ ...selector, allProjects: selector.allProjects ?? false });
@@ -1752,7 +1758,7 @@ export function createApi(deps: ApiDeps) {
         return (await api.runs({ scope: "live", status: "active", projectId, limit: 200 })).entries;
       },
       boardRuns: boardRuns.boardRuns,
-      events: api.events, history: ({ projectId }) => overviewHistory.read(projectId),
+      events: query => eventLog.list(query), history: ({ projectId }) => overviewHistory.read(projectId),
       items: async ({ projectId }) => (await workItems.all()).filter((item) => item.projectId === projectId),
       async automation({ projectId }) {
         const [config, status, events] = await Promise.all([

@@ -50,6 +50,29 @@ function deps(events: FactoryEvent[] = []): OverviewDeps {
 }
 
 describe("board overview projection", () => {
+  it("uses a single project decision page only while live and isolates read errors", async () => {
+    const source = deps();
+    const counts = { day: "2026-12-08", decided: 29, adviceOnly: 7, sentToYou: 3, noAnswer: 2, undone: 1, undoable: 4 };
+    const roundTrips = [{ id: "d", at, point: "exit" as const, question: "Pass?", answer: "pass", score: 0.91,
+      note: null, outcome: "decided" as const, latencyMs: 42, itemLabel: "#43" }];
+    let reads = 0;
+    source.decisions = async query => {
+      expect(query.scope).toEqual({ projectId: "p" });
+      reads++;
+      return { enabled: true, counts, roundTrips, rows: [], total: 32, nextBefore: null };
+    };
+    source.jevLive = async () => true;
+    const api = createOverviewApi(source);
+    expect(await api.boardOverview()).not.toHaveProperty("jev");
+    source.settings = async () => ({ ...defaultFactorySettings(), jev: { enabled: true, model: "jev-latest" } });
+    expect((await api.boardOverview()).jev).toEqual({ live: true, counts, roundTrips });
+    source.jevLive = async () => false;
+    expect(await api.boardOverview()).not.toHaveProperty("jev");
+    expect(reads).toBe(1);
+    source.jevLive = async () => true;
+    source.decisions = async () => { throw new Error("Decision log unavailable."); };
+    expect(await api.boardOverview()).toMatchObject({ jev: { live: true, error: "Decision log unavailable." }, errors: { events: null } });
+  });
   it("projects live stall settings and the authoritative hold, with pause taking precedence", async () => {
     const source = deps();
     source.settings = async () => ({ ...defaultFactorySettings(), stallWatch: { enabled: false, silentMinutes: 15, maxNudges: 2 } });
