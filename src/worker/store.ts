@@ -551,7 +551,9 @@ export class Store {
     return this.queueRun(id, async () => {
       const run = this.runs.get(id);
       if (run?.status !== "closed") return;
-      if (run.decisionReceipts?.length || run.uiLedger?.undo || (run.decisionStop && run.decisionStop.phase !== "complete")
+      const stop = run.decisionStop;
+      if (run.decisionReceipts?.length || run.uiLedger?.undo
+        || (stop && stop.phase !== "complete" && !(stop.phase === "residual" && stop.failures?.length))
         || await this.decisionArchiveBlocked?.(run)) {
         if (automatic) return;
         throw new Error(`Run ${id} has pending Jev decisions or Undo.`);

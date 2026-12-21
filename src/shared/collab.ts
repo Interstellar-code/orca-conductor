@@ -306,7 +306,8 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   uiLedger?: UiLedger;
   decisionReceipts?: AppliedReceipt[];
   decisionStop?: {
-    reason: "jev-undone"; operationId: string; decisionId: string; phase: "claimed" | "closed" | "complete";
+    reason: "jev-undone"; operationId: string; decisionId: string; phase: "claimed" | "closed" | "complete" | "residual";
+    failures?: string[];
     binding?: StopBinding;
     targets: Extract<StopEndpoint, { kind: "terminal" }>[];
     closed: string[];

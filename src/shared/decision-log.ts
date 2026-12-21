@@ -50,14 +50,19 @@ function validPublication(row: z.infer<typeof publicationSchema>): boolean {
 const publicationSchema = z.strictObject(publication);
 export const appliedReceiptSchema = z.strictObject({ ...publication, decisionId: id }).refine(validPublication);
 export type AppliedReceipt = z.infer<typeof appliedReceiptSchema>;
+const cleanupPending = z.strictObject({
+  workspaceId: id.nullable(), failures: z.array(id).nonempty(),
+}).optional();
 export const decisionRecordSchema = z.strictObject({
   ...publication, id, eventId: id,
   undo: z.discriminatedUnion("state", [
     z.strictObject({
       state: z.literal("doing"), operationId: id, step: id, visitAt: timestamp.optional(), undoneAt: timestamp.optional(),
       stopRunId: id.optional(), workspaceId: id.nullable().optional(), leadId: id.optional(), terminals: z.array(id).optional(),
+      cleanupPending, cleanupAttempts: z.int().positive().max(3).optional(), nextCleanupAt: timestamp.optional(),
+      auditPublished: z.literal(true).optional(),
     }),
-    z.strictObject({ state: z.literal("done"), operationId: id, undoneAt: timestamp }),
+    z.strictObject({ state: z.literal("done"), operationId: id, undoneAt: timestamp, cleanupPending }),
   ]).optional(),
 }).refine(validPublication);
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
@@ -125,7 +130,10 @@ export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export function undoVerdict(row: DecisionRecord, facts: UndoFacts, now: number): UndoVerdict {
   const closed = { until: null, reason: null, preview: null };
-  if (row.undo?.state === "done" || facts.reopenedAt !== null) return { ...closed, state: "done", message: "Already undone." };
+  if (row.undo?.state === "done" || facts.reopenedAt !== null) return {
+    ...closed, state: "done", message: row.undo?.cleanupPending
+      ? `Decision undone. Run cleanup is pending. ${row.undo.cleanupPending.failures.join(" ")}` : "Already undone.",
+  };
   if (row.outcome !== "decided" || row.effect.kind === "none") return { ...closed, state: "none", message: null };
   if (facts.pending || row.undo?.state === "doing") return {
     ...closed, state: "pending-not-reopened", message: row.point === "uicheck"

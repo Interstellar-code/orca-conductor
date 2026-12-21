@@ -122,6 +122,21 @@ export function ownsDecisionTerminal(store: Store, binding: StopBinding, target:
 }
 
 type Journal = Extract<DecisionRecord["undo"], { state: "doing" }>;
+const CLEANUP_DELAY_MS = 60_000;
+const CLEANUP_ATTEMPTS = 3;
+
+function cleanupDue(intent: Journal, now: number) {
+  return intent.step === "cleanup" && (!intent.nextCleanupAt || Date.parse(intent.nextCleanupAt) <= now);
+}
+
+function cleanupWarnings(row: DecisionRecord, failures: string[]) {
+  return failures.map(failure => {
+    let warning = "Cleanup could not be verified.";
+    buildJevRequest({ projectId: row.projectId, point: row.point, repoRoot: "", choices: [row.point], fields: {}, text: failure },
+      undefined, inspected => { warning = inspected.slice(0, 300); });
+    return warning;
+  });
+}
 type Cleanup = { workspaceId: string | null; worktreePath: string | null; failures: string[] };
 export type UndoResult =
   | { kind: "ok" | "pending-not-reopened" | "expired" | "done" | "stale" | "not-undoable" | "unreadable" | "busy" | "worker-error"; message: string }
@@ -563,13 +578,45 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     }
   }
 
+  async function cleanupResult(row: DecisionRecord, path?: string | null): Promise<UndoResult> {
+    const warning = row.undo?.cleanupPending;
+    if (!warning) return ok;
+    const runId = row.effect.kind !== "none" && row.effect.startedRunId;
+    if (path === undefined && runId && runStore) {
+      const run = runStore.get(runId) ?? await runStore.readArchived(runId);
+      const stop = run?.decisionStop;
+      if (stop?.decisionId === row.id && stop.operationId === row.undo?.operationId) path = stop.binding?.worktreePath;
+    }
+    return { kind: "ok-with-cleanup-pending", message: "Decision undone. Run cleanup is pending.",
+      ...warning, worktreePath: path ?? null };
+  }
+
+  async function releaseStop(row: DecisionRecord, intent: Journal) {
+    if (!intent.stopRunId) return;
+    if (!runStore) throw new Error("Missing stop store.");
+    const id = intent.stopRunId;
+    const failures = intent.cleanupPending?.failures;
+    const phase = failures ? "residual" : "complete";
+    const run = runStore.get(id) ?? await runStore.readArchived(id);
+    const stop = run?.decisionStop;
+    if (!stop || stop.operationId !== intent.operationId || stop.decisionId !== row.id || run?.status !== "closed") {
+      throw new Error("Missing confirmed stop.");
+    }
+    if (stop.phase === phase) return;
+    if (stop.phase !== "closed") throw new Error("Stop not ready for settlement.");
+    const saved = await runStore.mutate(id, current => current.decisionStop === stop
+      ? { ...current, decisionStop: { ...stop, phase, failures } } : current, { trace: false });
+    if (saved.decisionStop?.phase !== phase) throw new Error("Stop settlement changed.");
+  }
+
   async function admit(initial: DecisionRecord, input: UndoInput): Promise<UndoResult | DecisionRecord> {
     return locked(initial, async ctx => {
       const { records, facts } = await snapshot(initial.projectId, initial.id);
       const row = records.find(r => r.id === initial.id);
       if (!row) return gone;
       const { operationId, expectedRevision } = input;
-      if (row.undo?.state === "done") return row.undo.operationId === operationId ? ok : { kind: "done", message: "Already undone." };
+      if (row.undo?.state === "done") return row.undo.operationId === operationId
+        ? cleanupResult(row) : { kind: "done", message: "Already undone." };
       if (row.undo) {
         if (row.undo.operationId !== operationId) return busy;
         if (!row.undo.undoneAt && (row.point !== "uicheck" || row.itemId) && !deps.reopenAtPoint) return workerError;
@@ -623,10 +670,11 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     if ("kind" in admitted) return admitted;
     let row = admitted;
     if (row.undo?.state !== "doing" || !row.undo.visitAt || row.effect.kind === "none") return unreadable;
-    const intent: Journal = row.undo;
+    let intent: Journal = row.undo;
+    const effect = row.effect;
     const { operationId } = input;
     const visitAt = row.undo.visitAt;
-    let cleanup: Cleanup | undefined;
+    let worktreePath: string | null | undefined;
     if (!intent.undoneAt && row.point === "uicheck") {
       if (!ui || !row.runId) return unreadable;
       try {
@@ -636,7 +684,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         return pending;
       }
     }
-    if (intent.stopRunId && (!intent.undoneAt || intent.step === "cleanup")) {
+    if (intent.stopRunId && (intent.step === "admitted" || cleanupDue(intent, clock()))) {
       const run = runStore?.get(intent.stopRunId);
       if (!deps.endRun || !run || run.leadAgentId !== intent.leadId || run.workspaceId !== intent.workspaceId) return unreadable;
       const result = await deps.endRun(run.id, { reason: "jev-undone", operationId });
@@ -644,10 +692,20 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       if (result.confirmed !== true || stopped?.phase !== "closed" || stopped.operationId !== operationId || stopped.decisionId !== row.id) {
         return { kind: "pending-not-reopened", message: "Undo pending: waiting for the run to stop." };
       }
-      if (result.failures.length) cleanup = result;
+      worktreePath = result.worktreePath;
+      if (result.failures.length || intent.step === "cleanup") {
+        const { cleanupPending, nextCleanupAt, ...base } = intent;
+        const cleanupAttempts = (intent.cleanupAttempts ?? (intent.step === "cleanup" ? 1 : 0)) + 1;
+        const retry = result.failures.length > 0 && cleanupAttempts < CLEANUP_ATTEMPTS;
+        intent = { ...base, cleanupAttempts, step: retry ? "cleanup" : "audit",
+          ...(retry && { nextCleanupAt: new Date(clock() + CLEANUP_DELAY_MS).toISOString() }),
+          ...(result.failures.length && { cleanupPending: { workspaceId: result.workspaceId, failures: cleanupWarnings(row, result.failures) } }),
+        };
+        // A successful retry or exhaustion must be durable before releasing the run for archive.
+        row = await journal(row, intent);
+      }
     }
     if (!intent.undoneAt) {
-      const effect = row.effect;
       row = await locked(row, async ctx => {
         const { records, facts } = await snapshot(row.projectId, row.id);
         const current = records.find(r => r.id === row.id);
@@ -673,29 +731,28 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         const undoneAt = decisionRecordSchema.shape.at.parse(effect.kind === "uicheck"
           ? runStore?.get(row.runId!)?.uiLedger?.resolutions.find(r => r.decisionId === row.id && r.undone === operationId)?.undoneAt
           : reopenedAt);
-        return journal(current, { ...intent, step: cleanup ? "cleanup" : "audit", undoneAt });
+        return journal(current, { ...intent, step: intent.cleanupPending ? intent.step : "audit", undoneAt });
       });
     }
     if (row.undo?.state !== "doing" || !row.undo.undoneAt || !deps.audit) return unreadable;
     const { undoneAt } = row.undo;
+    intent = row.undo;
     try {
-      await deps.audit.recordOnce(`jev-undone:${row.id}`, {
-        projectId: row.projectId, itemId: row.itemId, runId: row.runId, kind: "decision", actor: "user", action: "jev-undone",
-        text: `You undid ${row.pointLabel}`, data: { decisionId: row.id, operationId },
-      }, undoneAt);
-      if (!cleanup) {
-        if (intent.stopRunId && runStore) {
-          await runStore.mutate(intent.stopRunId, current => current.decisionStop?.operationId === operationId
-            && current.decisionStop.phase === "closed" ? { ...current, decisionStop: { ...current.decisionStop, phase: "complete" } } : current,
-          { trace: false });
-        }
-        await journal(row, { state: "done", operationId, undoneAt });
+      if (!intent.auditPublished) {
+        await deps.audit.recordOnce(`jev-undone:${row.id}`, {
+          projectId: row.projectId, itemId: row.itemId, runId: row.runId, kind: "decision", actor: "user", action: "jev-undone",
+          text: `You undid ${row.pointLabel}`, data: { decisionId: row.id, operationId },
+        }, undoneAt);
+        if (intent.step === "cleanup") await journal(row, { ...intent, auditPublished: true });
+      }
+      if (intent.step === "audit") {
+        await releaseStop(row, intent);
+        await journal(row, { state: "done", operationId, undoneAt, cleanupPending: intent.cleanupPending });
       }
     } catch {
-      deps.log?.(`Undo audit pending for ${row.id}.`);
+      deps.log?.(`Undo audit or settlement pending for ${row.id}.`);
     }
-    return cleanup ? { kind: "ok-with-cleanup-pending", message: "Decision undone. Run cleanup is pending.",
-      workspaceId: cleanup.workspaceId, worktreePath: cleanup.worktreePath, failures: cleanup.failures } : ok;
+    return cleanupResult(row, worktreePath);
   }
 
   async function uniqueRecord(decisionId: string) {
@@ -755,12 +812,13 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       try {
         const records = await load(id, path(id));
         for (const row of records) {
+          if (row.undo?.state === "doing" && row.undo.auditPublished && row.undo.step === "cleanup" && !cleanupDue(row.undo, clock())) continue;
           const source = row.runId ? runStore?.get(row.runId)?.uiLedger?.undo : undefined;
           const operationId = row.undo?.state === "doing" ? row.undo.operationId
             : source?.managed && source.decisionId === row.id ? source.operationId : undefined;
           if (!operationId) continue;
           const result = await undo({ decisionId: row.id, expectedRevision: row.revision, operationId }, row);
-          if (result.kind !== "ok") deps.log?.(`Decision recovery for ${row.id}: ${result.kind}.`);
+          if (result.kind !== "ok" && result.kind !== "ok-with-cleanup-pending") deps.log?.(`Decision recovery for ${row.id}: ${result.kind}.`);
         }
       } catch (error) {
         deps.log?.(`Decision recovery failed for ${id}.`);
