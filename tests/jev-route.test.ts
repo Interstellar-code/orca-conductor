@@ -11,7 +11,7 @@ import { createDecisionEffects } from "../src/worker/decision-effects";
 import { createDecisionLog } from "../src/worker/decision-log";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
-import type { GithubIssue } from "../src/worker/github";
+import { GithubError, type GithubIssue } from "../src/worker/github";
 import { IntakeService } from "../src/worker/intake";
 import { IntakeStore } from "../src/worker/intake-store";
 import { IntakeSweep, intakeRoutingReceipt } from "../src/worker/intake-sweep";
@@ -45,7 +45,7 @@ function setup() {
   const settings = defaultFactorySettings();
   settings.jev = { enabled: true, model: "jev-latest" };
   const effects = createDecisionEffects();
-  const log = createDecisionLog({ stateRoot: root, clock: now, writer, audit: writer, items, onChange: vi.fn(),
+  const log = createDecisionLog({ stateRoot: root, clock: now, writer, audit: writer, items, onChange: vi.fn(), projects: async () => [projectId],
     transition: fn => items.withFlowLock(fn), reopenAtPoint: effects.reopenAtPoint,
     receipts: { pending: id => items.pendingDecisions(id), complete: (id, key) => items.completeDecision(id, key) } });
   const ask = vi.fn(async (q: JevQuestion): Promise<JevResult> => ({ kind: "answer", score: 0.9, choice: q.point === "route" ? "support/tri" : "#2" }));
@@ -58,10 +58,11 @@ function setup() {
   const remote = new Map([issue(1), issue(2, "Broken queue"), issue(3)].map(row => [row.number, row]));
   const closeDuplicate = vi.fn(async (number: number) => { remote.get(number)!.state = "closed"; });
   const addComment = vi.fn(async () => {});
+  const getIssue = vi.fn(async (n: number) => remote.get(n) ?? null);
   const store = new IntakeStore(dir);
   const intake = new IntakeService({ items, store, writer, clock, isPaused: async () => ({ ok: true, paused: false, since: null, resume: null }),
     resolveProject: async () => ({ projectId, projectName: "Acme", projectPath: root }), github: () => ({
-      listIssues: async () => [remote.get(3)!], getIssue: async n => remote.get(n) ?? null,
+      listIssues: async () => [remote.get(3)!], getIssue,
       findIssuesByMarkers: async () => new Map(), ensureLabel: vi.fn(), addLabel: vi.fn(), createIssue: vi.fn(),
       listComments: async () => [], addComment, closeDuplicate,
     }) });
@@ -77,7 +78,7 @@ function setup() {
     const itemId = result.claimed[0].itemId;
     return { itemId, operationId: "owner", expectedRevision: (await items.routeSnapshot(itemId))!.revision };
   }
-  return { ask, settings, log, items, events, create, route, routing, remote, closeDuplicate, addComment, sweep, store, claim,
+  return { ask, settings, log, items, events, create, route, routing, remote, closeDuplicate, addComment, getIssue, sweep, store, claim,
     answer: duplicateOwner(items, intake, routing, writer, clock) };
 }
 
@@ -138,9 +139,121 @@ it("finishes a low-score duplicate claim without applying a Jev action and relea
   expect(await f.log.read(projectId)).toMatchObject([{ outcome: "sent-to-you", effect: { kind: "none" } }]);
   expect(await f.store.listClaims(projectId)).toEqual([]);
   expect(await f.sweep.run({ projectId })).toMatchObject({ claimed: [], routed: 0 });
+  f.settings.jev!.enabled = false;
   await f.answer({ ...input, answer: "not-a-duplicate" });
-  expect((await f.items.get(input.itemId))?.visits).toHaveLength(1);
+  const released = await f.items.get(input.itemId);
+  expect(released?.visits).toHaveLength(1);
+  expect(released?.route?.jev ?? null).toBeNull();
   expect(f.closeDuplicate).not.toHaveBeenCalled();
+});
+
+it("records a sure duplicate hold and Undo reopens the duplicate review", async () => {
+  const f = setup();
+  const { itemId } = await f.claim();
+  const [record] = await f.log.read(projectId);
+  expect(record).toMatchObject({ point: "dupe", outcome: "decided", effect: { kind: "dupe" } });
+  expect(await f.items.get(itemId)).toMatchObject({ status: "needs", duplicate: { decisionId: record.id, candidates: ["#1", "#2"] } });
+  expect(await f.log.undo({ decisionId: record.id, expectedRevision: record.revision, operationId: "undo-dupe" }, projectId))
+    .toMatchObject({ kind: "ok" });
+  expect(await f.items.get(itemId)).toMatchObject({ status: "needs", flow: { awaiting: { code: "duplicate-suspected", token: "undo-dupe" } },
+    duplicate: { decisionId: record.id, candidates: ["#1", "#2"] } });
+  expect(f.closeDuplicate).not.toHaveBeenCalled();
+});
+
+it("records a sure distinct answer without an undoable effect", async () => {
+  const f = setup();
+  f.ask.mockResolvedValueOnce({ kind: "answer", choice: "none", score: 1 });
+  const { itemId } = await f.claim();
+  const [record] = await f.log.read(projectId);
+  expect(record).toMatchObject({ point: "dupe", outcome: "advice", answer: "none", effect: { kind: "none" } });
+  expect(await f.log.undoFor(record.id)).toMatchObject({ state: "none" });
+  expect(await f.log.undo({ decisionId: record.id, expectedRevision: record.revision, operationId: "undo-none" }, projectId))
+    .toMatchObject({ kind: "not-undoable" });
+  expect((await f.items.get(itemId))?.visits).toHaveLength(1);
+});
+
+it("does not undo a route while its visit has a run", async () => {
+  const f = setup();
+  const { id } = await f.create();
+  await f.route(id);
+  const [record] = await f.log.read(projectId);
+  await f.items.attachRun(id, "RDEADBEEF", at);
+  expect(await f.log.undo({ decisionId: record.id, expectedRevision: record.revision, operationId: "undo-live" }, projectId))
+    .toMatchObject({ kind: "final" });
+  expect(await f.items.get(id)).toMatchObject({ visits: [{ runId: "RDEADBEEF" }] });
+});
+
+it.each([0, 13])("records an unavailable route without calling the model for %i targets", async count => {
+  const f = setup();
+  const flows = join(root, ".conductor", "workstreams");
+  await rm(join(flows, "support.flow.json"));
+  const flow = FLOW_PRESETS.find(p => p.id === "support")!.flow;
+  for (let n = 0; n < count; n++) await writeFile(join(flows, `support${n}.flow.json`), JSON.stringify(flow));
+  const { id } = await f.create();
+  const receipt = await f.route(id);
+  expect(receipt.acknowledged).toBe(true);
+  expect(f.ask).not.toHaveBeenCalled();
+  expect(await f.log.read(projectId)).toMatchObject([{ point: "route", outcome: "no-answer", reason: "no-input", effect: { kind: "none" } }]);
+});
+
+it("allows a new owner close after GitHub definitively rejected the comment", async () => {
+  const f = setup();
+  const input = { ...await f.claim(), answer: "duplicate" as const, ofRef: "#2" };
+  f.addComment.mockRejectedValueOnce(new GithubError("rejected", "comment rejected"));
+  await expect(f.answer(input)).rejects.toThrow("comment rejected");
+  expect(f.closeDuplicate).not.toHaveBeenCalled();
+  expect(await f.store.duplicateCloseState(repository, 3)).toBeNull();
+  const restart = setup();
+  const latest = (await restart.items.routeSnapshot(input.itemId))!;
+  await expect(restart.answer({ ...input, operationId: "retry", expectedRevision: latest.revision })).resolves.toEqual({ ok: true });
+  expect(restart.addComment).toHaveBeenCalledTimes(1);
+  expect(restart.closeDuplicate).toHaveBeenCalledTimes(1);
+  expect(await restart.items.get(input.itemId)).toMatchObject({ status: "ended", duplicate: { review: { phase: "closed" } } });
+});
+
+it("does not dispatch a duplicate close after the review revision changes", async () => {
+  const f = setup();
+  const input = { ...await f.claim(), answer: "duplicate" as const, ofRef: "#2" };
+  const getIssue = f.getIssue.getMockImplementation()!;
+  f.getIssue.mockImplementationOnce(async n => {
+    await f.items.setStatus(input.itemId, "open", at);
+    return getIssue(n);
+  });
+  await expect(f.answer(input)).rejects.toThrow();
+  expect(f.addComment).not.toHaveBeenCalled();
+  expect(f.closeDuplicate).not.toHaveBeenCalled();
+});
+
+it.each(["duplicate", "not-a-duplicate"] as const)("allows fresh %s when a crash reserved the item before a GitHub write", async next => {
+  const f = setup();
+  const input = { ...await f.claim(), answer: "duplicate" as const, ofRef: "#2" };
+  const snapshot = (await f.items.routeSnapshot(input.itemId))!;
+  const { itemId, ...answer } = input;
+  await f.items.setFlowState(itemId, snapshot.item.flow!, "needs", at, {
+    expectedRevision: snapshot.revision,
+    duplicate: { ...snapshot.item.duplicate!, review: { ...answer, phase: "reserved" } },
+  });
+  const restart = setup();
+  const latest = (await restart.items.routeSnapshot(itemId))!;
+  await expect(restart.answer({ itemId, operationId: "recover", expectedRevision: latest.revision, answer: next,
+    ...(next === "duplicate" && { ofRef: "#2" }) })).resolves.toEqual({ ok: true });
+  const closes = next === "duplicate";
+  expect(restart.addComment).toHaveBeenCalledTimes(closes ? 1 : 0);
+  expect(restart.closeDuplicate).toHaveBeenCalledTimes(closes ? 1 : 0);
+  expect(await restart.items.get(itemId)).toMatchObject({ duplicate: { review: { phase: closes ? "closed" : "released" } } });
+});
+
+it("commits one confirmed close across a concurrent item revision bump", async () => {
+  const f = setup();
+  const input = { ...await f.claim(), answer: "duplicate" as const, ofRef: "#2" };
+  f.closeDuplicate.mockImplementationOnce(async number => {
+    f.remote.get(number)!.state = "closed";
+    await f.items.setStatus(input.itemId, "open", at);
+  });
+  await expect(f.answer(input)).resolves.toEqual({ ok: true });
+  await expect(f.answer(input)).resolves.toEqual({ ok: true });
+  expect(f.closeDuplicate).toHaveBeenCalledOnce();
+  expect(await f.items.get(input.itemId)).toMatchObject({ status: "ended", duplicate: { review: { phase: "closed" } } });
 });
 
 it.each([false, true])("closes a non-first candidate only on owner confirmation, lost reply=%s", async lost => {
@@ -159,8 +272,15 @@ it.each([false, true])("closes a non-first candidate only on owner confirmation,
   expect(f.addComment).toHaveBeenCalledExactlyOnceWith(3, expect.stringContaining("Duplicate of #2"));
   expect(f.closeDuplicate).toHaveBeenCalledExactlyOnceWith(3);
   const restart = setup();
-  if (lost) await expect(restart.answer(input)).rejects.toThrow("not confirmed");
-  else await expect(restart.answer(input)).resolves.toEqual({ ok: true });
+  if (lost) {
+    await expect(restart.answer(input)).rejects.toThrow();
+    const latest = (await restart.items.routeSnapshot(input.itemId))!;
+    await expect(restart.answer({ itemId: input.itemId, expectedRevision: latest.revision, operationId: "new",
+      answer: "not-a-duplicate" })).rejects.toThrow();
+    restart.remote.get(3)!.state = "closed";
+  }
+  await expect(restart.answer(input)).resolves.toEqual({ ok: true });
+  expect(await restart.items.get(input.itemId)).toMatchObject({ status: "ended", duplicate: { review: { phase: "closed" } } });
   expect(restart.addComment).not.toHaveBeenCalled();
   expect(restart.closeDuplicate).not.toHaveBeenCalled();
 });

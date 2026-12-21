@@ -52,13 +52,17 @@ async function fixture() {
   const live = async () => true;
   const askDecision = createAskDecision({ settings: () => settings, resolvePoint, now, model: { ask }, status: async () => ({ mode: "on" }),
     byDecisionId: async (_, id) => rows.find(r => r.decisionId === id) ?? null, log: vi.fn() });
-  const hook = createStuckDecision({ store, items, record, effects, live, settings: async () => project, now, askDecision });
+  const readSettings = vi.fn(async () => project);
+  const isLive = vi.fn(live);
+  let time = now();
+  const hook = createStuckDecision({ store, items, record, effects, live: isLive, settings: readSettings, now: () => time, askDecision });
   const hit: LimitHit = { role: "member", agent: "claude", model: "haiku", sessionId: "m", projectId, runId, memberRole: "builder",
     source: "screen", workspaceId: "w", scope: "model", matcherId: null, quote: null, key: "claude:haiku", since: at, expiresAt: at,
     resetsAt: null, firstForKey: true };
   const appendEvent = vi.fn();
+  const limited = vi.fn((agent: string) => agent === "omp" ? { since: at, resetsAt: null } : null);
   const decide = () => hook(runId, hit, { settings: async () => ({ ok: true, settings }), appendEvent,
-    isLimited: agent => agent === "omp" ? { since: at, resetsAt: null } : null }, { roleFallbackOf: () => undefined, triedFallbacks: () => [] });
+    isLimited: limited }, { roleFallbackOf: () => undefined, triedFallbacks: () => [] });
   const advice = createCardAdvice({ items, live, record, askDecision, project: async () => project, clock: () => at, log: vi.fn(),
     retryModels: { limitedLead: async () => undefined, recommend: async () => ({ next: { agent: "codex", model: "fast", effort: null }, why: null }) } });
   async function park(block: string, escalation?: "out-of-credits" | "rework-limit") {
@@ -70,7 +74,8 @@ async function fixture() {
     await items.setFlowState(item.id, flow, escalation ? "escalated" : "needs", at, { openVisit: { workstream, stage: block }, expectedRevision: 0 });
     return item.id;
   }
-  return { store, ask, rows, decide, appendEvent, settings, hit, advice, items, park, effects, current: () => store.get(runId)! };
+  return { store, ask, rows, decide, appendEvent, settings, hit, advice, items, park, effects,
+    readSettings, isLive, limited, advanceTime: (ms: number) => { time += ms; }, current: () => store.get(runId)! };
 }
 
 it("selects only eligible entries before the configured ask policy and scopes swap events to both endpoints", async () => {
@@ -110,6 +115,48 @@ it.each([{ ...answer, choice: "wait" }, { ...answer, choice: "switch:2" }, { ...
   expect(f.current().swaps).toMatchObject([{ outcome: "asked", to: null }]);
   expect(f.rows[0]).toMatchObject({ fallback: "escalate", effect: { kind: "none" } });
 });
+
+it("lets the M5 limit policy run when disabled Jev settings cannot be read", async () => {
+  const f = await fixture();
+  f.settings.jev!.enabled = false;
+  f.readSettings.mockRejectedValue(new Error("Cannot read factory settings"));
+  expect(await f.decide()).toBe(false);
+  expect(f.ask).not.toHaveBeenCalled();
+  expect(f.rows).toEqual([]);
+  expect(f.current().swaps ?? []).toEqual([]);
+});
+
+it.each(["off", "disconnected", "model-limited", "expired-reset", "member-retired"] as const)(
+  "does not swallow the limit hit when %s changes during the model request", async change => {
+    const f = await fixture();
+    f.hit.resetsAt = new Date(now() + 60_000).toISOString();
+    f.ask.mockImplementationOnce(async () => {
+      if (change === "off") f.settings.jev!.enabled = false;
+      if (change === "disconnected") f.isLive.mockResolvedValue(false);
+      if (change === "model-limited") f.limited.mockReturnValue({ since: at, resetsAt: null });
+      if (change === "expired-reset") {
+        f.advanceTime(60_000);
+        return { ...answer, choice: "wait" };
+      }
+      if (change === "member-retired") await f.store.mutate(runId, current => ({
+        ...current, members: current.members.map(member => ({ ...member, retired: true })),
+      }));
+      return answer;
+    });
+    const ownerFallback = change === "model-limited" || change === "expired-reset";
+    expect(await f.decide()).toBe(ownerFallback);
+    expect(f.ask).toHaveBeenCalledOnce();
+    expect(f.rows).toEqual([]);
+    const swaps = f.current().swaps ?? [];
+    if (ownerFallback) {
+      expect(swaps).toMatchObject([{ outcome: "asked", to: null, fromAgentId: "m" }]);
+      expect(swaps[0]).not.toHaveProperty("decisionId");
+      expect(f.current().posts).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining("Escalated to the owner") })]));
+    } else expect(swaps).toEqual([]);
+    expect(f.current().limitWait ?? []).toEqual([]);
+    expect(f.appendEvent).not.toHaveBeenCalled();
+  },
+);
 
 it("waits only for an identified reset with work left", async () => {
   const f = await fixture();

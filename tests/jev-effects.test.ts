@@ -25,7 +25,7 @@ const visitAt = "2026-03-08T07:00:00.000Z";
 const runId = "RDEADBEEF";
 const projectId = "repo";
 const block = "qa", workstream = "development";
-const cases: { effect: Exclude<DecisionEffect, { kind: "none" }>; answer: string; question?: EngineQuestion }[] = [];
+const cases: { effect: Exclude<DecisionEffect, { kind: "none" }>; answer: string; question?: EngineQuestion; live?: boolean }[] = [];
 const base = { visitId: "visit", afterId: "answer", revision: 2, startedRunId: null };
 const stage = { workstream, block };
 const plans = ["docs/plans/a.md", "docs/plans/b.md"];
@@ -33,6 +33,8 @@ const docs = { files: ["docs/setup.md"], baseRevision: "base", headRevision: "he
 cases.push(
   { answer: "development/qa", effect: { ...base, kind: "route", before: { target: null } } },
   { answer: "#2", effect: { ...base, kind: "dupe", before: { candidateIds: ["#2", "#7"] } } },
+  { answer: "development/qa", live: true, effect: { ...base, kind: "route", before: { target: null } } },
+  { answer: "#2", live: true, effect: { ...base, kind: "dupe", before: { candidateIds: ["#2", "#7"] } } },
   { answer: plans[0], effect: { ...base, kind: "plancheck", before: { ...stage, candidates: plans, importedPlan: null } },
     question: { point: "plancheck", plans } },
   { answer: "pass", effect: { ...base, kind: "exit", before: { ...stage, stageRunId: runId } },
@@ -45,7 +47,7 @@ cases.push(
   { answer: "wait", effect: { ...base, kind: "stuck", before: { role: "lead", agentId: "lead", model: "fast", escalationId: "limit" } } },
 );
 
-it.each(cases)("durably reopens $effect.kind once from its applied snapshot", async ({ effect, answer, question }) => {
+it.each(cases)("honors $effect.kind Undo on restart (live: $live)", async ({ effect, answer, question, live }) => {
   const root = await mkdtemp(join(tmpdir(), "jev-effects-"));
   onTestFinished(() => rm(root, { force: true, recursive: true }));
   const dir = join(root, "ns");
@@ -96,13 +98,14 @@ it.each(cases)("durably reopens $effect.kind once from its applied snapshot", as
   await store.create(run);
   if (question) await items.setFlowState(item.id, { ...flow, pendingEffect: { type: "ask-decision", id: active.id, visit: active.visit,
     question, binding: "policy" } }, "working", at);
-  await items.setFlowState(item.id, { ...flow, pendingEffect: { ...active, started: true },
-    awaiting: { kind: "stage-run", code: "stage-run", runId, at, reason: "QA" } }, "working", at, {
-    expectedRevision: question ? 1 : 0, openVisit: { workstream, stage: block, runId },
+  const attached = live || (point !== "route" && point !== "dupe");
+  await items.setFlowState(item.id, attached ? { ...flow, pendingEffect: { ...active, started: true },
+    awaiting: { kind: "stage-run", code: "stage-run", runId, at, reason: "QA" } } : flow, "working", at, {
+    expectedRevision: question ? 1 : 0, openVisit: { workstream, stage: block, runId: attached ? runId : null },
     ...(point === "route" && { route: { source: "jev" as const, score: 0.9, decisionId, jev: { answer, score: 0.9, threshold: 0.85 } } }),
     ...(point === "dupe" && { duplicate: { candidates: ["#2", "#7"], decisionId } }),
     decision: run.decisionReceipts ? undefined : receipt,
-    launch: { effectId: active.id, visit: active.visit, at, receipt: { kind: "stage", leadId: "lead", workspacePath: root, runId } },
+    ...(attached && { launch: { effectId: active.id, visit: active.visit, at, receipt: { kind: "stage", leadId: "lead", workspacePath: root, runId } } }),
   });
   const restarted = new Store(dir);
   await restarted.load();
@@ -114,6 +117,15 @@ it.each(cases)("durably reopens $effect.kind once from its applied snapshot", as
   const applied = record.effect;
   if (applied.kind === "none") throw new Error("Lost effect");
   const reopen = () => items.withFlowLock(save => registry.reopenAtPoint(applied, { record, operationId: "undo", visitAt, save, run: restarted.get(runId) }));
+  if (live) {
+    const before = await items.get(item.id);
+    const activeRun = restarted.get(runId);
+    expect(activeRun?.status).toBe("active");
+    await expect(reopen()).rejects.toThrow("Routing subject changed");
+    expect(await items.get(item.id)).toEqual(before);
+    expect(restarted.get(runId)).toEqual(activeRun);
+    return;
+  }
   await reopen();
   const reopened = await items.get(item.id);
   const current = restarted.get(runId)!;

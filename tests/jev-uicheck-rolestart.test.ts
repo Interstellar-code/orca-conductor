@@ -66,8 +66,9 @@ it("opens a role once and retains the receipt across restart", async () => {
   expect(f.ask).toHaveBeenCalledTimes(1);
 });
 
-it("requires both a board change and one minute between negative decisions, stopping at five", async () => {
+it.each(["team-lead", "hold"] as const)("requires a board change and one minute, then applies the %s fallback after five", async fallback => {
   const f = await fixture();
+  f.settings.decisions.rolestart = { fallback };
   f.ask.mockResolvedValue({ ...answer, choice: "not-yet" });
   await f.tick();
   await f.restart();
@@ -82,8 +83,15 @@ it("requires both a board change and one minute between negative decisions, stop
   expect(f.ask).toHaveBeenCalledTimes(2);
   for (let n = 0; n < 5; n++) { await f.changeBoard(); f.advanceTime(60_000); await f.tick(); }
   expect(f.ask).toHaveBeenCalledTimes(5);
-  expect(roleGate(f.current(), "qa").state).toBe("waiting");
+  expect(f.current().startChecks?.qa).toMatchObject({ state: "unclear", jev: { state: "settled", tries: 5 } });
+  expect(roleGate(f.current(), "qa", { fallback }).state).toBe(fallback === "hold" ? "waiting" : "lead-decides");
+  expect(f.current().posts.filter(post => post.text.includes(fallback === "hold" ? "role is held" : "team lead decides"))).toHaveLength(1);
   expect(f.current().decisionReceipts?.map(row => row.commitSequence)).toEqual([1, 2, 3, 4, 5]);
+  await f.restart();
+  await f.changeBoard();
+  f.advanceTime(60_000);
+  await f.tick();
+  expect(f.ask).toHaveBeenCalledTimes(5);
 });
 
 it.each([0, 7])("does not ask after a definite command exit %i", async code => {

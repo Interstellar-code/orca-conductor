@@ -45,6 +45,19 @@ it("skips connection, key and receipt access for disabled, rules, point off and 
   expect(f.byDecisionId).not.toHaveBeenCalled();
 });
 
+it.each(["missing", "unreadable"])("uses the M5 rule and fallback without asking when settings are %s", async failure => {
+  const f = setup();
+  const decide = createAskDecision({ ...f.deps, settings: async () => {
+    if (failure === "unreadable") throw new Error("Cannot read project settings");
+    return undefined;
+  } });
+  expect(await decide(request)).toMatchObject({ asked: false, mode: "off", outcome: "fallback", fallback: "send-to-owner" });
+  expect(await decide({ ...request, rule: { answer: "pass" } })).toMatchObject({ asked: false, mode: "off", outcome: "rule", answer: "pass" });
+  expect(f.status).not.toHaveBeenCalled();
+  expect(f.byDecisionId).not.toHaveBeenCalled();
+  expect(f.ask).not.toHaveBeenCalled();
+});
+
 it("uses F22.1 dispatch and lets the rule core decide; bad input stays local", async () => {
   const f = setup();
   const dispatch = vi.fn(async () => answer);
@@ -55,11 +68,11 @@ it("uses F22.1 dispatch and lets the rule core decide; bad input stays local", a
   expect(dispatch).not.toHaveBeenCalled();
   expect(await ask(request)).toMatchObject({ asked: true, outcome: "jev-decided", score: 0.9, answer: "pass" });
   f.settings.decisions.uicheck = { threshold: 0.95 };
-  expect(await f.decide(request)).toMatchObject({ outcome: "below-threshold", advice: "pass", note: answer.note });
+  expect(await f.decide({ ...request, key: "run:task:2:0" })).toMatchObject({ outcome: "below-threshold", advice: "pass", note: answer.note });
   f.settings.decisions.uicheck = { mode: "advise" };
-  expect(await f.decide(request)).toMatchObject({ outcome: "advised", advice: "pass", answer: null });
+  expect(await f.decide({ ...request, key: "run:task:3:0" })).toMatchObject({ outcome: "advised", advice: "pass", answer: null });
   f.ask.mockRejectedValueOnce(new Error("untrusted"));
-  expect(await f.decide(request)).toMatchObject({ outcome: "unavailable", reason: "unreachable", fallback: "send-to-owner" });
+  expect(await f.decide({ ...request, key: "run:task:4:0" })).toMatchObject({ outcome: "unavailable", reason: "unreachable", fallback: "send-to-owner" });
   expect(f.log).toHaveBeenCalledWith("Jev model call failed.");
 });
 
@@ -76,6 +89,27 @@ it("shares a promise and admits only three distinct ids before a slot is freed",
   await vi.waitFor(() => expect(unblock).toHaveLength(3));
   unblock.forEach(release => release());
   expect((await Promise.all(others)).map(d => d.decisionId)).toEqual(["uicheck:run:task:2:0", "uicheck:run:task:3:0", "uicheck:run:task:4:0"]);
+});
+
+it("does not reask a settled flight before caller publication, and isolates equal IDs by project", async () => {
+  const f = setup();
+  const first = await f.decide(request);
+  expect(first).toMatchObject({ outcome: "jev-decided", answer: "pass" });
+  expect(f.byDecisionId).toHaveBeenCalledWith(request.projectId, first.decisionId);
+  f.ask.mockResolvedValue({ ...answer, choice: "send-back" });
+  expect(await f.decide(request)).toMatchObject({ decisionId: first.decisionId, outcome: "jev-decided", answer: "pass" });
+  expect(f.ask).toHaveBeenCalledOnce();
+  expect(await f.decide({ ...request, projectId: "another" })).toMatchObject({
+    decisionId: first.decisionId, outcome: "jev-decided", answer: "send-back",
+  });
+  expect(f.ask).toHaveBeenCalledTimes(2);
+  f.status.mockClear();
+  f.byDecisionId.mockClear();
+  f.settings.jev!.model = "rules";
+  expect(await f.decide(request)).toMatchObject({ outcome: "fallback", asked: false, mode: "off" });
+  expect(f.status).not.toHaveBeenCalled();
+  expect(f.byDecisionId).not.toHaveBeenCalled();
+  expect(f.ask).toHaveBeenCalledTimes(2);
 });
 
 it("rejects a late answer after either the attempt or resolution generation changed", async () => {

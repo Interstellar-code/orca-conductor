@@ -942,13 +942,14 @@ it("does not write the startup skills cache after worker deactivation", async ()
   }
 });
 
-function enableStuck(settings: FactorySettings, items: WorkItems, choice: string) {
+function enableStuck(settings: FactorySettings, items: WorkItems, choice: string,
+  readSettings = async () => ({ settings, root })) {
   settings.jev = { enabled: true, model: "jev-latest" };
   settings.onLimit.policy = "ask";
   const ask = vi.fn(async () => ({ kind: "answer", score: 0.9, choice } as const));
   const record = vi.fn(async () => {});
   store.stuckDecision = createStuckDecision({ store, items, record, effects: createDecisionEffects(),
-    settings: async () => ({ settings, root }), live: async () => true, now: Date.now,
+    settings: readSettings, live: async () => true, now: Date.now,
     askDecision: createAskDecision({ settings: () => settings, resolvePoint, now: Date.now, model: { ask },
       status: async () => ({ mode: "on" }), byDecisionId: async () => null, log: vi.fn() }) });
   return { ask, record };
@@ -2015,6 +2016,29 @@ describe("member limit fallback", () => {
     await store.load();
     connect();
   }
+
+  it.each(["unreadable", "off", "rules", "stale-target"] as const)("handles member limits without applying Jev when %s", async state => {
+    const { runId, member } = await start({ projectId: "test-project" });
+    const { ask, record } = enableStuck(settings, new WorkItems(store.dir), "switch:1", async () => {
+      if (state === "unreadable") throw new Error("Cannot read factory settings");
+      return { settings, root };
+    });
+    if (state === "unreadable") badSettings = "Cannot read factory settings";
+    if (state === "off") settings.jev!.enabled = false;
+    if (state === "rules") settings.jev!.model = "rules";
+    if (state === "stale-target") ask.mockImplementationOnce(async () => {
+      limited.add("codex:gpt-5.5");
+      return { kind: "answer", score: 0.9, choice: "switch:1" };
+    });
+    await onMemberLimit(runId, hit(runId, member));
+    expect(ask).toHaveBeenCalledTimes(state === "stale-target" ? 1 : 0);
+    expect(record).not.toHaveBeenCalled();
+    const run = store.get(runId)!;
+    const [swap] = run.swaps ?? [];
+    expect(swap).toMatchObject({ fromAgentId: member, outcome: state === "unreadable" ? "exhausted" : "asked" });
+    expect(swap).not.toHaveProperty("decisionId");
+    expect(run.posts.some(post => post.text.includes("Escalated to the owner"))).toBe(state === "stale-target");
+  });
 
   it.each(["available", "limited", "removed"])("revalidates only Jev's second target after restart: %s", async state => {
     const { runId, member } = await start({ projectId: "test-project" });
@@ -5250,8 +5274,8 @@ describe("live workstream approval", () => {
           await vi.waitFor(() => expect(modelAsks()).toHaveLength(1), { interval: 5 });
           const waiting = await current();
           expect(notices(waiting)).toEqual([]);
-          expect(roleGate(waiting, "writer").state).not.toBe("open");
-          if (command) expect(waiting.startChecks?.writer).toMatchObject({ state: "unclear", jev: { state: "pending" } });
+          expect(roleGate(waiting, "writer").state).toBe("waiting");
+          expect(waiting.startChecks?.writer).toMatchObject({ state: "unclear", jev: { state: "pending" } });
         }
         deliver();
         const check = async () => {
