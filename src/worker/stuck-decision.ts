@@ -116,7 +116,7 @@ export function createStuckDecision(deps: RunDecisions & {
       before: { role, agentId: hit.sessionId, model: hit.model, escalationId: key } });
     if (mark && snapshot && !until && result.mode === "decide") {
       const revision = snapshot.revision + 1;
-      const decision = decisionReceipt({ projectId, point: "stuck", itemId: mark.itemId, runId: run?.id, revision,
+      const decision = decisionReceipt({ projectId, point: "stuck", itemId: mark.itemId, runId: run?.id ?? null, revision,
         commitSequence: revision, at }, result, effect(revision));
       await limits.leadLimited!(mark.itemId, { type: "lead-limited", leadId: hit.sessionId, runId: run?.id ?? null,
         visit: mark.visit, effectId: mark.effectId, successorRunId: mark.successorRunId, from, to: selected ?? null, at,
