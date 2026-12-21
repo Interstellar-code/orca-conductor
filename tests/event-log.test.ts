@@ -11,7 +11,7 @@ import { buildFactorySummary } from "../src/worker/factory-summary";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
-  return { ...actual, open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open), readFile: vi.fn(actual.readFile) };
 });
 
 const actual = await vi.importActual<typeof fs>("node:fs/promises");
@@ -64,6 +64,25 @@ describe("factory event log", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await actual.rm(dir, { recursive: true, force: true });
+  });
+
+  it("retries a failed Jev index read, shares one cold load and tracks backdated appends without rescanning", async () => {
+    await events.append(eventInput({ projectId: "a" }), NEXT_MONTH);
+    const reads = vi.mocked(fs.readFile);
+    reads.mockClear().mockRejectedValueOnce(new Error("history unavailable"));
+    await expect(events.hasJevDecisions("a")).rejects.toThrow("history unavailable");
+    expect(await Promise.all([events.hasJevDecisions("a"), events.hasJevDecisions("b"), events.hasJevDecisions()]))
+      .toEqual([false, false, false]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    await events.append(eventInput({ projectId: "a" }), T1);
+    expect(await events.hasJevDecisions("a")).toBe(false);
+    expect(await events.hasJevDecisions("b")).toBe(false);
+    await events.append(eventInput({ projectId: "a", kind: "decision", actor: "jev", action: "jev-unavailable" }), T2);
+    reads.mockClear();
+    expect(await events.hasJevDecisions("a")).toBe(true);
+    expect(await events.hasJevDecisions("b")).toBe(false);
+    expect(await events.hasJevDecisions()).toBe(true);
+    expect(reads).not.toHaveBeenCalled();
   });
 
   it("summarizes the latest scoped stall nudge from live settings, including backfills", async () => {

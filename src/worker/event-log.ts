@@ -2,6 +2,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, writeFileSync } from "node:f
 import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { jevOutcome } from "../shared/board-activity";
 import { isEventMonth } from "../shared/factory-ids";
 import { eventMonthFile, validateFactoryPaths, workLockDir } from "../shared/paths";
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
@@ -20,6 +21,7 @@ type EventRow = FactoryEvent & { dedupKey?: string };
 export class EventLog {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
+  private jevIndex?: { projects: Set<FactoryEvent["projectId"]>; ready: Promise<void> };
   private automationCache?: { at: string; latest: Map<string, FactoryEvent>; future: FactoryEvent[]; loading?: Promise<void> };
   onChange?: (event: FactoryEvent) => void;
 
@@ -46,6 +48,31 @@ export class EventLog {
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
     }
     return null;
+  }
+
+  /** The log is append-only. Concurrent appends add to the same set as the cold read, even for backdated events. */
+  async hasJevDecisions(projectId?: string): Promise<boolean> {
+    if (!this.jevIndex) {
+      const projects = new Set<FactoryEvent["projectId"]>();
+      const ready = this.indexJevDecisions(projects).catch(error => {
+        this.jevIndex = undefined;
+        throw error;
+      });
+      this.jevIndex = { projects, ready };
+    }
+    const { projects, ready } = this.jevIndex;
+    await ready;
+    return projectId === undefined ? projects.size > 0 : projects.has(projectId);
+  }
+
+  private async indexJevDecisions(projects: Set<FactoryEvent["projectId"]>) {
+    for (const month of await this.months()) {
+      const { lines } = await this.lines(month);
+      for (let index = 0; index < lines.length; index++) {
+        const event = this.record(month, index, lines[index]);
+        if (event && jevOutcome(event)) projects.add(event.projectId);
+      }
+    }
   }
 
   private cacheAutomation(event: FactoryEvent): void {
@@ -186,6 +213,7 @@ export class EventLog {
       await lock?.release();
     }
     this.cacheAutomation(event);
+    if (this.jevIndex && jevOutcome(event)) this.jevIndex.projects.add(event.projectId);
     this.onChange?.(event);
     return event;
   }

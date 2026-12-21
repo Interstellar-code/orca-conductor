@@ -22,7 +22,7 @@ const querySchema = z.strictObject({
 
 export interface ActivityDeps {
   projectActivity?: DecisionReads["projectActivity"];
-  eventLog: Pick<EventLog, "scan" | "countItem" | "countRun">;
+  eventLog: Pick<EventLog, "scan" | "countItem" | "countRun" | "hasJevDecisions">;
   store: { get(id: string): { status: string; tasks?: Run["tasks"] } | undefined; archivedRuns(): { id: string }[];
     readArchived?(id: string): Promise<Run | undefined> };
   workItems: { get(id: string): Promise<WorkItem | undefined> };
@@ -106,7 +106,10 @@ export function boardActivity(deps: ActivityDeps) {
       : input.itemId ? await deps.eventLog.countItem(input.itemId, scope, visible) : null;
     const item = selectedItem ? { id: selectedItem.id, label: itemLabel(selectedItem), title: selectedItem.title }
       : input.itemId ? { id: input.itemId, label: input.itemId, title: "" } : null;
-    if (input.limit === 0) return { rows: [], nextBefore: null, count, item, ...presence };
+    if (input.limit === 0) {
+      if (count === null && await deps.eventLog.hasJevDecisions(projectId)) presence.hasDecisions = true;
+      return { rows: [], nextBefore: null, count, item, ...presence };
+    }
 
     const page = await deps.eventLog.scan({
       before: input.before,
@@ -123,14 +126,7 @@ export function boardActivity(deps: ActivityDeps) {
     });
     // Item/run counts already visit the full scope. Otherwise the pill must also
     // account for decisions outside the requested page, regardless of filter.
-    if (!presence.hasDecisions && count === null && (input.before || input.through || page.nextBefore)) {
-      const match = await deps.eventLog.scan({
-        before: input.before ? undefined : page.nextBefore ?? undefined,
-        limit: 1, budget: Number.MAX_SAFE_INTEGER,
-        include: event => (!projectId || event.projectId === projectId) && !!jevOutcome(event),
-      });
-      if (match.events.length) presence.hasDecisions = true;
-    }
+    if (!presence.hasDecisions && count === null && await deps.eventLog.hasJevDecisions(projectId)) presence.hasDecisions = true;
     const { events, nextBefore, unreadableProjects } = deps.projectActivity && page.events.some(jevOutcome)
       ? await deps.projectActivity(page, projectId) : page;
 
