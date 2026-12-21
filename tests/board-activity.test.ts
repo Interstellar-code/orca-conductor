@@ -12,7 +12,7 @@ const actions = {
       "notify-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted"],
     hidden: ["held", "approval-used", "approval-refused", "approval-expired", "app-started", "app-stopped", "app-failed"],
   },
-  decision: { item: ["sent-to-you"], run: ["decided", ...jevActions], hidden: [] },
+  decision: { item: ["sent-to-you", "jev-undone"], run: ["decided", ...jevActions], hidden: [] },
   command: { item: [], run: ["started", "finished", "timed-out", "warned"], hidden: [] },
   automation: { item: [], run: ["sweep-ran", "handoff-fired", "archive-cleaned", "stall-nudged"], digest: ["digest-built"], hidden: [] },
   github: { item: ["labeled"], run: ["comment-failed"], hidden: [] },
@@ -51,6 +51,12 @@ test("shows owner connection transitions in You and All without showing Jev deci
     expect(activityKindsFor("you")).toEqual(["you"]);
     expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();
   }
+});
+
+test("classifies the owner's Jev Undo audit as an item-first decision", () => {
+  const event = { kind: "decision", action: "jev-undone", actor: "user" } as const;
+  expect(activityFilterOf(event)).toBe("conductor");
+  expect(targetOrderFor(event)).toBe("item");
 });
 
 test("keeps legacy actions visible but hides Jev events", () => {

@@ -1,0 +1,431 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { addTasks, createRun, endRun } from "../src/shared/collab";
+import { decisionLabels, UNDO_WINDOW_MS, type AppliedReceipt } from "../src/shared/decision-log";
+import { step } from "../src/shared/engine";
+import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { endRunByOwner } from "../src/worker/approval-actions";
+import { createDecisionLog, type DecisionLogDeps } from "../src/worker/decision-log";
+import { createEvidenceStore, createUiCheck } from "../src/worker/evidence";
+import { EventLog } from "../src/worker/event-log";
+import { FactoryWriter } from "../src/worker/factory-writer";
+import { Store } from "../src/worker/store";
+import { acquireWorkLock } from "../src/worker/work-lock";
+import { WorkItems } from "../src/worker/work-items";
+
+const when = new Date(2026, 11, 19, 23).toISOString();
+const runId = "RDEADBEEF";
+const taskId = "T1";
+const projectId = "project";
+const input = { decisionId: "jev-decision", expectedRevision: 1, operationId: "owner-undo" };
+const query = { scope: { projectId } };
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "decision-undo-"));
+  onTestFinished(() => rm(root, { force: true, recursive: true }));
+  const dir = join(root, "ns");
+  const items = new WorkItems(dir, { stateRoot: root });
+  const events = new EventLog(dir, { stateRoot: root });
+  let time = Date.parse(when) + 10;
+  const clock = () => time;
+  const iso = () => new Date(time).toISOString();
+  const writer = new FactoryWriter(items, events, iso);
+  const audit = { recordOnce: vi.fn(writer.recordOnce.bind(writer)) };
+  const pending = new Map<string, AppliedReceipt>();
+  const settings = defaultFactorySettings();
+  const flows = Object.fromEntries(FLOW_PRESETS.map(({ id, flow }) => [id, { flow }]));
+  const item = await items.create({ title: "Decision fixture", kind: "bug", source: "manual", projectId, projectPath: root }, when);
+  const workstream = "development", block = "qa";
+  const entered = step({ settings, flows, itemId: item.id, projectId, at: when }, null,
+    { type: "enter", receiptId: "seed", workstream, block, at: when });
+  await items.setFlowState(item.id, { ...entered.state!, pendingEffect: null,
+    awaiting: { kind: "stage-run", code: "stage-run", runId, at: when, reason: "QA" } },
+    "working", when, { expectedRevision: 0, openVisit: { workstream, stage: block, runId } });
+  const stopStartedRun = vi.fn<NonNullable<DecisionLogDeps["endRun"]>>(async () => ({
+    confirmed: true, failures: [], workspaceId: "workspace", worktreePath: root,
+  }));
+  const reopenAtPoint = vi.fn<NonNullable<DecisionLogDeps["reopenAtPoint"]>>(async (_effect, ctx) => {
+    if (!ctx.record.itemId) return;
+    const current = (await items.get(ctx.record.itemId))!;
+    if (current.flow?.awaiting?.at === ctx.visitAt) return;
+    if (!ctx.save) throw new Error("Missing engine lease");
+    await ctx.save(current.id, { ...current.flow!, awaiting: { kind: "decision", code: "decision-sent-to-you",
+      point: ctx.record.point, reason: "Waiting for you", at: ctx.visitAt } }, "needs", ctx.visitAt);
+  });
+  const transition: NonNullable<DecisionLogDeps["transition"]> = work => items.withFlowLock(work);
+  const evidence = createEvidenceStore({ root: dir, clock: () => new Date(time), log: vi.fn() });
+  async function boot(configure?: (ui: ReturnType<typeof createUiCheck>) => void, overrides: Partial<DecisionLogDeps> = {}) {
+    const store = new Store(dir);
+    await store.load();
+    const ui = createUiCheck({ store, evidence, workItems: items, eventLog: writer, clock, settings: async () => ({ root, settings }),
+      app: { ready: () => true, ensure: async () => ({ state: "not-managed" }) }, log: vi.fn(), advance: vi.fn(),
+    } as unknown as Parameters<typeof createUiCheck>[0]);
+    configure?.(ui);
+    onTestFinished(() => ui.stop());
+    const log = createDecisionLog({ stateRoot: root, clock, writer, audit, runStore: store, ui, transition,
+      endRun: stopStartedRun, reopenAtPoint, items, store, projects: async () => [projectId],
+      readSettings: async () => ({ enabled: false, model: "rules" }),
+      events: async (projectId, since) => (await events.list({ scope: { projectId }, since })).events,
+      receipts: { pending: async () => [...pending.values()], async complete(_projectId, id) { pending.delete(id); } },
+      onChange: () => {}, ...overrides,
+    });
+    const record = async (value: AppliedReceipt) => {
+      pending.set(value.decisionId, value);
+      expect(await log.record(value)).toMatchObject({ id: value.decisionId });
+    };
+    return { store, ui, log, record };
+  }
+  function receipt(patch: Partial<AppliedReceipt> = {}): AppliedReceipt {
+    const point = patch.point ?? "exit";
+    return { projectId, decisionId: input.decisionId, itemId: item.id, runId: null, taskId: null, check: null, resolutionGeneration: null,
+      point, ...decisionLabels(point, "pass"), question: "Can this check pass?", answer: "pass", score: 0.9, note: null,
+      outcome: "decided", effect: { kind: "exit", visitId: when, afterId: "next", revision: 1, startedRunId: null,
+        before: { workstream, block, stageRunId: runId } }, revision: 1, commitSequence: 1, at: when, latencyMs: 42, ...patch };
+  }
+  async function appliedUi(worker: Awaited<ReturnType<typeof boot>>, { closed = false, check = 1, releaseCheck = check }:
+    { closed?: boolean; check?: number; releaseCheck?: number } = {}) {
+    const raw = addTasks(createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace", title: "QA", mode: "team", now: when }),
+      [{ title: "Inspect the page", role: "qa" }], "lead", when).run;
+    const original = { ...raw.tasks[0], state: "done" as const, owner: "qa", result: "Original result",
+      uiAssignment: { binding: "old-binding", member: "qa", generation: 1, check, launchId: "qa" },
+      uiCheck: { state: "waiting" as const, since: when, evidenceCount: 0, check, role: "qa", resolutionGeneration: 0,
+        undoneResolution: null, effective: "send-to-owner" as const } };
+    const active = { ...raw, projectId, factoryVisit: { blockId: block, visitAt: when },
+      tasks: [{ ...original, uiHighWater: releaseCheck, uiCheck: { ...original.uiCheck, check: releaseCheck, state: "passed" as const, resolutionGeneration: 1 } }],
+      uiLedger: { attempts: [], outbox: [], resolutions: [{ taskId, check, resolutionGeneration: 1, operationId: "jev-verdict", resolutionId: "resolved-by-jev",
+        actor: "jev" as const, verdict: "pass" as const, decisionId: input.decisionId, original },
+      ...releaseCheck === check ? [] : [{ taskId, check: releaseCheck, resolutionGeneration: 1, operationId: "owner-verdict", resolutionId: "resolved-by-owner",
+        actor: "user" as const, verdict: "pass" as const, original }]] },
+    };
+    await worker.store.create(closed ? endRun(active, { endReason: "lead-closed", now: iso() }) : active);
+    await worker.record(receipt({ itemId: null, point: "uicheck", runId, taskId, check, resolutionGeneration: 1,
+      effect: { kind: "uicheck", visitId: when, afterId: "resolved-by-jev", revision: 1, startedRunId: null,
+        before: { state: original.state, owner: original.owner, result: original.result, holdId: "hold" } } }));
+  }
+  const audits = async () => (await events.list({ scope: { projectId } })).events.filter(e => e.action === "jev-undone");
+  return { root, dir, boot, receipt, item, items, writer, transition, stopStartedRun, reopenAtPoint, audit, clock, audits, appliedUi,
+    setTime: (next: number) => { time = next; } };
+}
+
+it("stops the live run a stage-exit decision started, reopens once, and replays its operation with Jev off", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace", title: "QA", mode: "team", now: when }), projectId });
+  const r = f.receipt();
+  if (r.effect.kind !== "exit") throw new Error("Wrong test fixture effect");
+  await worker.record({ ...r, effect: { ...r.effect, startedRunId: runId } });
+  closeStartedRun(f, worker);
+  const result = await worker.log.undo(input);
+  expect(result).toMatchObject({ kind: "ok" });
+  expect(f.stopStartedRun).toHaveBeenCalledExactlyOnceWith(runId, { reason: "jev-undone", operationId: input.operationId });
+  expect(worker.store.get(runId)).toMatchObject({ status: "closed", endReason: "stopped",
+    decisionStop: { reason: "jev-undone", operationId: input.operationId, decisionId: r.decisionId, phase: "complete" } });
+  expect(worker.store.get(runId)?.stop).toBeUndefined();
+  expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: "exit", code: "decision-sent-to-you" } } });
+  const { log } = await f.boot();
+  expect(await log.undo(input)).toEqual(result);
+  expect(await log.undo({ ...input, operationId: "different-operation" })).toMatchObject({ kind: "done" });
+  expect(await log.list(query)).toMatchObject({ enabled: false, counts: { undone: 1, undoable: 0 }, rows: [{ undo: { state: "done" } }] });
+  expect(await f.audits()).toEqual([expect.objectContaining({ kind: "decision", actor: "user", data: expect.objectContaining({ decisionId: r.decisionId }) })]);
+  expect(f.reopenAtPoint).toHaveBeenCalledTimes(1);
+});
+
+function closeStartedRun(f: Awaited<ReturnType<typeof fixture>>, { store }: { store: Store }, failures: string[] = []) {
+  f.stopStartedRun.mockImplementation(async (id, intent) => {
+    await endRunByOwner(store, id, { ...intent, at: new Date(f.clock()).toISOString() });
+    return { confirmed: true, failures, workspaceId: "workspace", worktreePath: f.item.projectPath };
+  });
+}
+
+it("reports confirmed-stop residual cleanup separately from an unreadable stop without reopening", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace", title: "QA", mode: "team", now: when }), projectId });
+  const r = f.receipt();
+  if (r.effect.kind !== "exit") throw new Error("Wrong test fixture effect");
+  await worker.record({ ...r, effect: { ...r.effect, startedRunId: runId } });
+  f.stopStartedRun.mockResolvedValueOnce({ confirmed: false, failures: ["terminal stop unconfirmed"], workspaceId: "workspace", worktreePath: null });
+  const before = await f.items.get(f.item.id);
+  expect(await worker.log.undo(input)).not.toMatchObject({ kind: "ok" });
+  expect(await f.items.get(f.item.id)).toEqual(before);
+  expect(await f.audits()).toEqual([]);
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted, ["workspace cleanup incomplete"]);
+  expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok-with-cleanup-pending", failures: ["workspace cleanup incomplete"],
+    workspaceId: "workspace", worktreePath: f.item.projectPath });
+  expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: "exit" } } });
+  expect(await f.audits()).toHaveLength(1);
+});
+
+it.each([
+  { kind: "plancheck", before: { workstream: "development", block: "plan", importedPlan: { path: "docs/plan.md", digest: "digest", taskIds: ["T0"] }, candidates: ["team"] } },
+  { kind: "cmdcheck", before: { workstream: "development", block: "command", commandId: "verify", executionId: "execution", exitCode: 0 } },
+  { kind: "docscheck", before: { workstream: "development", block: "docs", baseRevision: "base", headRevision: "head", files: ["README.md"] } },
+] as const)("replays the exact injected $kind visit after an interrupted reopen", async ({ kind, before }) => {
+  const f = await fixture();
+  const worker = await f.boot();
+  const effect = { kind, before, visitId: when, afterId: "next", revision: 1, startedRunId: null } as AppliedReceipt["effect"];
+  await worker.record(f.receipt({ point: kind, effect }));
+  f.reopenAtPoint.mockRejectedValueOnce(new Error("interrupted before reopen"));
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  expect(await f.audits()).toEqual([]);
+  const { log } = await f.boot();
+  await log.resume(projectId);
+  expect(await log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(f.reopenAtPoint).toHaveBeenLastCalledWith(effect, expect.objectContaining({ operationId: input.operationId,
+    visitAt: f.reopenAtPoint.mock.calls[0][1].visitAt }));
+  expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: kind } } });
+  expect(await f.audits()).toHaveLength(1);
+});
+
+it("refuses new applied Undo without a reopen adapter, before stopping the run or admitting intent", async () => {
+  const f = await fixture();
+  const worker = await f.boot(undefined, { reopenAtPoint: undefined });
+  await worker.store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace",
+    mode: "team", title: "Started by Jev", now: when }), projectId, itemId: f.item.id });
+  const receipt = f.receipt();
+  if (receipt.effect.kind !== "exit") throw new Error("Missing exit fixture");
+  await worker.record({ ...receipt, runId, effect: { ...receipt.effect, startedRunId: runId } });
+  const before = await worker.log.read(projectId);
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  expect(await worker.log.read(projectId)).toEqual(before);
+  expect(worker.store.get(runId)).toMatchObject({ status: "active" });
+  expect(f.stopStartedRun).not.toHaveBeenCalled();
+  expect(await f.audits()).toEqual([]);
+});
+
+it.each(["stale", "expired", "passed-gate", "shipped", "later-decision", "not-undoable"])("refuses %s without changing the item, log or audit", async reason => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.record(reason === "not-undoable" ? f.receipt({ outcome: "advice", effect: { kind: "none" } }) : f.receipt());
+  if (reason === "expired") f.setTime(Date.parse(when) + UNDO_WINDOW_MS);
+  if (reason === "passed-gate") await f.writer.recordOnce("gate", { kind: "you", action: "gate-approved", actor: "user",
+    text: "Passed the owner gate", projectId, itemId: f.item.id }, new Date(f.clock()).toISOString());
+  if (reason === "shipped") await f.items.setFlowState(f.item.id, null, "shipped", new Date(f.clock()).toISOString());
+  if (reason === "later-decision") await worker.record(f.receipt({ decisionId: "standing", commitSequence: 2 }));
+  const before = await f.items.get(f.item.id);
+  const history = await worker.log.read(projectId);
+  const final = ["passed-gate", "shipped", "later-decision"].includes(reason);
+  expect(await worker.log.undo({ ...input, expectedRevision: reason === "stale" ? 0 : 1 })).toMatchObject({
+    kind: final ? "final" : reason, message: expect.any(String), ...(final && { reason }),
+  });
+  expect(await f.items.get(f.item.id)).toEqual(before);
+  expect(await worker.log.read(projectId)).toEqual(history);
+  expect(await f.audits()).toEqual([]);
+  expect(f.stopStartedRun).not.toHaveBeenCalled();
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+});
+
+it.each([1, 2])("refuses an older or original Jev pass after check %i releases, even with a stale revision and after restart", async releaseCheck => {
+  const f = await fixture();
+  const first = await f.boot();
+  await f.appliedUi(first, { releaseCheck });
+  const grant = { operationId: "grant", consumer: "next-stage", visit: when };
+  await first.ui.commitUiRelease(runId, [{ taskId, check: releaseCheck, resolutionGeneration: 1 }], grant);
+  const worker = await f.boot();
+  const before = worker.store.get(runId);
+  expect(await worker.log.undo({ ...input, expectedRevision: 0 })).toMatchObject({ kind: "final", reason: "downstream-released" });
+  expect(worker.store.get(runId)).toEqual(before);
+  expect(await f.audits()).toEqual([]);
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+  expect(f.stopStartedRun).not.toHaveBeenCalled();
+});
+
+it.each(["source-intent", "reopened", "audit"] as const)("recovers a closed UI check after %s interruption, fencing old release authority", async crash => {
+  const f = await fixture();
+  const first = await f.boot(ui => {
+    if (crash === "source-intent") {
+      const begin = ui.beginUiUndo;
+      vi.spyOn(ui, "beginUiUndo").mockImplementationOnce(async (...args) => { await begin(...args); throw new Error("interrupted after intent"); });
+    } else if (crash === "reopened") {
+      const finish = ui.finishUiUndo;
+      vi.spyOn(ui, "finishUiUndo").mockImplementationOnce(async (...args) => { await finish(...args); throw new Error("interrupted after restore"); });
+    }
+  });
+  if (crash === "audit") f.audit.recordOnce.mockRejectedValueOnce(new Error("interrupted before audit"));
+  await f.appliedUi(first, { closed: true });
+  await expect(first.store.archiveRun(runId)).rejects.toThrow();
+  expect(await first.log.list(query)).toMatchObject({ rows: [{ undo: { state: "available" } }] });
+  await first.log.undo(input);
+  await expect(first.ui.commitUiRelease(runId, [{ taskId, check: 1, resolutionGeneration: 1 }],
+    { operationId: "stale-grant", consumer: "next-stage", visit: when })).rejects.toThrow();
+  expect(await f.audits()).toEqual([]);
+  if (crash === "source-intent") {
+    expect(first.store.get(runId)).toMatchObject({ status: "closed", uiLedger: { undo: { decisionId: input.decisionId, operationId: input.operationId } } });
+    await expect(first.store.archiveRun(runId)).rejects.toThrow();
+  } else {
+    expect(first.store.get(runId)).toMatchObject({ status: "active", endedAt: null, tasks: [{ uiCheck: { state: "waiting" } }] });
+  }
+  const savedReopenAt = new Date(f.clock()).toISOString();
+  f.setTime(Date.parse(when) + UNDO_WINDOW_MS + 1);
+  if (crash !== "source-intent") {
+    await first.store.mutate(runId, current => ({ ...current, title: "Edited after midnight", updatedAt: new Date(f.clock()).toISOString() }));
+  }
+  const worker = await f.boot();
+  await worker.log.resume(projectId);
+  await worker.log.resume(projectId);
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(worker.store.get(runId)).toMatchObject({ status: "active", endedAt: null, tasks: [{ owner: "qa", result: "Original result",
+    uiCheck: { check: 1, resolutionGeneration: 1, state: "waiting", undoneResolution: { decisionId: input.decisionId, resolutionGeneration: 1 } } }] });
+  expect(await f.audits()).toEqual([expect.objectContaining({ data: expect.objectContaining({ decisionId: input.decisionId }),
+    ...(crash !== "source-intent" && { at: savedReopenAt }) })]);
+  if (crash !== "source-intent") {
+    expect(await worker.log.read(projectId)).toMatchObject([{ undo: { undoneAt: savedReopenAt } }]);
+    expect(await worker.log.list(query)).toMatchObject({ counts: { undone: 0, undoable: 0 } });
+  }
+});
+
+it.each([true, false])("fences an injected next block start on the engine transition boundary, start first=%s", async startFirst => {
+  const f = await fixture();
+  const nextRun = "RNEXT1234";
+  const worker = await f.boot(undefined, {
+    current: async row => (await f.items.get(row.itemId!))?.flow?.awaiting?.runId === runId,
+  });
+  const start = () => f.items.withFlowLock(async save => {
+    const item = (await f.items.get(f.item.id))!;
+    if (item.flow?.awaiting?.runId !== runId) return false;
+    await save(item.id, { ...item.flow, awaiting: { ...item.flow.awaiting, runId: nextRun } }, "working",
+      new Date(f.clock()).toISOString());
+    return true;
+  });
+  await worker.record(f.receipt());
+  if (startFirst) {
+    expect(await start()).toBe(true);
+    expect(await worker.log.undo(input)).toMatchObject({ kind: "stale" });
+    expect(await f.items.get(f.item.id)).toMatchObject({ flow: { awaiting: { runId: nextRun } } });
+    expect(await f.audits()).toHaveLength(0);
+  } else {
+    expect(await worker.log.undo(input)).toMatchObject({ kind: "ok" });
+    expect(await start()).toBe(false);
+    expect(await f.items.get(f.item.id)).toMatchObject({ flow: { awaiting: { code: "decision-sent-to-you" } } });
+    expect(await f.audits()).toHaveLength(1);
+  }
+});
+
+it("serializes archival after an admitted source intent even when the clock crosses expiry inside the run lock", async () => {
+  const f = await fixture();
+  const { promise: entered, release: enteredIntent } = barrier();
+  const { promise: resume, release: releaseIntent } = barrier();
+  const worker = await f.boot(ui => {
+    const begin = ui.beginUiUndo;
+    vi.spyOn(ui, "beginUiUndo").mockImplementationOnce(async (...args) => {
+      const result = await begin(...args);
+      enteredIntent();
+      await resume;
+      return result;
+    });
+  });
+  await f.appliedUi(worker, { closed: true });
+  const operation = worker.log.undo(input);
+  let archiving: Promise<unknown> | undefined;
+  try {
+    await Promise.race([entered, operation.then(() => { throw new Error("Source intent did not commit"); })]);
+    f.setTime(Date.parse(when) + UNDO_WINDOW_MS + 1);
+    archiving = expect(worker.store.archiveRun(runId)).rejects.toThrow();
+  } finally {
+    releaseIntent();
+  }
+  await archiving;
+  expect(await operation).toMatchObject({ kind: "ok" });
+  expect(worker.store.get(runId)).toMatchObject({ status: "active", tasks: [{ uiCheck: { check: 1, state: "waiting" } }] });
+  expect(await worker.store.readArchived(runId)).toBeUndefined();
+  expect(await f.audits()).toHaveLength(1);
+});
+
+function barrier() {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
+
+it("preserves a busy namespace without changes, then recovers after the lock owner releases it", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.record(f.receipt());
+  const before = await worker.log.read(projectId);
+  const lock = await acquireWorkLock(f.dir, { stateRoot: f.root });
+  try {
+    expect(await worker.log.undo(input)).toMatchObject({ kind: "busy" });
+    expect(await worker.log.read(projectId)).toEqual(before);
+    expect(await f.audits()).toEqual([]);
+  } finally {
+    await lock.release();
+  }
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(await f.audits()).toHaveLength(1);
+});
+
+it("keeps an unreadable project's bytes and continues interrupted Undo in the next project on global recovery", async () => {
+  const f = await fixture();
+  const error = vi.fn();
+  const options = { projects: async () => ["unreadable-first", projectId], log: error };
+  const worker = await f.boot(undefined, options);
+  await worker.record(f.receipt());
+  f.reopenAtPoint.mockRejectedValueOnce(new Error("interrupted before reopen"));
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  const damaged = join(f.root, "decisions", `${createHash("sha256").update("unreadable-first").digest("hex")}.json`);
+  await mkdir(join(f.root, "decisions"), { recursive: true });
+  await writeFile(damaged, "[truncated", { mode: 0o600 });
+  const restarted = await f.boot(undefined, options);
+  expect(await restarted.log.undo({ ...input, decisionId: "not-indexed" })).toMatchObject({ kind: "unreadable" });
+  expect(await f.audits()).toEqual([]);
+  await expect(restarted.log.resume()).rejects.toThrow("unreadable");
+  await expect(restarted.log.resume()).rejects.toThrow("unreadable");
+  expect(await readFile(damaged, "utf8")).toBe("[truncated");
+  expect(error).toHaveBeenCalled();
+  expect(await restarted.log.read(projectId)).toMatchObject([{ undo: { state: "done" } }]);
+  expect(await f.audits()).toHaveLength(1);
+});
+
+it("recovers after the run was stopped but before reopening, without touching unrelated runs", async () => {
+  const f = await fixture();
+  const first = await f.boot();
+  const create = (id: string) => first.store.create({ ...createRun({ id, leadAgentId: "lead", workspaceId: "workspace",
+    title: "QA", mode: "team", now: when }), projectId, itemId: f.item.id });
+  await create(runId);
+  const unrelated = "RCAFEBABE";
+  await create(unrelated);
+  const unrelatedPath = join(f.dir, "runs", `${unrelated}.json`);
+  const unrelatedBytes = await readFile(unrelatedPath);
+  const receipt = f.receipt();
+  if (receipt.effect.kind !== "exit") throw new Error("Missing exit fixture");
+  await first.record({ ...receipt, runId, effect: { ...receipt.effect, startedRunId: runId } });
+  closeStartedRun(f, first);
+  f.reopenAtPoint.mockRejectedValueOnce(new Error("interrupted after stop"));
+  expect(await first.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  expect(first.store.get(runId)).toMatchObject({ status: "closed", endReason: "stopped", decisionStop: { phase: "closed" } });
+  expect(await f.audits()).toEqual([]);
+
+  const noAdapter = await f.boot(undefined, { reopenAtPoint: undefined });
+  expect(await noAdapter.log.undo(input)).toMatchObject({ kind: "worker-error" });
+  expect(noAdapter.store.get(runId)).toMatchObject({ status: "closed", decisionStop: { operationId: input.operationId } });
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted);
+  await restarted.log.resume(projectId);
+  expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(restarted.store.get(runId)).toMatchObject({ status: "closed", decisionStop: { phase: "complete", decisionId: receipt.decisionId } });
+  expect(await readFile(unrelatedPath)).toEqual(unrelatedBytes);
+  expect(f.stopStartedRun.mock.calls.map(([id]) => id)).toEqual([runId, runId]);
+  expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: "exit" } } });
+  expect(await f.audits()).toHaveLength(1);
+});
+
+it("refuses expired Undo without recreating a run when archive wins the boundary", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await f.appliedUi(worker, { closed: true });
+  f.setTime(Date.parse(when) + UNDO_WINDOW_MS + 1);
+  await worker.store.archiveRun(runId);
+  const archived = await worker.store.readArchived(runId);
+  expect(archived).toMatchObject({ id: runId, status: "closed" });
+  expect(await worker.log.undo(input)).toMatchObject({ kind: "expired" });
+  expect(worker.store.get(runId)).toBeUndefined();
+  expect(await worker.store.readArchived(runId)).toEqual(archived);
+  expect(await f.audits()).toEqual([]);
+});
