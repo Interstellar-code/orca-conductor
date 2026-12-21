@@ -83,18 +83,21 @@ export function createStuckDecision(deps: RunDecisions & {
     if (!projectId || !lead || lead.endedAt || runId && !run || run && (run.stop || run.restarting || run.status !== "active")
       || (isLead ? lead.terminalId !== hit.sessionId || !lead.factory || !limits.leadLimited
         : !member || member.retired || member.limit || run?.leadAgentId === hit.sessionId)) return false;
-    const { root, settings } = await deps.settings(projectId);
+    // An unreadable project must not bypass the normal limit handler and its defaults.
+    const config = await deps.settings(projectId).catch(() => null);
+    if (!config) return false;
+    const { root, settings } = config;
     const policy = resolvePoint("stuck", settings);
-    if (policy.mode === "off" || !await deps.live(projectId)) return false;
+    if (policy.mode === "off" || !await deps.live(projectId).catch(() => false)) return false;
     const mark = isLead ? await verifyStageBinding(store.dir, lead) : null;
     const snapshot = mark && await items.routeSnapshot(mark.itemId);
     if (isLead && (!mark || !snapshot || snapshot.item.flow?.visit !== mark.visit || snapshot.item.flow.replacement
       || run?.limitWait?.some(w => w.agentId === hit.sessionId))) return false;
     const role = isLead ? "lead" : member!.role;
     const from = { agent: hit.agent, model: hit.model, effort: isLead ? leadRuntime(lead).effort : store.member(hit.sessionId)?.effort ?? null };
-    const list = (config: FactorySettings) => eligible({ from, settings: config, isLimited: limits.isLimited,
-      roleFallback: !isLead && run ? context.roleFallbackOf(run, role) : undefined,
-      tried: run ? context.triedFallbacks(run, hit.sessionId) : [] });
+    const list = (config: FactorySettings, subject = run) => eligible({ from, settings: config, isLimited: limits.isLimited,
+      roleFallback: !isLead && subject ? context.roleFallbackOf(subject, role) : undefined,
+      tried: subject ? context.triedFallbacks(subject, hit.sessionId) : [] });
     const models = list(settings);
     if (!models.length) return false;
     const key = `${run?.id ?? mark!.visit}:${hit.sessionId}:${hit.key}:${hit.since}`;
@@ -102,36 +105,55 @@ export function createStuckDecision(deps: RunDecisions & {
     const result = await deps.askDecision({ projectId, repoRoot: root, key, point: "stuck", rule: null,
       runId: run?.id, itemId: mark?.itemId ?? run?.itemId ?? undefined, facts: { role, limit: hit.key, eligibleModels: models.map(modelKey), resetsAt } });
     if (result.mode === "off") return false;
-    if (!stillCurrent(result, key, "stuck")) return result.mode === "decide";
-    const fresh = await deps.settings(projectId);
-    if (fresh.root !== root || JSON.stringify(resolvePoint("stuck", fresh.settings)) !== JSON.stringify(policy)
-      || !await deps.live(projectId) || store.lead(lead.terminalId) !== lead) return true;
-    const selected = result.answer?.startsWith("switch:") ? models[Number(result.answer.slice(7)) - 1] : undefined;
-    if (selected && !list(fresh.settings).some(row => modelKey(row) === modelKey(selected))) return true;
-    const until = result.answer === "wait" ? resetsAt : null;
-    if (until && Date.parse(until) <= deps.now()) return true;
+    if (result.reused) return result.mode === "decide";
+    const fresh = await deps.settings(projectId).catch(() => null);
+    if (!fresh) return false;
+    const currentPolicy = resolvePoint("stuck", fresh.settings);
+    if (currentPolicy.mode === "off" || !await deps.live(projectId).catch(() => false)) return false;
+    const currentLead = store.lead(lead.terminalId);
+    if (!currentLead || currentLead.endedAt || currentLead.createdAt !== lead.createdAt || currentLead.projectId !== lead.projectId) return true;
+    const valid = stillCurrent(result, key, "stuck") && fresh.root === root && JSON.stringify(currentPolicy) === JSON.stringify(policy);
+    if (!valid && currentPolicy.mode !== "decide") return false;
+    const choice = result.answer?.startsWith("switch:") ? models[Number(result.answer.slice(7)) - 1] : undefined;
+    const eligibleNow = (subject = run) => valid && (!choice || list(fresh.settings, subject).some(row => modelKey(row) === modelKey(choice)))
+      && (result.answer !== "wait" || !!resetsAt && Date.parse(resetsAt) > deps.now() && !!subject && (isLead || canResumeMember(subject, hit.sessionId)));
+    const apply = eligibleNow();
+    let selected = apply ? choice : undefined;
+    let until = apply && result.answer === "wait" ? resetsAt : null;
     const at = new Date(deps.now()).toISOString();
     const effect = (revision: number) => result.by !== "jev" ? { kind: "none" as const } : deps.effects.describeEffect({ kind: "stuck",
       revision, visitId: mark?.visit ?? run!.id, afterId: result.decisionId, startedRunId: null,
       before: { role, agentId: hit.sessionId, model: hit.model, escalationId: key } });
-    if (mark && snapshot && !until && result.mode === "decide") {
+    if (mark && snapshot && !until && currentPolicy.mode === "decide") {
       const revision = snapshot.revision + 1;
-      const decision = decisionReceipt({ projectId, point: "stuck", itemId: mark.itemId, runId: run?.id ?? null, revision,
-        commitSequence: revision, at }, result, effect(revision));
+      const decision = apply ? decisionReceipt({ projectId, point: "stuck", itemId: mark.itemId, runId: run?.id ?? null, revision,
+        commitSequence: revision, at }, result, effect(revision)) : undefined;
       await limits.leadLimited!(mark.itemId, { type: "lead-limited", leadId: hit.sessionId, runId: run?.id ?? null,
         visit: mark.visit, effectId: mark.effectId, successorRunId: mark.successorRunId, from, to: selected ?? null, at,
-        hold: result.fallback === "hold", reason: "The lead reached its usage limit. Choose how to continue.", decision });
-      if ((await items.pendingDecisions(projectId)).some(r => r.decisionId === decision.decisionId)) await deps.record(decision);
+        hold: currentPolicy.fallback === "hold", reason: "The lead reached its usage limit. Choose how to continue.", decision });
+      if (decision && (await items.pendingDecisions(projectId)).some(r => r.decisionId === decision.decisionId)) await deps.record(decision);
       return true;
     }
     if (!run) return false;
+    let handled = false;
     const saved = await store.mutate(run.id, current => {
-      if (current.stop || current.restarting || current.status !== "active" || current.leadAgentId !== lead.terminalId
-        || current.swaps?.some(row => row.decisionId === result.decisionId) || current.limitWait?.some(row => row.agentId === hit.sessionId)
-        || !isLead && (memberOf(current, hit.sessionId) !== member || until && !canResumeMember(current, hit.sessionId))
-        || selected && !list(fresh.settings).some(row => modelKey(row) === modelKey(selected))) return current;
+      const active = memberOf(current, hit.sessionId);
+      if (current.stop || current.restarting || current.status !== "active" || !isLead && (!active || active.retired)) return current;
+      if (current.leadAgentId !== lead.terminalId || current.swaps?.some(row => row.decisionId === result.decisionId)
+        || current.limitWait?.some(row => row.agentId === hit.sessionId)
+        || current.decisionReceipts?.some(row => row.decisionId === result.decisionId)
+        || !isLead && (active?.limit || active?.role !== role)) {
+        handled = true;
+        return current;
+      }
+      const publish = apply && eligibleNow(current);
+      if (!publish) {
+        if (isLead || currentPolicy.mode !== "decide") return current;
+        selected = undefined;
+        until = null;
+      }
       let next = current;
-      if (result.mode === "decide") {
+      if (currentPolicy.mode === "decide") {
         if (isLead && until) {
           const swap: SwapRecord = { id: key, at, scope: "lead", role: null, cause: "limit", source: hit.source, from, to: null,
             fromAgentId: hit.sessionId, toAgentId: null, resetsAt: until, taskIds: [], strategy: "replace", outcome: "waiting", decisionId: result.decisionId };
@@ -143,13 +165,14 @@ export function createStuckDecision(deps: RunDecisions & {
           until ? { outcome: "waiting", until } : { outcome: selected ? "stopping" : "asked" }, at);
           if (next === current) return current;
           const swap = next.swaps!.at(-1)!;
-          swap.decisionId = result.decisionId;
+          if (publish) swap.decisionId = result.decisionId;
           if (selected) swap.from = { ...from, selectedFallback: modelKey(selected) };
           else if (!until) next = addPost(next, { kind: "note", author: "plugin", agentId: "plugin", to: ["lead"], files: [],
-            text: result.fallback === "hold" ? `${role} is held for an owner decision.` : `${role} reached its usage limit. Escalated to the owner.` }, at).run;
+            text: currentPolicy.fallback === "hold" ? `${role} is held for an owner decision.` : `${role} reached its usage limit. Escalated to the owner.` }, at).run;
         }
       }
-      return withRunDecision(next, { projectId, point: "stuck", at }, result, effect((current.decisionSequence ?? 0) + 1));
+      handled = currentPolicy.mode === "decide";
+      return publish ? withRunDecision(next, { projectId, point: "stuck", at }, result, effect((current.decisionSequence ?? 0) + 1)) : next;
     });
     const receipt = saved.decisionReceipts?.find(row => row.decisionId === result.decisionId);
     if (receipt) {
@@ -157,6 +180,6 @@ export function createStuckDecision(deps: RunDecisions & {
       if (until) await limits.appendEvent({ kind: "conductor", actor: "conductor", action: "limit-wait", projectId,
         runId: saved.id, itemId: saved.itemId, text: `${role} waits for ${hit.key} to reset`, data: { role, modelKey: hit.key, until, decisionId: receipt.decisionId } }, at);
     }
-    return result.mode === "decide";
+    return handled;
   };
 }

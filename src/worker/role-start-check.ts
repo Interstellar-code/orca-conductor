@@ -488,43 +488,55 @@ export function createRoleDecisions(deps: RunDecisions & {
     const start = condition(run, role);
     const projectId = project(run);
     if (!start || !projectId) return;
-    const prior = run.startChecks?.[role];
+    let prior = run.startChecks?.[role];
     const previous = prior?.jev;
     const board = boardKey(run);
-    if (previous?.state === "waiting" && prior && (previous.tries >= 5 || previous.board === board || now() - Date.parse(prior.at) < 60_000)) return;
+    const exhausted = previous?.state === "waiting" && previous.tries >= 5;
+    if (!exhausted && previous?.state === "waiting" && prior && (previous.board === board || now() - Date.parse(prior.at) < 60_000)) return;
     const { root, settings } = await deps.settings(projectId);
     const policy = resolvePoint("rolestart", settings);
     if (!previous && (policy.mode === "off" || !await deps.live(projectId))) return;
-    const tries = (previous?.tries ?? 0) + 1;
+    if (!prior) {
+      const saved = await store.mutate(run.id, current => {
+        if (disposed || project(current) !== projectId || current.startChecks?.[role] || boardKey(current) !== board
+          || JSON.stringify(condition(current, role)) !== JSON.stringify(start)) return current;
+        const pending: Check = { state: "unclear", detail: "Waiting for Jev.", at: new Date(now()).toISOString(),
+          tries: 0, boardSeq: seq(current), jev: { state: "pending", board, tries: 0 } };
+        return { ...current, startChecks: { ...current.startChecks, [role]: pending } };
+      });
+      prior = saved.startChecks?.[role];
+      if (prior?.jev?.state !== "pending" || prior.jev.board !== board) return;
+    }
+    const tries = exhausted ? previous.tries : (previous?.tries ?? 0) + 1;
     const identity = `${run.id}:${role}:${tries}:${board}`;
-    const result = await deps.askDecision({ point: "rolestart", projectId, repoRoot: root, key: identity,
+    const result = exhausted ? null : await deps.askDecision({ point: "rolestart", projectId, repoRoot: root, key: identity,
       runId: run.id, itemId: run.itemId ?? undefined, rule: "undecided", facts: { condition: start.text,
         taskTitles: run.tasks.map(task => task.title).join("\n"), taskStatuses: run.tasks.map(task => `${task.id}: ${task.state}`).join("\n") } });
-    if (disposed || !stillCurrent(result, identity, "rolestart")) return;
+    if (disposed || result && !stillCurrent(result, identity, "rolestart")) return;
     const at = new Date(now()).toISOString();
     let applied = false;
     const saved = await store.mutate(run.id, current => {
       const check = current.startChecks?.[role];
       if (disposed || project(current) !== projectId || JSON.stringify(condition(current, role)) !== JSON.stringify(start)
         || boardKey(current) !== board || check?.at !== prior?.at || check?.jev?.decisionId !== previous?.decisionId) return current;
-      const pass = result.answer === "holds";
-      const wait = result.answer === "not-yet";
-      const held = result.fallback === "hold";
+      const pass = result?.answer === "holds";
+      const wait = result?.answer === "not-yet" && tries < 5;
+      const held = policy.fallback === "hold";
       const detail = pass ? "Role start condition holds." : wait ? "Role start condition does not hold yet."
         : held ? `Role start check for ${role} was unclear; the role is held.` : `Role start check for ${role} was unclear; the team lead decides when it starts.`;
       const updated: Check = { ...check, state: pass ? "pass" : "unclear", at, tries: check?.tries ?? tries, detail, boardSeq: seq(current),
-        jev: { board, tries, state: wait ? "waiting" : "settled", decisionId: result.decisionId } };
+        jev: { board, tries, state: wait ? "waiting" : "settled", decisionId: result?.decisionId ?? previous?.decisionId } };
       let next: Run = { ...current, startChecks: { ...current.startChecks, [role]: updated } };
       if (!pass && !wait) next = addPost(next, { author: held ? "lead" : "system", agentId: held ? current.leadAgentId : "conductor",
         kind: "note", text: detail, to: held ? [] : ["lead"], files: [] }, at).run;
       applied = true;
-      if (result.mode === "off") return next;
+      if (!result || result.mode === "off") return next;
       const effect = result.by === "jev" ? deps.effects.describeEffect({ kind: "rolestart", visitId: run.id, afterId: identity,
         revision: (current.decisionSequence ?? 0) + 1, startedRunId: null, before: { role, conditionId: identity } }) : { kind: "none" as const };
       return withRunDecision(next, { point: "rolestart", projectId, at }, result, effect);
     });
     if (!applied) return;
-    const receipt = saved.decisionReceipts?.find(row => row.decisionId === result.decisionId);
+    const receipt = result && saved.decisionReceipts?.find(row => row.decisionId === result.decisionId);
     if (receipt) await deps.record(receipt);
     await deps.advance(run.id);
   }
