@@ -18,12 +18,17 @@ const text = (key: string, vars?: Record<string, string | number>) => t(`board.s
 const blank: FactoryCommand = { id: "", name: "", line: "", timeoutMinutes: 10, scope: null };
 function definition({ last, running, guarded, options, usedBy, ...command }: CommandView): FactoryCommand { return command; }
 
+function judgeLabel({ judge, resultFile }: Pick<FactoryCommand, "judge" | "resultFile">, live: boolean) {
+  if (live && judge === "jev") return t("board.jev.readsOutput");
+  if (live && judge === "exit-then-jev") return t("board.jev.exitThen");
+  return text(resultFile ? "file" : "exit");
+}
+
 export function CommandJudge({ resultFile, onChange, disabled, live, judge, onJudge }: {
   resultFile: boolean; onChange?(checked: boolean): void; disabled?: boolean;
   live: boolean; judge: FactoryCommand["judge"]; onJudge?(value: NonNullable<FactoryCommand["judge"]>): void;
 }) {
   const effective = live ? judge ?? "exit" : "exit";
-  const label = effective === "exit" ? text("exit") : t(effective === "jev" ? "board.jev.readsOutput" : "board.jev.exitThen");
   return <div className="stack">
     {onJudge ? <label>{text("judge")}
       <select className="bs-input" value={effective} disabled={disabled || !live} onChange={event => {
@@ -33,7 +38,7 @@ export function CommandJudge({ resultFile, onChange, disabled, live, judge, onJu
         <option value="exit">{t("board.jev.exitCode")}</option>
         {live && <><option value="exit-then-jev">{t("board.jev.exitThen")}</option><option value="jev">{t("board.jev.readsOutput")}</option></>}
       </select>
-    </label> : <div>{text("judge")} · <strong>{resultFile && effective === "exit" ? text("file") : label}</strong></div>}
+    </label> : <div>{text("judge")} · <strong>{judgeLabel({ resultFile, judge }, live)}</strong></div>}
     {onJudge && !live && !resultFile && <small>{text("exit")}</small>}
     {resultFile && onJudge && effective === "exit" && <small>{text("file")}</small>}
     {resultFile && effective !== "exit" && !onChange && <small>{text("writeFile")}</small>}
@@ -213,7 +218,7 @@ export function Commands({ projectId, settings, go, route, disabled, readOnly, r
             <span className="ellipsis muted" title={scopeName(item.scope)}>{scopeName(item.scope)}</span></span>
           <span className="mono ellipsis" title={item.line}>{item.line}</span>
           <span className="row wrap"><Result last={item.last} running={!!item.running || run.running === item.id} guarded={item.guarded} />
-            <span className="bs-small">{text(item.resultFile ? "file" : "exit")} · {text("minutes", { count: item.timeoutMinutes })} · {item.usedBy.some(use => use.kind === "unreadable") ? text("unreadable") : item.usedBy.length ? text("uses", { count: item.usedBy.length }) : text("unused")}</span></span>
+            <span className="bs-small">{judgeLabel(item, live)} · {text("minutes", { count: item.timeoutMinutes })} · {item.usedBy.some(use => use.kind === "unreadable") ? text("unreadable") : item.usedBy.length ? text("uses", { count: item.usedBy.length }) : text("unused")}</span></span>
         </button>)}
       </div>
       {selected && !row && !draft && !notice && <p role="alert">{text("missing")}</p>}

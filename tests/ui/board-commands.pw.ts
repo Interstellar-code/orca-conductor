@@ -64,6 +64,7 @@ test("judge-only edits disclose output reading and preserve file mode through si
       await expect(card).toHaveCount(0);
       await expect(select).toBeEnabled();
       await expect(select).toHaveValue(value);
+      await expect(page.getByRole("button", { name: /^File check Terminal/ })).toContainText(expected);
       const saved = JSON.parse(await readFile(env.host.file, "utf8")).commands.find((row: { id: string }) => row.id === "file-check");
       expect(saved).toMatchObject({ resultFile: true });
       expect(saved.judge).toBe(value === "exit" ? undefined : value);
