@@ -18,5 +18,5 @@
   - button /▶ \d+ s recording/
   - text: Pass it and Send back to the team open the sidebar for confirmation.
   - button "Open run report"
-  - button "Pass it"
   - button "Send back to the team"
+  - button "Pass it"

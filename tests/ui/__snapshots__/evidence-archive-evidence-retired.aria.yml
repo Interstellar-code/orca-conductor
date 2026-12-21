@@ -1,7 +1,5 @@
 - tabpanel "Decisions and checks":
-  - text: /Approve plan approved by you · Dec 8, \d+:\d+ AM/
-  - strong: T3
-  - text: · UI check · try 1 · screenshot count unknown · Retired
+  - text: /Approve plan approved by you · Dec 8, \d+:\d+ AM T3 · UI check · try 1 Retired screenshot count unknown/
   - 'button "Open screenshot: 1 · Settings opens"':
     - img "1 · Settings opens"
   - text: 1 · Settings opens

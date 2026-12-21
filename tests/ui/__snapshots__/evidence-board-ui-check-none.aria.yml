@@ -4,5 +4,5 @@
   - strong: "/#\\d+ Dark mode: Settings › Appearance after T3/"
   - text: /The tester found the toggle label cut off at \d+ px in Settings › Appearance\. No screenshots were recorded for this check\. Pass it and Send back to the team open the sidebar for confirmation\./
   - button "Open run report"
-  - button "Pass it"
   - button "Send back to the team"
+  - button "Pass it"
