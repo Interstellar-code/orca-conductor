@@ -58,6 +58,11 @@
 .bs-automations th:first-child { width: 25%; }
 .bs-automations th:nth-child(2) { width: 24%; }
 .bs-routing th:first-child, .bs-decisions[data-live="false"] .bs-col-asked { width: 45%; }
+.bs-jev-sheet { width: min(470px, 94vw); max-height: 92vh; overflow: auto; font-size: 12.5px; border-color: color-mix(in srgb, var(--c-brief) 45%, var(--border)); }
+.bs-jev-sheet :is(h3, p) { margin: 0; }
+.bs-jev-sheet label { display: grid; gap: 5px; font-weight: 600; }
+.bs-jev-sheet [role="alert"] { color: var(--bad); }
+.bs-jev-sheet small { color: var(--muted-fg); }
 .bs-connection { padding: 3px 8px; border: 1px solid var(--border); border-radius: 20px; }
 .bs-connection[data-mode="on"] { color: var(--c-limit-ink); background: color-mix(in srgb, currentColor 10%, transparent); }
 .bs-decision-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; }

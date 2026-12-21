@@ -4,8 +4,8 @@ import { PATCHABLE_PATHS, validateSettingsPatches } from "../src/shared/board-se
 import { FactorySettingsSchema, resolveDecisionPoints } from "../src/shared/factory-settings";
 import type { OrcaWorker } from "../src/worker/adapter";
 import { SWAP_STRATEGY } from "../src/worker/fallback";
-import { readFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
-import { registerSettingsReview, settingsReviewChanges } from "../src/worker/settings-review";
+import { readFactorySettings, updateFactorySettings, type JevModelSelection } from "../src/worker/factory-settings";
+import { registerSettingsReview, reviewFactorySettings, settingsReviewChanges } from "../src/worker/settings-review";
 import { boardAgentSettings } from "./board-limits-fixtures";
 import { setNotifyFixture } from "./board-notify-fixtures";
 
@@ -30,7 +30,7 @@ export async function seedNotificationSettings(root: string, scenario: string) {
 }
 
 /** A fake Orca transport around the actual review and settings-file handlers. */
-export function settingsReviewHost(root: string, changed: (event: string, value: unknown, panel?: string) => void) {
+export function settingsReviewHost(root: string, changed: (event: string, value: unknown, panel?: string) => void, withJevModelSelection?: JevModelSelection) {
   type Handler = Parameters<OrcaWorker["panels"]["handle"]>[1];
   const handlers = new Map<string, Handler>();
   const board = { id: "board", surface: "editor", contributionId: "factory-board" };
@@ -43,11 +43,13 @@ export function settingsReviewHost(root: string, changed: (event: string, value:
     const current = await readFactorySettings(root);
     if (!current.ok) throw new Error(current.error.message);
     if (current.revision !== command.revision) throw new Error("Factory settings changed. Read the latest revision and retry.");
-    return { command, projectId: command.projectId, projectName: "web", root, file: ".conductor/factory.json", changes: settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema) };
+    const changes = withJevModelSelection ? await reviewFactorySettings(current.settings, command, withJevModelSelection)
+      : settingsReviewChanges(current.settings, command, PATCHABLE_PATHS, FactorySettingsSchema);
+    return { command, projectId: command.projectId, projectName: "web", root, file: ".conductor/factory.json", changes };
   }, async () => inScope, async ({ command }, recheck) => updateFactorySettings(root, current => {
     const result = validateSettingsPatches(current, command.patches);
     return result.ok ? result.settings : "invalid_settings";
-  }, { expectedRevision: command.revision, recheck }).then(result => {
+  }, { expectedRevision: command.revision, recheck, withJevModelSelection }).then(result => {
     if (result.ok) changed("changed", { runs: [] });
     return result;
   }));

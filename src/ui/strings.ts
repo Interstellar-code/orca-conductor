@@ -1460,7 +1460,7 @@ export const STRINGS = {
     "test": "Test connection",
     "switch": "Use Jev for decisions",
     "switchHint": "Select a published model, confirm it in the sidebar and test the saved model before enabling decisions.",
-    "review": "Review in sidebar",
+    "review": "Waiting for your confirmation in the Conductor sidebar.",
     "disconnect": "Disconnect",
     "confirm": "Confirm disconnect",
     "disconnectHint": "Remove the saved key for all projects on this Mac?",

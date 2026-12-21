@@ -30,13 +30,13 @@ export function jevFixture(name: string) {
     "settings-jev-never-connected", "decisions-sheet", "decisions-sheet-key-refused",
     "decisions-sheet-setup-unavailable", "decisions-sheet-no-principal",
   ].includes(name);
-  const missing = !keySaved || name === "decisions-models-missing" || name.startsWith("decisions-sheet-refresh");
+  const missing = !keySaved || name === "decisions-models-missing" || name.startsWith("decisions-sheet-refresh") || name.startsWith("decisions-sheet-recover");
   const freshness = missing ? "missing" : name === "decisions-models-expired" ? "expired" : "fresh";
   const models: JevModels = name === "decisions-models-unavailable" ? { kind: "unavailable", names: [], freshness: "missing" }
     : { kind: "models", names: missing ? [] : published, freshness };
   const model = rules ? "rules" : !missing || needsKey ? published[0] : undefined;
   const enabled = needsKey || (keySaved && !missing && name !== "decisions-connected-off" && !name.startsWith("decisions-sheet-"));
-  const connected = keySaved && !rejected && !blocked && !missing && name !== "decisions-sheet-test-fails";
+  const connected = keySaved && !rejected && !blocked && freshness === "fresh" && name !== "decisions-sheet-test-fails";
   const status: JevStatus = blocked === "state" ? {
     model, keySaved: false, connected: false, enabled, freshness: "missing", blocked,
     generation: undefined, lastTest: undefined, mode: enabled ? "not-connected" : "off",

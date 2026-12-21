@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { Button } from "../../../kit";
+import { ApiSheet } from "./decisions/api-sheet";
 import { t } from "../../../i18n";
 import { useJev } from "../../jev/use-jev";
 import { ConnectionStatus, ModelChoice, useModels } from "./decisions/status";
@@ -7,11 +10,14 @@ import type { SettingsSectionProps } from "./index";
 export function Decisions(props: SettingsSectionProps) {
   const { status, live, loading, error, retry } = useJev(props.projectId);
   const catalog = useModels(status);
+  const [open, setOpen] = useState(false);
   const disabled = props.disabled || !!props.readOnly;
   return <section aria-label={t("board.settings.decisions.title")}>
     <div className="bs-section-head" data-icon="decisions">
       <div className="grow"><h3>{t("board.settings.decisions.title")}</h3><p>{t("board.settings.decisions.subtitle")}</p></div>
+      {status && <Button size="sm" onClick={() => setOpen(true)}>{t("board.jev.setup")}</Button>}
     </div>
+    {open && status && <ApiSheet status={status} close={() => setOpen(false)} />}
     {loading && <p role="status" className="bs-small">{t("board.jev.loading")}</p>}
     {error && <p role="alert" className="bs-alert">{t("board.jev.error")} <button type="button" className="btn sm" onClick={retry}>{t("board.jev.retry")}</button></p>}
     {status && <>
