@@ -186,10 +186,10 @@ async function fixture({ nextStage = false, tester = false } = {}) {
   const card = async () => (await service.uiCheckCards(projectId))[0];
   const owner = async (verdict: "pass" | "send-back", operationId: string, expectedRevision?: string) => service.resolveUiCheck({
     verdict, operationId, note: "Owner review", runId: qaRun, taskId: "T1", expectedRevision: expectedRevision ?? (await card())!.revision });
-  async function undo(decisionId = firstDecision, scope: string | null = projectId) {
+  async function undo(decisionId = firstDecision, scope = projectId) {
     const row = await log.byDecisionId(projectId, decisionId);
     if (!row) throw new Error("Decision missing");
-    return log.undo({ decisionId, expectedRevision: row.revision, operationId: `undo:${decisionId}` }, scope ?? undefined);
+    return log.undo({ decisionId, expectedRevision: row.revision, operationId: `undo:${decisionId}` }, scope);
   }
   async function close(unclear = false) {
     await store.mutate(qaRun, run => {
@@ -628,7 +628,7 @@ it.each(["same-run", "linked"] as const)("retains a %s grant while its Jev Pass 
   expect(f.ask).toHaveBeenCalledTimes(itemId ? 2 : 1);
 });
 
-it.each(["not-released", "ambiguous", "unacknowledged"] as const)(
+it.each(["not-released", "ambiguous", "same-project collision", "unacknowledged"] as const)(
   "does not misclassify pending Undo identity: %s", async situation => {
     const f = await fixture();
     await f.seedRun();
@@ -656,18 +656,24 @@ it.each(["not-released", "ambiguous", "unacknowledged"] as const)(
     expect(source.decisionReceipts).toMatchObject([{ decisionId: firstDecision }]);
     expect((await f.log.read(projectId)).some(row => row.id === firstDecision)).toBe(situation === "unacknowledged");
     expect(await f.undo(firstDecision, other)).toMatchObject({ kind: "final", reason: "gone" });
-    if (situation === "ambiguous") {
-      await f.store.create({ ...source, id: nextRun, projectId: other, decisionReceipts: source.decisionReceipts!.map(row => ({
-        ...row, projectId: other, runId: nextRun,
-      })) });
-    }
+    const conflictingProject = situation === "ambiguous" ? other : situation === "same-project collision" ? projectId : null;
+    const competing = conflictingProject && {
+      ...source, id: nextRun, projectId: conflictingProject, decisionReceipts: source.decisionReceipts!.map(row => ({
+        ...row, projectId: conflictingProject, runId: nextRun,
+      })),
+    };
+    if (competing) await f.store.create(competing);
     await f.restart();
-    const result = await f.undo(firstDecision, null);
+    const competingOnDisk = competing ? f.store.get(nextRun) : null;
+    if (competing) expect(competingOnDisk?.decisionReceipts).toHaveLength(1);
+    const result = await f.log.undo({ decisionId: firstDecision, expectedRevision: source.decisionReceipts![0]!.revision,
+      operationId: "undo-pending-identity" });
     if (situation === "unacknowledged") expect(result).toMatchObject({ kind: "final", reason: "downstream-released" });
-    else if (situation === "ambiguous") expect(result).toMatchObject({ kind: "unreadable" });
+    else if (competing) expect(result).toMatchObject({ kind: "unreadable" });
     else expect(result).toMatchObject({ kind: "final", reason: "gone" });
     expect(f.qa().uiLedger).toEqual(source.uiLedger);
     expect(f.qa().decisionReceipts).toEqual(source.decisionReceipts);
+    if (competing) expect(f.store.get(nextRun)).toEqual(competingOnDisk);
     expect(f.host.closeTerminal).not.toHaveBeenCalled();
   });
 
