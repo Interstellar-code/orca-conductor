@@ -78,7 +78,7 @@ import { modelChoices } from "./model-choices";
 import { OrcaModels } from "./orca-models";
 import { createGithubClient } from "./github";
 import { createJev, type JevDeps } from "./jev";
-import { createDecisionLog, type DecisionActions, type DecisionLogDeps } from "./decision-log";
+import { createDecisionLog, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
 import { resolvePoint } from "../shared/jev";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
@@ -92,7 +92,7 @@ import { createRouting, type RoutingService } from "./routing";
 import { createRetention, protectEvidenceSave } from "./retention";
 import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
-import { Store } from "./store";
+import { sameStopLead, Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
 import { WorkstreamDeletes } from "./workstream-delete";
@@ -542,25 +542,35 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         const run = store.get(id);
         const marker = run?.decisionStop;
         if (!run || marker?.operationId !== operationId) throw new Error("Missing stop claim.");
-        const lead = store.lead(run.leadAgentId);
-        if (lead && (run.leadCreatedAt && lead.createdAt !== run.leadCreatedAt || store.leadRun(lead.terminalId, false)?.id !== id)) {
-          throw new Error("Run lead changed.");
-        }
+        const { binding, targets, closed } = marker;
         const at = clock();
         const ended = await endRunByOwner(store, id, { reason: "jev-undone", operationId, at });
         if (ended.endReason !== "stopped" || ended.decisionStop?.phase !== "closed") throw new Error("Run closure was not confirmed.");
-        if (lead && !lead.endedAt) await store.patchLead(lead.terminalId, { endedAt: at });
         const failures: string[] = [];
-        for (const terminalId of marker.terminals) {
-          if (isChatHandle(terminalId) || marker.closed.includes(terminalId)) continue;
+        const leadMatches = () => binding && sameStopLead(store.lead(binding.leadId), binding)
+          && targets[0]?.id === binding.leadId && ownsDecisionTerminal(store, binding, targets[0]);
+        if (binding && leadMatches()) await store.endStopLead(binding, at);
+        else failures.push("Lead session ownership could not be verified.");
+        for (const target of targets) {
+          if (closed.includes(target.id)) continue;
           try {
-            if (await adapter.terminalAlive(terminalId)) await orca.host.call<void>("terminal.close", { terminalId });
+            if (!stopCleanup || !binding || !leadMatches() || !ownsDecisionTerminal(store, binding, target)) {
+              failures.push(`Terminal ${target.id}: no verified stop authority.`);
+              continue;
+            }
+            const matches = (await adapter.listWorkspaces()).filter(row => row.id === binding.workspaceId);
+            if (matches.length !== 1 || matches[0].hostId !== "local" || matches[0].path !== binding.worktreePath
+              || matches[0].projectId !== binding.projectId) throw new Error("Workspace changed.");
+            const state = await stopCleanup.probe(target, binding);
+            if (!leadMatches() || !ownsDecisionTerminal(store, binding, target)) throw new Error("Terminal reassigned.");
+            const receipt = state === "live" ? await stopCleanup.interrupt(target, binding) : state;
+            if (receipt !== "closed" && receipt !== "gone") throw new Error("Unconfirmed stop.");
             await store.mutate(id, current => current.decisionStop?.operationId === operationId
-              ? { ...current, decisionStop: { ...current.decisionStop, closed: [...current.decisionStop.closed, terminalId] } } : current,
+              ? { ...current, decisionStop: { ...current.decisionStop, closed: [...current.decisionStop.closed, target.id] } } : current,
             { trace: false });
-          } catch { failures.push(`Terminal ${terminalId} could not be closed.`); }
+          } catch { failures.push(`Terminal ${target.id} could not be verified closed.`); }
         }
-        return { confirmed: true, workspaceId: marker.workspaceId, worktreePath: marker.worktreePath, failures };
+        return { confirmed: true, workspaceId: run.workspaceId, worktreePath: binding?.worktreePath ?? null, failures };
       },
       ...decisionPorts,
       projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),

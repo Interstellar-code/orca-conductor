@@ -307,7 +307,9 @@ export interface Run extends Omit<FactoryRunLink, "itemId"> {
   decisionReceipts?: AppliedReceipt[];
   decisionStop?: {
     reason: "jev-undone"; operationId: string; decisionId: string; phase: "claimed" | "closed" | "complete";
-    leadId: string; workspaceId: string; worktreePath: string | null; terminals: string[]; closed: string[];
+    binding?: StopBinding;
+    targets: Extract<StopEndpoint, { kind: "terminal" }>[];
+    closed: string[];
   };
   evidencePublished?: string[];
   roleStart?: Record<string, Start>;

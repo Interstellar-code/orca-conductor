@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Run } from "../shared/collab";
+import { isChatHandle } from "../shared/agents";
+import type { Run, StopBinding, StopEndpoint } from "../shared/collab";
 import type { Advice, DecisionActivity, DecisionsPage, DecisionsQuery, DecisionView, FactoryEventPage } from "../shared/views";
 import { itemLabel, type FactoryEvent, type WorkItem } from "../shared/work-items";
 import { mkdir, readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, undoVerdict, UNDO_WINDOW_MS,
@@ -66,6 +67,42 @@ export interface UndoInput {
   decisionId: string;
   expectedRevision: number;
   operationId: string;
+}
+
+type TerminalTarget = Extract<StopEndpoint, { kind: "terminal" }>;
+
+function stopBinding(store: Store, run: Run): StopBinding | undefined {
+  const lead = store.lead(run.leadAgentId);
+  if (!lead || lead.endedAt || !run.projectId || !lead.launchId || !isAbsolute(lead.path)
+    || lead.projectId !== run.projectId || lead.workspaceId !== run.workspaceId || lead.createdAt !== run.leadCreatedAt
+    || store.leadRun(lead.terminalId, false) !== run || (lead.factory?.itemId ?? null) !== (run.itemId ?? null)) return;
+  return { runId: run.id, runCreatedAt: run.createdAt, projectId: run.projectId, workspaceId: run.workspaceId,
+    leadId: lead.terminalId, leadSessionId: lead.agentSessionId, leadCreatedAt: lead.createdAt, worktreePath: lead.path };
+}
+
+function terminalProof(store: Store, binding: StopBinding, id: string): TerminalTarget | undefined {
+  if (isChatHandle(id)) return;
+  if (id === binding.leadId) {
+    const lead = store.lead(id);
+    if (!lead?.launchId || !lead.incarnationId || lead.agentSessionId !== binding.leadSessionId) return;
+    return { kind: "terminal", id, name: "Team lead", launchId: lead.launchId, createdAt: lead.createdAt,
+      incarnationId: lead.incarnationId, sessionId: lead.agentSessionId };
+  }
+  const member = store.member(id);
+  const origin = member?.launchedFor;
+  if (!member?.acceptedLaunch || member.surface === "chat" || member.leadTerminalId !== binding.leadId
+    || !origin?.launchId || origin.runId !== binding.runId || origin.runCreatedAt !== binding.runCreatedAt
+    || origin.leadCreatedAt !== binding.leadCreatedAt || !member.incarnationId
+    || (member.dispatchedFor && member.dispatchedFor !== binding.runId)
+    || store.activeRuns().some(run => run.id !== binding.runId && run.members.some(m => m.agentId === id))) return;
+  return { kind: "terminal", id, name: member.title, launchId: origin.launchId, createdAt: member.createdAt,
+    incarnationId: member.incarnationId, sessionId: member.agentSessionId ?? null };
+}
+
+export function ownsDecisionTerminal(store: Store, binding: StopBinding, target: TerminalTarget) {
+  const run = store.leadRun(binding.leadId, false);
+  return run?.id === binding.runId && run.createdAt === binding.runCreatedAt
+    && isDeepStrictEqual(terminalProof(store, binding, target.id), target);
 }
 
 type Journal = Extract<DecisionRecord["undo"], { state: "doing" }>;
@@ -474,9 +511,11 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         || !intent.terminals || !isDeepStrictEqual(intent.terminals, [...new Set([run.leadAgentId, ...run.members.map(m => m.agentId)])])) {
         throw new Error("Started run changed.");
       }
+      const binding = stopBinding(runStore, run);
+      const targets = intent.terminals.map((id): TerminalTarget => (binding && terminalProof(runStore, binding, id))
+        ?? { kind: "terminal", id, name: id });
       return { ...run, decisionStop: { phase: "claimed", reason: "jev-undone", operationId: intent.operationId,
-        decisionId: row.id, workspaceId: run.workspaceId, leadId: run.leadAgentId, terminals: intent.terminals,
-        worktreePath: runStore.lead(run.leadAgentId)?.path ?? null, closed: [] } };
+        decisionId: row.id, binding, targets, closed: [] } };
     }, { trace: false, decisionOperationId: intent.operationId });
     if (saved.decisionStop?.operationId !== intent.operationId || saved.decisionStop.decisionId !== row.id) {
       throw new Error("Missing stop proof.");
