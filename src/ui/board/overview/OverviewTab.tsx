@@ -9,6 +9,7 @@ import { FlowDiagram } from "./FlowDiagram";
 import { DIRECT_RUNS, groupKey, hasDirectRuns, hasGroup } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
 import { useOverview } from "./use-overview";
+import { useJev } from "../jev/use-jev";
 
 type OverviewProps = BoardTabProps & {
   projects: readonly BoardProjectView[];
@@ -91,6 +92,7 @@ function OverviewTip({ workstreamsAvailable }: { workstreamsAvailable: boolean }
 
 function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, setViewState }: OverviewProps & { projectId: string | null; state: OverviewState }) {
   const { view, error, loading, retry, now } = useOverview(projectId, refreshKey, read);
+  const { live } = useJev(projectId ?? undefined);
   const [reportError, setReportError] = useState<string | null>(null);
   const selected = state.filter?.projectId === projectId ? state.filter.key : undefined;
   useEffect(() => {
@@ -138,7 +140,8 @@ function ProjectFlow({ projectId, refreshKey, read, go, hasTab, scope, state, se
         {hasDirectRuns(view) && badge(DIRECT_RUNS, t("board.overview.directRuns"), flowColors.shared)}
         <span className="row overview-legend-item" style={{ "--legend-tone": flowColors.gate } as CSSProperties}><span className="overview-swatch" />{t("board.overview.gate")}</span>
       </div>
-      <FlowDiagram view={view} filter={selected} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)} />
+      <FlowDiagram view={view} filter={selected} now={now} navigate={navigate} canNavigate={(target) => target.to === "run" || hasTab(target.to)}
+        jev={live && !error ? view.jev : undefined} go={go} retry={retry} />
     </div>}
     {reportError && <p className="fb-error" role="alert">{t("board.overview.reportError", { message: reportError })}</p>}
   </>;

@@ -5,20 +5,25 @@ import { t } from "../../i18n";
 import { teamLimitState } from "../../limits/model";
 import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
-import { FlowEdge } from "./flow-edges";
+import { FlowEdge, JevEdges } from "./flow-edges";
+import { JevNode } from "./flow-nodes";
+import type { BoardGo } from "../tabs";
 import { automationDescription, automationStatus, AutomationNode, ConductorNode, countText, DirectRunCard, directRunDetails, GroupHeader, IntakeNode, overviewTeamLabel, TeamCard, teamDescription, YouNode, type FlowTarget } from "./flow-nodes";
 
 export type { FlowTarget } from "./flow-nodes";
 
 const moreTarget = { to: "runs" } as const;
 
-export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view: BoardOverviewView; filter?: string; now: number; navigate: (target: FlowTarget) => void; canNavigate?: (target: FlowTarget) => boolean }) {
+export function FlowDiagram({ view, filter, now, navigate, canNavigate, jev, go, retry }: {
+  view: BoardOverviewView; filter?: string; now: number; navigate: (target: FlowTarget) => void;
+  canNavigate?: (target: FlowTarget) => boolean; jev: BoardOverviewView["jev"]; go: BoardGo; retry(): void;
+}) {
   const [directErrorHeight, setDirectErrorHeight] = useState<number>();
   const [teamNoticeHeight, setTeamNoticeHeight] = useState<number>();
   const layout = useMemo(() => layoutFlow(view, {
-    filter, directErrorHeight, teamNoticeHeight,
+    filter, directErrorHeight, teamNoticeHeight, jev: !!jev,
     automationHeight: view.automation.quietUntil && !view.automation.paused ? 88 : undefined,
-  }), [view, filter, directErrorHeight, teamNoticeHeight]);
+  }), [view, filter, directErrorHeight, teamNoticeHeight, jev]);
   const container = useRef<HTMLDivElement>(null);
   const directError = useRef<HTMLDivElement>(null);
   const teamNotice = useRef<HTMLDivElement>(null);
@@ -87,7 +92,9 @@ export function FlowDiagram({ view, filter, now, navigate, canNavigate }: { view
             const edge: OverviewEdge = { id: directEdgeId(card.id), from: "conductor", to: `run:${card.id}`, kind: "start", count: 1, lastAt: view.directRuns[index].startedAt };
             return <g key={edge.id} style={{ color: flowColors.shared }}><FlowEdge edge={edge} path={layout.paths[edge.id]} live={isLive(edge, now)} truncated={false} /></g>;
           })}
+          {layout.jev && <JevEdges y={layout.jev.y} />}
         </svg>
+        {layout.jev && jev && <JevNode rect={layout.jev} data={jev} retry={retry} go={go} />}
         <IntakeNode kind="github" rect={layout.nodes.github} view={view} {...nav} />
         <IntakeNode kind="manual" rect={layout.nodes.manual} view={view} {...nav} />
         <YouNode rect={layout.nodes.you} view={view} {...nav} />
