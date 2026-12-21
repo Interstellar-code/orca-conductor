@@ -45454,10 +45454,13 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
       if (outcome.outcome !== "routed") return { outcome };
       const entry = flows.get(outcome.target.workstream);
       if (entry?.state !== "valid") throw new Error("A routed outcome must name an indexed flow.");
+      const prior = item2.route;
+      const wait = item2.flow?.awaiting;
+      const recommendation = request3.mode === "pick-target" && wait?.kind === "route" && wait.code === "no-rule" && prior?.source === "fallback" && prior.decisionId === `route:${item2.id}:${item2.visits.length}` && prior.decisionId !== item2.duplicate?.decisionId && prior.jev?.answer.trim() && prior.jev.score < prior.jev.threshold ? prior.jev : null;
       return {
         outcome,
         stage: outcome.target.block ?? entry.start,
-        ...item2.route && { route: { source: outcome.via === "explicit" ? "owner" : "rule", score: null, jev: null } }
+        ...prior && { route: { source: outcome.via === "explicit" ? "owner" : "rule", score: null, jev: recommendation } }
       };
     });
     return audit(receipt3);
