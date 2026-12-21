@@ -28243,7 +28243,9 @@ function undoVerdict(row3, facts, now2) {
     state: "done",
     message: row3.undo?.cleanupPending ? `Decision undone. Run cleanup is pending. ${row3.undo.cleanupPending.failures.join(" ")}` : "Already undone."
   };
-  if (row3.outcome !== "decided" || row3.effect.kind === "none") return { ...closed, state: "none", message: null };
+  if (row3.outcome !== "decided" || row3.effect.kind === "none" || row3.point === "dupe" && row3.answer === "none") {
+    return { ...closed, state: "none", message: null };
+  }
   if (facts.pending || row3.undo?.state === "doing") return {
     ...closed,
     state: "pending-not-reopened",
@@ -29908,10 +29910,11 @@ var WorkItems = class {
           (record3.decisionSnapshots ??= {})[receipt3.decisionId] = item2.flow;
         }
       }
-      if (commit?.route) item2.route = commit.route;
+      if (commit?.route === null) delete item2.route;
+      else if (commit?.route) item2.route = commit.route;
       if (commit?.duplicate === null) delete item2.duplicate;
       else if (commit?.duplicate) item2.duplicate = commit.duplicate;
-      if (commit && !commit.decision && !commit.route && commit.duplicate === void 0 && !gate2 && !open11 && (commit.closeNote === void 0 || !visit6) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
+      if (commit && !commit.decision && commit.route === void 0 && commit.duplicate === void 0 && !gate2 && !open11 && (commit.closeNote === void 0 || !visit6) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
       if (normalized2?.uiSource && item2.flow?.pendingEffect?.type === "start-stage" && prior?.receipt?.kind === "stage") {
         record3.uiStage = { flow: item2.flow, launch: prior, runId: normalized2.uiSource.runId };
       }
@@ -38566,6 +38569,11 @@ function createDecisionEffects() {
     }
   };
 }
+function routingVisitMatches(item2, effect2, run) {
+  const visit6 = currentVisit(item2);
+  if (!visit6?.runId && !effect2.startedRunId) return !item2.flow?.awaiting?.runId && !(item2.flow?.pendingEffect?.type === "start-stage" && item2.flow.pendingEffect.started);
+  return !!visit6?.runId && effect2.startedRunId === visit6.runId && run?.id === visit6.runId && run.projectId === item2.projectId && run.itemId === item2.id && run.factoryVisit?.visitAt === visit6.at && run.factoryVisit.blockId === item2.flow?.block && (!item2.flow.awaiting?.runId || item2.flow.awaiting.runId === run.id);
+}
 function cardDecisionKey(itemId, visit6, waitingAt) {
   return `card:${itemId}:${visit6}:${waitingAt}`;
 }
@@ -39090,16 +39098,33 @@ function createRoleDecisions(deps) {
     const start = condition(run, role2);
     const projectId3 = project4(run);
     if (!start || !projectId3) return;
-    const prior = run.startChecks?.[role2];
+    let prior = run.startChecks?.[role2];
     const previous = prior?.jev;
     const board = boardKey(run);
-    if (previous?.state === "waiting" && prior && (previous.tries >= 5 || previous.board === board || now2() - Date.parse(prior.at) < 6e4)) return;
+    const exhausted = previous?.state === "waiting" && previous.tries >= 5;
+    if (!exhausted && previous?.state === "waiting" && prior && (previous.board === board || now2() - Date.parse(prior.at) < 6e4)) return;
     const { root, settings } = await deps.settings(projectId3);
     const policy = resolvePoint("rolestart", settings);
     if (!previous && (policy.mode === "off" || !await deps.live(projectId3))) return;
-    const tries = (previous?.tries ?? 0) + 1;
+    if (!prior) {
+      const saved2 = await store2.mutate(run.id, (current) => {
+        if (disposed || project4(current) !== projectId3 || current.startChecks?.[role2] || boardKey(current) !== board || JSON.stringify(condition(current, role2)) !== JSON.stringify(start)) return current;
+        const pending = {
+          state: "unclear",
+          detail: "Waiting for Jev.",
+          at: new Date(now2()).toISOString(),
+          tries: 0,
+          boardSeq: seq(current),
+          jev: { state: "pending", board, tries: 0 }
+        };
+        return { ...current, startChecks: { ...current.startChecks, [role2]: pending } };
+      });
+      prior = saved2.startChecks?.[role2];
+      if (prior?.jev?.state !== "pending" || prior.jev.board !== board) return;
+    }
+    const tries = exhausted ? previous.tries : (previous?.tries ?? 0) + 1;
     const identity2 = `${run.id}:${role2}:${tries}:${board}`;
-    const result2 = await deps.askDecision({
+    const result2 = exhausted ? null : await deps.askDecision({
       point: "rolestart",
       projectId: projectId3,
       repoRoot: root,
@@ -39113,15 +39138,15 @@ function createRoleDecisions(deps) {
         taskStatuses: run.tasks.map((task) => `${task.id}: ${task.state}`).join("\n")
       }
     });
-    if (disposed || !stillCurrent(result2, identity2, "rolestart")) return;
+    if (disposed || result2 && !stillCurrent(result2, identity2, "rolestart")) return;
     const at3 = new Date(now2()).toISOString();
     let applied2 = false;
     const saved = await store2.mutate(run.id, (current) => {
       const check2 = current.startChecks?.[role2];
       if (disposed || project4(current) !== projectId3 || JSON.stringify(condition(current, role2)) !== JSON.stringify(start) || boardKey(current) !== board || check2?.at !== prior?.at || check2?.jev?.decisionId !== previous?.decisionId) return current;
-      const pass = result2.answer === "holds";
-      const wait = result2.answer === "not-yet";
-      const held = result2.fallback === "hold";
+      const pass = result2?.answer === "holds";
+      const wait = result2?.answer === "not-yet" && tries < 5;
+      const held = policy.fallback === "hold";
       const detail = pass ? "Role start condition holds." : wait ? "Role start condition does not hold yet." : held ? `Role start check for ${role2} was unclear; the role is held.` : `Role start check for ${role2} was unclear; the team lead decides when it starts.`;
       const updated = {
         ...check2,
@@ -39130,7 +39155,7 @@ function createRoleDecisions(deps) {
         tries: check2?.tries ?? tries,
         detail,
         boardSeq: seq(current),
-        jev: { board, tries, state: wait ? "waiting" : "settled", decisionId: result2.decisionId }
+        jev: { board, tries, state: wait ? "waiting" : "settled", decisionId: result2?.decisionId ?? previous?.decisionId }
       };
       let next = { ...current, startChecks: { ...current.startChecks, [role2]: updated } };
       if (!pass && !wait) next = addPost(next, {
@@ -39142,7 +39167,7 @@ function createRoleDecisions(deps) {
         files: []
       }, at3).run;
       applied2 = true;
-      if (result2.mode === "off") return next;
+      if (!result2 || result2.mode === "off") return next;
       const effect2 = result2.by === "jev" ? deps.effects.describeEffect({
         kind: "rolestart",
         visitId: run.id,
@@ -39154,7 +39179,7 @@ function createRoleDecisions(deps) {
       return withRunDecision(next, { point: "rolestart", projectId: projectId3, at: at3 }, result2, effect2);
     });
     if (!applied2) return;
-    const receipt3 = saved.decisionReceipts?.find((row3) => row3.decisionId === result2.decisionId);
+    const receipt3 = result2 && saved.decisionReceipts?.find((row3) => row3.decisionId === result2.decisionId);
     if (receipt3) await deps.record(receipt3);
     await deps.advance(run.id);
   }
@@ -43644,6 +43669,7 @@ var duplicateCloseSchema = external_exports.strictObject({
   number: external_exports.number().int().positive(),
   original: external_exports.number().int().positive(),
   projectId: external_exports.string().min(1),
+  heldOperation: external_exports.string().min(1).optional(),
   phase: external_exports.enum(["closing", "dispatching", "closed"])
 });
 function requestResult({ id: id12, title: title2, kind: kind2, goesTo: goesTo2, issue: issue3, createdAt }) {
@@ -44669,7 +44695,7 @@ ${marker}`, settings.intake.github.label);
     return this.store.withDuplicateClaim(input4.target.repository, input4.number, () => this.reviewClaimedDuplicate(input4));
   }
   /** Only the panel owner handler can supply the locked item reservation. Never read it from Inbox input. */
-  async closeHeldDuplicate(item2, ofRef, reserve) {
+  async closeHeldDuplicate(item2, ofRef, reserve, operation2) {
     const { sourceRef, projectId: projectId3 } = item2;
     const repository = sourceRef?.url && issueRepository({ url: sourceRef.url }, "");
     const number4 = Number(sourceRef?.id);
@@ -44678,9 +44704,37 @@ ${marker}`, settings.intake.github.label);
       throw new IntakeStoreError("duplicate-stale", "The held issue or selected duplicate changed.");
     }
     const target5 = { repository, label: sourceRef.label };
-    return this.store.withDuplicateClaim(repository, number4, () => this.reviewClaimedDuplicate({ projectId: projectId3, target: target5, number: number4, original, decision: "close" }, reserve));
+    return this.store.withDuplicateClaim(repository, number4, async () => {
+      const close = await this.store.duplicateCloseState(repository, number4);
+      if (operation2.action === "reconcile") {
+        if (close?.heldOperation !== operation2.key || close.projectId !== projectId3 || close.original !== original || close.number !== number4 || close.repository !== repository.toLowerCase() || close.phase === "closing") {
+          throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+        }
+        if (close.phase === "dispatching") {
+          const context = await this.actionContext({ projectId: projectId3 });
+          await this.validateWriteTarget(context, target5, repository, target5.label);
+          const issue3 = await this.github(context).getIssue(number4);
+          if (issue3?.number !== number4 || issue3.state !== "closed" || issueRepository(issue3, "").toLowerCase() !== repository.toLowerCase()) {
+            throw new IntakeStoreError("duplicate-uncertain", "The close was not confirmed on GitHub.");
+          }
+          await this.store.transitionDuplicateClose(
+            repository,
+            number4,
+            { phase: "dispatching", original },
+            { original, projectId: projectId3, phase: "closed", heldOperation: operation2.key }
+          );
+        }
+        return { ok: true };
+      }
+      if (close) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+      if (operation2.action === "release") {
+        await reserve();
+        return { ok: true };
+      }
+      return this.reviewClaimedDuplicate({ projectId: projectId3, target: target5, number: number4, original, decision: "close" }, reserve, operation2.key);
+    });
   }
-  async reviewClaimedDuplicate(input4, reserveHeld) {
+  async reviewClaimedDuplicate(input4, reserveHeld, heldOperation) {
     const { projectId: projectId3, target: target5, number: number4, original, decision: decision3 } = input4;
     const context = await this.actionContext({ projectId: projectId3 });
     const configured = context.settings.intake.github;
@@ -44689,7 +44743,7 @@ ${marker}`, settings.intake.github.label);
     }
     const gh = this.github(context);
     const close = await this.store.duplicateCloseState(target5.repository, number4);
-    if (reserveHeld && close) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
+    if (close && (reserveHeld || close.heldOperation)) throw new IntakeStoreError("duplicate-uncertain", "Check the previous close on GitHub.");
     const eligible3 = (issue4, reference2) => {
       if (!reserveHeld) return duplicateCandidates([issue4, reference2])(number4).some((candidate) => candidate.number === original);
       return issue4.number === number4 && reference2.number === original && issue4.state === "open" && reference2.state === "open" && [issue4, reference2].every((row3) => issueRepository(row3, "").toLowerCase() === target5.repository.toLowerCase()) && !!buildQuestion("dupe", {
@@ -44788,7 +44842,8 @@ ${marker}`, settings.intake.github.label);
     }
     await this.validateWriteTarget(context, target5, target5.repository, target5.label);
     await reserveHeld?.();
-    await this.store.transitionDuplicateClose(target5.repository, number4, null, { original, projectId: projectId3, phase: "closing" });
+    const identity2 = { original, projectId: projectId3, heldOperation };
+    await this.store.transitionDuplicateClose(target5.repository, number4, null, { ...identity2, phase: "closing" });
     const marker = `<!-- conductor-duplicate:${number4}:${original} -->`;
     try {
       await gh.addComment(number4, `Duplicate of #${original}
@@ -44803,7 +44858,7 @@ ${marker}`);
     let phase = "closing";
     const [issue3, reference] = await Promise.all([gh.getIssue(number4), gh.getIssue(original)]);
     if (!issue3 || issue3.state === "open" && (!reference || reference.state !== "open" || !eligible3(issue3, reference))) {
-      await this.store.dismissDuplicate(projectId3, target5.repository, number4, original, { phase, original });
+      if (!heldOperation) await this.store.dismissDuplicate(projectId3, target5.repository, number4, original, { phase, original });
       throw new IntakeStoreError("duplicate-stale", "The issues changed. Review them on GitHub.");
     }
     if (issue3.state === "open") {
@@ -44812,7 +44867,7 @@ ${marker}`);
         target5.repository,
         number4,
         { phase: "closing", original },
-        { original, projectId: projectId3, phase: "dispatching" }
+        { ...identity2, phase: "dispatching" }
       );
       phase = "dispatching";
       await gh.closeDuplicate(number4);
@@ -44821,7 +44876,7 @@ ${marker}`);
       target5.repository,
       number4,
       { phase, original },
-      { original, projectId: projectId3, phase: "closed" }
+      { ...identity2, phase: "closed" }
     );
     return { ok: true };
   }
@@ -45259,12 +45314,12 @@ function metadata(result2) {
 }
 function createRouting({ items, writer, project: project4, readFlows, readSettings = readFactorySettings, clock: clock2, log, decisions }) {
   for (const point of ["route", "dupe"]) {
-    decisions?.effects.register(point, async (effect2, { record: record3, save, visitAt, operationId }) => {
+    decisions?.effects.register(point, async (effect2, { record: record3, save, visitAt, operationId, run }) => {
       const current = record3.itemId && await items.routeSnapshot(record3.itemId);
       if (!current || !save || current.item.projectId !== record3.projectId || effect2.kind !== point) throw new Error("Missing routing subject.");
       const { item: item2, revision: revision2 } = current;
       if (item2.flow?.awaiting?.token === operationId) return { reopenedAt: item2.flow.awaiting.at };
-      if (item2.status === "ended" || item2.status === "shipped" || item2.flow?.takenOver || (point === "route" ? item2.route?.decisionId !== record3.id : item2.duplicate?.decisionId !== record3.id || item2.duplicate.review)) {
+      if (item2.status === "ended" || item2.status === "shipped" || item2.flow?.takenOver || !routingVisitMatches(item2, effect2, run) || effect2.startedRunId && (run?.status !== "closed" || run.decisionStop?.operationId !== operationId || run.decisionStop.decisionId !== record3.id || run.decisionStop.phase !== "closed") || point === "dupe" && record3.answer === "none" || (point === "route" ? item2.route?.decisionId !== record3.id : item2.duplicate?.decisionId !== record3.id || item2.duplicate.review)) {
         throw new Error("Routing subject changed.");
       }
       await save(item2.id, routingHold(visitAt, point, operationId), "needs", visitAt, {
@@ -45420,10 +45475,11 @@ function createRouting({ items, writer, project: project4, readFlows, readSettin
       const at3 = clock2();
       const revision2 = snapshot.revision + 1;
       const candidateIds = choices.filter((ref) => ref !== "none");
+      const audit2 = result2.answer === "none" ? { ...result2, outcome: "advised", answer: null, advice: "none", by: "fallback" } : result2;
       const decision3 = decisionReceipt(
         { point: "dupe", projectId: projectId3, itemId: id12, at: at3, revision: revision2, commitSequence: revision2 },
-        result2,
-        result2.by === "jev" ? decisions.effects.describeEffect({
+        audit2,
+        audit2.by === "jev" ? decisions.effects.describeEffect({
           kind: "dupe",
           visitId: key6,
           afterId: choice,
@@ -56755,7 +56811,31 @@ function engineDecisions(deps, items) {
       commitSequence: revision2
     }, result2, snapshot);
   }
-  return { prepare, answer, receipt: receipt3 };
+  return {
+    prepare(item2, project4, signal, executionId) {
+      return prepare(item2, project4, signal, executionId).catch(() => {
+        deps.log?.("Jev question preparation failed. Using the original decision signal.");
+        return signal;
+      });
+    },
+    answer(item2, revision2, project4, effect2) {
+      return answer(item2, revision2, project4, effect2).catch(() => {
+        deps.log?.(`Jev ${effect2.question.point} answer could not be verified. Using the configured fallback.`);
+        return {
+          type: "decision-answer",
+          effectId: effect2.id,
+          visit: effect2.visit,
+          revision: revision2,
+          binding: effect2.binding,
+          answer: null,
+          result: null,
+          off: false,
+          detail: "No verified automatic decision."
+        };
+      });
+    },
+    receipt: receipt3
+  };
 }
 
 // src/worker/engine.ts
@@ -57050,10 +57130,12 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     const { effectId, visit: visit6 } = binding.claim;
     const detail = commandDetail(commandId, observed);
     const verdict2 = commandVerdict(observed);
-    const result2 = step(context, flow, trigger === "block" ? { ...observed, type: "command-result", effectId, visit: visit6 } : { type: "exit-result", effectId, visit: visit6, result: verdict2, detail });
+    const signal = { ...observed, type: "command-result", effectId, visit: visit6 };
+    const prepared = await driver?.prepare(item2, selected2, signal, binding.context.invocationId);
+    const result2 = prepared?.type === "ask-decision" ? step(context, { ...flow, pendingEffect: { ...flow.pendingEffect, started: true } }, prepared) : step(context, flow, trigger === "block" ? signal : { type: "exit-result", effectId, visit: visit6, result: verdict2, detail });
     if (result2.state === flow || result2.state?.pendingEffect?.id === effectId) return false;
     const action2 = observed.timedOut ? "timed-out" : "finished";
-    if (trigger === "exit") result2.events.unshift({
+    if (trigger === "exit" && prepared?.type !== "ask-decision") result2.events.unshift({
       kind: "command",
       action: action2,
       actor: "conductor",
@@ -57134,9 +57216,9 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         if (!fresh) return item2;
         selected2 = fresh;
         if (input4.type === "decision-answer") {
-          if (!("result" in input4) || effect2.type !== "ask-decision" || input4.revision !== revision2 || !stillCurrent(input4.result, effect2.id, effect2.question.point) || effect2.binding !== input4.binding) return item2;
+          if (!("result" in input4) || effect2.type !== "ask-decision" || input4.revision !== revision2 || input4.result && !stillCurrent(input4.result, effect2.id, effect2.question.point) || effect2.binding !== input4.binding) return item2;
           if (decisionBinding(selected2, flow, effect2.question.point) !== input4.binding && !input4.off) return item2;
-          if (!input4.off && !await decisions.live(projectId3)) return item2;
+          if (input4.result && !input4.off && !await decisions.live(projectId3)) return item2;
         } else if (decisionBinding(selected2, flow, input4.question.point) !== input4.binding) return item2;
       }
       const lateCode = flow?.awaiting?.code;
@@ -57352,7 +57434,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const candidate = opened && nextFlow ? currentBlock(selected2, nextFlow) : void 0;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected2.settings.gates);
       noteGateWait(context, item2, result2);
-      if (input4.type === "decision-answer" && "result" in input4 && !input4.off && driver && effect2?.type === "ask-decision") {
+      if (input4.type === "decision-answer" && "result" in input4 && input4.result && !input4.off && driver && effect2?.type === "ask-decision") {
         publication2 = driver.receipt(item2, revision2 + 1, at3, effect2, input4.result);
         for (const event of result2.events) event.data = { ...event.data, decisionId: publication2.decisionId };
       }
@@ -57864,7 +57946,6 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const completed = answers2.get(effect2.id);
       if (completed) {
         answers2.delete(effect2.id);
-        if ("error" in completed) throw completed.error;
         return completed;
       }
       if (completed === void 0) {
@@ -57872,10 +57953,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
           return { type: "decision", by: "fallback", answer: null, visit: effect2.visit, detail: "Decision settings changed." };
         }
         answers2.set(effect2.id, null);
-        void driver.answer(active.item, active.revision, selected2, effect2).then(
-          (answer) => answers2.set(effect2.id, answer),
-          (error62) => answers2.set(effect2.id, { error: error62 })
-        );
+        void driver.answer(active.item, active.revision, selected2, effect2).then((answer) => answers2.set(effect2.id, answer));
       }
       return null;
     }
@@ -58538,16 +58616,17 @@ function duplicateOwner(items, intake, routing, writer, clock2) {
     const key6 = `duplicate:${itemId}:${answer.operationId}`;
     const release = () => routing.routeIntake(itemId, projectId3, key6);
     const publish = () => items.replayFlowEvents((id12, event, at3) => writer.recordOnce(id12, event, at3));
-    if (duplicate.review) {
-      const { phase, ...original } = duplicate.review;
+    const prior = duplicate.review;
+    const replay = prior?.operationId === answer.operationId;
+    if (prior && (replay || prior.phase === "closed" || prior.phase === "released")) {
+      const { phase, ...original } = prior;
       if (!isDeepStrictEqual14(answer, original)) throw new Error("Duplicate review already answered.");
       await publish();
       if (phase === "released") await release();
-      else if (phase !== "closed") throw new Error("Close not confirmed. Check GitHub before taking further action.");
-      return { ok: true };
+      if (phase === "released" || phase === "closed") return { ok: true };
     }
     const closing = answer.answer === "duplicate";
-    if (snapshot.revision !== answer.expectedRevision || item2.flow?.awaiting?.code !== "duplicate-suspected" || (closing ? !answer.ofRef || !duplicate.candidates.includes(answer.ofRef) : answer.ofRef !== void 0)) {
+    if (!replay && snapshot.revision !== answer.expectedRevision || item2.flow?.awaiting?.code !== "duplicate-suspected" || (closing ? !answer.ofRef || !duplicate.candidates.includes(answer.ofRef) : answer.ofRef !== void 0)) {
       throw new Error("The duplicate review changed.");
     }
     let reserved = false;
@@ -58555,6 +58634,7 @@ function duplicateOwner(items, intake, routing, writer, clock2) {
       const at3 = clock2();
       await items.setFlowState(itemId, closing ? item2.flow : null, closing ? "needs" : "open", at3, {
         expectedRevision: answer.expectedRevision,
+        ...!closing && { route: null },
         duplicate: { ...duplicate, review: { ...answer, phase: closing ? "reserved" : "released" } },
         events: [{ operationId: key6, at: at3, event: {
           kind: "you",
@@ -58568,29 +58648,36 @@ function duplicateOwner(items, intake, routing, writer, clock2) {
       reserved = true;
     }
     if (!closing) {
-      await reserve();
+      if (prior) await intake.closeHeldDuplicate(item2, prior.ofRef, reserve, { action: "release", key: key6 });
+      else await reserve();
       await publish();
       await release();
       return { ok: true };
     }
     let closed = false;
     try {
-      await intake.closeHeldDuplicate(item2, answer.ofRef, reserve);
+      await intake.closeHeldDuplicate(item2, answer.ofRef, reserve, { action: replay ? "reconcile" : "close", key: key6 });
       closed = true;
     } finally {
-      if (reserved) {
-        const at3 = clock2();
-        await items.setFlowState(itemId, closed ? null : item2.flow, closed ? "ended" : "needs", at3, {
-          expectedRevision: answer.expectedRevision + 1,
-          duplicate: { ...duplicate, review: { ...answer, phase: closed ? "closed" : "failed" } },
-          events: [{ operationId: `${key6}:github`, at: at3, event: {
-            kind: "github",
-            actor: "github",
-            action: closed ? "issue-closed" : "close-failed",
-            text: closed ? "Duplicate issue closed" : "Issue close not confirmed",
-            itemId,
-            projectId: projectId3
-          } }]
+      if (reserved || closed) {
+        await items.withFlowLock(async (save) => {
+          const latest = await items.routeSnapshot(itemId);
+          const review = latest?.item.duplicate?.review;
+          if (!latest || latest.item.projectId !== projectId3 || latest.item.duplicate?.decisionId !== duplicate.decisionId || !isDeepStrictEqual14(latest.item.sourceRef, item2.sourceRef) || !review || !isDeepStrictEqual14(review, { ...answer, phase: review.phase })) throw new Error("Duplicate review changed during close.");
+          if (review.phase === "closed") return;
+          const at3 = clock2();
+          await save(itemId, closed ? null : latest.item.flow, closed ? "ended" : "needs", at3, {
+            expectedRevision: latest.revision,
+            duplicate: { ...latest.item.duplicate, review: { ...answer, phase: closed ? "closed" : "failed" } },
+            events: [{ operationId: `${key6}:${closed ? "github" : "failed"}`, at: at3, event: {
+              kind: "github",
+              actor: "github",
+              action: closed ? "issue-closed" : "close-failed",
+              text: closed ? "Duplicate issue closed" : "Issue close not confirmed",
+              itemId,
+              projectId: projectId3
+            } }]
+          });
         });
         await publish();
       }
@@ -59830,13 +59917,14 @@ function samePublication(row3, receipt3) {
 }
 function createDecisionLog(deps) {
   const { stateRoot, clock: clock2, writer, onChange, runStore } = deps;
-  async function pendingFor(projectId3) {
+  async function pendingFor(projectId3, lookupId) {
     const external = await deps.receipts?.pending(projectId3) ?? [];
     if (!runStore) return external;
     const pending2 = [...external];
     for (const run of runStore.allRuns()) {
       if (run.projectId !== projectId3 || !run.decisionReceipts) continue;
       for (const receipt3 of run.decisionReceipts) {
+        if (lookupId && receipt3.decisionId !== lookupId) continue;
         if (receipt3.runId !== run.id || receipt3.projectId !== projectId3) throw new Error("unreadable");
         pending2.push(receipt3);
       }
@@ -59997,8 +60085,11 @@ function createDecisionLog(deps) {
       const reopenedAt = resolution?.undoneAt ?? row3.undo?.undoneAt ?? null;
       const since = Date.parse(row3.at);
       const after = (index) => !!item2 && (index.get(item2.id) ?? -Infinity) > since;
+      const routing = row3.effect.kind === "route" || row3.effect.kind === "dupe" ? row3.effect : null;
+      const started = routing?.startedRunId ? runStore?.get(routing.startedRunId) : void 0;
+      const routeChanged = routing && item2 && !row3.undo && (!routingVisitMatches(item2, routing, started) || started && started.status !== "active" || (routing.kind === "route" ? item2.route?.decisionId !== row3.id : item2.duplicate?.decisionId !== row3.id || !!item2.duplicate.review));
       facts.set(row3, {
-        gone: !!row3.itemId && !item2 || row3.point === "uicheck" && (!resolution || !run?.tasks.some((t) => t.id === row3.taskId)),
+        gone: !!routeChanged || !!row3.itemId && !item2 || row3.point === "uicheck" && (!resolution || !run?.tasks.some((t) => t.id === row3.taskId)),
         passedGate: !!item2 && (after(approvals) || item2.flow?.gateOutcome?.decision === "approved" && Date.parse(item2.flow.gateOutcome.visit) > since),
         shipped: item2?.status === "shipped" || item2?.status === "ended" || after(shipments),
         pending: ledger?.undo?.decisionId === row3.id,
@@ -60323,7 +60414,8 @@ function createDecisionLog(deps) {
         const current = records.find((r) => r.id === row3.id);
         if (!current || !isDeepStrictEqual15(current.undo, intent)) throw new Error("Undo intent changed.");
         const proof = facts.get(current);
-        const run = row3.runId ? runStore?.get(row3.runId) : void 0;
+        const subjectId = effect2.kind === "route" || effect2.kind === "dupe" ? effect2.startedRunId : row3.runId;
+        const run = subjectId ? runStore?.get(subjectId) : void 0;
         let reopenedAt = proof.reopenedAt;
         if (!reopenedAt) {
           if (proof.gone || proof.shipped || proof.passedGate || proof.retired || deps.current && !await deps.current(current, { ...ctx, run: run ?? (intent.stopRunId ? runStore?.get(intent.stopRunId) : void 0) })) {
@@ -60379,7 +60471,7 @@ function createDecisionLog(deps) {
     let found;
     let incomplete = false;
     for (const projectId3 of await projectIds()) {
-      const pending2 = (await pendingFor(projectId3)).filter((r) => r.decisionId === decisionId);
+      const pending2 = (await pendingFor(projectId3, decisionId)).filter((r) => r.decisionId === decisionId);
       const records = await readable(projectId3, () => load(projectId3, path2(projectId3)), true);
       if (!records) incomplete = true;
       const row3 = records?.find((r) => r.id === decisionId);
@@ -60517,23 +60609,31 @@ function decide({ point, mode, threshold, rule, jev: jev2, choices, fallback }) 
 }
 
 // src/worker/ask-decision.ts
+import { createHash as createHash18 } from "node:crypto";
 function createAskDecision(deps) {
   const flights = /* @__PURE__ */ new Map();
+  const provisional = /* @__PURE__ */ new Map();
   const queue = [];
   let active = 0;
-  async function resolve6(request3, decisionId) {
+  async function resolve6(request3, decisionId, key6) {
     const { point, projectId: projectId3, repoRoot, rule } = request3;
-    const settings = await deps.settings(projectId3);
-    if (!settings) throw new Error("Project decision settings unavailable.");
-    const config2 = deps.resolvePoint(point, settings);
+    let settings;
+    try {
+      settings = await deps.settings(projectId3);
+    } catch {
+      deps.log("Project decision settings unavailable. Using local rules.");
+    }
+    const config2 = deps.resolvePoint(point, settings ?? defaultFactorySettings());
     const { threshold, fallback } = config2;
     const mode = request3.adviceOnly && config2.mode !== "off" ? "advise" : config2.mode;
     const base2 = { decisionId, threshold, asked: false, reused: false, question: "", latencyMs: null };
-    if (!needsJev(point, mode, rule) || (await deps.status(projectId3)).mode !== "on") {
+    if (!settings || !needsJev(point, mode, rule) || (await deps.status(projectId3)).mode !== "on") {
+      provisional.delete(key6);
       return { ...base2, mode: "off", ...decide({ point, rule, mode: "off", threshold, fallback, choices: [], jev: "not-asked" }) };
     }
     const saved = await deps.byDecisionId(projectId3, decisionId);
     if (saved) {
+      provisional.delete(key6);
       const applied2 = saved.outcome === "decided";
       return {
         ...base2,
@@ -60555,6 +60655,9 @@ function createAskDecision(deps) {
     const question = buildQuestion(point, { ...request3.facts, projectId: projectId3, repoRoot });
     const input4 = { point, rule, mode, threshold, fallback, choices: question?.choices ?? [] };
     if (!question) return { ...base2, mode, ...decide({ ...input4, jev: "not-asked" }) };
+    const fingerprint = createHash18("sha256").update(JSON.stringify([question, request3.itemId, request3.runId, settings.jev, mode, threshold, fallback])).digest("hex");
+    const prior = provisional.get(key6);
+    if (prior?.fingerprint === fingerprint) return prior.decision;
     const start = deps.now();
     let jev2;
     try {
@@ -60563,7 +60666,10 @@ function createAskDecision(deps) {
       deps.log("Jev model call failed.");
       jev2 = { kind: "none", reason: "unreachable" };
     }
-    return { ...base2, mode, asked: true, question: question.text, latencyMs: Math.max(0, deps.now() - start), ...decide({ ...input4, jev: jev2 }) };
+    const decision3 = { ...base2, mode, asked: true, question: question.text, latencyMs: Math.max(0, deps.now() - start), ...decide({ ...input4, jev: jev2 }) };
+    if (provisional.size >= 256) provisional.delete(provisional.keys().next().value);
+    provisional.set(key6, { fingerprint, decision: decision3 });
+    return decision3;
   }
   return (request3) => {
     const decisionId = `${request3.point}:${request3.key}`;
@@ -60571,7 +60677,7 @@ function createAskDecision(deps) {
     const pending = flights.get(key6);
     if (pending) return pending;
     const admitted = active < 3 ? (active++, Promise.resolve()) : new Promise((ready2) => queue.push(ready2));
-    const flight = admitted.then(() => resolve6(request3, decisionId)).finally(() => {
+    const flight = admitted.then(() => resolve6(request3, decisionId, key6)).finally(() => {
       flights.delete(key6);
       const next = queue.shift();
       if (next) next();
@@ -60714,20 +60820,22 @@ function createStuckDecision(deps) {
     const member = run && memberOf(run, hit.sessionId);
     const projectId3 = run?.projectId ?? lead?.projectId;
     if (!projectId3 || !lead || lead.endedAt || runId2 && !run || run && (run.stop || run.restarting || run.status !== "active") || (isLead ? lead.terminalId !== hit.sessionId || !lead.factory || !limits.leadLimited : !member || member.retired || member.limit || run?.leadAgentId === hit.sessionId)) return false;
-    const { root, settings } = await deps.settings(projectId3);
+    const config2 = await deps.settings(projectId3).catch(() => null);
+    if (!config2) return false;
+    const { root, settings } = config2;
     const policy = resolvePoint("stuck", settings);
-    if (policy.mode === "off" || !await deps.live(projectId3)) return false;
+    if (policy.mode === "off" || !await deps.live(projectId3).catch(() => false)) return false;
     const mark = isLead ? await verifyStageBinding(store2.dir, lead) : null;
     const snapshot = mark && await items.routeSnapshot(mark.itemId);
     if (isLead && (!mark || !snapshot || snapshot.item.flow?.visit !== mark.visit || snapshot.item.flow.replacement || run?.limitWait?.some((w) => w.agentId === hit.sessionId))) return false;
     const role2 = isLead ? "lead" : member.role;
     const from = { agent: hit.agent, model: hit.model, effort: isLead ? leadRuntime(lead).effort : store2.member(hit.sessionId)?.effort ?? null };
-    const list = (config2) => eligible2({
+    const list = (config3, subject = run) => eligible2({
       from,
-      settings: config2,
+      settings: config3,
       isLimited: limits.isLimited,
-      roleFallback: !isLead && run ? context.roleFallbackOf(run, role2) : void 0,
-      tried: run ? context.triedFallbacks(run, hit.sessionId) : []
+      roleFallback: !isLead && subject ? context.roleFallbackOf(subject, role2) : void 0,
+      tried: subject ? context.triedFallbacks(subject, hit.sessionId) : []
     });
     const models = list(settings);
     if (!models.length) return false;
@@ -60744,13 +60852,20 @@ function createStuckDecision(deps) {
       facts: { role: role2, limit: hit.key, eligibleModels: models.map(modelKey2), resetsAt }
     });
     if (result2.mode === "off") return false;
-    if (!stillCurrent(result2, key6, "stuck")) return result2.mode === "decide";
-    const fresh = await deps.settings(projectId3);
-    if (fresh.root !== root || JSON.stringify(resolvePoint("stuck", fresh.settings)) !== JSON.stringify(policy) || !await deps.live(projectId3) || store2.lead(lead.terminalId) !== lead) return true;
-    const selected2 = result2.answer?.startsWith("switch:") ? models[Number(result2.answer.slice(7)) - 1] : void 0;
-    if (selected2 && !list(fresh.settings).some((row3) => modelKey2(row3) === modelKey2(selected2))) return true;
-    const until = result2.answer === "wait" ? resetsAt : null;
-    if (until && Date.parse(until) <= deps.now()) return true;
+    if (result2.reused) return result2.mode === "decide";
+    const fresh = await deps.settings(projectId3).catch(() => null);
+    if (!fresh) return false;
+    const currentPolicy = resolvePoint("stuck", fresh.settings);
+    if (currentPolicy.mode === "off" || !await deps.live(projectId3).catch(() => false)) return false;
+    const currentLead = store2.lead(lead.terminalId);
+    if (!currentLead || currentLead.endedAt || currentLead.createdAt !== lead.createdAt || currentLead.projectId !== lead.projectId) return true;
+    const valid = stillCurrent(result2, key6, "stuck") && fresh.root === root && JSON.stringify(currentPolicy) === JSON.stringify(policy);
+    if (!valid && currentPolicy.mode !== "decide") return false;
+    const choice = result2.answer?.startsWith("switch:") ? models[Number(result2.answer.slice(7)) - 1] : void 0;
+    const eligibleNow = (subject = run) => valid && (!choice || list(fresh.settings, subject).some((row3) => modelKey2(row3) === modelKey2(choice))) && (result2.answer !== "wait" || !!resetsAt && Date.parse(resetsAt) > deps.now() && !!subject && (isLead || canResumeMember(subject, hit.sessionId)));
+    const apply = eligibleNow();
+    let selected2 = apply ? choice : void 0;
+    let until = apply && result2.answer === "wait" ? resetsAt : null;
     const at3 = new Date(deps.now()).toISOString();
     const effect2 = (revision2) => result2.by !== "jev" ? { kind: "none" } : deps.effects.describeEffect({
       kind: "stuck",
@@ -60760,9 +60875,9 @@ function createStuckDecision(deps) {
       startedRunId: null,
       before: { role: role2, agentId: hit.sessionId, model: hit.model, escalationId: key6 }
     });
-    if (mark && snapshot && !until && result2.mode === "decide") {
+    if (mark && snapshot && !until && currentPolicy.mode === "decide") {
       const revision2 = snapshot.revision + 1;
-      const decision3 = decisionReceipt({
+      const decision3 = apply ? decisionReceipt({
         projectId: projectId3,
         point: "stuck",
         itemId: mark.itemId,
@@ -60770,7 +60885,7 @@ function createStuckDecision(deps) {
         revision: revision2,
         commitSequence: revision2,
         at: at3
-      }, result2, effect2(revision2));
+      }, result2, effect2(revision2)) : void 0;
       await limits.leadLimited(mark.itemId, {
         type: "lead-limited",
         leadId: hit.sessionId,
@@ -60781,18 +60896,30 @@ function createStuckDecision(deps) {
         from,
         to: selected2 ?? null,
         at: at3,
-        hold: result2.fallback === "hold",
+        hold: currentPolicy.fallback === "hold",
         reason: "The lead reached its usage limit. Choose how to continue.",
         decision: decision3
       });
-      if ((await items.pendingDecisions(projectId3)).some((r) => r.decisionId === decision3.decisionId)) await deps.record(decision3);
+      if (decision3 && (await items.pendingDecisions(projectId3)).some((r) => r.decisionId === decision3.decisionId)) await deps.record(decision3);
       return true;
     }
     if (!run) return false;
+    let handled = false;
     const saved = await store2.mutate(run.id, (current) => {
-      if (current.stop || current.restarting || current.status !== "active" || current.leadAgentId !== lead.terminalId || current.swaps?.some((row3) => row3.decisionId === result2.decisionId) || current.limitWait?.some((row3) => row3.agentId === hit.sessionId) || !isLead && (memberOf(current, hit.sessionId) !== member || until && !canResumeMember(current, hit.sessionId)) || selected2 && !list(fresh.settings).some((row3) => modelKey2(row3) === modelKey2(selected2))) return current;
+      const active = memberOf(current, hit.sessionId);
+      if (current.stop || current.restarting || current.status !== "active" || !isLead && (!active || active.retired)) return current;
+      if (current.leadAgentId !== lead.terminalId || current.swaps?.some((row3) => row3.decisionId === result2.decisionId) || current.limitWait?.some((row3) => row3.agentId === hit.sessionId) || current.decisionReceipts?.some((row3) => row3.decisionId === result2.decisionId) || !isLead && (active?.limit || active?.role !== role2)) {
+        handled = true;
+        return current;
+      }
+      const publish = apply && eligibleNow(current);
+      if (!publish) {
+        if (isLead || currentPolicy.mode !== "decide") return current;
+        selected2 = void 0;
+        until = null;
+      }
       let next = current;
-      if (result2.mode === "decide") {
+      if (currentPolicy.mode === "decide") {
         if (isLead && until) {
           const swap = {
             id: key6,
@@ -60834,7 +60961,7 @@ function createStuckDecision(deps) {
           );
           if (next === current) return current;
           const swap = next.swaps.at(-1);
-          swap.decisionId = result2.decisionId;
+          if (publish) swap.decisionId = result2.decisionId;
           if (selected2) swap.from = { ...from, selectedFallback: modelKey2(selected2) };
           else if (!until) next = addPost(next, {
             kind: "note",
@@ -60842,11 +60969,12 @@ function createStuckDecision(deps) {
             agentId: "plugin",
             to: ["lead"],
             files: [],
-            text: result2.fallback === "hold" ? `${role2} is held for an owner decision.` : `${role2} reached its usage limit. Escalated to the owner.`
+            text: currentPolicy.fallback === "hold" ? `${role2} is held for an owner decision.` : `${role2} reached its usage limit. Escalated to the owner.`
           }, at3).run;
         }
       }
-      return withRunDecision(next, { projectId: projectId3, point: "stuck", at: at3 }, result2, effect2((current.decisionSequence ?? 0) + 1));
+      handled = currentPolicy.mode === "decide";
+      return publish ? withRunDecision(next, { projectId: projectId3, point: "stuck", at: at3 }, result2, effect2((current.decisionSequence ?? 0) + 1)) : next;
     });
     const receipt3 = saved.decisionReceipts?.find((row3) => row3.decisionId === result2.decisionId);
     if (receipt3) {
@@ -60862,7 +60990,7 @@ function createStuckDecision(deps) {
         data: { role: role2, modelKey: hit.key, until, decisionId: receipt3.decisionId }
       }, at3);
     }
-    return result2.mode === "decide";
+    return handled;
   };
 }
 
@@ -61340,7 +61468,7 @@ function createNotifier(deps) {
 }
 
 // src/worker/stall-watch.ts
-import { createHash as createHash18, randomUUID as randomUUID28 } from "node:crypto";
+import { createHash as createHash19, randomUUID as randomUUID28 } from "node:crypto";
 import { readFile as readFile22 } from "node:fs/promises";
 import { join as join41 } from "node:path";
 var nudgeSchema = external_exports.strictObject({
@@ -61439,7 +61567,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
         const lines = chat ? null : await adapter.readScreen(id12);
         const value2 = lines ? JSON.stringify(stableRows(withoutNudgeEcho(lines))) : await readChat(id12);
         if (value2 === null) return;
-        const hash2 = createHash18("sha256").update(value2).digest("hex");
+        const hash2 = createHash19("sha256").update(value2).digest("hex");
         if (Object.hasOwn(record3.screenHash, id12) && record3.screenHash[id12] !== hash2) changed = true;
         record3.screenHash[id12] = hash2;
       } catch (error62) {
@@ -63041,6 +63169,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         decider,
         run: (id12) => store2.get(id12),
         live: jev2.live,
+        log,
         askDecision: (request3) => askDecision(request3),
         record: (receipt3) => decisionLog.record(receipt3)
       },
