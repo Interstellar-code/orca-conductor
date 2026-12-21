@@ -3,6 +3,7 @@ import type { ArchiveAction, ArchiveDetail, ArchivePage, ArchiveQuery, ArchiveRo
 import type { Run } from "../../../shared/collab";
 import { toJson } from "../../../shared/json";
 import { REOPEN_NOTE_MAX, trimReopenNote } from "../../../shared/work-items";
+import { EvidenceRows } from "../../evidence/strip";
 import { t } from "../../i18n";
 import { AgentAvatar, Badge, Chip, Icon, Switch } from "../../kit";
 import "../activity/activity.css";
@@ -283,12 +284,14 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
       {selected && !detail && !detailError && <p className="small muted" role="status">Loading run…</p>}
       {detailError && <p className="ba-alert" role="alert">Could not load run: {detailError} <button className="btn sm" onClick={() => setDetailReload(value => value + 1)}>Retry</button></p>}
       {detail && <ArchiveDetailPane key={detail.row.id} detail={detail} select={reveal} scopeKey={scopeKey} openActivity={openActivity} openLive={openLive} openStage={openStage} openTeam={openTeam}
+        retryDetail={() => setDetailReload(value => value + 1)}
         onAction={(text) => { setActionNotice({ runId: detail.row.id, text }); setReload(value => value + 1); }} />}
     </div>
   </section>;
 }
 
-function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, openStage, openTeam, onAction }: {
+function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, openStage, openTeam, onAction, retryDetail }: {
+  retryDetail(): void;
   detail: ArchiveDetail; select(id: string): void; scopeKey: string; openActivity?: () => void; openLive?: () => void;
   openStage?: () => void; openTeam?: () => void; onAction(notice: string): void;
 }) {
@@ -332,11 +335,26 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
     finally { setReopening(false); }
   }
   async function openReport() { setError(null); try { const result = await call("openReport", { runId: row.id }); if (!result.ok) setError(result.error ?? "Could not open report."); } catch (reason) { setError(message(reason)); } }
-  async function exportRun(format: "markdown" | "json") {
+  const { evidence } = detail;
+  const [revealing, setRevealing] = useState(false);
+  const revealWhy = evidence?.problem || (evidence?.deletedOn || !evidence?.checks.some(check => check.total || check.recording)
+    ? t("board.evidence.noneKept") : !evidence.canReveal ? t("board.evidence.revealUnavailable") : null);
+  async function exportRun(format: "markdown" | "json" | "folder") {
+    if (format === "folder" && (revealWhy || revealing)) return;
     const generation = ++exportGeneration.current;
     setError(null); setNotice(null); setExported(null); setMenu(false);
     exportControl.current?.querySelector<HTMLButtonElement>("button")?.focus();
     try {
+      if (format === "folder") {
+        setRevealing(true);
+        try {
+          const result = await call("evidenceReveal", { runId: row.id });
+          if (generation !== exportGeneration.current) return;
+          if (result.ok) setNotice(t("board.evidence.revealed", { runId: row.id }));
+          else setError(result.error);
+        } finally { setRevealing(false); }
+        return;
+      }
       const file = await request<{ filename: string; mime: string; text: string }>("archiveExport", { runId: row.id, format, ...(scopeKey === "*" ? { allProjects: true } : { projectId: scopeKey }) });
       if (generation === exportGeneration.current) setExported(file);
     } catch (reason) { if (generation === exportGeneration.current) setError(message(reason)); }
@@ -383,7 +401,7 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
   const tabs = [
     { name: "Members", count: detail.members.length },
     { name: "Tasks", count: detail.tasks.length },
-    { name: "Decisions and checks", count: detail.decisions.length },
+    { name: "Decisions and checks", count: detail.decisions.length + (evidence?.checks.length ?? 0) },
     { name: "Changes", count: detail.changes.length },
     { name: "Timeline", count: detail.timeline.length },
   ];
@@ -416,7 +434,14 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
         const at = items.findIndex(item => item === event.target);
         items[(at + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length]?.focus();
       }
-    }}><button className="btn sm" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu" aria-label="Export"><button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button><button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button></span>}</span>
+    }}><button className="btn sm" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Export ▾</button>{menu && <span role="menu" className="ba-menu" aria-label="Export">
+      <button role="menuitem" onClick={() => void exportRun("markdown")}>Markdown summary</button>
+      <button role="menuitem" onClick={() => void exportRun("json")}>JSON (whole run)</button>
+      <button role="menuitem" aria-disabled={!!revealWhy || revealing} aria-describedby={revealWhy ? `${tabId}-folder` : undefined}
+        onClick={() => void exportRun("folder")}>{t("board.evidence.folder")}</button>
+      {revealWhy && <span className="tiny muted" id={`${tabId}-folder`}>{revealWhy}</span>}
+    </span>}</span>
+    {revealing && <span role="status" className="small muted">{t("board.evidence.opening")}</span>}
       <button className="btn sm" disabled={draftBusy} onClick={() => void prepareDraft()}>Draft follow-up</button>
     </div>
     {(disabledReason || openLive) && <p id={whyId} className="ba-meta">{disabledReason}{openLive && <>{" "}<button type="button" className="ba-link" onClick={openLive}>Open its live run →</button></>}</p>}
@@ -480,7 +505,8 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
       {tab === "Decisions and checks" && (detail.decisions.length ? detail.decisions.map((decision, index) => <ArchiveEntry key={index}
         mark={<Icon name={decision.by === "exit code" ? "terminal" : "clipboard"} />}
         label={<b>{decision.text}</b>} state={decision.result} result={<>by {decision.by} · {date(decision.at)}</>}
-      />) : !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No decisions or checks recorded"><span>Review decisions and check results appear here.</span></ArchiveEmpty>)}
+      />) : !evidence?.problem && !evidence?.checks.length && !evidence?.deletedOn && !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No decisions or checks recorded"><span>Review decisions and check results appear here.</span></ArchiveEmpty>)}
+      {tab === "Decisions and checks" && evidence && <EvidenceRows view={evidence} retry={retryDetail} />}
       {tab === "Changes" && (detail.changes.length ? <ul className="ba-paths ba-mono">{detail.changes.map(path => <li key={path}>{path}</li>)}</ul>
         : <ArchiveEmpty title="No files changed"><span>No changed paths were recorded for this run.</span></ArchiveEmpty>)}
       {tab === "Timeline" && (detail.timeline.length ? <ol className="ba-timeline">{detail.timeline.map((entry, index) => <li key={index}>

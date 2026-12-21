@@ -1246,6 +1246,10 @@ export const STRINGS = {
    "title": "Software factory",
    "evidence": {
     "checks": "UI checks",
+    "folder": "Screenshots (folder)",
+    "noneKept": "No screenshots were kept for this run.",
+    "revealUnavailable": "Opening the screenshots folder is unavailable on this Mac.",
+    "revealed": "Opened the screenshots folder for {{runId}}.",
     "open": "Open screenshot: {{label}}",
     "failed": "failed",
     "missing": "Screenshot missing",

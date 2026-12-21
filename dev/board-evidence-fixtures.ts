@@ -6,6 +6,8 @@ export function runEvidenceFixture(scene: string, runId: string): RunEvidenceVie
   const view: RunEvidenceView = { checks: [], deletedOn: null, deletedPeriod: null, problem: null, canOpen: true, canReveal: true };
   if (!scene.startsWith("evidence") || scene === "evidence-none") return view;
   if (scene.endsWith("-error")) return { ...view, problem: "Could not read this run's evidence" };
+  if (scene === "evidence-reveal-unavailable") view.canReveal = false;
+  if (scene === "evidence-open-unavailable") view.canOpen = false;
   const deleted = scene.endsWith("-deleted");
   const retired = scene.includes("-retired");
   const media = UI_APPROVALS_FIXTURES["ui-check"].cards[0].evidence!;

@@ -31,6 +31,7 @@ export function fakeEvidence(scene) {
           return { ok: true, mime: "image/png", dataUrl, bytes: atob(dataUrl.split(",")[1]).length };
         }
         case "api.evidenceOpen": return scene === "ui-check-open-fails" ? { ok: false, error: "No application available." } : { ok: true };
+        case "api.evidenceReveal": return scene === "evidence-export-fails" ? { ok: false, error: "Finder could not reveal this folder." } : { ok: true };
         case "api.openApprovalLink":
           if (approvals && input.kind === "run-report") return { ok: true };
           break;

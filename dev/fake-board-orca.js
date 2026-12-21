@@ -77,7 +77,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(`--orca-${name}`, value);
   }
   const requested = params.get("scenario");
-  const evidence = fakeEvidence(requested ?? "");
+  const evidence = fakeEvidence(params.get("archive") ?? requested ?? "");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
   const commandsRoute = commandRoute(requested ?? "");
   const uiScene = requested?.startsWith("uitest");
@@ -722,13 +722,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             }), total: 3, nextCursor: input.cursor ? null : "more-runs" };
           }
           case "api.archiveRuns":
-            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
             if (params.get("archive") === "paged" && input.q === "sidebar" && !releaseArchiveSearch) {
               await new Promise(resolve => { releaseArchiveSearch = resolve; });
             }
             return archive.list(input);
           case "api.archiveDetail":
-            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive"));
+            archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
             return archive.detail(input.runId);
           case "api.boardActivity": {
             if (runCommandScene) {
