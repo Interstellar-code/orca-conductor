@@ -5064,7 +5064,11 @@ describe("live workstream approval", () => {
       return { code: 0, stdout: args.includes("-w") && present ? key : "", stderr: "" };
     });
     const fetch = vi.fn<typeof globalThis.fetch>(async url => {
-      expect(new URL(String(url)).pathname).toBe("/v1/models");
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/systemone") {
+        return Response.json({ model: "jev-latest", answers: { choice: { type: "choice", choice: "blue", probabilities: { blue: 0.9 } } } });
+      }
+      expect(path).toBe("/v1/models");
       return Response.json({ models: [{ name: "jev-latest" }, { name: "jev-preview" }] });
     });
     const call = (name: string, input: unknown = {}, panel = board) => commands.get(`api.${name}`)!(input, panel);
@@ -5094,6 +5098,13 @@ describe("live workstream approval", () => {
       };
     }
     const save = async (...patches: PatchProposal["patches"]) => (await proposeSettings(patches))();
+    const refused = async (...patches: PatchProposal["patches"]) => {
+      const { revision } = await call("factorySettings", selector) as { revision: string };
+      expect(await call("settingsReview", { ...selector, revision, patches })).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      expect(await call("settingsReview", {}, dashboard)).toBe(false);
+    };
+    const enable = { path: ["jev", "enabled"], value: true };
+    const disable = { ...enable, value: false };
     const clearModel = () => ({ ...clear, path: [...clear.path] });
     const writeSettings = (jev: FactorySettings["jev"]) => writeFileSync(settingsFile, JSON.stringify({ version: 1, jev }));
     try {
@@ -5111,14 +5122,14 @@ describe("live workstream approval", () => {
       }
       expect(run).toHaveBeenCalledTimes(reads);
       expect(fetch).not.toHaveBeenCalled();
-      expect(await save(model("jev-latest"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      await refused(model("jev-latest"));
 
       expect(await provision.setKey({ ...request(), key })).toMatchObject({ result: { kind: "saved" } });
-      // The confirmed callback may read an expired catalog but cannot use it to authorize a new name.
+      // An expired catalog cannot authorize a new name, even for review.
       clock -= 2 * 86_400_000;
       await provision.refreshModels(request());
       expect(await call("jevModels")).toMatchObject({ freshness: "expired", names: ["jev-latest", "jev-preview"] });
-      expect(await save(model("jev-latest"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      await refused(model("jev-latest"));
       expect(await save({ path: ["capacity", "itemsInFlight"], value: 7 })).toMatchObject({ ok: true });
       expect(await save(model("rules"))).toMatchObject({ ok: true, settings: { jev: { model: "rules" } } });
       expect(await call("jevStatus", selector)).toMatchObject({ mode: "off", model: "rules" });
@@ -5126,19 +5137,32 @@ describe("live workstream approval", () => {
       expect(await call("jevStatus", selector)).not.toHaveProperty("model");
       writeSettings({ enabled: true, model: "rules" });
       const current = await call("factorySettings", selector) as { revision: string };
-      for (const patch of [clearModel(), { path: ["jev", "enabled"], value: false }, { path: ["decisions", "route", "mode"], value: "off" }]) {
-        await expect(call("settingsReview", { ...selector, revision: current.revision, patches: [patch] })).rejects.toThrow("settings changes are invalid");
-      }
+      await expect(call("settingsReview", { ...selector, revision: current.revision, patches: [clearModel()] })).rejects.toThrow("settings changes are invalid");
       expect(await call("jevStatus", selector)).toMatchObject({ enabled: true, mode: "off", model: "rules" });
 
       clock = Date.now();
       await provision.refreshModels(request());
-      expect(await save(model("not-published"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      await refused(model("not-published"));
+      await refused(model("jev-latest"));
+      for (const patches of [[disable, clearModel()], [clearModel(), disable]]) {
+        writeSettings({ enabled: true, model: "rules" });
+        expect(await save(...patches)).toMatchObject({ ok: true });
+        expect(await call("jevStatus", selector)).toMatchObject({ enabled: false, mode: "off" });
+        expect(await call("jevStatus", selector)).not.toHaveProperty("model");
+      }
       expect(await save(model("jev-latest"))).toMatchObject({ ok: true, settings: { jev: { model: "jev-latest" } } });
+      await refused(enable);
+      expect(await provision.test({ ...request(), model: "jev-latest" })).toMatchObject({ result: { kind: "answer" } });
+      const confirmEnable = await proposeSettings([enable, { path: ["decisions", "route", "mode"], value: "off" }]);
+      expect(await call("jevStatus", selector)).toMatchObject({ enabled: false, connected: true });
+      expect(await confirmEnable()).toMatchObject({ ok: true, settings: { jev: { enabled: true }, decisions: { route: { mode: "off" } } } });
+      expect(await call("jevStatus", selector)).toMatchObject({ mode: "on" });
+      await refused(model("jev-preview"));
+      expect(await save(disable)).toMatchObject({ ok: true, settings: { jev: { enabled: false, model: "jev-latest" } } });
       const confirmStale = await proposeSettings([model("jev-preview")]);
       writeSettings({ enabled: false, model: "jev-latest" });
       expect(await confirmStale()).toMatchObject({ ok: false, error: { code: "stale_revision" } });
-      const confirmDuringRotation = await proposeSettings([model("jev-preview")]);
+      const confirmDuringRotation = await proposeSettings([enable]);
       let release!: () => void, entered!: () => void;
       const rotating = new Promise<void>(resolve => { entered = resolve; });
       holdKeychain = { entered, wait: new Promise<void>(resolve => { release = resolve; }) };
@@ -5158,8 +5182,8 @@ describe("live workstream approval", () => {
         expect(await result).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
       } finally { host.host.call = hostCall; release(); await replacement; }
       expect(await call("jevStatus", selector)).toMatchObject({ mode: "off", model: "jev-latest", connected: false });
-      expect(await save(model("jev-preview"))).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
-      expect(fetch).toHaveBeenCalledTimes(2);
+      await refused(model("jev-preview"));
+      expect(fetch).toHaveBeenCalledTimes(3);
       expect(run.mock.calls.filter(([{ args }]) => args.includes("-w"))).toHaveLength(1); // Only fixture provisioning reads the credential.
     } finally { await provision.stop(); }
   });
