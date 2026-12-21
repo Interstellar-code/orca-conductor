@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factory · Jev states</title>
+</head>
+<body><x-dc><helmet><style>
+@import url("../../../src/ui/styles.css");
+.jev-sheet { width: min(100%, 1400px); margin-inline: auto; padding: 32px; }
+.jev-sheet :is(h1, h2, h3, p, figure) { margin: 0; }
+.jev-sheet h1 { font-size: 24px; }
+.jev-sheet h2 { font-size: 17px; }
+.jev-sheet h3 { font-size: 14px; margin-block: 20px 4px; }
+.jev-sheet > section { margin-top: 30px; }
+.jev-sheet nav { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.jev-sheet :is(header, section) > p { max-width: 75ch; }
+.specimens { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 12px; align-items: start; }
+.specimens.paired { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.specimens figure { display: grid; gap: 8px; min-width: 0; }
+.specimens figcaption { font-weight: 650; }
+.specimens img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+@media (max-width: 1000px) { .specimens { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .jev-sheet { padding: 16px; } .specimens, .specimens.paired { grid-template-columns: minmax(0, 1fr); } }
+</style></helmet>
+<main class="jev-sheet">
+  <header class="stack">
+    <h1>Factory · Jev states</h1>
+    <p class="muted">F22.4a · Settings states from the Mac Playwright fixtures, alongside the <a href="Factory.dc.html">Factory concept</a>.</p>
+    <nav aria-label="State groups"><a href="#settings">Settings</a><a href="#approvals-inbox">Approvals and Inbox</a><a href="#read-outs">Read-outs</a></nav>
+  </header>
+
+  <section id="settings" aria-labelledby="settings-heading">
+    <h2 id="settings-heading">Settings</h2>
+    <h3>Decisions · point controls and connection status</h3>
+    <p class="muted">Live controls require a connected, enabled published model. Board edits are proposals; only sidebar confirmation saves them.</p>
+    <div class="specimens paired">
+      <figure id="decisions-connected"><figcaption>Connected and enabled</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-connected-dark-1400-darwin.png" alt="11 points, separate Asked when and Decided by columns, model picker, advice-only rows and Undo limits"></figure>
+      <figure id="decisions-table-modes"><figcaption>Mixed modes · wide layout / <a href="../../../tests/ui/__snapshots__/jev-decisions-table-modes-dark-800-darwin.png">800 px stacked layout</a></figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-table-modes-dark-1400-darwin.png" alt="Off has no threshold; Advise and Decide when sure do; advice-only points cannot decide"></figure>
+    </div>
+    <div class="specimens">
+      <figure id="decisions-jev-off"><figcaption>Decisions off</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-jev-off-dark-1400-darwin.png" alt="Decisions are off. Fallbacks remain; Jev mode and threshold controls are absent."></figure>
+      <figure id="decisions-needs-key"><figcaption>Enabled without a key</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-needs-key-dark-1400-darwin.png" alt="No key saved; the factory uses the fallbacks."></figure>
+      <figure id="decisions-connected-off"><figcaption>Connected but off</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-connected-off-dark-1400-darwin.png" alt="Connection and saved model are retained; there are no live controls."></figure>
+      <figure id="decisions-status-loading"><figcaption>Status loading</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-status-loading-dark-1400-darwin.png" alt="Checking connection… with no assumed connection or setup controls."></figure>
+      <figure id="decisions-status-error"><figcaption>Status read failed</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-status-error-dark-1400-darwin.png" alt="Could not read the Jev connection. Retry."></figure>
+      <figure id="decisions-status-unavailable"><figcaption>Status unavailable</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-status-unavailable-dark-1400-darwin.png" alt="Typed unavailability uses the same retryable read-error state."></figure>
+      <figure id="decisions-key-rejected"><figcaption>Key rejected</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-key-rejected-dark-1400-darwin.png" alt="A rejected key is distinct from a missing key or an unreadable status."></figure>
+      <figure id="decisions-models-expired"><figcaption>Model list expired</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-models-expired-dark-1400-darwin.png" alt="Expired names are not available as new choices."></figure>
+      <figure id="decisions-models-missing"><figcaption>No model list</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-models-missing-dark-1400-darwin.png" alt="No published choices are assumed."></figure>
+      <figure id="decisions-models-error"><figcaption>Model read failed</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-models-error-dark-1400-darwin.png" alt="Could not read the model list; this does not change the connection status."></figure>
+      <figure id="decisions-models-unavailable"><figcaption>Model list unavailable</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-models-unavailable-dark-1400-darwin.png" alt="The model list is unavailable. The live connection status remains."></figure>
+      <figure id="decisions-blocked-mutation"><figcaption>Unresolved key change</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-blocked-mutation-dark-1400-darwin.png" alt="A key change is unresolved."></figure>
+      <figure id="decisions-blocked-flight"><figcaption>Unresolved connection action</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-blocked-flight-dark-1400-darwin.png" alt="A connection check or refresh is unresolved."></figure>
+      <figure id="decisions-blocked-state"><figcaption>Connection state unreadable</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-blocked-state-dark-1400-darwin.png" alt="Could not read the saved connection state."></figure>
+      <figure id="decisions-threshold-saving"><figcaption>Threshold awaiting confirmation</figcaption><p class="callout">Waiting for your confirmation in the Conductor sidebar</p><img src="../../../tests/ui/__snapshots__/jev-decisions-threshold-saving-dark-1400-darwin.png" alt="Inbox routing threshold edited; the proposal is not applied until sidebar confirmation."></figure>
+      <figure id="decisions-save-fails"><figcaption>Settings proposal refused</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-save-fails-dark-1400-darwin.png" alt="This change was not saved; the section retains the draft."></figure>
+      <figure id="settings-jev-never-connected"><figcaption>Never connected</figcaption><img src="../../../tests/ui/__snapshots__/jev-settings-jev-never-connected-dark-1400-darwin.png" alt="Decisions are off; the sweep finds no Jev text in Settings outside Decisions."></figure>
+      <figure id="settings-jev-rules"><figcaption>Code rules only</figcaption><img src="../../../tests/ui/__snapshots__/jev-settings-jev-rules-dark-1400-darwin.png" alt="Effectively off; key, connection-test state and saved point preferences are kept."></figure>
+    </div>
+
+    <h3>Jev API connection · installed surfaces</h3>
+    <p class="muted">Setup is unavailable on both surfaces. Done or Escape closes the labelled dialog and returns focus to Set up the API.</p>
+    <div class="specimens paired">
+      <figure id="decisions-sheet-setup-unavailable"><figcaption>Installed board · setup unavailable</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-setup-unavailable-dark-sheet-darwin.png" alt="Orca cannot verify the owner. Status and privacy remain; no key field or switch. Open Conductor sidebar is for status, not authorization."></figure>
+      <figure id="decisions-sheet-no-principal"><figcaption>Dashboard without owner proof</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-no-principal-dark-sheet-darwin.png" alt="Opening the sidebar does not grant setup authority. No key field, switch or setup calls."></figure>
+    </div>
+
+    <h3>Jev API connection · verified dashboard fixture only</h3>
+    <p class="muted">The fixture uses the real owner-action registry with injected verification and a fake provider. It does not show what an installed owner can do. Save the key, refresh models, confirm the model selection, test that saved model, then propose enabling.</p>
+    <div class="specimens">
+      <figure id="decisions-sheet"><figcaption>Key not yet saved</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-dark-sheet-darwin.png" alt="A masked field is available in this verified fixture only. Enabling is disabled."></figure>
+      <figure id="decisions-sheet-tested"><figcaption>Saved model test passed</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-tested-dark-sheet-darwin.png" alt="Connected · Jev answered. Enabling is a separate proposal for sidebar confirmation."></figure>
+      <figure id="decisions-sheet-test-fails"><figcaption>Connection test failed</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-test-fails-dark-sheet-darwin.png" alt="Connection test failed. The request timed out."></figure>
+      <figure id="decisions-sheet-key-refused"><figcaption>Key save refused</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-key-refused-dark-sheet-darwin.png" alt="Could not save the key. The key was rejected. The field is empty after the reply."></figure>
+      <figure id="decisions-sheet-disconnect"><figcaption>Disconnect confirmation</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-disconnect-dark-sheet-darwin.png" alt="Disconnect requires a second click."></figure>
+      <figure id="decisions-sheet-refresh"><figcaption>Model refresh succeeded</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-refresh-dark-sheet-darwin.png" alt="Models refreshed. Review the model choice separately."></figure>
+      <figure id="decisions-sheet-refresh-refused"><figcaption>Model refresh refused</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-refresh-refused-dark-sheet-darwin.png" alt="Could not refresh models. Keychain access was denied."></figure>
+      <figure id="decisions-sheet-recover"><figcaption>Connection recovered</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-recover-dark-sheet-darwin.png" alt="Recovery applies only to an unresolved operation at the current generation."></figure>
+      <figure id="decisions-sheet-recover-refused"><figcaption>Recovery refused</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-recover-refused-dark-sheet-darwin.png" alt="Could not recover the connection. The operation is still active."></figure>
+      <figure id="decisions-sheet-recover-stale"><figcaption>Recovery generation stale</figcaption><img src="../../../tests/ui/__snapshots__/jev-decisions-sheet-recover-stale-dark-sheet-darwin.png" alt="Could not recover the connection. The connection changed. Review the current status."></figure>
+    </div>
+
+    <h3>Agents and UI testing</h3>
+    <div class="specimens">
+      <figure id="agents-jev-line"><figcaption>Jev decides Stuck when sure</figcaption><img src="../../../tests/ui/__snapshots__/jev-agents-jev-line-dark-1400-darwin.png" alt="Jev makes this call first at 0.80 or more. Below that, Decisions › Stuck uses Otherwise."></figure>
+      <figure id="agents-stuck-off"><figcaption>Stuck off</figcaption><img src="../../../tests/ui/__snapshots__/jev-agents-stuck-off-dark-1400-darwin.png" alt="The existing Agents rule applies."></figure>
+      <figure id="agents-stuck-advise"><figcaption>Stuck advice only</figcaption><img src="../../../tests/ui/__snapshots__/jev-agents-stuck-advise-dark-1400-darwin.png" alt="Advice does not replace the existing Agents rule."></figure>
+      <figure id="agents-jev-off"><figcaption>Jev off</figcaption><img src="../../../tests/ui/__snapshots__/jev-agents-jev-off-dark-1400-darwin.png" alt="The existing Agents rule is unchanged."></figure>
+      <figure id="uitest-jev-off"><figcaption>UI testing · decisions off</figcaption><img src="../../../tests/ui/__snapshots__/jev-uitest-jev-off-dark-1400-darwin.png" alt="Existing evidence controls; no screenshot-reading switch."></figure>
+      <figure id="uitest-jev-live-text-only"><figcaption>UI testing · decisions live</figcaption><img src="../../../tests/ui/__snapshots__/jev-uitest-jev-live-text-only-dark-1400-darwin.png" alt="The same evidence controls. Jev only receives text, never screenshots or recordings."></figure>
+    </div>
+  </section>
+
+  <section id="approvals-inbox" aria-labelledby="approvals-inbox-heading">
+    <h2 id="approvals-inbox-heading">Approvals and Inbox</h2>
+  </section>
+
+  <section id="read-outs" aria-labelledby="read-outs-heading">
+    <h2 id="read-outs-heading">Read-outs</h2>
+  </section>
+</main></x-dc></body>
+</html>
