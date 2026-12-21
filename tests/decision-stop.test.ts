@@ -152,6 +152,7 @@ it.each(["verified", "unavailable", "wrong-worktree"] as const)("cleans up only 
   const index = await durable();
   await index.setMember(reassign(reused));
   const reassigned = index.member(reused);
+  vi.setSystemTime(new Date(Date.now() + 60_000));
   await boot();
   expect(await handlers.get("api.undoJevDecision")!(input, panel)).toMatchObject({
     kind: "ok-with-cleanup-pending", failures: expect.arrayContaining([expect.stringContaining(reused)]),

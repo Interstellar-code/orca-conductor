@@ -8,6 +8,7 @@ import { decisionLabels, UNDO_WINDOW_MS, type AppliedReceipt } from "../src/shar
 import { step } from "../src/shared/engine";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
+import { PRESET_TEAMS } from "../src/shared/preset-teams";
 import { endRunByOwner } from "../src/worker/approval-actions";
 import { createDecisionLog, jevDigestSection, type DecisionLogDeps } from "../src/worker/decision-log";
 import { createEvidenceStore, createUiCheck } from "../src/worker/evidence";
@@ -152,7 +153,7 @@ it("reports confirmed-stop residual cleanup separately from an unreadable stop w
   const r = f.receipt();
   if (r.effect.kind !== "exit") throw new Error("Wrong test fixture effect");
   await worker.record({ ...r, effect: { ...r.effect, startedRunId: runId } });
-  f.stopStartedRun.mockResolvedValueOnce({ confirmed: false, failures: ["terminal stop unconfirmed"], workspaceId: "workspace", worktreePath: null });
+  f.stopStartedRun.mockResolvedValue({ confirmed: false, failures: ["terminal stop unconfirmed"], workspaceId: "workspace", worktreePath: null });
   const before = await f.items.get(f.item.id);
   const message = "Undo pending: waiting for the run to stop.";
   expect(await worker.log.undo(input)).toMatchObject({ kind: "pending-not-reopened", message });
@@ -166,11 +167,164 @@ it("reports confirmed-stop residual cleanup separately from an unreadable stop w
     rows: [{ id: r.decisionId, undo: { ...projection, preview: null } }], counts: { undoable: 0, undone: 0 },
   });
   expect(await restarted.log.undoFor(r.decisionId)).toMatchObject({ decisionId: r.decisionId, ...projection });
+  for (let i = 0; i < 4; i++) {
+    f.setTime(f.clock() + 60_000);
+    await restarted.log.resume(projectId);
+  }
+  expect(restarted.store.get(runId)).toMatchObject({ status: "active", decisionStop: { phase: "claimed" } });
+  expect(await f.items.get(f.item.id)).toEqual(before);
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+  expect(await f.audits()).toEqual([]);
   closeStartedRun(f, restarted, ["workspace cleanup incomplete"]);
   expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok-with-cleanup-pending", failures: ["workspace cleanup incomplete"],
     workspaceId: "workspace", worktreePath: f.item.projectPath });
   expect(await f.items.get(f.item.id)).toMatchObject({ status: "needs", flow: { awaiting: { point: "exit" } } });
   expect(await f.audits()).toHaveLength(1);
+});
+
+async function residualFixture() {
+  const f = await fixture();
+  const log = vi.fn();
+  const boot = () => f.boot(undefined, { log });
+  const worker = await boot();
+  const worktreePath = f.item.projectPath!;
+  await worker.store.setLead({ terminalId: "lead", projectId, projectName: "Project", workspaceId: "workspace", path: worktreePath,
+    team: PRESET_TEAMS[0]!.team, source: { kind: "inline" }, mode: null, locked: "team", roles: [], brief: null,
+    agentSessionId: "lead-session", launchId: "lead-launch", incarnationId: "lead-incarnation", createdAt: when, endedAt: null });
+  await worker.store.create({ ...createRun({ id: runId, leadAgentId: "lead", workspaceId: "workspace", title: "QA",
+    mode: "team", now: when }), projectId, leadCreatedAt: when });
+  const receipt = f.receipt();
+  if (receipt.effect.kind !== "exit") throw new Error("Missing exit fixture");
+  await worker.record({ ...receipt, effect: { ...receipt.effect, startedRunId: runId } });
+  const failures = ["Original terminal departure unconfirmed"];
+  return { ...f, boot, worker, workerLog: log, failures, warning: {
+    kind: "ok-with-cleanup-pending", workspaceId: "workspace", worktreePath, failures,
+  } };
+}
+
+it("paces three confirmed cleanup attempts across restart, then archives and prunes without retrying", async () => {
+  const f = await residualFixture();
+  const startedAt = f.clock();
+  closeStartedRun(f, f.worker, f.failures);
+  expect(await f.worker.log.undo(input)).toMatchObject(f.warning);
+  await expect(f.worker.store.archiveRun(runId)).rejects.toThrow();
+  expect(await f.audits()).toHaveLength(1);
+
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted, f.failures);
+  f.setTime(startedAt + 59_999);
+  await restarted.log.resume(projectId);
+  expect(await restarted.log.undo(input)).toMatchObject(f.warning);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(1);
+  f.setTime(startedAt + 60_000);
+  await restarted.log.resume(projectId);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(2);
+  await expect(restarted.store.archiveRun(runId)).rejects.toThrow();
+
+  const later = await f.boot();
+  closeStartedRun(f, later, f.failures);
+  f.setTime(startedAt + 119_999);
+  await later.log.resume(projectId);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(2);
+  f.setTime(startedAt + 120_000);
+  await later.log.resume(projectId);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(3);
+  const marker = { phase: "residual", decisionId: input.decisionId, failures: f.failures };
+  expect(later.store.get(runId)).toMatchObject({ decisionStop: marker });
+  expect(await later.log.read(projectId)).toMatchObject([{ undo: { state: "done", cleanupPending: {
+    workspaceId: "workspace", failures: f.failures,
+  } } }]);
+  await later.store.archiveRun(runId);
+
+  const archived = await f.boot();
+  const logged = f.workerLog.mock.calls.length;
+  f.setTime(startedAt + 300_000);
+  await archived.log.resume(projectId);
+  await archived.log.resume(projectId);
+  expect(await archived.log.undo(input)).toMatchObject(f.warning);
+  expect(await archived.store.readArchived(runId)).toMatchObject({ decisionStop: marker });
+  expect(f.workerLog).toHaveBeenCalledTimes(logged);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(3);
+  expect(f.reopenAtPoint).toHaveBeenCalledOnce();
+  expect(await f.audits()).toHaveLength(1);
+
+  f.setTime(startedAt + 91 * 86_400_000);
+  await archived.record(f.receipt({ decisionId: "new-advice", outcome: "advice", effect: { kind: "none" },
+    at: new Date(f.clock()).toISOString() }));
+  expect((await archived.log.read(projectId)).map(row => row.id)).toEqual(["new-advice"]);
+  expect(await archived.store.readArchived(runId)).toMatchObject({ decisionStop: marker });
+});
+
+it.each(["early success", "exhausted"] as const)("keeps archival fenced after %s until the failed Undo audit is delivered", async outcome => {
+  const f = await residualFixture();
+  const startedAt = f.clock();
+  closeStartedRun(f, f.worker, f.failures);
+  f.audit.recordOnce.mockRejectedValue(new Error("Audit unavailable"));
+  expect(await f.worker.log.undo(input)).toMatchObject(f.warning);
+  expect(await f.audits()).toEqual([]);
+  if (outcome === "early success") closeStartedRun(f, f.worker);
+  f.setTime(startedAt + 60_000);
+  await f.worker.log.resume(projectId);
+  if (outcome === "exhausted") {
+    f.setTime(startedAt + 120_000);
+    await f.worker.log.resume(projectId);
+  }
+  const attempts = outcome === "early success" ? 2 : 3;
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(attempts);
+  await expect(f.worker.store.archiveRun(runId)).rejects.toThrow();
+
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted, f.failures);
+  f.setTime(startedAt + 180_000);
+  await restarted.log.resume(projectId);
+  expect(await f.audits()).toEqual([]);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(attempts);
+  await expect(restarted.store.archiveRun(runId)).rejects.toThrow();
+
+  f.audit.recordOnce.mockImplementation(f.writer.recordOnce.bind(f.writer));
+  await restarted.log.resume(projectId);
+  expect(restarted.store.get(runId)).toMatchObject({ decisionStop: { phase: outcome === "early success" ? "complete" : "residual" } });
+  expect(await restarted.log.undo(input)).toMatchObject(outcome === "early success" ? { kind: "ok" } : f.warning);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(attempts);
+  expect(f.reopenAtPoint).toHaveBeenCalledOnce();
+  expect(await f.audits()).toHaveLength(1);
+  await restarted.store.archiveRun(runId);
+});
+
+it("recovers a successful cleanup retry interrupted after its run marker is written", async () => {
+  const f = await residualFixture();
+  const startedAt = f.clock();
+  closeStartedRun(f, f.worker, f.failures);
+  expect(await f.worker.log.undo(input)).toMatchObject(f.warning);
+
+  f.setTime(startedAt + 60_000);
+  closeStartedRun(f, f.worker);
+  const mutate = f.worker.store.mutate.bind(f.worker.store);
+  const interrupt = vi.spyOn(f.worker.store, "mutate").mockImplementation(async (...args) => {
+    const run = await mutate(...args);
+    if (run.decisionStop?.phase === "complete") throw new Error("Interrupted after persisting the complete stop marker");
+    return run;
+  });
+  try {
+    await f.worker.log.resume(projectId);
+  } finally {
+    interrupt.mockRestore();
+  }
+  expect(f.worker.store.get(runId)).toMatchObject({ decisionStop: { phase: "complete", decisionId: input.decisionId } });
+  expect(await f.worker.log.read(projectId)).toMatchObject([{ undo: { state: "doing", step: "audit" } }]);
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(2);
+  expect(await f.audits()).toHaveLength(1);
+
+  const restarted = await f.boot();
+  closeStartedRun(f, restarted);
+  f.setTime(startedAt + 120_000);
+  await restarted.log.resume(projectId);
+  expect(await restarted.log.read(projectId)).toMatchObject([{ undo: { state: "done" } }]);
+  expect(await restarted.log.undo(input)).toMatchObject({ kind: "ok" });
+  expect(f.stopStartedRun).toHaveBeenCalledTimes(2);
+  expect(f.reopenAtPoint).toHaveBeenCalledOnce();
+  expect(await f.audits()).toHaveLength(1);
+  await restarted.store.archiveRun(runId);
 });
 
 it("counts a non-UI Undo on the durable reopen day after stop delay and a restart before the log journal", async () => {
