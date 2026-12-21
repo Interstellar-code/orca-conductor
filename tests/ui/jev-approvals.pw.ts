@@ -168,14 +168,17 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
 });
 
 for (const theme of ["light", "dark"] as const) test(`Jev text meets AA against the rendered card and badge fills: ${theme}`, async ({ page }) => {
-  for (const [scenario, selector] of [
-    ["advice-plan", "aside strong, aside .badge"], ["jev-list", "article .badge"],
-    ["inbox-routed-jev", ".badge"], ["inbox-you-routed", ".badge"], ["side-approvals-jev", "button"],
+  const advice = ".jev-advice strong, .jev-advice .badge, .jev-advice .muted";
+  for (const [scenario, selector, count] of [
+    ["advice-plan", advice, 4], ["advice-ui-below", advice, 4], ["advice-escalation", advice, 4],
+    ["advice-out-of-credits", advice, 4], ["jev-list", "article .badge", 2],
+    ["inbox-routed-jev", ".badge", 2], ["inbox-you-routed", ".badge", 1],
+    ["side-approvals-jev", `${advice}, button`, 5], ["side-approvals-no-principal", advice, 4],
   ] as const) {
-    if (scenario === "side-approvals-jev") await side(page, scenario, "Approvals", theme);
+    if (isSidebar(scenario)) await side(page, scenario, "Approvals", theme);
     else await openBoardPage(page, { scenario, theme });
-    const text = page.locator(selector).filter({ hasText: /Jev|^0\.\d\d$/ });
-    await expect(text).toHaveCount(scenario === "advice-plan" ? 3 : scenario === "jev-list" || scenario === "inbox-routed-jev" ? 2 : 1);
+    const text = page.locator(selector).filter({ hasText: /Advice only|Jev|^0\.\d\d$/ });
+    await expect(text).toHaveCount(count);
     const ratios = await text.evaluateAll(nodes => {
       const ctx = document.createElement("canvas").getContext("2d")!;
       const luminance = () => {
