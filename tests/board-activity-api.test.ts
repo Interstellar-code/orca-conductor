@@ -43,6 +43,26 @@ const item = (status: WorkItem["status"], extra: Partial<WorkItem> = {}): WorkIt
 });
 
 describe("board activity", () => {
+  it("uses durable terminal counts after deletion and hides internal and automated decision consequences", async () => {
+    const runId = "R00000001";
+    const common = { runId, itemId, kind: "conductor", actor: "conductor" } as const;
+    const pass = { ...common, kind: "you", actor: "user", action: "ui-check-passed",
+      data: { taskId: "T1", check: 1, screenshotCount: 9, resolutionGeneration: 2, role: "ui" } } as const;
+    const activity = fixture([
+      event(1, { ...common, action: "ui-check-waiting" }),
+      event(2, { ...pass, action: "ui-check-sent-back" }),
+      event(3, { ...pass, actor: "jev" }), event(4, { ...pass, actor: "jev", action: "ui-check-sent-back" }),
+      event(5, pass), event(6, { ...common, action: "ui-check-auto-passed" }),
+      event(7, { ...common, action: "evidence-deleted", data: { count: 17 } }),
+      ...["app-started", "app-stopped", "app-failed", "evidence-added"].map((action, i) => event(i + 8, { ...common, action })),
+    ], { [itemId]: item("ended") }, { [runId]: "ended" });
+    const { rows } = await activity({ projectId: "p1" });
+    expect(rows.map(row => [row.kind, row.text])).toEqual([
+      ["conductor", "Screenshots deleted for #52"], ["conductor", "UI check passed by exit code"],
+      ["you", "UI check passed · 9 screenshots"], ["you", "UI check sent back to ui"], ["conductor", "UI check waits for you"],
+    ]);
+    for (const row of rows) expect(row).toMatchObject({ meta: "#52 · UI check", target: { tab: "archive", run: runId } });
+  });
   it("bounds sparse mixed-project scans and resumes without losing visible rows", async () => {
     const dir = await mkdtemp(join(tmpdir(), "activity-scan-"));
     try {
