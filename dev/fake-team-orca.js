@@ -5,6 +5,7 @@
 // Inspect from the page: window.__edits (texts the editor sent), window.__calls (worker requests),
 // window.__outside(text) (an outside change), window.__lastTeam() (the last edit, parsed).
 import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
+import { jevFixture, roleStartFixture } from "./board-jev-fixtures";
 (function () {
   const params = new URLSearchParams(location.search);
   document.documentElement.className = params.get("theme") || "dark";
@@ -47,7 +48,8 @@ import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
   const roleScenarios = ["role-skill-missing", "role-mcp-missing", "role-agent-changed-missing", "role-unknown-scan"];
   const picker = scenario?.startsWith("picker-");
   const uiScene = /^(role|page|wizard)-ui/.test(scenario) || scenario === "uitest-usage-incomplete";
-  const roleScenario = picker || uiScene || roleScenarios.includes(scenario);
+  const start = roleStartFixture(scenario ?? "");
+  const roleScenario = start || picker || uiScene || roleScenarios.includes(scenario);
   window.__commandRequests = [];
   const fallbackScenario = scenario?.startsWith("role-fallback");
   const roleTeam = JSON.parse(FILES.rich);
@@ -56,7 +58,9 @@ import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
     role.model = scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5";
     if (scenario !== "role-fallback-none") role.fallback = { agent: "codex", model: "gpt-5.5-codex" };
   }
-  if (uiScene) {
+  if (start) {
+    roleTeam.roles[0].start = start;
+  } else if (uiScene) {
     Object.assign(roleTeam, uiTeamFixture(scenario, roleTeam));
     if (scenario.startsWith("page-ui-project")) roleTeam.roles[0].start = { kind: "condition", check: "command", command: "unit", text: "Tests pass" };
   } else if (picker) {
@@ -149,6 +153,7 @@ import { uiFixture, uiTeamFixture } from "./board-uitest-fixtures";
   };
   let firstList = true;
   const fixtures = {
+    "api.jevStatus": ({ projectId }) => jevFixture(projectId === "p1" ? scenario ?? "" : "").status,
     "api.boardProjects": () => {
       if (scenario === "page-ui-project-none") return [];
       if (scenario === "page-ui-project-error" && firstList) {
