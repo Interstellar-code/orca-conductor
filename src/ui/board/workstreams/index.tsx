@@ -9,6 +9,7 @@ import { newDraft, type Draft } from "./edit-model";
 import { GateNotify, StageSkillWarnings } from "./inspector-shell";
 import { buildFlowModel, waitingRows, type WaitingRow } from "./model";
 import { useWorkstreams } from "./use-workstreams";
+import { useJev } from "../jev/use-jev";
 
 type Props = BoardTabProps & {
   projects: readonly BoardProjectView[]; defaultProjectId?: string; hasTab(tab: BoardTab): boolean; headerActions?: ReactNode; panelFooter?: ReactNode;
@@ -104,11 +105,13 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
   const baseProblems = entry?.id === baseId ? entry?.problems : undefined;
   const baseStages = entry?.id === baseId ? entry?.stageNumbers : undefined;
   const settings = value?.settings;
+  const jev = useJev(projectId, error ? null : settings?.settings ?? null);
+  const jevSettings = jev.live ? settings?.settings : undefined;
   const teams = value?.stageTeams;
   const view = useMemo(() => baseId && baseFlow ? {
     flow: baseFlow, id: baseId, live: canvasLive, problems: baseProblems, stages: baseStages,
-    settings, teams, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
-  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, teams, skills, state.showRuns, allFlows]);
+    settings, jevSettings, teams, skills, showRuns: state.showRuns !== false, flows: allFlows, now: Date.now(),
+  } : null, [baseId, baseFlow, canvasLive, baseProblems, baseStages, settings, jevSettings, teams, skills, state.showRuns, allFlows]);
   const model = useMemo(() => view && buildFlowModel(view), [view]);
   const waiting = waitingRows(capacity);
   const handoffs = new Map((capacity?.waiting ?? []).filter((row) => row.kind === "handoff").map((row) => [row.itemId, row.text]));
@@ -151,6 +154,8 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
       setRecoveryAttempt(count => count + 1);
     }}>Retry</button></p>}
     {error && <div className="fb-error" role="alert">{text("error", { message: error })} <button className="btn sm" type="button" onClick={retry}>Retry</button></div>}
+    {jev.error && <div className="fb-error" role="alert">{t("board.jev.error")} <button className="btn sm" type="button" onClick={jev.retry}>{t("app.retry")}</button></div>}
+    {draft && value?.settingsError && <div className="fb-error" role="alert">{value.settingsError} <button className="btn sm" type="button" onClick={retry}>{t("app.retry")}</button></div>}
     {value?.presetsError && <div className="fb-error" role="alert">{text("presetsError", { message: value.presetsError })} <button className="btn sm" type="button" onClick={retry}>{t("board.error.retry")}</button></div>}
     {!value && projectPicker}
     {!model && waitingRail}

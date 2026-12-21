@@ -1,4 +1,7 @@
 import type { CapacityView } from "../../../shared/board-views";
+import type { FactorySettings } from "../../../shared/factory-settings";
+import { resolvePoint } from "../../../shared/jev";
+import { thresholdText } from "../jev/model";
 import { countFlowBlocks } from "../../../shared/flow-presets";
 import { resolveCommand, type FactoryCommand, type ResolvedDecisionPoint } from "../../../shared/factory-settings";
 import { resolveReworkLimit } from "../../../shared/item-flow";
@@ -22,6 +25,7 @@ type DraftTeam = EditContext["teams"][number];
 type FlowTeam = DraftTeam | { source: "file"; file: string; name: string; lead?: undefined; roles?: undefined };
 export type StageSkillWarning = Pick<SkillProblem, "name" | "agents" | "allMissing">;
 export interface FlowModelInput {
+  jevSettings?: FactorySettings;
   flow: Flow;
   id?: string;
   live?: LiveView | null;
@@ -64,9 +68,16 @@ export function itemMeta(row: WorkstreamRunningItem, block: FlowBlock, now: numb
   return details.length ? text("itemMeta", { state, details: details.join(" · ") }) : state;
 }
 
+export function jevThreshold(settings?: FactorySettings, point?: string) {
+  if (!settings || !point) return;
+  const rule = resolvePoint(point, settings);
+  if (rule.mode === "decide") return thresholdText(rule.threshold);
+}
+
 function blockLines(block: FlowBlock, input: FlowModelInput): string[] {
   if (block.kind === "start" || block.kind === "end") return [block.sub];
   if (block.kind === "team") {
+    if (block.exit.by === "checks-then-jev" && jevThreshold(input.jevSettings, "exit")) return [block.team, t("board.jev.checksThen")];
     const exits = { checks: "checksPass", "checks-then-jev": "teamLeadDecides", lead: "teamLead", command: "command", "pr-checks": "prChecksPass" } as const;
     const command = resolveCommand(input.settings?.settings.commands ?? [], block.exit.command, input.id ?? "");
     return [block.team, block.exit.by === "command" && command ? command.name : text(exits[block.exit.by])];
@@ -79,6 +90,8 @@ function blockLines(block: FlowBlock, input: FlowModelInput): string[] {
   const lines = [block.question];
   if (block.by === "lead") lines.push(text("teamLead"));
   else {
+    const threshold = jevThreshold(input.jevSettings, block.point);
+    if (threshold) return [...lines, `${t("board.jev.name")} · ${threshold}`];
     const fallback = input.settings?.decisions.find((point) => point.id === block.point)?.fallback;
     if (fallback) {
       const key = { "send-to-owner": "sentToYou", "team-lead": "teamLeadDecides", escalate: "escalate", hold: "hold" }[fallback];
