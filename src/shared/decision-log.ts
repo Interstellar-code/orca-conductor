@@ -38,6 +38,12 @@ const publication = {
   answer: z.string().max(300).nullable(), answerText: id.max(300), score: z.number().min(0).max(1).nullable(),
   note: z.string().max(300).nullable(), outcome: z.enum(["decided", "advice", "sent-to-you", "no-answer"]),
   effect, revision, commitSequence: revision, at: timestamp, latencyMs: z.number().nonnegative().nullable(),
+  // Older receipts predate decision-point integration. Never infer these from today's settings.
+  mode: z.enum(["decide", "advise"]).optional(),
+  threshold: z.number().min(0).max(1).optional(),
+  fallback: z.enum(["send-to-owner", "team-lead", "escalate", "hold"]).nullable().optional(),
+  reason: z.enum(["not-askable", "off", "not-connected", "no-key", "no-input", "keychain",
+    "timeout", "unreachable", "refused", "rate-limited", "invalid-answer"]).optional(),
 };
 
 // Sequence is assigned by the durable subject transition, never by the log publisher.

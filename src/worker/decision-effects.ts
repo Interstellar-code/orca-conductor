@@ -1,0 +1,49 @@
+import { appliedReceiptSchema, decisionLabels, type AppliedReceipt, type DecisionEffect } from "../shared/decision-log";
+import type { AskedDecision } from "./ask-decision";
+import type { DecisionLogDeps } from "./decision-log";
+
+type Effect = Exclude<DecisionEffect, { kind: "none" }>;
+type Reopen = NonNullable<DecisionLogDeps["reopenAtPoint"]>;
+type Subject = Pick<AppliedReceipt, "projectId" | "point" | "revision" | "commitSequence" | "at">
+  & Partial<Pick<AppliedReceipt, "itemId" | "runId" | "taskId" | "check" | "resolutionGeneration">>;
+
+export function createDecisionEffects() {
+  const handlers = new Map<Effect["kind"], Reopen>();
+  const reopenAtPoint: Reopen = (effect, context) => {
+    const reopen = handlers.get(effect.kind);
+    if (!reopen) throw new Error(`No Undo handler for ${effect.kind}.`);
+    return reopen(effect, context);
+  };
+  return {
+    register(kind: Effect["kind"], reopen: Reopen) {
+      if (handlers.has(kind)) throw new Error(`Duplicate Undo handler for ${kind}.`);
+      handlers.set(kind, reopen);
+    },
+    reopenAtPoint,
+    describeEffect(effect: Effect) {
+      if (!handlers.has(effect.kind)) throw new Error(`No Undo handler for ${effect.kind}.`);
+      return effect;
+    },
+  };
+}
+
+/** Evaluate against the locked subject, never the pre-ask snapshot. */
+export function stillCurrent(result: AskedDecision, key: string, point: AppliedReceipt["point"]) {
+  return !result.reused && result.decisionId === `${point}:${key}`;
+}
+
+/** Called inside the subject mutation, after checking the visit and before committing its transition. */
+export function decisionReceipt(subject: Subject, result: AskedDecision, effect: DecisionEffect): AppliedReceipt {
+  if (result.reused || result.mode === "off" || result.outcome === "rule" || result.outcome === "fallback") {
+    throw new Error("Not a new Jev result.");
+  }
+  const answer = result.answer ?? result.advice;
+  const outcome = result.outcome === "jev-decided" ? "decided" : result.outcome === "advised" ? "advice"
+    : result.outcome === "below-threshold" ? "sent-to-you" : "no-answer";
+  return appliedReceiptSchema.parse({
+    itemId: null, runId: null, taskId: null, check: null, resolutionGeneration: null, ...subject,
+    decisionId: result.decisionId, ...decisionLabels(subject.point, answer), question: result.question,
+    answer, score: result.score, note: result.note, outcome, effect, latencyMs: result.latencyMs,
+    mode: result.mode, threshold: result.threshold, fallback: result.fallback, ...(result.reason && { reason: result.reason }),
+  });
+}

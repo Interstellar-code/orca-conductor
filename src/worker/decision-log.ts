@@ -29,14 +29,21 @@ export interface DecisionEvent extends AppendFactoryEventInput {
   kind: "decision";
   actor: "jev";
   action: typeof actions[AppliedReceipt["outcome"]];
-  data: Pick<AppliedReceipt, "decisionId" | "point" | "question" | "answer" | "score" | "outcome" | "pointLabel" | "answerText" | "revision">;
+  data: Pick<AppliedReceipt, "decisionId" | "point" | "question" | "answer" | "score" | "outcome" | "pointLabel" | "answerText" | "revision">
+    & Partial<Pick<Required<AppliedReceipt>, "mode" | "threshold" | "fallback" | "reason">>;
 }
 
 function decisionEvent(receipt: AppliedReceipt): DecisionEvent {
   const { projectId, itemId, runId, decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision } = receipt;
   return {
     projectId, itemId, runId, kind: "decision", actor: "jev", action: actions[outcome], text: `${pointLabel}: ${answerText}`,
-    data: { decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision },
+    data: {
+      decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision,
+      ...(receipt.mode && { mode: receipt.mode }),
+      ...(receipt.threshold !== undefined && { threshold: receipt.threshold }),
+      ...(receipt.fallback !== undefined && { fallback: receipt.fallback }),
+      ...(receipt.reason && { reason: receipt.reason }),
+    },
   };
 }
 

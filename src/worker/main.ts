@@ -80,6 +80,8 @@ import { createGithubClient } from "./github";
 import { createJev, type JevDeps } from "./jev";
 import { createDecisionLog, jevDigestSection, ownsDecisionTerminal, type DecisionActions, type DecisionLogDeps } from "./decision-log";
 import { resolvePoint } from "../shared/jev";
+import { createAskDecision } from "./ask-decision";
+import { createDecisionEffects } from "./decision-effects";
 import { createJevHttps } from "./jev-https";
 import { createKeychain, securityRunner, type KeychainRunner } from "./keychain";
 import { createNotifier } from "./notify";
@@ -193,17 +195,18 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     }
     await store.recoverPlanVotes(eventLog);
     const factoryWriter = new FactoryWriter(workItems, eventLog, () => new Date().toISOString(), log);
+    const decisionSettings = async (projectId: string) => {
+      const project = await factoryRoot(adapter, { projectId });
+      if (!project.ok) return undefined;
+      const config = await readFactorySettings(project.root);
+      return config.ok ? config.settings : undefined;
+    };
     const jev = createJev({
       root, username: userInfo().username,
       keychain: createKeychain({ run: jevPorts?.run ?? securityRunner() }),
       ...(jevPorts?.transport ?? createJevHttps()),
       projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),
-      settings: async (projectId) => {
-        const project = await factoryRoot(adapter, { projectId });
-        if (!project.ok) return undefined;
-        const config = await readFactorySettings(project.root);
-        return config.ok ? config.settings : undefined;
-      },
+      settings: decisionSettings,
       event: ({ operationId, at, ...event }) => factoryWriter.recordOnce(`jev:${operationId}`, {
         ...event, text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected",
       }, new Date(at).toISOString()),
@@ -535,6 +538,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     await gateActions.recover().catch(recovering("Gate action recovery"));
     await itemActions.recover().catch(recovering("Owner action recovery"));
+    const effects = createDecisionEffects();
     const decisionLog = createDecisionLog({
       stateRoot: root, clock: Date.now, onChange: changed, items: workItems, store, writer: factoryWriter,
       transition: work => workItems.withFlowLock(work), runStore: store, audit: factoryWriter, log,
@@ -572,15 +576,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         }
         return { confirmed: true, workspaceId: run.workspaceId, worktreePath: binding?.worktreePath ?? null, failures };
       },
+      reopenAtPoint: effects.reopenAtPoint,
       ...decisionPorts,
       projects: async () => (await localFactoryProjects(orca)).map(({ projectId }) => projectId),
       async readSettings(projectId, point) {
-        const project = await factoryRoot(adapter, { projectId });
-        if (!project.ok) return;
-        const config = await readFactorySettings(project.root);
-        if (!config.ok) return;
-        const { jev } = config.settings;
-        return { enabled: !!jev?.enabled, model: jev?.model ?? "", threshold: point && resolvePoint(point, config.settings).threshold };
+        const settings = await decisionSettings(projectId);
+        if (!settings) return;
+        const { jev } = settings;
+        return { enabled: !!jev?.enabled, model: jev?.model ?? "", threshold: point && resolvePoint(point, settings).threshold };
       },
       async events(projectId, since) {
         const events: FactoryEvent[] = [];
@@ -592,6 +595,10 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         } while (before);
         return events;
       },
+    });
+    const askDecision = createAskDecision({
+      model: jev.model, resolvePoint, status: jev.status, settings: decisionSettings,
+      now: Date.now, byDecisionId: decisionLog.byDecisionId, log,
     });
     const approvalReads = createApprovalReads({ adapter, store, workItems, eventLog, routing }, { project: projects.project, clock,
       last: gateActions.last, retryModels, adviceFor: decisionLog.adviceFor, uiCheckCards: async id => approvalQueue.ui?.uiCheckCards(id) ?? [] });
