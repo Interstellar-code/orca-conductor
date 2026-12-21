@@ -21,6 +21,10 @@ import { testerSource, type UiTestSettings } from "../shared/uitest";
 import { currentVisit, REOPEN_RUN_ID } from "../shared/work-items";
 import type { WorkItems } from "./work-items";
 import { writeAtomic } from "./atomic-write";
+import { planEvidenceSweep, type EvidencePeriod } from "../shared/evidence";
+import type { ProjectSelector } from "../shared/views";
+import { acquireProjectProtectionLock } from "./project-protection-lock";
+import type { SweepImpact } from "./retention";
 
 const execute = promisify(execFile);
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -226,6 +230,132 @@ export function createEvidenceStore({ root, clock, log }: { root: string; clock:
   }
 
   return { add, stage, index, list, view, read, removeRun };
+}
+
+const deletionSchema = z.strictObject({
+  operationId: z.uuid(), at: z.iso.datetime(),
+  event: z.strictObject({
+    projectId: z.string().min(1), runId: z.string().regex(REOPEN_RUN_ID), itemId: z.string().nullish(),
+    kind: z.literal("conductor"), actor: z.literal("conductor"), action: z.literal("evidence-deleted"), text: z.string(),
+    data: z.strictObject({ count: z.number().int().nonnegative(), period: z.enum(["30", "90"]) }),
+  }),
+});
+type Deletion = z.infer<typeof deletionSchema>;
+
+interface SweepDeps {
+  store: Store;
+  evidence: EvidenceStore;
+  stateRoot: string;
+  eventLog: Pick<FactoryWriter, "recordOnce">;
+  clock(): string;
+  log(message: string): void;
+  project(selector: ProjectSelector): Promise<{ projectId: string; root: string }>;
+  period(root: string): Promise<EvidencePeriod | undefined>;
+}
+
+async function entries(path: string) {
+  try {
+    await directory(path, false);
+    return await readdir(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export function createEvidenceSweeper(deps: SweepDeps) {
+  const { store, evidence } = deps;
+  const base = join(store.dir, "evidence");
+  const journal = join(store.dir, "evidence-deletions");
+  const path = (id: string) => join(journal, `${id}.json`);
+  const blocked = (id: string, error: unknown) => deps.log(`Evidence cleanup blocked for ${id}: ${String(error)}`);
+
+  async function pending(id: string) {
+    const bytes = await verifiedFile(path(id), [await realpath(journal)], 16384);
+    const intent = deletionSchema.parse(JSON.parse(bytes.toString("utf8")));
+    if (intent.event.runId !== id) throw new Error("Deletion identity mismatch.");
+    return intent;
+  }
+
+  async function publish(intent: Deletion) {
+    await deps.eventLog.recordOnce(intent.operationId, intent.event, intent.at);
+    await rm(path(intent.event.runId));
+  }
+
+  async function consider(runId: string, projectId: string, root: string, at: string, estimate: boolean, prior?: Deletion) {
+    return store.withEvidenceRun(runId, async run => {
+      const dir = join(base, runId);
+      await directory(base, false);
+      await directory(dir, false);
+      const index = await evidence.index(runId);
+      if (run?.projectId && run.projectId !== projectId || index && index.projectId !== projectId) throw new Error("Evidence project changed.");
+      if (!index && !prior) throw new Error("Missing evidence index.");
+      const period = await deps.period(root);
+      if (!period || period === "keep" || !planEvidenceSweep(run, (await lstat(dir)).mtimeMs, period, Date.parse(at))) {
+        if (prior && !estimate) await rm(path(runId));
+        return;
+      }
+      const impact = { bytes: 0, files: 0, runs: 1 };
+      for (const name of await readdir(dir)) {
+        const info = await lstat(join(dir, name));
+        if (!info.isFile()) throw new Error("Unsafe evidence file.");
+        impact.bytes += info.size;
+        impact.files++;
+      }
+      if (estimate) return { impact };
+      const count = index?.items.length ?? prior!.event.data.count;
+      let intent = prior;
+      if (!intent || intent.event.data.period !== period || intent.event.data.count !== count) {
+        intent = { operationId: randomUUID(), at, event: {
+          projectId, runId, itemId: run?.itemId ?? prior?.event.itemId, kind: "conductor", actor: "conductor", action: "evidence-deleted",
+          text: `Deleted ${count} screenshots and recordings of ${runId}`, data: { count, period },
+        } };
+        await directory(journal, true);
+        await writeAtomic(path(runId), JSON.stringify(intent), undefined, true);
+      }
+      await evidence.removeRun(runId);
+      return { impact, intent };
+    });
+  }
+
+  async function scan(at: string, mode: "estimate" | "recover" | "run", selector?: ProjectSelector) {
+    const total: SweepImpact = { bytes: 0, files: 0, runs: 0 };
+    const project = selector && await deps.project(selector);
+    const folders = new Set((await entries(base)).filter(id => REOPEN_RUN_ID.test(id)));
+    const intents = new Set((await entries(journal)).filter(name => name.endsWith(".json") && REOPEN_RUN_ID.test(name.slice(0, -5)))
+      .map(name => name.slice(0, -5)));
+    // A vanished folder has already crossed the deletion boundary. Its event must not depend on a live project or lock.
+    if (mode !== "estimate") for (const id of intents) {
+      if (!folders.has(id)) {
+        try { await publish(await pending(id)); } catch (error) { blocked(id, error); }
+      }
+    }
+    for (const id of folders) {
+      if (mode === "recover" && !intents.has(id)) continue;
+      try {
+        const prior = intents.has(id) ? await pending(id) : undefined;
+        const projectId = prior?.event.projectId ?? (await evidence.index(id))?.projectId;
+        if (!projectId) throw new Error("Unknown evidence project.");
+        if (project && project.projectId !== projectId) continue;
+        const resolved = project ?? await deps.project({ projectId });
+        if (resolved.projectId !== projectId) throw new Error("Project identity changed.");
+        const estimate = mode === "estimate";
+        const lock = estimate ? null : await acquireProjectProtectionLock(deps.stateRoot, resolved.root);
+        let result;
+        try { result = await consider(id, projectId, resolved.root, at, estimate, prior); }
+        finally { await lock?.release(); }
+        if (!result) continue;
+        total.bytes += result.impact.bytes;
+        total.files += result.impact.files;
+        total.runs++;
+        if (result.intent) await publish(result.intent);
+      } catch (error) { blocked(id, error); }
+    }
+    return total;
+  }
+
+  return { name: "evidence", estimate: (selector: ProjectSelector) => scan(deps.clock(), "estimate", selector),
+    run: (now: string) => scan(now, "run"), recover: () => scan(deps.clock(), "recover") };
 }
 
 export interface UiDecisionInput extends UiSource {

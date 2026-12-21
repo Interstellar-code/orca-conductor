@@ -51,7 +51,7 @@ import { readFactorySettings, updateFactorySettings } from "./factory-settings";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../shared/board-settings";
 import { defaultFactorySettings, FactorySettingsSchema, resolveM6Settings } from "../shared/factory-settings";
 import { createAppUnderTest, probeApp } from "./app-under-test";
-import { createEvidenceStore, createUiCheck } from "./evidence";
+import { createEvidenceStore, createEvidenceSweeper, createUiCheck } from "./evidence";
 import { uiPending } from "../shared/evidence";
 import { registerSettingsReview, settingsReviewChanges } from "./settings-review";
 import { FactoryState } from "./factory-state";
@@ -87,7 +87,7 @@ import { listenRetrying, listenWhenFree, privateSocketFolder } from "./listen";
 import { resolvePlanTeam } from "./plan-import";
 import { createPrChecks, pollPrChecks } from "./pr-checks";
 import { createRouting, type RoutingService } from "./routing";
-import { createRetention } from "./retention";
+import { createRetention, protectEvidenceSave } from "./retention";
 import { createSkillsScan } from "./skills-scan";
 import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { Store } from "./store";
@@ -996,6 +996,19 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     return { root: project.root, settings: config.settings };
   };
   const evidence = createEvidenceStore({ root: store.dir, clock: () => new Date(), log: message => orca.log(message) });
+  store.removeEvidence = evidence.removeRun;
+  const sweeper = createEvidenceSweeper({ store, evidence, stateRoot, eventLog: factoryWriter, log: message => orca.log(message),
+    clock: () => new Date().toISOString(), project: async selector => {
+      const resolved = await factoryRoot(adapter, selector);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      return resolved;
+    }, period: async root => {
+      const result = await readFactorySettings(root);
+      if (!result.ok) throw new Error(result.error.message);
+      return result.settings.archive.evidence;
+    } });
+  retention.registerSweeper(sweeper);
+  await sweeper.recover();
   const uiApp = createAppUnderTest({
     commandRunner: commands, journal: commandResults, eventLog: factoryWriter, store, clock: Date.now, probe: probeApp,
     log: message => orca.log(message), resume: advance,
@@ -1106,13 +1119,13 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const project = await api.factorySettings({});
     return project.ok && !project.stateError && project.projectId === command.projectId && project.root === root && !await api.panelScope({});
   }, async ({ command, root }, recheck) => {
-    const saved = await updateFactorySettings(root, (current) => {
+    const saved = await protectEvidenceSave(stateRoot, root, command.patches, () => updateFactorySettings(root, (current) => {
       const result = validateSettingsPatches(current, command.patches);
       return result.ok ? result.settings : "invalid_settings";
     }, { expectedRevision: command.revision, recheck: async () => {
       await checkTesterChange(root, command);
       await recheck();
-    }, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection });
+    }, audit: storage.audit(command.projectId), withJevModelSelection: jev.withModelSelection }));
     if (saved.ok) {
       jev.settingsChanged();
       postChanged();

@@ -543,6 +543,16 @@ export class Store {
     });
   }
 
+  removeEvidence?: (runId: string) => Promise<void>;
+
+  withEvidenceRun<T>(id: string, operation: (run: Run | undefined) => Promise<T>): Promise<T> {
+    return this.queueRun(id, async () => {
+      const run = await this.readReservedRun(id);
+      if (!run && (this.runs.has(id) || this.archiveIndex.has(id))) throw new Error(`Missing run record: ${id}`);
+      return operation(run);
+    });
+  }
+
   /** Only retention removes archive files; archiveRun and archiveEnded only move them. */
   removeArchived(id: string): Promise<void> {
     if (!ARCHIVED_RUN_ID.test(id)) return Promise.reject(new Error(`Invalid run id: ${id}`));
@@ -552,6 +562,11 @@ export class Store {
       }
       const path = join(this.archiveDir, `${id}.json`);
       if (!validateStateFile(path) || !this.archiveIndex.get(id)) throw new Error(`Archived run ${id} was not found.`);
+      const run = await this.readArchived(id);
+      if (!run || uiPending(run) || run.tasks.some(task => task.uiRetiring || task.uiCheck?.state === "waiting")) {
+        throw new Error(`Run ${id} has pending UI work.`);
+      }
+      await this.removeEvidence?.(id);
       await unlink(path);
       this.archiveIndex.delete(id);
       for (let i = this.archivedRetryReceipts.length - 1; i >= 0; i--) {

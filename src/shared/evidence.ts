@@ -62,6 +62,15 @@ export interface UiLedger {
   syncAwaiting?: boolean;
 }
 
+export type EvidencePeriod = "30" | "90" | "keep";
+
+export function planEvidenceSweep(run: Run | undefined, modified: number, period: EvidencePeriod | undefined, now: number) {
+  if (period !== "30" && period !== "90") return false;
+  if (run && (run.status !== "closed" || !run.endedAt || uiPending(run)
+    || run.tasks.some(task => task.uiRetiring || task.uiCheck?.state === "waiting"))) return false;
+  return (run ? Date.parse(run.endedAt!) : modified) < now - Number(period) * 86_400_000;
+}
+
 export interface UiHandoff {
   operationId: string;
   consumer: string;
