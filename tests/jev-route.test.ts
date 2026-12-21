@@ -6,6 +6,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
 import { resolvePoint, type JevQuestion, type JevResult } from "../src/shared/jev";
 import { createAskDecision } from "../src/worker/ask-decision";
+import { createBoardInboxApprovalsReads } from "../src/worker/board-inbox-approvals-api";
 import { duplicateOwner } from "../src/worker/board-owner";
 import { createDecisionEffects } from "../src/worker/decision-effects";
 import { createDecisionLog } from "../src/worker/decision-log";
@@ -119,6 +120,64 @@ it.each(["unsure", "failure"])("keeps the route fallback for %s", async kind => 
   await f.route(id);
   expect(await f.items.get(id)).toMatchObject({ status: "needs", route: { source: "fallback", score: kind === "failure" ? null : 0.3 } });
 });
+
+it.each(["decide", "advise"] as const)("keeps a low %s recommendation as context, not authority, on an owner pick", async mode => {
+  const f = setup();
+  f.settings.decisions.route = { mode };
+  const { id } = await f.create();
+  f.ask.mockResolvedValueOnce({ kind: "answer", score: 0.71, choice: "support/tri" });
+  await f.route(id);
+  const [record] = await f.log.read(projectId);
+  expect(record).toMatchObject({ outcome: mode === "decide" ? "sent-to-you" : "advice", effect: { kind: "none" } });
+  const snapshot = (await f.items.routeSnapshot(id))!;
+  const pick = { projectId, operationId: "pick", expectedRevision: snapshot.revision, expectedVisit: snapshot.visit,
+    request: { mode: "pick-target", target: { workstream: "support", block: null }, requireResolved: true } } as const;
+  await expect(f.routing.routeOwner(id, { ...pick, expectedRevision: snapshot.revision - 1 })).rejects.toMatchObject({ code: "stale-item" });
+  const receipt = await f.routing.routeOwner(id, pick);
+  expect(receipt.event).toMatchObject({ actor: "user", action: "routed", data: null });
+  expect(receipt).not.toHaveProperty("decisionId");
+  expect(f.ask).toHaveBeenCalledOnce();
+
+  const restarted = setup();
+  const route = { source: "owner", score: null, jev: { answer: "support/tri", score: 0.71, threshold: 0.85 } };
+  const item = await restarted.items.get(id);
+  expect(item?.route).toEqual(route);
+  expect(item?.visits).toMatchObject([{ workstream: "support", stage: "in" }]);
+  const api = createBoardInboxApprovalsReads({
+    items: restarted.items, approvals: { context: async () => ({ scope: { projectId, allProjects: false } }) } as never,
+    settings: vi.fn(), project: vi.fn(), runReason: vi.fn(),
+  });
+  expect((await api.boardInboxItems({ projectId })).rows).toMatchObject([{ itemId: id, route }]);
+  expect(await restarted.log.read(projectId)).toEqual([record]);
+  expect(await restarted.log.undo({ decisionId: record.id, expectedRevision: record.revision, operationId: "undo" }, projectId))
+    .toMatchObject({ kind: "not-undoable" });
+  expect((await restarted.items.get(id))?.visits).toEqual(item?.visits);
+});
+
+it.each(["stale", "duplicate", "unrelated", "blank", "threshold", "above", "not-waiting", "rule"])(
+  "does not attach a recommendation to an unrelated owner action: %s", async kind => {
+    const f = setup();
+    const { id } = await f.create();
+    f.ask.mockResolvedValueOnce({ kind: "answer", choice: "support/tri", score: 0.71 });
+    await f.route(id);
+    const { item, revision } = (await f.items.routeSnapshot(id))!;
+    const prior = item.route!;
+    const score = kind === "threshold" ? 0.85 : kind === "above" ? 0.9 : 0.71;
+    const decisionId = kind === "stale" ? `route:${id}:1` : kind === "unrelated" ? `route:another:0` : prior.decisionId!;
+    await f.items.setFlowState(id, kind === "not-waiting" ? null : item.flow, item.status, at, {
+      expectedRevision: revision,
+      route: { ...prior, decisionId, score, jev: { answer: kind === "blank" ? " " : "support/tri", score, threshold: 0.85 } },
+      ...(kind === "duplicate" && { duplicate: { decisionId, candidates: ["#33"] } }),
+    });
+    const target = { workstream: "support", block: null };
+    if (kind === "rule") await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({
+      version: 1, routing: { rules: [{ id: "chores", when: { kinds: ["chore"] }, goesTo: target }] },
+    }));
+    const current = (await f.items.routeSnapshot(id))!;
+    await f.routing.routeOwner(id, { projectId, operationId: "pick", expectedRevision: current.revision, expectedVisit: current.visit,
+      request: kind === "rule" ? { mode: "force-rules", expectedTarget: target } : { mode: "pick-target", target } });
+    expect((await f.items.get(id))?.route).toEqual({ source: kind === "rule" ? "rule" : "owner", score: null, jev: null });
+  });
 
 it.each(["none", "unsure-none", "unavailable", "advise"])("continues intake for duplicate %s", async kind => {
   const f = setup();
