@@ -45,7 +45,9 @@ export function createBoardInboxApprovalsReads(deps: {
         if (held && !snapshot) throw new Error("Duplicate review unavailable.");
         const item = snapshot?.item ?? listed;
         if (item.projectId !== projectId) continue;
-        const { route, duplicate, sourceRef } = item;
+        const { duplicate, sourceRef } = item;
+        // A duplicate hold stores its answer in route, even after the issue closes.
+        const route = duplicate?.decisionId && item.route?.decisionId === duplicate.decisionId ? undefined : item.route;
         const awaiting = item.flow?.awaiting;
         const review = snapshot && awaiting?.kind === "held" && awaiting.code === "duplicate-suspected";
         if (!review && !hasJevRouteLabel(route)) continue;

@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ownerHost } from "../dev/jev-owner-host";
+import type { BoardInboxItemsView } from "../src/shared/board-views";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { githubIssuesUrl } from "../src/worker/board-inbox-approvals-api";
@@ -73,6 +75,43 @@ it("omits persisted routes without a Jev label but keeps scored history", async 
   expect((await api.boardInboxItems({ projectId: "first" })).rows).toEqual([
     expect.objectContaining({ itemId: history.id, route }),
   ]);
+});
+
+it.each(["failed", "closed"])("does not mistake a duplicate decision for routing before or after a %s close", async phase => {
+  const root = await mkdtemp(join(tmpdir(), "board-dupe-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const host = await ownerHost(root, phase === "failed");
+  onTestFinished(() => host.stop());
+  const read = async () => {
+    const view = await host.read("api.boardInboxItems", {}) as BoardInboxItemsView;
+    return view.rows.find(row => row.itemId === host.itemId);
+  };
+  const item = await host.item();
+  expect(item?.route).toMatchObject({ source: "jev", decisionId: item?.duplicate?.decisionId, jev: { answer: "#33" } });
+  const held = await read();
+  expect(held?.duplicate?.candidates).toContain("#33");
+  expect(held).not.toHaveProperty("route");
+  await host.owner("api.duplicateAnswer", { itemId: host.itemId, expectedRevision: held!.revision,
+    answer: "duplicate", ofRef: "#33", operationId: "close" });
+  expect((await host.item())?.duplicate?.review?.phase).toBe(phase);
+  const after = await read();
+  if (phase === "closed") expect(after).toBeUndefined();
+  else {
+    expect(after?.duplicate?.review?.phase).toBe("failed");
+    expect(after).not.toHaveProperty("route");
+  }
+});
+
+it("keeps a genuine route after a duplicate is released", async () => {
+  const { api, workItems, add } = await inbox();
+  const item = await add("Released");
+  const route = { source: "jev", score: 0.92, jev: { answer: "triage/start", score: 0.92, threshold: 0.85 } } as const;
+  await workItems.setFlowState(item.id, null, "open", at, {
+    expectedRevision: 0, route: { ...route, decisionId: "route" },
+    duplicate: { decisionId: "dupe", candidates: ["#33"],
+      review: { operationId: "release", expectedRevision: 0, answer: "not-a-duplicate", phase: "released" } },
+  });
+  expect((await api.boardInboxItems({ projectId: "first" })).rows).toMatchObject([{ itemId: item.id, route }]);
 });
 
 it("reads every held duplicate with the current revision, including failed closes and manual items", async () => {
