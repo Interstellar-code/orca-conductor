@@ -50,6 +50,7 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
     return <>
       {command && <CommandJudge live={!!jevSettings} judge={command.judge} resultFile={!!command.resultFile} />}
       {command?.last && <p className="wf-note">{t("board.settings.commands.last")}: {resultChipText(command.last)}</p>}
+      {command?.last && context?.verdictsUnavailable && <p className="wf-note warn" role="status">{t("board.jev.verdictError")}</p>}
       {isRegistered("commands") && <div className="row wrap">
         <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", new: true }, origin)}>{t("board.settings.commands.pickerNew")}</button>
         <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", command: command?.id }, origin)}>{t("board.settings.commands.manage")}</button>

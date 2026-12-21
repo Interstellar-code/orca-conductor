@@ -18,7 +18,7 @@
   - code: docs/plans/approved-start.md
   - text: Sends the item to Build
   - alert:
-    - text: Could not read the Jev connection
+    - text: Could not read the decision model connection.
     - button "Retry"
   - button "Open in the Conductor panel"
   - button "Open"

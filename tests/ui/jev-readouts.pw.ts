@@ -15,7 +15,7 @@ const button = (where: Page | Locator, name: string) => where.getByRole("button"
 const calls = (page: Page, method: string) => page.evaluate(name => window.__jevRequests.filter(r => r.name === `api.${name}`).map(r => r.input), method);
 const noJev = (page: Page) => expect(page.locator("body")).not.toContainText(/Jev/i);
 
-async function capture(page: Page, target: Locator, scenario: Scene, width: number, theme: string) {
+async function capture(page: Page, target: Locator, scenario: Scene | "ws-verdict-error", width: number, theme: string) {
   await expect(target).toBeVisible();
   if (scenario.endsWith("-jev-off")) await noJev(page);
   await expect(page.locator("body")).not.toContainText(/Local model|Ubuntu|Approvals order|Injection screen/);
@@ -58,12 +58,15 @@ for (const scenario of readoutScenes) {
         const diagram = page.locator(".overview-diagram-stage");
         const node = diagram.getByRole("button", { name: /^Jev/ });
         await expect(diagram).toBeVisible();
-        if (scenario === "overview-jev-status-error") {
-          const alert = page.getByRole("alert").filter({ hasText: "Could not read the Jev connection" });
+        if (scenario === "overview-jev-status-error" || scenario === "overview-status-error-jev-off") {
+          const alert = page.getByRole("alert").filter({ hasText: "Could not read the decision model connection." });
           await look(alert);
+          await noJev(page);
           await expect(node).toHaveCount(0);
           await button(alert, "Retry").click();
-          await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
+          await expect(alert).toHaveCount(0);
+          if (scenario === "overview-status-error-jev-off") await noJev(page);
+          else await expect(node).toHaveAccessibleName("Jev, the decision model: 29 decided today. Show recent decisions");
         } else if (scenario === "overview-jev-off" || scenario === "overview-jev-loading") {
           await expect(node).toHaveCount(0);
           await look(diagram);
@@ -214,12 +217,37 @@ for (const scenario of readoutScenes) {
           await expect(page.getByRole("button", { name: /^Unit tests Terminal/ })).toContainText(off ? "Exit code decides" : "Exit code, then Jev");
         }
         const chip = "timed out · Jev: pass · 0.88";
+        const failure = scenario === "command-chip-jev-verdict-error";
+        const warning = page.getByRole("status").filter({ hasText: "Could not read command verdict history." });
+        if (failure) {
+          const section = page.getByRole("region", { name: "Commands", exact: true });
+          await expect(warning).toBeVisible();
+          await expect(section).not.toContainText("Jev: pass");
+          await expect(editor).toContainText("timed out");
+          await expect(editor.getByRole("button", { name: /Run now$/ })).toBeEnabled();
+          await look(section);
+          const name = editor.getByRole("textbox", { name: "Name", exact: true });
+          await name.fill("Renamed unit tests");
+          await button(warning, "Retry").click();
+          await expect(warning).toHaveCount(0);
+          await expect(name).toHaveValue("Renamed unit tests");
+          await name.fill("Unit tests");
+        } else await look(editor);
         if (scenario.includes("chip")) await expect(editor).toContainText(chip);
-        await look(editor);
         if (scenario.includes("chip")) {
           await button(editor, "Development › Tests pass?").click();
           await button(page, "Edit flow").click();
           const inspector = page.locator(".wf-edit-fields");
+          if (failure) {
+            await expect(warning).toBeVisible();
+            await expect(inspector).toContainText("timed out");
+            await expect(inspector).not.toContainText("Jev: pass");
+            await expect(inspector.getByRole("textbox").first()).toBeEditable();
+            await capture(page, inspector, "ws-verdict-error", width, theme);
+            await button(page, "Done").click();
+            await button(page, "Edit flow").click();
+            await expect(warning).toHaveCount(0);
+          }
           await expect(inspector).toContainText(chip);
           await expect(inspector).toContainText(off ? "Exit code decides" : "Exit code, then Jev");
           await expect(inspector.getByRole("combobox", { name: "Pass or fail by" })).toHaveCount(0);

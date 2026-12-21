@@ -222,7 +222,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
         if (scenario === "advice-error" && statusReads < 2) { statusReads++; throw new Error("Connection read failed."); }
         if (statusReads++ === 0) {
           if (scenario === "decisions-status-loading" || scenario === "overview-jev-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
-          if (scenario === "decisions-status-error" || scenario === "overview-jev-status-error") throw new Error("Connection read failed.");
+          if (scenario === "decisions-status-error" || scenario === "overview-jev-status-error" || scenario === "overview-status-error-jev-off") throw new Error("Connection read failed.");
           if (scenario === "decisions-status-unavailable") return { kind: "unavailable" };
         }
         return status;

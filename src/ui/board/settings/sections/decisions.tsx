@@ -19,7 +19,7 @@ export function Decisions(props: SettingsSectionProps) {
     </div>
     {open && status && <ApiSheet status={status} close={() => setOpen(false)} />}
     {loading && <p role="status" className="bs-small">{t("board.jev.loading")}</p>}
-    {error && <p role="alert" className="bs-alert">{t("board.jev.error")} <button type="button" className="btn sm" onClick={retry}>{t("board.jev.retry")}</button></p>}
+    {error && <p role="alert" className="bs-alert">{t("board.jev.setupError")} <button type="button" className="btn sm" onClick={retry}>{t("board.jev.retry")}</button></p>}
     {status && <>
       <ConnectionStatus status={status} />
       {status.blocked !== "state" ? <>

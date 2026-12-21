@@ -299,6 +299,18 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     jevVerdict: requested.startsWith("command-chip-jev"),
     teams: teamFiles,
   }, () => emit("changed", { runs: [] })) : null;
+  const unavailable = new Set(requested === "command-chip-jev-verdict-error" ? ["api.commands", "api.workstreamEditContext"] : []);
+  function projectVerdicts(name, result) {
+    if (!unavailable.delete(name)) return result;
+    result.verdictsUnavailable = true;
+    for (const command of result.commands) {
+      if (command.last?.jev) {
+        const { jev, ...base } = command.last;
+        command.last = base;
+      }
+    }
+    return result;
+  }
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
   let bulkBusy = false;
@@ -400,6 +412,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
         if (commandHost) {
           if (name === "api.factorySettings" && input.projectId === workstreamProject.projectId) return commandHost.settings();
           if (name === "api.commands" && requested === "command-judge-jev-file") return { ...await commandHost.request(name, input), live: true };
+          if (name === "api.commands") return projectVerdicts(name, await commandHost.request(name, input));
           if (commandCall || name === "api.settingsReview" && input.command || name === "api.cancelSettingsReview" || name === "api.openConductorPanel") return commandHost.request(name, input);
         }
         if (name === "api.commands") return { ok: true, projectId: workstreamProject.projectId, root: `/fixtures/${workstreamProject.projectId}`,
@@ -408,6 +421,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           const result = await edit.request(name, input);
           if (name === "api.workstreamEditContext" && result.ok && commandHost) {
             result.commands = commandHost.rows().map(row => ({ ...row, kind: "terminal" }));
+            projectVerdicts(name, result);
             const development = result.flows.development;
             if (development) development.flow = withTeamExit(development.flow);
           }

@@ -82,7 +82,7 @@ export function DashboardSetup({ projectId, propose, close }: {
   }
   const feedback = (action: Action) => result?.action === action && <Result action={action} reply={result.reply} />;
   return <ApiSheet status={status} close={close}>
-    {error && <p role="alert">{t("board.jev.error")} <Button size="sm" onClick={retry}>{t("board.jev.retry")}</Button></p>}
+    {error && <p role="alert">{t("board.jev.setupError")} <Button size="sm" onClick={retry}>{t("board.jev.retry")}</Button></p>}
     {!status && !error && <p role="status">{t("board.jev.loading")}</p>}
     {status && status.blocked !== "state" && <>
       <label>{t("board.jev.key")}<input className="bs-input" type="password" autoComplete="off" required pattern=".*\S.*" ref={key} disabled={blocked} /></label>

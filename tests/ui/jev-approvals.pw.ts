@@ -29,7 +29,7 @@ const scenes = [...approvalScenes, ...inboxScenes, ...sideScenes];
 const labels: Record<typeof scenes[number], string> = {
   "advice-plan": "Advice only: plan gates stay yours", "advice-ui-below": "Jev leans pass (0.71) but needs 0.85, so it is yours",
   "advice-escalation": "one more round on Claude · Opus 5.5", "advice-out-of-credits": "retry:Claude · Opus 5.5",
-  "advice-loading": "Review", "advice-error": "Could not read the Jev connection",
+  "advice-loading": "Review", "advice-error": "Could not read the decision model connection.",
   "jev-list": history, "jev-list-empty": "No decisions by Jev yet.", "jev-list-error": "Decisions unknown",
   "jev-list-partial": "Some projects’ decisions are unavailable.", "jev-undo": "Decision undone.", "jev-undo-refused": refused,
   "jev-undo-pending": "The check has not reopened.", "jev-undo-released": "already released dependent work",

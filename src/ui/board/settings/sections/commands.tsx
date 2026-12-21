@@ -189,6 +189,9 @@ export function Commands({ projectId, settings, go, route, disabled, readOnly, r
       <button type="button" className="btn sm" ref={newButton} disabled={locked} onClick={() => choose("")}>{text("new")}</button>
     </div>
     <p className="bs-note">{text("quick")}</p>
+    {data.verdictsUnavailable && <div role="status" className="row wrap bs-warning">
+      {t("board.jev.verdictError")} <Button size="sm" onClick={retry}>{t("app.retry")}</Button>
+    </div>}
     {error && !readOnly && <ReadError retry={retry}>{error}</ReadError>}
     {readOnly && <p className="bs-warning">{text("readOnly")}</p>}
     {notice && <p role="status">{notice}</p>}
