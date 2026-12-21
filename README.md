@@ -81,6 +81,16 @@ Jev cannot merge, release or ship, delete anything, or approve the Plan or Relea
 
 Decision history distinguishes `jev-decided`, `jev-advised`, `jev-below-threshold` and `jev-unavailable`. An applied decision and its consequence share a decision ID. An owner Undo is recorded separately as `jev-undone`.
 
+### Jev in Approvals and Inbox
+
+While Jev is connected and on, waiting plan gates, UI checks and escalations can show **Advice only** in the Factory Board and Conductor sidebar **Approvals**. The box shows the answer and score, and any note appears as a chip. Advice does not answer the card or change your actions.
+
+Under **Waiting on you**, the board’s **Decided by Jev** list shows the latest two applied decisions and the full count. The sidebar’s **Decided by Jev today** line opens board Approvals. To undo, use **Undo** on an eligible decision in sidebar **Approvals**; the installed board directs you there. Undo is available for at most 24 hours and may close sooner, for example when dependent work has been released. The decision stays in the list if the worker refuses Undo. It is marked undone only after reopening is confirmed.
+
+In the board’s **Inbox**, **Conductor decides (Jev)** leaves routing to the factory: intake rules still run first. A route picked by Jev can show its score. If an item is held as a suspected duplicate, review it in sidebar **Inbox**. **Not a duplicate** sends it on to routing. **Same as #33, close it** (using the candidate’s actual number) closes the GitHub issue with a comment only when you choose it. An unconfirmed close leaves the item held and shows a warning.
+
+If Jev has never been connected, Approvals and Inbox show no Jev advice, history or routing options. Disconnecting hides live advice and the Jev routing option, but past decisions and route chips stay visible. Eligible Undo and any already-held duplicate reviews remain available in the sidebar. For a project with an existing connection or setup state, **API connection** in sidebar **Approvals** opens the connection sheet. On current installs the sheet explains why setup is unavailable and has no key field; this does not block Undo or duplicate review.
+
 ### Jev decision history and Undo
 
 ```sh
@@ -96,8 +106,6 @@ To undo a decision, run `decisions undo <id>` in an interactive owner terminal o
 Current installs do not supply the proof needed to close the original terminals for Jev Undo. The worker does not close them by ID alone. After a confirmed logical stop and reopen, automatic terminal cleanup is limited to three attempts in total. If cleanup is still incomplete, Undo keeps a warning naming the failures. The closed run can then be archived once the Undo audit is recorded; the warning does not mean the terminals were closed.
 
 Only the newest standing decision that applied a change can be undone, within 24 hours of that decision. Undo is refused after an owner gate, after shipping, or if the same or a later UI check has released dependent work or handed off the stage. Decisions that did not apply a change have nothing to undo. `decisions list` shows the reason for a blocked or pending Undo. This is separate from `approvals undo` and its “until the next block starts” rule.
-
-The worker and CLI support these decision points and their history. The dedicated decision list, advice, and Undo controls are separate UI work.
 
 ### Settings › Commands
 
@@ -176,7 +184,7 @@ The **UI check card** appears in Factory Board and sidebar **Approvals**. It sho
 
 The run report's **UI checks** section and the Factory Board's **Archive › Decisions and checks** show each task attempt separately, including retries and retired attempts. When retention deletes the files, the verdict and any known historical screenshot count stay in the record. Archive shows when the media was deleted.
 
-**Export screenshots:** In the Archive, **Export › Screenshots (folder)** is for revealing retained evidence in Finder, not downloading a zip or writing into the checkout. The installed plugin does not yet reveal the folder in Finder or open full-size screenshots or recordings. Those two actions need separate visual checks on macOS. Thumbnails still display. The recording link is hidden when opening evidence is unavailable or no recording exists. Jev advice is not shown on these evidence screens, and no screenshots or recordings are sent to Jev.
+**Export screenshots:** In the Archive, **Export › Screenshots (folder)** is for revealing retained evidence in Finder, not downloading a zip or writing into the checkout. The installed plugin does not yet reveal the folder in Finder or open full-size screenshots or recordings. Those two actions need separate visual checks on macOS. Thumbnails still display. The recording link is hidden when opening evidence is unavailable or no recording exists. Jev advice appears on waiting UI check cards, not in the run report or Archive evidence views. No screenshots or recordings are sent to Jev.
 
 In **Settings › Archive › Evidence**, choose **30 days**, **90 days**, or **Keep with the run**, then review and confirm the change in the sidebar. The control says **Delete screenshots after** when recording is not supported. The impact line shows what the nightly clean-up would remove; it warns if runs are removed before their evidence retention period ends. A missing `archive.evidence` setting means **Keep with the run**. The nightly sweep does not remove evidence for a live run or one waiting for a UI check. Removing a run also removes its evidence, even with **Keep with the run**.
 
