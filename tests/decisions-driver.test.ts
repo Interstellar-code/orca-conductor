@@ -9,6 +9,9 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { checkTeam } from "../src/shared/team";
 import { FlowSchema, type Flow } from "../src/shared/workstream-flow";
 import { Decider, isPlanCandidatePath } from "../src/worker/decisions";
+import { createDecisionEffects } from "../src/worker/decision-effects";
+import { createAskDecision } from "../src/worker/ask-decision";
+import { resolvePoint } from "../src/shared/jev";
 import { createEngine, type EngineProject, type LaunchReceipt } from "../src/worker/engine";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryState } from "../src/worker/factory-state";
@@ -213,6 +216,54 @@ describe("isPlanCandidatePath", () => {
 });
 
 describe("Decider plan check integration", () => {
+  it.each([0, 1, 2, 3, 4])("validates the selected plan and asks only for multiple candidates (%i)", async count => {
+    const project = makeProject({ development: { flow: devPreset } });
+    project.settings.jev = { enabled: true, model: "jev-latest" };
+    const decider = new Decider({ dir: namespace, resolveTeam, baselineFor: async () => baseline });
+    const good = "docs/plans/a.md", bad = "docs/plans/b.md";
+    const ask = vi.fn(async () => {
+      if (count === 4) await rm(join(repoDir, good));
+      return { kind: "answer" as const, choice: count === 3 ? bad : good, score: 0.97 };
+    });
+    const record = vi.fn(async () => {});
+    const engine = createEngine({ items, state, writer, clock: () => now, project: async () => project, start: async () => startStage(),
+      observe: (item, project) => decider.decide(item, project),
+      decisions: { decider, effects: createDecisionEffects(), live: async () => true, run: () => undefined, record,
+        askDecision: createAskDecision({ settings: () => project.settings, resolvePoint, status: async () => ({ mode: "on" }),
+          now: () => Date.parse(now), model: { ask }, log: vi.fn(), byDecisionId: async () => null }) } });
+    const item = await routeItem("development");
+    if (count) {
+      await writeFile(join(repoDir, good), validPlan());
+      await writeFile(join(repoDir, "docs/plans/a.review.jsonl"), verdictRow(validPlan()));
+    }
+    if (count > 1) await writeFile(join(repoDir, bad), "invalid");
+    if (count > 2) await writeFile(join(repoDir, "docs/plans/c.md"), "invalid");
+    await advanceToPlanCheck(engine, item.id);
+    await engine.tick();
+    if (count > 1) {
+      await engine.tick();
+      await vi.waitFor(async () => {
+        await engine.tick();
+        if (count === 4) expect((await items.get(item.id))?.flow?.awaiting?.code).toBe("decision-sent-to-you");
+        else expect(record).toHaveBeenCalledTimes(1);
+      });
+    }
+    expect(ask).toHaveBeenCalledTimes(count > 1 ? 1 : 0);
+    const flow = (await items.get(item.id))!.flow!;
+    if (count === 0 || count === 4) {
+      expect(flow.awaiting?.code).toBe("decision-sent-to-you");
+      expect(record).not.toHaveBeenCalled();
+      expect(flow.planImport).toBeUndefined();
+    }
+    else if (count === 3) {
+      expect(flow.planImport).toBeUndefined();
+      expect(flow.block).toBe("plan");
+    } else {
+      expect(flow.planImport).toMatchObject({ canonicalPath: good, digest: digestOf(validPlan()) });
+      expect(flow.awaiting?.code).toBe("gate-waiting");
+    }
+  });
+
   it("preserves selections saved concurrently by separate deciders", async () => {
     const project = makeProject({ development: { flow: devPreset } });
     const engine = createEngine({ items, state, writer, clock: () => now, project: async () => project, start: async () => startStage() });

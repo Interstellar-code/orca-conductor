@@ -154,6 +154,7 @@ const itemRecordSchema = z.looseObject({
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
   decisionReceipts: z.array(appliedReceiptSchema).optional(),
+  decisionSnapshots: z.record(id, itemFlowSchema).optional(),
   commandAcks: z.array(commandAckSchema).optional(),
   recoveryAcks: z.array(recoveryAckSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
@@ -339,6 +340,10 @@ export class WorkItems {
       ...(record.flowLaunch && { launch: record.flowLaunch }),
       ...(record.gateIntent && { gateIntent: record.gateIntent }),
       ...(record.gateActions && { gateActions: record.gateActions, lastGateAction: record.lastGateAction }) };
+  }
+
+  async decisionSnapshot(id: string, decisionId: string) {
+    return (await this.requireRecord(id)).decisionSnapshots?.[decisionId];
   }
 
   async pendingDecisions(projectId: string): Promise<AppliedReceipt[]> {
@@ -817,7 +822,13 @@ export class WorkItems {
             invocationId: context.invocationId, effectId: effect.id, visit: effect.visit });
         }
       }
-      if (commit?.decision) (record.decisionReceipts ??= []).push(appliedReceiptSchema.parse(commit.decision));
+      if (commit?.decision) {
+        const receipt = appliedReceiptSchema.parse(commit.decision);
+        (record.decisionReceipts ??= []).push(receipt);
+        if (receipt.outcome === "decided" && item.flow?.pendingEffect?.type === "ask-decision") {
+          (record.decisionSnapshots ??= {})[receipt.decisionId] = item.flow;
+        }
+      }
       if (commit?.route) item.route = commit.route;
       if (commit?.duplicate === null) delete item.duplicate;
       else if (commit?.duplicate) item.duplicate = commit.duplicate;

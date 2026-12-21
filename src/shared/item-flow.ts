@@ -116,6 +116,16 @@ export type ReplacementIntent = z.infer<typeof replacementSchema>;
 export type RestartCause = z.infer<typeof restartCauseSchema>;
 
 const effectIdentity = { id, visit: id, started: z.literal(true).optional() };
+const engineQuestion = z.discriminatedUnion("point", [
+  z.strictObject({ point: z.literal("plancheck"), plans: z.array(id).min(2) }),
+  z.strictObject({ point: z.literal("docscheck"), baseRevision: id, headRevision: id, files: z.array(id), diff: z.string().max(4000) }),
+  z.strictObject({ point: z.literal("exit"), runId: id, taskStatuses: z.string(), outcome: id }),
+  z.strictObject({ point: z.literal("cmdcheck"), command: id, executionId: id, exitCode: z.int().nullable(),
+    duration: z.number().nonnegative(), outputTail: z.string().max(4000).optional(), exit: z.boolean(),
+    original: z.enum(["pass", "fail", "unclear"]) }),
+]);
+export type EngineQuestion = z.infer<typeof engineQuestion>;
+
 const pendingEffectSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...effectIdentity, type: z.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: z.string(),
     model: modelRefSchema.optional(), cause: restartCauseSchema.optional() }),
@@ -124,6 +134,7 @@ const pendingEffectSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...effectIdentity, type: z.literal("run-command"), command: id, line: id, source: z.enum(["named", "inline"]),
     mode: z.enum(["check", "run"]), onFail: z.enum(["stop", "warn"]), timeoutMin: z.int().positive() }),
   z.strictObject({ ...effectIdentity, type: z.literal("decide") }),
+  z.strictObject({ ...effectIdentity, type: z.literal("ask-decision"), question: engineQuestion, binding: id }),
   z.strictObject({ ...effectIdentity, type: z.literal("park") }),
 ]);
 export type PendingEngineEffect = z.infer<typeof pendingEffectSchema>;

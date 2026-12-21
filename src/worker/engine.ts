@@ -3,6 +3,9 @@ import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, t
 import { endRun, type ModelRef, type Run } from "../shared/collab";
 import { commandDetail, commandVerdict, type CommandResult } from "../shared/command-block";
 import { evaluateStageExit } from "../shared/exit-checks";
+import { commandJudge, decisionBinding, engineDecisions, type DecisionAnswer, type EngineDecisionDeps } from "./decisions";
+import { resolvePoint } from "../shared/jev";
+import { stillCurrent } from "./decision-effects";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
@@ -35,6 +38,7 @@ export interface OwnerDecisionCommand {
   answer: "yes" | "no";
 }
 type EngineObservation = EngineInput
+  | DecisionAnswer
   | (Extract<EngineInput, { type: "decision" }> & { owner: OwnerDecisionCommand })
   | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
@@ -62,6 +66,7 @@ export interface LaunchRequest {
 
 export type LaunchLookup = { status: "accepted"; receipt: LaunchReceipt } | { status: "not-accepted" | "indeterminate" };
 export interface EngineDeps {
+  decisions?: EngineDecisionDeps;
   items: WorkItems;
   state: Pick<FactoryState, "isPaused" | "readFactoryState" | "beginResume" | "finishResume">;
   writer: Pick<FactoryWriter, "recordOnce">;
@@ -151,7 +156,10 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
     }
     if (effect.started && receipt?.kind === "command" && commands) {
       if (receipt.handle.context?.trigger === "manual") return null;
-      const result = await commands.poll(receipt.handle);
+      const commandId = effect.type === "run-command" ? effect.mode === "check" && effect.source === "named" && effect.command
+        : effect.type === "evaluate-exit" && effect.how === "command" && stageExitCommand(flow, project);
+      const capture = !!commandId && commandJudge(project, flow, commandId) !== "exit" && resolvePoint("cmdcheck", project.settings).mode !== "off";
+      const result = await commands.poll(receipt.handle, true, capture);
       if (!result) return null;
       if (effect.type === "run-command") return { ...key, ...result, type: "command-result" };
       const command = stageExitCommand(flow, project);
@@ -199,7 +207,9 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
 }
 
 /** Namespace writes serialize item/visit transitions and opt-in command admission; audit mirrors run outside the lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock, decisions }: EngineDeps) {
+  const driver = decisions && engineDecisions(decisions, items);
+  const answers = new Map<string, DecisionAnswer | { error: unknown } | null>();
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -249,7 +259,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function commitStep(save: FlowSave,
-    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck">) {
+    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck" | "decision">) {
     const source = item.flow;
     const events = result.events.map(({ operationId, at, ...event }) => ({
       operationId, at, event: event.kind === "command" && source?.workstream && source.block
@@ -310,6 +320,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected.flows)
         .filter((entry) => entry.workstreamId === destination), resolveTeam) : undefined;
     let waitEvent: [string, FactoryWriteEvent, string] | undefined;
+    let publication: FlowCommit["decision"];
     const updated = await items.withFlowLock(async (save, lease) => {
       let snapshot = await items.routeSnapshot(id);
       if (!snapshot?.item.projectId) return;
@@ -342,6 +353,18 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const effect = flow?.pendingEffect;
+      if (input.type === "decision-answer" || input.type === "ask-decision") {
+        if (!driver || !flow || flow.takenOver || flow.visit !== input.visit || effect?.id !== input.effectId) return item;
+        const fresh = selected.reload ? await selected.reload() : selected;
+        if (!fresh) return item;
+        selected = fresh;
+        if (input.type === "decision-answer") {
+          if (!("result" in input) || effect.type !== "ask-decision" || input.revision !== revision
+            || !stillCurrent(input.result, effect.id, effect.question.point) || effect.binding !== input.binding) return item;
+          if (decisionBinding(selected, flow, effect.question.point) !== input.binding && !input.off) return item;
+          if (!input.off && !await decisions!.live(projectId)) return item;
+        } else if (decisionBinding(selected, flow, input.question.point) !== input.binding) return item;
+      }
       // A late team close is observed normally and clears the escalation.
       const lateCode = flow?.awaiting?.code;
       if ((lateCode === "stage-time" || lateCode === "stalled") && input.type !== "block-removed" && input.type !== "stage-closed") return item;
@@ -494,10 +517,16 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : undefined;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
       noteGateWait(context, item, result);
-      const updated = await commitStep(save, item, revision, at, result, input.type === "stage-closed" ? { attachRunId: input.runId } : undefined);
+      if (input.type === "decision-answer" && "result" in input && !input.off && driver && effect?.type === "ask-decision") {
+        publication = driver.receipt(item, revision + 1, at, effect, input.result);
+        for (const event of result.events) event.data = { ...event.data, decisionId: publication.decisionId };
+      }
+      const updated = await commitStep(save, item, revision, at, result,
+        input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined);
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
     });
+    if (publication) await decisions!.record(publication);
     if (waitEvent) await writer.recordOnce(...waitEvent);
     return updated;
   }
@@ -911,7 +940,38 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     // Command polling can close its terminal. Defer that and other graph-driven work until the current visit is valid.
     const stage = flow.pendingEffect.type === "start-stage" && flow.pendingEffect.started;
     if (!stage && !currentBlock(selected, flow)) return null;
-    return observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    const effect = flow.pendingEffect;
+    if (driver && effect.type === "ask-decision") {
+      const completed = answers.get(effect.id);
+      if (completed) {
+        answers.delete(effect.id);
+        if ("error" in completed) throw completed.error;
+        return completed;
+      }
+      if (completed === undefined) {
+        if (decisionBinding(selected, flow, effect.question.point) !== effect.binding
+          && resolvePoint(effect.question.point, selected.settings).mode !== "off") {
+          return { type: "decision", by: "fallback", answer: null, visit: effect.visit, detail: "Decision settings changed." } as const;
+        }
+        answers.set(effect.id, null);
+        // The persisted effect owns recovery. Never wait for a model on the engine tick.
+        void driver.answer(active.item, active.revision, selected, effect).then(
+          answer => answers.set(effect.id, answer), error => answers.set(effect.id, { error }));
+      }
+      return null;
+    }
+    const signal = await observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    if (!driver || !signal || !["decision", "exit-result", "command-result", "exit-command-result"].includes(signal.type)) return signal;
+    const receipt = active.launch?.receipt;
+    const executionId = receipt?.kind === "command" ? receipt.handle.context?.invocationId : undefined;
+    if (signal.type === "exit-command-result") {
+      const prepared = await driver.prepare(active.item, selected, { ...signal, type: "command-result" }, executionId);
+      return prepared.type === "ask-decision" ? prepared : signal;
+    }
+    if (signal.type === "decision" || signal.type === "exit-result" || signal.type === "command-result") {
+      return driver.prepare(active.item, selected, signal, executionId);
+    }
+    return signal;
   }
 
   function recoverOwnerFence({ flow }: WorkItem) {

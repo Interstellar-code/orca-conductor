@@ -4,7 +4,7 @@ import { effectiveFallback, resolveDecision, type DecisionEvidence } from "./dec
 import { resolveCommand, type DecisionFallback, type FactorySettings } from "./factory-settings";
 import { canFollow, escalationWhy, reworkState } from "./gates";
 import { isCreditRetry, planImportSchema, qualifiedBlockKey, type FlowRecovery, type ItemAwaiting, type ItemFlow,
-  type PendingEngineEffect, type PlanImportProof, type QualifiedBlock, type ReworkContinuation } from "./item-flow";
+  type EngineQuestion, type PendingEngineEffect, type PlanImportProof, type QualifiedBlock, type ReworkContinuation } from "./item-flow";
 import { compareTimestamps, type AppendFactoryEventInput, type FactoryEventAction, type FactoryEventKind, type WorkItem, type WorkItemStatus } from "./work-items";
 import { qualifyFlowTarget, type DecisionRule, type Flow, type FlowBlock, type FlowLink } from "./workstream-flow";
 import { resolveBlockCommand, type FlowProblem } from "./workstream-validate";
@@ -18,7 +18,9 @@ export type EngineInput = (
   | ({ type: "stage-closed"; runId: string; outcome: RunOutcome | null; by: "lead" | "plugin" | null; endReason: EndReason | null;
       tasks: TaskFacts; note: string; at: string; actor?: string; planPath?: string | null; files?: readonly string[] } & EffectResult)
   | ({ type: "exit-result"; result: "pass" | "fail" | "unclear"; detail: string; fallback?: DecisionFallback } & EffectResult)
-  | { type: "decision"; visit: string; answer: "yes" | "no" | null; by: DecisionEvidence["by"]; detail: string; importedPlan?: PlanImportProof }
+  | { type: "decision"; visit: string; answer: "yes" | "no" | null; by: DecisionEvidence["by"]; detail: string; importedPlan?: PlanImportProof; plans?: string[] }
+  | ({ type: "ask-decision"; question: EngineQuestion; binding: string } & EffectResult)
+  | ({ type: "decision-answer"; answer: "yes" | "no" | null; detail: string; importedPlan?: PlanImportProof; off: boolean } & EffectResult)
   | ({ type: "command-started" } & EffectResult)
   | ({ type: "command-result" } & CommandResult & EffectResult)
   | ({ type: "checks-result"; result: "pass" | "fail" | "pending"; detail: string } & EffectResult)
@@ -118,7 +120,8 @@ function itemStatus(state: ItemFlow | null): WorkItemStatus {
   switch (state.awaiting?.kind) {
     case "route": return state.awaiting.code === "no-rule" ? "needs" : "escalated";
     case "gate": return "needs";
-    case "decision": return state.pendingEffect?.type === "decide" ? "working" : state.awaiting.code === "decision-held" ? "waiting" : "needs";
+    case "decision": return state.pendingEffect?.type === "decide" || state.pendingEffect?.type === "ask-decision"
+      ? "working" : state.awaiting.code === "decision-held" ? "waiting" : "needs";
     case "checks": case "held": return "waiting";
     default: return state.workstream === null ? "open" : "working";
   }
@@ -521,8 +524,54 @@ export function step(context: FlowSet, state: ItemFlow | null, input: EngineInpu
           finishExit(source, "pr-checks", input.result, input.detail);
         }
         return;
+      case "ask-decision": {
+        if (!active || !matches(input, active.type)) return;
+        const q = input.question;
+        if (q.point === "cmdcheck") {
+          if (q.exit ? active.type !== "evaluate-exit" || active.how !== "command"
+            : active.type !== "run-command" || active.mode !== "check" || active.command !== q.command) return;
+          if (!active.started) return;
+          event({ kind: "command", action: q.exitCode === null ? "timed-out" : "finished", actor: "conductor",
+            text: "Command finished; awaiting judgement.", data: { command: q.command, exitCode: q.exitCode, durationMs: q.duration } });
+          if (q.exit) result.events[0].operationId = `${active.id}:exit-command:finished`;
+        } else if (q.point === "exit") {
+          if (active.type !== "evaluate-exit" || active.how !== "checks-then-jev" || q.runId !== active.runId) return;
+        } else if (active.type !== "decide" || block.kind !== "decision" || block.point !== q.point || block.by === "lead") return;
+        wait({ kind: "decision", code: "decision-held", point: q.point, reason: "Waiting for Jev" });
+        issue({ type: "ask-decision", question: q, binding: input.binding, started: true });
+        return;
+      }
+      case "decision-answer": {
+        if (active?.type !== "ask-decision" || !matches(input, "ask-decision")) return;
+        const q = active.question;
+        const answer = input.off && q.point === "cmdcheck" ? q.original === "pass" ? "yes" : q.original === "fail" ? "no" : null : input.answer;
+        if (answer === null) return fallback(q.point, input.detail);
+        if (q.point === "exit" || (q.point === "cmdcheck" && q.exit)) {
+          if (block.kind === "team") finishExit(source, block.exit.by, answer === "yes" ? "pass" : "fail", input.detail);
+          return;
+        }
+        if (q.point === "cmdcheck") {
+          if (block.kind !== "command" || block.mode !== "check") return;
+        } else {
+          if (block.kind !== "decision" || block.point !== q.point || block.by === "lead") return;
+          if (q.point === "plancheck") {
+            if (answer === "yes") {
+              const proof = planImportSchema.safeParse(input.importedPlan);
+              if (!proof.success || proof.data.repo !== context.projectId || !q.plans.includes(proof.data.canonicalPath)) {
+                return fallback(q.point, "Missing reviewed plan.");
+              }
+              edit().planImport = proof.data;
+            } else delete edit().planImport;
+          }
+        }
+        follow(source, answer, input.detail);
+        return;
+      }
       case "decision": {
         if (input.visit !== current.visit || current.awaiting?.kind !== "decision" || (input.by === "owner" && input.answer === null)) return;
+        if (active?.type === "ask-decision" && input.by === "fallback" && input.answer === null) {
+          return fallback(active.question.point, input.detail, "send-to-owner");
+        }
         if (input.by === "owner" ? current.awaiting.code !== "decision-sent-to-you" : active?.type !== "decide") return;
         const point = current.awaiting.point ?? null;
         if (input.by === "plan-check" && (block.kind !== "decision" || point !== "plancheck")) return;

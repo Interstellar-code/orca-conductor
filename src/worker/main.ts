@@ -376,6 +376,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       if (!replay.ok && replay.error.code !== "state_unreadable") throw new Error(replay.error.message);
     };
     const engine = createEngine({
+      decisions: { effects, decider, run: id => store.get(id), live: jev.live,
+        askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
       items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam, quiet,
       ...projects,
       commandReconcile: commandJournalProof ? async ({ item, effect, invocationId }, lease) => {

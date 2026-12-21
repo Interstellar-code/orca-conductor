@@ -5,7 +5,7 @@ type DecisionBlock = Pick<Extract<FlowBlock, { kind: "decision" }>, "kind" | "po
 export type DecisionAnswer = "yes" | "no" | "undecided";
 export type DecisionEvidence = {
   answer: DecisionAnswer;
-  by: "rule" | "owner" | "lead" | "fallback" | "plan-check";
+  by: "rule" | "owner" | "lead" | "fallback" | "plan-check" | "jev";
   detail?: string;
 };
 export type DecisionResolution = { answer: Exclude<DecisionAnswer, "undecided">; by: Exclude<DecisionEvidence["by"], "plan-check">; detail: string }
@@ -24,7 +24,8 @@ export function resolveDecision(block: DecisionBlock | { kind: "stage-exit" }, i
   if (block.kind === "decision" && by !== "owner" && (by === "lead" || block.by === "lead")) {
     return { answer: null, by: "fallback", fallback: "send-to-owner", detail: "M2 decision blocks cannot be answered by a team lead." };
   }
-  if (answer !== "undecided" && (by === "owner" || block.kind === "stage-exit" || block.rule || (point === "plancheck" && by === "plan-check"))) {
+  if (answer !== "undecided" && (by === "owner" || block.kind === "stage-exit" || block.rule
+    || (point === "plancheck" && by === "plan-check") || (by === "jev" && (point === "docscheck" || point === "plancheck")))) {
     return { answer, by: by === "plan-check" ? "rule" : by, detail: detail ?? `Decision: ${answer}.` };
   }
   if (block.kind === "decision" && fallback === "team-lead") {
