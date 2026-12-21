@@ -153,7 +153,8 @@ export interface DecisionLogDeps {
   ui?: Pick<ReturnType<typeof createUiCheck>, "beginUiUndo" | "reconcileUiUndo" | "finishUiUndo">;
   audit?: Pick<FactoryWriter, "recordOnce">;
   endRun?: (id: string, input: { reason: "jev-undone"; operationId: string }) => Promise<Cleanup & { confirmed: boolean }>;
-  reopenAtPoint?: (effect: Exclude<DecisionRecord["effect"], { kind: "none" }>, context: ReopenContext) => Promise<void>;
+  /** Persist the reopen time with the subject mutation. Replay by decision and operation returns that same receipt. */
+  reopenAtPoint?: (effect: Exclude<DecisionRecord["effect"], { kind: "none" }>, context: ReopenContext) => Promise<{ reopenedAt: string }>;
   log?: (message: string) => void;
   readSettings?: (projectId: string, point?: Point) => Promise<{ enabled: boolean; model: string; threshold?: number } | undefined>;
   items?: { get(id: string): Promise<WorkItem | null | undefined> };
@@ -629,24 +630,25 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         if (!current || !isDeepStrictEqual(current.undo, intent)) throw new Error("Undo intent changed.");
         const proof = facts.get(current)!;
         const run = row.runId ? runStore?.get(row.runId) : undefined;
-        if (!proof.reopenedAt) {
+        let reopenedAt = proof.reopenedAt;
+        if (!reopenedAt) {
           if (proof.gone || proof.shipped || proof.passedGate || proof.retired
             || (deps.current && !await deps.current(current, { ...ctx, run: run ?? (intent.stopRunId ? runStore?.get(intent.stopRunId) : undefined) }))) {
             throw new Error("Decision target changed.");
           }
           if (row.itemId || effect.kind !== "uicheck") {
             if (!deps.reopenAtPoint) throw new Error("Reopen handler unavailable.");
-            await deps.reopenAtPoint(effect, { record: current, operationId, visitAt, save: ctx.save, lease: ctx.lease, run });
+            const receipt = await deps.reopenAtPoint(effect, { record: current, operationId, visitAt, save: ctx.save, lease: ctx.lease, run });
+            reopenedAt = receipt.reopenedAt;
           }
           if (effect.kind === "uicheck") {
             if (!ui || !ctx.locked || !run || run.uiLedger?.undo?.operationId !== operationId) throw new Error("UI intent changed.");
             await ui.finishUiUndo(run.id, operationId, ctx.locked, row.id);
           }
         }
-        const undoneAt = effect.kind === "uicheck"
+        const undoneAt = decisionRecordSchema.shape.at.parse(effect.kind === "uicheck"
           ? runStore?.get(row.runId!)?.uiLedger?.resolutions.find(r => r.decisionId === row.id && r.undone === operationId)?.undoneAt
-          : visitAt;
-        if (!undoneAt) throw new Error("Missing durable reopen proof.");
+          : reopenedAt);
         return journal(current, { ...intent, step: cleanup ? "cleanup" : "audit", undoneAt });
       });
     }
