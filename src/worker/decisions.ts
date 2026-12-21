@@ -394,7 +394,7 @@ export class Decider {
 type AskEffect = Extract<PendingEngineEffect, { type: "ask-decision" }>;
 type EnginePoint = EngineQuestion["point"];
 export type DecisionAnswer = Extract<EngineInput, { type: "decision-answer" }> & {
-  result: AskedDecision; revision: number; binding: string;
+  result: AskedDecision | null; revision: number; binding: string;
 };
 
 export function decisionBinding(project: EngineProject, flow: ItemFlow, point: EnginePoint) {
@@ -410,6 +410,7 @@ export function commandJudge(project: EngineProject, flow: ItemFlow, command: st
 
 export interface EngineDecisionDeps {
   decider: Decider;
+  log?(message: string): void;
   askDecision: AskDecision;
   live(projectId: string): Promise<boolean>;
   run(id: string): Run | undefined;
@@ -515,5 +516,20 @@ export function engineDecisions(deps: EngineDecisionDeps, items: WorkItems) {
       at, revision, commitSequence: revision }, result, snapshot);
   }
 
-  return { prepare, answer, receipt };
+  return {
+    prepare(item: WorkItem, project: EngineProject, signal: EngineInput, executionId?: string) {
+      return prepare(item, project, signal, executionId).catch(() => {
+        deps.log?.("Jev question preparation failed. Using the original decision signal.");
+        return signal;
+      });
+    },
+    answer(item: WorkItem, revision: number, project: EngineProject, effect: AskEffect): Promise<DecisionAnswer> {
+      return answer(item, revision, project, effect).catch(() => {
+        deps.log?.(`Jev ${effect.question.point} answer could not be verified. Using the configured fallback.`);
+        return { type: "decision-answer", effectId: effect.id, visit: effect.visit, revision, binding: effect.binding,
+          answer: null, result: null, off: false, detail: "No verified automatic decision." };
+      });
+    },
+    receipt,
+  };
 }

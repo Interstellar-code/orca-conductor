@@ -382,7 +382,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     };
     const engine = createEngine({
       uiRuns: store,
-      decisions: { effects, decider, run: id => store.get(id), live: jev.live,
+      decisions: { effects, decider, run: id => store.get(id), live: jev.live, log,
         askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
       items: workItems, writer: factoryWriter, state: factoryState, routing, clock, capacity, resolveTeam: resolveStageTeam, quiet,
       ...projects,

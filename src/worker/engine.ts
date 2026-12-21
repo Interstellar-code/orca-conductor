@@ -235,7 +235,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     return { reopenedAt: visitAt };
   });
   const driver = decisions && engineDecisions(decisions, items);
-  const answers = new Map<string, DecisionAnswer | { error: unknown } | null>();
+  const answers = new Map<string, DecisionAnswer | null>();
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -378,11 +378,15 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     const { effectId, visit } = binding.claim;
     const detail = commandDetail(commandId, observed);
     const verdict = commandVerdict(observed);
-    const result = step(context, flow, trigger === "block" ? { ...observed, type: "command-result", effectId, visit }
-      : { type: "exit-result", effectId, visit, result: verdict, detail });
+    const signal = { ...observed, type: "command-result" as const, effectId, visit };
+    const prepared = await driver?.prepare(item, selected, signal, binding.context.invocationId);
+    // The verified journal result proves this fenced invocation ran. Admit its judge and ack in the same write.
+    const result = prepared?.type === "ask-decision"
+      ? step(context, { ...flow, pendingEffect: { ...flow.pendingEffect!, started: true } }, prepared)
+      : step(context, flow, trigger === "block" ? signal : { type: "exit-result", effectId, visit, result: verdict, detail });
     if (result.state === flow || result.state?.pendingEffect?.id === effectId) return false;
     const action = observed.timedOut ? "timed-out" : "finished";
-    if (trigger === "exit") result.events.unshift({ kind: "command", action, actor: "conductor", operationId, at,
+    if (trigger === "exit" && prepared?.type !== "ask-decision") result.events.unshift({ kind: "command", action, actor: "conductor", operationId, at,
       text: detail, runId: flow.awaiting?.runId, data: { command: commandId, exitCode: observed.exitCode,
         durationMs: observed.durationMs, ...(observed.fileVerdict && { fileVerdict: verdict }) } });
     const completion = result.events.find(event => event.kind === "command" && event.action === action);
@@ -452,9 +456,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         selected = fresh;
         if (input.type === "decision-answer") {
           if (!("result" in input) || effect.type !== "ask-decision" || input.revision !== revision
-            || !stillCurrent(input.result, effect.id, effect.question.point) || effect.binding !== input.binding) return item;
+            || input.result && !stillCurrent(input.result, effect.id, effect.question.point) || effect.binding !== input.binding) return item;
           if (decisionBinding(selected, flow, effect.question.point) !== input.binding && !input.off) return item;
-          if (!input.off && !await decisions!.live(projectId)) return item;
+          if (input.result && !input.off && !await decisions!.live(projectId)) return item;
         } else if (decisionBinding(selected, flow, input.question.point) !== input.binding) return item;
       }
       // A late team close is observed normally and clears the escalation.
@@ -625,7 +629,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : undefined;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
       noteGateWait(context, item, result);
-      if (input.type === "decision-answer" && "result" in input && !input.off && driver && effect?.type === "ask-decision") {
+      if (input.type === "decision-answer" && "result" in input && input.result && !input.off && driver && effect?.type === "ask-decision") {
         publication = driver.receipt(item, revision + 1, at, effect, input.result);
         for (const event of result.events) event.data = { ...event.data, decisionId: publication.decisionId };
       }
@@ -1061,7 +1065,6 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const completed = answers.get(effect.id);
       if (completed) {
         answers.delete(effect.id);
-        if ("error" in completed) throw completed.error;
         return completed;
       }
       if (completed === undefined) {
@@ -1071,8 +1074,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         }
         answers.set(effect.id, null);
         // The persisted effect owns recovery. Never wait for a model on the engine tick.
-        void driver.answer(active.item, active.revision, selected, effect).then(
-          answer => answers.set(effect.id, answer), error => answers.set(effect.id, { error }));
+        void driver.answer(active.item, active.revision, selected, effect).then(answer => answers.set(effect.id, answer));
       }
       return null;
     }
