@@ -37,7 +37,7 @@ type SweepDeps = {
   items: Pick<WorkItems, "all" | "get">;
   /** Without a receipt the worker may only reconcile already committed intake evidence. */
   receipt?: IntakeReceiptPort;
-  beforeRoute?(item: WorkItem): Promise<"go" | "hold">;
+  beforeRoute?(item: WorkItem, admit: () => Promise<void>): Promise<"go" | "hold">;
 };
 
 function itemMatchesClaim(item: WorkItem, claim: IntakeClaim): boolean {
@@ -279,9 +279,16 @@ export class IntakeSweep {
     if (latest.paused) throw new SweepHeld("paused");
     await this.auditClaim(latest, claim, item);
     if (!claim.routeAcknowledged) {
-      if (await beforeRoute?.(item) === "hold") return;
       if (latest.hold.held) throw new SweepHeld(latest.hold.reason);
       if (!intakeEligibility(latest, claim.source, "admission")) return;
+      if (await beforeRoute?.(item, async () => { await admit(); }) === "hold") {
+        // A temporary hold is retried; a durable duplicate handoff belongs to the owner.
+        if ((await items.get(item.id))?.flow?.awaiting?.code === "duplicate-suspected") {
+          await intake.store.acknowledgeClaim(claim.key, "routeAcknowledged");
+          await intake.store.completeClaim(claim.key);
+        }
+        return;
+      }
       const outcome = await receipt.route(item, { id: `intake-route:${claim.key}`, useStoredTarget: true }, async () => { await admit(); });
       if (outcome !== "routed" && outcome !== "needs" && outcome !== "escalated") {
         throw new IntakeStoreError("invalid-receipt", "The intake route did not return a completed receipt.");

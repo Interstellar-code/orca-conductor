@@ -12,8 +12,8 @@ export const HIDDEN_ACTIVITY_ACTIONS = {
 const itemFirst: Partial<Record<FactoryEventKind, readonly string[]>> = {
   conductor: ["routed", "needs-route", "returned-to-inbox", "gate-waiting", "escalated"],
   decision: ["sent-to-you", "jev-undone"],
-  github: ["labeled"],
-  you: ["request-added", "undone"],
+  github: ["labeled", "issue-closed", "close-failed"],
+  you: ["request-added", "undone", "duplicate-confirmed", "duplicate-rejected"],
 };
 
 export function activityFilterOf(event: Pick<FactoryEvent, "kind" | "action" | "actor">): Exclude<ActivityFilter, "all"> | null {

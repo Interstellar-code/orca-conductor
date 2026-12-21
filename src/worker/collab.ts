@@ -496,9 +496,15 @@ async function reusableMember(leadId: string, spec: MemberSpec): Promise<string 
 async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: string): Promise<
   Pick<RunMember, "agentId" | "title" | "skills" | "skillsMissing"> & { continued: boolean; surface: Surface; note: string | null }> {
   const leadId = run.leadAgentId;
+  const role = key(spec.name);
+  const pending = run.swaps?.findLast(row => row.role && key(row.role) === role && row.outcome === "swapped");
+  const swap = pending?.decisionId && !pending.toAgentId ? pending : undefined;
   const valid = () => {
     const current = store.get(run.id);
     if (!current || !admitsAgentWork(run, ctx.lead) || (spec.ui?.on && !uiApp?.ready(run.id))) return false;
+    if (swap && (!memberLimits || current.roleRuntime?.[role] !== run.roleRuntime?.[role]
+      || current.swaps?.findLast(row => row.role && key(row.role) === role) !== swap
+      || memberLimits.isLimited(spec.agent, spec.model))) return false;
     if (current.mode !== "team" || !current.uiLedger) return true;
     if (current.uiLedger.undo || !openRole(current)(spec.name)) return false;
     return run.tasks.every(task => !task.uiCheck || task.uiCheck.state !== "passed" ||
@@ -515,12 +521,14 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
     spec = await withUiCapabilities(run, spec, settings);
     if (run.mode === "team") prompt += `\n\n${P.evidenceInstructions(settings)}`;
   }
+  const eligible = async () => !!memberLimits && !!await checkLaterRole(run, spec, memberLimits, swap) && valid();
   const existing = await reusableMember(leadId, spec);
   if (existing === "busy") throw new Error(`${spec.name} is busy with other work; wait for it to finish, or give the work to another role.`);
   if (existing) {
     // Through sendMember, so a reused member's dispatch stops speaking for its next turn: a typed new task leaves the
     // old dispatch settled, and reading it would finish the member before it started.
     const work = spec.capabilities ? `${prompt}\n\n${P.currentCapabilityAdvice(spec)}` : prompt;
+    if (swap && !await eligible()) throw new Error("The selected replacement is no longer available.");
     const sent = await sendMember(existing, work, valid);
     if (!sent) throw new Error(`Could not hand the task to ${spec.name}.`);
     seenWorking.delete(existing);
@@ -552,6 +560,15 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
   const forChat = `${P.chatNote(orca().teamBin)}\n\n${P.memberStartPrompt(ctx.team, spec, prompt)}`;
   let notes: string[] = [];
   let started: { terminalId: string; surface: Surface; note: LaunchNote };
+  const requireEligible = async () => {
+    try {
+      if (!await eligible()) throw new Error("The selected replacement is no longer available.");
+    } catch (error) {
+      await store.settleAgentEffect(run.id, launchId);
+      throw error;
+    }
+  };
+  if (swap) await requireEligible();
   if (!valid()) {
     await store.settleAgentEffect(run.id, launchId);
     throw new Error("The run is no longer admitting members.");
@@ -568,6 +585,7 @@ async function dispatch(ctx: LeadContext, run: Run, spec: MemberSpec, prompt: st
       await store.settleAgentEffect(run.id, launchId);
       throw error;
     }
+    if (swap) await requireEligible();
     notes = [`${spec.name}: this Orca cannot open ${spec.agent} as a chat here; started it in a terminal instead.`];
     try {
       started = await orca().launch({ path: ctx.lead.path, agent: spec.agent, model, effort: spec.effort, prompt: forTerminal, surface: "terminal", as: leadId, strictModel });
@@ -1140,8 +1158,19 @@ export async function resumeFactoryStaffing(projectId: string): Promise<void> {
   await Promise.all(started);
 }
 
-async function checkLaterRole(run: Run, spec: MemberSpec, deps: MemberLimitsDeps): Promise<MemberSpec | null> {
+async function checkLaterRole(run: Run, spec: MemberSpec, deps: MemberLimitsDeps, expected?: SwapRecord): Promise<MemberSpec | null> {
   const config = await deps.settings(run);
+  const role = key(spec.name);
+  const swap = run.swaps?.findLast(row => row.role && key(row.role) === role && row.outcome === "swapped");
+  if (expected || swap?.decisionId && !swap.toAgentId) {
+    if (!config.ok || !swap?.decisionId || swap.toAgentId || !swap.to || expected && swap !== expected
+      || !sameRuntime(spec, { agent: swap.to.agent, model: swap.to.model ?? undefined, effort: swap.to.effort ?? undefined })
+      || modelKey(spec) !== swap.from.selectedFallback || !run.roleRuntime?.[role]
+      || store.get(run.id)?.swaps?.findLast(row => row.role && key(row.role) === role) !== swap) return null;
+    const pick = resolveFallback({ from: swap.from, settings: config.settings, isLimited: deps.isLimited,
+      roleFallback: roleFallbackOf(run, spec.name), tried: triedFallbacks(run, swap.fromAgentId) });
+    return pick.ok && modelKey(pick.next) === swap.from.selectedFallback ? spec : null;
+  }
   if (config.ok && !checkAgents(config.settings, { roles: [spec] }).length) return spec;
   const from = { agent: spec.agent, model: spec.model ?? null, effort: spec.effort ?? null };
   const fromKey = modelKey(from);
@@ -1410,6 +1439,9 @@ async function onLeadLimit(runId: string | null, hit: LimitHit, deps: MemberLimi
 export async function onMemberLimit(runId: string | null, hit: LimitHit): Promise<void> {
   const deps = memberLimits;
   if (!deps) return;
+  if (await store.stuckDecision?.(runId, hit, deps, {
+    roleFallbackOf, triedFallbacks, sessionId: isChatHandle(hit.sessionId) ? orca().agents.get(hit.sessionId)?.sessionId : undefined,
+  })) return;
   if (hit.role === "lead") return onLeadLimit(runId, hit, deps);
   if (!runId) return;
   const run = store.get(runId);

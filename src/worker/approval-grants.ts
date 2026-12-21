@@ -15,6 +15,7 @@ import type { OrcaAdapter } from "./adapter";
 import type { ApprovalReads } from "./api";
 import { ApprovalActionRefused, approvalFailure, prepareGateAction, prepareUiAction, requireApprovalAction, type ApprovalActions, type PreparedGateAction } from "./approval-actions";
 import type { DecisionActions, UndoResult } from "./decision-log";
+import type { DuplicateAnswer } from "./board-owner";
 import type { createUiCheck } from "./evidence";
 import { prepareOwnerAction, type ApprovalOwnerActions, type PreparedOwnerAction } from "./approval-owner-actions";
 import type { ApprovalJournal, ApprovalJournalRecord } from "./approvals-log";
@@ -104,10 +105,10 @@ const schemas = {
   reopen: z.strictObject({ ...factoryVisit, actionId: id }),
 };
 type PreparedActionName = keyof typeof schemas;
-export type OwnerActionName = PreparedActionName | "commandRunNow" | JevOwnerName;
+export type OwnerActionName = PreparedActionName | "commandRunNow" | "duplicateAnswer" | JevOwnerName;
 // Panel-only command approvals use a separate, single-use token, never a CLI challenge.
 const challengeActions = Object.keys(schemas) as PreparedActionName[];
-export const OWNER_ACTION_NAMES = Object.freeze([...challengeActions, "commandRunNow", ...Object.keys(JEV_OWNER_SCHEMAS) as JevOwnerName[]] as const);
+export const OWNER_ACTION_NAMES = Object.freeze([...challengeActions, "commandRunNow", "duplicateAnswer", ...Object.keys(JEV_OWNER_SCHEMAS) as JevOwnerName[]] as const);
 const commandAnswer = z.strictObject({ projectId: id, requestId: z.uuid(), token: z.uuid(), approve: z.boolean() });
 export const OWNER_PANEL_NAMES = Object.freeze([...OWNER_ACTION_NAMES, "pendingGrants", "denyGrantRequest", "boardGrantStatus"]);
 type OwnerInput<K extends PreparedActionName> = z.output<(typeof schemas)[K]>;
@@ -124,6 +125,7 @@ export type OwnerApi = {
     : (input: OwnerInput<K>) => Promise<OwnerResult<K extends RecordAction ? { record: ApprovalView }
       : K extends "returnToFactory" ? { lands: "block" | "inbox" } : Record<string, unknown>>>;
 } & {
+  duplicateAnswer(input: DuplicateAnswer): Promise<OwnerResult>;
   commandRunNow(input: CommandRunAnswer): Promise<CommandRunDecision>;
   pendingGrants(input?: Record<never, never>): Promise<GrantRequestView[]>;
   denyGrantRequest(input: { requestId: string }): Promise<OwnerResult>;
@@ -154,6 +156,7 @@ export interface ApprovalQueueRegistry {
 }
 
 interface RegistryDeps {
+  duplicate?: { panelOnly: true; execute: OwnerApi["duplicateAnswer"] };
   decisionLog?: Pick<DecisionActions, "target" | "undo">;
   jev?: {
     panelOnly: true;
@@ -307,6 +310,13 @@ export class OwnerRegistry {
     const handle = (name: keyof OwnerApi, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
       this.subscriptions.push(panels.handle(`api.${name}`, async (input: unknown, context: unknown) => toJson(await handler(input ?? {}, context))));
     };
+    handle("duplicateAnswer", async (input, context) => {
+      const identity = context as { panel?: unknown; signal?: AbortSignal } | undefined;
+      if (!this.allowPanel("duplicateAnswer", context) || !panelId(identity?.panel) || identity?.signal?.aborted
+        || this.disposed || !this.deps.duplicate?.panelOnly) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"));
+      try { return await this.deps.duplicate.execute(input as DuplicateAnswer); }
+      catch (error) { return this.refusal(error); }
+    });
     handle("commandRunNow", async (input, context) => {
       const panel = context && typeof context === "object" && "panel" in context ? panelId(context.panel) : undefined;
       if (!panel || !this.allowPanel("commandRunNow", context)) return this.refusal(new ApprovalError("GRANT_WRONG_SURFACE"));

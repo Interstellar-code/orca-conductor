@@ -605,6 +605,39 @@ it("resolves and admits the readable project's eligible Undo without overwriting
   expect(await readFile(damaged, "utf8")).toBe("[truncated");
 });
 
+it("admits a known project's Undo despite a corrupt durable receipt in another project", async () => {
+  const f = await fixture();
+  const other = "other-project";
+  const worker = await f.boot(undefined, { projects: async () => [other, projectId] });
+  await worker.record(f.receipt());
+  const otherRun = "RCAFEBABE";
+  const corrupt = f.receipt({ projectId: other, decisionId: "other-decision", runId: "wrong-run" });
+  await worker.store.create({ ...createRun({ id: otherRun, leadAgentId: "other-lead", workspaceId: "other-workspace",
+    title: "Other project", mode: "team", now: when }), projectId: other, decisionReceipts: [corrupt] });
+
+  expect(await worker.log.target(input.decisionId)).toMatchObject({ projectId, revision: input.expectedRevision });
+  expect(await worker.log.undoFor(input.decisionId)).toMatchObject({ decisionId: input.decisionId, state: "available" });
+  expect(await worker.log.undo(input, projectId)).toMatchObject({ kind: "ok" });
+  expect(await worker.log.read(projectId)).toMatchObject([{ undo: { state: "done" } }]);
+  expect(await f.audits()).toHaveLength(1);
+  expect(worker.store.get(otherRun)?.decisionReceipts).toEqual([corrupt]);
+});
+
+it("fails closed when a durable receipt violates the known project's run invariant", async () => {
+  const f = await fixture();
+  const worker = await f.boot();
+  await worker.record(f.receipt());
+  const corrupt = f.receipt({ decisionId: "other-decision", runId: "wrong-run" });
+  await worker.store.create({ ...createRun({ id: "RCAFEBABE", leadAgentId: "other-lead", workspaceId: "other-workspace",
+    title: "Same project", mode: "team", now: when }), projectId, decisionReceipts: [corrupt] });
+  const before = await worker.log.read(projectId);
+
+  expect(await worker.log.undo(input, projectId)).toMatchObject({ kind: "unreadable" });
+  expect(await worker.log.read(projectId)).toEqual(before);
+  expect(f.reopenAtPoint).not.toHaveBeenCalled();
+  expect(await f.audits()).toEqual([]);
+});
+
 it("refuses an ambiguous decision id without admitting either project's Undo", async () => {
   const f = await fixture();
   const other = "other-project";

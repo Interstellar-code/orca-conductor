@@ -31,6 +31,11 @@ import { countApprovalsToday, Store, type LeadSession } from "../src/worker/stor
 import { EventLog } from "../src/worker/event-log";
 import { IntakeStore } from "../src/worker/intake-store";
 import { WorkItems } from "../src/worker/work-items";
+import { createStuckDecision, linkSwapEvent } from "../src/worker/stuck-decision";
+import { createAskDecision } from "../src/worker/ask-decision";
+import { createDecisionEffects } from "../src/worker/decision-effects";
+import { resolvePoint } from "../src/shared/jev";
+import { roleGate } from "../src/shared/role-start";
 import { quietNow } from "../src/worker/start-hold";
 import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { conductorStateRoot, dataDir, workItemFile } from "../src/shared/paths";
@@ -38,7 +43,7 @@ import { createJev, JEV_OWNER_SCHEMAS } from "../src/worker/jev";
 import { createKeychain, type KeychainRunner } from "../src/worker/keychain";
 import type { PatchProposal, SettingsReview } from "../src/shared/settings-review";
 import { closingOf, criteriaOf } from "../src/shared/archive-detail";
-import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, markMemberLimit, MAX_REMINDERS, updateMember, upsertMember, type Run } from "../src/shared/collab";
+import { addTasks, claimTask, completeTask, createRun, endRun, finishMember, markMemberLimit, MAX_REMINDERS, swapMember, updateMember, upsertMember, type Run } from "../src/shared/collab";
 import { step } from "../src/shared/engine";
 import { logEvents } from "../src/shared/flow";
 import { defaultFactorySettings, type FactorySettings } from "../src/shared/factory-settings";
@@ -85,7 +90,7 @@ const intake = {
 
 /** Orca without Orca: launches become terminal ids, sends are recorded, every agent is alive. */
 class FakeOrca extends OrcaAdapter {
-  launched: { terminalId: string; agent: string; model?: string; prompt: string; surface: string }[] = [];
+  launched: { terminalId: string; agent: string; model?: string; effort?: string; prompt: string; surface: string }[] = [];
   sent: { terminalId: string; text: string }[] = [];
   private next = 1;
   constructor(host = worker) {
@@ -97,7 +102,7 @@ class FakeOrca extends OrcaAdapter {
   override async launch(input: Parameters<OrcaAdapter["launch"]>[0]): ReturnType<OrcaAdapter["launch"]> {
     const terminalId = `term_m${this.next++}`;
     const surface = input.surface ?? "terminal";
-    this.launched.push({ terminalId, agent: input.agent, model: input.model, prompt: input.prompt, surface });
+    this.launched.push({ terminalId, agent: input.agent, model: input.model, effort: input.effort, prompt: input.prompt, surface });
     this.agents.set(terminalId, { terminalId, title: null, agent: input.agent, state: "working", stateStartedAt: Date.now(), workspaceId: "w", at: Date.now() });
     return { terminalId, surface, note: null };
   }
@@ -937,6 +942,19 @@ it("does not write the startup skills cache after worker deactivation", async ()
   }
 });
 
+function enableStuck(settings: FactorySettings, items: WorkItems, choice: string,
+  readSettings = async () => ({ settings, root })) {
+  settings.jev = { enabled: true, model: "jev-latest" };
+  settings.onLimit.policy = "ask";
+  const ask = vi.fn(async () => ({ kind: "answer", score: 0.9, choice } as const));
+  const record = vi.fn(async () => {});
+  store.stuckDecision = createStuckDecision({ store, items, record, effects: createDecisionEffects(),
+    settings: readSettings, live: async () => true, now: Date.now,
+    askDecision: createAskDecision({ settings: () => settings, resolvePoint, now: Date.now, model: { ask },
+      status: async () => ({ mode: "on" }), byDecisionId: async () => null, log: vi.fn() }) });
+  return { ask, record };
+}
+
 describe("factory lead limit handling", () => {
   const agent = "omp";
   const model = "fast";
@@ -1066,6 +1084,50 @@ describe("factory lead limit handling", () => {
     }
     return { items, id: item.id, log, engine, connect, emit, hit, run, visit, original, ownerPorts, state, approvals, limits };
   }
+
+  it("uses Jev before Agents on a signed lead and links the actual replacement", async () => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet", "codex:gpt-5.5"] };
+    const { items, id, emit, hit, original, engine, log } = await factory(settings);
+    const { ask, record } = enableStuck(settings, items, "switch:2");
+    fake.idle(original);
+    await emit(hit());
+    const intent = (await items.get(id))!.flow!.replacement!;
+    expect(intent).toMatchObject({ to: { agent: "codex", model: "gpt-5.5" }, decisionId: expect.stringMatching(/^stuck:/) });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ decisionId: intent.decisionId }));
+    await engine.tick();
+    await engine.tick();
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5" });
+    expect((await log.list({ itemId: id })).events.find(event => event.action === "stage-restarted")?.data)
+      .toMatchObject({ to: "codex:gpt-5.5", decisionId: intent.decisionId });
+  });
+
+  it("persists one Jev switch for a signed lead before kickoff, without inventing a run", async () => {
+    const settings = defaultFactorySettings();
+    settings.fallbacks = { "omp:fast": ["claude:sonnet", "codex:gpt-5.5"] };
+    const { items, id, emit, hit, original, engine, log } = await factory(settings, false);
+    const { ask, record } = enableStuck(settings, items, "switch:2");
+    const limit = hit();
+    expect(limit.runId).toBeNull();
+    fake.idle(original);
+
+    await emit(limit);
+    const replacement = (await items.get(id))!.flow!.replacement!;
+    expect(replacement).toMatchObject({ to: { agent: "codex", model: "gpt-5.5" }, decisionId: expect.stringMatching(/^stuck:/) });
+    expect(await items.pendingDecisions(projectId)).toMatchObject([{ decisionId: replacement.decisionId, runId: null,
+      effect: { kind: "stuck" } }]);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ decisionId: replacement.decisionId, runId: null }));
+    await emit(limit);
+    await engine.tick();
+    await engine.tick();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(record).toHaveBeenCalledOnce();
+    expect(fake.launched.slice(1)).toMatchObject([{ agent: "codex", model: "gpt-5.5" }]);
+    expect((await log.list({ itemId: id })).events.filter(row => row.action === "stage-restarted")).toMatchObject([
+      { data: { to: "codex:gpt-5.5", decisionId: replacement.decisionId } },
+    ]);
+  });
 
   it("holds an OMP lead wait across restart, suppresses mail and switches once on the next hit", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1885,7 +1947,7 @@ describe("member limit fallback", () => {
         settings: async () => badSettings ? { ok: false, message: badSettings } : { ok: true, settings },
         isLimited: (agent, model) => limited.has(`${agent}:${model ?? "default"}`)
           ? { since: new Date().toISOString(), resetsAt: null } : null,
-        appendEvent: (event) => { events.push(event); },
+        appendEvent: (event) => { events.push(linkSwapEvent(store, event)); },
         strategy, shutdown,
       }, skillsSnapshot);
   }
@@ -1954,6 +2016,111 @@ describe("member limit fallback", () => {
     await store.load();
     connect();
   }
+
+  it.each(["unreadable", "off", "rules", "stale-target"] as const)("handles member limits without applying Jev when %s", async state => {
+    const { runId, member } = await start({ projectId: "test-project" });
+    const { ask, record } = enableStuck(settings, new WorkItems(store.dir), "switch:1", async () => {
+      if (state === "unreadable") throw new Error("Cannot read factory settings");
+      return { settings, root };
+    });
+    if (state === "unreadable") badSettings = "Cannot read factory settings";
+    if (state === "off") settings.jev!.enabled = false;
+    if (state === "rules") settings.jev!.model = "rules";
+    if (state === "stale-target") ask.mockImplementationOnce(async () => {
+      limited.add("codex:gpt-5.5");
+      return { kind: "answer", score: 0.9, choice: "switch:1" };
+    });
+    await onMemberLimit(runId, hit(runId, member));
+    expect(ask).toHaveBeenCalledTimes(state === "stale-target" ? 1 : 0);
+    expect(record).not.toHaveBeenCalled();
+    const run = store.get(runId)!;
+    const [swap] = run.swaps ?? [];
+    expect(swap).toMatchObject({ fromAgentId: member, outcome: state === "unreadable" ? "exhausted" : "asked" });
+    expect(swap).not.toHaveProperty("decisionId");
+    expect(run.posts.some(post => post.text.includes("Escalated to the owner"))).toBe(state === "stale-target");
+  });
+
+  it.each(["available", "limited", "removed"])("revalidates only Jev's second target after restart: %s", async state => {
+    const { runId, member } = await start({ projectId: "test-project" });
+    const lead = store.lead("lead1")!;
+    await store.setLead({ ...lead, team: { ...lead.team, roles: lead.team.roles.map(role => role.name === "writer"
+      ? { ...role, fallback: { agent: "omp", model: "fast" } } : role) } });
+    settings.agents.codex = { on: true, models: ["gpt-5.5"], defaultEffort: "high", atOnce: null, limitPhrases: [] };
+    const { ask } = enableStuck(settings, new WorkItems(store.dir), "switch:2");
+    await onMemberLimit(runId, hit(runId, member));
+    expect(ask).toHaveBeenCalledOnce();
+    const swap = store.get(runId)!.swaps![0];
+    expect(swap).toMatchObject({ outcome: "stopping", from: { selectedFallback: "codex:gpt-5.5" }, decisionId: expect.stringMatching(/^stuck:/) });
+    await restart();
+    if (state === "limited") limited.add("codex:gpt-5.5");
+    if (state === "removed") settings.fallbacks = {};
+    fake.idle(member);
+    await reconcileMemberLimits();
+    await reconcileMemberLimits();
+    if (state !== "available") {
+      expect(fake.launched).toHaveLength(1);
+      expect(store.get(runId)!.swaps![0]).toMatchObject({ outcome: "exhausted", to: null });
+      return;
+    }
+    expect(fake.launched[1]).toMatchObject({ agent: "codex", model: "gpt-5.5", effort: "high" });
+    expect(events).toMatchObject([{ action: "member-swapped", data: { decisionId: swap.decisionId, to: "codex:gpt-5.5" } }]);
+    const next = fake.launched[1].terminalId;
+    settings.onLimit.policy = "switch";
+    await onMemberLimit(runId, hit(runId, next, { key: "codex:gpt-5.5", agent: "codex", model: "gpt-5.5" }));
+    fake.idle(next);
+    await reconcileMemberLimits();
+    expect(fake.launched[2]).toMatchObject({ agent: "omp", model: "fast" });
+    expect(events.at(-1)?.data).not.toHaveProperty("decisionId");
+  });
+
+  it.each(["removed", "off", "reuse", "launch", "chat-retry"])("rechecks a committed Jev swap before delivery: %s", async path => {
+    const { runId, member } = await start({ projectId: "test-project", chat: path === "chat-retry" });
+    const lead = store.lead("lead1")!;
+    await store.setLead({ ...lead, team: { ...lead.team, roles: lead.team.roles.map(role => role.name === "writer"
+      ? { ...role, fallback: { agent: "omp", model: "fast" } } : role) } });
+    enableStuck(settings, new WorkItems(store.dir), "switch:2");
+    await onMemberLimit(runId, hit(runId, member));
+    fake.idle(member);
+    await store.mutate(runId, run => swapMember(run, member, {
+      outcome: "swapped", to: { agent: "codex", model: "gpt-5.5", effort: null },
+    }, new Date().toISOString()));
+    await restart();
+    expect(store.get(runId)?.swaps).toMatchObject([{ outcome: "swapped", toAgentId: null, from: { selectedFallback: "codex:gpt-5.5" } }]);
+    if (path === "removed") settings.fallbacks = {};
+    if (path === "off") settings.agents.codex = { on: false, models: [], defaultEffort: null, atOnce: null, limitPhrases: [] };
+    if (path === "reuse") {
+      await store.setMember({ terminalId: "idle-compatible", leadTerminalId: "lead1", role: "writer", title: "prior",
+        agent: "codex", model: "gpt-5.5", createdAt: new Date().toISOString() });
+      fake.agents.set("idle-compatible", { ...fake.agents.get(member)!, terminalId: "idle-compatible", agent: "codex" });
+      const idle = fake.isIdle.bind(fake);
+      vi.spyOn(fake, "isIdle").mockImplementation(id => {
+        if (id === "idle-compatible") settings.fallbacks = {};
+        return idle(id);
+      });
+    }
+    if (path === "launch") {
+      const admit = store.admitAgentEffect.bind(store);
+      vi.spyOn(store, "admitAgentEffect").mockImplementation(async (run, effect) => {
+        const admitted = await admit(run, effect);
+        if (effect.kind === "launch") settings.fallbacks = {};
+        return admitted;
+      });
+    }
+    if (path === "chat-retry") {
+      vi.spyOn(fake, "launch").mockImplementationOnce(async input => {
+        expect(input.surface).toBe("chat");
+        settings.fallbacks = {};
+        throw new LaunchRefused("chat", "This host cannot start a chat.");
+      });
+    }
+    await reconcileMemberLimits();
+    if (path !== "off") expect(settings.fallbacks).toEqual({});
+    expect(fake.launched).toHaveLength(1);
+    expect(fake.sent.some(entry => entry.terminalId === "idle-compatible")).toBe(false);
+    expect(store.get(runId)?.swaps).toMatchObject([{ outcome: "swapped", toAgentId: null }]);
+    expect(store.get(runId)?.pendingAgentEffects ?? []).toEqual([]);
+    expect(events).toEqual([]);
+  });
 
   it.each(["replace", "lead-reassign"] as const)("fences claimed work until idle and settles once with %s after restart", async (choice) => {
     const during = new Date(2026, 11, 10, 23);
@@ -5038,6 +5205,102 @@ describe("live workstream approval", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     } finally { settle?.(Response.json(names)); }
   });
+
+  it.runIf(process.platform === "darwin").each(["jev", "command", "off", "rules", "outage"] as const)(
+    "Jev: activation settles role start once across restart (%s)", async mode => {
+      const home = realpathSync(root);
+      const projectRoot = dirname(dirname(settingsFile));
+      const namespace = dataDir(realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../src")), process.platform, home);
+      const stateRoot = conductorStateRoot(home);
+      const model = "jev-latest";
+      const credential = "fixture-provider-key-01";
+      const keychain = vi.fn<KeychainRunner>(async ({ args }) => ({ code: 0, stdout: args.includes("-w") ? credential : "", stderr: "" }));
+      const reply = (choice: string) => Response.json({ model, answers: { choice: { type: "choice", choice, probabilities: { [choice]: 0.94 } } } });
+      const config = { ...defaultFactorySettings(), jev: { enabled: true, model },
+        commands: [{ id: "unit", name: "Unit", line: "test", timeoutMinutes: 1, scope: null }] };
+      writeFileSync(settingsFile, JSON.stringify(config));
+      const provision = createJev({ root: stateRoot, keychain: createKeychain({ run: keychain }), settings: () => config,
+        projects: () => [projectId], fetch: async url => String(url).endsWith("/models") ? Response.json({ models: [{ name: model }] }) : reply("blue") });
+      const request = () => ({ projectId, operationId: randomUUID() });
+      try {
+        expect(await provision.setKey({ ...request(), key: credential })).toMatchObject({ result: { kind: "saved" } });
+        expect(await provision.refreshModels(request())).toMatchObject({ result: { kind: "models" } });
+        expect(await provision.test({ ...request(), model })).toMatchObject({ result: { kind: "answer" } });
+      } finally { await provision.stop(); }
+      if (mode === "off") config.jev.enabled = false;
+      if (mode === "rules") config.jev.model = "rules";
+      writeFileSync(settingsFile, JSON.stringify(config));
+      keychain.mockClear();
+
+      const id = "R176AC710";
+      const active = mode !== "off" && mode !== "rules";
+      const command = mode === "command" || mode === "outage";
+      const at = new Date().toISOString();
+      const seed = new Store(namespace);
+      await seed.load();
+      await seed.setLead({ ...lead("team"), path: projectRoot, projectId, workspaceId: `${projectId}::checkout`, createdAt: at });
+      const run = createRun({ id, leadAgentId: "lead1", workspaceId: `${projectId}::checkout`, title: "Role activation", mode: "team", now: at });
+      await seed.create({ ...addTasks(run, [{ title: "Write notes", role: "writer" }], "lead1", at).run, projectId,
+        roleStart: { writer: { kind: "condition", text: "Are the notes ready?", check: command ? "command" : "jev",
+          command: command ? "unit" : undefined } } });
+      const current = async () => {
+        const disk = new Store(namespace);
+        await disk.load();
+        return disk.get(id)!;
+      };
+      const notices = (run: Run) => run.posts.filter(post => post.text.includes("the team lead decides"));
+      let deliver!: () => void;
+      const barrier = new Promise<void>(resolve => { deliver = resolve; });
+      const fetch = vi.fn<typeof globalThis.fetch>(async url => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/v1/models") return Response.json({ models: [{ name: model }] });
+        expect(path).toBe("/v1/systemone");
+        await barrier;
+        return mode === "outage" ? new Response("", { status: 529 }) : reply("holds");
+      });
+      const terminal = vi.spyOn(OrcaAdapter.prototype, "runInTerminal").mockRejectedValue(new Error("Fixture host lost the command terminal"));
+      const send = vi.spyOn(OrcaAdapter.prototype, "send").mockResolvedValue(true);
+      const start = () => activateWorker(host, { cliPath: "/fake/orca", scheduledIntake: false, jevPorts: { run: keychain, transport: { fetch } } });
+      const modelAsks = () => fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/v1/systemone");
+      const opens = active && mode !== "outage";
+      const events = new EventLog(namespace, { stateRoot });
+      try {
+        await start();
+        if (command) {
+          await advance(id);
+          expect(terminal).toHaveBeenCalledOnce();
+        }
+        if (active) {
+          await vi.waitFor(() => expect(modelAsks()).toHaveLength(1), { interval: 5 });
+          const waiting = await current();
+          expect(notices(waiting)).toEqual([]);
+          expect(roleGate(waiting, "writer").state).toBe("waiting");
+          expect(waiting.startChecks?.writer).toMatchObject({ state: "unclear", jev: { state: "pending" } });
+        }
+        deliver();
+        const check = async () => {
+          const saved = await current();
+          expect(saved.startChecks?.writer?.state).toBe(!active ? undefined : opens ? "pass" : "unclear");
+          expect(roleGate(saved, "writer").state).toBe(opens ? "open" : "lead-decides");
+          expect(notices(saved)).toHaveLength(mode === "outage" ? 1 : 0);
+          const rows = (await events.list({ scope: { projectId } })).events.filter(event => event.kind === "decision" && event.runId === id);
+          expect(rows).toMatchObject(active ? [{ actor: "jev", action: opens ? "jev-decided" : "jev-unavailable", data: { point: "rolestart" } }] : []);
+        };
+        await vi.waitFor(check, { interval: 5 });
+        deactivateWorker();
+        await start();
+        if (active) await advance(id);
+        await check();
+        expect(modelAsks()).toHaveLength(active ? 1 : 0);
+        if (!active) expect(keychain).not.toHaveBeenCalled();
+      } finally {
+        deliver();
+        deactivateWorker();
+        terminal.mockRestore();
+        send.mockRestore();
+      }
+    },
+  );
 
   it("enables sidebar review by default and leaves files intact until the dashboard approves each save or delete", async () => {
     await activateWorker(host, { scheduledIntake: false });

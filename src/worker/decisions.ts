@@ -1,4 +1,15 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { questionScrubber } from "../shared/decide-question";
+import { resolvePoint } from "../shared/jev";
+import { resolveCommand } from "../shared/factory-settings";
+import { commandVerdict } from "../shared/command-block";
+import type { EngineQuestion, ItemFlow, PendingEngineEffect } from "../shared/item-flow";
+import type { AppliedReceipt, DecisionEffect } from "../shared/decision-log";
+import type { AskDecision, AskedDecision } from "./ask-decision";
+import { decisionReceipt, type DecisionEffects } from "./decision-effects";
+import type { WorkItems } from "./work-items";
+import type { Run } from "../shared/collab";
 import { access, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -177,7 +188,20 @@ export class Decider {
     return (await this.git(["rev-parse", "--verify", "HEAD"], workspacePath)).trim();
   }
 
-  private async decidePlanCheck(item: WorkItem, project: EngineProject, workstream: string, flow: Flow, block: DecisionBlock, visit: string): Promise<EngineInput> {
+  async changedDocs(item: WorkItem): Promise<Extract<EngineQuestion, { point: "docscheck" }>> {
+    const path = item.flow?.workspacePath ?? item.workspacePath;
+    const empty = { point: "docscheck" as const, files: [], diff: "", baseRevision: "unknown", headRevision: "unknown" };
+    if (!path) return empty;
+    const baseRevision = await this.resolveBaseline(item, path);
+    const headRevision = (await this.git(["rev-parse", "--verify", "HEAD"], path)).trim();
+    const files = (await this.git(["diff", "--name-only", "-z", baseRevision, "--", "docs", "*.md"], path)).split("\0").filter(Boolean);
+    const scrub = questionScrubber(path);
+    const diff = files.length ? scrub(await this.git(["diff", "--no-ext-diff", "--no-textconv", baseRevision, "--", "docs", "*.md"], path)).slice(0, 4000) : "";
+    return { point: "docscheck", files: files.map(scrub), diff, baseRevision, headRevision };
+  }
+
+  private async decidePlanCheck(item: WorkItem, project: EngineProject, workstream: string, flow: Flow, block: DecisionBlock, visit: string,
+    selected?: string): Promise<EngineInput> {
     const workspacePath = item.flow?.workspacePath ?? item.workspacePath;
     if (!workspacePath) {
       return { type: "decision", visit, answer: null, by: "plan-check", detail: "No item worktree is available to inspect docs/plans/." };
@@ -198,13 +222,19 @@ export class Decider {
     }
 
     let selectedPath: string | null = null;
-    if (candidates.length > 1) {
+    if (selected) {
+      const pending = item.flow?.pendingEffect;
+      const plans = pending?.type === "ask-decision" && pending.question.point === "plancheck" ? pending.question.plans : null;
+      if (!plans || !candidates.includes(selected) || candidates.length !== plans.length || candidates.some((path, i) => path !== plans[i])) {
+        return { type: "decision", visit, answer: null, by: "plan-check", detail: "The plan choices changed." };
+      }
+      selectedPath = selected;
+    } else if (candidates.length > 1) {
       return {
-        type: "decision", visit, answer: null, by: "plan-check",
+        type: "decision", visit, answer: null, by: "plan-check", plans: candidates,
         detail: `Multiple new or changed plan files were found under docs/plans/: ${candidates.join(", ")}.`,
       };
-    }
-    if (candidates.length === 1) {
+    } else if (candidates.length === 1) {
       selectedPath = candidates[0]!;
       await this.saveSelection(key, { workspacePath, baseline, selectedPath });
     } else if (existing?.selectedPath && await fileExists(join(workspacePath, existing.selectedPath))) {
@@ -312,6 +342,17 @@ export class Decider {
     };
   }
 
+  async importChoice(item: WorkItem, project: EngineProject, selected: string) {
+    const state = item.flow;
+    const loaded = state?.workstream && project.flows[state.workstream];
+    if (!state?.workstream || !state.visit || !loaded || !("flow" in loaded)) throw new PlanSelectionError("Plan visit changed.");
+    const block = loaded.flow.blocks.find(b => b.id === state.block);
+    if (block?.kind !== "decision" || block.point !== "plancheck") throw new PlanSelectionError("Plan block changed.");
+    const result = await this.decidePlanCheck(item, project, state.workstream, loaded.flow, block, state.visit, selected);
+    if (result.type !== "decision") throw new PlanSelectionError("Plan selection failed.");
+    return result;
+  }
+
   /** Evaluates a pending `decide` effect for a decision block and returns the engine `decision` input. */
   async decide(item: WorkItem, project: EngineProject): Promise<EngineInput | null> {
     const flowState = item.flow;
@@ -348,4 +389,147 @@ export class Decider {
     }
     return { type: "decision", visit, answer: null, by: "fallback", detail: "No decision rule is configured for this block." };
   }
+}
+
+type AskEffect = Extract<PendingEngineEffect, { type: "ask-decision" }>;
+type EnginePoint = EngineQuestion["point"];
+export type DecisionAnswer = Extract<EngineInput, { type: "decision-answer" }> & {
+  result: AskedDecision | null; revision: number; binding: string;
+};
+
+export function decisionBinding(project: EngineProject, flow: ItemFlow, point: EnginePoint) {
+  const { jev, decisions, commands } = project.settings;
+  return createHash("sha256").update(JSON.stringify([project.root, project.flows[flow.workstream!], jev, decisions[point],
+    point === "cmdcheck" ? commands : null])).digest("hex");
+}
+
+export function commandJudge(project: EngineProject, flow: ItemFlow, command: string) {
+  const configured = resolveCommand(project.settings.commands, command, flow.workstream!);
+  return configured?.judge ?? "exit";
+}
+
+export interface EngineDecisionDeps {
+  decider: Decider;
+  log?(message: string): void;
+  askDecision: AskDecision;
+  live(projectId: string): Promise<boolean>;
+  run(id: string): Run | undefined;
+  effects: DecisionEffects;
+  record(receipt: AppliedReceipt): Promise<unknown>;
+}
+
+export function engineDecisions(deps: EngineDecisionDeps, items: WorkItems) {
+  const { effects, decider } = deps;
+  for (const point of ["plancheck", "exit", "docscheck", "cmdcheck"] as const) {
+    effects.register(point, async (effect, { record, save, visitAt, operationId }) => {
+      const current = record.itemId && await items.routeSnapshot(record.itemId);
+      if (!current || !save || current.item.projectId !== record.projectId || effect.kind !== point) throw new Error("Missing decision subject.");
+      const { item, revision } = current;
+      if (item.flow?.awaiting?.token === operationId) return { reopenedAt: item.flow.awaiting.at };
+      const prior = await items.decisionSnapshot(item.id, record.id);
+      if (!prior || prior.visit !== effect.visitId || item.flow?.takenOver || item.status === "ended" || item.status === "shipped") {
+        throw new Error("Decision visit no longer available.");
+      }
+      const { workstream, block } = effect.before;
+      await save(item.id, { ...prior, visit: visitAt, seq: (item.flow?.seq ?? prior.seq) + 1, pendingEffect: null,
+        awaiting: { kind: "decision", code: "decision-sent-to-you", point, at: visitAt, token: operationId, reason: "Decision undone. Choose the next step." } },
+      "needs", visitAt, { expectedRevision: revision, openVisit: { workstream, stage: block, note: "Decision undone", runId: null } });
+      return { reopenedAt: visitAt };
+    });
+  }
+
+  async function prepare(item: WorkItem, project: EngineProject, signal: EngineInput, executionId?: string): Promise<EngineInput> {
+    const flow = item.flow!;
+    const active = flow.pendingEffect!;
+    const loaded = project.flows[flow.workstream!];
+    const block = loaded && "flow" in loaded && loaded.flow.blocks.find(b => b.id === flow.block);
+    if (!block || !item.projectId) return signal;
+    const enabled = (point: EnginePoint) => resolvePoint(point, project.settings).mode !== "off" && deps.live(item.projectId!);
+    let question: EngineQuestion | undefined;
+    if (signal.type === "decision" && block.kind === "decision" && !signal.answer && block.by !== "lead") {
+      if (block.point === "plancheck" && signal.plans && block.by === "rules-then-jev" && await enabled("plancheck")) {
+        question = { point: "plancheck", plans: signal.plans };
+      } else if (block.point === "docscheck" && !block.rule && await enabled("docscheck")) {
+        question = await decider.changedDocs(item);
+      }
+    } else if (signal.type === "exit-result" && signal.result === "unclear" && active.type === "evaluate-exit"
+      && active.how === "checks-then-jev" && await enabled("exit")) {
+      const run = deps.run(active.runId);
+      if (run) question = { point: "exit", runId: run.id, outcome: run.outcome ?? "unclear",
+        taskStatuses: run.tasks.map(task => `${task.id}: ${task.state}`).join("\n") };
+    } else if (signal.type === "command-result" && executionId) {
+      const command = active.type === "run-command" && active.mode === "check" && active.source === "named" ? active.command
+        : active.type === "evaluate-exit" && active.how === "command" && block.kind === "team" ? block.exit.command : undefined;
+      if (command) {
+        const judge = commandJudge(project, flow, command);
+        if ((judge === "jev" || (judge === "exit-then-jev" && (signal.timedOut || signal.exitCode !== 0))) && await enabled("cmdcheck")) {
+          question = { point: "cmdcheck", command, executionId, exit: active.type === "evaluate-exit", exitCode: signal.exitCode,
+            duration: signal.durationMs, outputTail: signal.outputTail, original: commandVerdict(signal) };
+        }
+      }
+    }
+    return question ? { type: "ask-decision", question, effectId: active.id, visit: active.visit,
+      binding: decisionBinding(project, flow, question.point) } : signal;
+  }
+
+  async function answer(item: WorkItem, revision: number, project: EngineProject, effect: AskEffect): Promise<DecisionAnswer> {
+    const { question: q, visit, id: effectId, binding } = effect;
+    const last = item.flow?.lastResult;
+    const facts = q.point === "exit" ? { outcome: q.outcome, taskStatuses: q.taskStatuses, note: last?.note, fileNames: last?.files.join("\n") }
+      : q.point === "docscheck" ? { fileNames: q.files.join("\n"), diff: q.diff } : q;
+    const result = await deps.askDecision({ point: q.point, projectId: item.projectId!, repoRoot: project.root, itemId: item.id,
+      runId: item.flow?.awaiting?.runId ?? undefined, key: effectId, rule: "undecided", facts });
+    const base = { type: "decision-answer" as const, effectId, visit, result, binding, revision, off: result.mode === "off" };
+    if (q.point === "docscheck" && result.answer) {
+      const current = await decider.changedDocs(item);
+      if (q.baseRevision !== current.baseRevision || q.headRevision !== current.headRevision || q.diff !== current.diff
+        || q.files.length !== current.files.length || q.files.some((path, i) => current.files[i] !== path)) {
+        return { ...base, off: true, answer: null, detail: "The documentation changed during review." };
+      }
+    }
+    if (q.point === "plancheck" && result.answer) {
+      const choice = await decider.importChoice(item, project, result.answer);
+      return { ...base, off: choice.answer === null, answer: choice.answer, detail: choice.detail, importedPlan: choice.importedPlan };
+    }
+    return { ...base, answer: result.answer ? result.answer === "pass" || result.answer === "yes" ? "yes" : "no" : null,
+      detail: result.answer ? `Jev answered ${result.answer}.` : "No automatic decision." };
+  }
+
+  function receipt(item: WorkItem, revision: number, at: string, effect: AskEffect, result: AskedDecision) {
+    const flow = item.flow!;
+    const q = effect.question;
+    const visit = { workstream: flow.workstream!, block: flow.block! };
+    const applied = { visitId: effect.visit, afterId: effect.id, startedRunId: null, revision };
+    const before = flow.planImport;
+    let snapshot: DecisionEffect = { kind: "none" };
+    if (result.by === "jev") {
+      switch (q.point) {
+        case "exit": snapshot = { ...applied, kind: q.point, before: { ...visit, stageRunId: q.runId } }; break;
+        case "cmdcheck": snapshot = { ...applied, kind: q.point, before: { ...visit, commandId: q.command, executionId: q.executionId, exitCode: q.exitCode } }; break;
+        case "docscheck": snapshot = { ...applied, kind: q.point, before: { ...visit, baseRevision: q.baseRevision, headRevision: q.headRevision, files: q.files } }; break;
+        case "plancheck": snapshot = { ...applied, kind: q.point, before: { ...visit, candidates: q.plans, importedPlan: before
+          ? { path: before.canonicalPath, digest: before.digest, taskIds: before.labels.map(String) } : null } }; break;
+      }
+      snapshot = effects.describeEffect(snapshot);
+    }
+    return decisionReceipt({ point: q.point, projectId: item.projectId!, itemId: item.id, runId: flow.awaiting?.runId ?? null,
+      at, revision, commitSequence: revision }, result, snapshot);
+  }
+
+  return {
+    prepare(item: WorkItem, project: EngineProject, signal: EngineInput, executionId?: string) {
+      return prepare(item, project, signal, executionId).catch(() => {
+        deps.log?.("Jev question preparation failed. Using the original decision signal.");
+        return signal;
+      });
+    },
+    answer(item: WorkItem, revision: number, project: EngineProject, effect: AskEffect): Promise<DecisionAnswer> {
+      return answer(item, revision, project, effect).catch(() => {
+        deps.log?.(`Jev ${effect.question.point} answer could not be verified. Using the configured fallback.`);
+        return { type: "decision-answer", effectId: effect.id, visit: effect.visit, revision, binding: effect.binding,
+          answer: null, result: null, off: false, detail: "No verified automatic decision." };
+      });
+    },
+    receipt,
+  };
 }

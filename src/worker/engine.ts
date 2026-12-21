@@ -3,6 +3,11 @@ import { compareAdmissions, step, type Effect, type EngineInput, type FlowSet, t
 import { endRun, type ModelRef, type Run } from "../shared/collab";
 import { commandDetail, commandVerdict, type CommandResult } from "../shared/command-block";
 import { evaluateStageExit } from "../shared/exit-checks";
+import { commandJudge, decisionBinding, engineDecisions, type DecisionAnswer, type EngineDecisionDeps } from "./decisions";
+import { resolvePoint } from "../shared/jev";
+import { stillCurrent } from "./decision-effects";
+import type { UiHandoff } from "../shared/evidence";
+import type { createUiCheck } from "./evidence";
 import { gateRequiresApproval } from "../shared/gates";
 import { isHeldForOwner, type ItemAwaiting, type PendingEngineEffect, type ReplacementIntent, type RestartCause } from "../shared/item-flow";
 import { compareTimestamps, currentVisit, itemLabel, type WorkItem } from "../shared/work-items";
@@ -35,6 +40,7 @@ export interface OwnerDecisionCommand {
   answer: "yes" | "no";
 }
 type EngineObservation = EngineInput
+  | DecisionAnswer
   | (Extract<EngineInput, { type: "decision" }> & { owner: OwnerDecisionCommand })
   | ({ type: "stage-attached"; runId: string; previous?: string } & EffectIdentity)
   | (Extract<EngineInput, { type: "stage-closed" }> & { previous?: string })
@@ -62,6 +68,8 @@ export interface LaunchRequest {
 
 export type LaunchLookup = { status: "accepted"; receipt: LaunchReceipt } | { status: "not-accepted" | "indeterminate" };
 export interface EngineDeps {
+  decisions?: EngineDecisionDeps;
+  uiRuns?: Pick<Store, "get" | "readArchived">;
   items: WorkItems;
   state: Pick<FactoryState, "isPaused" | "readFactoryState" | "beginResume" | "finishResume">;
   writer: Pick<FactoryWriter, "recordOnce">;
@@ -151,7 +159,10 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
     }
     if (effect.started && receipt?.kind === "command" && commands) {
       if (receipt.handle.context?.trigger === "manual") return null;
-      const result = await commands.poll(receipt.handle);
+      const commandId = effect.type === "run-command" ? effect.mode === "check" && effect.source === "named" && effect.command
+        : effect.type === "evaluate-exit" && effect.how === "command" && stageExitCommand(flow, project);
+      const capture = !!commandId && commandJudge(project, flow, commandId) !== "exit" && resolvePoint("cmdcheck", project.settings).mode !== "off";
+      const result = await commands.poll(receipt.handle, true, capture);
       if (!result) return null;
       if (effect.type === "run-command") return { ...key, ...result, type: "command-result" };
       const command = stageExitCommand(flow, project);
@@ -199,7 +210,32 @@ function interpretVisit(project: EngineProject, flow: WorkItem["flow"] | undefin
 }
 
 /** Namespace writes serialize item/visit transitions and opt-in command admission; audit mirrors run outside the lock. */
-export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock }: EngineDeps) {
+export function createEngine({ items, state, writer, project, prepareReconcile, quiet, routing, capacity, resolveTeam, start, lookup, commandAdmission, commandReconcile, replacement, observe, gateRecovery, clock, decisions, uiRuns }: EngineDeps) {
+  let ui: Pick<ReturnType<typeof createUiCheck>, "commitUiRelease"> | undefined;
+  decisions?.effects.register("uicheck", async (effect, { record, operationId, run, visitAt, save }) => {
+    if (effect.kind !== "uicheck" || !save || !run || !record.itemId || run.itemId !== record.itemId
+      || run.uiLedger?.undo?.operationId !== operationId || run.uiLedger.undo.decisionId !== record.id) throw new Error("Missing UI Undo intent.");
+    const snapshot = await items.routeSnapshot(record.itemId);
+    const flow = snapshot?.item.flow;
+    if (!snapshot || !flow || flow.takenOver || snapshot.item.projectId !== record.projectId || !run.factoryVisit) throw new Error("UI visit unavailable.");
+    if (flow.awaiting?.token === operationId && flow.awaiting.runId === run.id) return { reopenedAt: flow.awaiting.at };
+    const stage = await items.uiStage(record.itemId, run.id);
+    const active = stage?.flow.pendingEffect;
+    const visit = currentVisit(snapshot.item);
+    if (!stage || active?.type !== "start-stage" || !active.started || stage.launch.receipt?.kind !== "stage"
+      || visit?.at !== run.factoryVisit.visitAt || visit.runId !== run.id || active.block !== run.factoryVisit.blockId
+      || stage.flow.visit !== flow.visit || flow.uiGrant?.runId === run.id) throw new Error("UI stage no longer current.");
+    const fresh = `${active.id}:undo:${operationId}`;
+    const id = `${fresh}:stage`;
+    await save(record.itemId, { ...stage.flow, seq: flow.seq + 1, visit: fresh, clockFrom: visitAt,
+      pendingEffect: { ...active, id, visit: fresh }, awaiting: { kind: "stage-run", code: "ui-check-waiting",
+        token: operationId, at: visitAt, runId: run.id, reason: "UI check waits for you" } }, "working", visitAt,
+    { expectedRevision: snapshot.revision, openVisit: { workstream: active.workstream, stage: active.block, runId: run.id },
+      launch: { ...stage.launch, effectId: id, visit: fresh, receipt: { ...stage.launch.receipt, runId: run.id } } });
+    return { reopenedAt: visitAt };
+  });
+  const driver = decisions && engineDecisions(decisions, items);
+  const answers = new Map<string, DecisionAnswer | null>();
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
@@ -249,13 +285,79 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function commitStep(save: FlowSave,
-    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck">) {
+    item: WorkItem, revision: number, at: string, result: StepResult, extra?: Pick<FlowCommit, "launch" | "attachRunId" | "recoveryAck" | "decision">,
+    lease?: FlowLease) {
     const source = item.flow;
     const events = result.events.map(({ operationId, at, ...event }) => ({
       operationId, at, event: event.kind === "command" && source?.workstream && source.block
         ? { ...event, data: { ...event.data, workstream: source.workstream, blockId: source.block } } : event,
     }));
+    const next = result.state;
+    const origin = next?.uiSource;
+    const effect = next?.pendingEffect;
+    if (origin && next && (next.visit !== source?.visit || launchEffect(effect) || next.terminal)) {
+      if (!ui || !lease || !source?.visit) throw new Error("Missing UI release authority.");
+      const destination = next.visit ?? `${item.id}:end:${next.seq}`;
+      const effectId = effect?.id ?? `${destination}:enter`;
+      const consumer = JSON.stringify([item.id, next.workstream, next.block, destination, effectId]);
+      const operationId = `handoff:${origin.runId}:${origin.visit}:${effectId}`;
+      const grant = { operationId, visit: origin.visit, consumer };
+      const prior = uiRuns?.get(origin.runId)?.uiLedger?.handoffs?.find(row => row.visit === origin.visit && !row.delivered);
+      if (prior) return consumeHandoff(save, origin.runId, prior);
+      next.uiGrant = { ...grant, runId: origin.runId, destination, effectId };
+      delete next.uiSource;
+      // Prepare privately. Only the source ledger grants permission to publish this exact transition.
+      await items.stageUiTransition(item.id, lease, { ...grant, runId: origin.runId, revision, sourceVisit: source.visit, at,
+        status: result.status, flow: next, events, ...result.visit, decision: extra?.decision, attachRunId: extra?.attachRunId ?? undefined });
+      await ui.commitUiRelease(origin.runId, origin.sources, grant);
+    }
     return save(item.id, result.state, result.status, at, { expectedRevision: revision, ...result.visit, events, ...extra });
+  }
+
+  async function consumeHandoff(save: FlowSave, runId: string, grant: UiHandoff) {
+    const run = uiRuns?.get(runId);
+    const id = run?.itemId;
+    if (!run || !id || run.uiLedger?.undo || run.factoryVisit?.visitAt !== grant.visit || !run.uiLedger?.handoffs?.some(row =>
+      row.operationId === grant.operationId && row.visit === grant.visit && row.consumer === grant.consumer)) throw new Error("Stale UI grant.");
+    const current = await items.routeSnapshot(id);
+    if (!current || current.item.projectId !== run.projectId) throw new Error("Missing UI handoff item.");
+    const flow = current.item.flow;
+    const saved = await items.pendingUiTransition(id);
+    if (flow?.uiGrant?.operationId === grant.operationId || !saved || saved.operationId !== grant.operationId) return current.item;
+    if (flow?.visit !== saved.sourceVisit || currentVisit(current.item)?.at !== grant.visit || flow.takenOver || flow.terminal) return current.item;
+    if (saved.consumer !== grant.consumer || saved.visit !== grant.visit || saved.runId !== runId || saved.revision !== current.revision
+      || saved.flow.uiGrant?.operationId !== grant.operationId) throw new Error("UI handoff identity changed.");
+    return save(id, saved.flow, saved.status, saved.at, { expectedRevision: current.revision, events: saved.events,
+      decision: saved.decision, openVisit: saved.openVisit, closeNote: saved.closeNote, attachRunId: saved.attachRunId });
+  }
+
+  async function replayUiHandoff(runId: string, grant: UiHandoff) {
+    await items.withFlowLock(save => consumeHandoff(save, runId, grant));
+    await mirror();
+  }
+
+  async function validateLaunch(item: WorkItem, effect: LaunchEffect) {
+    const grant = item.flow?.uiGrant;
+    if (item.flow?.uiSource) return false;
+    if (!grant) {
+      if (!uiRuns) return true;
+      const live = await items.get(item.id);
+      const flow = live?.flow;
+      return !!flow && !flow.uiSource && !flow.uiGrant && !flow.takenOver && !flow.held && !flow.terminal
+        && live.projectId === item.projectId && flow.visit === effect.visit && flow.pendingEffect?.id === effect.id;
+    }
+    const run = uiRuns?.get(grant.runId) ?? await uiRuns?.readArchived(grant.runId);
+    if (!run || run.itemId !== item.id || run.projectId !== item.projectId || run.uiLedger?.undo || run.factoryVisit?.visitAt !== grant.visit) return false;
+    const proof = run.uiLedger?.handoffs?.find(row => row.operationId === grant.operationId && row.consumer === grant.consumer && row.visit === grant.visit);
+    if (!proof || !proof.sources.length || proof.sources.some(source => !run.uiLedger?.resolutions.some(row =>
+      row.taskId === source.taskId && row.check === source.check && row.resolutionGeneration === source.resolutionGeneration
+      && row.verdict === "pass" && !row.undone && !!row.release))) return false;
+    const live = await items.get(item.id);
+    const flow = live?.flow;
+    if (!live || !flow || live.projectId !== item.projectId || flow.uiGrant?.operationId !== grant.operationId || flow.takenOver || flow.held
+      || flow.visit !== effect.visit || flow.pendingEffect?.id !== effect.id || flow.terminal) return false;
+    return effect.visit !== grant.destination || (effect.id === grant.effectId
+      && grant.consumer === JSON.stringify([item.id, flow.workstream, flow.block, effect.visit, effect.id]));
   }
 
   /** Internal consumer called only by the journal while holding its live namespace lease. */
@@ -276,11 +378,15 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     const { effectId, visit } = binding.claim;
     const detail = commandDetail(commandId, observed);
     const verdict = commandVerdict(observed);
-    const result = step(context, flow, trigger === "block" ? { ...observed, type: "command-result", effectId, visit }
-      : { type: "exit-result", effectId, visit, result: verdict, detail });
+    const signal = { ...observed, type: "command-result" as const, effectId, visit };
+    const prepared = await driver?.prepare(item, selected, signal, binding.context.invocationId);
+    // The verified journal result proves this fenced invocation ran. Admit its judge and ack in the same write.
+    const result = prepared?.type === "ask-decision"
+      ? step(context, { ...flow, pendingEffect: { ...flow.pendingEffect!, started: true } }, prepared)
+      : step(context, flow, trigger === "block" ? signal : { type: "exit-result", effectId, visit, result: verdict, detail });
     if (result.state === flow || result.state?.pendingEffect?.id === effectId) return false;
     const action = observed.timedOut ? "timed-out" : "finished";
-    if (trigger === "exit") result.events.unshift({ kind: "command", action, actor: "conductor", operationId, at,
+    if (trigger === "exit" && prepared?.type !== "ask-decision") result.events.unshift({ kind: "command", action, actor: "conductor", operationId, at,
       text: detail, runId: flow.awaiting?.runId, data: { command: commandId, exitCode: observed.exitCode,
         durationMs: observed.durationMs, ...(observed.fileVerdict && { fileVerdict: verdict }) } });
     const completion = result.events.find(event => event.kind === "command" && event.action === action);
@@ -310,6 +416,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       waitingCandidates(await items.all(), ownerProject, await items.engineRouteEntries(ownerProject), selected.flows)
         .filter((entry) => entry.workstreamId === destination), resolveTeam) : undefined;
     let waitEvent: [string, FactoryWriteEvent, string] | undefined;
+    let publication: FlowCommit["decision"];
     const updated = await items.withFlowLock(async (save, lease) => {
       let snapshot = await items.routeSnapshot(id);
       if (!snapshot?.item.projectId) return;
@@ -342,6 +449,18 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const effect = flow?.pendingEffect;
+      if (input.type === "decision-answer" || input.type === "ask-decision") {
+        if (!driver || !flow || flow.takenOver || flow.visit !== input.visit || effect?.id !== input.effectId) return item;
+        const fresh = selected.reload ? await selected.reload() : selected;
+        if (!fresh) return item;
+        selected = fresh;
+        if (input.type === "decision-answer") {
+          if (!("result" in input) || effect.type !== "ask-decision" || input.revision !== revision
+            || input.result && !stillCurrent(input.result, effect.id, effect.question.point) || effect.binding !== input.binding) return item;
+          if (decisionBinding(selected, flow, effect.question.point) !== input.binding && !input.off) return item;
+          if (input.result && !input.off && !await decisions!.live(projectId)) return item;
+        } else if (decisionBinding(selected, flow, input.question.point) !== input.binding) return item;
+      }
       // A late team close is observed normally and clears the escalation.
       const lateCode = flow?.awaiting?.code;
       if ((lateCode === "stage-time" || lateCode === "stalled") && input.type !== "block-removed" && input.type !== "stage-closed") return item;
@@ -454,6 +573,22 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         ...input, type: "exit-result", result: commandVerdict(input), detail: commandDetail(input.command, input),
       } : input;
       const result = step(context, observed, signal);
+      if (signal.type === "stage-closed" && uiRuns && result.state && result.state !== flow) {
+        const run = uiRuns.get(signal.runId);
+        if (run?.uiLedger?.undo || run?.tasks.some(task => task.uiRetiring)) return item;
+        if (run?.uiLedger?.resolutions.length) {
+          const visit = currentVisit(item);
+          if (!visit || run.status !== "closed" || run.endReason !== "lead-closed" || run.itemId !== id || run.projectId !== projectId
+            || visit.at !== run.factoryVisit?.visitAt || visit.stage !== run.factoryVisit.blockId) return item;
+          const sources = run.tasks.flatMap(task => task.uiCheck?.state === "passed"
+            ? [{ taskId: task.id, check: task.uiCheck.check, resolutionGeneration: task.uiCheck.resolutionGeneration }] : []);
+          if (sources.length) result.state.uiSource = { runId: run.id, visit: visit.at, sources };
+        }
+      }
+      if (flow?.uiSource) {
+        const run = uiRuns?.get(flow.uiSource.runId);
+        if (!run || run.uiLedger?.undo || run.status !== "closed" || run.factoryVisit?.visitAt !== flow.uiSource.visit) return item;
+      }
       if (owner) {
         const decided = result.events.find((event) => event.kind === "decision" && event.action === "decided");
         if (!decided) return;
@@ -494,10 +629,16 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const candidate = opened && nextFlow ? currentBlock(selected, nextFlow) : undefined;
       const skip = candidate?.kind === "gate" && !gateRequiresApproval(candidate, selected.settings.gates);
       noteGateWait(context, item, result);
-      const updated = await commitStep(save, item, revision, at, result, input.type === "stage-closed" ? { attachRunId: input.runId } : undefined);
+      if (input.type === "decision-answer" && "result" in input && input.result && !input.off && driver && effect?.type === "ask-decision") {
+        publication = driver.receipt(item, revision + 1, at, effect, input.result);
+        for (const event of result.events) event.data = { ...event.data, decisionId: publication.decisionId };
+      }
+      const updated = await commitStep(save, item, revision, at, result,
+        input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined, lease);
       const skipped = skip && skipOpenPlanGate(context, updated);
       return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
     });
+    if (publication) await decisions!.record(publication);
     if (waitEvent) await writer.recordOnce(...waitEvent);
     return updated;
   }
@@ -523,6 +664,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (!snapshot || !item || !flow || !item.projectId || !flow.block || !flow.workstream || flow.visit !== hit.visit
         || flow.takenOver || flow.held || isHeldForOwner(flow.awaiting) || ["ended", "shipped", "escalated"].includes(item.status)
         || effect?.type !== "start-stage" || !launch || (runId && replacement.runs.get(runId)?.stop)) return;
+      const decision = hit.decision;
+      if (decision && (decision.itemId !== id || decision.projectId !== item.projectId
+        || decision.revision !== snapshot.revision + 1 && decision.decisionId !== launch.earlyLeadLimit?.decision?.decisionId)) return;
       if (!launch.receipt) {
         // The listener has verified the signed lead. Buffer only for its exact admission, never an old lead.
         if (hit.effectId !== launch.effectId || hit.successorRunId !== launch.successorRunId || launch.earlyLeadLimit) return;
@@ -533,8 +677,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (hit.to) {
         const intent: ReplacementIntent = { id: replacement.runs.newId(), visit: hit.visit, predecessorLeadId: hit.leadId,
           predecessorRunId: runId, successorRunId: replacement.runs.newId(), cause: "limit", origin: "auto",
-          to: hit.to, state: "pending", at: hit.at };
-        await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch });
+          to: hit.to, state: "pending", at: hit.at, ...(decision && { decisionId: decision.decisionId }) };
+        await save(id, { ...flow, replacement: intent }, item.status, hit.at, { expectedRevision: snapshot.revision, launch: settledLaunch, decision });
         await fencePredecessor(intent.predecessorRunId);
         return;
       }
@@ -543,9 +687,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         ...(hit.hold && { point: "stuck" }), runId: flow.awaiting?.runId ?? runId ?? undefined,
         continuation: { kind: "same-stage", target: { workstream: flow.workstream, block: flow.block } } };
       await save(id, { ...flow, pendingEffect: null, awaiting, seq: flow.seq + 1 }, hit.hold ? "waiting" : "escalated", hit.at,
-        { expectedRevision: snapshot.revision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
+        { expectedRevision: snapshot.revision, decision, events: [{ operationId: `lead-limit:${hit.visit}:${hit.leadId}`, at: hit.at,
           event: { kind: "conductor", action: hit.hold ? "held" : "escalated", actor: "conductor", text: hit.reason, runId,
-            data: { code, reason: hit.reason, blockId: flow.block } } }] });
+            data: { code, reason: hit.reason, blockId: flow.block, ...(decision && { decisionId: decision.decisionId }) } } }] });
       await fencePredecessor(awaiting.runId);
     });
     await mirror();
@@ -622,7 +766,8 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         kind: "conductor", action: "stage-restarted", actor: "conductor",
         text: `Restarted ${flow.block} on ${modelKey(intent.to)}${receipt.skillWarnings ? `; ${receipt.skillWarnings}` : ""}`,
         runId: intent.successorRunId, data: { blockId: flow.block, from: old ? modelKey(old.runtime ?? old.team.lead) : "unknown",
-          to: modelKey(intent.to), cause: intent.cause, ...(receipt.skillWarnings && { skillWarnings: receipt.skillWarnings }) },
+          to: modelKey(intent.to), cause: intent.cause, ...(intent.decisionId && { decisionId: intent.decisionId }),
+          ...(receipt.skillWarnings && { skillWarnings: receipt.skillWarnings }) },
       } }],
     });
   }
@@ -653,6 +798,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const before = capacity && !recoverOnly ? await items.routeSnapshot(id) : undefined;
       const pending = before?.item.flow?.pendingEffect;
       const intended = before?.item.flow?.replacement;
+      if (before && launchEffect(pending) && !await validateLaunch(before.item, pending)) return;
       const prepare = before && pending?.type === "start-stage" && (!pending.started || intended?.state === "pending")
         && (before.launch?.effectId !== pending.id || before.launch.visit !== pending.visit || before.launch.successorRunId !== intended?.successorRunId);
       const ref = prepare ? stageTeamRef(selected, pending) : undefined;
@@ -677,6 +823,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
           || isHeldForOwner(flow.awaiting) || !launchEffect(effect) || flow.visit !== effect.visit || (effect.started && !intent)
           || (intent && (effect.type !== "start-stage" || intent.visit !== flow.visit || intent.state !== "pending" || !replacement
             || (intent.predecessorRunId && replacement.runs.get(intent.predecessorRunId)?.stop)))) return;
+        if (!await validateLaunch(item, effect)) return;
         const successorRunId = intent?.successorRunId;
         const recovering = launch?.effectId === effect.id && launch.visit === effect.visit && launch.successorRunId === successorRunId;
         const at = now.toISOString();
@@ -756,6 +903,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
         return;
       }
       const { effect, intent } = reservation;
+      if (!await validateLaunch(reservation.item, effect)) return;
       const known = "admittedReceipt" in reservation && reservation.admittedReceipt
         ? { status: "accepted" as const, receipt: reservation.admittedReceipt }
         : reservation.recovering ? await lookup?.(reservation) ?? { status: "indeterminate" as const } : { status: "not-accepted" as const };
@@ -792,6 +940,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
             }
           }
           try {
+            if (!await validateLaunch(reservation.item, reservation.effect)) return;
             receipt = await start(reservation);
           } catch (error) {
             if (error instanceof CommandStartDeferred && "launchRevision" in reservation && effect.type !== "start-stage") {
@@ -911,7 +1060,36 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
     // Command polling can close its terminal. Defer that and other graph-driven work until the current visit is valid.
     const stage = flow.pendingEffect.type === "start-stage" && flow.pendingEffect.started;
     if (!stage && !currentBlock(selected, flow)) return null;
-    return observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    const effect = flow.pendingEffect;
+    if (driver && effect.type === "ask-decision") {
+      const completed = answers.get(effect.id);
+      if (completed) {
+        answers.delete(effect.id);
+        return completed;
+      }
+      if (completed === undefined) {
+        if (decisionBinding(selected, flow, effect.question.point) !== effect.binding
+          && resolvePoint(effect.question.point, selected.settings).mode !== "off") {
+          return { type: "decision", by: "fallback", answer: null, visit: effect.visit, detail: "Decision settings changed." } as const;
+        }
+        answers.set(effect.id, null);
+        // The persisted effect owns recovery. Never wait for a model on the engine tick.
+        void driver.answer(active.item, active.revision, selected, effect).then(answer => answers.set(effect.id, answer));
+      }
+      return null;
+    }
+    const signal = await observe(active.item, stage ? interpretVisit(selected, flow) : selected, active.launch);
+    if (!driver || !signal || !["decision", "exit-result", "command-result", "exit-command-result"].includes(signal.type)) return signal;
+    const receipt = active.launch?.receipt;
+    const executionId = receipt?.kind === "command" ? receipt.handle.context?.invocationId : undefined;
+    if (signal.type === "exit-command-result") {
+      const prepared = await driver.prepare(active.item, selected, { ...signal, type: "command-result" }, executionId);
+      return prepared.type === "ask-decision" ? prepared : signal;
+    }
+    if (signal.type === "decision" || signal.type === "exit-result" || signal.type === "command-result") {
+      return driver.prepare(active.item, selected, signal, executionId);
+    }
+    return signal;
   }
 
   function recoverOwnerFence({ flow }: WorkItem) {
@@ -1120,6 +1298,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
 
   return {
     handle, answerOwner, resume, recover, observeItem, runTickHooks, consumeRecovery,
+    validateLaunch, replayUiHandoff, attachUi(checks: NonNullable<typeof ui>) { ui = checks; },
     tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);

@@ -538,6 +538,8 @@ export class Store {
   }
 
   decisionArchiveBlocked?: (run: Run) => Promise<boolean>;
+  roleDecisionLive?: (run: Run) => Promise<boolean>;
+  stuckDecision?: import("./stuck-decision").StuckDecision;
 
   /** Move closed runs past the newest 80 eligible runs. Kept runs do not consume those slots. */
   async archiveEnded(_now: string, keep?: (run: Run) => boolean): Promise<void> {

@@ -50,7 +50,7 @@ export const ITEM_AWAITING_CODES = [
   "no-rule", "no-project", "unknown-workstream", "invalid-flow", "unknown-block", "gate-waiting",
   "rework-limit", "gate-timeout", "stage-time", "lead-never-started", "flow-problems", "command-stopped",
   "handoff-capacity-cycle", "decision-sent-to-you", "approval-missing", "paused", "stage-run", "exit-check", "command", "checks",
-  "decision-held",
+  "decision-held", "duplicate-suspected",
   "handoff-capacity",
   "out-of-credits", "agent-off", "stalled", "skill-missing", "ui-check-waiting",
 ] as const;
@@ -110,12 +110,23 @@ const restartCauseSchema = z.enum(["limit", "agent-off", "retry"]);
 const replacementSchema = z.strictObject({
   id, visit: id, predecessorLeadId: id, predecessorRunId: id.nullable(), successorRunId: id,
   cause: restartCauseSchema, origin: z.enum(["auto", "owner-retry"]), to: modelRefSchema,
+  decisionId: id.optional(),
   state: z.enum(["pending", "failed"]), waitingSince: id.optional(), at: id,
 });
 export type ReplacementIntent = z.infer<typeof replacementSchema>;
 export type RestartCause = z.infer<typeof restartCauseSchema>;
 
 const effectIdentity = { id, visit: id, started: z.literal(true).optional() };
+const engineQuestion = z.discriminatedUnion("point", [
+  z.strictObject({ point: z.literal("plancheck"), plans: z.array(id).min(2) }),
+  z.strictObject({ point: z.literal("docscheck"), baseRevision: id, headRevision: id, files: z.array(id), diff: z.string().max(4000) }),
+  z.strictObject({ point: z.literal("exit"), runId: id, taskStatuses: z.string(), outcome: id }),
+  z.strictObject({ point: z.literal("cmdcheck"), command: id, executionId: id, exitCode: z.int().nullable(),
+    duration: z.number().nonnegative(), outputTail: z.string().max(4000).optional(), exit: z.boolean(),
+    original: z.enum(["pass", "fail", "unclear"]) }),
+]);
+export type EngineQuestion = z.infer<typeof engineQuestion>;
+
 const pendingEffectSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...effectIdentity, type: z.literal("start-stage"), ...qualifiedBlockSchema.shape, round: count, note: z.string(),
     model: modelRefSchema.optional(), cause: restartCauseSchema.optional() }),
@@ -124,6 +135,7 @@ const pendingEffectSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...effectIdentity, type: z.literal("run-command"), command: id, line: id, source: z.enum(["named", "inline"]),
     mode: z.enum(["check", "run"]), onFail: z.enum(["stop", "warn"]), timeoutMin: z.int().positive() }),
   z.strictObject({ ...effectIdentity, type: z.literal("decide") }),
+  z.strictObject({ ...effectIdentity, type: z.literal("ask-decision"), question: engineQuestion, binding: id }),
   z.strictObject({ ...effectIdentity, type: z.literal("park") }),
 ]);
 export type PendingEngineEffect = z.infer<typeof pendingEffectSchema>;
@@ -133,6 +145,10 @@ const gateOutcomeSchema = z.strictObject({
 });
 
 export const itemFlowSchema = z.strictObject({
+  uiSource: z.strictObject({ runId: id, visit: id, sources: z.array(z.strictObject({
+    taskId: id, check: z.int().positive(), resolutionGeneration: z.int().nonnegative(),
+  })).min(1) }).optional(),
+  uiGrant: z.strictObject({ runId: id, visit: id, operationId: id, consumer: id, destination: id, effectId: id }).optional(),
   workstream: blockId.nullable(),
   block: blockId.nullable(),
   seq: count,

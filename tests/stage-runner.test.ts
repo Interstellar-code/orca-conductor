@@ -82,6 +82,20 @@ function setup(leadAgent?: string) {
   return { runner, adapter, cli, launch, prompts };
 }
 
+it("refuses a stale UI handoff at final launch and again during recovery", async () => {
+  const input = await request("qa");
+  input.item.flow!.uiGrant = { runId: "source", operationId: "grant", visit: at, destination: input.effect.visit,
+    effectId: input.effect.id, consumer: "qa" };
+  const { adapter, launch } = setup();
+  const validateLaunch = vi.fn(async () => false).mockResolvedValueOnce(true);
+  const runner = new StageRunner({ adapter, store, clock: () => at, readHead: async () => "a".repeat(40), validateLaunch });
+  await expect(runner.start(input)).rejects.toThrow("UI release");
+  await expect(runner.lookup(input)).rejects.toThrow("UI release");
+  await expect(runner.start(input)).rejects.toThrow("UI release");
+  expect(validateLaunch).toHaveBeenCalledTimes(4);
+  expect(launch).not.toHaveBeenCalled();
+});
+
 it.each(["approved", "skipped"] as const)("persists exact %s Plan authority and the imported board before starting the Build lead", async (decision) => {
   const { adapter, cli, launch, prompts } = setup();
   const input = await request("build");

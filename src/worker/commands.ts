@@ -3,6 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { commandTimedOut, commandVerdict, parseMarker, wrapLine, type CommandResult } from "../shared/command-block";
+import { questionScrubber } from "../shared/decide-question";
 import { resolveCommand, type FactoryCommand } from "../shared/factory-settings";
 import { CommandLaunchRejected, type OrcaAdapter } from "./adapter";
 import { resultTarget, type CommandResultFiles } from "./command-result-file";
@@ -103,6 +104,7 @@ export type RecoveryBinding = z.infer<typeof recoveryBindingSchema>;
 export const commandObservationSchema = z.strictObject({
   exitCode: z.int().nullable(), timedOut: z.boolean(), durationMs: z.number().nonnegative(), completedAt: z.iso.datetime(),
   fileVerdict: z.enum(["pass", "fail", "unclear"]).optional(), summary: z.string().max(2000).optional(),
+  outputTail: z.string().max(4000).optional(),
 });
 export const recoveryOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("terminated"), finalEvidenceAbsent: z.literal(true) }),
@@ -242,6 +244,7 @@ export class CommandRunner {
     let line: string;
     let title: string;
     let timeoutMinutes: number;
+    let markOutput = context?.trigger === "uitest";
     let resultLocator: CommandHandle["resultLocator"];
     const config = recovery || (commandId !== undefined && !input.checked) ? await readFactorySettings(projectRoot) : undefined;
     if (config && !config.ok) throw new CommandRefused(config.error.code, commandId ?? "", config.error.message);
@@ -278,6 +281,8 @@ export class CommandRunner {
         }
       }
       ({ line, name: title, timeoutMinutes } = command);
+      if ((context?.trigger === "block" || context?.trigger === "exit") && command.judge && command.judge !== "exit"
+        && config?.ok && config.settings.jev?.enabled && config.settings.jev.model !== "rules") markOutput = true;
     }
     if (recovery) {
       if (!context || !config?.ok || input.checked || (commandId !== undefined && commandId !== context.commandId)) {
@@ -296,7 +301,7 @@ export class CommandRunner {
       return recovery.launch(prepared);
     }
     const token = transaction?.token ?? randomUUID();
-    const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"), context?.trigger === "uitest");
+    const wrapped = wrapLine(line, token, resultLocator && join(resultLocator.base, ...resultLocator.segments, "result.json"), markOutput);
     if (transaction) await transaction.dispatch();
     else if (context && context.trigger !== "manual") await this.hooks.dispatch?.(context).catch(preparationFailed);
     const verify = context && resultLocator ? () => this.files!.verify(context, resultLocator) : undefined;
@@ -315,13 +320,13 @@ export class CommandRunner {
   }
 
   /** A null result means the command is still running. No timer is created here. */
-  async poll(handle: CommandHandle, close = true): Promise<CommandResult | null> {
+  async poll(handle: CommandHandle, close = true, captureOutput = false): Promise<CommandResult | null> {
     const { context } = handle;
     const known = this.completed.get(handle);
     if (known) return known;
     const saved = context && (this.pending.get(context.invocationId) ?? await this.hooks.observation?.(context, handle));
     if (saved && "terminated" in saved) return saved.terminated;
-    const result = saved ?? await this.observe(handle);
+    const result = saved ?? await this.observe(handle, captureOutput);
     if (!result) return null;
     if (context && this.hooks.onFinished) {
       result.completedAt ??= new Date(handle.startedAt + result.durationMs).toISOString();
@@ -335,7 +340,7 @@ export class CommandRunner {
     return result;
   }
 
-  private async observe(handle: CommandHandle): Promise<CommandResult | null> {
+  private async observe(handle: CommandHandle, captureOutput: boolean): Promise<CommandResult | null> {
     const { terminalId, token, startedAt, timeoutMinutes } = handle;
     let result: CommandResult;
     try {
@@ -350,6 +355,14 @@ export class CommandRunner {
       const timedOut = exitCode === null && alive && commandTimedOut(durationMs, timeoutMinutes);
       if (exitCode === null && alive && !timedOut) return null;
       result = { exitCode, timedOut, durationMs };
+      if (captureOutput && lines && (handle.context?.trigger === "block" || handle.context?.trigger === "exit")) {
+        const start = lines.findIndex(line => line.trim() === `[conductor:cmd:${token}] started`);
+        if (start >= 0) {
+          const marker = lines.findIndex(line => line.startsWith(`[conductor:cmd:${token}] exit `));
+          const output = lines.slice(start + 1, marker < 0 ? undefined : marker).join("\n").trimEnd();
+          if (output) result.outputTail = questionScrubber("")(output).slice(-4000);
+        }
+      }
     } catch (error) {
       // A live terminal that cannot be read right now is still running its command: leave it for the next poll.
       // Past the time limit nothing more can be learned from it, so it is closed like any other timed-out command.

@@ -1,4 +1,5 @@
 export interface CommandResult {
+  outputTail?: string;
   exitCode: number | null;
   timedOut: boolean;
   durationMs: number;

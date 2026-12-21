@@ -38,6 +38,12 @@ const publication = {
   answer: z.string().max(300).nullable(), answerText: id.max(300), score: z.number().min(0).max(1).nullable(),
   note: z.string().max(300).nullable(), outcome: z.enum(["decided", "advice", "sent-to-you", "no-answer"]),
   effect, revision, commitSequence: revision, at: timestamp, latencyMs: z.number().nonnegative().nullable(),
+  // Older receipts predate decision-point integration. Never infer these from today's settings.
+  mode: z.enum(["decide", "advise"]).optional(),
+  threshold: z.number().min(0).max(1).optional(),
+  fallback: z.enum(["send-to-owner", "team-lead", "escalate", "hold"]).nullable().optional(),
+  reason: z.enum(["not-askable", "off", "not-connected", "no-key", "no-input", "keychain",
+    "timeout", "unreachable", "refused", "rate-limited", "invalid-answer"]).optional(),
 };
 
 // Sequence is assigned by the durable subject transition, never by the log publisher.
@@ -115,8 +121,13 @@ export interface UndoVerdict {
   preview: { stopsRun: string | null; laterBlocks: number } | null;
 }
 
-function final(reason: keyof typeof refusals): UndoVerdict {
-  return { state: "final", reason, message: refusals[reason], until: null, preview: null };
+function final(reason: keyof typeof refusals) {
+  return { state: "final", reason, message: refusals[reason], until: null, preview: null } as const;
+}
+
+export function downstreamReleaseVerdict(row: DecisionRecord | AppliedReceipt, releases: UndoFacts["releases"]) {
+  return row.point === "uicheck" && row.outcome === "decided" && releases.some(({ source }) => source.runId === row.runId
+    && source.taskId === row.taskId && row.check !== null && source.check >= row.check) ? final("downstream-released") : null;
 }
 
 function supersedes(row: DecisionRecord, other: DecisionRecord | AppliedReceipt): boolean {
@@ -134,7 +145,9 @@ export function undoVerdict(row: DecisionRecord, facts: UndoFacts, now: number):
     ...closed, state: "done", message: row.undo?.cleanupPending
       ? `Decision undone. Run cleanup is pending. ${row.undo.cleanupPending.failures.join(" ")}` : "Already undone.",
   };
-  if (row.outcome !== "decided" || row.effect.kind === "none") return { ...closed, state: "none", message: null };
+  if (row.outcome !== "decided" || row.effect.kind === "none" || row.point === "dupe" && row.answer === "none") {
+    return { ...closed, state: "none", message: null };
+  }
   if (facts.pending || row.undo?.state === "doing") return {
     ...closed, state: "pending-not-reopened", message: row.point === "uicheck"
       ? "Undo pending: waiting for the tester to stop. The check has not reopened."
@@ -142,8 +155,8 @@ export function undoVerdict(row: DecisionRecord, facts: UndoFacts, now: number):
         ? "Undo pending: waiting for the run to stop." : "Undo pending: waiting for the decision to reopen.",
   };
   if (facts.retired) return final("gone");
-  if (row.point === "uicheck" && facts.releases.some(({ source }) => source.runId === row.runId
-    && source.taskId === row.taskId && row.check !== null && source.check >= row.check)) return final("downstream-released");
+  const released = downstreamReleaseVerdict(row, facts.releases);
+  if (released) return released;
   if (facts.gone) return final("gone");
   if (facts.shipped) return final("shipped");
   if (facts.passedGate) return final("passed-gate");

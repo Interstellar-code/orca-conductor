@@ -8,9 +8,10 @@ import { mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, undoVerdict, UNDO_WINDOW_MS,
+  appliedReceiptSchema, countsFor, decisionRecordSchema, decisionText, downstreamReleaseVerdict, undoVerdict, UNDO_WINDOW_MS,
   type AppliedReceipt, type DecisionRecord, type UndoFacts,
 } from "../shared/decision-log";
+import { cardDecisionKey, routingVisitMatches } from "./decision-effects";
 import { buildJevRequest } from "../shared/jev";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { AppendFactoryEventInput } from "../shared/work-items";
@@ -29,14 +30,21 @@ export interface DecisionEvent extends AppendFactoryEventInput {
   kind: "decision";
   actor: "jev";
   action: typeof actions[AppliedReceipt["outcome"]];
-  data: Pick<AppliedReceipt, "decisionId" | "point" | "question" | "answer" | "score" | "outcome" | "pointLabel" | "answerText" | "revision">;
+  data: Pick<AppliedReceipt, "decisionId" | "point" | "question" | "answer" | "score" | "outcome" | "pointLabel" | "answerText" | "revision">
+    & Partial<Pick<Required<AppliedReceipt>, "mode" | "threshold" | "fallback" | "reason">>;
 }
 
 function decisionEvent(receipt: AppliedReceipt): DecisionEvent {
   const { projectId, itemId, runId, decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision } = receipt;
   return {
     projectId, itemId, runId, kind: "decision", actor: "jev", action: actions[outcome], text: `${pointLabel}: ${answerText}`,
-    data: { decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision },
+    data: {
+      decisionId, point, question, answer, score, outcome, pointLabel, answerText, revision,
+      ...(receipt.mode && { mode: receipt.mode }),
+      ...(receipt.threshold !== undefined && { threshold: receipt.threshold }),
+      ...(receipt.fallback !== undefined && { fallback: receipt.fallback }),
+      ...(receipt.reason && { reason: receipt.reason }),
+    },
   };
 }
 
@@ -230,16 +238,31 @@ function retain(records: DecisionRecord[], pending: ReadonlySet<string>, now: nu
   });
 }
 
+function uiReleases(run: Run) {
+  return run.uiLedger?.resolutions.filter(r => r.release).map(r => ({
+    source: { runId: run.id, taskId: r.taskId, check: r.check },
+  })) ?? [];
+}
+
+function samePublication(row: DecisionRecord, receipt: AppliedReceipt) {
+  const { id, eventId, undo, ...stored } = row;
+  const { decisionId, ...payload } = receipt;
+  return id === decisionId && isDeepStrictEqual(stored, payload);
+}
+
 export function createDecisionLog(deps: DecisionLogDeps) {
   const { stateRoot, clock, writer, onChange, runStore } = deps;
 
-  async function pendingFor(projectId: string) {
+  async function pendingFor(projectId: string, lookupId?: string) {
     const external = await deps.receipts?.pending(projectId) ?? [];
     if (!runStore) return external;
     const pending = [...external];
     for (const run of runStore.allRuns()) {
       if (run.projectId !== projectId || !run.decisionReceipts) continue;
       for (const receipt of run.decisionReceipts) {
+        // Global lookup must detect collisions, not depend on unrelated projects' other receipts.
+        // Admission reads the entire selected project's outbox again under its transition lock.
+        if (lookupId && receipt.decisionId !== lookupId) continue;
         if (receipt.runId !== run.id || receipt.projectId !== projectId) throw new Error("unreadable");
         pending.push(receipt);
       }
@@ -293,8 +316,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
           const { decisionId: id, ...payload } = receipt;
           const prior = existing.get(id);
           if (prior) {
-            const { id: _, eventId, undo, ...stored } = prior;
-            if (!isDeepStrictEqual(stored, payload)) throw new Error("conflicting receipt");
+            if (!samePublication(prior, receipt)) throw new Error("conflicting receipt");
           } else {
             const event = await writer.recordOnce(id, decisionEvent(receipt), receipt.at);
             if (typeof event?.id !== "string" || !event.id.trim()) throw new Error("missing decision event");
@@ -413,13 +435,18 @@ export function createDecisionLog(deps: DecisionLogDeps) {
       const reopenedAt = resolution?.undoneAt ?? row.undo?.undoneAt ?? null;
       const since = Date.parse(row.at);
       const after = (index: Map<string, number>) => !!item && (index.get(item.id) ?? -Infinity) > since;
+      const routing = row.effect.kind === "route" || row.effect.kind === "dupe" ? row.effect : null;
+      const started = routing?.startedRunId ? runStore?.get(routing.startedRunId) : undefined;
+      const routeChanged = routing && item && !row.undo && (!routingVisitMatches(item, routing, started)
+        || started && started.status !== "active"
+        || (routing.kind === "route" ? item.route?.decisionId !== row.id : item.duplicate?.decisionId !== row.id || !!item.duplicate.review));
       facts.set(row, {
-        gone: (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
+        gone: !!routeChanged || (!!row.itemId && !item) || (row.point === "uicheck" && (!resolution || !run?.tasks.some(t => t.id === row.taskId))),
         passedGate: !!item && (after(approvals)
           || (item.flow?.gateOutcome?.decision === "approved" && Date.parse(item.flow.gateOutcome.visit) > since)),
         shipped: item?.status === "shipped" || item?.status === "ended" || after(shipments),
         pending: ledger?.undo?.decisionId === row.id, retired, reopenedAt, decisions: standing,
-        releases: ledger?.resolutions.filter(r => r.release).map(r => ({ source: { runId: run!.id, taskId: r.taskId, check: r.check } })) ?? [],
+        releases: ledger && run ? uiReleases(run) : [],
       });
       if (!retired && !reopenedAt && row.outcome === "decided" && row.undo?.state !== "done") standing.push(row);
     }
@@ -466,6 +493,10 @@ export function createDecisionLog(deps: DecisionLogDeps) {
   async function undoFor(decisionId: string) {
     const target = await uniqueRecord(decisionId);
     if (!target) return null;
+    if ("decisionId" in target) {
+      const verdict = pendingRelease(target);
+      return verdict ? { decisionId, revision: target.revision, state: verdict.state, reason: verdict.reason, message: verdict.message } : null;
+    }
     const { records, facts } = await snapshot(target.projectId, decisionId);
     const row = records.find(r => r.id === decisionId);
     return row ? activity(row, facts.get(row)!, clock()) : null;
@@ -496,6 +527,7 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     if (!config || (point === "uicheck") !== ("runId" in target)) return null;
     let since: string;
     let generation: number | undefined;
+    let cardId: string | undefined;
     if ("runId" in target) {
       const run = deps.store?.get(target.runId);
       const task = run?.tasks.find(t => t.id === target.taskId);
@@ -504,18 +536,22 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         || !hold || hold.state !== "waiting" || hold.check !== target.check || hold.undoneResolution
         || (target.itemId && target.itemId !== run.itemId)) return null;
       since = hold.since;
-      generation = hold.resolutionGeneration;
+      generation = hold.resolutionGeneration + 1;
+      if (run.uiLedger?.undo || run.uiLedger?.attempts.some(row => row.taskId === target.taskId && row.check === target.check && row.retired)
+        || run.uiLedger?.resolutions.some(row => row.taskId === target.taskId && (row.check > target.check
+          || row.check === target.check && row.resolutionGeneration > hold.resolutionGeneration))) return null;
     } else {
       const item = await deps.items?.get(target.itemId);
       const waiting = item?.flow?.awaiting;
       if (!item || item.projectId !== projectId || item.status === "shipped" || item.status === "ended"
         || item.flow?.takenOver || !waiting || (waiting.point && waiting.point !== point)) return null;
       since = waiting.at;
+      if (item.flow?.visit) cardId = `${point}:${cardDecisionKey(item.id, item.flow.visit, since)}`;
     }
     const row = (await load(projectId, path(projectId))).find(r => r.point === point && r.answer !== null && r.score !== null
       && (r.outcome === "advice" || r.outcome === "sent-to-you") && Date.parse(r.at) >= Date.parse(since)
       && ("runId" in target ? r.runId === target.runId && r.taskId === target.taskId && r.check === target.check
-        && r.resolutionGeneration === generation : r.itemId === target.itemId));
+          && r.resolutionGeneration === generation : r.itemId === target.itemId && (!r.id.startsWith(`${point}:card:`) || r.id === cardId)));
     if (!row || row.answer === null || row.score === null) return null;
     const { answer, score, note, eventId } = row;
     const text = row.outcome === "advice" ? row.answerText
@@ -711,7 +747,8 @@ export function createDecisionLog(deps: DecisionLogDeps) {
         const current = records.find(r => r.id === row.id);
         if (!current || !isDeepStrictEqual(current.undo, intent)) throw new Error("Undo intent changed.");
         const proof = facts.get(current)!;
-        const run = row.runId ? runStore?.get(row.runId) : undefined;
+        const subjectId = effect.kind === "route" || effect.kind === "dupe" ? effect.startedRunId : row.runId;
+        const run = subjectId ? runStore?.get(subjectId) : undefined;
         let reopenedAt = proof.reopenedAt;
         if (!reopenedAt) {
           if (proof.gone || proof.shipped || proof.passedGate || proof.retired
@@ -755,16 +792,28 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     return cleanupResult(row, worktreePath);
   }
 
+  // An unpublished receipt can prove a permanent refusal, never authorize an Undo.
+  function pendingRelease(receipt: AppliedReceipt) {
+    if (receipt.point !== "uicheck" || !receipt.runId) return null;
+    const run = (runStore ?? deps.store)?.get(receipt.runId);
+    if (!run || run.projectId !== receipt.projectId || (run.itemId ?? null) !== receipt.itemId) return null;
+    return downstreamReleaseVerdict(receipt, uiReleases(run));
+  }
+
   async function uniqueRecord(decisionId: string) {
-    let found: DecisionRecord | undefined;
+    let found: DecisionRecord | AppliedReceipt | undefined;
     let incomplete = false;
     for (const projectId of await projectIds()) {
+      // Read the outbox first. Publication may leave the same decision in both stores.
+      const pending = (await pendingFor(projectId, decisionId)).filter(r => r.decisionId === decisionId);
       const records = await readable(projectId, () => load(projectId, path(projectId)), true);
       if (!records) incomplete = true;
       const row = records?.find(r => r.id === decisionId);
-      if (!row) continue;
-      if (found) throw new Error("unreadable");
-      found = row;
+      if (!row && !pending.length) continue;
+      if (found || pending.length > 1 || !records) throw new Error("unreadable");
+      const receipt = pending.length ? safeReceipt(pending[0], projectId) : undefined;
+      if (row && receipt && !samePublication(row, receipt)) throw new Error("unreadable");
+      found = row ?? receipt;
     }
     if (!found && incomplete) throw new Error("unreadable");
     return found;
@@ -776,6 +825,10 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     try {
       const row = known ?? await uniqueRecord(decisionId);
       if (!row || (projectId && row.projectId !== projectId)) return gone;
+      if ("decisionId" in row) {
+        const verdict = pendingRelease(row);
+        return verdict ? { kind: "final", reason: verdict.reason, message: verdict.message } : gone;
+      }
       const key = JSON.stringify([row.projectId, decisionId]);
       const running = active.get(key);
       if (running) return running.operationId === operationId ? await running.result : busy;
@@ -838,7 +891,8 @@ export function createDecisionLog(deps: DecisionLogDeps) {
     },
     async target(decisionId: string) {
       const row = await uniqueRecord(decisionId);
-      return row ? { projectId: row.projectId, revision: row.revision, pointLabel: row.pointLabel } : null;
+      if (!row || ("decisionId" in row && !pendingRelease(row))) return null;
+      return { projectId: row.projectId, revision: row.revision, pointLabel: row.pointLabel };
     },
     resume, undo: (input: UndoInput, projectId?: string) => undo(input, undefined, projectId),
     attachUi(port: NonNullable<DecisionLogDeps["ui"]>) { ui = port; },

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { isWorkItemId } from "../shared/factory-ids";
+import { appliedReceiptSchema, type AppliedReceipt } from "../shared/decision-log";
 import { isHeldForOwner, itemFlowSchema, modelRefSchema, normalizeItemFlow, type ItemFlow } from "../shared/item-flow";
 import { validateFactoryPaths, workItemFile, workLockDir } from "../shared/paths";
 import type { RouteOutcome } from "../shared/routing";
@@ -39,10 +40,11 @@ const outcomeSchema = z.discriminatedUnion("outcome", [
 const auditSchema = z.strictObject({
   kind: z.literal("conductor"), action: z.enum(["routed", "needs-route", "escalated"]),
   text: id, meta: id, itemId: id, projectId: id.nullable(), actor: z.enum(["conductor", "user"]),
-  data: z.strictObject({ code: routeCode }).nullable(),
+  data: z.strictObject({ code: routeCode.optional(), decisionId: id.optional() }).nullable(),
 });
 const routeSchema = z.strictObject({
   operation: operationSchema, outcome: outcomeSchema, event: auditSchema,
+  decisionId: id.optional(),
   at: z.string().refine(isTimestamp), auditKey: id,
 });
 const receiptSchema = z.looseObject({
@@ -97,6 +99,7 @@ const leadLimitedSchema = z.strictObject({
   type: z.literal("lead-limited"), leadId: id, runId: id.nullable(), visit: id,
   effectId: id.optional(), successorRunId: id.optional(), from: modelRefSchema, to: modelRefSchema.nullable(),
   hold: z.boolean(), reason: id, at: z.string().refine(isTimestamp),
+  decision: appliedReceiptSchema.optional(),
 });
 export type LeadLimited = z.infer<typeof leadLimitedSchema>;
 
@@ -119,6 +122,9 @@ export interface FlowCommit {
   closeNote?: string;
   openVisit?: Omit<SetWorkItemStageInput, "status">;
   events?: readonly PendingFlowEvent[];
+  decision?: AppliedReceipt;
+  route?: WorkItem["route"] | null;
+  duplicate?: WorkItem["duplicate"] | null;
   launch?: FlowLaunch;
   cancelCommandLaunch?: Pick<FlowLaunch, "effectId" | "visit" | "at">;
   attachRunId?: string | null;
@@ -144,10 +150,21 @@ class PendingGateActionError extends Error {
 const commandAckSchema = z.strictObject({ projectId: id, itemId: id, effectId: id, visit: id, commandId: id, invocationId: id });
 export type CommandAcknowledgment = z.infer<typeof commandAckSchema>;
 
+const uiTransition = z.strictObject({
+  operationId: id, runId: id, consumer: id, visit: id, sourceVisit: id, revision: ordinal, at: gateAt,
+  status: z.enum(WORK_ITEM_STATUSES), flow: itemFlowSchema, decision: appliedReceiptSchema.optional(),
+  openVisit: gateIntentSchema.shape.outcome.shape.openVisit, closeNote: z.string().optional(), events: z.array(flowEventSchema),
+  attachRunId: id.optional(),
+});
+
 const itemRecordSchema = z.looseObject({
   recordVersion: z.literal(1), item: z.unknown(), revision: ordinal,
   receipts: z.record(id, receiptSchema),
   flowOutbox: z.array(flowEventSchema).optional(),
+  decisionReceipts: z.array(appliedReceiptSchema).optional(),
+  decisionSnapshots: z.record(id, itemFlowSchema).optional(),
+  uiTransition: uiTransition.optional(),
+  uiStage: z.strictObject({ flow: itemFlowSchema, launch: flowLaunchSchema, runId: id }).optional(),
   commandAcks: z.array(commandAckSchema).optional(),
   recoveryAcks: z.array(recoveryAckSchema).optional(),
   flowLaunch: flowLaunchSchema.optional(),
@@ -158,9 +175,10 @@ const itemRecordSchema = z.looseObject({
 });
 type ItemRecord = z.infer<typeof itemRecordSchema> & { item: WorkItem };
 export type RouteReceipt = z.infer<typeof routeSchema> & { acknowledged: boolean; visitOrdinal: number | null };
-export type RouteDecision =
+export type RouteDecision = (
   | { outcome: Extract<RouteOutcome, { outcome: "routed" }>; stage: string }
-  | { outcome: Exclude<RouteOutcome, { outcome: "routed" }> };
+  | { outcome: Exclude<RouteOutcome, { outcome: "routed" }> }
+) & { decision?: AppliedReceipt; route?: WorkItem["route"] };
 
 export type ReopenResult = { ok: true; item: WorkItem }
   | { ok: false; reason: "item-gone" | "item-damaged" | "item-moved" | "item-shipped" | "run-gone" | "busy" | "gate-pending" };
@@ -334,6 +352,68 @@ export class WorkItems {
       ...(record.gateActions && { gateActions: record.gateActions, lastGateAction: record.lastGateAction }) };
   }
 
+  async stageUiTransition(id: string, lease: FlowLease, input: z.input<typeof uiTransition>) {
+    if (!holdsFlowLease(lease, workLockDir(this.dir))) throw new Error("UI handoff requires the engine lease.");
+    const record = await this.requireRecord(id);
+    if (record.revision !== input.revision || record.item.flow?.visit !== input.sourceVisit) throw new FlowRevisionMismatchError();
+    record.uiTransition = uiTransition.parse(input);
+    await this.write(record, true);
+  }
+
+  async pendingUiTransition(id: string) {
+    return (await this.requireRecord(id)).uiTransition;
+  }
+
+  async uiStage(id: string, runId: string) {
+    const record = await this.requireRecord(id);
+    if (record.flowLaunch?.receipt?.kind === "stage" && record.item.flow?.awaiting?.runId === runId) {
+      return { flow: record.item.flow, launch: record.flowLaunch, runId };
+    }
+    return record.uiStage?.runId === runId ? record.uiStage : undefined;
+  }
+
+  async decisionSnapshot(id: string, decisionId: string) {
+    return (await this.requireRecord(id)).decisionSnapshots?.[decisionId];
+  }
+
+  async pendingDecisions(projectId: string): Promise<AppliedReceipt[]> {
+    const pending: AppliedReceipt[] = [];
+    for await (const { item, decisionReceipts } of this.records()) {
+      if (item.projectId !== projectId || !decisionReceipts) continue;
+      for (const receipt of decisionReceipts) {
+        if (receipt.itemId !== item.id || receipt.projectId !== projectId) throw new Error("Decision receipt scope mismatch.");
+        pending.push(receipt);
+      }
+    }
+    return pending;
+  }
+
+  /** Card advice is an outbox write, not a new owner-visible card revision. */
+  async saveAdvice(receipt: AppliedReceipt): Promise<boolean> {
+    if (!receipt.itemId || receipt.effect.kind !== "none") throw new Error("Invalid card advice.");
+    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+    try {
+      const record = await this.requireRecord(receipt.itemId);
+      if (record.revision !== receipt.revision || record.item.projectId !== receipt.projectId
+        || record.decisionReceipts?.some(r => r.decisionId === receipt.decisionId)) return false;
+      await this.write({ ...record, decisionReceipts: [...record.decisionReceipts ?? [], receipt] }, true);
+      return true;
+    } finally { await lock.release(); }
+  }
+
+  async completeDecision(projectId: string, decisionId: string) {
+    for await (const { item, decisionReceipts } of this.records()) {
+      if (item.projectId !== projectId || !decisionReceipts?.some(r => r.decisionId === decisionId)) continue;
+      const lock = await acquireWorkLock(this.dir, this.lockOptions);
+      try {
+        const record = await this.requireRecord(item.id);
+        record.decisionReceipts = record.decisionReceipts?.filter(r => r.decisionId !== decisionId);
+        if (!record.decisionReceipts?.length) delete record.decisionReceipts;
+        await this.write(record, true);
+      } finally { await lock.release(); }
+    }
+  }
+
   async *pendingGateActions(): AsyncGenerator<string> {
     for await (const { item, gateIntent } of this.records()) if (gateIntent) yield item.id;
   }
@@ -352,7 +432,7 @@ export class WorkItems {
   }
 
   /** The worker passes only internal intake or verified owner operations. The receipt binds that payload. */
-  async route(id: string, operation: RouteOperation, at: string, decide: (item: WorkItem) => RouteDecision | Promise<RouteDecision>): Promise<RouteReceipt> {
+  async route(id: string, operation: RouteOperation, at: string, decide: (item: WorkItem, revision: number) => RouteDecision | Promise<RouteDecision>): Promise<RouteReceipt> {
     if (!isWorkItemId(id)) throw new Error(`Work item ${id} was not found.`);
     const binding = operationSchema.parse(operation);
     const lock = await acquireWorkLock(this.dir, this.lockOptions);
@@ -372,7 +452,10 @@ export class WorkItems {
         || (binding.origin === "intake" && (item.status === "needs" || item.status === "escalated"))) {
         throw new RouteMutationError("not-routable", "This item is not available for routing.");
       }
-      const decision = await decide(item);
+      if (item.flow?.awaiting?.code === "duplicate-suspected") throw new RouteMutationError("not-routable", "Review the duplicate first.");
+      const decision = await decide(item, record.revision);
+      if (decision.route) item.route = decision.route;
+      if (decision.decision) (record.decisionReceipts ??= []).push(decision.decision);
       const { outcome } = decision;
       if (outcome.outcome === "routed") {
         await assertWorkstreamWriteAdmitted(this.dir, this.lockOptions.stateRoot, { projectId: item.projectId, projectPath: item.projectPath, workstream: outcome.target.workstream });
@@ -402,14 +485,16 @@ export class WorkItems {
         action: outcome.outcome === "needs" ? "needs-route" : outcome.outcome,
         text: outcome.outcome === "routed" ? "Item routed" : outcome.outcome === "needs" ? "Item needs routing" : "Item routing escalated",
         actor: outcome.outcome === "routed" ? (outcome.via === "explicit" ? "user" : "conductor") : (binding.origin === "owner" ? "user" : "conductor"),
-        data: outcome.outcome === "routed" ? null : { code: outcome.code },
+        data: decision.decision ? { decisionId: decision.decision.decisionId, ...(outcome.outcome !== "routed" && { code: outcome.code }) }
+          : outcome.outcome === "routed" ? null : { code: outcome.code },
       };
-      const route = { operation: binding, outcome, event, at, auditKey: `route:${id}:${binding.operationId}` };
+      const route = { operation: binding, outcome, event, at, auditKey: `route:${id}:${binding.operationId}`,
+        ...(decision.decision && { decisionId: decision.decision.decisionId }) };
       receipt = { ...route, visitOrdinal, acknowledged: false };
       record.receipts = { ...record.receipts, [binding.operationId]: { route, visitOrdinal, acknowledged: false } };
       item.updatedAt = at;
       record.revision++;
-      await this.write(record);
+      await this.write(record, !!decision.decision);
     } finally {
       await lock.release();
     }
@@ -780,8 +865,25 @@ export class WorkItems {
             invocationId: context.invocationId, effectId: effect.id, visit: effect.visit });
         }
       }
-      if (commit && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
+      if (commit?.decision) {
+        const receipt = appliedReceiptSchema.parse(commit.decision);
+        (record.decisionReceipts ??= []).push(receipt);
+        if (receipt.outcome === "decided" && item.flow?.pendingEffect?.type === "ask-decision") {
+          (record.decisionSnapshots ??= {})[receipt.decisionId] = item.flow;
+        }
+      }
+      if (commit?.route === null) delete item.route;
+      else if (commit?.route) item.route = commit.route;
+      if (commit?.duplicate === null) delete item.duplicate;
+      else if (commit?.duplicate) item.duplicate = commit.duplicate;
+      if (commit && !commit.decision && commit.route === undefined && commit.duplicate === undefined && !gate && !open && (commit.closeNote === undefined || !visit) && !commit.events?.length && !attach
         && status === item.status && isDeepStrictEqual(normalized, item.flow) && isDeepStrictEqual(nextLaunch, record.flowLaunch)) return false;
+      if (normalized?.uiSource && item.flow?.pendingEffect?.type === "start-stage" && prior?.receipt?.kind === "stage") {
+        record.uiStage = { flow: item.flow, launch: prior, runId: normalized.uiSource.runId };
+      }
+      if (!normalized?.uiSource) delete record.uiStage;
+      if (record.uiTransition && (normalized?.uiGrant?.operationId === record.uiTransition.operationId
+        || normalized?.visit !== record.uiTransition.sourceVisit)) delete record.uiTransition;
       if (nextLaunch) record.flowLaunch = nextLaunch;
       else delete record.flowLaunch;
       if (open || commit?.closeNote !== undefined) closeVisit(item, now, commit?.closeNote);
@@ -802,7 +904,7 @@ export class WorkItems {
         }
       }
       return true;
-    }, !!(commit?.launch?.admissionWait || commit?.launch?.admissionFence || commit?.launch?.receipt));
+    }, !!(commit?.launch?.admissionWait || commit?.launch?.admissionFence || commit?.launch?.receipt || flow?.uiGrant));
   }
 
   private requireRecoveryLease(lease: FlowLease): void {
@@ -932,7 +1034,7 @@ export class WorkItems {
     }
     item.updatedAt = now;
     existing.revision++;
-    await this.write(existing, durable || !!existing.commandAcks?.length);
+    await this.write(existing, durable || !!existing.commandAcks?.length || !!existing.decisionReceipts?.length || !!item.duplicate);
     return { item, changed: true };
   }
 }

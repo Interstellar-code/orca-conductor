@@ -26,6 +26,7 @@ The macOS Software Factory routes manual requests and labelled GitHub issues thr
 | `src/worker/` | Host integration, persistence, lifecycle hooks, dispatch, and command/API handlers; `src/worker/run-command.ts` owns manual run-command lifecycle, `capacity.ts` holds capacity rules and views, `start-hold.ts` handles pause and quiet hours, `stall-watch.ts` watches factory teams, and `src/worker/notify.ts` and `src/worker/digest.ts` handle notifications and digests |
 | `src/worker/evidence.ts`, `src/worker/app-under-test.ts` | Evidence capture, UI-check resolution, retention, and managed app lifecycle |
 | `src/worker/decision-log.ts` | Jev decision history, standing advice, owner Undo and recovery, and the digest section |
+| `src/shared/decide.ts`, `src/worker/ask-decision.ts` | Every decision point asks through `askDecision`; `decide` owns the pure rule, threshold and fallback order. The seam writes nothing. Callers verify the answer is still current, commit the receipt with the subject transition, then publish idempotently. |
 | `src/shared/` | Run transitions, team schema, IPC contracts, flow events, and prompts; `src/shared/uitest.ts` defines UI-testing rules for roles, tester picks, and added capabilities |
 | `src/cli/`, `bin/` | CLI protocol clients and shell launchers for the built bundles |
 | `src/ui/panel/`, `src/ui/team/`, `src/ui/run/` | Panel, team editing, and run-report views |

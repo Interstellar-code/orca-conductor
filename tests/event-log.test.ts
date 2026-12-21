@@ -40,12 +40,12 @@ it("keeps the typed action vocabulary identical to the accepted design", async (
   }
   actions.conductor.push("limit-hit", "limit-cleared", "member-swapped", "stage-restarted", "limit-wait", "limit-resumed", "slot-wait", "quiet-started", "quiet-ended", "notify-failed");
   actions.automation.push("stall-nudged", "digest-built");
-  actions.github.push("comment-failed");
+  actions.github.push("comment-failed", "issue-closed", "close-failed");
   actions.team.push("evidence-added");
   actions.conductor.push("app-started", "app-stopped", "app-failed", "ui-check-waiting", "ui-check-auto-passed", "evidence-deleted");
   actions.decision.push("jev-decided", "jev-advised", "jev-below-threshold", "jev-unavailable", "jev-undone");
   actions.you.push("jev-connected", "jev-disconnected");
-  actions.you.push("ui-check-passed", "ui-check-sent-back");
+  actions.you.push("duplicate-confirmed", "duplicate-rejected", "ui-check-passed", "ui-check-sent-back");
   expect(FACTORY_EVENT_ACTIONS).toEqual(actions);
 });
 

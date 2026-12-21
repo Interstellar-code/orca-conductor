@@ -120,8 +120,11 @@ function gateBeforeDeadlock(run: Run, role: string, options?: GateOptions): Role
   if (start.kind === "condition") {
     const check = run.startChecks?.[key(role)];
     if (check?.state === "pass") return { state: "open" };
+    if (check?.jev?.state === "pending" || check?.jev?.state === "waiting") {
+      return { state: "waiting", on: [], reason: check.detail };
+    }
     if (start.check === "command" && start.command && check?.state !== "unclear") return { state: "checking", command: start.command };
-    const reason = start.check === "jev" ? "Jev is off" : check?.detail || (start.command ? "the command could not decide" : "no command is picked");
+    const reason = check?.detail || (start.check === "jev" ? "Jev is off" : start.command ? "the command could not decide" : "no command is picked");
     return options?.fallback === "hold"
       ? { state: "waiting", on: [], reason: `${reason}; held by Role start fallback` }
       : { state: "lead-decides", reason, text: start.text };
