@@ -9,120 +9,6 @@ var __export = (target5, all) => {
 import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
 import { randomUUID as randomUUID30 } from "node:crypto";
 
-// src/shared/agents.ts
-var SURFACES = ["chat", "terminal"];
-var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
-var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
-var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
-var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
-var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
-function surfaceOf(runtime) {
-  const agent = runtime.agent.trim();
-  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
-  if (runtime.surface === "chat") return "chat";
-  if (!canChat(agent)) return "terminal";
-  return runtime.surface ?? "chat";
-}
-var CHAT_HANDLE_PREFIX = "structured-agent-session-";
-var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
-var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
-function chatHandleFromPaneKey(paneKey) {
-  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
-  const at3 = paneKey.indexOf(":");
-  return at3 < 0 ? paneKey : paneKey.slice(0, at3);
-}
-var CLI_MODEL_FLAGS = {
-  pi: { model: "--model", effort: "--thinking" }
-};
-function cliModelArgs(agent, model, effort) {
-  const flags2 = CLI_MODEL_FLAGS[agent.trim()];
-  if (!flags2 || !model) return null;
-  return [flags2.model, model, ...effort && flags2.effort ? [flags2.effort, effort] : []];
-}
-var FULL_ACCESS_ARGS = {
-  claude: "--dangerously-skip-permissions",
-  codebuddy: "--dangerously-skip-permissions",
-  codex: "--dangerously-bypass-approvals-and-sandbox",
-  gemini: "--yolo",
-  cursor: "--yolo",
-  kimi: "--auto",
-  opencode: "--auto",
-  antigravity: "--dangerously-skip-permissions",
-  zcode: "--mode yolo",
-  "qwen-code": "--approval-mode yolo",
-  droid: "--auto high",
-  grok: "--permission-mode bypassPermissions",
-  kiro: "--trust-all-tools",
-  hermes: "--yolo",
-  copilot: "--yolo"
-};
-var AUTO_ARGS = {
-  claude: "--permission-mode auto",
-  codex: "--approve-for-me"
-};
-var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
-var indexOfRun = (words, run, text3) => words.findIndex((_, at3) => run.every((word, k) => at3 + k < words.length && text3(words[at3 + k]) === word));
-var PLAIN = { text: (word) => word, make: (text3) => text3 };
-function withFullAccess(agent, words, before, kind2 = PLAIN) {
-  const full = FULL_ACCESS_ARGS[agent.trim()];
-  if (!full) return { words: [...words], added: 0 };
-  const yolo = wordsOf(full);
-  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
-  let next = [...words];
-  let at3 = before;
-  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
-  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
-  if (autoAt > 0) {
-    next.splice(autoAt, auto.length);
-    if (autoAt < at3) at3 -= auto.length;
-  }
-  next = [...next.slice(0, at3), ...yolo.map(kind2.make), ...next.slice(at3)];
-  return { words: next, added: next.length - words.length };
-}
-function parsePiModels(output2) {
-  const models = [];
-  for (const line of output2.split("\n")) {
-    const columns = line.trim().split(/\s{2,}/);
-    if (columns.length < 2 || columns[0] === "provider") continue;
-    const [provider, model] = columns;
-    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
-    models.push(`${provider}/${model}`);
-  }
-  return [...new Set(models)];
-}
-function parseOmpModels(output2) {
-  let catalog2;
-  try {
-    catalog2 = JSON.parse(output2);
-  } catch {
-    return null;
-  }
-  const rows = catalog2?.models;
-  if (!Array.isArray(rows)) return null;
-  const selectors = /* @__PURE__ */ new Set();
-  for (const row3 of rows) {
-    const selector3 = row3?.selector;
-    if (typeof selector3 === "string" && selector3.trim()) selectors.add(selector3.trim());
-  }
-  return [...selectors];
-}
-function resolvePiModel(model, known) {
-  const wanted = model.trim();
-  if (!known.length) return { ok: true, model: wanted };
-  const lower = wanted.toLowerCase();
-  const exact = known.find((entry) => entry.toLowerCase() === lower);
-  if (exact) return { ok: true, model: exact };
-  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
-  if (byId.length === 1) return { ok: true, model: byId[0] };
-  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
-  if (wanted.includes("/")) return { ok: true, model: wanted };
-  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
-  return { ok: false, error: "unknown", matches: near };
-}
-
-// src/shared/approvals.ts
-import { createHash } from "node:crypto";
-
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -19840,7 +19726,119 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
+// src/shared/agents.ts
+var SURFACES = ["chat", "terminal"];
+var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
+var TERMINAL_ONLY = /* @__PURE__ */ new Set(["pi"]);
+var SHARED_TOOL_PROCESS_AGENTS = /* @__PURE__ */ new Set(["antigravity", "hermes"]);
+var canChat = (agent) => CHAT_AGENTS.has(agent.trim());
+var CHAT_OFFERED = /* @__PURE__ */ new Set([...CHAT_AGENTS, "opencode", "dsh"]);
+function surfaceOf(runtime) {
+  const agent = runtime.agent.trim();
+  if (TERMINAL_ONLY.has(agent) || SHARED_TOOL_PROCESS_AGENTS.has(agent)) return "terminal";
+  if (runtime.surface === "chat") return "chat";
+  if (!canChat(agent)) return "terminal";
+  return runtime.surface ?? "chat";
+}
+var CHAT_HANDLE_PREFIX = "structured-agent-session-";
+var isChatHandle = (handle) => !!handle && handle.startsWith(CHAT_HANDLE_PREFIX);
+var chatSessionId = (handle) => handle.slice(CHAT_HANDLE_PREFIX.length);
+function chatHandleFromPaneKey(paneKey) {
+  if (!paneKey || !paneKey.startsWith(CHAT_HANDLE_PREFIX)) return null;
+  const at3 = paneKey.indexOf(":");
+  return at3 < 0 ? paneKey : paneKey.slice(0, at3);
+}
+var CLI_MODEL_FLAGS = {
+  pi: { model: "--model", effort: "--thinking" }
+};
+function cliModelArgs(agent, model, effort) {
+  const flags2 = CLI_MODEL_FLAGS[agent.trim()];
+  if (!flags2 || !model) return null;
+  return [flags2.model, model, ...effort && flags2.effort ? [flags2.effort, effort] : []];
+}
+var FULL_ACCESS_ARGS = {
+  claude: "--dangerously-skip-permissions",
+  codebuddy: "--dangerously-skip-permissions",
+  codex: "--dangerously-bypass-approvals-and-sandbox",
+  gemini: "--yolo",
+  cursor: "--yolo",
+  kimi: "--auto",
+  opencode: "--auto",
+  antigravity: "--dangerously-skip-permissions",
+  zcode: "--mode yolo",
+  "qwen-code": "--approval-mode yolo",
+  droid: "--auto high",
+  grok: "--permission-mode bypassPermissions",
+  kiro: "--trust-all-tools",
+  hermes: "--yolo",
+  copilot: "--yolo"
+};
+var AUTO_ARGS = {
+  claude: "--permission-mode auto",
+  codex: "--approve-for-me"
+};
+var wordsOf = (args) => args.split(/\s+/).filter(Boolean);
+var indexOfRun = (words, run, text3) => words.findIndex((_, at3) => run.every((word, k) => at3 + k < words.length && text3(words[at3 + k]) === word));
+var PLAIN = { text: (word) => word, make: (text3) => text3 };
+function withFullAccess(agent, words, before, kind2 = PLAIN) {
+  const full = FULL_ACCESS_ARGS[agent.trim()];
+  if (!full) return { words: [...words], added: 0 };
+  const yolo = wordsOf(full);
+  if (indexOfRun(words, yolo, kind2.text) >= 0) return { words: [...words], added: 0 };
+  let next = [...words];
+  let at3 = before;
+  const auto = AUTO_ARGS[agent.trim()] ? wordsOf(AUTO_ARGS[agent.trim()]) : [];
+  const autoAt = auto.length ? indexOfRun(next, auto, kind2.text) : -1;
+  if (autoAt > 0) {
+    next.splice(autoAt, auto.length);
+    if (autoAt < at3) at3 -= auto.length;
+  }
+  next = [...next.slice(0, at3), ...yolo.map(kind2.make), ...next.slice(at3)];
+  return { words: next, added: next.length - words.length };
+}
+function parsePiModels(output2) {
+  const models = [];
+  for (const line of output2.split("\n")) {
+    const columns = line.trim().split(/\s{2,}/);
+    if (columns.length < 2 || columns[0] === "provider") continue;
+    const [provider, model] = columns;
+    if (!provider || !model || /\s/.test(provider) || /\s/.test(model)) continue;
+    models.push(`${provider}/${model}`);
+  }
+  return [...new Set(models)];
+}
+function parseOmpModels(output2) {
+  let catalog2;
+  try {
+    catalog2 = JSON.parse(output2);
+  } catch {
+    return null;
+  }
+  const rows = catalog2?.models;
+  if (!Array.isArray(rows)) return null;
+  const selectors = /* @__PURE__ */ new Set();
+  for (const row3 of rows) {
+    const selector3 = row3?.selector;
+    if (typeof selector3 === "string" && selector3.trim()) selectors.add(selector3.trim());
+  }
+  return [...selectors];
+}
+function resolvePiModel(model, known) {
+  const wanted = model.trim();
+  if (!known.length) return { ok: true, model: wanted };
+  const lower = wanted.toLowerCase();
+  const exact = known.find((entry) => entry.toLowerCase() === lower);
+  if (exact) return { ok: true, model: exact };
+  const byId = known.filter((entry) => entry.slice(entry.indexOf("/") + 1).toLowerCase() === lower);
+  if (byId.length === 1) return { ok: true, model: byId[0] };
+  if (byId.length > 1) return { ok: false, error: "ambiguous", matches: byId };
+  if (wanted.includes("/")) return { ok: true, model: wanted };
+  const near = known.filter((entry) => entry.toLowerCase().includes(lower)).slice(0, 8);
+  return { ok: false, error: "unknown", matches: near };
+}
+
 // src/shared/approvals.ts
+import { createHash } from "node:crypto";
 var id = external_exports.string().min(1);
 var timestamp = external_exports.iso.datetime({ offset: true });
 var digest = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
@@ -64803,6 +64801,49 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     }
     return toJson(saved);
   }, commandReviews(adapter, commandResults2, storage, reserved, async (id12) => (await projectRows()).find((row3) => row3.id === id12)?.name, postChanged, jev2));
+  const jevSettingsInput = external_exports.strictObject({
+    projectId: external_exports.string().min(1),
+    patches: external_exports.array(external_exports.union([
+      external_exports.strictObject({ path: external_exports.tuple([external_exports.literal("jev"), external_exports.literal("model")]), value: external_exports.string() }),
+      external_exports.strictObject({ path: external_exports.tuple([external_exports.literal("jev"), external_exports.literal("enabled")]), value: external_exports.boolean() })
+    ])).min(1).max(2)
+  });
+  const jevSaveSettings = orca2.panels.handle("api.jevSaveSettings", async (input4, context) => {
+    if (!fromPanel(context) || context.signal?.aborted) {
+      return toJson({ ok: false, error: { code: "unauthorized", message: "Open the Conductor sidebar to save Jev settings." } });
+    }
+    const parsed = jevSettingsInput.safeParse(input4);
+    if (!parsed.success) {
+      return toJson({ ok: false, error: { code: "invalid", message: "The Jev settings changes are invalid." } });
+    }
+    const project4 = await factoryRoot(adapter, { projectId: parsed.data.projectId });
+    if (!project4.ok) return toJson({ ok: false, error: project4.error });
+    const current = await readFactorySettings(project4.root);
+    if (!current.ok) return toJson({ ok: false, error: current.error });
+    const command = { projectId: project4.projectId, revision: current.revision, patches: parsed.data.patches };
+    try {
+      await reviewFactorySettings(current.settings, command, jev2.withModelSelection);
+      const saved = await updateFactorySettings(project4.root, (settings2) => {
+        const result2 = validateSettingsPatches(settings2, command.patches);
+        return result2.ok ? result2.settings : "invalid_settings";
+      }, {
+        expectedRevision: current.revision,
+        recheck: async () => {
+          if (context.signal?.aborted) throw new Error("The sidebar request expired.");
+        },
+        audit: storage.audit(project4.projectId),
+        withJevModelSelection: jev2.withModelSelection
+      });
+      if (saved.ok) {
+        jev2.settingsChanged();
+        postChanged();
+      }
+      return toJson(saved);
+    } catch (error62) {
+      if (error62 instanceof ReviewError) return toJson(error62.failure());
+      return toJson({ ok: false, error: { code: "failed", message: error62 instanceof Error ? error62.message : String(error62) } });
+    }
+  });
   const inbox = createBoardInboxActions(store2.dir, {
     ...intakeApi,
     factorySettings: api.factorySettings,
@@ -64877,9 +64918,30 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   const requireBoard = (context) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
   };
-  orca2.panels.handle("api.openConductorPanel", async (_input, context) => {
+  let jevSetupHint = null;
+  orca2.panels.handle("api.openConductorPanel", async (input4, context) => {
     requireBoard(context);
+    const wantsJev = !!input4 && typeof input4 === "object" && "jevSetup" in input4 && input4.jevSetup === true;
     await openDashboard();
+    if (wantsJev) {
+      jevSetupHint = { expiresAt: Date.now() + 3e4 };
+      try {
+        orca2.panels.post("jev-setup-ready", null);
+      } catch {
+      }
+    }
+    return null;
+  });
+  const readJevSetupHint = orca2.panels.handle("api.readJevSetupHint", (_input, context) => {
+    const panel = context?.panel;
+    if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar.");
+    const pending = jevSetupHint;
+    if (!pending || pending.expiresAt <= Date.now()) {
+      jevSetupHint = null;
+      return null;
+    }
+    orca2.panels.post("jev-setup", null, { panel: panel.id });
+    jevSetupHint = null;
     return null;
   });
   const overviewTip = orca2.panels.handle("api.boardOverviewTip", async (input4, context) => {
@@ -65012,8 +65074,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     commandRunNow: commandRuns.owner,
     decisionLog,
     duplicate: { panelOnly: true, execute: duplicateOwner(workItems, intake, routing, factoryWriter, intake.now) },
-    // This host supplies no independently verified Jev owner authority.
-    jev: { panelOnly: true, actions: {
+    // Sidebar panel identity authorizes Jev setup, matching approvals and settings confirmations.
+    jev: { panelOnly: true, verify: (context) => fromPanel(context), actions: {
       jevSetKey: jev2.setKey,
       jevRefreshModels: jev2.refreshModels,
       jevTest: jev2.test,
@@ -65236,6 +65298,8 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       eligible3.dispose();
       proposeStop.dispose();
       readStopReview.dispose();
+      readJevSetupHint.dispose();
+      jevSaveSettings.dispose();
       workstreamReviews.stop();
       settingsReviews.stop();
       commandRuns.stop();
