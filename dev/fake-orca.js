@@ -888,6 +888,7 @@
           }
           return null;
         }
+        if (name === "api.readJevSetupHint") return null;
         if (name === "api.pendingCommandRun" || name === "api.commandRunNow") {
           window.__commandRequests.push({ name, input });
           if (window.__commandsWorker) return window.__commandsWorker(name, input);

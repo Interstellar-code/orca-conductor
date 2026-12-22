@@ -1,6 +1,7 @@
 // The plugin's worker: Orca starts it when the plugin is enabled (it has hooks and a status bar item, so it stays up).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { chatSessionId, isChatHandle } from "../shared/agents";
 import { ApprovalError } from "../shared/approvals";
 import { boardInboxCommand } from "../shared/board-inbox";
@@ -53,7 +54,7 @@ import { defaultFactorySettings, resolveM6Settings } from "../shared/factory-set
 import { createAppUnderTest, probeApp } from "./app-under-test";
 import { createEvidenceStore, createEvidenceSweeper, createUiCheck } from "./evidence";
 import { uiPending } from "../shared/evidence";
-import { registerSettingsReview, reviewFactorySettings } from "./settings-review";
+import { registerSettingsReview, ReviewError, reviewFactorySettings } from "./settings-review";
 import { FactoryState } from "./factory-state";
 import { factoryStaffingAllowed } from "./gates-settings";
 import { createQuietHoursReader, createQuietReconciler, quietNow, startHold } from "./start-hold";
@@ -1230,6 +1231,47 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     }
     return toJson(saved);
   }, commandReviews(adapter, commandResults, storage, reserved, async id => (await projectRows()).find(row => row.id === id)?.name, postChanged, jev));
+  const jevSettingsInput = z.strictObject({
+    projectId: z.string().min(1),
+    patches: z.array(z.union([
+      z.strictObject({ path: z.tuple([z.literal("jev"), z.literal("model")]), value: z.string() }),
+      z.strictObject({ path: z.tuple([z.literal("jev"), z.literal("enabled")]), value: z.boolean() }),
+    ])).min(1).max(2),
+  });
+  const jevSaveSettings = orca.panels.handle("api.jevSaveSettings", async (input, context) => {
+    if (!fromPanel(context) || context.signal?.aborted) {
+      return toJson({ ok: false, error: { code: "unauthorized", message: "Open the Conductor sidebar to save Jev settings." } });
+    }
+    const parsed = jevSettingsInput.safeParse(input);
+    if (!parsed.success) {
+      return toJson({ ok: false, error: { code: "invalid", message: "The Jev settings changes are invalid." } });
+    }
+    const project = await factoryRoot(adapter, { projectId: parsed.data.projectId });
+    if (!project.ok) return toJson({ ok: false, error: project.error });
+    const current = await readFactorySettings(project.root);
+    if (!current.ok) return toJson({ ok: false, error: current.error });
+    const command = { projectId: project.projectId, revision: current.revision, patches: parsed.data.patches };
+    try {
+      await reviewFactorySettings(current.settings, command, jev.withModelSelection);
+      const saved = await updateFactorySettings(project.root, (settings) => {
+        const result = validateSettingsPatches(settings, command.patches);
+        return result.ok ? result.settings : "invalid_settings";
+      }, {
+        expectedRevision: current.revision,
+        recheck: async () => { if (context.signal?.aborted) throw new Error("The sidebar request expired."); },
+        audit: storage.audit(project.projectId),
+        withJevModelSelection: jev.withModelSelection,
+      });
+      if (saved.ok) {
+        jev.settingsChanged();
+        postChanged();
+      }
+      return toJson(saved);
+    } catch (error) {
+      if (error instanceof ReviewError) return toJson(error.failure());
+      return toJson({ ok: false, error: { code: "failed", message: error instanceof Error ? error.message : String(error) } });
+    }
+  });
   const inbox = createBoardInboxActions(store.dir, {
     ...intakeApi, factorySettings: api.factorySettings,
     intakeAdd: (input, target, guard) => intake.add(input, target, guard),
@@ -1287,9 +1329,25 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const requireBoard = (context: { panel?: unknown }) => {
     if (!fromBoard(context?.panel)) throw new Error("This operation is only available in the Factory Board.");
   };
-  orca.panels.handle("api.openConductorPanel", async (_input, context) => {
+  // A short-lived navigation hint from the Factory Board's Jev sheet to open setup in the sidebar.
+  let jevSetupHint: { expiresAt: number } | null = null;
+  orca.panels.handle("api.openConductorPanel", async (input, context) => {
     requireBoard(context);
+    const wantsJev = !!input && typeof input === "object" && "jevSetup" in input && (input as { jevSetup?: unknown }).jevSetup === true;
     await openDashboard();
+    if (wantsJev) {
+      jevSetupHint = { expiresAt: Date.now() + 30_000 };
+      try { orca.panels.post("jev-setup-ready", null); } catch { /* The sidebar also checks on mount. */ }
+    }
+    return null;
+  });
+  const readJevSetupHint = orca.panels.handle("api.readJevSetupHint", (_input, context) => {
+    const panel = context?.panel as unknown as { id?: unknown } | undefined;
+    if (!fromPanel(context) || typeof panel?.id !== "string" || !panel.id) throw new Error("Open the Conductor sidebar.");
+    const pending = jevSetupHint;
+    if (!pending || pending.expiresAt <= Date.now()) { jevSetupHint = null; return null; }
+    orca.panels.post("jev-setup", null, { panel: panel.id });
+    jevSetupHint = null;
     return null;
   });
   const overviewTip = orca.panels.handle("api.boardOverviewTip", async (input, context) => {
@@ -1405,8 +1463,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
   const owner = createOwnerRegistry({
     approvals, store, commandRunNow: commandRuns.owner, decisionLog,
     duplicate: { panelOnly: true, execute: duplicateOwner(workItems, intake, routing, factoryWriter, intake.now) },
-    // This host supplies no independently verified Jev owner authority.
-    jev: { panelOnly: true, actions: {
+    // Sidebar panel identity authorizes Jev setup, matching approvals and settings confirmations.
+    jev: { panelOnly: true, verify: (context) => fromPanel(context), actions: {
       jevSetKey: jev.setKey, jevRefreshModels: jev.refreshModels, jevTest: jev.test, jevDisconnect: jev.disconnect, jevRecover: jev.recover,
     } },
     workspace: (selector) => approvalWorkspace(adapter, selector),
@@ -1637,6 +1695,8 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       eligible.dispose();
       proposeStop.dispose();
       readStopReview.dispose();
+      readJevSetupHint.dispose();
+      jevSaveSettings.dispose();
       workstreamReviews.stop();
       settingsReviews.stop();
       commandRuns.stop();

@@ -25,7 +25,7 @@ export function ApiSheet({ status, close, children }: { status?: JevStatus | nul
         <p className="bs-small">{t("board.jev.handoff")}</p>
         <div><Button size="sm" onClick={() => {
           setFailed(false);
-          void orca().plugin.request("api.openConductorPanel", {}).catch(() => setFailed(true));
+          void orca().plugin.request("api.openConductorPanel", { jevSetup: true }).catch(() => setFailed(true));
         }}>{t("board.jev.open")}</Button></div>
         {failed && <p role="alert">{t("board.jev.openError")}</p>}
       </>}

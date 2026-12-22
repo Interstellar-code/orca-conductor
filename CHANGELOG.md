@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.15.1] - 2026-12-22
+### Changed
+- **Jev API setup in Conductor sidebar:** enabled live Jev setup (`jevSetKey`, `jevRefreshModels`, `jevTest`, `jevDisconnect`, `jevRecover`) and direct Jev settings saves (`api.jevSaveSettings` for `jev.model` and `jev.enabled`) in the Conductor sidebar using the same sidebar panel check (`fromPanel`) that Approvals and Settings reviews trust.
+- **Board-to-sidebar setup hand-off:** clicking **Set up the API → Open Conductor sidebar** in Factory Board › Settings › Decisions now opens the Conductor sidebar and launches the Jev API setup dialog automatically.
+
+See the [0.15.1 release notes](docs/releases/0.15.1.md).
+
 ## [0.15.0] - 2026-12-22
 ### Added
 - **Project commands (`F20.1`, `F20.2`):** named commands in `.conductor/factory.json` with exit-code and fail-closed result-file modes, Settings › Commands editor and sidebar review, manual command execution records (never engine inputs), and Workstreams/Teams command pickers ([#272](https://github.com/Interstellar-code/orca-conductor/pull/272), [#273](https://github.com/Interstellar-code/orca-conductor/pull/273)).

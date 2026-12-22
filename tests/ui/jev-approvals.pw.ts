@@ -39,7 +39,7 @@ const labels: Record<typeof scenes[number], string> = {
   "inbox-dupe": question, "inbox-dupe-close-fails": failed, "inbox-no-principal": "Review this duplicate in the Conductor sidebar under Inbox.",
   "inbox-jev-off": "Goes to", "inbox-jev-history-off": "Jev · Triage 0.92", "inbox-dupe-jev-history-off": question,
   "inbox-read-error": "Could not load routes and duplicate checks.", "side-approvals-jev": today, "side-approvals-jev-history-off": today,
-  "side-approvals-no-principal": today, "side-jev-setup-unavailable": "Setup unavailable: Orca does not yet verify the owner for this action.",
+  "side-approvals-no-principal": today, "side-jev-setup-unavailable": "API key",
   "side-jev-sheet": "API key", "side-jev-off": "Nothing waiting on you", "side-multiple-undo": "#242 Update checkout",
   "side-multiple-duplicates": question, "side-disconnected-owner-actions": "#242 Update checkout", "side-page-error": "Could not load more decisions.",
 };
@@ -79,11 +79,8 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     await expect(target).toContainText(labels[scenario]);
     if (dialog) {
       await expect(target).toContainText("Only the question and the listed fields leave this Mac.");
-      if (!env) {
-        await expect(target.locator("input,select,[role=switch]")).toHaveCount(0);
-        await expect(target.getByRole("button")).toHaveCount(1);
-        expect(await page.evaluate(() => window.__jevRequests.filter(r => /^api\.jev(?!Status|Models)/.test(r.name)))).toEqual([]);
-      } else await expect(target.getByRole("switch")).toBeDisabled();
+      await expect(target.getByRole("switch")).toBeDisabled();
+      if (!env) expect(await page.evaluate(() => window.__jevRequests.filter(r => /^api\.jev(?!Status|Models)/.test(r.name)))).toEqual([]);
     }
     if (scenario.endsWith("-jev-off") || scenario.endsWith("never-connected")) await expect(page.locator("body")).not.toContainText(/Jev/i);
     const advice = target.locator('aside[aria-label="Advice only"]');

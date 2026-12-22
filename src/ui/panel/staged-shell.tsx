@@ -14,6 +14,7 @@ import { InboxReviewPanel } from "./inbox-review";
 import { WorkstreamReviewPanel } from "./workstream-review";
 import { SettingsReviewPanel } from "./settings-review";
 import { CommandReviewPanel } from "./command-review";
+import { SidebarJevSetup } from "./jev-sheet";
 import { OpenFactory } from "./open-factory";
 import { inWorkspace } from "./runs";
 import { StopAvailability, StopReviewCard } from "./stop-run";
@@ -107,6 +108,15 @@ export function StagedSidebar() {
   const [selected, setSelected] = useState(false);
   const [stopReview, setStopReview] = useState<StopReview | null>(null);
   const [stopReady, setStopReady] = useState<boolean | null>(null);
+  const [jevSetupOpen, setJevSetupOpen] = useState(false);
+  useEffect(() => {
+    const { plugin } = orca();
+    const read = () => { void plugin.request("api.readJevSetupHint", {}).catch(() => undefined); };
+    const open = plugin.on("jev-setup", () => setJevSetupOpen(true));
+    const wake = plugin.on("jev-setup-ready", read);
+    read();
+    return () => { open.dispose(); wake.dispose(); };
+  }, []);
   useEffect(() => {
     let mounted = true;
     void orca().plugin.request<boolean>("api.stopReady", {}).then((ready) => {
@@ -197,6 +207,7 @@ export function StagedSidebar() {
           <SettingsReviewPanel scope={scope} />
           <CommandReviewPanel key={scope.projectId} scope={scope} />
           <BulkFactoryReviewPanel scope={scope} />
+          {jevSetupOpen && scope.ready && scope.projectId ? <SidebarJevSetup projectId={scope.projectId} close={() => setJevSetupOpen(false)} /> : null}
           <main className="stack sidebar-body">
             {error ? <Banner tone="error" action={<Button size="sm" onClick={refresh}>{t("app.retry")}</Button>}>{t("app.error", { error })}</Banner> : null}
             {pending ? <div className="empty row" role="status"><Spinner />{t("app.loading")}</div> : null}

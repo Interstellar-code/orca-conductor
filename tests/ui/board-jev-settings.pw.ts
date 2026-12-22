@@ -80,7 +80,7 @@ for (const scenario of jevScenarios) for (const theme of ["dark", "light"] as co
           await expect(page.getByLabel("API key")).toHaveValue("");
           if (scenario !== "decisions-sheet-tested" && scenario !== "decisions-sheet-disconnect") await expect(target.getByRole("switch")).toBeDisabled();
         } else {
-          await expect(target).toContainText("Setup unavailable: Orca does not yet verify the owner for this action.");
+          await expect(target).toContainText("Jev API setup runs in the Conductor sidebar.");
           await expect(target.locator("input, [role=switch]")).toHaveCount(0);
           await button(page, "Open Conductor sidebar").click();
           expect((await requests(page)).filter(r => /^api\.jev(?!Status|Models)/.test(r.name))).toEqual([]);

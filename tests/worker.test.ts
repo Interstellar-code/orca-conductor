@@ -5118,11 +5118,38 @@ describe("live workstream approval", () => {
             : name === "jevRecover" ? { generation: randomUUID() } : {}),
         };
         expect(await call(name, input)).toMatchObject({ ok: false, code: "GRANT_WRONG_SURFACE" });
-        expect(await call(name, input, dashboard)).toMatchObject({ ok: false, code: "GRANT_FORBIDDEN" });
       }
+      expect(await call("jevSaveSettings", { ...selector, patches: [model("jev-latest")] })).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+      expect(await call("jevSaveSettings", { ...selector, patches: [{ path: ["capacity", "itemsInFlight"], value: 7 }] }, dashboard)).toMatchObject({ ok: false, error: { code: "invalid" } });
       expect(run).toHaveBeenCalledTimes(reads);
       expect(fetch).not.toHaveBeenCalled();
       await refused(model("jev-latest"));
+
+      // Installed sidebar panel can complete Jev setup (key, models, model pick, test, enable, disconnect).
+      expect(await call("jevSetKey", { ...request(), key }, dashboard)).toMatchObject({ result: { kind: "saved" } });
+      expect(await call("jevRefreshModels", request(), dashboard)).toMatchObject({ result: { kind: "models", names: ["jev-latest", "jev-preview"] } });
+      expect(await call("jevSaveSettings", { ...selector, patches: [enable] }, dashboard)).toMatchObject({ ok: false });
+      expect(await call("jevSaveSettings", { ...selector, patches: [model("jev-latest")] }, dashboard)).toMatchObject({ ok: true, settings: { jev: { model: "jev-latest" } } });
+      expect(await call("jevSaveSettings", { ...selector, patches: [enable] }, dashboard)).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+      expect(await call("jevTest", { ...request(), model: "jev-latest" }, dashboard)).toMatchObject({ result: { kind: "answer" } });
+      expect(await call("jevSaveSettings", { ...selector, patches: [enable] }, dashboard)).toMatchObject({ ok: true, settings: { jev: { enabled: true, model: "jev-latest" } } });
+      expect(await call("jevStatus", selector)).toMatchObject({ mode: "on", connected: true });
+      expect(await call("jevSaveSettings", { ...selector, patches: [disable] }, dashboard)).toMatchObject({ ok: true, settings: { jev: { enabled: false } } });
+      expect(await call("jevDisconnect", request(), dashboard)).toMatchObject({ result: { kind: "disconnected" } });
+      writeSettings({});
+      fetch.mockClear();
+      run.mockClear();
+
+      // Board hand-off delivers a one-shot navigation hint to open Jev setup in the sidebar.
+      post.mockClear();
+      expect(await call("openConductorPanel", { jevSetup: true })).toBeNull();
+      expect(post).toHaveBeenCalledWith("jev-setup-ready", null);
+      post.mockClear();
+      expect(await call("readJevSetupHint", {}, dashboard)).toBeNull();
+      expect(post).toHaveBeenCalledWith("jev-setup", null, { panel: "sidebar-frame" });
+      post.mockClear();
+      expect(await call("readJevSetupHint", {}, dashboard)).toBeNull();
+      expect(post).not.toHaveBeenCalledWith("jev-setup", expect.anything(), expect.anything());
 
       expect(await provision.setKey({ ...request(), key })).toMatchObject({ result: { kind: "saved" } });
       // An expired catalog cannot authorize a new name, even for review.

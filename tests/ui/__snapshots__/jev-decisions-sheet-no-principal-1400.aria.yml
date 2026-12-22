@@ -4,8 +4,8 @@
     - strong: Not connected
     - text: No key saved Decisions disabled
   - text: No model list
-  - paragraph: "Setup unavailable: Orca does not yet verify the owner for this action."
-  - paragraph: Open the Conductor sidebar to check status. Setup is unavailable there too.
+  - paragraph: Jev API setup runs in the Conductor sidebar.
+  - paragraph: Open the Conductor sidebar to save a key, refresh models, test the connection, or disconnect.
   - button "Open Conductor sidebar"
   - paragraph: Only the question and the listed fields leave this Mac.
   - button "Done"
