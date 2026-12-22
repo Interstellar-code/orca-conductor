@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,8 @@ function snap(name: string) {
   return path;
 }
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "upgrade-check-test-"));
+  // macOS Unix sockets have a short path limit; TMPDIR can be much longer.
+  root = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "upgrade-check-test-"));
   state = join(root, "state");
   mkdirSync(join(state, "work.lock"), { recursive: true });
   writeFileSync(join(state, "run.json"), "private run");
@@ -70,6 +71,7 @@ test.skipIf(process.platform === "win32")("skips real state sockets but refuses 
   server.listen(socket);
   await listening;
   try {
+    expect(statSync(socket).isSocket()).toBe(true);
     const before = snap("before.json");
     const { files } = JSON.parse(readFileSync(before, "utf8"));
     expect(files).not.toHaveProperty("worker.sock");
