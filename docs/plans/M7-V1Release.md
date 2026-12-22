@@ -38,7 +38,7 @@ v1.0 ships when all eight hold. Each line names how it is proven; F23.1 turns th
 | M3 | One Support and one Development item driven from the sidebar alone, including the named, timestamped scripted pause, Plan approval, Undo and resume replay. |
 | M4 | A workstream edited on the canvas or displayed as SVG if that is the accepted shipped branch, a wizard-made team with a "Starts when" role used by a stage, editable or read-only Settings as accepted, Archive search, follow-up run and Markdown export, Activity filtered to one item. |
 | M5 | An out-of-credits swap, quiet hours, a slot wait, a stall-watch nudge and escalation, the 18:00 digest, a missing-skill warning. |
-| M6 | A command run from a run's worktree and as a Command block; a UI check stage with the accepted screenshots-only or recording evidence at the gate; Jev advice or off as shipped. Link the separately accepted M6 decision-mode and Undo evidence; do not run decide mode during the backlog week. |
+| M6 | A command run from a run's worktree (a known limit if Orca still gives no host proof, section 2.1 gap 6) and as a Command block; a UI check stage with the accepted screenshots-only or recording evidence at the gate; Jev advice or off as shipped. Link the separately accepted M6 decision-mode and Undo evidence; do not run decide mode during the backlog week. |
 
 A step that cannot happen naturally on the backlog in the week (a usage limit, a stall) may be provoked on purpose, the way M5's S2 fakes a limit line, and the run log says so.
 
@@ -64,6 +64,7 @@ M7 builds no factory feature. It needs each earlier milestone's exit met by Dec 
 3.  **The Language switch** in the run report has no owner (M5 5.3 flag 9). Decided: `boardHidden` "dropped" for v1.0, candidate for v2.
 4.  **Playwright coverage.** AGENTS.md "Covered so far" lists the sidebar, Session and Start tabs, Teams tab and team editor as not covered. The M3 and M4 feature plans add tests as they touch each screen; F23.1 checks none is left uncovered, and any gap is a `v1.0-blocker` (A6).
 5.  **The Docs preset has never run live** (M2 item 8: "ships in M2 without running live"). Its first live run is in F23.2, on F23.4's docs.
+6.  **"Run now" and "Run command" refuse in the installed app** (moved from M6 exit step 1 by the owner, 2026-12-22). Both shipped in 0.15.0, but Orca gives the plugin no host proof, so the installed plugin refuses to start them. M7 owns the live check, as part of M6.1. If Orca supplies the proof before the freeze, they are checked live. If not, v1.0 ships with this as a known limit: the issue is labelled `after-v1`, not `v1.0-blocker`, it is listed under Known limitations in the release notes, and it does not fail A1, A2 or A6. Commands that run as Command blocks and exit checks are not covered by this exception.
 
 ### 2.2 Out of scope for v1.0
 
