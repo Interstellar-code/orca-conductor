@@ -239,6 +239,7 @@ function pendingView(lead: LeadSession): PendingBriefView | null {
     tasks: (pending.tasks ?? []).map((task) => ({ title: task.title, detail: task.detail ?? "", role: task.role ?? null, after: (task.after ?? []).map(String), files: task.files ?? [] })),
     at: pending.at,
     revision: pendingBriefRevision(pending),
+    ...(lead.factory ? { factory: true } : {}),
     plan: pending.plan ?? null,
     confirmed: pending.confirmedBy === "panel" || pending.confirmedBy === "cli",
   };

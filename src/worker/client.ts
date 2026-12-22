@@ -393,7 +393,8 @@ function sessionLines(lead: LeadView): string[] {
   return [
     `${lead.terminalId}  ${lead.teamTitle} · ${lead.effective}${lead.locked ? " (locked)" : ""} · ${lead.ended ? "ended" : lead.state} · ${lead.path}`,
     run ? `  run ${run.id}: ${run.title} · ${run.mode} · ${run.status} · round ${run.round}/${run.rounds}` : "  no run yet",
-    lead.pendingBrief && !lead.pendingBrief.confirmed ? `  a brief waits for confirmation: ${lead.pendingBrief.brief.title}` : null,
+    lead.pendingBrief?.factory ? `  a factory brief is recorded; the factory starts the team itself: ${lead.pendingBrief.brief.title}`
+      : lead.pendingBrief && !lead.pendingBrief.confirmed ? `  a brief waits for confirmation: ${lead.pendingBrief.brief.title}` : null,
   ].filter((line): line is string => !!line);
 }
 
@@ -403,7 +404,7 @@ function briefLines(lead: LeadView): string[] {
   const { brief } = pending;
   const list = (title: string, items: string[]) => (items.length ? [title, ...items.map((item) => `  - ${item}`)] : []);
   return [
-    `Brief${pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
+    `Brief${pending.factory ? " (started by the factory)" : pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
     `Goal: ${brief.goal}`,
     ...list("Requirements:", brief.requirements),
     ...list("Acceptance:", brief.acceptance),
@@ -702,7 +703,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         sawWork = true;
         idleSince = null;
       } else if (idleSince === null) idleSince = now();
-      const briefWaits = !!view.pendingBrief && !view.pendingBrief.confirmed;
+      const briefWaits = !!view.pendingBrief && !view.pendingBrief.factory && !view.pendingBrief.confirmed;
       const idleFor = idleSince === null ? 0 : now() - idleSince;
       // Results the lead hasn't collected: give it time to start its integration turn.
       const settle = uncollected > 0 ? 90_000 : 4000;

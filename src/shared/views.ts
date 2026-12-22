@@ -859,6 +859,7 @@ export interface RunListPage {
 }
 
 export interface PendingBriefView {
+  factory?: true;
   brief: { title: string; goal: string; requirements: string[]; acceptance: string[]; constraints: string[]; outOfScope: string[] };
   roles: string[];
   rounds: number;
