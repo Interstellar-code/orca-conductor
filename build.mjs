@@ -17,10 +17,15 @@ function allCss() {
   return ["src/ui/styles.css", ...files].map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
-const watch = process.argv.includes("--watch");
-mkdirSync("dist", { recursive: true });
-// The frames' scripts are build intermediates: each is inlined into its .html, and Orca loads only the .html.
-mkdirSync("build/frames", { recursive: true });
+const args = process.argv.slice(2);
+const watch = args.includes("--watch");
+const outOption = args.indexOf("--out");
+const out = outOption === -1 ? "dist" : args[outOption + 1];
+if (!out || (outOption !== -1 && out.startsWith("--"))) throw new Error("--out needs a directory");
+const frameDir = outOption === -1 ? "build/frames" : join(out, ".frames");
+mkdirSync(out, { recursive: true });
+// The frame scripts are inlined; Orca loads only the HTML.
+mkdirSync(frameDir, { recursive: true });
 
 // UTF-8 output: esbuild otherwise writes every non-ASCII character (symbols in prompts and UI text, and CJK or other
 // non-ASCII text that user content such as names can hold) as \uXXXX, long runs of which read like an encoded payload
@@ -28,9 +33,9 @@ mkdirSync("build/frames", { recursive: true });
 // UTF-8, so the strings are the same at runtime.
 const common = { bundle: true, logLevel: "info", sourcemap: false, legalComments: "none", charset: "utf8" };
 const targets = [
-  { ...common, entryPoints: ["src/worker/main.ts"], outfile: "dist/worker.mjs", platform: "node", format: "esm", target: "node20", banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } },
-  { ...common, entryPoints: ["src/cli/agent-team.ts"], outfile: "dist/agent-team.cjs", platform: "node", format: "cjs", target: "node18" },
-  { ...common, entryPoints: ["src/cli/orca-conductor.ts"], outfile: "dist/orca-conductor.cjs", platform: "node", format: "cjs", target: "node18" },
+  { ...common, entryPoints: ["src/worker/main.ts"], outfile: join(out, "worker.mjs"), platform: "node", format: "esm", target: "node20", banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } },
+  { ...common, entryPoints: ["src/cli/agent-team.ts"], outfile: join(out, "agent-team.cjs"), platform: "node", format: "cjs", target: "node18" },
+  { ...common, entryPoints: ["src/cli/orca-conductor.ts"], outfile: join(out, "orca-conductor.cjs"), platform: "node", format: "cjs", target: "node18" },
 ];
 const frames = [
   { name: "panel", entry: "src/ui/panel.tsx", title: "Conductor" },
@@ -39,15 +44,15 @@ const frames = [
   { name: "factory-board", entry: "src/ui/factory-board.tsx", title: "Conductor Board" },
 ];
 for (const frame of frames) {
-  targets.push({ ...common, entryPoints: [frame.entry], outfile: `build/frames/${frame.name}.js`, platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: !watch, define: { "process.env.NODE_ENV": watch ? '"development"' : '"production"' } });
+  targets.push({ ...common, entryPoints: [frame.entry], outfile: join(frameDir, `${frame.name}.js`), platform: "browser", format: "iife", target: "es2022", jsx: "automatic", minify: !watch, define: { "process.env.NODE_ENV": watch ? '"development"' : '"production"' } });
 }
 
 /** Each frame as one HTML file with its script inlined, so it also runs in a browser client's sandboxed frame. */
 function writeFrames() {
   const css = allCss();
   for (const frame of frames) {
-    const js = readFileSync(`build/frames/${frame.name}.js`, "utf8").replace(/<\/script/gi, "<\\/script");
-    writeFileSync(`dist/${frame.name}.html`, `<!doctype html>\n<html><head><meta charset="utf-8"><title>${frame.title}</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>\n`);
+    const js = readFileSync(join(frameDir, `${frame.name}.js`), "utf8").replace(/<\/script/gi, "<\\/script");
+    writeFileSync(join(out, `${frame.name}.html`), `<!doctype html>\n<html><head><meta charset="utf-8"><title>${frame.title}</title><style>${css}</style></head><body><div id="root"></div><script>${js}</script></body></html>\n`);
   }
 }
 

@@ -6,7 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
+See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
+
+### Added
+- Checks for fresh `dist/` bundles, local Markdown links and saved state before and after an upgrade.
+- This repository's Docs workstream, link and demo commands, demo app address, capacity and quiet hours.
+- Browser tests for five more Factory Board Overview states.
+
+### Fixed
+- `orca-conductor` no longer treats a factory team's brief as waiting for a person's confirmation.
+- Worker failures go through Orca's logger.
 
 ## [0.15.1] - 2026-12-22
 ### Changed

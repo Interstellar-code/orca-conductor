@@ -159,7 +159,7 @@ export class CommandRunner {
 
   constructor(private readonly adapter: CommandAdapter, private readonly now: () => number = Date.now,
     private readonly hooks: Hooks = {}, readonly roleProject?: (path: string, root: string) => Promise<string>,
-    private readonly files = hooks.files) {}
+    private readonly files = hooks.files, private readonly log: (message: string) => void = console.warn) {}
 
   async start(input: CommandInput): Promise<CommandHandle> {
     const { context, commandId } = input;
@@ -420,7 +420,7 @@ export class CommandRunner {
       await this.adapter.closeTerminal(handle.terminalId);
       return true;
     } catch {
-      console.warn("[conductor] Could not close command terminal.");
+      this.log("[conductor] Could not close command terminal.");
       return false;
     }
   }

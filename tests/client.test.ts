@@ -554,10 +554,19 @@ describe("waiting for the lead", () => {
   it("stops for a brief waiting for confirmation, and for a permission prompt", async () => {
     const brief = { brief: { title: "Dark mode", goal: "A toggle", requirements: [], acceptance: ["Persists"], constraints: [], outOfScope: [] }, roles: ["ui"], rounds: 2, planApproval: false, tasks: [{ title: "Toggle", detail: "", role: "ui", after: [], files: [] }], at: "", confirmed: false };
     const waiting = harness({ leads: [lead({ pendingBrief: brief })], states: ["done"] });
+    expect((await waiting.run("status", "term_abc123")).text).toContain("a brief waits for confirmation: Dark mode");
     const answer = await waiting.run("wait", "term_abc123");
     expect((answer.data as { outcome: string }).outcome).toBe("brief");
     expect(answer.text).toContain("Brief (waiting for confirmation");
     expect(answer.text).toContain("Toggle (ui)");
+    const factory = harness({ leads: [lead({ pendingBrief: { ...brief, factory: true } })], states: ["done"] });
+    const status = await factory.run("status", "term_abc123");
+    expect(status.text).toContain("a factory brief is recorded; the factory starts the team itself: Dark mode");
+    expect(status.text).toContain("Brief (started by the factory): Dark mode");
+    expect(status.text).not.toContain("confirm");
+    const result = await factory.run("wait", "term_abc123", "--timeout", "1");
+    expect(result.data).toMatchObject({ outcome: "timeout" });
+    expect(result.text).not.toContain("confirm");
     const blocked = harness({ leads: [lead()], states: ["blocked"] });
     expect(((await blocked.run("wait", "term_abc123")).data as { outcome: string }).outcome).toBe("blocked");
   });

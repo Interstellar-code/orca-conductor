@@ -7,11 +7,12 @@
   "license": "MIT",
   "scripts": {
     "build": "node build.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
     "watch": "node build.mjs --watch",
     "demo": "node dev/demo.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:ui": "node build.mjs && node dev/build-teams-harness.mjs && node dev/make-team-harness.mjs && playwright test --update-snapshots=none"
+    "test:ui": "node build.mjs && node dev/build-teams-harness.mjs && node dev/make-team-harness.mjs && node dev/build-board-harness.mjs && playwright test --update-snapshots=none"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

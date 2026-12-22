@@ -102,7 +102,7 @@ describe("mail to a chat that belongs to a bot", () => {
   });
 
   it("logs a failure with a code it does not handle", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(worker, "log");
     const { adapter } = mailOrca(() => refusal("boom", "runtime_error"));
     expect(await adapter.mail("chat:session-1", "hello")).toBe(false);
     expect(log).toHaveBeenCalledTimes(1);
@@ -110,7 +110,7 @@ describe("mail to a chat that belongs to a bot", () => {
   });
 
   it("keeps the gone-chat handling and does not log it", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(worker, "log");
     const { adapter } = mailOrca(() => refusal("no such session", "session_not_found"));
     expect(await adapter.mail("chat:session-1", "hello")).toBe(false);
     expect(log).not.toHaveBeenCalled();

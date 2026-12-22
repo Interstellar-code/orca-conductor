@@ -110,6 +110,15 @@ orca-conductor approvals undo
 7. `take-over` stops factory work on the item and returns its worktree path.
 8. `undo` reverses the last eligible gate approval or send-back, until the next block starts.
 
+## Jev decisions
+
+```sh
+orca-conductor decisions list [--outcome decided|advice|sent-to-you|no-answer] [--limit n] [--all] [--json]
+orca-conductor decisions undo <id>
+```
+
+`decisions list` lists Jev decisions. `decisions undo` undoes a Jev decision with the sidebar code in an owner terminal.
+
 ## Factory state and records
 
 ```sh

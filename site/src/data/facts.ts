@@ -93,18 +93,31 @@ export const SETTINGS_SAMPLE = `{
   "commands": [
     {
       "id": "unit", "name": "Unit tests",
-      "line": "npm test",
+      "line": "(test -d node_modules || npm ci --prefer-offline --no-audit --no-fund) && npm test",
       "timeoutMinutes": 30, "scope": null
     },
     {
       "id": "e2e", "name": "UI tests",
-      "line": "npm run test:ui",
+      "line": "(test -d node_modules || npm ci --prefer-offline --no-audit --no-fund) && npm run test:ui",
       "timeoutMinutes": 30, "scope": null
     },
     {
       "id": "release", "name": "Release checks",
-      "line": "npm run typecheck && npm run build",
+      "line": "(test -d node_modules || npm ci --prefer-offline --no-audit --no-fund) && (npm run typecheck && npm run build)",
       "timeoutMinutes": 20, "scope": null
+    },
+    {
+      "id": "links", "name": "Link check",
+      "line": "node scripts/check-links.mjs",
+      "timeoutMinutes": 5, "scope": null
+    },
+    {
+      "id": "demo", "name": "Demo app",
+      "line": "(test -d node_modules || npm ci --prefer-offline --no-audit --no-fund) && npm run demo",
+      "timeoutMinutes": 120, "scope": null
     }
-  ]
+  ],
+  "uitest": { "app": { "address": "http://127.0.0.1:47831/", "start": "demo", "waitSeconds": 300 } },
+  "capacity": { "itemsInFlight": 4, "perWorkstream": { "development": 2, "support": 1, "docs": 1 } },
+  "quietHours": { "enabled": true, "from": "22:00", "to": "07:00" }
 }`;

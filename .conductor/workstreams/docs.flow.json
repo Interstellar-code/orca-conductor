@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "name": "Docs",
+  "color": "#34d399",
+  "blocks": [
+    {
+      "id": "in",
+      "kind": "start",
+      "title": "Intake",
+      "x": 0,
+      "y": 92,
+      "sub": "docs label"
+    },
+    {
+      "id": "write",
+      "kind": "team",
+      "title": "Write",
+      "x": 170,
+      "y": 40,
+      "team": "docs-write",
+      "skills": [
+        "codegraph"
+      ],
+      "exit": {
+        "by": "checks-then-jev"
+      }
+    },
+    {
+      "id": "dcheck",
+      "kind": "decision",
+      "title": "Docs check",
+      "x": 495,
+      "y": 16,
+      "by": "rules-then-jev",
+      "question": "Do the docs match the code?",
+      "point": "docscheck"
+    },
+    {
+      "id": "dgate",
+      "kind": "gate",
+      "title": "Review",
+      "x": 765,
+      "y": 30,
+      "who": "owner",
+      "purpose": "review",
+      "timeoutHours": 24
+    },
+    {
+      "id": "links",
+      "kind": "command",
+      "title": "Link check",
+      "x": 1030,
+      "y": 60,
+      "mode": "run",
+      "command": "links",
+      "onFail": "warn"
+    },
+    {
+      "id": "done",
+      "kind": "end",
+      "title": "Published",
+      "x": 1330,
+      "y": 92,
+      "sub": "merged"
+    }
+  ],
+  "links": [
+    {
+      "id": "e1",
+      "from": "in",
+      "to": "write",
+      "on": "next"
+    },
+    {
+      "id": "e2",
+      "from": "write",
+      "to": "dcheck",
+      "on": "next"
+    },
+    {
+      "id": "e3",
+      "from": "dcheck",
+      "to": "dgate",
+      "on": "yes",
+      "label": "matches"
+    },
+    {
+      "id": "e4",
+      "from": "dcheck",
+      "to": "write",
+      "on": "no",
+      "label": "gaps · rework"
+    },
+    {
+      "id": "e5",
+      "from": "dgate",
+      "to": "links",
+      "on": "approved",
+      "label": "approved"
+    },
+    {
+      "id": "e6",
+      "from": "dgate",
+      "to": "write",
+      "on": "changes",
+      "label": "changes"
+    },
+    {
+      "id": "e7",
+      "from": "links",
+      "to": "done",
+      "on": "next"
+    }
+  ]
+}

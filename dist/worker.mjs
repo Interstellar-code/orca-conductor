@@ -23969,7 +23969,7 @@ exec tail -f /dev/null`];
           continue;
         }
         if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
+        else this.orca.log(`[conductor] mail to ${handle} failed (${code || "no code"}): ${error62.message}`);
         return false;
       }
     }
@@ -28908,12 +28908,13 @@ var recoveryAckSchema = external_exports.strictObject({
   operationId: id4
 }).refine(({ binding, outcome, operationId }) => operationId === recoveryOperationId(binding) && (outcome.kind !== "result" || matchesRecoveryResult(binding, outcome.result)));
 var CommandRunner = class {
-  constructor(adapter, now2 = Date.now, hooks = {}, roleProject, files = hooks.files) {
+  constructor(adapter, now2 = Date.now, hooks = {}, roleProject, files = hooks.files, log = console.warn) {
     this.adapter = adapter;
     this.now = now2;
     this.hooks = hooks;
     this.roleProject = roleProject;
     this.files = files;
+    this.log = log;
   }
   pending = /* @__PURE__ */ new Map();
   completed = /* @__PURE__ */ new WeakMap();
@@ -29187,7 +29188,7 @@ var CommandRunner = class {
       await this.adapter.closeTerminal(handle.terminalId);
       return true;
     } catch {
-      console.warn("[conductor] Could not close command terminal.");
+      this.log("[conductor] Could not close command terminal.");
       return false;
     }
   }
@@ -40214,7 +40215,7 @@ async function closeActive(leadId, runs = store) {
 }
 async function markSuperseded(oldId, newId, runs = store) {
   if (!oldId) return;
-  await runs.mutate(oldId, (run) => run.supersededBy === newId ? run : { ...run, supersededBy: newId }).catch((error62) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error62));
+  await runs.mutate(oldId, (run) => run.supersededBy === newId ? run : { ...run, supersededBy: newId }).catch((error62) => logFailure(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error62));
 }
 async function activeFactoryVisit(deps, repo, mark) {
   const item2 = await deps.item(mark.itemId);
@@ -40581,7 +40582,7 @@ async function staff(runId2) {
       if (!started.continued) await attachWorker(ctx, joined2, started, spec2);
       if (linked) await emitSwap(joined2, linked, spec2.fallback && modelKey2(spec2.fallback) === modelKey2(spec2) ? "role" : "project");
     } catch (error62) {
-      console.error(`[conductor] run ${runId2}: could not staff ${role2}`, error62);
+      logFailure(`[conductor] run ${runId2}: could not staff ${role2}`, error62);
       if (launchingFallback) {
         const text3 = `${roleName}'s replacement could not start: ${String(error62)}. Its tasks stay open.`;
         await store.mutate(runId2, (current2) => current2.posts.some((post) => post.author === "plugin" && post.text === text3) ? current2 : limitPost(current2, text3, now()));
@@ -41178,11 +41179,14 @@ async function closeMemberTab(runId2, agentId3, automatic, gate2) {
     closingMembers.delete(agentId3);
   }
 }
+function logFailure(message3, error62) {
+  orca().orca.log(`${message3}: ${error62 instanceof Error ? error62.message : String(error62)}`);
+}
 async function moveAlong(runId2, depth) {
   if (depth > 6) return;
   const runAtStart = store.get(runId2);
   if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
-  await staff(runId2).catch((error62) => console.error(`[conductor] staffing ${runId2} failed`, error62));
+  await staff(runId2).catch((error62) => logFailure(`[conductor] staffing ${runId2} failed`, error62));
   const tester2 = runAtStart.members.find((member) => !member.retired && store.member(member.agentId)?.uiLaunch);
   if (tester2 && runAtStart.mode === "team") {
     await uiReadiness(runAtStart, tester2.agentId).catch((error62) => orca().orca.log(`UI dispatch blocked for ${runId2}: ${String(error62)}`));
@@ -41254,7 +41258,7 @@ async function moveAlong(runId2, depth) {
       return current;
     });
   } catch (error62) {
-    console.error(`[conductor] advancing ${runId2} failed`, error62);
+    logFailure(`[conductor] advancing ${runId2} failed`, error62);
     return;
   }
   const taken = action2;
@@ -41374,7 +41378,7 @@ async function moveAlong(runId2, depth) {
 async function notReached(runId2, agentId3, dispatchedAt, missed) {
   const run = store.get(runId2);
   const alive = await agentAlive(agentId3, run ? store.lead(run.leadAgentId)?.workspaceId ?? null : null).catch(() => false);
-  if (!alive) console.error(`[conductor] run ${runId2}: ${agentId3} is gone; its work goes back to the board`);
+  if (!alive) orca().orca.log(`[conductor] run ${runId2}: ${agentId3} is gone; its work goes back to the board`);
   await store.mutate(runId2, (current) => {
     const member = memberOf(current, agentId3);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working" || memberLimitPending(member)) return current;
@@ -41510,7 +41514,7 @@ async function onAgentStatus(payload) {
     if (member.limit && member.retired) return;
     if (payload.state === "blocked" && member.state === "working") {
       await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "attention" }, now()));
-      void advance(run.id).catch((error62) => console.error(`[conductor] attention in ${run.id}`, error62));
+      void advance(run.id).catch((error62) => logFailure(`[conductor] attention in ${run.id}`, error62));
     }
     if (payload.state === "working" && member.state === "attention") await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "working" }, now()));
     if (payload.state === "done" && (member.state === "working" || member.state === "attention")) {
@@ -42526,7 +42530,7 @@ ${message3}` : message3)).catch(() => false);
       const ctx = await leadContext(agent);
       const first = store.leadRun(agent.id, false);
       if (!first) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
-      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error62) => console.error(`[conductor] reconcile ${first.id} failed`, error62));
+      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error62) => logFailure(`[conductor] reconcile ${first.id} failed`, error62));
       const finished = (run2) => runFinished(run2) && !isStaffing(run2.id) && (run2.mode !== "team" || !staffableRoles(ctx, run2).length);
       const run = store.get(first.id);
       const final2 = finished(run);
@@ -42670,7 +42674,7 @@ Claimed paths: ${run.claims.map((claim2) => `${claim2.path || "."} (${claim2.rol
       const notes = [];
       const everyone = recipients.some((name3) => key3(name3) === TO_ALL);
       if (recipients.some((name3) => key3(name3) === "lead")) {
-        await advance(run.id).catch((error62) => console.error(`[conductor] telling the lead of ${run.id}`, error62));
+        await advance(run.id).catch((error62) => logFailure(`[conductor] telling the lead of ${run.id}`, error62));
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }
@@ -46670,13 +46674,14 @@ async function ownership({ context, claim: claim2, handle }, { items, store: sto
   return "unknown";
 }
 var CommandResults = class {
-  constructor(dir, now2 = Date.now, stateRoot, files, currency, recovery) {
+  constructor(dir, now2 = Date.now, stateRoot, files, currency, recovery, log = console.warn) {
     this.dir = dir;
     this.now = now2;
     this.stateRoot = stateRoot;
     this.files = files;
     this.currency = currency;
     this.recovery = recovery;
+    this.log = log;
     this.file = join27(dir, "command-results.json");
   }
   file;
@@ -47296,7 +47301,7 @@ var CommandResults = class {
     try {
       await this.drain(id12);
     } catch {
-      console.warn("[conductor] Command journal write pending; retrying persistence only.");
+      this.log("[conductor] Command journal write pending; retrying persistence only.");
     }
   }
   async accepted(context, handle) {
@@ -52203,6 +52208,7 @@ function pendingView(lead) {
     tasks: (pending.tasks ?? []).map((task) => ({ title: task.title, detail: task.detail ?? "", role: task.role ?? null, after: (task.after ?? []).map(String), files: task.files ?? [] })),
     at: pending.at,
     revision: pendingBriefRevision(pending),
+    ...lead.factory ? { factory: true } : {},
     plan: pending.plan ?? null,
     confirmed: pending.confirmedBy === "panel" || pending.confirmedBy === "cli"
   };
@@ -54944,7 +54950,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Runs of every lead, newest first
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
-                                                 a brief waits for confirmation, or it needs a permission
+                                                 a brief waits for a person to confirm it, or it needs a permission
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} approve <plan> [--phase <k>] [--entry <ref>] [--ttl 4h] [--project <id|path>]
@@ -55549,7 +55555,7 @@ function sessionLines(lead) {
   return [
     `${lead.terminalId}  ${lead.teamTitle} · ${lead.effective}${lead.locked ? " (locked)" : ""} · ${lead.ended ? "ended" : lead.state} · ${lead.path}`,
     run ? `  run ${run.id}: ${run.title} · ${run.mode} · ${run.status} · round ${run.round}/${run.rounds}` : "  no run yet",
-    lead.pendingBrief && !lead.pendingBrief.confirmed ? `  a brief waits for confirmation: ${lead.pendingBrief.brief.title}` : null
+    lead.pendingBrief?.factory ? `  a factory brief is recorded; the factory starts the team itself: ${lead.pendingBrief.brief.title}` : lead.pendingBrief && !lead.pendingBrief.confirmed ? `  a brief waits for confirmation: ${lead.pendingBrief.brief.title}` : null
   ].filter((line) => !!line);
 }
 function briefLines(lead) {
@@ -55558,7 +55564,7 @@ function briefLines(lead) {
   const { brief } = pending;
   const list = (title2, items) => items.length ? [title2, ...items.map((item2) => `  - ${item2}`)] : [];
   return [
-    `Brief${pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
+    `Brief${pending.factory ? " (started by the factory)" : pending.confirmed ? " (confirmed)" : ` (waiting for confirmation: \`${CLIENT_BIN} confirm\`, or \`say\` what to change)`}: ${brief.title}`,
     `Goal: ${brief.goal}`,
     ...list("Requirements:", brief.requirements),
     ...list("Acceptance:", brief.acceptance),
@@ -55850,7 +55856,7 @@ async function handleClient(request3, deps) {
         sawWork = true;
         idleSince = null;
       } else if (idleSince === null) idleSince = now2();
-      const briefWaits = !!view.pendingBrief && !view.pendingBrief.confirmed;
+      const briefWaits = !!view.pendingBrief && !view.pendingBrief.factory && !view.pendingBrief.confirmed;
       const idleFor = idleSince === null ? 0 : now2() - idleSince;
       const settle2 = uncollected > 0 ? 9e4 : 4e3;
       const outcome = view.ended ? "ended" : state === "blocked" ? "blocked" : membersBlocked.length ? "member" : briefWaits && !working ? "brief" : !working && (sawWork && idleFor >= settle2 || !sawWork && now2() - started >= 3e4 && idleFor >= settle2) ? "replied" : now2() >= deadline ? "timeout" : null;
@@ -63509,7 +63515,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         return matches3.length === 1 && matches3[0].kind === "worktree" && matches3[0].path === cwd && matches3[0].projectId === projectId3 && matches3[0].hostId === "local";
       }
     });
-    const commandResults2 = new CommandResults(namespace, Date.now, root, files, commandJournalProof && { bootstrap: commandJournalProof }, automatedRecovery);
+    const commandResults2 = new CommandResults(namespace, Date.now, root, files, commandJournalProof && { bootstrap: commandJournalProof }, automatedRecovery, log);
     if (commandJournalProof) {
       await commandResults2.initialize().catch(() => log("Verified command state is unavailable; new commands remain blocked."));
     }
@@ -63517,7 +63523,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       const project4 = await factoryRoot(adapter, { workspacePath });
       if (!project4.ok || project4.root !== expectedRoot) throw new Error("Role project changed before command launch.");
       return project4.projectId;
-    });
+    }, files, log);
     const roleCommands2 = commandJournalProof ? Object.assign(commands, { startAdmittedRole: createRoleCommandAdmission(workItems, commandResults2, commands, true) }) : commands;
     const reconcileRoleWait = createStoppedRoleWaitReconciler(store2, async (context, claim2, settle2) => {
       if (!commandJournalProof || claim2.kind !== "role") return false;

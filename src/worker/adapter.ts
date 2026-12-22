@@ -693,7 +693,7 @@ export class OrcaAdapter {
           continue;
         }
         if (/session|not_found|closed/i.test(code)) this.goneChats.add(handle);
-        else console.error(`[conductor] mail to ${handle} failed (${code || "no code"}): ${(error as Error).message}`);
+        else this.orca.log(`[conductor] mail to ${handle} failed (${code || "no code"}): ${(error as Error).message}`);
         return false;
       }
     }
