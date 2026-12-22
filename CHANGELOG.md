@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Draft for 1.0.0; see the [draft release notes](docs/releases/1.0.0.md) for changes since 0.9.1, upgrade and rollback, and limits.
 
+## [0.15.0] - 2026-12-22
+### Added
+- **Project commands (`F20.1`, `F20.2`):** named commands in `.conductor/factory.json` with exit-code and fail-closed result-file modes, Settings › Commands editor and sidebar review, manual command execution records (never engine inputs), and Workstreams/Teams command pickers ([#272](https://github.com/Interstellar-code/orca-conductor/pull/272), [#273](https://github.com/Interstellar-code/orca-conductor/pull/273)).
+- **UI testing and evidence (`F21.1`, `F21.2`, `F21.3`):** UI-testing role settings, app-under-test lifecycle locks, run/task/check-scoped evidence capture and retention under `~/.orca-conductor/`, and evidence viewers across sidebar Approvals, the run report, and Factory Board Approvals, Activity, and Archive ([#274](https://github.com/Interstellar-code/orca-conductor/pull/274), [#277](https://github.com/Interstellar-code/orca-conductor/pull/277), [#279](https://github.com/Interstellar-code/orca-conductor/pull/279)).
+- **Jev decision assistance (`F22.1`, `F22.2`, `F22.3`, `F22.4a`–`c`):** rule-first `askDecision` seam, TypeSafe AI Jev integration and fallback wiring, per-project decision log with owner Undo journal and digest section, Settings › Decisions & API sheet, Approvals/Inbox advice, routing chips and duplicate checks, and Jev read-outs across Overview, Activity, Workstreams, role start, Commands, Archive (including Markdown export), and Digest ([#276](https://github.com/Interstellar-code/orca-conductor/pull/276), [#278](https://github.com/Interstellar-code/orca-conductor/pull/278), [#280](https://github.com/Interstellar-code/orca-conductor/pull/280), [#281](https://github.com/Interstellar-code/orca-conductor/pull/281), [#282](https://github.com/Interstellar-code/orca-conductor/pull/282), [#283](https://github.com/Interstellar-code/orca-conductor/pull/283), [#284](https://github.com/Interstellar-code/orca-conductor/pull/284)).
+- **M6 foundations (`S3`, `D6`):** shared factory decision & UI-testing foundations and design-canvas specifications ([#269](https://github.com/Interstellar-code/orca-conductor/pull/269), [#270](https://github.com/Interstellar-code/orca-conductor/pull/270)).
+
+See the [0.15.0 release notes](docs/releases/0.15.0.md).
+
 ## [0.14.1] - 2026-12-17
 ### Fixed
 - Runs whose lead has ended and whose worktree was removed now close by themselves, instead of staying "working" because Orca no longer knows their members' terminals.
