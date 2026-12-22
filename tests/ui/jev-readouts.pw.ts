@@ -299,9 +299,18 @@ for (const surface of ["archive", "activity"]) test(`persisted ${surface} throug
   // Playwright cannot import the worker's JSON dependencies directly. Load the isolated test bundle.
   const worker = await import(pathToFileURL(file).href) as { ownerHost: typeof ownerHost };
   const host = await worker.ownerHost(root, false, "web");
+  // The page can still have calls in flight when the assertions finish, and those calls write below root.
+  const pending = new Set<Promise<unknown>>();
+  let closing = false;
+  const tracked = (handler: (name: string, input: unknown) => unknown) => async (name: string, input: unknown) => {
+    if (closing) throw new Error("The test host is closing.");
+    const call = Promise.resolve().then(() => handler(name, input));
+    pending.add(call);
+    try { return await call; } finally { pending.delete(call); }
+  };
   try {
-    await page.exposeFunction("__jevReads", host.read);
-    await page.exposeFunction("__jevOwner", host.owner);
+    await page.exposeFunction("__jevReads", tracked(host.read));
+    await page.exposeFunction("__jevOwner", tracked(host.owner));
     if (surface === "archive") {
       const { text } = await host.archiveRun();
       expect(text).toContain("UI check: Pass (by Jev · 0.62 · unsure)");
@@ -326,7 +335,12 @@ for (const surface of ["archive", "activity"]) test(`persisted ${surface} throug
       expect(await calls(page, "undoJevDecision")).toHaveLength(1);
       expect(host.writes).toEqual([]);
     }
-  } finally { host.stop(); await rm(root, { recursive: true, force: true }); }
+  } finally {
+    closing = true;
+    await Promise.allSettled(pending);
+    host.stop();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 for (const [index, width] of BOARD_WIDTHS.entries()) for (const theme of ["light", "dark"] as const) {
