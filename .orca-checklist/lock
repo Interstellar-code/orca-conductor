@@ -1,8 +1,0 @@
-dir: tests/acceptance/m7
-check: node tests/acceptance/m7/check.mjs
-protect: package-lock.json
-protect: tsconfig.json
-baseline: red (exit 1)
-baseline-base: a59c6a162de19173d56ece2b242547aa058de1a6
-review: matches reviewed contract
-locked: 2026-12-22T11:45:12Z
