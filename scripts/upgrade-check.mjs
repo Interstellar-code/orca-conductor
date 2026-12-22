@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function within(root, path) {
   const name = relative(root, path);
@@ -18,9 +20,15 @@ function json(path, data) {
 
 function snapshot(stateDir, outPath) {
   const root = realpathSync(stateDir);
-  const parent = realpathSync(dirname(resolve(outPath)));
-  const out = join(parent, basename(outPath));
-  if (within(root, resolve(outPath)) || within(root, out)) throw new Error(`output is inside state: ${outPath}`);
+  const requested = resolve(outPath);
+  const parent = realpathSync(dirname(requested));
+  const out = join(parent, basename(requested));
+  const protectedRoots = [root, fileURLToPath(new URL("../dist", import.meta.url)), join(homedir(), ".orca-conductor")];
+  for (const dir of protectedRoots) {
+    if (within(dir, requested) || within(dir, out) || (existsSync(dir) && within(realpathSync(dir), out))) {
+      throw new Error(`output is inside a protected directory: ${outPath}`);
+    }
+  }
 
   const files = Object.create(null);
   function scan(dir, prefix = "") {

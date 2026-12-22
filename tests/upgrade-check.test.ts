@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -63,4 +63,32 @@ test("refuses output inside the state, including through a directory alias", () 
     expect(run("snapshot", state, join(alias, "run.json")).status).toBe(2);
   }
   expect(readFileSync(target, "utf8")).toBe("private run");
+});
+
+test("refuses output in dist or live state even through a parent alias", () => {
+  const repo = join(root, "repo");
+  const home = join(root, "home");
+  const script = join(repo, "scripts", "upgrade-check.mjs");
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  copyFileSync("scripts/upgrade-check.mjs", script);
+  const snapshot = (out: string) => spawnSync(process.execPath, [script, "snapshot", state, out], {
+    env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8",
+  });
+  for (const [i, dir] of [join(repo, "dist"), join(home, ".orca-conductor")].entries()) {
+    const sentinel = join(dir, "existing.json");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(sentinel, "keep me");
+    expect(snapshot(dir).status).toBe(2);
+    expect(snapshot(sentinel).status).toBe(2);
+    expect(snapshot(join(dir, "new.json")).status).toBe(2);
+    if (process.platform !== "win32") {
+      const alias = join(root, `alias-${i}`);
+      symlinkSync(dir, alias, "dir");
+      expect(snapshot(join(alias, "existing.json")).status).toBe(2);
+    }
+    expect(readdirSync(dir)).toEqual(["existing.json"]);
+    expect(readFileSync(sentinel, "utf8")).toBe("keep me");
+  }
+  expect(snapshot(join(root, "safe.json")).status).toBe(0);
+  expect(existsSync(join(root, "safe.json"))).toBe(true);
 });
