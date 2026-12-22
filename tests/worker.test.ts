@@ -4280,6 +4280,21 @@ describe("run outcomes, end paths and archived views", () => {
     expect(saved.criteria?.map(({ index }) => index)).toEqual([1, 3]);
   });
 
+  it("logs the run and cause when staffing fails", async () => {
+    await store.setLead(lead("team"));
+    const run = createRun({ id: "R00000105", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Notes", now: new Date().toISOString() });
+    await store.create(run);
+    const log = vi.spyOn(fake.orca, "log");
+    const get = vi.spyOn(store, "get").mockReturnValueOnce(run).mockImplementationOnce(() => { throw new Error("staff read failed"); });
+    try {
+      await advance(run.id);
+      expect(log).toHaveBeenCalledWith(`[conductor] staffing ${run.id} failed: staff read failed`);
+    } finally {
+      get.mockRestore();
+      log.mockRestore();
+    }
+  });
+
   it("still starts the new run when recording the replaced run's successor fails", async () => {
     await store.setLead(lead("team"));
     const first = await finishedDelegation("R00000104");
@@ -4290,15 +4305,15 @@ describe("run outcomes, end paths and archived views", () => {
       if (id === first.id && (update(first) as { supersededBy?: string | null }).supersededBy) throw new Error("disk full");
       return original(id, update);
     });
-    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(fake.orca, "log");
     try {
       const kicked = await shim("lead1", "kickoff", { userConfirmation: "Confirmed" });
       expect(kicked.isError).toBe(false);
       expect(store.leadRun("lead1", true)?.id).toBeTruthy();
-      expect(quiet).toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(`[conductor] run ${first.id}: could not record that ${store.leadRun("lead1", true)?.id} replaced it: disk full`);
     } finally {
       failing.mockRestore();
-      quiet.mockRestore();
+      log.mockRestore();
     }
   });
 

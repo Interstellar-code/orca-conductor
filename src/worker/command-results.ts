@@ -225,7 +225,7 @@ export class CommandResults {
   private recovering = false;
   constructor(readonly dir: string, private readonly now = Date.now, private readonly stateRoot?: string,
     readonly files?: CommandResultFiles, private readonly currency?: { bootstrap: JournalBootstrapProof },
-    private readonly recovery?: AutomatedRecoveryCapability) {
+    private readonly recovery?: AutomatedRecoveryCapability, private readonly log: (message: string) => void = console.warn) {
     this.file = join(dir, "command-results.json");
   }
 
@@ -933,7 +933,7 @@ export class CommandResults {
     try {
       await this.drain(id);
     } catch {
-      console.warn("[conductor] Command journal write pending; retrying persistence only.");
+      this.log("[conductor] Command journal write pending; retrying persistence only.");
     }
   }
 

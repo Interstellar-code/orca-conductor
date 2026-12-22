@@ -886,7 +886,7 @@ async function closeActive(leadId: string, runs = store): Promise<{ error: strin
 async function markSuperseded(oldId: string | null, newId: string, runs = store): Promise<void> {
   if (!oldId) return;
   // The new run exists already: a failure here must not fail the tool (a retry would start a second run).
-  await runs.mutate(oldId, (run) => (run.supersededBy === newId ? run : { ...run, supersededBy: newId })).catch((error) => console.error(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error));
+  await runs.mutate(oldId, (run) => (run.supersededBy === newId ? run : { ...run, supersededBy: newId })).catch((error) => logFailure(`[conductor] run ${oldId}: could not record that ${newId} replaced it`, error));
 }
 
 async function activeFactoryVisit(deps: ApprovalKickoffDeps, repo: string, mark: Pick<FactoryLaunch, "itemId" | "blockId" | "visitAt">): Promise<{ item: WorkItem; visit: WorkItemVisit } | undefined> {
@@ -1267,7 +1267,7 @@ async function staff(runId: string): Promise<void> {
       if (!started.continued) await attachWorker(ctx, joined, started, spec);
       if (linked) await emitSwap(joined, linked, spec.fallback && modelKey(spec.fallback) === modelKey(spec) ? "role" : "project");
     } catch (error) {
-      console.error(`[conductor] run ${runId}: could not staff ${role}`, error);
+      logFailure(`[conductor] run ${runId}: could not staff ${role}`, error);
       if (launchingFallback) {
         const text = `${roleName}'s replacement could not start: ${String(error)}. Its tasks stay open.`;
         await store.mutate(runId, (current) => current.posts.some((post) => post.author === "plugin" && post.text === text) ? current : limitPost(current, text, now()));
@@ -1821,11 +1821,15 @@ async function closeMemberTab(runId: string, agentId: string, automatic: boolean
   } finally { closingMembers.delete(agentId); }
 }
 
+function logFailure(message: string, error: unknown): void {
+  orca().orca.log(`${message}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
 async function moveAlong(runId: string, depth: number): Promise<void> {
   if (depth > 6) return;
   const runAtStart = store.get(runId);
   if (!runAtStart || runAtStart.stop || leadUnavailable(runAtStart) || runAtStart.status !== "active") return;
-  await staff(runId).catch((error) => console.error(`[conductor] staffing ${runId} failed`, error));
+  await staff(runId).catch((error) => logFailure(`[conductor] staffing ${runId} failed`, error));
   const tester = runAtStart.members.find(member => !member.retired && store.member(member.agentId)?.uiLaunch);
   if (tester && runAtStart.mode === "team") {
     await uiReadiness(runAtStart, tester.agentId).catch(error => orca().orca.log(`UI dispatch blocked for ${runId}: ${String(error)}`));
@@ -1901,7 +1905,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
     return current;
     });
   } catch (error) {
-    console.error(`[conductor] advancing ${runId} failed`, error);
+    logFailure(`[conductor] advancing ${runId} failed`, error);
     return;
   }
   const taken = action as Action | null;
@@ -2038,7 +2042,7 @@ async function moveAlong(runId: string, depth: number): Promise<void> {
 async function notReached(runId: string, agentId: string, dispatchedAt: string, missed: { round: boolean; reminded: boolean }): Promise<void> {
   const run = store.get(runId);
   const alive = await agentAlive(agentId, run ? (store.lead(run.leadAgentId)?.workspaceId ?? null) : null).catch(() => false);
-  if (!alive) console.error(`[conductor] run ${runId}: ${agentId} is gone; its work goes back to the board`);
+  if (!alive) orca().orca.log(`[conductor] run ${runId}: ${agentId} is gone; its work goes back to the board`);
   await store.mutate(runId, (current) => {
     const member = memberOf(current, agentId);
     if (!member || member.dispatchedAt !== dispatchedAt || member.state !== "working" || memberLimitPending(member)) return current;
@@ -2200,7 +2204,7 @@ export async function onAgentStatus(payload: { terminalId?: string; state: strin
     if (payload.state === "blocked" && member.state === "working") {
       await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "attention" }, now()));
       // The lead isn't waiting in a command: wake it, so it can tell the user who waits for them.
-      void advance(run.id).catch((error) => console.error(`[conductor] attention in ${run.id}`, error));
+      void advance(run.id).catch((error) => logFailure(`[conductor] attention in ${run.id}`, error));
     }
     if (payload.state === "working" && member.state === "attention") await store.mutate(run.id, (current) => updateMember(current, terminalId, { state: "working" }, now()));
     if (payload.state === "done" && (member.state === "working" || member.state === "attention")) {
@@ -3275,7 +3279,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const first = store.leadRun(agent.id, false);
       if (!first) return fail(`There is no run yet. Use ${L.delegate} or ${L.kickoff}.`);
       // Catch up on members whose turn end was missed meanwhile (for example while the plugin reloaded), once.
-      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error) => console.error(`[conductor] reconcile ${first.id} failed`, error));
+      if (first.members.some((member) => member.state === "working" || member.state === "attention")) await reconcile(first.id).catch((error) => logFailure(`[conductor] reconcile ${first.id} failed`, error));
       // A run isn't finished while the plugin is starting members for roles that have work.
       const finished = (run: Run) => runFinished(run) && !isStaffing(run.id) && (run.mode !== "team" || !staffableRoles(ctx, run).length);
       const run = store.get(first.id)!;
@@ -3429,7 +3433,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const everyone = recipients.some((name) => key(name) === TO_ALL);
       if (recipients.some((name) => key(name) === "lead")) {
         // The plugin wakes an idle lead with it (and keeps trying while it's busy); a busy one also gets it in its output.
-        await advance(run.id).catch((error) => console.error(`[conductor] telling the lead of ${run.id}`, error));
+        await advance(run.id).catch((error) => logFailure(`[conductor] telling the lead of ${run.id}`, error));
         const told = (store.get(run.id)?.leadInboxSeq ?? 0) >= posted;
         notes.push(told ? "The lead was told." : "The lead gets it as soon as it is free.");
       }

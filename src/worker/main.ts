@@ -259,7 +259,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
           && matches[0].projectId === projectId && matches[0].hostId === "local";
       },
     });
-    const commandResults = new CommandResults(namespace, Date.now, root, files, commandJournalProof && { bootstrap: commandJournalProof }, automatedRecovery);
+    const commandResults = new CommandResults(namespace, Date.now, root, files, commandJournalProof && { bootstrap: commandJournalProof }, automatedRecovery, log);
     if (commandJournalProof) {
       await commandResults.initialize().catch(() => log("Verified command state is unavailable; new commands remain blocked."));
     }
@@ -267,7 +267,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
       const project = await factoryRoot(adapter, { workspacePath });
       if (!project.ok || project.root !== expectedRoot) throw new Error("Role project changed before command launch.");
       return project.projectId;
-    });
+    }, files, log);
     const roleCommands = commandJournalProof ? Object.assign(commands, { startAdmittedRole: createRoleCommandAdmission(workItems, commandResults, commands, true) }) : commands;
     const reconcileRoleWait = createStoppedRoleWaitReconciler(store, async (context, claim, settle) => {
       if (!commandJournalProof || claim.kind !== "role") return false;
