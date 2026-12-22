@@ -1,17 +1,18 @@
 {
   "name": "orca-conductor",
   "private": true,
-  "version": "0.15.1",
+  "version": "0.15.2",
   "type": "module",
   "description": "Agent teams for Orca: a lead agent that runs a request as a team (intake, shared task board, mailbox, plan approval, file claims) or by delegation, with members on their own agents and models, a live data-flow dashboard and a visual team editor.",
   "license": "MIT",
   "scripts": {
     "build": "node build.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
     "watch": "node build.mjs --watch",
     "demo": "node dev/demo.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:ui": "node build.mjs && node dev/build-teams-harness.mjs && node dev/make-team-harness.mjs && playwright test --update-snapshots=none"
+    "test:ui": "node build.mjs && node dev/build-teams-harness.mjs && node dev/make-team-harness.mjs && node dev/build-board-harness.mjs && playwright test --update-snapshots=none"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

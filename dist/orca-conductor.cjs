@@ -32,7 +32,7 @@ var import_promises = require("node:readline/promises");
 var import_node_stream = require("node:stream");
 
 // package.json
-var version = "0.15.1";
+var version = "0.15.2";
 
 // src/shared/agents.ts
 var CHAT_AGENTS = /* @__PURE__ */ new Set(["claude", "codex", "omp", "grok", "cursor", "kimi", "copilot"]);
@@ -73,7 +73,7 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
                                                  Runs of every lead, newest first
   ${CLIENT_BIN} status <lead>                    A session: mode, run, members, pending brief, the lead's last reply
   ${CLIENT_BIN} wait <lead> [--timeout seconds]  Wait until the lead stops working (default 540 s): it replied,
-                                                 a brief waits for confirmation, or it needs a permission
+                                                 a brief waits for a person to confirm it, or it needs a permission
   ${CLIENT_BIN} say <lead> <message>             Send the lead a message, as the person it works for
   ${CLIENT_BIN} confirm <lead>                   Confirm the brief and task plan waiting in team mode (as the panel's Confirm)
   ${CLIENT_BIN} approve <plan> [--phase <k>] [--entry <ref>] [--ttl 4h] [--project <id|path>]

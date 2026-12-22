@@ -54,9 +54,7 @@ In **Settings › Capacity**, set the project's items-in-flight limit (across al
 
 Jev is optional and off by default. When connected and enabled with a published TypeSafe model, **Settings › Decisions** shows its connection status, default model, and each point’s **Mode**, **Sure at** (for advice and automatic decisions), and **Otherwise** fallback. **Settings › Agents** explains when Jev acts first on a usage limit. Board edits take effect only after you confirm them in the Conductor sidebar. When Jev is off or set to **Code rules only**, Decisions shows the fallbacks without the Mode and Sure at columns; the Agents setting keeps its existing rule.
 
-**Set up the API** opens **Jev API connection**. Current Orca installs cannot verify the owner for setup, disconnect, or recovery. **Open Conductor sidebar** hands off to the sidebar for status; it does not unlock setup or expose a key field.
-
-Only the verified dashboard test fixture exercises setup: save a test key, refresh the model list, select a published model and confirm the selection in the sidebar, then click **Test connection** for that saved model. A successful test makes **Use Jev for decisions** available; enabling also requires sidebar confirmation. **Disconnect** asks for a second confirmation. The fixture uses a fake provider and does not prove live setup on a Mac.
+From **Set up the API**, choose **Open Conductor sidebar** to open **Jev API connection** there. Since 0.15.1 the sidebar can save the key, refresh models, test the connection, disconnect and request recovery. Select a published model and test it before turning on **Use Jev for decisions**. Model and enable changes made in this sidebar sheet save there directly, without a separate board review. **Disconnect** asks for confirmation. The fake-provider tests do not establish that the real provider and installed app work together; that check is still pending.
 
 The TypeSafe key belongs in the macOS Keychain, not in `.conductor/factory.json` or a CLI command. TypeSafe receives only the question and its allowlisted text fields, with recognized credentials and paths outside the repository scrubbed; never screenshots or recordings. A stranded request blocks model discovery and connection tests until it settles or a verified owner can recover it. Recovery is refused unless the worker can prove that the request holder is gone; restart or elapsed time is not proof. Abort and recovery cannot recall a sent request: TypeSafe may still process and bill it.
 
@@ -89,7 +87,7 @@ Under **Waiting on you**, the board’s **Decided by Jev** list shows the latest
 
 In the board’s **Inbox**, **Conductor decides (Jev)** leaves routing to the factory: intake rules still run first. A route picked by Jev can show its score. If an item is held as a suspected duplicate, review it in sidebar **Inbox**. **Not a duplicate** sends it on to routing. **Same as #33, close it** (using the candidate’s actual number) closes the GitHub issue with a comment only when you choose it. An unconfirmed close leaves the item held and shows a warning.
 
-If Jev has never been connected, Approvals and Inbox show no Jev advice, history or routing options. Disconnecting hides live advice and the Jev routing option, but past decisions and route chips stay visible. Eligible Undo and any already-held duplicate reviews remain available in the sidebar. For a project with an existing connection or setup state, **API connection** in sidebar **Approvals** opens the connection sheet. On current installs the sheet explains why setup is unavailable and has no key field; this does not block Undo or duplicate review.
+If Jev has never been connected, Approvals and Inbox show no Jev advice, history or routing options. Disconnecting hides live advice and the Jev routing option, but past decisions and route chips stay visible. Eligible Undo and any already-held duplicate reviews remain available in the sidebar. For a project with an existing connection or setup state, **API connection** in sidebar **Approvals** opens the connection sheet.
 
 ### Jev in Overview, Activity and Archive
 
@@ -206,8 +204,9 @@ In **Settings › Archive › Evidence**, choose **30 days**, **90 days**, or **
   - **Approvals**: review cards oldest first with **All**, **Plans**, **UI** and **Escalations**. Waiting on you counts actionable briefs, plan, release and other gates, UI checks, escalations, decisions and routes. Use the actions on each card: confirm a brief, approve or send back with a note, retry or take over, answer a decision, or pick a route. After **Take over**, use **Open in editor** or **Copy path**. When offered, you can **Undo** until the next block starts. **Coming up** shows later approvals.
   - **Terminal approval requests** appear above the Approvals queue, regardless of project scope, and do not count as waiting cards. Select the **Terminal request** badge from any tab to see what the terminal asks to do, the code and its expiry, or choose **Deny**.
   - **Runs**: use **Start a run** to start a team or adopt an agent already running here. Choose a team file or preset, the mode, and this workspace or a **new worktree**. The pinned lead under **This workspace** shows the brief, mode and members; click a member to show its terminal or open the full run report.
-  - **Teams**: the project's team files (open one in the team editor), create a team, **plan a team with AI** (an agent reads the project, checks which agent CLIs you have and writes the team file), and the presets (edit one in the team editor, copy one to the project, rename or delete it). The list follows the files: after you save a team in the editor, a renamed team shows here within a few seconds, and the refresh button reads the files again right away. The eight built-in presets (see **Preset teams** below) are in the list from the start.
-  - **History**: browse closed runs in 50-row pages, retry failed loads, and open run reports. When more than 80 closed runs exist, older runs move to the archive and show a muted **Archived** tag next to their outcome. Their reports are read-only.
+  - **Overview**: see factory activity and what needs your attention.
+  - **Inbox**: see incoming work and open the Factory Board for intake actions.
+- **Factory Board**: use **Teams** for project team files and presets, and **Archive** to browse archived work and reports. The sidebar Runs tab's **All runs** view also lists closed runs.
 - **Team editor**: `.conductor/teams/*.team.json` files open in a visual editor (Orca's Source view still shows the JSON). Select **Edit team** to change the name, goal, collaboration mode, lead, fixed roles or candidate pool, then **Save changes**. The team page keeps undo/redo, **Save as preset**, and **Start a session**.
   - **Chat or terminal**: for an agent Orca can open as a chat, each runtime (lead, role, candidate) has an **Opens as** choice: **Chat (GUI)**, Orca's own chat client, or **Terminal (CLI)**. claude, codex, grok, cursor, kimi and copilot default to a chat; pi and opencode default to a terminal, because a pi chat starts and stays idle on Orca 1.4.261; dsh (DeepSeek Harness) also starts in a terminal, and a dsh member with a model is started as its chat, the only place Orca passes dsh a model. Where Orca refuses a chat, the agent starts in a terminal instead and the run says so. A chat has no PATH from the launch hook, so its first message carries the `agent-team` command's full path, and the plugin's messages reach it as Orca mail.
   - **A model Orca won't pass**: when an agent can't take a model at launch (zcode, or dsh in a terminal), the plugin retries where the model works or without it, and the run says that the agent runs its own configured model instead.
@@ -244,7 +243,7 @@ orca-conductor projects                                   # Orca's projects, the
 orca-conductor presets                                    # the preset teams: lead, roles, candidates, mode
 orca-conductor start ~/code/app --team web "Add a dark mode toggle to the settings page" --wait
 orca-conductor start ~/code/app --preset "Fast pair" "Fix the flaky login test"
-orca-conductor wait <lead>          # until the lead replies, a brief waits for confirmation, or it needs a permission
+orca-conductor wait <lead>          # until the lead replies, a brief waits for a person, or it needs a permission
 orca-conductor say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
 orca-conductor confirm <lead>       # confirm a legacy non-factory team-mode brief
 orca-conductor approve <plan> [--phase <k>] [--entry <ref>] [--ttl <4h>] [--project <id|path>]
@@ -596,17 +595,17 @@ Orca plugins can't give agents new tools, so Conductor puts `agent-team` on the 
 
 - **Orca 1.4.259 or later** (plugin host API 1.9). Older Orca can't load this plugin.
 - Node.js on the PATH for the `agent-team` command (Orca's bundled runtime is used as a fallback).
-- Agents in **terminal mode**. Orca's Chat UI sessions don't run launch hooks, so `@team` and `agent-team` work only in terminal agents; the panel always starts terminal agents.
+- Use terminal mode for `@team`: Orca chat sessions do not run the terminal launch hook. For agents Orca can launch as chat, choose **Chat (GUI)** or **Terminal (CLI)** in the team editor; the launch prompt tells chat agents how to find `agent-team` without the shell's PATH.
 - Local workspaces. SSH and remote Orca servers are not supported yet.
-- macOS, Linux or Windows. On Windows, set Orca's terminal shell to **Git Bash**: the plugin rewrites an agent's launch command as a POSIX shell command, and `agent-team` is a shell script, so neither runs in PowerShell or cmd yet. An agent that runs its own commands in PowerShell can't use `agent-team` yet either. Agents in WSL workspaces don't get `agent-team`, and the panel doesn't start teams there.
+- The Software Factory targets macOS. Team mode supports macOS, Linux and Windows. On Windows, set Orca's terminal shell to **Git Bash**: the plugin rewrites an agent's launch command as a POSIX shell command, and `agent-team` is a shell script, so neither runs in PowerShell or cmd yet. An agent that runs its own commands in PowerShell can't use `agent-team` yet either. Agents in WSL workspaces don't get `agent-team`, and the panel doesn't start teams there.
 
 ### Install
 
 ```sh
-orca plugin install https://github.com/Interstellar-code/orca-conductor
+orca plugin install Interstellar-code/orca-conductor@install
 ```
 
-or Orca → Settings → Plugins → install from the Git URL above. Review and enable it: it asks for workspace, agent, terminal, notification and storage access. `dist/` is committed, so a Git install needs no build. Without a version, Orca installs the newest release and later updates to newer ones; add `@<full commit id>` to stay on one version.
+Review and enable it: it asks for workspace, agent, terminal, notification and storage access. The `install` branch contains the built plugin, so there is no local build step. To pin an install, replace `@install` with `@<full commit id>` from the `install` branch.
 
 From a folder (development):
 
@@ -751,6 +750,12 @@ orca-conductor workstreams show --all-projects
 npm run typecheck && npm test   # unit tests, including a fake Orca that runs both modes end to end
 npm run watch                    # rebuild dist/ on change; Orca reloads a development plugin
 ```
+
+From the repository root:
+
+- `npm run check:dist` rebuilds in a temporary directory and compares the output with `dist/` without changing it.
+- `node scripts/check-links.mjs` checks local Markdown links and images in the guides, changelog and release notes without using the network.
+- `node scripts/upgrade-check.mjs snapshot <state-copy> <snapshot.json>` records paths, sizes, digests and the keys of `index.json` from a copy of the saved state. Write snapshots outside the state copy. After an isolated upgrade, run `node scripts/upgrade-check.mjs compare <before.json> <after.json>` to report missing or changed files and lost index keys. New files are listed but do not fail the check. See the [draft upgrade notes](docs/releases/1.0.0.md#upgrade-notes).
 
 Layout: `src/worker/` (the plugin worker: hooks, the `agent-team` server, runs, the panel API), `src/cli/agent-team.ts` (the command), `src/shared/` (run model, task board, data flow, prompts), `src/ui/` (panel, team editor and run report frames, React), `dev/` (static harnesses for the UI with a fake `window.orca`).
 
