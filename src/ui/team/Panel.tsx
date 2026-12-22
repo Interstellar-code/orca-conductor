@@ -11,7 +11,7 @@ import { AgentAvatar, Button, Chip, Field, Icon, Segmented, Switch } from "../ki
 import { FolderChips, GrowText, RuntimeEditor } from "./controls";
 import { cleanRuntime, withRoleFallback, withRoleRuntime, type CandidateDraft, type RoleDraft, type RuntimeDraft } from "./draft";
 import { RoleFallback } from "./role/fallback";
-import { RoleCommands, UiTestingField, useRolePlan, type OpenCommands } from "./RoleFields";
+import { RoleCommands, StartCheck, UiTestingField, useRolePlan, type OpenCommands } from "./RoleFields";
 import { roleWarningLines, skillAgentName } from "./validate";
 
 export type PanelState =
@@ -115,7 +115,7 @@ function StartsWhen({ role, others, onChange, projectId, openCommands, focusPick
       <p className="tz-hint">Waits until {start.roles.join(" and ") || "the picked roles"} report {start.result} on the board. Plain board state: no model call.</p>
     </> : start.kind === "condition" ? <>
       <Field label="Condition"><GrowText value={start.text} onChange={(text) => onChange({ ...start, text })} placeholder="For example: the fixer has pushed a change, and the unit tests pass." /></Field>
-      <Field label="Checked by"><select className="tz-select" value={start.check} onChange={() => onChange({ ...start, check: "command", command: undefined })}><option value="command">Command</option>{start.check === "jev" ? <option value="jev" disabled>Unavailable check</option> : null}</select></Field>
+      <Field label="Checked by"><StartCheck className="tz-select" projectId={projectId} start={start} onChange={onChange} /></Field>
       {start.check === "command" ? <Field label="Command"><input className="tz-input" value={start.command ?? ""} onChange={(event) => onChange({ ...start, command: event.target.value || undefined })} /></Field> : null}
       {start.check === "command" && <RoleCommands id={start.command} projectId={projectId} open={openCommands} focus={focusPicker} />}
     </> : <p className="tz-hint">{peers.length ? "No prerequisite: the lead starts this role whenever a request needs it." : "After another role needs a second role in the team."}</p>}

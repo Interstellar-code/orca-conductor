@@ -7,7 +7,7 @@ import { skillAgentName } from "../../team/validate";
 import { isRegistered } from "../settings/sections";
 import { CommandJudge } from "../settings/sections/commands";
 import { resultChipText } from "../../../shared/command-result";
-import type { StageSkillWarning } from "./model";
+import { jevThreshold, type FlowModelInput, type StageSkillWarning } from "./model";
 
 export type EditContext = Extract<Awaited<ReturnType<typeof call<"workstreamEditContext">>>, { ok: true }>;
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.edit.${key}`, vars);
@@ -33,7 +33,8 @@ export function StageSkillWarnings({ warnings }: { warnings?: readonly StageSkil
   </p>);
 }
 
-export function BlockFields({ block, context, id, workstreamName, links, skillWarnings, change, changeLink, go }: {
+export function BlockFields({ block, context, id, workstreamName, links, skillWarnings, change, changeLink, go, jevSettings }: {
+  jevSettings?: FlowModelInput["jevSettings"];
   block: FlowBlock; context: EditContext | null; id: string; workstreamName: string; links: FlowLink[];
   skillWarnings?: readonly StageSkillWarning[];
   change(value: FlowBlock): void; changeLink(value: FlowLink): void; go: BoardGo;
@@ -47,8 +48,9 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
     const command = commands.find(row => row.id === current);
     const origin = { from: "workstreams" as const, block: block.id };
     return <>
-      {command && <CommandJudge resultFile={!!command.resultFile} />}
+      {command && <CommandJudge live={!!jevSettings} judge={command.judge} resultFile={!!command.resultFile} />}
       {command?.last && <p className="wf-note">{t("board.settings.commands.last")}: {resultChipText(command.last)}</p>}
+      {command?.last && context?.verdictsUnavailable && <p className="wf-note warn" role="status">{t("board.jev.verdictError")}</p>}
       {isRegistered("commands") && <div className="row wrap">
         <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", new: true }, origin)}>{t("board.settings.commands.pickerNew")}</button>
         <button className="btn sm ghost" type="button" onClick={() => go({ tab: "settings", section: "commands", command: command?.id }, origin)}>{t("board.settings.commands.manage")}</button>
@@ -58,6 +60,13 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
   const settings = (key: string, section: "decisions" | "intake") => context?.links[section]
     ? <button className="btn sm" type="button" onClick={() => go({ tab: "settings", section }, { from: "workstreams" })}>{text(key)}</button>
     : <p>{text(key)}</p>;
+  function decisionNote(id?: string) {
+    const score = jevThreshold(jevSettings, id);
+    const point = context?.decisionPoints.find(point => point.id === id);
+    return score && point && <p className="wf-note">
+      {text("decisionPoint")}: {point.label} · {t("board.jev.reads")} · {t("board.jev.sure", { score })}
+    </p>;
+  }
   const title = block.kind !== "start" && <label>{text(block.kind === "team" ? "stageName" : "blockName")}
     <input className="input" maxLength={80} value={block.title} onChange={event => change({ ...block, title: event.target.value })} /></label>;
   const branchLabels = (["yes", "no"] as const).map(on => {
@@ -82,14 +91,16 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
         <StageSkillWarnings warnings={skillWarnings} />
         <label>{text("doneWhen")}<select className="select" value={block.exit.by} onChange={event => {
           const by = event.target.value;
-          if (by === "checks" || by === "lead" || by === "command") change({ ...block, exit: { by } });
+          if (by === "checks" || by === "lead" || by === "command" || by === "checks-then-jev") change({ ...block, exit: { by } });
         }}>
           <option value="checks">{text("checksPass")}</option><option value="lead">{text("teamLead")}</option><option value="command">{text("command")}</option>
-          {block.exit.by === "checks-then-jev" && <option disabled value={block.exit.by}>{text("storedTeamLead")}</option>}
+          {jevSettings ? <option value="checks-then-jev">{t("board.jev.checksThen")}</option>
+            : block.exit.by === "checks-then-jev" && <option disabled value={block.exit.by}>{text("storedTeamLead")}</option>}
           {block.exit.by === "pr-checks" && <option disabled value={block.exit.by}>{text("storedPrChecks")}</option>}
         </select></label>
         {block.exit.by === "command" && <label>{text("command")}<select className="select" value={block.exit.command ?? ""} onChange={event => change({ ...block, exit: { by: "command", command: event.target.value || undefined } })}>{commandOptions(block.exit.command)}</select></label>}
         {block.exit.by === "command" && commandDetails(block.exit.command)}
+        {block.exit.by === "checks-then-jev" && decisionNote("exit")}
         <label>{text("reworkLimit")}<select className="select" value={block.reworkMax ?? ""} onChange={event => change({ ...block, reworkMax: event.target.value ? Number(event.target.value) : undefined })}>
           <option value="">{text("usesSettingsLimit", { count: context?.gates.reworkLimit ?? DEFAULT_REWORK_LIMIT })}</option>{[1, 2, 3, 4, 5].map(value => <option key={value}>{value}</option>)}
         </select></label>
@@ -99,12 +110,14 @@ export function BlockFields({ block, context, id, workstreamName, links, skillWa
       const point = context?.decisionPoints.find(point => point.id === block.point);
       return <>{title}<label>{text("question")}<input className="input" value={block.question} onChange={event => change({ ...block, question: event.target.value })} /></label>
         <label>{text("decidedBy")}<select className="select" value={block.by} onChange={event => change(event.target.value === "lead" ? { ...block, by: "lead", point: undefined } : { ...block, by: "rules-then-jev" })}>
-          <option value="rules-then-jev">{text("rules")}</option><option value="lead">{text("teamLead")}</option>
+          <option value="rules-then-jev">{jevSettings ? t("board.jev.rulesThen") : text("rules")}</option><option value="lead">{text("teamLead")}</option>
         </select></label>
         {block.by !== "lead" && <><label>{text("decisionPoint")}<select className="select" value={block.point ?? ""} onChange={event => change({ ...block, point: event.target.value || undefined })}>
-          <option value="">{text("pickDecisionPoint")}</option>{context?.decisionPoints.map(point => <option key={point.id} value={point.id}>{point.label}</option>)}
+          <option value="">{text("pickDecisionPoint")}</option>{context?.decisionPoints.map(point =>
+            point.id !== "inject" && point.id !== "order" && <option key={point.id} value={point.id}>{point.label}</option>)}
           {block.point && !point && <option>{block.point}</option>}
         </select></label>{point && <p>{text("decisionFallback", { point: point.label, fallback: point.fallback ? text(`fallback.${point.fallback}`) : text("noFallback") })}</p>}{settings("settingsDecisions", "decisions")}</>}
+        {block.by !== "lead" && decisionNote(block.point)}
         {branchLabels}
       </>;
     }

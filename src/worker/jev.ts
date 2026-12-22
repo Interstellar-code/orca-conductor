@@ -797,10 +797,10 @@ export function createJev(deps: JevDeps) {
     test: (input: JevOwnerInput<"jevTest">) => startFlight("test", input.projectId, input.model, undefined, input.operationId),
     disconnect: (input: JevOwnerInput<"jevDisconnect">) => track(mutate(input, "disconnect")),
     recover: (input: JevOwnerInput<"jevRecover">) => track(recover(input)),
-    async withModelSelection<T>(name: string, requireTest: boolean, commit: (current: () => boolean) => Promise<T>): Promise<T | undefined> {
+    async withModelSelection<T>(name: string, requireTest: boolean, commit: (current: () => boolean) => Promise<T>, expectedGeneration?: string): Promise<T | undefined> {
       // Settings owns the enclosing write lock; keep the generation stable through file replacement.
       const result = await locked(async state => {
-        const current = () => !stopped && (requireTest
+        const current = () => !stopped && (expectedGeneration === undefined || state.generation === expectedGeneration) && (requireTest
           ? !state.flight && connected(state, name)
           : state.key === "ready" && !state.rejected && member(state, name));
         if (!current() || (requireTest && !(await keychain.has()).ok)) return undefined;

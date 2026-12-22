@@ -1,6 +1,6 @@
 import { FACTORY_EVENT_KINDS, type FactoryEvent, type FactoryEventKind } from "./work-items";
 
-export const ACTIVITY_FILTERS = ["all", "conductor", "command", "automation", "github", "team", "you"] as const;
+export const ACTIVITY_FILTERS = ["all", "conductor", "decision", "command", "automation", "github", "team", "you"] as const;
 export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
 
 export const HIDDEN_ACTIVITY_ACTIONS = {
@@ -16,8 +16,40 @@ const itemFirst: Partial<Record<FactoryEventKind, readonly string[]>> = {
   you: ["request-added", "undone", "duplicate-confirmed", "duplicate-rejected"],
 };
 
+const outcomes = {
+  "jev-decided": "decided", "jev-advised": "advice", "jev-below-threshold": "sent-to-you", "jev-unavailable": "no-answer",
+} as const;
+
+export function jevOutcome(event: { kind: string; action: string; actor: string }) {
+  return event.kind === "decision" && event.actor === "jev" && Object.hasOwn(outcomes, event.action)
+    ? outcomes[event.action as keyof typeof outcomes] : null;
+}
+
+export function jevActivity(event: FactoryEvent, label: string | null) {
+  const outcome = jevOutcome(event);
+  if (!outcome) return;
+  const { point, score, threshold, answerText, taskId } = event.data ?? {};
+  const answer = typeof answerText === "string" ? answerText : null;
+  const suffix = typeof score === "number" ? ` · ${score.toFixed(2)}` : "";
+  const subject = label && typeof taskId === "string" ? `${label} ${taskId}` : label;
+  let text = `Jev: ${event.text}`;
+  let meta = event.meta;
+  if (outcome === "decided" && point === "route" && answer && label) {
+    text = `Jev routed ${label} to ${answer.replace("/", " › ")}`;
+  } else if (outcome === "decided" && point === "plancheck" && answer === "Pass" && subject) {
+    text = `Jev: plan check passed for ${subject}`;
+  } else if (outcome === "advice") {
+    text = point === "plan" && label && answer ? `Jev advised: ${answer.toLowerCase()} ${label}'s plan` : `Jev advised: ${event.text}`;
+  } else if (outcome === "sent-to-you" && answer && typeof score === "number" && typeof threshold === "number") {
+    meta = `Jev said ${answer} at ${score.toFixed(2)}, below ${threshold.toFixed(2)}`;
+  }
+  return { text: text + suffix, meta };
+}
+
 export function activityFilterOf(event: Pick<FactoryEvent, "kind" | "action" | "actor">): Exclude<ActivityFilter, "all"> | null {
-  if (event.actor === "jev" || Object.hasOwn(HIDDEN_ACTIVITY_ACTIONS, event.action)) return null;
+  if (event.actor === "jev") return jevOutcome(event) ? "decision" : null;
+  if (event.kind === "decision" && event.action === "jev-undone" && event.actor === "user") return "decision";
+  if (Object.hasOwn(HIDDEN_ACTIVITY_ACTIONS, event.action)) return null;
   return event.kind === "decision" ? "conductor" : event.kind;
 }
 

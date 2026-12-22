@@ -64,7 +64,8 @@
   const session = params.get("session");
   const approval = params.get("approval");
   const sidebar = params.get("sidebar");
-  const overview = params.get("overview");
+  const sideReadout = params.get("scenario") === "side-overview-jev";
+  const overview = params.get("overview") ?? (params.get("scenario")?.startsWith("side-overview-") ? "board" : null);
   const overviewFixtures = window.__OVERVIEW_FIXTURES;
   const quietBanner = overview === "quiet-banner" || sidebar === "quiet-banner";
   const overviewQuiet = !overview || overview === "quiet" || overview === "starting-direct";
@@ -294,6 +295,11 @@
   if (fixtureKey?.startsWith("ui-check")) approvalsFixtures.worker[fixtureKey] = evidence.approvals;
   const scenarioKey = ["filteredUI", "summary"].includes(fixtureKey) ? "factory" : fixtureKey === "skill-missing" ? "skillMissing" : fixtureKey;
   const overviewCards = overviewQuiet ? [] : overviewFixtures.cards;
+  if (sideReadout) {
+    overviewCards.find(card => card.kind === "plan-gate").advice = { point: "plan", answer: "approve", score: 0.82, text: "Approve", note: null, eventId: "plan" };
+    overviewCards.find(card => card.kind === "ui-check").advice = { point: "uicheck", answer: "pass", score: 0.71,
+      text: "Jev leans pass (0.71) but needs 0.85", note: null, eventId: "ui-check" };
+  }
   const disabledCard = (card) => ({ ...card, actions: card.actions.map((action) => ({ ...action, enabled: false, why: "This action is no longer available." })) });
   const targets = overview === "targets" || overview === "actionable-cap";
   const approvalDataset = overview && !params.has("approvals") ? { ...approvalsFixtures.worker.empty, cards: [
@@ -790,6 +796,8 @@
   const overviewEvents = overviewQuiet ? [] : overview === "long-text" ? overviewFixtures.events.map((event) => ({
     ...event, text: `${event.text} ${"longandunbroken".repeat(18)}`,
   })) : overviewFixtures.events;
+  if (sideReadout) overviewEvents.unshift({ ...overviewEvents[0], id: "2026-12-000199", kind: "decision", actor: "jev",
+    action: "jev-decided", text: "Plan check: docs/plan.md", data: { point: "plancheck", answerText: "docs/plan.md", score: 0.91 } });
   const activityRows = overview === "activity-pages" ? [
     ...Array.from({ length: 1000 }, (_, index) => ({ ...overviewEvents[0], id: `2026-12-${2000 - index}`,
       text: "Hidden factory event", actor: index % 2 ? "jev" : "conductor", action: index % 2 ? "shipped" : "held" })),

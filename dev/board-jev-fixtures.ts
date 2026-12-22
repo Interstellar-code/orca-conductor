@@ -16,7 +16,7 @@ export const jevScenarios = [
   "agents-jev-line", "agents-stuck-off", "agents-stuck-advise", "agents-jev-off",
   "uitest-jev-off", "uitest-jev-live-text-only", "settings-jev-never-connected", "settings-jev-rules",
 ] as const;
-export type JevScenario = typeof jevScenarios[number] | typeof approvalScenes[number] | typeof inboxScenes[number];
+export type JevScenario = typeof jevScenarios[number] | typeof approvalScenes[number] | typeof inboxScenes[number] | typeof readoutScenes[number];
 export const jevNow = Date.parse("2026-12-08T17:00:00Z");
 export const published = ["jev-1.14.0", "jev-latest"];
 
@@ -36,10 +36,31 @@ export const sideScenes = [
   "side-multiple-duplicates", "side-disconnected-owner-actions", "side-page-error",
 ] as const;
 
+export const readoutScenes = [
+  "overview-jev", "overview-jev-popover", "overview-jev-error", "overview-jev-off",
+  "overview-jev-loading", "overview-jev-empty", "overview-jev-status-error", "overview-status-error-jev-off", "ws-jev-settings-error",
+  "activity-jev-pill", "activity-jev-undo", "activity-jev-undo-refused", "activity-jev-no-principal",
+  "activity-jev-off", "activity-jev-history-off", "activity-jev-partial", "activity-jev-error",
+  "activity-jev-pending", "activity-jev-released", "activity-jev-cleanup", "activity-jev-busy",
+  "activity-jev-stale", "activity-jev-transport", "activity-jev-registry",
+  "digest-jev", "digest-jev-only", "digest-jev-off", "ws-jev-node", "ws-checks-then-jev", "ws-jev-off",
+  "archive-jev-rows", "archive-jev-off", "archive-jev-history-off",
+  "command-judge-jev", "command-judge-jev-file", "command-chip-jev", "command-judge-jev-off", "command-chip-jev-history-off",
+  "command-chip-jev-verdict-error",
+  "role-start-jev", "role-start-jev-off", "side-overview-jev", "side-overview-jev-off", "jev-never-connected",
+] as const;
+
+export function roleStartFixture(scene: string) {
+  return scene.startsWith("role-start-jev") ? {
+    kind: "condition", check: scene.endsWith("-off") ? "jev" : "command", command: "unit", text: "Tests pass",
+  } : null;
+}
+
 export function jevFixture(name: string) {
   const tab = approvalScenes.some(s => s === name) ? "approvals" : inboxScenes.some(s => s === name) ? "inbox"
     : sideScenes.some(s => s === name) ? "sidebar" : null;
-  const active = !!tab || jevScenarios.some(scene => scene === name);
+  const readout = readoutScenes.some(scene => scene === name);
+  const active = readout || !!tab || jevScenarios.some(scene => scene === name);
   const section = name.startsWith("agents-") ? "agents" : name.startsWith("uitest-") ? "uitest" : "decisions";
   const rules = name === "settings-jev-rules";
   const rejected = name === "decisions-key-rejected";
@@ -47,7 +68,7 @@ export function jevFixture(name: string) {
   const blocked = name === "decisions-blocked-state" ? "state" : name === "decisions-blocked-flight" ? "flight"
     : name === "decisions-blocked-mutation" || name.startsWith("decisions-sheet-recover") ? "mutation" : undefined;
   const keySaved = active && !needsKey && !name.endsWith("-jev-off") && !name.endsWith("-history-off") && ![
-    "approvals-jev-never-connected", "side-disconnected-owner-actions", "side-jev-sheet", "side-jev-setup-unavailable",
+    "jev-never-connected", "approvals-jev-never-connected", "side-disconnected-owner-actions", "side-jev-sheet", "side-jev-setup-unavailable",
     "settings-jev-never-connected", "decisions-sheet", "decisions-sheet-key-refused",
     "decisions-sheet-setup-unavailable", "decisions-sheet-no-principal",
   ].includes(name);
@@ -76,12 +97,17 @@ export function jevFixture(name: string) {
     decisions.exit = { mode: "off" };
     decisions.route = { mode: "decide", threshold: 0.9 };
   }
-  return { active, tab, section, status, models, decisions };
+  if (name.startsWith("ws-") && readout) {
+    decisions.plancheck = { mode: "decide", threshold: 0.85 };
+    decisions.exit = { mode: "decide", threshold: 0.88 };
+  }
+  return { active, tab, section, status, models, decisions, readout };
 }
 
 export function decisionRows(scene: string, projectId: string): DecisionView[] {
   const multiple = ["side-multiple-undo", "side-disconnected-owner-actions", "side-page-error"].includes(scene);
-  const length = multiple ? 101 : /^(jev-(list|undo)|approvals-(no-principal|jev-history)|side-approvals)/.test(scene)
+  const length = multiple ? 101 : scene === "side-overview-jev" ? 5 : scene.startsWith("activity-jev-") && !scene.endsWith("-jev-off") ? 1
+    : /^(jev-(list|undo)|approvals-(no-principal|jev-history)|side-approvals)/.test(scene)
     && scene !== "jev-list-empty" ? 29 : 0;
   return Array.from({ length }, (_, i) => {
     const swap = i === 1;

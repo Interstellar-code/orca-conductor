@@ -1,0 +1,3 @@
+- alert:
+  - text: Could not read the decision model connection.
+  - button "Retry"

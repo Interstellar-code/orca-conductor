@@ -24518,8 +24518,13 @@ async function saveAt(path2, edit, options, beforeReplace) {
     if ((conditionCounts.get(routingConditionKey(rule.when)) ?? 0) > 1) return failure2("duplicate_routing_condition", path2);
     if (!await options.validateTarget?.(rule.goesTo)) return failure2("invalid_routing_target", path2);
   }
-  const model = selectedJevModel(previous, settings);
   const write = (currentModel) => replaceSettings(path2, current, options, settings, revision2, beforeReplace, currentModel);
+  if (options.commandJudgeGeneration !== void 0) {
+    const model2 = settings.jev?.model?.trim();
+    if (!settings.jev?.enabled || !model2 || model2 === "rules") return failure2("jev_model_unavailable", path2);
+    return await options.withJevModelSelection?.(model2, true, write, options.commandJudgeGeneration) ?? failure2("jev_model_unavailable", path2);
+  }
+  const model = selectedJevModel(previous, settings);
   if (!model) return write();
   return await options.withJevModelSelection?.(model, settings.jev?.enabled === true, write) ?? failure2("jev_model_unavailable", path2);
 }
@@ -28072,6 +28077,84 @@ import { closeSync as closeSync2, fsyncSync as fsyncSync2, mkdirSync as mkdirSyn
 import { mkdir as mkdir5, open as open5, readdir as readdir5, readFile as readFile6 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
+// src/shared/board-activity.ts
+var ACTIVITY_FILTERS = ["all", "conductor", "decision", "command", "automation", "github", "team", "you"];
+var HIDDEN_ACTIVITY_ACTIONS = {
+  "approval-requested": true,
+  "approval-granted": true,
+  "approval-undone": true,
+  "approval-revoked": true,
+  "approval-used": true,
+  "approval-refused": true,
+  "approval-expired": true,
+  held: true,
+  "app-started": true,
+  "app-stopped": true,
+  "app-failed": true,
+  "evidence-added": true
+};
+var itemFirst = {
+  conductor: ["routed", "needs-route", "returned-to-inbox", "gate-waiting", "escalated"],
+  decision: ["sent-to-you", "jev-undone"],
+  github: ["labeled", "issue-closed", "close-failed"],
+  you: ["request-added", "undone", "duplicate-confirmed", "duplicate-rejected"]
+};
+var outcomes = {
+  "jev-decided": "decided",
+  "jev-advised": "advice",
+  "jev-below-threshold": "sent-to-you",
+  "jev-unavailable": "no-answer"
+};
+function jevOutcome(event) {
+  return event.kind === "decision" && event.actor === "jev" && Object.hasOwn(outcomes, event.action) ? outcomes[event.action] : null;
+}
+function jevActivity(event, label) {
+  const outcome = jevOutcome(event);
+  if (!outcome) return;
+  const { point, score, threshold, answerText, taskId } = event.data ?? {};
+  const answer = typeof answerText === "string" ? answerText : null;
+  const suffix2 = typeof score === "number" ? ` · ${score.toFixed(2)}` : "";
+  const subject = label && typeof taskId === "string" ? `${label} ${taskId}` : label;
+  let text3 = `Jev: ${event.text}`;
+  let meta3 = event.meta;
+  if (outcome === "decided" && point === "route" && answer && label) {
+    text3 = `Jev routed ${label} to ${answer.replace("/", " › ")}`;
+  } else if (outcome === "decided" && point === "plancheck" && answer === "Pass" && subject) {
+    text3 = `Jev: plan check passed for ${subject}`;
+  } else if (outcome === "advice") {
+    text3 = point === "plan" && label && answer ? `Jev advised: ${answer.toLowerCase()} ${label}'s plan` : `Jev advised: ${event.text}`;
+  } else if (outcome === "sent-to-you" && answer && typeof score === "number" && typeof threshold === "number") {
+    meta3 = `Jev said ${answer} at ${score.toFixed(2)}, below ${threshold.toFixed(2)}`;
+  }
+  return { text: text3 + suffix2, meta: meta3 };
+}
+function activityFilterOf(event) {
+  if (event.actor === "jev") return jevOutcome(event) ? "decision" : null;
+  if (event.kind === "decision" && event.action === "jev-undone" && event.actor === "user") return "decision";
+  if (Object.hasOwn(HIDDEN_ACTIVITY_ACTIONS, event.action)) return null;
+  return event.kind === "decision" ? "conductor" : event.kind;
+}
+function targetOrderFor(event) {
+  if (event.kind === "automation" && event.action === "digest-built") return "digest";
+  return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
+}
+function evidenceActivity(event, label, role2) {
+  const subject = label ?? event.itemId ?? event.runId;
+  const meta3 = subject ? `${subject} · UI check` : "UI check";
+  if (event.kind === "you" && event.actor === "user") {
+    if (event.action === "ui-check-sent-back") return { text: `UI check sent back${role2 ? ` to ${role2}` : ""}`, meta: meta3 };
+    if (event.action === "ui-check-passed") {
+      const count2 = event.data?.screenshotCount;
+      const known = typeof count2 === "number" && Number.isSafeInteger(count2) && count2 >= 0;
+      return { text: known ? `UI check passed · ${count2} screenshot${count2 === 1 ? "" : "s"}` : "UI check passed", meta: meta3 };
+    }
+  }
+  if (event.kind !== "conductor") return;
+  if (event.action === "ui-check-waiting") return { text: "UI check waits for you", meta: meta3 };
+  if (event.action === "ui-check-auto-passed") return { text: "UI check passed by exit code", meta: meta3 };
+  if (event.action === "evidence-deleted") return { text: subject ? `Screenshots deleted for ${subject}` : "Screenshots deleted", meta: meta3 };
+}
+
 // src/worker/work-items.ts
 import { mkdir as mkdir4, readdir as readdir4, readFile as readFile5 } from "node:fs/promises";
 import { join as join10 } from "node:path";
@@ -30085,6 +30168,7 @@ var EventLog = class {
   }
   lockOptions;
   diagnosed = /* @__PURE__ */ new Set();
+  jevIndex;
   automationCache;
   onChange;
   async lines(month) {
@@ -30105,6 +30189,29 @@ var EventLog = class {
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
     }
     return null;
+  }
+  /** The log is append-only. Concurrent appends add to the same set as the cold read, even for backdated events. */
+  async hasJevDecisions(projectId3) {
+    if (!this.jevIndex) {
+      const projects2 = /* @__PURE__ */ new Set();
+      const ready3 = this.indexJevDecisions(projects2).catch((error62) => {
+        this.jevIndex = void 0;
+        throw error62;
+      });
+      this.jevIndex = { projects: projects2, ready: ready3 };
+    }
+    const { projects, ready: ready2 } = this.jevIndex;
+    await ready2;
+    return projectId3 === void 0 ? projects.size > 0 : projects.has(projectId3);
+  }
+  async indexJevDecisions(projects) {
+    for (const month of await this.months()) {
+      const { lines } = await this.lines(month);
+      for (let index = 0; index < lines.length; index++) {
+        const event = this.record(month, index, lines[index]);
+        if (event && jevOutcome(event)) projects.add(event.projectId);
+      }
+    }
   }
   cacheAutomation(event) {
     const cache = this.automationCache;
@@ -30237,6 +30344,7 @@ var EventLog = class {
       await lock?.release();
     }
     this.cacheAutomation(event);
+    if (this.jevIndex && jevOutcome(event)) this.jevIndex.projects.add(event.projectId);
     this.onChange?.(event);
     return event;
   }
@@ -30899,10 +31007,25 @@ function itemNowOf(item2, liveRuns) {
   if (item2.status === "open" && !item2.flow) return { kind: "inbox", runId: null, ...location };
   return { kind: "moved", runId: null, ...location };
 }
-function decisionsOf(events) {
+function decisionsOf(events, runId2) {
   const result2 = [];
   for (const event of events) {
-    if (event.actor === "jev" || event.kind === "decision") continue;
+    if (runId2 !== void 0 && event.runId !== runId2) continue;
+    if (event.actor === "jev") {
+      const outcome = jevOutcome(event);
+      if (outcome) {
+        const score = event.data?.score;
+        result2.push({
+          at: event.at,
+          by: "jev",
+          text: event.text,
+          outcome,
+          score: typeof score === "number" ? score : null,
+          result: outcome === "sent-to-you" ? "unsure" : outcome === "no-answer" ? "no answer" : outcome
+        });
+      }
+      continue;
+    }
     let verdict2 = null;
     let by = "you";
     if (event.kind === "you") {
@@ -30950,7 +31073,12 @@ function archiveMarkdown(detail) {
   lines.push("", "## Tasks", "");
   for (const task of detail.tasks) lines.push(`- ${task.id} ${task.title}: ${task.state}${task.owner ? ` · ${task.owner}` : ""}${task.sentBack ? " · sent back" : ""}${task.result ? ` — ${task.result}` : ""}`);
   lines.push("", "## Decisions and checks", "");
-  for (const decision3 of detail.decisions) lines.push(`- ${decision3.at} · ${decision3.text}: ${decision3.result} (by ${decision3.by})`);
+  for (const decision3 of detail.decisions) {
+    if (decision3.by === "jev") {
+      const score = decision3.score === null ? "" : ` · ${decision3.score.toFixed(2)}`;
+      lines.push(`- ${decision3.at} · ${decision3.text} (by Jev${score} · ${decision3.result})`);
+    } else lines.push(`- ${decision3.at} · ${decision3.text}: ${decision3.result} (by ${decision3.by})`);
+  }
   lines.push("", "## Changes", "");
   if (detail.changes.length) for (const path2 of detail.changes) lines.push(`- ${path2}`);
   else lines.push("No files changed.");
@@ -36053,9 +36181,9 @@ function createJev(deps) {
     test: (input4) => startFlight("test", input4.projectId, input4.model, void 0, input4.operationId),
     disconnect: (input4) => track(mutate(input4, "disconnect")),
     recover: (input4) => track(recover(input4)),
-    async withModelSelection(name3, requireTest, commit) {
+    async withModelSelection(name3, requireTest, commit, expectedGeneration) {
       const result2 = await locked(async (state) => {
-        const current = () => !stopped && (requireTest ? !state.flight && connected(state, name3) : state.key === "ready" && !state.rejected && member(state, name3));
+        const current = () => !stopped && (expectedGeneration === void 0 || state.generation === expectedGeneration) && (requireTest ? !state.flight && connected(state, name3) : state.key === "ready" && !state.rejected && member(state, name3));
         if (!current() || requireTest && !(await keychain.has()).ok) return void 0;
         try {
           return { value: await commit(current) };
@@ -43087,7 +43215,7 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   const scope2 = readScope(query.scope);
   const status = readStatus(query.status);
   if (query.waitingOn !== void 0 && query.waitingOn !== "checks") throw new Error('waitingOn must be "checks".');
-  const outcomes = readOutcomes(query.outcome);
+  const outcomes2 = readOutcomes(query.outcome);
   const leadText = readText(query.lead, "lead");
   const projectPath = readText(query.projectPath, "projectPath");
   const projectId3 = readText(query.projectId, "projectId");
@@ -43121,9 +43249,9 @@ function listRuns(liveRuns, archivedRows, leads, query = {}, workspaces = [], wa
   const matching = entries2.filter((entry) => {
     if (status && entry.status !== status) return false;
     if (endedAfter !== void 0 && !(entry.endedAt !== null && Date.parse(entry.endedAt) >= endedAfter)) return false;
-    if (outcomes && outcomes.length > 0) {
+    if (outcomes2 && outcomes2.length > 0) {
       if (entry.status !== "closed") return false;
-      if (!outcomes.includes(entry.outcome ?? "unknown")) return false;
+      if (!outcomes2.includes(entry.outcome ?? "unknown")) return false;
     }
     if (leadId && entry.leadAgentId !== leadId) return false;
     if (projectPath && entry.projectPath !== projectPath) return false;
@@ -43154,13 +43282,13 @@ function readStatus(value2) {
 function readOutcomes(value2) {
   if (value2 === void 0) return void 0;
   if (!Array.isArray(value2)) throw new Error("outcome must be a list.");
-  const outcomes = [];
+  const outcomes2 = [];
   for (const item2 of value2) {
     if (typeof item2 !== "string") throw new Error("outcome must be text.");
     if (!OUTCOMES.includes(item2)) throw new Error(`Unknown outcome "${item2}": use done, partial, failed, cancelled or unknown.`);
-    outcomes.push(item2);
+    outcomes2.push(item2);
   }
-  return outcomes;
+  return outcomes2;
 }
 function readText(value2, field) {
   if (value2 === void 0) return "";
@@ -46309,6 +46437,10 @@ function resultOutcome(result2) {
 function resultChipText(last2) {
   if (!last2) return "not run yet";
   const { outcome, exitCode, durationMs } = last2;
+  if (last2.jev) {
+    const label = outcome === "timed-out" ? "timed out" : outcome;
+    return `${label} · Jev: ${last2.jev.verdict} · ${last2.jev.score.toFixed(2)}`;
+  }
   const seconds = Math.round(durationMs / 1e3);
   const time3 = seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds}s`;
   switch (outcome) {
@@ -47639,7 +47771,7 @@ var CommandResults = class {
     });
   }
   /** One snapshot per list. An ordinary read is never proof a prepared removal committed. */
-  async snapshot(projectId3, ids) {
+  async snapshot(projectId3, ids, readDecisions) {
     const state = await this.read();
     const rows = /* @__PURE__ */ new Map();
     const pending = (s) => s.removals.some((entry) => entry.projectId === projectId3);
@@ -47648,6 +47780,7 @@ var CommandResults = class {
     const now2 = this.now();
     const expired3 = (since) => now2 - Date.parse(since) >= 30 * 864e5;
     let prune = false;
+    const executions = readDecisions && /* @__PURE__ */ new Map();
     for (const entry of state.latest) {
       if (entry.projectId !== projectId3) continue;
       if (present && !present.has(entry.commandId)) {
@@ -47656,6 +47789,21 @@ var CommandResults = class {
       }
       prune ||= !!present && !!entry.absentSince;
       rows.set(entry.commandId, { last: entry.result, running: null });
+      if (entry.result.trigger === "block" || entry.result.trigger === "exit") executions?.set(entry.commandId, entry.invocationId);
+    }
+    let verdictsUnavailable = false;
+    if (executions?.size && readDecisions) {
+      const decisions = await readDecisions(projectId3).catch(() => void 0);
+      verdictsUnavailable = !decisions;
+      for (const { projectId: owner, effect: effect2, answer, score, runId: runId2 } of decisions ?? []) {
+        if (owner !== projectId3 || effect2.kind !== "cmdcheck" || score === null || answer !== "yes" && answer !== "no") continue;
+        const { commandId, executionId } = effect2.before;
+        if (executions.get(commandId) !== executionId) continue;
+        const row3 = rows.get(commandId);
+        if (row3.last && (row3.last.runId ?? null) === runId2) {
+          row3.last = { ...row3.last, jev: { verdict: answer === "yes" ? "pass" : "fail", score } };
+        }
+      }
     }
     for (const { context, since, uncertain } of state.active) if (context.projectId === projectId3) {
       const row3 = rows.get(context.commandId) ?? { last: null, running: null };
@@ -47674,7 +47822,7 @@ var CommandResults = class {
       });
       return true;
     });
-    return rows;
+    return { rows, ...verdictsUnavailable && { verdictsUnavailable: true } };
   }
 };
 
@@ -48165,7 +48313,13 @@ async function directory2(root) {
     throw new ReviewError("bad-path", "The project directory is unavailable.");
   }
 }
-function commandReader(adapter, results, consumer) {
+async function liveGeneration(projectId3, settings, status) {
+  const model = settings.jev?.model?.trim();
+  if (!status || !settings.jev?.enabled || !model || model === "rules") return;
+  const proof = await status(projectId3);
+  if (proof.mode === "on" && proof.enabled && proof.connected && proof.keySaved && proof.model === model) return proof.generation;
+}
+function commandReader(adapter, results, consumer, readDecisions, status) {
   return async (input4 = {}) => {
     const parsed = selector.safeParse(input4);
     if (!parsed.success) return failure7("invalid", "Select one local project.");
@@ -48187,10 +48341,11 @@ function commandReader(adapter, results, consumer) {
         const dependencies = await readCommandDependencies(root, adapter.orca);
         let state;
         try {
-          state = await (consumer === "cli" ? results.snapshot(projectId3) : results.snapshot(projectId3, settings.commands.map(({ id: id12 }) => id12)));
+          state = await (consumer === "cli" ? results.snapshot(projectId3) : results.snapshot(projectId3, settings.commands.map(({ id: id12 }) => id12), readDecisions));
         } catch (error62) {
           return stateError(error62).failure();
         }
+        const live = consumer !== "cli" && !!await liveGeneration(projectId3, settings, status);
         await recheck();
         const refs2 = { ...dependencies, settings };
         const runNow = consumer !== "cli" && trusted(adapter);
@@ -48198,10 +48353,11 @@ function commandReader(adapter, results, consumer) {
         return {
           ...project4,
           revision: revision2,
-          live: false,
+          live,
           capabilities: { resultFile: consumer !== "cli" && !!results.files, runNow, runNowReason: runNow ? null : "unauthorized" },
+          ...state.verdictsUnavailable && { verdictsUnavailable: true },
           commands: settings.commands.map((command) => {
-            const row3 = state.get(command.id);
+            const row3 = state.rows.get(command.id);
             return {
               ...command,
               options: resolveCommandOptions(command),
@@ -48278,9 +48434,8 @@ function planChange({ command }, settings, dependencies, fileAvailable) {
       if (dependencies.flows.some((row3) => !row3.flow)) throw new ReviewError("unreadable", "The workstream could not be checked.");
       throw new ReviewError("invalid", "Select an existing workstream or Factory scope.");
     }
-    if (after.judge !== void 0 && after.judge !== (before?.judge ?? "exit")) throw invalid();
-    if (before?.judge !== void 0) after.judge = before.judge;
-    else delete after.judge;
+    if (after.judge === void 0 && before?.judge !== void 0) after.judge = before.judge;
+    if (after.judge === "exit" && before?.judge !== "exit") delete after.judge;
     if (after.resultFile === void 0 && before?.resultFile !== void 0) after.resultFile = before.resultFile;
     if (!fileAvailable && !!after.resultFile !== !!before?.resultFile) throw invalid();
     if (!after.resultFile && before?.resultFile !== false) delete after.resultFile;
@@ -48292,9 +48447,10 @@ function planChange({ command }, settings, dependencies, fileAvailable) {
     if (conflict) throw new ReviewError(conflict, after ? "Other uses need this command outside that workstream. Change those first." : `In use in ${uses.length} places, so it cannot be removed. Change those first.`);
   }
   const next = !after ? commands.filter((row3) => row3.id !== id12) : before ? commands.map((row3) => row3.id === id12 ? after : row3) : [...commands, after];
-  return { id: id12, before, after, next };
+  const judgeChanged = !!after && (after.judge ?? "exit") !== (before?.judge ?? "exit");
+  return { id: id12, before, after, next, judgeChanged };
 }
-function reviewRows({ id: id12, before, after }) {
+function reviewRows({ id: id12, before, after }, live) {
   const row3 = (label, text3) => ({
     section: "Commands",
     label,
@@ -48307,10 +48463,15 @@ function reviewRows({ id: id12, before, after }) {
     row3("Command", (value2) => value2.line),
     row3("Scope", (value2) => value2.scope ?? "Factory"),
     row3("Timeout", (value2) => `${value2.timeoutMinutes} min`),
-    row3("Result", (value2) => value2.resultFile ? "The result file decides" : "Exit code decides")
+    row3("Result", (value2) => {
+      if (live && value2.judge === "jev") return "Jev reads the output";
+      if (live && value2.judge === "exit-then-jev") return "Exit code, then Jev";
+      return value2.resultFile ? "The result file decides" : "Exit code decides";
+    }),
+    ...live && (before?.resultFile || after?.resultFile) ? [row3("Script writes a result file", (value2) => value2.resultFile ? "Yes" : "No")] : []
   ];
 }
-function commandReviews(adapter, results, storage, reserved, projectName, changed) {
+function commandReviews(adapter, results, storage, reserved, projectName, changed, jev2) {
   const identities = /* @__PURE__ */ new WeakMap();
   async function inspect2(root, proposal3) {
     if (results.witnessed) {
@@ -48335,15 +48496,18 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
       const project4 = await factoryRoot(adapter, { projectId: projectId3 });
       if (!project4.ok) throw new ReviewError("file", project4.error.message);
       const { root } = project4;
-      identities.set(command, await directory2(root));
-      const { plan } = await inspect2(root, command);
+      const identity2 = await directory2(root);
+      const { plan, settings } = await inspect2(root, command);
+      const generation2 = await liveGeneration(projectId3, settings, jev2?.status);
+      if (plan.judgeChanged && !generation2) throw invalid();
+      identities.set(command, { directory: identity2, generation: generation2 });
       return {
         command,
         projectId: projectId3,
         root,
         projectName: await projectName(projectId3) || basename3(root),
         file: ".conductor/factory.json",
-        changes: reviewRows(plan)
+        changes: reviewRows(plan, !!generation2)
       };
     },
     async execute({ command, root, projectId: projectId3 }, recheck) {
@@ -48351,7 +48515,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
         return await withCommandReferences(root, async (checkRoot) => {
           const { revision: revision2 } = command;
           const identity2 = identities.get(command);
-          if (!isDeepStrictEqual11(identity2, await directory2(root))) throw stale2();
+          if (!identity2 || !isDeepStrictEqual11(identity2.directory, await directory2(root))) throw stale2();
           if (results.witnessed) {
             try {
               await results.verifiedExecutions();
@@ -48361,11 +48525,13 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
           }
           await storage.recover({ ok: true, projectId: projectId3, root });
           const { plan, deps, settings } = await inspect2(root, command);
+          if (plan.judgeChanged && (!identity2.generation || identity2.generation !== await liveGeneration(projectId3, settings, jev2?.status))) throw stale2();
           const removal = !plan.after ? { commandId: plan.id, operationId: randomUUID16() } : void 0;
           const save = async () => {
             const result2 = await updateFactorySettings(root, (current) => ({ ...current, commands: plan.next }), {
               expectedRevision: revision2,
               audit: { ...storage.audit(projectId3), removal },
+              ...plan.judgeChanged && { commandJudgeGeneration: identity2.generation, withJevModelSelection: jev2?.withModelSelection },
               async recheck() {
                 await recheck().catch(staleRecheck);
                 const latest = await readCommandDependencies(root, adapter.orca);
@@ -48378,7 +48544,7 @@ function commandReviews(adapter, results, storage, reserved, projectName, change
             });
             if (!result2.ok) {
               const { code, message: message3 } = result2.error;
-              if (code === "stale_revision") throw stale2();
+              if (code === "stale_revision" || code === "jev_model_unavailable") throw stale2();
               if (code === "event_failed") return failure7("error", message3);
               throw new ReviewError(code === "invalid_settings" ? "invalid" : "file", message3);
             }
@@ -49851,10 +50017,11 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
           flows: Object.fromEntries(catalog2.files.map(({ id: id12, flow, digest: digest7, modifiedAt }) => [id12, { flow, digest: digest7, modifiedAt }])),
           bad: catalog2.bad,
           teams,
+          ...results?.verdictsUnavailable && { verdictsUnavailable: true },
           commands: settings.settings.commands.map((command) => ({
             ...command,
             kind: "terminal",
-            last: results?.get(command.id)?.last ?? null,
+            last: results?.rows.get(command.id)?.last ?? null,
             usedBy: commandUses(command.id, refs2)
           })),
           decisionPoints: resolveDecisionPoints(settings.settings).map(({ id: id12, name: name3, fallback }) => ({ id: id12, label: name3, fallback })),
@@ -49870,55 +50037,6 @@ function createWorkstreamEditApi({ adapter, workItems, flowTeamResolver, writes:
 
 // src/worker/board-activity-api.ts
 import { isAbsolute as isAbsolute15 } from "node:path";
-
-// src/shared/board-activity.ts
-var ACTIVITY_FILTERS = ["all", "conductor", "command", "automation", "github", "team", "you"];
-var HIDDEN_ACTIVITY_ACTIONS = {
-  "approval-requested": true,
-  "approval-granted": true,
-  "approval-undone": true,
-  "approval-revoked": true,
-  "approval-used": true,
-  "approval-refused": true,
-  "approval-expired": true,
-  held: true,
-  "app-started": true,
-  "app-stopped": true,
-  "app-failed": true,
-  "evidence-added": true
-};
-var itemFirst = {
-  conductor: ["routed", "needs-route", "returned-to-inbox", "gate-waiting", "escalated"],
-  decision: ["sent-to-you", "jev-undone"],
-  github: ["labeled", "issue-closed", "close-failed"],
-  you: ["request-added", "undone", "duplicate-confirmed", "duplicate-rejected"]
-};
-function activityFilterOf(event) {
-  if (event.actor === "jev" || Object.hasOwn(HIDDEN_ACTIVITY_ACTIONS, event.action)) return null;
-  return event.kind === "decision" ? "conductor" : event.kind;
-}
-function targetOrderFor(event) {
-  if (event.kind === "automation" && event.action === "digest-built") return "digest";
-  return itemFirst[event.kind]?.includes(event.action) ? "item" : "run";
-}
-function evidenceActivity(event, label, role2) {
-  const subject = label ?? event.itemId ?? event.runId;
-  const meta3 = subject ? `${subject} · UI check` : "UI check";
-  if (event.kind === "you" && event.actor === "user") {
-    if (event.action === "ui-check-sent-back") return { text: `UI check sent back${role2 ? ` to ${role2}` : ""}`, meta: meta3 };
-    if (event.action === "ui-check-passed") {
-      const count2 = event.data?.screenshotCount;
-      const known = typeof count2 === "number" && Number.isSafeInteger(count2) && count2 >= 0;
-      return { text: known ? `UI check passed · ${count2} screenshot${count2 === 1 ? "" : "s"}` : "UI check passed", meta: meta3 };
-    }
-  }
-  if (event.kind !== "conductor") return;
-  if (event.action === "ui-check-waiting") return { text: "UI check waits for you", meta: meta3 };
-  if (event.action === "ui-check-auto-passed") return { text: "UI check passed by exit code", meta: meta3 };
-  if (event.action === "evidence-deleted") return { text: subject ? `Screenshots deleted for ${subject}` : "Screenshots deleted", meta: meta3 };
-}
-
-// src/worker/board-activity-api.ts
 var querySchema = external_exports.strictObject({
   filter: external_exports.enum(ACTIVITY_FILTERS).default("all"),
   itemId: external_exports.string().regex(WORK_ITEM_ID).optional(),
@@ -49997,10 +50115,19 @@ function boardActivity(deps) {
       return pending;
     };
     const selectedItem = input4.itemId ? await getItem(input4.itemId) : null;
-    const count2 = input4.runId ? await deps.eventLog.countRun(input4.runId, scope2, (event) => (!input4.itemId || event.itemId === input4.itemId) && activityFilterOf(event) !== null) : input4.itemId ? await deps.eventLog.countItem(input4.itemId, scope2, (event) => activityFilterOf(event) !== null) : null;
+    const presence = {};
+    function visible(event) {
+      if (input4.itemId && event.itemId !== input4.itemId) return false;
+      if (jevOutcome(event)) presence.hasDecisions = true;
+      return activityFilterOf(event) !== null;
+    }
+    const count2 = input4.runId ? await deps.eventLog.countRun(input4.runId, scope2, visible) : input4.itemId ? await deps.eventLog.countItem(input4.itemId, scope2, visible) : null;
     const item2 = selectedItem ? { id: selectedItem.id, label: itemLabel(selectedItem), title: selectedItem.title } : input4.itemId ? { id: input4.itemId, label: input4.itemId, title: "" } : null;
-    if (input4.limit === 0) return { rows: [], nextBefore: null, count: count2, item: item2 };
-    const { events, nextBefore } = await deps.eventLog.scan({
+    if (input4.limit === 0) {
+      if (count2 === null && await deps.eventLog.hasJevDecisions(projectId3)) presence.hasDecisions = true;
+      return { rows: [], nextBefore: null, count: count2, item: item2, ...presence };
+    }
+    const page = await deps.eventLog.scan({
       before: input4.before,
       through: input4.through,
       limit: input4.limit,
@@ -50008,9 +50135,12 @@ function boardActivity(deps) {
       include(event) {
         if (input4.itemId && event.itemId !== input4.itemId || input4.runId && event.runId !== input4.runId || projectId3 !== void 0 && event.projectId !== projectId3) return false;
         const filter = activityFilterOf(event);
+        if (filter === "decision" && event.actor === "jev") presence.hasDecisions = true;
         return filter !== null && (input4.filter === "all" || input4.filter === filter);
       }
     });
+    if (!presence.hasDecisions && count2 === null && await deps.eventLog.hasJevDecisions(projectId3)) presence.hasDecisions = true;
+    const { events, nextBefore, unreadableProjects } = deps.projectActivity && page.events.some(jevOutcome) ? await deps.projectActivity(page, projectId3) : page;
     let approvalCards;
     async function readApprovalCards() {
       const values = await Promise.all(items.values());
@@ -50083,7 +50213,7 @@ function boardActivity(deps) {
       if (event.itemId && failedItems.has(event.itemId) || target5 && input4.tabs && !input4.tabs.includes(target5.tab)) target5 = null;
       const label = value2 ? itemLabel(value2) : null;
       const role2 = event.action === "ui-check-sent-back" ? await sentBackRole(event) : null;
-      const { text: text3, meta: meta3 } = evidenceActivity(event, label, role2) ?? limitActivity(event, label);
+      const { text: text3, meta: meta3 } = jevActivity(event, label) ?? evidenceActivity(event, label, role2) ?? limitActivity(event, label);
       return {
         id: event.id,
         at: event.at,
@@ -50091,6 +50221,7 @@ function boardActivity(deps) {
         filter: activityFilterOf(event),
         text: text3,
         meta: meta3,
+        ...event.undo && { undo: event.undo },
         actor: event.actor,
         itemId: event.itemId,
         itemLabel: label ?? event.itemId,
@@ -50098,7 +50229,7 @@ function boardActivity(deps) {
         target: target5
       };
     }));
-    return { rows, nextBefore, count: count2, item: item2 };
+    return { rows, nextBefore, count: count2, item: item2, ...presence, ...unreadableProjects && { unreadableProjects } };
   };
 }
 
@@ -50252,7 +50383,7 @@ function createBoardArchiveApi(deps) {
         return { role: member.role, agent: record3?.agent ?? null, model: record3?.model ?? null, state: member.retired && !member.closedAt ? "retired" : member.state, result: member.result };
       }),
       tasks: raw.tasks.map((task) => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
-      decisions: decisionsOf(events),
+      decisions: decisionsOf(events, raw.id),
       changes: changesOf(raw.tasks),
       timeline: timelineOf(raw, events, raw.id),
       problems
@@ -51327,6 +51458,15 @@ function createOverviewApi(deps) {
       )
     ]);
     if (!runs.ok && direct.error === null) throw runs.error;
+    if (settings.jev?.enabled && settings.jev.model !== "rules" && await deps.jevLive?.(project4.projectId)) {
+      try {
+        if (!deps.decisions) throw new Error("Decision log unavailable.");
+        const { counts, roundTrips, enabled } = await deps.decisions({ scope: { projectId: project4.projectId }, limit: 1 });
+        if (enabled) base2.jev = { live: true, counts, roundTrips };
+      } catch (error62) {
+        base2.jev = { live: true, error: message(error62) };
+      }
+    }
     base2.intake.github = { enabled: settings.intake.github.enabled, label: settings.intake.github.label, today: 0 };
     base2.intake.manual.enabled = settings.intake.manual.enabled;
     base2.conductor.reworkLimit = settings.gates.reworkLimit;
@@ -52324,9 +52464,11 @@ function createApi(deps) {
   const { adapter, store: store2, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store2.dir);
   const commandResults2 = deps.commandResults ?? new CommandResults(store2.dir, Date.now, deps.stateRoot);
-  const commands = commandReader(adapter, commandResults2, deps.onCommandTrustLost);
+  const commands = commandReader(adapter, commandResults2, deps.onCommandTrustLost, deps.decisionLog?.read, deps.jev?.status);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store: store2, items: workItems, results: commandResults2 });
-  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, void 0, commandResults2);
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, void 0, {
+    snapshot: (projectId3) => commandResults2.snapshot(projectId3, void 0, deps.decisionLog?.read)
+  });
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps, { adviceFor: deps.decisionLog?.adviceFor });
   const orca2 = adapter.orca;
@@ -53598,9 +53740,21 @@ ${prompt}`, focus: false });
     }),
     boardActivity: async (query) => {
       await store2.load();
-      return boardActivity({ eventLog, store: store2, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
+      return boardActivity({
+        eventLog,
+        store: store2,
+        workItems,
+        resolveProject,
+        approvalCards: approvalReads.activityCards,
+        projectActivity: deps.decisionLog?.projectActivity
+      })(query);
     },
     ...createOverviewApi({
+      jevLive: async (projectId3) => {
+        const status = await api.jevStatus({ projectId: projectId3 });
+        return !("kind" in status) && status.mode === "on" && status.model !== "rules";
+      },
+      decisions: api.decisions,
       now: () => /* @__PURE__ */ new Date(),
       async resolveScope(selector3) {
         const { projects: projects2, scope: scope2 } = await approvalReads.context({ ...selector3, allProjects: selector3.allProjects ?? false });
@@ -53618,7 +53772,7 @@ ${prompt}`, focus: false });
         return (await api.runs({ scope: "live", status: "active", projectId: projectId3, limit: 200 })).entries;
       },
       boardRuns: boardRuns.boardRuns,
-      events: api.events,
+      events: (query) => eventLog.list(query),
       history: ({ projectId: projectId3 }) => overviewHistory.read(projectId3),
       items: async ({ projectId: projectId3 }) => (await workItems.all()).filter((item2) => item2.projectId === projectId3),
       async automation({ projectId: projectId3 }) {
@@ -55839,10 +55993,10 @@ async function handleClient(request3, deps) {
       if (status !== void 0) query.status = status;
       const outcomeRaw = flagValue("outcome");
       if (outcomeRaw === "") return fail2("--outcome needs a value.");
-      let outcomes;
+      let outcomes2;
       if (outcomeRaw !== void 0) {
-        outcomes = outcomeRaw.split(",").map((part) => part.trim()).filter(Boolean);
-        query.outcome = outcomes;
+        outcomes2 = outcomeRaw.split(",").map((part) => part.trim()).filter(Boolean);
+        query.outcome = outcomes2;
       }
       const leadFlag = flagValue("lead");
       if (leadFlag === "") return fail2("--lead needs a value.");
@@ -55873,7 +56027,7 @@ async function handleClient(request3, deps) {
           const parts = [`${CLIENT_BIN} runs`];
           if (scope2 !== void 0) parts.push("--scope", quote2(scope2));
           if (status !== void 0) parts.push("--status", quote2(status));
-          if (outcomes !== void 0) parts.push("--outcome", quote2(outcomes.join(",")));
+          if (outcomes2 !== void 0) parts.push("--outcome", quote2(outcomes2.join(",")));
           if (leadFlag !== void 0) parts.push("--lead", quote2(leadFlag));
           if (projectPath !== void 0) parts.push("--project", quote2(projectPath));
           if (limitRaw !== void 0) parts.push("--limit", quote2(limitRaw));
@@ -64648,7 +64802,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       postChanged();
     }
     return toJson(saved);
-  }, commandReviews(adapter, commandResults2, storage, reserved, async (id12) => (await projectRows()).find((row3) => row3.id === id12)?.name, postChanged));
+  }, commandReviews(adapter, commandResults2, storage, reserved, async (id12) => (await projectRows()).find((row3) => row3.id === id12)?.name, postChanged, jev2));
   const inbox = createBoardInboxActions(store2.dir, {
     ...intakeApi,
     factorySettings: api.factorySettings,

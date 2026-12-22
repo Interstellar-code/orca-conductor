@@ -45,7 +45,7 @@ test.each(Object.keys(actions) as FactoryEventKind[])("classifies all canonical 
   for (const action of hidden) expect(activityFilterOf({ kind, action, actor: "conductor" }), action).toBeNull();
 });
 
-test("shows owner connection transitions in You and All without showing Jev decisions", () => {
+test("keeps owner connection transitions in You and All", () => {
   for (const action of ["jev-connected", "jev-disconnected"]) {
     expect(activityFilterOf({ kind: "you", action, actor: "user" })).toBe("you");
     expect(activityKindsFor("all")).toContain("you");
@@ -56,16 +56,18 @@ test("shows owner connection transitions in You and All without showing Jev deci
 
 test("classifies the owner's Jev Undo audit as an item-first decision", () => {
   const event = { kind: "decision", action: "jev-undone", actor: "user" } as const;
-  expect(activityFilterOf(event)).toBe("conductor");
+  expect(activityFilterOf(event)).toBe("decision");
   expect(targetOrderFor(event)).toBe("item");
 });
 
-test("keeps legacy actions visible but hides Jev events", () => {
+test("keeps legacy actions visible and shows only canonical Jev decisions", () => {
   expect(activityFilterOf({ kind: "team", action: "constructor", actor: "builder" })).toBe("team");
   expect(targetOrderFor({ kind: "team", action: "constructor" })).toBe("run");
   expect(targetOrderFor({ kind: "team", action: "routed" })).toBe("run");
-  for (const action of ["decided", ...jevActions]) {
-    expect(activityFilterOf({ kind: "decision", action, actor: "jev" })).toBeNull();
+  expect(activityFilterOf({ kind: "decision", action: "decided", actor: "jev" })).toBeNull();
+  expect(activityKindsFor("decision")).toEqual(["decision"]);
+  for (const action of jevActions) {
+    expect(activityFilterOf({ kind: "decision", action, actor: "jev" })).toBe("decision");
   }
   for (const action of ["ui-check-passed", "ui-check-sent-back"]) {
     expect(activityFilterOf({ kind: "you", action, actor: "jev" })).toBeNull();

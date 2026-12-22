@@ -1,0 +1,22 @@
+- heading "Factory events" [level=3]
+- button "All" [pressed]
+- button "Conductor"
+- button "Decisions"
+- button "Commands"
+- button "Automations"
+- button "GitHub"
+- button "Team"
+- button "You"
+- heading "Today" [level=4]
+- text: Jev
+- strong: "/Jev routed #\\d+ to Support › Triage · \\d+\\.\\d+/"
+- time: 1 min ago
+- text: Undo in the Conductor sidebar under Approvals.
+- button "Open Conductor sidebar"
+- text: Jev
+- strong: "/Jev advised: approve #\\d+'s plan · \\d+\\.\\d+/"
+- time: 2 min ago
+- text: Jev
+- strong: "/Jev: route: Fix · \\d+\\.\\d+/"
+- text: /Jev said Fix at \d+\.\d+, below \d+\.\d+/
+- time: 3 min ago

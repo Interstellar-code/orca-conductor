@@ -20,6 +20,9 @@
 .activity-list h4 { margin: 8px 0 5px; }
 .activity-row { --kind: var(--primary); display: flex; gap: 9px; align-items: flex-start; border: 1px solid var(--border); border-inline-start: 3px solid var(--kind); border-radius: 8px; padding: 7px 10px; min-width: 0; background: var(--card); }
 .activity-command { --kind: var(--k-command); } .activity-automation { --kind: var(--c-reports); } .activity-github { --kind: var(--muted-fg); } .activity-team { --kind: var(--c-tasks); } .activity-you { --kind: var(--warn); }
+.activity-jev { --kind: var(--jev-ink); flex-wrap: wrap; }
+.activity-undo { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.activity-undo:empty { display: none; }
 .activity-row-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1; text-align: left; color: inherit; background: transparent; border: 0; padding: 0; font: inherit; }
 button.activity-row-main { cursor: pointer; } button.activity-row-main:hover strong { text-decoration: underline; }
 .activity-kind { flex: 0 0 86px; text-align: center; color: var(--kind); font-size: 11px; font-weight: 650; line-height: 20px; border-radius: 999px; background: color-mix(in srgb, var(--kind) 15%, transparent); }

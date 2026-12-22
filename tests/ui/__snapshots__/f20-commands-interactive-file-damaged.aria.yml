@@ -34,9 +34,10 @@
       - option "Support" [disabled]
     - text: Timeout (minutes)
     - spinbutton "Timeout (minutes)" [disabled]: /\d+/
-    - text: Pass or fail by ·
-    - strong: Exit code decides
-    - text: Script writes a result file
+    - text: Pass or fail by
+    - combobox "Pass or fail by" [disabled]:
+      - option "Exit code" [selected]
+    - text: Exit code decides Script writes a result file
     - switch "Script writes a result file" [disabled]
     - text: /Last run passed · exit 0 · \d+[hmsp]+ 2 h ago Used by/
     - button "Development › Tests pass?"

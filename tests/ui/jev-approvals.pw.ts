@@ -29,7 +29,7 @@ const scenes = [...approvalScenes, ...inboxScenes, ...sideScenes];
 const labels: Record<typeof scenes[number], string> = {
   "advice-plan": "Advice only: plan gates stay yours", "advice-ui-below": "Jev leans pass (0.71) but needs 0.85, so it is yours",
   "advice-escalation": "one more round on Claude · Opus 5.5", "advice-out-of-credits": "retry:Claude · Opus 5.5",
-  "advice-loading": "Review", "advice-error": "Could not read the Jev connection",
+  "advice-loading": "Review", "advice-error": "Could not read the decision model connection.",
   "jev-list": history, "jev-list-empty": "No decisions by Jev yet.", "jev-list-error": "Decisions unknown",
   "jev-list-partial": "Some projects’ decisions are unavailable.", "jev-undo": "Decision undone.", "jev-undo-refused": refused,
   "jev-undo-pending": "The check has not reopened.", "jev-undo-released": "already released dependent work",
@@ -65,6 +65,7 @@ for (const scenario of scenes) for (const theme of ["dark", "light"] as const) t
     if (dialog) await button(page, entry).click();
     if (scenario === "jev-undo" || scenario === "jev-undo-refused") {
       await button(page, "Undo").click();
+      await expect(target.getByRole("status").filter({ hasText: scenario === "jev-undo" ? "Decision undone." : refused })).toBeFocused();
       expect(await calls(page, "undoJevDecision")).toEqual([{ decisionId: "decision-0", expectedRevision: 7, operationId: expect.any(String) }]);
     }
     if (scenario === "inbox-dupe-close-fails") {
@@ -276,12 +277,17 @@ for (const kind of ["expired", "done", "stale", "not-undoable", "unreadable", "b
   await undo.click();
   await expect(button(page, "Undo pending…")).toBeDisabled();
   await expect(page.locator("body")).not.toContainText("Decision undone.");
+  const other = button(page, "Refresh").first();
+  if (kind === "ok-with-cleanup-pending") await other.focus();
   wait.resolve();
   const expected = kind === "transport" ? "Could not reach the worker" : kind === "registry" ? "The owner action was refused: Not verified."
     : kind === "ok-with-cleanup-pending" ? "Cleanup remains." : `Worker verdict: ${kind}`;
   await expect(page.locator("body")).toContainText(expected);
   await expect.poll(async () => (await calls(page, "decisions")).length).toBeGreaterThan(1);
-  if (kind === "ok-with-cleanup-pending") await expect(page.locator("body")).toContainText("ws-2 · /checkout · Stop not confirmed.");
+  if (kind === "ok-with-cleanup-pending") {
+    await expect(page.locator("body")).toContainText("ws-2 · /checkout · Stop not confirmed.");
+    await expect(other).toBeFocused();
+  }
   if (kind === "pending-not-reopened" || kind === "ok-with-cleanup-pending") await expect(undo).toHaveCount(0);
   expect(await calls(page, "undoJevDecision")).toHaveLength(1);
 });

@@ -1,0 +1,11 @@
+- heading "Factory events" [level=3]
+- button "All" [pressed]
+- button "Conductor"
+- button "Commands"
+- button "Automations"
+- button "GitHub"
+- button "Team"
+- button "You"
+- alert:
+  - text: "Could not load activity: The event log is locked."
+  - button "Retry"

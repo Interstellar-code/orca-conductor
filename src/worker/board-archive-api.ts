@@ -174,7 +174,7 @@ export function createBoardArchiveApi(deps: BoardArchiveDeps) {
         return { role: member.role, agent: record?.agent ?? null, model: record?.model ?? null, state: member.retired && !member.closedAt ? "retired" : member.state, result: member.result };
       }),
       tasks: raw.tasks.map(task => ({ id: task.id, title: task.title, state: task.state === "done" ? "done" : task.state === "dropped" ? "dropped" : "open", owner: task.ownerTitle, result: task.result, sentBack: !!task.feedback })),
-      decisions: decisionsOf(events), changes: changesOf(raw.tasks), timeline: timelineOf(raw, events, raw.id), problems };
+      decisions: decisionsOf(events, raw.id), changes: changesOf(raw.tasks), timeline: timelineOf(raw, events, raw.id), problems };
   }
   return {
     archiveRuns: list,

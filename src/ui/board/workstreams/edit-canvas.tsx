@@ -473,7 +473,7 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
         {kinds.map(kind => <button className="wf-running wf-edit-palette" type="button" key={kind} disabled={full} draggable={!full}
           onDragStart={event => { event.dataTransfer.setData(paletteType, kind); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => add(kind)}>
           <i className={`wf-pal-mark wf-pal-${kind}`} aria-hidden="true" />
-          <span><strong>{text(kind)}</strong><small>{text(`${kind}Hint`)}</small></span>
+          <span><strong>{text(kind)}</strong><small>{kind === "decision" && view.jevSettings ? t("board.jev.hint") : text(`${kind}Hint`)}</small></span>
         </button>)}
         <small className="wf-note wf-pal-help">{text(full ? "full" : "paletteHint")}</small>
         {!rail && <div className="wf-legend">
@@ -550,7 +550,7 @@ export function WorkstreamCanvas({ draft, projectId, path: originalPath, flows, 
         <button type="button" className="wf-close btn sm icon ghost" aria-label={t("board.workstreams.close")} onClick={() => choose(null)}>×</button>
         <h3>{block.title}</h3>
         <div className="wf-edit-fields">
-          <BlockFields key={block.id} block={block} context={context} id={id} workstreamName={flow.name}
+          <BlockFields key={block.id} block={block} context={context} id={id} workstreamName={flow.name} jevSettings={view.jevSettings}
             skillWarnings={model.nodes.find(node => node.id === block.id)?.skillWarnings}
             links={flow.links.filter(link => link.from === block.id)} change={changeBlock} go={go}
             changeLink={value => setFlow(current => ({ ...current, links: current.links.map(link => link.id === value.id ? value : link) }))} />

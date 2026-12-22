@@ -499,7 +499,7 @@ function resolveProjects(leads: LeadSession[], workspaces: WorkspaceRow[]): Lead
 const resolveFlowTeam = (orca: OrcaAdapter["orca"], root: string) => async (name: string) => !!await resolveNamedTeam(orca, root, name, "");
 
 export function createBoardWorkstreamEditApi(adapter: OrcaAdapter, workItems: Pick<WorkItems, "all" | "engineRouteEntries">,
-  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: CommandResults) {
+  writes?: Parameters<typeof createWorkstreamEditApi>[0]["writes"], commandResults?: Pick<CommandResults, "snapshot">) {
   return createWorkstreamEditApi({ adapter, workItems, writes, commandResults, flowTeamResolver: (root) => resolveFlowTeam(adapter.orca, root) });
 }
 
@@ -508,9 +508,11 @@ export function createApi(deps: ApiDeps) {
   const { adapter, store, workItems, eventLog } = deps;
   const digestReader = createDigestReader(store.dir);
   const commandResults = deps.commandResults ?? new CommandResults(store.dir, Date.now, deps.stateRoot);
-  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost);
+  const commands = commandReader(adapter, commandResults, deps.onCommandTrustLost, deps.decisionLog?.read, deps.jev?.status);
   const runCommands = deps.runCommands ?? createRunCommands({ adapter, store, items: workItems, results: commandResults });
-  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, commandResults);
+  const { workstreamEditContext, workstreamImpact } = createBoardWorkstreamEditApi(adapter, workItems, undefined, {
+    snapshot: projectId => commandResults.snapshot(projectId, undefined, deps.decisionLog?.read),
+  });
   const overviewHistory = deps.overviewHistory ?? createOverviewHistory(eventLog);
   const approvalReads = deps.approvalReads ?? createApprovalReads(deps, { adviceFor: deps.decisionLog?.adviceFor });
   const orca = adapter.orca;
@@ -1732,9 +1734,15 @@ export function createApi(deps: ApiDeps) {
     }),
     boardActivity: async (query?: ActivityQuery) => {
       await store.load();
-      return boardActivity({ eventLog, store, workItems, resolveProject, approvalCards: approvalReads.activityCards })(query);
+      return boardActivity({ eventLog, store, workItems, resolveProject, approvalCards: approvalReads.activityCards,
+        projectActivity: deps.decisionLog?.projectActivity })(query);
     },
     ...createOverviewApi({
+      jevLive: async projectId => {
+        const status = await api.jevStatus({ projectId });
+        return !("kind" in status) && status.mode === "on" && status.model !== "rules";
+      },
+      decisions: api.decisions,
       now: () => new Date(),
       async resolveScope(selector) {
         const { projects, scope } = await approvalReads.context({ ...selector, allProjects: selector.allProjects ?? false });
@@ -1752,7 +1760,7 @@ export function createApi(deps: ApiDeps) {
         return (await api.runs({ scope: "live", status: "active", projectId, limit: 200 })).entries;
       },
       boardRuns: boardRuns.boardRuns,
-      events: api.events, history: ({ projectId }) => overviewHistory.read(projectId),
+      events: query => eventLog.list(query), history: ({ projectId }) => overviewHistory.read(projectId),
       items: async ({ projectId }) => (await workItems.all()).filter((item) => item.projectId === projectId),
       async automation({ projectId }) {
         const [config, status, events] = await Promise.all([

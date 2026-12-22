@@ -64,10 +64,30 @@ async function evidenceFixture() {
       expect((await detail())?.evidence).toEqual(report);
       return report;
     }
-    return { evidence, writer, sweep, detail, both, activity, api };
+    return { evidence, writer, sweep, detail, both, activity, api, archive };
   }
   return { root, dir, runId, projectId, run, boot, old, now, row };
 }
+
+it("keeps persisted Jev decisions in run detail and Markdown after disconnect and restart", async () => {
+  const { boot, runId, projectId, old, now } = await evidenceFixture();
+  const first = await boot();
+  const decision = { kind: "decision", actor: "jev", action: "jev-below-threshold", projectId, runId,
+    text: "UI check: Pass", data: { decisionId: "d", point: "uicheck", answer: "pass", score: 0.62, outcome: "sent-to-you" } } as const;
+  await first.writer.recordOnce("other", { ...decision, runId: "R00000002", text: "Other run" }, old);
+  await first.writer.recordOnce("decision", decision, old);
+  await first.writer.recordOnce("gate", { projectId, runId, kind: "you", actor: "user", action: "gate-approved", text: "Owner gate" }, old);
+  const rows = (await first.detail())?.decisions;
+  expect(rows).toEqual([{ at: old, by: "you", text: "Owner gate", result: "approved" },
+    { at: old, by: "jev", text: decision.text, score: 0.62, outcome: "sent-to-you", result: "unsure" }]);
+  await first.writer.recordOnce("disconnect", { projectId, kind: "you", actor: "user", action: "jev-disconnected", text: "Disconnected" }, now);
+  const restarted = await boot();
+  expect((await restarted.detail())?.decisions).toEqual(rows);
+  const { text } = await restarted.archive.archiveExport({ runId, format: "markdown" });
+  expect(text).toContain("UI check: Pass (by Jev · 0.62 · unsure)");
+  expect(text).toContain("Owner gate: approved (by you)");
+  expect(text).not.toContain("Other run");
+});
 
 it.each(["30", "90"] as const)("retains attempts and the original %s-day notice across evidence deletion and restart", async period => {
   const { boot, root, dir, projectId, runId, old, now } = await evidenceFixture();

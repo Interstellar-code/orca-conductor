@@ -1,0 +1,28 @@
+- text: Name
+- textbox "Name": Plan check
+- text: Question
+- textbox "Question": Is the plan complete?
+- text: Decided by
+- combobox "Decided by":
+  - option "Rules" [selected]
+  - option "Team lead"
+- text: Decision point
+- combobox "Decision point":
+  - option "Pick a decision point"
+  - option "Inbox routing"
+  - option "Duplicate check"
+  - option "Plan check" [selected]
+  - option "Stage exit"
+  - option "Command check"
+  - option "UI check"
+  - option "Docs check"
+  - option "Role start"
+  - option "Stuck or out of credits"
+  - option "Plan advice"
+  - option "Review verdict"
+- paragraph: "Decision point: Plan check · fallback: send to you"
+- button "Settings › Decisions →"
+- text: Yes branch
+- textbox "Yes branch": complete
+- text: No branch
+- textbox "No branch": gaps · rework

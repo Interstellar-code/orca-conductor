@@ -1,0 +1,31 @@
+- text: Stage name
+- textbox "Stage name": Build
+- text: Team
+- combobox "Team":
+  - option "Pick a team"
+  - option "plan-review"
+  - option "plan-build" [selected]
+  - option "qa-live"
+  - option "release"
+  - option "bug-triage"
+  - option "bug-fix"
+  - option "ui-polish"
+  - option "docs-write"
+- group: See this team…
+- text: Stage skills
+- textbox "Stage skills": codegraph
+- text: Done when
+- combobox "Done when":
+  - option "Checks pass"
+  - option "Team lead"
+  - option "Command"
+  - option "Checks, then Jev" [selected]
+- paragraph: "/Decision point: Stage exit · Jev reads the answer · Sure at \\d+\\.\\d+/"
+- text: Rework limit
+- combobox "Rework limit":
+  - option "Uses the Settings limit (2)" [selected]
+  - option "1"
+  - option "2"
+  - option "3"
+  - option "4"
+  - option "5"

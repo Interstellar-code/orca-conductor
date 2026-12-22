@@ -1,0 +1,51 @@
+- button "Start a run"
+- button "Add to inbox"
+- term: Intake
+- definition: "4"
+- term: In flight
+- definition: "3"
+- term: Shipped · 7 d
+- definition: /\d+/
+- term: Escalations
+- definition: "1"
+- heading "Waiting on you · 4" [level=2]
+- button "Approvals"
+- text: Oldest 3 h ago
+- 'button /Escalation · Development › QA waiting 3 h #\d+ Export to CSV qa-live · web QA failed 3 rounds, the retry limit/':
+  - strong: Escalation
+  - text: ""
+  - strong: /#\d+ Export to CSV/
+  - text: ""
+- 'button /Plan approval · Development › Build waiting 2 h #\d+ Dark mode toggle · T4 web api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files\. docs\/plans\/approved-start\.md Sends the item to Build/':
+  - strong: Plan approval
+  - text: · Development › Build waiting 2 h
+  - strong: /#\d+ Dark mode toggle · T4/
+  - text: web api#7C20 plans a theme context, a toggle in Settings, and a CSS variable swap; touches 4 files.
+  - code: docs/plans/approved-start.md
+  - text: Sends the item to Build
+- complementary "Advice only":
+  - strong: "Jev advises: approve"
+  - text: "/\\d+\\.\\d+ Advice only: plan gates stay yours/"
+- 'button /UI check · Development · tester waiting 3 min #\d+ Settings page layout plan-build · web 3 screenshots/':
+  - strong: UI check
+  - text: ""
+  - strong: /#\d+ Settings page layout/
+  - text: ""
+- complementary "Advice only":
+  - strong: /Jev leans pass \(\d+\.\d+\) but needs \d+\.\d+, so it is yours/
+  - text: "/\\d+\\.\\d+ Decision point: UI check Advice only/"
+- heading "Live by team" [level=2]
+- heading "Development" [level=3]
+- 'link /plan-build #\d+ Dark mode toggle · Build working/'
+- strong: release
+- text: No item · Release idle
+- heading "Support" [level=3]
+- strong: follow-up
+- text: /#\d+ Waiting for a reply · Follow-up waiting/
+- strong: triage
+- text: /#\d+ Login loop on Safari · Triage needs you/
+- heading "Shared" [level=3]
+- 'link /qa-live #\d+ Export to CSV · QA \+1 escalated/'
+- heading "Recent activity" [level=2]
+- button "Open Activity"
+- text: "/Jev decided 5 more today Jev: Plan check: docs\\/plan\\.md · \\d+\\.\\d+ 3 min #\\d+ Shipped the export fix 3 min #\\d+ Started Build \\d+ min #\\d+ Waiting for a UI check \\d+ min/"

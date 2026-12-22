@@ -33,9 +33,10 @@
       - option "Support"
     - text: Timeout (minutes)
     - spinbutton "Timeout (minutes)": /\d+/
-    - text: Pass or fail by ·
-    - strong: Exit code decides
-    - text: Script writes a result file
+    - text: Pass or fail by
+    - combobox "Pass or fail by" [disabled]:
+      - option "Exit code" [selected]
+    - text: Exit code decides Script writes a result file
     - switch "Script writes a result file"
     - text: Last run not run yet never run
     - paragraph: Type the command to save it.

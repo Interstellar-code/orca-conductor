@@ -1,0 +1,33 @@
+- text: Name
+- textbox "Name": Tests pass?
+- text: Mode
+- combobox "Mode":
+  - option "Check" [selected]
+  - option "Run"
+- text: Command
+- combobox "Command":
+  - option "Pick a command"
+  - option "Unit tests · Factory" [selected]
+  - option "Release check · Development"
+  - option "End-to-end tests · Factory"
+  - option "Check links · Factory"
+  - option "Lint · Factory"
+  - option "One-off command (typed here)"
+- text: Pass or fail by ·
+- strong: Exit code, then Jev
+- paragraph: "/Last run: timed out · \\d+[hmsp]+/"
+- status: Could not read command verdict history.
+- button "+ New command in Settings…"
+- button "Manage in Settings →"
+- text: Yes branch
+- textbox "Yes branch": passed
+- text: No branch
+- textbox "No branch": rework
+- text: Rework limit
+- combobox "Rework limit":
+  - option "Use the Settings limit"
+  - option "1"
+  - option "2" [selected]
+  - option "3"
+  - option "4"
+  - option "5"

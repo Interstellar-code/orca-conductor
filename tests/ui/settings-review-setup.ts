@@ -50,7 +50,7 @@ export async function setup(board: Page, sidebar: Page, width = 1400, { scenario
 }
 
 export async function setupCommands(board: Page, sidebar: Page, { width = 1400, sidebarWidth = 480,
-  theme = "dark", used, fileRuntime }: { width?: number; sidebarWidth?: number; theme?: "dark" | "light"; used?: boolean; fileRuntime?: boolean } = {}) {
+  theme = "dark", used, fileRuntime, live }: { width?: number; sidebarWidth?: number; theme?: "dark" | "light"; used?: boolean; fileRuntime?: boolean; live?: boolean } = {}) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), "board-commands-ui-")));
   const bundle = join(temp, "commands-host.mjs");
   let host: Awaited<ReturnType<typeof commandsWorkerFixture>> | undefined;
@@ -74,7 +74,7 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
         (window as unknown as { __settingsEvent?: (event: string, value: unknown) => void }).__settingsEvent?.(event, value);
         if (event === "changed") window.dispatchEvent(new Event("focus"));
       }, { event, value }).catch(() => {});
-    }, { used, fileRuntime });
+    }, { used, fileRuntime, live });
     const request = async (name: string, input: unknown, surface: "board" | "sidebar") => {
       const work = host!.request(name, input, surface);
       requests.add(work);
@@ -83,6 +83,7 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
     const bind = (page: Page, surface: "board" | "sidebar") =>
       page.exposeFunction("__settingsWorker", (name: string, input: unknown) => request(name, input, surface));
     await bind(board, "board");
+    if (live) await board.exposeFunction("__jevWorker", (name: string, input: unknown) => request(name, input, "board"));
     await bind(sidebar, "sidebar");
     // Command proposals are a typed branch of the settings review; launch handlers still have a distinct authority.
     await sidebar.exposeFunction("__commandsWorker", (name: string, input: unknown) => request(name, input, "sidebar"));
@@ -90,11 +91,11 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
     const errors = await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "commands-open", width, theme, production: true });
     const fixture = host;
     return { host: fixture, errors, sidebarErrors, setTime(seconds: number) { module.setWorkerTime(Date.parse(commandNow) + seconds * 1000); },
-      async close() { await Promise.all([board.close(), sidebar.close()]); await Promise.allSettled(requests); fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
+      async close() { await Promise.all([board.close(), sidebar.close()]); await Promise.allSettled(requests); await fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
   } catch (error) {
     await Promise.all([board.close(), sidebar.close()]);
     await Promise.allSettled(requests);
-    host?.stop();
+    await host?.stop();
     await rm(temp, { recursive: true, force: true });
     throw error;
   }

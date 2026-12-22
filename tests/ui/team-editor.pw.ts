@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkLongTesterAgentChange, checkRestoredUiRoles, expectChipReason, expectLook, expectNoSideScroll, pickWithIncompleteUsage, reviewSoloTeam } from "./harness";
+import { checkLongTesterAgentChange, checkRestoredUiRoles, checkRoleStart, expectChipReason, expectLook, expectNoSideScroll, pickWithIncompleteUsage, reviewSoloTeam } from "./harness";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -364,6 +364,17 @@ async function pickerWorker(page: Page, options: { refuse?: boolean; unavailable
   const api = createBoardApi({ adapter, changed: () => undefined });
   await page.exposeFunction("__openBoardWorker", (input: Parameters<typeof api.openBoard>[0]) => api.openBoard(input));
   return { root, opened, api };
+}
+
+for (const scenario of ["role-start-jev", "role-start-jev-off"]) for (const width of [1400, 1100, 800]) for (const theme of ["light", "dark"]) {
+  test(`standalone ${scenario} ${width} ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const panel = await standalonePicker(page, `${scenario}&theme=${theme}`);
+    const start = await checkRoleStart(page, panel, scenario, "editor", width, theme);
+    await expect.poll(() => lastTeam(page)).toMatchObject({
+      roles: expect.arrayContaining([expect.objectContaining({ name: "frontend", start })]),
+    });
+  });
 }
 
 async function standalonePicker(page: Page, scenario = "picker-links-role-start") {

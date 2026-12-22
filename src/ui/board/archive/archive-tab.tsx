@@ -505,7 +505,11 @@ function ArchiveDetailPane({ detail, select, scopeKey, openActivity, openLive, o
       />) : <ArchiveEmpty title="No tasks recorded"><span>This run has no task board entries.</span></ArchiveEmpty>)}
       {tab === "Decisions and checks" && (detail.decisions.length ? detail.decisions.map((decision, index) => <ArchiveEntry key={index}
         mark={<Icon name={decision.by === "exit code" ? "terminal" : "clipboard"} />}
-        label={<b>{decision.text}</b>} state={decision.result} result={<>by {decision.by} · {date(decision.at)}</>}
+        label={<b>{decision.text}</b>}
+        state={decision.by === "jev"
+          ? [t("board.jev.archive"), decision.score?.toFixed(2), decision.result].filter(Boolean).join(" · ")
+          : decision.result}
+        result={decision.by === "jev" ? date(decision.at) : <>by {decision.by} · {date(decision.at)}</>}
       />) : !evidence?.problem && !evidence?.checks.length && !evidence?.deletedOn && !detail.problems.some(problem => problem.part === "events") && <ArchiveEmpty title="No decisions or checks recorded"><span>Review decisions and check results appear here.</span></ArchiveEmpty>)}
       {tab === "Decisions and checks" && evidence && <EvidenceRows view={evidence} retry={retryDetail} heading={check => {
         const { title, state, count, actor, history } = checkRowParts(check);

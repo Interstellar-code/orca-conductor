@@ -240,7 +240,7 @@ describe("ManualCommands", () => {
     await restarted.recover();
     nowMs += 365 * 86_400_000;
     await restarted.recover();
-    expect((await results.snapshot("p")).get("check")).toMatchObject({
+    expect((await results.snapshot("p")).rows.get("check")).toMatchObject({
       guarded: true, running: null, last: { outcome: "interrupted", ok: false },
     });
     expect(await restarted.status(id)).toMatchObject({ state: "finished",

@@ -1,4 +1,8 @@
-import { useContext, useState, type ReactNode } from "react";
+import { Fragment, useContext, useState, type ReactNode } from "react";
+import { jevActivity } from "../../shared/board-activity";
+import { JevAdvice } from "../board/approvals/jev-advice";
+import { decisions } from "../board/jev/data";
+import { useJev } from "../board/jev/use-jev";
 import type { EventsQuery, WorkstreamRunningItem } from "../../shared/views";
 import { t } from "../i18n";
 import { Banner, Button, Empty, ListRow, SectionHeader, Spinner, StateChip, StatusStrip } from "../kit";
@@ -71,6 +75,8 @@ export function OverviewTab({ scope, goTo }: TabProps) {
     return groupDirectRuns(rows, projects);
   }, POLL, OPTIONS);
   const activity = usePolled(key, (signal) => readActivity(selector!, signal), POLL, ACTIVITY_OPTIONS);
+  const jev = useJev(projectId ?? undefined);
+  const today = usePolled(jev.live ? key : null, () => decisions({ scope: selector!, limit: 1 }), POLL, OPTIONS);
   const [reportError, setReportError] = useState<{ lease: AbortSignal; error: string } | null>(null);
   if (!scope.ready || !lease || lease.aborted) return null;
   const now = Date.now();
@@ -116,7 +122,10 @@ export function OverviewTab({ scope, goTo }: TabProps) {
         <ReadSection label={t("overview.waiting")} result={approvals}>{({ cards, counts }) => <>
           {counts.oldestSince ? <span className="tiny muted">{t("overview.oldest", { age: age(counts.oldestSince, now) })}</span> : null}
           {counts.waitingOnYou === 0 ? <Empty>{t("approvals.empty")}</Empty> : cards.map((card) =>
-            <ApprovalCardCompact key={card.id} card={card} now={now} onOpen={() => navigate("approvals", { card: card.id })} />)}
+            <Fragment key={card.id}>
+              <ApprovalCardCompact card={card} now={now} onOpen={() => navigate("approvals", { card: card.id })} />
+              {card.advice && card.project.id && <JevAdvice projectId={card.project.id} advice={card.advice} />}
+            </Fragment>)}
         </>}</ReadSection>
       </section>
       <section className="stack">
@@ -165,9 +174,14 @@ export function OverviewTab({ scope, goTo }: TabProps) {
       </section>
       <section className="stack">
         <SectionHeader label={t("overview.activity")} action={scope.projectId ? <OpenFactory key={scope.projectId} projectId={scope.projectId} tab="activity" /> : null} />
+        {jev.error && <Banner tone="error" action={<Button size="sm" onClick={jev.retry}>{t("app.retry")}</Button>}>{t("board.jev.error")}</Banner>}
+        {jev.live && <ReadSection label={t("board.jev.decisions")} result={today}>{({ counts, unreadableProjects }) =>
+          unreadableProjects?.length ? <Banner tone="warn">{t("board.jev.partial")}</Banner> :
+            <span className="small" style={{ color: "var(--jev-ink)" }}>{t("panel.jev.overview", { count: counts.decided })}</span>}
+        </ReadSection>}
         <ReadSection label={t("overview.activity")} result={activity}>{(events) => events.length ?
           <div className="stack">{events.map((event) => {
-            const text = isQuietSweep(event) ? t("overview.quietSweep") : event.text;
+            const text = isQuietSweep(event) ? t("overview.quietSweep") : jevActivity(event, null)?.text ?? event.text;
             return <div key={event.id} className="row between">
               <span className="grow ellipsis" title={text}>{text}</span>
               <span className="tiny muted nowrap">{age(event.at, now)}</span>

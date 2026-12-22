@@ -1,4 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { JevPopover, type JevPopoverProps } from "./jev-popover";
 import type { BoardOverviewView, OverviewDirectRun, OverviewGroup, OverviewTeam } from "../../../shared/board-views";
 import { TEAM_SUFFIX } from "../../../shared/team";
 import { t } from "../../i18n";
@@ -32,6 +33,21 @@ export function IntakeNode({ kind, rect, view, ...nav }: { kind: "github" | "man
 export function YouNode({ rect, view, ...nav }: { rect: Rect; view: BoardOverviewView } & Navigation) {
   const waiting = view.you.waiting ? t("board.overview.waitingOnYou", { count: view.you.waiting }) : t("board.overview.nothingWaiting");
   return <Node rect={rect} className="overview-intake" target={{ to: "approvals" }} label={t("board.overview.goApprovals")} {...nav} style={{ "--node-color": flowColors.gate } as CSSProperties}><span className="overview-icon"><FlowIcon name="you" /></span><span className="overview-node-copy"><strong>{t("board.overview.you")}</strong><span>{waiting}</span></span></Node>;
+}
+
+export function JevNode({ rect, ...props }: { rect: Rect } & JevPopoverProps) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const label = "counts" in props.data ? t("board.jev.showTripsCount", { count: props.data.counts.decided }) : t("board.jev.showTrips");
+  return <>
+    <button className="overview-node" type="button" aria-label={label} aria-haspopup="dialog" style={{
+      ...pos(rect), display: "grid", placeItems: "center", padding: 0, color: "var(--jev-ink)",
+      background: mixOn("var(--jev-ink)", 14, flowColors.card), border: "1px solid currentColor", borderRadius: "var(--radius)",
+    }} onClick={event => setAnchor(event.currentTarget)}>
+      <strong>{t("board.jev.name")}</strong>
+      {"counts" in props.data && <span className="badge">{props.data.counts.decided}</span>}
+    </button>
+    {anchor && <JevPopover {...props} anchor={anchor} onClose={() => setAnchor(null)} />}
+  </>;
 }
 
 export function ConductorNode({ rect, view, ...nav }: { rect: Rect; view: BoardOverviewView } & Navigation) {

@@ -23,8 +23,12 @@
 #approvals-inbox details { margin-top: 12px; }
 #approvals-inbox summary { cursor: pointer; font-weight: 650; }
 #approvals-inbox details > p { max-width: 75ch; margin-top: 4px; }
+#read-outs details { margin-top: 12px; }
+#read-outs summary { cursor: pointer; font-weight: 650; }
+#read-outs details > p { max-width: 75ch; margin-top: 4px; }
 @media (min-width: 1400px) and (height: 7500px) {
   /* D6 slot 4: keep expanded specimens inside the reserved canvas rectangle. */
+  .jev-sheet { max-height: 100vh; overflow-y: auto; }
   #approvals-inbox { max-height: 500px; overflow-y: auto; }
 }
 @media (max-width: 1000px) { .specimens { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -181,8 +185,119 @@
     </details>
   </section>
 
-  <section id="read-outs" aria-labelledby="read-outs-heading">
+  <section id="read-outs" aria-labelledby="read-outs-heading" tabindex="0">
     <h2 id="read-outs-heading">Read-outs</h2>
+    <p class="muted">F22.4c · Mac Playwright specimens. Select a group, then open a specimen at full size. Live controls disappear when disconnected; saved history remains.</p>
+
+    <details name="read-out-states" open>
+      <summary>Board Overview · round trips</summary>
+      <p class="muted">One Overview read feeds the badge and Today totals. The solid ask edge points to Jev; the dashed answer edge points back to Conductor. The dialog returns focus on close and links to Decisions settings and filtered Activity.</p>
+      <div class="specimens">
+        <figure id="overview-jev"><figcaption>Live · 29 decided today</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-1400-dark-darwin.png" alt="Jev node with a badge of 29, ask and answer arrows, and the original factory flow."></a></figure>
+        <figure id="overview-jev-popover"><figcaption>Last round trips</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-popover-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-popover-1400-dark-darwin.png" alt="Questions, answers, scores and outcomes; Today: 29 decided · 7 advice only · 3 sent to you."></a></figure>
+        <figure id="overview-jev-error"><figcaption>Decision history read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-error-1400-dark-darwin.png" alt="Decisions unknown and Retry inside the popover; no guessed counts or rounds."></a></figure>
+        <figure id="overview-jev-empty"><figcaption>Live · no rounds yet</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-empty-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-empty-1400-dark-darwin.png" alt="No decisions by Jev yet; the known counts are zero."></a></figure>
+        <figure id="overview-jev-loading"><figcaption>Connection status loading</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-loading-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-loading-1400-dark-darwin.png" alt="The existing diagram renders without any assumed Jev node or edges."></a></figure>
+        <figure id="overview-jev-status-error"><figcaption>Connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-status-error-1400-dark-darwin.png" alt="Could not read the decision model connection. Retry checks the current connection; until then no model node appears."></a></figure>
+        <figure id="overview-jev-off"><figcaption>Off or disconnected · unchanged flow</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-jev-off-1400-dark-darwin.png" alt="The existing flow diagram has no Jev node, edges or popover."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Sidebar Overview and daily digest</summary>
+      <p class="muted">The sidebar shows today’s count, advice and recent activity while live. The digest shows the saved window’s count only when Jev acted, even on a day with no other activity.</p>
+      <div class="specimens">
+        <figure id="side-overview-jev"><figcaption>Sidebar · live</figcaption><a href="../../../tests/ui/__snapshots__/readout-side-overview-jev-480-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-side-overview-jev-480-dark-darwin.png" alt="Jev decided 5 more today, two advice chips, and Plan check: docs/plan.md at 0.91."></a></figure>
+        <figure id="side-overview-jev-off"><figcaption>Sidebar · off</figcaption><a href="../../../tests/ui/__snapshots__/readout-side-overview-jev-off-480-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-side-overview-jev-off-480-dark-darwin.png" alt="Overview without the live count or advice."></a></figure>
+        <figure id="digest-jev"><figcaption>Digest · mixed activity</figcaption><a href="../../../tests/ui/__snapshots__/readout-digest-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-digest-jev-1400-dark-darwin.png" alt="Daily digest includes Jev decided 5, you undid 1 alongside other activity."></a></figure>
+        <figure id="digest-jev-only"><figcaption>Digest · only Jev activity</figcaption><a href="../../../tests/ui/__snapshots__/readout-digest-jev-only-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-digest-jev-only-1400-dark-darwin.png" alt="The Jev line still appears with zero shipped, waiting and escalated."></a></figure>
+        <figure id="digest-jev-off"><figcaption>Digest · no Jev activity</figcaption><a href="../../../tests/ui/__snapshots__/readout-digest-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-digest-jev-off-1400-dark-darwin.png" alt="Daily digest with no Jev line."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Activity · Decisions, Undo and disconnect</summary>
+      <p class="muted">The Decisions pill follows saved events in scope; engine decisions stay under Conductor. Only an eligible row offers Undo. Installed Activity opens the sidebar for the action; direct board outcomes are verified-dashboard fixtures only.</p>
+      <div class="specimens">
+        <figure id="activity-jev-pill"><figcaption>Decisions filter · Undo available</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-pill-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-pill-1400-dark-darwin.png" alt="Worker-written routing, advice and below-threshold rows; the eligible routing row has Undo."></a></figure>
+        <figure id="activity-jev-undo"><figcaption>Undo · reopening confirmed</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-undo-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-undo-1400-dark-darwin.png" alt="The retained row reads Decision undone after reopening."></a></figure>
+        <figure id="activity-jev-undo-refused"><figcaption>Undo refused · item shipped or ended</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-undo-refused-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-undo-refused-1400-dark-darwin.png" alt="The row remains and shows Undo unavailable: this item has shipped or ended."></a></figure>
+        <figure id="activity-jev-no-principal"><figcaption>Installed · Undo in sidebar Approvals</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-no-principal-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-no-principal-1400-dark-darwin.png" alt="Open Conductor sidebar replaces the direct Undo control."></a></figure>
+        <figure id="activity-jev-off"><figcaption>Never connected · existing Activity</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-off-1400-dark-darwin.png" alt="The existing feed has no Jev row or Decisions filter."></a></figure>
+        <figure id="activity-jev-history-off"><figcaption>Disconnected · history and eligible Undo remain</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-history-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-history-off-1400-dark-darwin.png" alt="The history still renders, and the fixture confirms reopening from its eligible row after disconnect."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Activity · read failures and Undo recovery</summary>
+      <p class="muted">A failed read, an action refusal and a transport failure have separate messages. Refresh checks the current state without replay; a confirmed reopening can still have outstanding cleanup.</p>
+      <div class="specimens">
+        <figure id="activity-jev-error"><figcaption>Activity read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-error-1400-dark-darwin.png" alt="Could not load activity: The event log is locked. Retry without assuming rows."></a></figure>
+        <figure id="activity-jev-partial"><figcaption>Some projects unreadable</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-partial-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-partial-1400-dark-darwin.png" alt="The partial read warning stays visible alongside readable decisions."></a></figure>
+        <figure id="activity-jev-pending"><figcaption>Pending · not reopened</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-pending-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-pending-1400-dark-darwin.png" alt="The check has not reopened. Refresh is available; there is no Undo or success."></a></figure>
+        <figure id="activity-jev-cleanup"><figcaption>Reopened · cleanup pending</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-cleanup-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-cleanup-1400-dark-darwin.png" alt="Decision undone, with the cleanup warning, workspace, worktree and failure."></a></figure>
+        <figure id="activity-jev-released"><figcaption>Final · dependent work released</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-released-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-released-1400-dark-darwin.png" alt="The row explains why Undo is permanently closed even within 24 hours."></a></figure>
+        <figure id="activity-jev-busy"><figcaption>Busy · another Undo in progress</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-busy-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-busy-1400-dark-darwin.png" alt="Another Undo is in progress; the row remains, without a success message."></a></figure>
+        <figure id="activity-jev-stale"><figcaption>Stale · decision changed</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-stale-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-stale-1400-dark-darwin.png" alt="This decision changed; the row remains and reopening is not assumed."></a></figure>
+        <figure id="activity-jev-registry"><figcaption>Registry refused the owner action</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-registry-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-registry-1400-dark-darwin.png" alt="The owner action was refused: Not authorized."></a></figure>
+        <figure id="activity-jev-transport"><figcaption>Transport failed · result unknown</figcaption><a href="../../../tests/ui/__snapshots__/readout-activity-jev-transport-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-activity-jev-transport-1400-dark-darwin.png" alt="Could not reach the worker. Refresh to check the result."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Workstreams · decision and exit rules</summary>
+      <p class="muted">When live, the decision node uses the point’s Sure at; the palette describes a yes-or-no choice. Off or disconnected, saved Jev rules keep their values but read as Team lead decides. If only verdict history is unavailable, the inspector stays editable; choose Done and reopen Edit flow to read it again.</p>
+      <div class="specimens">
+        <figure id="ws-jev-node"><figcaption>Decision · Rules, then Jev</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-node-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-node-1400-dark-darwin.png" alt="Decided by shows Rules, then Jev, with Jev reads the answer and Sure at 0.85."></a></figure>
+        <figure id="ws-checks-then-jev"><figcaption>Stage exit · Checks, then Jev</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-checks-then-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-checks-then-jev-1400-dark-darwin.png" alt="Done when uses Checks, then Jev. Stage exit notes that Jev reads the answer, Sure at 0.88."></a></figure>
+        <figure id="ws-jev-off"><figcaption>Off or disconnected · Team lead decides</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-off-1400-dark-darwin.png" alt="The decision rule shows Team lead decides with no live option or Sure at."></a></figure>
+        <figure id="ws-jev-settings-error"><figcaption>Workstream settings read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-jev-settings-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-jev-settings-error-1400-dark-darwin.png" alt="The settings could not be read; the inspector does not assume any saved settings."></a></figure>
+        <figure id="ws-verdict-error"><figcaption>Command verdict history unavailable</figcaption><a href="../../../tests/ui/__snapshots__/readout-ws-verdict-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-ws-verdict-error-1400-dark-darwin.png" alt="Could not read command verdict history. Last run still reads timed out · 9s without a verdict."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Role start · team editor and Teams wizard</summary>
+      <p class="muted">Both editors keep two saved check values: Jev and Command. Only an unclear command result goes to Jev when live. While off, Command keeps its name and a saved Jev-only check reads Unavailable check.</p>
+      <div class="specimens paired">
+        <figure id="editor-role-start-jev"><figcaption>Team editor · live</figcaption><a href="../../../tests/ui/__snapshots__/readout-editor-role-start-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-editor-role-start-jev-1400-dark-darwin.png" alt="Checked by offers Jev and Command, then Jev."></a></figure>
+        <figure id="editor-role-start-jev-off"><figcaption>Team editor · off</figcaption><a href="../../../tests/ui/__snapshots__/readout-editor-role-start-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-editor-role-start-jev-off-1400-dark-darwin.png" alt="Command remains available and Unavailable check is disabled."></a></figure>
+        <figure id="wizard-role-start-jev"><figcaption>Teams wizard · live</figcaption><a href="../../../tests/ui/__snapshots__/readout-wizard-role-start-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-wizard-role-start-jev-1400-dark-darwin.png" alt="Checked by uses the same two choices and explanation as the team editor."></a></figure>
+        <figure id="wizard-role-start-jev-off"><figcaption>Teams wizard · off</figcaption><a href="../../../tests/ui/__snapshots__/readout-wizard-role-start-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-wizard-role-start-jev-off-1400-dark-darwin.png" alt="Command remains available and the saved check reads Unavailable check."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Commands · judge and saved verdicts</summary>
+      <p class="muted">The live judge adds Exit code, then Jev and Jev reads the output. The Workstreams judge remains read-only. Disconnect hides live choices but does not erase the latest result’s verdict. If verdict history cannot be read, Retry refreshes it without discarding command edits.</p>
+      <div class="specimens">
+        <figure id="command-judge-jev"><figcaption>Live · Pass or fail by</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-1400-dark-darwin.png" alt="The command editor has Exit code, then Jev selected."></a></figure>
+        <figure id="command-judge-jev-file"><figcaption>Live · script writes a result file</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-file-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-file-1400-dark-darwin.png" alt="The judge remains editable in file mode."></a></figure>
+        <figure id="command-judge-jev-off"><figcaption>Off · Exit code decides</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-judge-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-judge-jev-off-1400-dark-darwin.png" alt="The judge falls back to Exit code; the saved preference is not overwritten."></a></figure>
+        <figure id="command-chip-jev"><figcaption>Last run · verdict suffix</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-1400-dark-darwin.png" alt="The command chip reads timed out · Jev: pass · 0.88."></a></figure>
+        <figure id="command-chip-jev-history-off"><figcaption>Disconnected · verdict remains</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-history-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-history-off-1400-dark-darwin.png" alt="Exit code decides, with the historical time-out and Jev verdict still visible."></a></figure>
+        <figure id="command-chip-jev-verdict-error"><figcaption>Verdict history unavailable · Retry</figcaption><a href="../../../tests/ui/__snapshots__/readout-command-chip-jev-verdict-error-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-command-chip-jev-verdict-error-1400-dark-darwin.png" alt="Could not read command verdict history, with Retry. The list and editor remain usable; Last run reads timed out · 9s without a verdict."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Archive · Decisions and checks</summary>
+      <p class="muted">Details and Markdown keep the same run’s saved decisions, including after disconnect. Evidence and owner decisions are unchanged.</p>
+      <div class="specimens">
+        <figure id="archive-jev-rows"><figcaption>Live · saved Jev decision</figcaption><a href="../../../tests/ui/__snapshots__/readout-archive-jev-rows-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-archive-jev-rows-1400-dark-darwin.png" alt="The plan-check entry retains its worker text and who: Jev · 0.62 · unsure."></a></figure>
+        <figure id="archive-jev-history-off"><figcaption>Disconnected · same saved row</figcaption><a href="../../../tests/ui/__snapshots__/readout-archive-jev-history-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-archive-jev-history-off-1400-dark-darwin.png" alt="The plan-check entry still shows the recorded actor, score and outcome."></a></figure>
+        <figure id="archive-jev-off"><figcaption>Never connected · existing decisions</figcaption><a href="../../../tests/ui/__snapshots__/readout-archive-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-archive-jev-off-1400-dark-darwin.png" alt="Owner decisions and evidence without any Jev history."></a></figure>
+      </div>
+    </details>
+
+    <details name="read-out-states">
+      <summary>Never connected · board and sidebar sweep</summary>
+      <p class="muted">Across the board tabs, Settings and sidebar, no Jev label appears before first connection except in Settings › Decisions and the API setup sheet.</p>
+      <div class="specimens">
+        <figure id="jev-never-connected"><figcaption>Never connected · Overview sample</figcaption><a href="../../../tests/ui/__snapshots__/readout-jev-never-connected-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-jev-never-connected-1400-dark-darwin.png" alt="The factory Overview shows the original flow; the sweep also checks all other tabs and Settings sections."></a></figure>
+        <figure id="overview-status-error-jev-off"><figcaption>Never connected · connection status read failed</figcaption><a href="../../../tests/ui/__snapshots__/readout-overview-status-error-jev-off-1400-dark-darwin.png"><img src="../../../tests/ui/__snapshots__/readout-overview-status-error-jev-off-1400-dark-darwin.png" alt="Could not read the decision model connection. Retry clears the warning when the read succeeds; the original flow remains."></a></figure>
+      </div>
+    </details>
   </section>
 </main></x-dc></body>
 </html>

@@ -1,0 +1,46 @@
+- 'button /Jev, the decision model: \d+ decided today\. Show recent decisions/':
+  - strong: Jev
+  - text: ""
+- 'button "GitHub intake: open the Inbox"':
+  - strong: GitHub intake
+  - text: "label: factory · 3 today"
+- 'button "Manual intake: open the Inbox"':
+  - strong: Manual intake
+  - text: added by you · 1 today
+- 'button "You: open Approvals"':
+  - strong: You
+  - text: 3 waiting on you
+- strong: Conductor
+- text: /web Routed today 2 items Hand-offs today \d+ Retry limit 2 rounds Merge, release · your gate Orca automation every 5 min Sweeps intake, nudges teams Ran 1 min ago · next in 4 min/
+- strong: Development
+- text: 3 teams · 9 roles
+- strong: Support
+- text: 3 teams · 7 roles
+- strong: Docs
+- text: 1 team · 2 roles
+- strong: Shared
+- text: 1 team · 3 roles
+- 'button /plan-review: open the run for #\d+/':
+  - strong: plan-review
+  - text: "/▶ working #\\d+ · Intake through Orca automations · 4 of \\d+ tasks/"
+- 'button /plan-build: open the run for #\d+/':
+  - strong: plan-build
+  - text: "/▶ working #\\d+ · Rebrand Ensemble to Conductor · 4 of \\d+ tasks/"
+- 'button /release: open the run for #\d+/':
+  - strong: release
+  - text: "/idle #\\d+ shipped at \\d+:\\d+/"
+- 'button /bug-triage: open the run for #\d+/':
+  - strong: bug-triage
+  - text: "/◷ waiting on checks #\\d+ · Triage a report · 4 of \\d+ tasks/"
+- 'button /bug-fix: open the run for #\d+/':
+  - strong: bug-fix
+  - text: "/▶ working #\\d+ · Fix a report · 4 of \\d+ tasks/"
+- 'button /ui-polish: open the run for #\d+/':
+  - strong: ui-polish
+  - text: "/idle #\\d+ shipped at \\d+:\\d+/"
+- 'button /docs-write: open the run for #\d+/':
+  - strong: docs-write
+  - text: "/idle #\\d+ shipped at \\d+:\\d+/"
+- 'button /qa-live: open the run for #\d+/':
+  - strong: qa-live
+  - text: "/idle #\\d+ shipped at \\d+:\\d+/"

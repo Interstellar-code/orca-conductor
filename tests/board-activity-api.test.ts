@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EventLog } from "../src/worker/event-log";
 import { boardActivity } from "../src/worker/board-activity-api";
 import type { FactoryEvent, LimitEventData, WorkItem } from "../src/shared/work-items";
@@ -14,7 +14,9 @@ const event = (n: number, patch: Partial<FactoryEvent> = {}): FactoryEvent => ({
 function fixture(events: FactoryEvent[], items: Record<string, WorkItem> = {}, runs: Record<string, "active" | "ended"> = {}, countOnly = false) {
   const ordered = [...events].reverse();
   return boardActivity({
-    eventLog: { async scan({ before, budget, limit, include }) {
+    eventLog: { async hasJevDecisions(projectId) {
+      return ordered.some(row => (!projectId || row.projectId === projectId) && row.actor === "jev" && row.kind === "decision");
+    }, async scan({ before, budget, limit, include }) {
       if (countOnly) throw new Error("Count-only requests should not load an event page.");
       const start = before ? ordered.findIndex((e) => e.id === before) + 1 : 0;
       const events: FactoryEvent[] = [];
@@ -63,6 +65,35 @@ describe("board activity", () => {
     ]);
     for (const row of rows) expect(row).toMatchObject({ meta: "#52 · UI check", target: { tab: "archive", run: runId } });
   });
+  it("keeps polling bounded with old, absent and newly appended decisions outside the requested page", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "activity-presence-"));
+    try {
+      await mkdir(join(dir, "events"));
+      const rows = Array.from({ length: 2002 }, (_, i) => event(i + 1, { projectId: i % 2 ? "p1" : "p2" }));
+      rows[0] = event(1, { kind: "decision", actor: "jev", action: "jev-advised", projectId: "p1" });
+      await writeFile(join(dir, "events", "2026-01.jsonl"), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+      const eventLog = new EventLog(dir);
+      const scan = vi.spyOn(eventLog, "scan");
+      await eventLog.append({ kind: "decision", actor: "jev", action: "jev-advised", projectId: "p1", text: "Old decision" },
+        "2025-12-01T00:00:00.000Z");
+      const read = boardActivity({ eventLog, store: { get: () => undefined, archivedRuns: () => [] },
+        workItems: { get: async () => undefined }, resolveProject: async ({ projectId }) => projectId!,
+        approvalCards: async () => new Map() });
+      const range = { before: event(2002).id, through: event(1990).id, limit: 1 };
+      for (let poll = 0; poll < 2; poll++) {
+        expect(await read({ ...range, projectId: "p1" })).toMatchObject({ hasDecisions: true });
+        expect(await read({ ...range, projectId: "p2" })).not.toHaveProperty("hasDecisions");
+        expect(await read({ ...range, allProjects: true })).toMatchObject({ hasDecisions: true });
+      }
+      await eventLog.append({ kind: "decision", actor: "jev", action: "jev-decided", projectId: "p2", text: "Routing: Support" },
+        "2026-02-01T00:00:00.000Z");
+      expect(await read({ ...range, projectId: "p2" })).toMatchObject({ hasDecisions: true, rows: [{ id: event(2001).id }] });
+      expect(await read({ ...range, projectId: "p1" })).toMatchObject({ hasDecisions: true });
+      expect(scan).toHaveBeenCalledTimes(8);
+      expect(scan.mock.calls.every(([query]) => query.budget === 2000)).toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("bounds sparse mixed-project scans and resumes without losing visible rows", async () => {
     const dir = await mkdtemp(join(tmpdir(), "activity-scan-"));
     try {
@@ -115,8 +146,22 @@ describe("board activity", () => {
     const page = await fixture(events)({ limit: 50 });
     expect(page.rows).toEqual([]); expect(page.nextBefore).toBe(event(101).id);
   });
-  it("filters kinds, including engine decisions but excluding Jev", async () => {
-    const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }), event(3, { kind: "decision", actor: "jev" })]);
+  it("reports Jev beyond the page in scope, keeping owner Undo separate from engine decisions", async () => {
+    const jev = { kind: "decision", actor: "jev", action: "jev-decided", itemId, runId: "run" } as const;
+    const read = fixture([event(1), event(2, { kind: "decision", action: "decided", actor: "conductor" }),
+      event(3, { ...jev, data: { point: "route", answerText: "Support/Triage", score: 0.91 } }),
+      event(4, { ...jev, action: "jev-advised", data: { point: "plan", answerText: "Approve", score: 0.82 } }),
+      event(5, { ...jev, action: "jev-below-threshold", data: { answerText: "Fix", score: 0.71, threshold: 0.85 } }),
+      event(6, { ...jev, actor: "user", action: "jev-undone", text: "You undid Routing" }),
+      event(7, { ...jev, projectId: "p2" })], { [itemId]: item("ended") });
+    expect(await read({ limit: 1 })).toMatchObject({ hasDecisions: true, rows: [{ actor: "user", kind: "decision" }] });
+    expect(await read({ filter: "decision" })).toMatchObject({ rows: [
+      { actor: "user", text: "You undid Routing" }, { meta: "Jev said Fix at 0.71, below 0.85" },
+      { text: "Jev advised: approve #52's plan · 0.82" }, { text: "Jev routed #52 to Support › Triage · 0.91" },
+    ] });
+    expect(await read({ projectId: "other" })).not.toHaveProperty("hasDecisions");
+    expect(await read({ runId: "other" })).not.toHaveProperty("hasDecisions");
+    expect(await read({ itemId, runId: "run", limit: 0 })).toMatchObject({ count: 4, hasDecisions: true });
     expect((await read({ filter: "command" })).rows.map((r) => r.id)).toEqual([event(1).id]);
     expect((await read({ filter: "conductor" })).rows.map((r) => r.id)).toEqual([event(2).id]);
   });
@@ -261,7 +306,7 @@ describe("board activity", () => {
   it("isolates failed item and run lookups to affected rows", async () => {
     const events = [event(2, { itemId, runId: "live" }), event(1, { runId: "broken" }), event(3, { runId: "live" })];
     const read = boardActivity({
-      eventLog: { scan: async () => ({ events, nextBefore: null }), countItem: async () => 0, countRun: async () => 0 },
+      eventLog: { scan: async () => ({ events, nextBefore: null }), countItem: async () => 0, countRun: async () => 0, hasJevDecisions: async () => false },
       store: { get: (id) => { if (id === "broken") throw new Error("broken run"); return { status: "active" }; }, archivedRuns: () => [] },
       workItems: { get: async () => { throw new Error("broken item"); } },
       resolveProject: async () => "p1",
@@ -280,8 +325,8 @@ describe("board activity", () => {
   });
   it("rejects invalid input and propagates log errors", async () => {
     const read = fixture([]);
-    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "decision" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
-    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0, countRun: async () => 0 }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
+    for (const query of [{ limit: -1 }, { limit: 101 }, { limit: 1.5 }, { before: "bad" }, { through: "bad" }, { itemId: "bad" }, { filter: "bad" }, { tabs: ["bad"] }]) await expect(read(query as never)).rejects.toThrow();
+    const broken = boardActivity({ eventLog: { scan: async () => { throw new Error("locked"); }, countItem: async () => 0, countRun: async () => 0, hasJevDecisions: async () => false }, store: { get: () => undefined, archivedRuns: () => [] }, workItems: { get: async () => undefined }, resolveProject: async () => "p1", approvalCards: async () => new Map() });
     await expect(broken({})).rejects.toThrow("locked");
   });
 });

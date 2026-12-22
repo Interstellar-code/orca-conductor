@@ -7,6 +7,8 @@ import { boardCapacityScenarios, capacityHandoffItem } from "./board-capacity-fi
 import { boardLimitsScenarios } from "./board-limits-fixtures";
 import { fakeBoardLimits } from "./fake-board-limits";
 import { fakeBoardJev } from "./fake-board-jev";
+import { roleStartFixture } from "./board-jev-fixtures";
+import { decisionsOf } from "../src/shared/archive-detail";
 import { fakeEvidence } from "./fake-board-evidence";
 import { notifyFixtureRoute } from "./board-notify-fixtures";
 import { fakeBoardNotify } from "./fake-board-notify";
@@ -80,7 +82,11 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   const requested = params.get("scenario");
   const evidence = fakeEvidence(params.get("archive") ?? requested ?? "");
   const runCommandScene = Object.hasOwn(runCommandFixtures, requested) ? runCommandFixtures[requested] : null;
-  const commandsRoute = commandRoute(requested ?? "");
+  const start = roleStartFixture(requested ?? "");
+  const commandScene = requested?.startsWith("command-") && requested.includes("-jev")
+    ? requested.endsWith("-off") ? "commands-jev-off" : requested === "command-judge-jev-file" ? "commands-result-file" : "commands-jev-on"
+    : start ? "picker-links-role-start" : requested ?? "";
+  const commandsRoute = commandRoute(commandScene);
   const uiScene = requested?.startsWith("uitest");
   if (commandsRoute || runCommandScene || uiScene) Date.now = () => Date.parse(runCommandScene ? runCommandNow : commandNow);
   const openedAt = Date.now();
@@ -103,7 +109,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let failActivity = scenario === "activity-error" || scenario === "activity-older-error";
   const workstreamProject = fixture.projects[0];
   const capacityWorkstreams = fakeCapacityWorkstreams(scenario, params, workstreamProject);
-  const badWorkstreamSettings = scenario === "waiting-settings" ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
+  const badWorkstreamSettings = scenario === "waiting-settings" || requested === "ws-jev-settings-error"
+    ? fixtureFor("settings-error").settings(workstreamProject.projectId) : null;
   const jev = fakeBoardJev(requested ?? "", workstreamProject.projectId, () => emit("changed", { runs: [] }));
   const settingsFor = (id) => badWorkstreamSettings && id === workstreamProject.projectId ? badWorkstreamSettings : jev.configure(evidence.configure(fixture.settings(id)));
   const notify = fakeBoardNotify(scenario, settingsFor);
@@ -111,7 +118,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let failTeamPresets = params.has("failTeamPresets");
   const workstreams = () => workstreamData ??= projectWorkstreams(workstreamProject, requested);
   const editCase = requested?.startsWith("edit-") ? requested
-    : commandsRoute || requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
+    : commandsRoute || jev.route?.tab === "workstreams" || requested?.startsWith("ws-block-skill-") || scenario.startsWith("block-gate-notify") ? "edit-clean" : null;
   const teamFiles = params.has("longStageModel") ? fixtureTeamFiles.map(entry => entry.title === "plan-build"
     ? { ...entry, team: { ...entry.team, lead: { ...entry.team.lead, model: longStageModel } } } : entry) : fixtureTeamFiles;
   const withTeamExit = flow => requested === "picker-links-team-stage"
@@ -245,13 +252,13 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
     { kind: "skill", name: "webapp-testing", agents: ["claude"], source: "personal" },
     { kind: "mcp", name: "playwright", agents: ["claude", "codex", "gemini"], source: "project" },
   );
-  const roleAssignment = pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
+  const roleAssignment = start ? { start } : pickerRole ? { start: { kind: "condition", check: "command", command: "unit", text: "Tests pass" } } : scenario.startsWith("role-fallback") ? {
     agent: "claude", model: scenario === "role-fallback-invalid" ? "gpt-5.5-codex" : "claude-haiku-5-5",
     ...(scenario === "role-fallback-none" ? {} : { fallback: { agent: "codex", model: "gpt-5.5-codex" } }),
   } : scenario === "role-mcp-missing"
     ? { agent: roleAgent, mcp: { mode: "only", names: ["codegraph"] } }
     : { agent: roleAgent, skills: { mode: "only", names: ["impeccable"] } };
-  const skillsTeams = uiTeam || pickerRole || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) =>
+  const skillsTeams = uiTeam || pickerRole || start || scenario.startsWith("role-") ? { ...boardTeamsFixture, files: boardTeamsFixture.files.map((entry, index) =>
     index !== 0 || !entry.team ? entry : { ...entry, team: uiTeam ? uiTeamFixture(requested, entry.team) :
       { ...entry.team, roles: entry.team.roles.map((role, roleIndex) => roleIndex ? role : { ...role, ...roleAssignment }) } }) } : boardTeamsFixture;
   let failTeamOperation;
@@ -287,10 +294,23 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
   let boardRoute = initialRoute ? JSON.parse(initialRoute) : notifyRoute ?? (scenario === "runs-not-in-list" ? { tab: "runs", run: "missing" } : params.get("tab") ? { tab: params.get("tab") } : null);
   const emit = (event, data) => listeners.get(event)?.forEach((handler) => handler(data));
   const uiHost = uiScene && fakeBoardUiTest(requested, settingsFor(workstreamProject.projectId), () => emit("changed", { runs: [] }));
-  const commandHost = commandsRoute ? fakeBoardCommands(requested, settingsFor(workstreamProject.projectId), {
+  const commandHost = commandsRoute ? fakeBoardCommands(commandScene, settingsFor(workstreamProject.projectId), {
     flows: requested === "commands-unreadable-flow" ? [{ id: "broken", flow: null }] : workstreams().flows,
+    jevVerdict: requested.startsWith("command-chip-jev"),
     teams: teamFiles,
   }, () => emit("changed", { runs: [] })) : null;
+  const unavailable = new Set(requested === "command-chip-jev-verdict-error" ? ["api.commands", "api.workstreamEditContext"] : []);
+  function projectVerdicts(name, result) {
+    if (!unavailable.delete(name)) return result;
+    result.verdictsUnavailable = true;
+    for (const command of result.commands) {
+      if (command.last?.jev) {
+        const { jev, ...base } = command.last;
+        command.last = base;
+      }
+    }
+    return result;
+  }
   const limits = fakeBoardLimits(scenario, () => emit("changed", { runs: [] }));
   let waitingOverride;
   let bulkBusy = false;
@@ -391,6 +411,8 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             && !(name === "api.settingsReview" && scenario === "notifications-save-fails")) return window.__settingsWorker(name, input);
         if (commandHost) {
           if (name === "api.factorySettings" && input.projectId === workstreamProject.projectId) return commandHost.settings();
+          if (name === "api.commands" && requested === "command-judge-jev-file") return { ...await commandHost.request(name, input), live: true };
+          if (name === "api.commands") return projectVerdicts(name, await commandHost.request(name, input));
           if (commandCall || name === "api.settingsReview" && input.command || name === "api.cancelSettingsReview" || name === "api.openConductorPanel") return commandHost.request(name, input);
         }
         if (name === "api.commands") return { ok: true, projectId: workstreamProject.projectId, root: `/fixtures/${workstreamProject.projectId}`,
@@ -399,6 +421,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
           const result = await edit.request(name, input);
           if (name === "api.workstreamEditContext" && result.ok && commandHost) {
             result.commands = commandHost.rows().map(row => ({ ...row, kind: "terminal" }));
+            projectVerdicts(name, result);
             const development = result.flows.development;
             if (development) development.flow = withTeamExit(development.flow);
           }
@@ -579,7 +602,7 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             const groups = params.get("shared-collision") === "yes"
               ? view.groups.map((group) => group.id === "development" ? { ...group, id: "shared" } : group)
               : limits.overview(view);
-            return { ...view, groups, at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
+            return { ...view, groups, jev: jev.overview(), at: new Date(Date.parse(view.at) + Date.now() - openedAt).toISOString() };
           }
           case "api.openReport":
             if (params.get("report") === "transport") throw new Error("Report transport failed.");
@@ -738,6 +761,12 @@ function projectWorkstreams({ projectId, name: projectName }, scenario) {
             return archive.list(input);
           case "api.archiveDetail":
             archive ??= archiveFixture(workstreamProject.projectId, params.get("archive") ?? requested);
+            if (requested === "archive-jev-rows" || requested === "archive-jev-history-off") {
+              const detail = archive.detail(input.runId);
+              if (detail) detail.decisions.push(...decisionsOf([{ runId: "R41", at: "2026-12-08T10:00:00Z", actor: "jev",
+                kind: "decision", action: "jev-below-threshold", text: "Plan check: docs/plan.md", data: { score: 0.62 } }], input.runId));
+              return detail;
+            }
             return archive.detail(input.runId);
           case "api.boardActivity": {
             if (runCommandScene) {

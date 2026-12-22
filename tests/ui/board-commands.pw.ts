@@ -3,6 +3,8 @@ import { multiline } from "../../dev/board-commands-fixtures";
 import { settingsProposal } from "../../src/shared/settings-review";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
+import { readFile } from "node:fs/promises";
+import { setupCommands } from "./settings-review-setup";
 
 type Request = { name: string; input: unknown };
 const editor = (page: Page) => page.getByRole("complementary", { name: "Command editor" });
@@ -42,6 +44,37 @@ async function capture(page: Page, target: Locator, key: string, width: number, 
   await expectLook(page, target, `f20-commands-${key}-${width}-${theme}.png`);
 }
 
+test("judge-only edits disclose output reading and preserve file mode through sidebar review", async ({ page, context }) => {
+  const sidebar = await context.newPage();
+  const env = await setupCommands(page, sidebar, { live: true, fileRuntime: true });
+  try {
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Commands" }).click();
+    await page.getByRole("button", { name: /^File check Terminal/ }).click();
+    const select = editor(page).getByRole("combobox", { name: "Pass or fail by" });
+    const card = sidebar.getByRole("region", { name: "Review settings change" });
+    let previous = "The result file decides";
+    for (const [value, expected] of [["jev", "Jev reads the output"], ["exit-then-jev", "Exit code, then Jev"], ["exit", "The result file decides"]]) {
+      const before = await readFile(env.host.file, "utf8");
+      await select.selectOption(value);
+      await save(page).click();
+      await expect(card).toContainText(`${previous}→ ${expected}`);
+      await expect(card).toContainText("Script writes a result fileYes→ Yes");
+      expect(await readFile(env.host.file, "utf8")).toEqual(before);
+      await card.getByRole("button", { name: "Confirm save" }).click();
+      await expect(card).toHaveCount(0);
+      await expect(select).toBeEnabled();
+      await expect(select).toHaveValue(value);
+      await expect(page.getByRole("button", { name: /^File check Terminal/ })).toContainText(expected);
+      const saved = JSON.parse(await readFile(env.host.file, "utf8")).commands.find((row: { id: string }) => row.id === "file-check");
+      expect(saved).toMatchObject({ resultFile: true });
+      expect(saved.judge).toBe(value === "exit" ? undefined : value);
+      previous = expected;
+    }
+    expect(env.host.terminal).toEqual([]);
+    expect([...env.errors, ...env.sidebarErrors]).toEqual([]);
+  } finally { await env.close(); }
+});
+
 const cases = [
   ["commands", "list"], ["commands-loading", "loading"], ["commands-empty", "empty"],
   ["commands-error", "error"], ["commands-open", "open"], ["commands-new", "new"],
@@ -70,6 +103,9 @@ for (const [scenario, key] of cases) for (const width of BOARD_WIDTHS) for (cons
         if (scenario !== "commands") {
           await expect(editor(page)).toBeVisible();
           await expect(editor(page)).toContainText("Pass or fail by");
+          const judge = editor(page).getByRole("combobox", { name: "Pass or fail by" });
+          await expect(judge).toBeDisabled();
+          await expect(judge.locator("option")).toHaveText(["Exit code"]);
           await expect(editor(page)).toContainText(scenario === "commands-result-file" || scenario === "commands-file-runtime-unavailable" ? "The result file decides" : "Exit code decides");
           await expect(save(page)).toBeDisabled();
         }

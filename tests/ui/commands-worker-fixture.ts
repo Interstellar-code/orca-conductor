@@ -1,4 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { createJev } from "../../src/worker/jev";
 import { join } from "node:path";
 import { commandNow, multiline } from "../../dev/board-commands-fixtures";
 import { PATCHABLE_PATHS, validateSettingsPatches } from "../../src/shared/board-settings";
@@ -29,7 +31,7 @@ type Surface = "board" | "sidebar" | "another-board";
 
 /** An in-process fake Orca transport; review, journal, storage and terminal admission are real. */
 export async function commandsWorkerFixture(home: string, emit: (name: string, value: unknown, panel?: string) => void,
-  { used = false, fileRuntime = false }: { used?: boolean; fileRuntime?: boolean } = {}) {
+  { used = false, fileRuntime = false, live = false }: { used?: boolean; fileRuntime?: boolean; live?: boolean } = {}) {
   const root = join(home, "workspace 'quoted'");
   const namespace = join(home, "data");
   await mkdir(join(root, ".conductor"), { recursive: true });
@@ -37,7 +39,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   const file = join(root, ".conductor", "factory.json");
   const worktree = join(home, "run-worktree");
   await mkdir(worktree);
-  await writeFile(file, JSON.stringify({ version: 1, commands: [
+  const model = "jev-latest";
+  await writeFile(file, JSON.stringify({ version: 1, ...(live && { jev: { enabled: true, model } }), commands: [
     { id: "unit", name: "Unit tests", line: multiline, timeoutMinutes: 10, scope: null, judge: "exit-then-jev" },
     { id: "file-check", name: "File check", line: "exit 0", timeoutMinutes: 5, scope: null, resultFile: true },
   ] }, null, 2));
@@ -117,7 +120,26 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
   const fromBoard = (panel: unknown) => panel === panels.board || panel === panels["another-board"];
   const allProjects = async () => false;
   let runs = registerCommandRuns(adapter, results, manual, storage, reserved, fromBoard, allProjects, changed);
-  let read = commandReader(adapter, results, runs.invalidate);
+  const ok = { ok: true, value: undefined } as const;
+  const key = randomUUID();
+  const jev = live ? createJev({
+    root: home, projects: () => [projectId], settings: async () => {
+      const current = await readFactorySettings(root);
+      if (!current.ok) throw new Error(current.error.message);
+      return current.settings;
+    },
+    keychain: { set: async () => ok, get: async () => ({ ok: true, value: key }), has: async () => ok, remove: async () => ok },
+    fetch: async url => String(url).endsWith("/models") ? Response.json({ models: [{ name: model }] })
+      : Response.json({ model, answers: { choice: { type: "choice", choice: "blue", probabilities: { blue: 0.9 } } } }),
+  }) : undefined;
+  if (jev) {
+    const scope = () => ({ projectId, operationId: randomUUID() });
+    await jev.setKey({ ...scope(), key });
+    await jev.refreshModels(scope());
+    const test = await jev.test({ ...scope(), model });
+    if (test.result.kind !== "answer") throw new Error("Could not verify the fixture provider.");
+  }
+  let read = commandReader(adapter, results, runs.invalidate, undefined, jev?.status);
   const review = registerSettingsReview(worker.panels, fromBoard, async command => {
     const current = await readFactorySettings(root);
     if (!current.ok) throw new Error(current.error.message);
@@ -129,7 +151,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       const validation = validateSettingsPatches(current, command.patches);
       return validation.ok ? validation.settings : "invalid_settings";
     }, { expectedRevision: command.revision, recheck });
-  }, commandReviews(adapter, results, storage, reserved, async () => "web", changed));
+  }, commandReviews(adapter, results, storage, reserved, async () => "web", changed, jev));
   const run = { id: "R08D3B5E2", status: "active", workspaceId: "run-workspace", projectId } as Run;
   const runStore = { readReservedRun: async () => run, withActiveRun: async (_id: string, work: (value: Run) => unknown) => work(run) } as unknown as Store;
   const runResults = results;
@@ -166,6 +188,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       const current = await readFactorySettings(root);
       return current.ok ? { ...current, projectId, root, decisions: resolveDecisionPoints(current.settings), memberLimitStrategy: SWAP_STRATEGY } : current;
     }
+    if (name === "api.jevStatus" && jev) return jev.status(projectId);
     if (name === "api.commands") return read(input as Parameters<typeof read>[0]);
     if (name === "api.runCommandMenu") return runService.menu(input as Parameters<typeof runService.menu>[0]);
     if (name === "api.runCommandStatus") return runService.status(input as Parameters<typeof runService.status>[0]);
@@ -218,7 +241,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       manual = createManual(results);
       await manual.recover();
       runs = registerCommandRuns(adapter, results, manual, commandStorage(results, writer), reserved, fromBoard, allProjects, changed);
-      read = commandReader(adapter, results, runs.invalidate);
+      read = commandReader(adapter, results, runs.invalidate, undefined, jev?.status);
       changed();
     },
     async complete(exitCode: number) {
@@ -229,6 +252,6 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       return handle;
     },
     async events() { return (await log.list()).events; },
-    stop() { review.stop(); runs.stop(); manual.stop(); owners.dispose(); },
+    stop() { review.stop(); runs.stop(); manual.stop(); owners.dispose(); return jev?.stop(); },
   };
 }

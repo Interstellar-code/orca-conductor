@@ -20,7 +20,8 @@ function curve(x1: number, y1: number, x2: number, y2: number): FlowPath {
   return { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, label: { x: mx, y: my - 6 }, midpoint: { x: mx, y: my } };
 }
 
-export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34, automationHeight = 70, filter }: {
+export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNoticeHeight = 34, automationHeight = 70, filter, jev }: {
+  jev?: boolean;
   directErrorHeight?: number; teamNoticeHeight?: number; automationHeight?: number; filter?: string;
 } = {}) {
   const selected = filter && hasGroup(view, filter) ? filter : undefined;
@@ -83,7 +84,8 @@ export function layoutFlow(view: FlowInput, { directErrorHeight = 54, teamNotice
       case "tick": paths[edge.id] = { d: `M600,${top + 232} L600,${top + 206}`, label: { x: 608, y: top + 222 }, midpoint: { x: 600, y: top + 219 } }; break;
     }
   }
-  const factory = { width: 1300, height, nodes, groups, teams, paths };
+  const factory = { width: 1300, height, nodes, groups, teams, paths,
+    ...(jev && { jev: { x: 390, y: top - 112, width: 58, height: 58 } }) };
   if (!showDirect) return { ...factory, direct: null };
 
   const hasError = view.errors?.directRuns != null;

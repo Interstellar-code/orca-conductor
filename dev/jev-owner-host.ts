@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { createRun, endRun } from "../src/shared/collab";
 import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import { resolvePoint } from "../src/shared/jev";
 import { OrcaAdapter, type OrcaWorker } from "../src/worker/adapter";
@@ -22,8 +23,8 @@ import { WorkItems } from "../src/worker/work-items";
 import { listWorkstreamFlows } from "../src/worker/workstream-flows";
 import { jevNow } from "./board-jev-fixtures";
 
-export async function ownerHost(root: string, failClose: boolean) {
-  const projectId = "project", repository = "acme/app";
+export async function ownerHost(root: string, failClose: boolean, projectId = "project") {
+  const repository = "acme/app";
   const clock = () => new Date(jevNow).toISOString();
   const dir = join(root, "worker");
   const flows = join(root, ".conductor", "workstreams");
@@ -89,7 +90,23 @@ export async function ownerHost(root: string, failClose: boolean) {
   registry.registerPanels({ handle(name, handler) { handlers.set(name, handler); return { dispose() { handlers.delete(name); } }; } });
   return {
     writes, itemId, item: () => items.get(itemId), stop: () => registry.dispose(),
+    async archiveRun() {
+      const runId = "R00000041";
+      const run = endRun(createRun({ id: runId, leadAgentId: "lead", workspaceId: "ws", mode: "team", title: "Persisted check", now: clock() }),
+        { now: clock(), endReason: "lead-closed" });
+      run.projectId = projectId;
+      await store.create(run);
+      const event = { projectId, runId, actor: "jev", kind: "decision", action: "jev-below-threshold", text: "UI check: Pass",
+        data: { point: "uicheck", score: 0.62, outcome: "sent-to-you" } } as const;
+      await writer.recordOnce("other", { ...event, runId: "R00000042", text: "Other run" }, clock());
+      await writer.recordOnce("check", event, clock());
+      await writer.recordOnce("owner", { projectId, runId, kind: "you", actor: "user", action: "gate-approved", text: "Owner gate" }, clock());
+      return api.archiveExport({ projectId, runId, format: "markdown" });
+    },
     read(name: string, input: unknown) {
+      if (name === "api.boardActivity") return api.boardActivity(input as Parameters<typeof api.boardActivity>[0]);
+      if (name === "api.archiveDetail") return api.archiveDetail(input as Parameters<typeof api.archiveDetail>[0]);
+      if (name === "api.archiveRuns") return api.archiveRuns(input as Parameters<typeof api.archiveRuns>[0]);
       if (name === "api.decisions") return api.decisions(input as Parameters<typeof api.decisions>[0]);
       if (name === "api.boardInboxItems") return api.boardInboxItems({ projectId });
       throw new Error(`Unexpected read: ${name}`);

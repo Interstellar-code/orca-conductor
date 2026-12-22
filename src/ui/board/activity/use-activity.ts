@@ -62,7 +62,7 @@ export function useActivity(filter: ActivityFilter, itemId: string | undefined, 
       } catch (error) {
         if (!active) return;
         if (direction === "older") update({ ...state, loadingOlder: false, olderError: message(error) });
-        else if (!previous) update({ ...state, loading: false, error: message(error) });
+        else update({ ...state, loading: false, error: message(error) });
       } finally {
         busy = null;
         if (active && pendingOlder) { pendingOlder = false; void load("older"); }

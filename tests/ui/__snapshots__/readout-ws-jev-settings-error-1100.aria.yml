@@ -1,0 +1,3 @@
+- alert:
+  - text: "Could not load workstreams: The settings could not be read."
+  - button "Retry"

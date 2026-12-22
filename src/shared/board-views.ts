@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ApprovalsView, ComingUpEntry, RunListEntry } from "./views";
+import type { ApprovalsView, ComingUpEntry, DecisionActivity, DecisionsPage, RoundTrip, RunListEntry } from "./views";
 import type { EvidenceView, UiCheck } from "./evidence";
 import type { ActivityFilter } from "./board-activity";
 import type { FactoryEventKind, WorkItem, WorkItemStatus } from "./work-items";
@@ -35,6 +35,7 @@ export type CommandView = FactoryCommand & {
 export type CommandFailure = { ok: false; error: { code: string; message: string } };
 export type CommandsView = CommandFailure | {
   ok: true; projectId: string; root: string; revision: string; live: boolean;
+  verdictsUnavailable?: true;
   capabilities: { resultFile: boolean; runNow: boolean; runNowReason: "unauthorized" | null };
   commands: CommandView[];
 };
@@ -124,6 +125,7 @@ export interface ActivityQuery {
 }
 
 export interface ActivityRow {
+  undo?: DecisionActivity;
   id: string;
   at: string;
   kind: FactoryEventKind;
@@ -138,6 +140,8 @@ export interface ActivityRow {
 }
 
 export interface ActivityPage {
+  hasDecisions?: true;
+  unreadableProjects?: string[];
   rows: ActivityRow[];
   nextBefore: string | null;
   count: number | null;
@@ -190,6 +194,7 @@ export interface OverviewDirectRun {
   tasks: { done: number; total: number };
 }
 export interface BoardOverviewView {
+  jev?: ({ live: true } & Pick<DecisionsPage, "counts" | "roundTrips">) | { live: true; error: string };
   at: string;
   since: string;
   truncated: boolean;
@@ -323,7 +328,10 @@ export interface ItemNow {
   stage?: string | null;
 }
 export interface ArchiveCriterion { index: number; text: string; verdict: { met: boolean | null; evidence: string } | null }
-export interface ArchiveDecision { at: string; text: string; result: "pass" | "fail" | "unclear" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" | "result file" }
+export type ArchiveDecision = { at: string; text: string } & (
+  | { result: "pass" | "fail" | "unclear" | "approved" | "sent back" | "escalated" | "cancelled" | "warned"; by: "you" | "exit code" | "result file" }
+  | { by: "jev"; score: number | null; outcome: RoundTrip["outcome"]; result: "decided" | "advice" | "unsure" | "no answer" }
+);
 export interface ArchiveTimelineEntry { at: string; text: string }
 export type EvidenceImageResult =
   | { ok: true; mime: "image/png" | "image/jpeg" | "image/webp"; dataUrl: string; bytes: number }

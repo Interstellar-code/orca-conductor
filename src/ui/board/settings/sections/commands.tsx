@@ -9,6 +9,7 @@ import { Badge, Button, Icon, Switch, useNow } from "../../../kit";
 import { call, orca } from "../../../orca";
 import { agoText } from "../../../run/common";
 import { useLeaveGuard } from "../../leave-guard";
+import { useJev } from "../../jev/use-jev";
 import { ReadError, useSettingsRead } from "../read";
 import type { SettingsSectionProps } from "./index";
 import { useCommandRun } from "./commands/use-command-run";
@@ -17,9 +18,30 @@ const text = (key: string, vars?: Record<string, string | number>) => t(`board.s
 const blank: FactoryCommand = { id: "", name: "", line: "", timeoutMinutes: 10, scope: null };
 function definition({ last, running, guarded, options, usedBy, ...command }: CommandView): FactoryCommand { return command; }
 
-export function CommandJudge({ resultFile, onChange, disabled }: { resultFile: boolean; onChange?(checked: boolean): void; disabled?: boolean }) {
+function judgeLabel({ judge, resultFile }: Pick<FactoryCommand, "judge" | "resultFile">, live: boolean) {
+  if (live && judge === "jev") return t("board.jev.readsOutput");
+  if (live && judge === "exit-then-jev") return t("board.jev.exitThen");
+  return text(resultFile ? "file" : "exit");
+}
+
+export function CommandJudge({ resultFile, onChange, disabled, live, judge, onJudge }: {
+  resultFile: boolean; onChange?(checked: boolean): void; disabled?: boolean;
+  live: boolean; judge: FactoryCommand["judge"]; onJudge?(value: NonNullable<FactoryCommand["judge"]>): void;
+}) {
+  const effective = live ? judge ?? "exit" : "exit";
   return <div className="stack">
-    <div>{text("judge")} · <strong>{text(resultFile ? "file" : "exit")}</strong></div>
+    {onJudge ? <label>{text("judge")}
+      <select className="bs-input" value={effective} disabled={disabled || !live} onChange={event => {
+        const value = event.target.value;
+        if (value === "exit" || value === "exit-then-jev" || value === "jev") onJudge(value);
+      }}>
+        <option value="exit">{t("board.jev.exitCode")}</option>
+        {live && <><option value="exit-then-jev">{t("board.jev.exitThen")}</option><option value="jev">{t("board.jev.readsOutput")}</option></>}
+      </select>
+    </label> : <div>{text("judge")} · <strong>{judgeLabel({ resultFile, judge }, live)}</strong></div>}
+    {onJudge && !live && !resultFile && <small>{text("exit")}</small>}
+    {resultFile && onJudge && effective === "exit" && <small>{text("file")}</small>}
+    {resultFile && effective !== "exit" && !onChange && <small>{text("writeFile")}</small>}
     {onChange && <div className="row between">{text("writeFile")}<Switch label={text("writeFile")} checked={resultFile} onChange={onChange} disabled={disabled} /></div>}
     {resultFile && <small>{text("fileHelp")}</small>}
   </div>;
@@ -36,7 +58,8 @@ function Result({ last, running, guarded }: { last: LastResult | null; running: 
 interface Edit { base: FactoryCommand; revision: string; value: FactoryCommand; timeout: string }
 const fresh = (base: FactoryCommand, revision: string): Edit => ({ base, revision, value: base, timeout: String(base.timeoutMinutes) });
 
-export function Commands({ projectId, go, route, disabled, readOnly, refreshSettings, commandCache }: SettingsSectionProps) {
+export function Commands({ projectId, settings, go, route, disabled, readOnly, refreshSettings, commandCache }: SettingsSectionProps) {
+  const jev = useJev(projectId, readOnly ? null : settings);
   const readSequence = useRef(0);
   const readStarts = useRef(new WeakMap<object, number>());
   const { value: current, retry, error } = useSettingsRead(projectId, async () => {
@@ -66,7 +89,9 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const row = data?.commands.find(item => item.id === selected);
   const draft = edit ?? (data && selected !== null && (row || !selected) ? fresh(row ? definition(row) : blank, data.revision) : null);
   const command = draft?.value;
-  const dirty = !!edit && (edit.base.name !== edit.value.name.trim() || edit.base.line !== edit.value.line || edit.base.scope !== edit.value.scope
+  const live = !!current?.live && !error && jev.live;
+  const judgeChanged = !!edit && edit.base.judge !== edit.value.judge;
+  const dirty = !!edit && (judgeChanged || edit.base.name !== edit.value.name.trim() || edit.base.line !== edit.value.line || edit.base.scope !== edit.value.scope
     || edit.base.timeoutMinutes !== edit.value.timeoutMinutes || !!edit.base.resultFile !== !!edit.value.resultFile);
   const locked = !!(disabled || readOnly || error || waiting || awaitingRefresh);
   const stale = !!edit && edit.revision !== data?.revision || failure?.code === "stale";
@@ -76,6 +101,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const newButton = useRef<HTMLButtonElement>(null);
   const guard = useRef<HTMLDivElement>(null);
   const saveStatus = useRef<HTMLDivElement>(null);
+  const runStatus = useRef<HTMLDivElement>(null);
   const focusAfterSelection = useRef<HTMLButtonElement | "editor" | null>(null);
   useLayoutEffect(() => {
     if (next) {
@@ -90,6 +116,9 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   useLayoutEffect(() => {
     if (waiting || failure || stale) saveStatus.current?.scrollIntoView({ block: "nearest" });
   }, [waiting, failure, stale]);
+  useLayoutEffect(() => {
+    if (run.error || run.completion?.status.state === "refused") runStatus.current?.scrollIntoView({ block: "nearest" });
+  }, [run.error, run.completion]);
   function keepEditing() {
     setNext(null);
     nameInput.current?.focus();
@@ -126,7 +155,8 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
   const unreadable = uses.some(use => use.kind === "unreadable");
   const inFlight = !!row && (!!row.running || run.running === row.id);
   const removeReason = row?.guarded ? text("guarded") : unreadable ? text("unreadable") : uses.length ? text("inUse", { count: uses.length }) : inFlight ? text("active") : "";
-  const invalid = !command?.name.trim() ? text("nameRequired") : command.name.trim().length > 60 ? text("nameLimit")
+  const invalid = judgeChanged && !live ? t("board.jev.judgeChanged")
+    : !command?.name.trim() ? text("nameRequired") : command.name.trim().length > 60 ? text("nameLimit")
     : !command.line.trim() ? text("lineRequired") : command.line.length > 2000 ? text("tooLong")
     : !Number.isInteger(command.timeoutMinutes) || command.timeoutMinutes < 1 || command.timeoutMinutes > 120 ? text("timeoutInvalid")
     : command.scope && !streams.some(stream => stream.id === command.scope) ? text("scopeMissing")
@@ -159,6 +189,9 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
       <button type="button" className="btn sm" ref={newButton} disabled={locked} onClick={() => choose("")}>{text("new")}</button>
     </div>
     <p className="bs-note">{text("quick")}</p>
+    {data.verdictsUnavailable && <div role="status" className="row wrap bs-warning">
+      {t("board.jev.verdictError")} <Button size="sm" onClick={retry}>{t("app.retry")}</Button>
+    </div>}
     {error && !readOnly && <ReadError retry={retry}>{error}</ReadError>}
     {readOnly && <p className="bs-warning">{text("readOnly")}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -166,8 +199,8 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
       <Button size="sm" onClick={() => void orca().plugin.request("api.openConductorPanel", {}).catch(report)}>{text("sidebar")}</Button>
       <Button size="sm" onClick={() => void (waiting ? cancel() : run.cancel())}>{text("cancel")}</Button>
     </div>}
-    {run.error && <p role="alert" className="bs-alert">{run.error}</p>}
-    {completed && <div className={completed.status.state === "refused" ? "bs-alert" : "row wrap"} role={completed.status.state === "refused" ? "alert" : "status"}><strong>{data.commands.find(item => item.id === completed.id)?.name ?? completed.id}</strong>
+    {run.error && <div ref={runStatus} role="alert" className="bs-alert">{run.error}</div>}
+    {completed && <div ref={run.error ? undefined : runStatus} className={completed.status.state === "refused" ? "bs-alert" : "row wrap"} role={completed.status.state === "refused" ? "alert" : "status"}><strong>{data.commands.find(item => item.id === completed.id)?.name ?? completed.id}</strong>
       {completed.status.result && <Result last={completed.status.result} running={false} />}
       {completed.status.summary && <span style={{ whiteSpace: "pre-wrap" }}>{completed.status.summary}</span>}
       {completed.status.state === "refused" ? text("refused", { reason: completed.status.reason ?? "error" }) : completed.status.reason}
@@ -188,7 +221,7 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
             <span className="ellipsis muted" title={scopeName(item.scope)}>{scopeName(item.scope)}</span></span>
           <span className="mono ellipsis" title={item.line}>{item.line}</span>
           <span className="row wrap"><Result last={item.last} running={!!item.running || run.running === item.id} guarded={item.guarded} />
-            <span className="bs-small">{text(item.resultFile ? "file" : "exit")} · {text("minutes", { count: item.timeoutMinutes })} · {item.usedBy.some(use => use.kind === "unreadable") ? text("unreadable") : item.usedBy.length ? text("uses", { count: item.usedBy.length }) : text("unused")}</span></span>
+            <span className="bs-small">{judgeLabel(item, live)} · {text("minutes", { count: item.timeoutMinutes })} · {item.usedBy.some(use => use.kind === "unreadable") ? text("unreadable") : item.usedBy.length ? text("uses", { count: item.usedBy.length }) : text("unused")}</span></span>
         </button>)}
       </div>
       {selected && !row && !draft && !notice && <p role="alert">{text("missing")}</p>}
@@ -206,7 +239,10 @@ export function Commands({ projectId, go, route, disabled, readOnly, refreshSett
         </select></label>
         <label>{text("timeout")}<input type="number" className="bs-input" min={1} max={120} disabled={locked} value={draft.timeout} onChange={e => change({ timeoutMinutes: Number(e.target.value) }, e.target.value)} /></label></div>
         {(flows.error || flows.value?.projectProblems?.length) ? <ReadError retry={flows.retry}>{flows.error ?? flows.value?.projectProblems?.[0]?.message}</ReadError> : null}
-        <CommandJudge resultFile={!!command.resultFile} disabled={locked} onChange={data.capabilities.resultFile ? resultFile => change({ resultFile }) : undefined} />
+        {jev.error && <ReadError retry={jev.retry}>{t("board.jev.error")}</ReadError>}
+        <CommandJudge live={live} judge={command.judge} resultFile={!!command.resultFile} disabled={locked}
+          onJudge={judge => change({ judge: judge === "exit" && !draft.base.judge ? undefined : judge })}
+          onChange={data.capabilities.resultFile ? resultFile => change({ resultFile }) : undefined} />
         {unsupported && <p className="bs-warning">{text("fileUnavailable")}</p>}
         <div className="row wrap">{text("last")} <Result last={row?.last ?? null} running={inFlight} guarded={row?.guarded} />
           {!inFlight && !row?.guarded && <span className="muted">{row?.last ? agoText(row.last.at, now) : text("never")}</span>}

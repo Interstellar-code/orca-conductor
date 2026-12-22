@@ -1,0 +1,28 @@
+- complementary "Command editor":
+  - strong: Unit tests
+  - button "Close the command"
+  - text: Name
+  - textbox "Name": Unit tests
+  - text: ""
+  - textbox "Command": npm run unit
+  - text: /\d+ \/ \d+ characters · Runs in a new terminal on this Mac using POSIX sh\. Run now uses the project root\. Automated runs use the item’s worktree\. Scope/
+  - combobox "Scope":
+    - option "Factory" [selected]
+    - option "Development"
+    - option "Docs" [disabled]
+    - option "Support" [disabled]
+  - text: Timeout (minutes)
+  - spinbutton "Timeout (minutes)": /\d+/
+  - text: Pass or fail by
+  - combobox "Pass or fail by":
+    - option "Exit code"
+    - option "Exit code, then Jev" [selected]
+    - option "Jev reads the output"
+  - text: Script writes a result file
+  - switch "Script writes a result file"
+  - text: /Last run passed · exit 0 · \d+[hmsp]+ 2 h ago Used by/
+  - button "Development › Tests pass?"
+  - paragraph: In use in 1 place, so it cannot be removed. Change that first.
+  - button "Remove" [disabled]
+  - button "▷ Run now"
+  - button "Save" [disabled]

@@ -2,6 +2,7 @@
 // the optional M4 F12.4 close fields can be used without storage or host access.
 import type { ArchiveCriterion, ArchiveDecision, ArchiveDetail, ArchiveRow, ArchiveTimelineEntry, ItemNow } from "./board-views";
 import { isManualCommandEvent } from "./run-command";
+import { jevOutcome } from "./board-activity";
 import type { WorkItemStatus } from "./work-items";
 
 // Run fields in M2 F8 and the optional close fields in M4 F12.4.
@@ -58,11 +59,20 @@ export function itemNowOf(item: { id: string; status: WorkItemStatus; flow: { wo
 }
 
 // FactoryEvent fields and action names from M2 F5.6.
-export function decisionsOf(events: readonly { at: string; actor: string; kind: string; action: string; text: string; data: { [key: string]: string | number | boolean | null } | null }[]): ArchiveDecision[] {
+export function decisionsOf(events: readonly { at: string; runId?: string | null; actor: string; kind: string; action: string; text: string; data: { [key: string]: string | number | boolean | null } | null }[], runId?: string): ArchiveDecision[] {
   const result: ArchiveDecision[] = [];
   for (const event of events) {
-    if (event.actor === "jev" || event.kind === "decision") continue;
-    let verdict: ArchiveDecision["result"] | null = null;
+    if (runId !== undefined && event.runId !== runId) continue;
+    if (event.actor === "jev") {
+      const outcome = jevOutcome(event);
+      if (outcome) {
+        const score = event.data?.score;
+        result.push({ at: event.at, by: "jev", text: event.text, outcome, score: typeof score === "number" ? score : null,
+          result: outcome === "sent-to-you" ? "unsure" : outcome === "no-answer" ? "no answer" : outcome });
+      }
+      continue;
+    }
+    let verdict: Exclude<ArchiveDecision, { by: "jev" }>["result"] | null = null;
     let by: ArchiveDecision["by"] = "you";
     if (event.kind === "you") {
       if (event.action === "gate-approved") verdict = "approved";
@@ -114,7 +124,12 @@ export function archiveMarkdown(detail: ArchiveDetail): string {
   lines.push("", "## Tasks", "");
   for (const task of detail.tasks) lines.push(`- ${task.id} ${task.title}: ${task.state}${task.owner ? ` · ${task.owner}` : ""}${task.sentBack ? " · sent back" : ""}${task.result ? ` — ${task.result}` : ""}`);
   lines.push("", "## Decisions and checks", "");
-  for (const decision of detail.decisions) lines.push(`- ${decision.at} · ${decision.text}: ${decision.result} (by ${decision.by})`);
+  for (const decision of detail.decisions) {
+    if (decision.by === "jev") {
+      const score = decision.score === null ? "" : ` · ${decision.score.toFixed(2)}`;
+      lines.push(`- ${decision.at} · ${decision.text} (by Jev${score} · ${decision.result})`);
+    } else lines.push(`- ${decision.at} · ${decision.text}: ${decision.result} (by ${decision.by})`);
+  }
   lines.push("", "## Changes", "");
   if (detail.changes.length) for (const path of detail.changes) lines.push(`- ${path}`);
   else lines.push("No files changed.");

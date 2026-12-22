@@ -120,6 +120,15 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const manual = new ManualCommands(results, runner, writer, change);
   const storage = commandStorage(results, writer);
   const reserved = new Set<string>();
+  const judge = { connected: true, keySaved: true, generation: randomUUID(), model: "jev-latest", validAtCommit: true };
+  const jev = {
+    status: async () => ({ ...judge, enabled: true, mode: judge.connected ? "on" as const : "not-connected" as const,
+      freshness: "fresh" as const, lastTest: undefined, blocked: undefined }),
+    models: async () => ({ kind: "models" as const, names: [judge.model], freshness: "fresh" as const }),
+    async withModelSelection<T>(model: string, test: boolean, commit: (current: () => boolean) => Promise<T>, generation?: string) {
+      if (model === judge.model && test && generation === judge.generation) return commit(() => judge.validAtCommit);
+    },
+  };
   const isBoard = (p: unknown) => !!p && typeof p === "object" && "surface" in p && p.surface === "editor"
     && "contributionId" in p && p.contributionId === "factory-board";
   const runs = registerCommandRuns(adapter, results, manual, storage, reserved, isBoard, scope, change);
@@ -137,7 +146,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   ({ root, command }, recheck) => config.updateFactorySettings(root, current => {
     const updated = validateSettingsPatches(current, command.patches);
     return updated.ok ? updated.settings : "invalid_settings";
-  }, { recheck, expectedRevision: command.revision }), commandReviews(adapter, results, storage, reserved, async id => id, change));
+  }, { recheck, expectedRevision: command.revision }), commandReviews(adapter, results, storage, reserved, async id => id, change, jev));
   const registry = createOwnerRegistry({ approvals: new ApprovalService(ns, {
     stateRoot: dir, writer, clock: () => at, openVisit: async () => null,
   }), store,
@@ -150,7 +159,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     changed: change, commandRunNow: runs.owner });
   registry.registerPanels(panels);
   const api = createApi({ adapter, store, workItems: items, eventLog: events, intake: {} as never,
-    commandResults: results, onCommandTrustLost: runs.invalidate,
+    commandResults: results, onCommandTrustLost: runs.invalidate, jev,
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
   const reads = api.commands;
   const call = (name: string, input: unknown, context: ReturnType<typeof panel> & { signal?: AbortSignal } = board) =>
@@ -192,7 +201,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     terminalId: null, workspaceId: null, userDataPath: null, cwd: root });
   return { root, second, ns, roots, call, view, reads, request, preview, expectPreview, respond, status, propose, reviewAnswer,
     commandProposal, adapter, terminal, terminalAlive, output, trust, results, runner, manual, storage, events, get, set, list, api,
-    cli, registry, clientRequest, change, scope, runs,
+    cli, registry, clientRequest, change, scope, runs, judge,
     focus: (projectId: keyof typeof roots) => { focus = projectId; }, all: (value: boolean) => { all = value; },
     trustAs: (value: boolean) => { trusted = value; },
     close() { review.stop(); runs.stop(); manual.stop(); registry.dispose(); },
@@ -1022,6 +1031,61 @@ async function replaceRoot(root: string) {
 }
 
 describe("command settings proposals", () => {
+  const live = { jev: { enabled: true, model: "jev-latest" } };
+  it.each([false, true])("reviews both judges and clears back to exit independently of resultFile=%s", async resultFile => {
+    const original = resultFile ? { ...unit, resultFile } : unit;
+    await putConfig(h.root, [original], live);
+    expect((await h.view()).live).toBe(true);
+    const fallback = resultFile ? "The result file decides" : "Exit code decides";
+    let previous = fallback;
+    for (const [judge, label] of [["exit-then-jev", "Exit code, then Jev"], ["jev", "Jev reads the output"], ["exit", fallback]] as const) {
+      const before = await bytes(h.root);
+      const saved = JSON.parse(before).commands[0];
+      const request = h.propose(await h.commandProposal("a", { kind: "edit", id: unit.id, expect: saved, value: { ...saved, judge } }));
+      const preview = await request.preview();
+      expect(preview.changes).toContainEqual({ section: "Commands", label: "Result", oldValue: previous, newValue: label });
+      if (resultFile) expect(preview.changes).toContainEqual({ section: "Commands", label: "Script writes a result file", oldValue: "Yes", newValue: "Yes" });
+      await expect(h.reviewAnswer(preview, true, board)).rejects.toThrow("sidebar");
+      expect(await bytes(h.root)).toBe(before);
+      expect(await h.reviewAnswer(preview)).toMatchObject({ ok: true });
+      expect(await request.done).toMatchObject({ ok: true });
+      const expected = judge === "exit" ? original : { ...original, judge };
+      expect(JSON.parse(await bytes(h.root)).commands).toEqual([expected]);
+      expect(await h.api.workstreamEditContext({ projectId: "a" })).toMatchObject({ ok: true, commands: [expected] });
+      expect((await h.view()).commands[0].options).toEqual({ judge, resultFile });
+      previous = label;
+    }
+    expect(h.terminal).not.toHaveBeenCalled();
+  });
+
+  it.each(["disconnect", "reconnect", "replace", "settings"] as const)("refuses stale judge review on %s", async reason => {
+    await putConfig(h.root, [unit], live);
+    const request = h.propose(await h.commandProposal("a", { kind: "edit", id: unit.id, expect: unit, value: { ...unit, judge: "jev" } }));
+    const preview = await request.preview();
+    if (reason === "disconnect") h.judge.connected = false;
+    if (reason === "reconnect") h.judge.generation = randomUUID();
+    if (reason === "replace") h.judge.validAtCommit = false;
+    if (reason === "settings") await putConfig(h.root, [{ ...unit, name: "Changed" }], live);
+    const before = await bytes(h.root);
+    expect(await h.reviewAnswer(preview)).toMatchObject(refused("stale"));
+    expect(await request.done).toMatchObject(refused("stale"));
+    expect(await bytes(h.root)).toBe(before);
+    expect((await h.events.list()).events).toEqual([]);
+  });
+
+  it("disallows setting or clearing judges without a verified live connection", async () => {
+    h.judge.keySaved = false;
+    for (const judge of ["exit", "exit-then-jev", "jev"] as const) {
+      const saved = { ...unit, judge: judge === "exit" ? "jev" as const : "exit" as const };
+      await putConfig(h.root, [saved], live);
+      expect((await h.view()).live).toBe(false);
+      const before = await bytes(h.root);
+      const request = h.propose(await h.commandProposal("a", { kind: "edit", id: unit.id, expect: saved, value: { ...saved, judge } }));
+      expect(await request.done).toMatchObject(refused("invalid"));
+      expect(await bytes(h.root)).toBe(before);
+    }
+  });
+
   it("shows full before and after, does not write until sidebar confirmation, and preserves stored hidden options", async () => {
     const hidden = { ...unit, judge: "jev" as const, resultFile: false };
     await putConfig(h.root, [hidden]);
@@ -1030,7 +1094,8 @@ describe("command settings proposals", () => {
     const proposal = h.propose(await h.commandProposal("a", { kind: "edit", id: unit.id, expect: hidden, value }));
     const review = await proposal.preview();
     expect(review.changes).toContainEqual({ section: "Commands", label: "Command", oldValue: line, newValue: value.line });
-    expect(JSON.stringify(review.changes)).not.toContain("jev");
+    expect(JSON.stringify(review.changes)).not.toMatch(/jev/i);
+    expect(review.changes).toContainEqual({ section: "Commands", label: "Result", oldValue: "Exit code decides", newValue: "Exit code decides" });
     expect(await bytes(h.root)).toBe(before);
     await expect(h.reviewAnswer(review, true, board)).rejects.toThrow("sidebar");
     await expect(h.reviewAnswer(review, true, anotherSidebar)).rejects.toThrow("expired or changed");

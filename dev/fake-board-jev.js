@@ -3,6 +3,33 @@ import { resolveDecisionPoints } from "../src/shared/factory-settings";
 import { decisionRows, inboxRows, jevFixture, jevNow } from "./board-jev-fixtures";
 import { APPROVALS_FIXTURES, LIMIT_APPROVALS_FIXTURES } from "../tests/fixtures/approvals-view";
 import { evidenceApprovals } from "./board-evidence-fixtures";
+import { jevActivity } from "../src/shared/board-activity";
+import { digestFixture, digestId } from "./board-notify-fixtures";
+
+function readoutRoute(scene) {
+  if (scene.startsWith("activity-")) return { tab: "activity" };
+  if (scene.startsWith("digest-")) return { tab: "activity", digest: digestId };
+  if (scene.startsWith("archive-")) return { tab: "archive", run: "R41" };
+  if (scene.startsWith("command-")) return { tab: "settings", section: "commands", command: "unit" };
+  if (scene.startsWith("role-")) return { tab: "teams" };
+  if (scene.startsWith("ws-")) return { tab: "workstreams", workstream: "development", edit: true,
+    block: scene === "ws-checks-then-jev" ? "build" : "pcheck" };
+  return { tab: "overview" };
+}
+
+function activityRows(row) {
+  return [
+    ["jev-decided", "route", "Support/Triage", 0.91, "#43"],
+    ["jev-advised", "plan", "Approve", 0.82, "#53"],
+    ["jev-below-threshold", "route", "Fix", 0.71, "#54"],
+  ].map(([action, point, answerText, score, label], index) => {
+    const event = { id: `2026-12-00010${3 - index}`, at: new Date(jevNow - (index + 1) * 60000).toISOString(),
+      kind: "decision", actor: "jev", action, text: `${point}: ${answerText}`, meta: "",
+      data: { point, score, answerText, threshold: 0.85 } };
+    return { ...event, ...jevActivity(event, label), filter: "decision", itemId: null, itemLabel: label, runId: null, target: null,
+      ...(!index && { undo: { ...row.undo, decisionId: row.id, revision: row.revision } }) };
+  });
+}
 
 function waiting(scenario, projectId, input) {
   const ui = scenario === "advice-ui-below";
@@ -74,7 +101,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
   }
   if (fixture.active) window.__jevSidebar = { confirm: () => finish(true), decline: () => finish(false) };
 
-  const rows = decisionRows(scenario, projectId);
+  const rows = decisionRows(scenario.startsWith("overview-jev") && status.mode === "on" ? "activity-jev-pill" : scenario, projectId);
   let items = inboxRows(scenario, projectId);
   const closeKey = `failed-close:${location.href}`;
   const failed = scenario === "inbox-dupe-close-fails" && sessionStorage.getItem(closeKey);
@@ -84,8 +111,8 @@ export function fakeBoardJev(scenario, projectId, changed) {
   }
   const pending = { state: "pending-not-reopened", reason: null, preview: null, until: null,
     message: "Undo pending: waiting for the tester to stop. The check has not reopened." };
-  if (scenario === "jev-undo-pending") rows[0].undo = pending;
-  if (scenario === "jev-undo-released") rows[0].undo = { ...pending, state: "final", reason: "downstream-released",
+  if (scenario === "jev-undo-pending" || scenario === "activity-jev-pending") rows[0].undo = pending;
+  if (scenario === "jev-undo-released" || scenario === "activity-jev-released") rows[0].undo = { ...pending, state: "final", reason: "downstream-released",
     message: "Undo unavailable: this UI check or a later one already released dependent work or handed off the stage." };
   let failRead = ["jev-list-error", "side-page-error", "inbox-read-error"].includes(scenario);
   function owner(name, input) {
@@ -95,10 +122,17 @@ export function fakeBoardJev(scenario, projectId, changed) {
       if (!row || row.revision !== input.expectedRevision || row.undo.state !== "available") {
         return { ok: false, kind: "stale", message: "This decision changed." };
       }
-      const refuse = scenario === "jev-undo-refused";
+      if (scenario === "activity-jev-transport") throw new Error("Worker offline");
+      if (scenario === "activity-jev-registry") return { ok: false, code: "GRANT_FORBIDDEN", error: "Not authorized." };
+      if (scenario === "activity-jev-busy") return { ok: false, kind: "busy", message: "Another Undo is in progress." };
+      if (scenario === "activity-jev-stale") return { ok: false, kind: "stale", message: "This decision changed." };
+      const refuse = scenario === "jev-undo-refused" || scenario === "activity-jev-undo-refused";
       const message = refuse ? "Undo unavailable: this item has shipped or ended." : "Decision undone.";
       row.undo = { ...pending, state: refuse ? "final" : "done", message, reason: refuse ? "shipped" : null };
       row.revision++;
+      if (scenario === "activity-jev-cleanup") return { ok: true, kind: "ok-with-cleanup-pending",
+        message: "Decision undone. Run cleanup is pending.", workspaceId: "workspace-41", worktreePath: "/fixtures/web/stage",
+        failures: ["Could not remove the stage workspace."] };
       return { ok: !refuse, kind: refuse ? "final" : "ok", message };
     }
     const item = items.find(row => row.itemId === input.itemId);
@@ -113,7 +147,46 @@ export function fakeBoardJev(scenario, projectId, changed) {
     return { ok: true };
   }
 
+  let readFailed = false;
+  function overview() {
+    if (!fixture.readout || status.mode !== "on") return;
+    if (scenario === "overview-jev-error" && !readFailed) {
+      readFailed = true;
+      return { live: true, error: "Decision log unavailable." };
+    }
+    if (scenario === "overview-jev-empty") return { live: true, roundTrips: [],
+      counts: { day: "2026-12-08", decided: 0, adviceOnly: 0, sentToYou: 0, noAnswer: 0, undone: 0, undoable: 0 } };
+    return { live: true, counts: { day: "2026-12-08", decided: 29, adviceOnly: 7, sentToYou: 3, noAnswer: 0, undone: 1, undoable: 1 },
+      roundTrips: [
+        { id: "route", at: jevNow - 60000, itemLabel: "#43", point: "route", question: "Where should this go?",
+          answer: "Support/Triage", score: 0.91, note: null, outcome: "decided", latencyMs: 530 },
+        { id: "plan", at: jevNow - 120000, itemLabel: "#53", point: "plan", question: "Approve this plan?",
+          answer: "Approve", score: 0.82, note: null, outcome: "advice", latencyMs: 460 },
+      ] };
+  }
   function request(name, input) {
+    if (window.__jevReads && ["api.boardActivity", "api.archiveDetail", "api.archiveRuns"].includes(name) && fixture.readout) {
+      return window.__jevReads(name, input);
+    }
+    if (fixture.readout && name === "api.boardActivity" && rows.length && !scenario.startsWith("side-")) {
+      if (scenario === "activity-jev-error" && !readFailed && input.limit !== 0) {
+        readFailed = true;
+        throw new Error("The event log is locked.");
+      }
+      const page = activityRows(rows[0]).filter(row => input.filter === "all" || row.filter === input.filter);
+      return { rows: page.slice(0, input.limit), count: page.length, item: null, nextBefore: null, hasDecisions: true,
+        unreadableProjects: scenario === "activity-jev-partial" ? ["other"] : [] };
+    }
+    if (fixture.readout && name === "api.digest" && scenario.startsWith("digest-")) {
+      const digest = structuredClone(digestFixture("digest-one-project"));
+      const project = digest.projects[0];
+      if (scenario === "digest-jev-only") {
+        digest.counts = { shipped: 0, escalated: 0, waiting: 0 };
+        Object.assign(project, { counts: digest.counts, shipped: [], escalated: [], fallbackMoves: 0, stallNudges: 0 });
+      }
+      if (scenario !== "digest-jev-off") project.sections = [{ id: "jev", title: "Jev", lines: ["Jev decided 5, you undid 1"] }];
+      return { ok: true, digest };
+    }
     if (name === "api.approvals" && (scenario.startsWith("advice-") || scenario.startsWith("side-approvals-")
       || scenario === "approvals-jev-off" || scenario === "approvals-jev-history-off")) return waiting(scenario, projectId, input);
     if (["api.decisions", "api.boardInboxItems", "api.undoJevDecision", "api.duplicateAnswer"].includes(name)) {
@@ -148,8 +221,8 @@ export function fakeBoardJev(scenario, projectId, changed) {
         if (scenario === "advice-loading") return waitingStatus ??= new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
         if (scenario === "advice-error" && statusReads < 2) { statusReads++; throw new Error("Connection read failed."); }
         if (statusReads++ === 0) {
-          if (scenario === "decisions-status-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
-          if (scenario === "decisions-status-error") throw new Error("Connection read failed.");
+          if (scenario === "decisions-status-loading" || scenario === "overview-jev-loading") return new Promise(resolve => { window.__releaseJevStatus = () => resolve(status); });
+          if (scenario === "decisions-status-error" || scenario === "overview-jev-status-error" || scenario === "overview-status-error-jev-off") throw new Error("Connection read failed.");
           if (scenario === "decisions-status-unavailable") return { kind: "unavailable" };
         }
         return status;
@@ -160,7 +233,7 @@ export function fakeBoardJev(scenario, projectId, changed) {
       }
       return { ok: false, code: "GRANT_WRONG_SURFACE", error: "Not a verified panel." };
     }
-    if (!fixture.active) return;
+    if (!fixture.active || fixture.readout && scenario.startsWith("command-")) return;
     if (name === "api.settingsReview") {
       requests.push({ name, input });
       if (window.__settingsWorker) return window.__settingsWorker(name, input);
@@ -175,5 +248,6 @@ export function fakeBoardJev(scenario, projectId, changed) {
       return { ok: true };
     }
   }
-  return { configure, request, route: fixture.tab ? { tab: fixture.tab } : fixture.active ? { tab: "settings", section: fixture.section } : null };
+  return { configure, request, overview, route: fixture.readout ? readoutRoute(scenario)
+    : fixture.tab ? { tab: fixture.tab } : fixture.active ? { tab: "settings", section: fixture.section } : null };
 }

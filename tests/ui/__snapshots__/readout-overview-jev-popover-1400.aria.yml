@@ -1,0 +1,14 @@
+- dialog "Conductor ⇄ Jev · last round trips":
+  - strong: Conductor ⇄ Jev · last round trips
+  - button "Close"
+  - strong: Conductor
+  - text: Where should this go?
+  - strong: Jev
+  - text: /Support\/Triage \d+\.\d+ decided/
+  - strong: Conductor
+  - text: Approve this plan?
+  - strong: Jev
+  - text: /Approve \d+\.\d+ advice/
+  - paragraph: "/Today: \\d+ decided · 7 advice only · 3 sent to you/"
+  - button "Decision settings →"
+  - button "All in Activity →"

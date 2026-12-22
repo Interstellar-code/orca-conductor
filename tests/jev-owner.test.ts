@@ -229,6 +229,30 @@ it("requires both dashboard provenance and positive bound host proof, with stric
   registry.dispose();
 });
 
+mac("binds a command judge write to the reviewed connection generation under the model lock", async () => {
+  const f = fixture();
+  const service = f.make();
+  const model = "jev-latest";
+  const connect = async () => {
+    await service.setKey({ ...scope(), key: fakeKey });
+    await service.refreshModels(scope());
+    expect(await service.test({ ...scope(), model })).toMatchObject({ result: { kind: "answer" } });
+    return (await service.status("p")).generation!;
+  };
+  const reviewed = await connect();
+  const withJevModelSelection = service.withModelSelection;
+  expect(await updateFactorySettings(f.project, settings => ({ ...settings, jev: { enabled: true, model } }), { withJevModelSelection }))
+    .toMatchObject({ ok: true });
+  const save = (commandJudgeGeneration: string) => updateFactorySettings(f.project, settings => ({
+    ...settings, commands: [{ id: "test", line: "test", name: "Test", judge: "jev", scope: null, timeoutMinutes: 1 }],
+  }), { withJevModelSelection, commandJudgeGeneration });
+  await service.disconnect(scope());
+  const current = await connect();
+  expect(await save(reviewed)).toMatchObject({ ok: false, error: { code: "jev_model_unavailable" } });
+  expect(await readFactorySettings(f.project)).toMatchObject({ ok: true, settings: { commands: [] } });
+  expect(await save(current)).toMatchObject({ ok: true, settings: { commands: [{ judge: "jev" }] } });
+});
+
 mac("validates only changed non-rules selection inside the serialized settings write", async () => {
   const f = fixture();
   let now = 0;
