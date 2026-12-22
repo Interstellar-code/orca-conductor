@@ -8,14 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
 
+## [0.15.2] - 2026-12-22
 ### Added
-- Checks for fresh `dist/` bundles, local Markdown links and saved state before and after an upgrade.
-- This repository's Docs workstream, link and demo commands, demo app address, capacity and quiet hours.
-- Browser tests for five more Factory Board Overview states.
+- Offline release checks: `npm run check:dist` (rebuilds `dist/` in isolation and compares against tracked bundles), `node scripts/check-links.mjs` (local Markdown links and images), and `node scripts/upgrade-check.mjs` (saved-state snapshot and compare before/after an upgrade) ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).
+- This repository's Software Factory setup: Docs workstream (`.conductor/workstreams/docs.flow.json`), `links` and `demo` commands, demo app address, capacity of at most 4 items in flight (2 development, 1 support, 1 docs), and quiet hours (`22:00` to `07:00`) ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).
+- Playwright browser tests for five more Factory Board Overview states (`needs-you`, `many-teams`, `teams-error`, `events-error`, `dismissed-tip`) ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).
 
 ### Fixed
-- `orca-conductor` no longer treats a factory team's brief as waiting for a person's confirmation.
-- Worker failures go through Orca's logger.
+- `orca-conductor` no longer treats a factory team's brief as waiting for a person's confirmation ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).
+- Worker collaboration and command failures now go through Orca's host logger ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).
+
+See the [0.15.2 release notes](docs/releases/0.15.2.md).
 
 ## [0.15.1] - 2026-12-22
 ### Changed
