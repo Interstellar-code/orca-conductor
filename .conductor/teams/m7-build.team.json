@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "name": "M7 build team",
+  "goal": "Build docs/plans/M7-TeamBuild.md on the session branch.\n\nBEFORE KICKOFF\nRead the whole plan and AGENTS.md. Build the board from its Tasks: keep each task's number, role, After, Files, Screens and Done when word for word. Its Decisions are settled. Show the brief with scope, risks, owner checks and a \"Tabs this run opens\" line (role, agent, model, effort, task count), then wait for the owner's confirmation. Ask questions in reply text, never in a picker.\n\nCHECKLIST (after the owner confirms and you run kickoff, before any builder starts)\nAt kickoff only the reviewer opens. The three builder roles have a start condition and wait until you release them. Do not release one early or give its work to another role.\nLoad the orca-checklist skill (~/.agents/skills/orca-checklist/SKILL.md) and follow it, including section 5 for Conductor. You, the lead, are the author and the gate owner. The approved plan is the request; refer to its task and requirement numbers instead of writing a second plan.\n1. On the session branch run checklist.sh init tests/acceptance/m7 --request-file docs/plans/M7-TeamBuild.md. Write the acceptance tests and CHECKLIST.md: at least one line for every build task, covering what could look fine and still be wrong. List anything a test cannot judge, such as pictures, as a reviewer check.\n2. The check command installs packages only when node_modules is missing, never writes dist/, and follows the skill's exit codes: 0 pass, 1 a failed assertion, another code for a setup error or no tests found. Use a small protected wrapper if the test runner cannot do that. A test for code that does not exist yet must fail as an assertion, not as a crash, and must not break npm run typecheck before the code exists: write the tests as .test.mjs files with dynamic imports. Leave check:dist and the Playwright tests out of the locked checks; dist/ is stale until your rebuild and pictures need macOS, so the plan's Acceptance covers them. Until all tasks are done these tests fail in a full npm test; that is expected.\n3. The reviewer role reviews the tests, not you. Apply its note, have it confirm, save it with checklist.sh review, then run checklist.sh lock. Give both the same --check command and the same --protect paths. Post the lock commit and the number of checks on the board, then release the builders with agent-team tasks '{\"startNow\":[\"builder-core\",\"builder-ui\",\"builder-tests-docs\"]}'.\n4. Nobody edits a locked file. If a test is wrong, use checklist.sh pause, stop and ask the owner.\n5. Conductor cannot set ORCA_CHECKLIST_HOOK for members, so the OMP stop hook may send you or a builder back up to three times per session while other tasks are unfinished. Say so in the brief. A failure that belongs to another task is not yours to fix; report it and stop again.\n\nBUILD\nThe lead runs npm ci once (Node 22.12+ or 24); members never install. Members edit only the files their task lists and run only the checks it names. A task is done only when its Done when holds with real output; otherwise send it back. Builds, UI tests and demos run one at a time because they all write dist/. After Tasks 1 to 7 the lead rebuilds dist/ and commits it once, and again only if a later fix changes source.\n\nVERIFY AND REPORT\nThe reviewer checks the whole branch after Task 8; fix what it sends back and have it checked again. Then the lead runs the plan's Acceptance checks once and checklist.sh gate --lock <lock commit> --candidate <final commit>. Commit dist/ before the gate and nothing between the gate and close. The work is done only when that gate exits 0; a builder's own pass does not count. Keep the receipt, then run checklist.sh close with it and report the gated commit and the close commit separately. Never hide a failure; prove one that already existed against main. Report each task with its commit and evidence, new screenshots, limits and the owner's numbered checks.\n\nSTOP before any push, pull request, merge, GitHub write, live plugin load, release or tag, and wait for the owner. Never use git checkout or git stash to undo work and never touch main.",
+  "mode": "team",
+  "lead": {
+    "agent": "omp",
+    "model": "clawbay/clawbay/gpt-6.3-astra",
+    "effort": "medium",
+    "surface": "terminal"
+  },
+  "roles": [
+    {
+      "name": "builder-core",
+      "agent": "omp",
+      "model": "clawbay/clawbay/gpt-6.3-astra",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "src/shared",
+        "src/worker",
+        "src/cli",
+        "tests"
+      ],
+      "instructions": "Build the tasks given to builder-core. Run codegraph impact before changing a shared type or function and report callers outside your files to the lead. Cover failure paths, not only success. Before starting, run bash ~/.agents/skills/orca-checklist/scripts/checklist.sh resume. Never edit a locked file (tests/acceptance/m7, .orca-checklist or a protected path); if a locked test looks wrong, stop and tell the lead. Never use git checkout or git stash to undo work, never push, never touch main. Commit small changes on the session branch, without dist/. Never orchestrate, route work or change models or agents.",
+      "start": {
+        "kind": "condition",
+        "text": "The lead has locked the reviewed acceptance tests and named the lock commit",
+        "check": "jev"
+      }
+    },
+    {
+      "name": "builder-ui",
+      "agent": "omp",
+      "model": "clawbay/clawbay/gpt-6.3-astra",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "src/ui",
+        "dev",
+        "tests/ui"
+      ],
+      "instructions": "Build the tasks given to builder-ui with the existing components, tokens and strings. Add a fixture and a Playwright test for every state on the Screens line. Refresh a reference picture only for an intended change, look at it first and name it in your report. Ask the lead before starting a UI test run. Before starting, run bash ~/.agents/skills/orca-checklist/scripts/checklist.sh resume. Never edit a locked file (tests/acceptance/m7, .orca-checklist or a protected path); if a locked test looks wrong, stop and tell the lead. Never use git checkout or git stash to undo work, never push, never touch main. Commit small changes on the session branch, without dist/. Never orchestrate, route work or change models or agents.",
+      "start": {
+        "kind": "condition",
+        "text": "The lead has locked the reviewed acceptance tests and named the lock commit",
+        "check": "jev"
+      }
+    },
+    {
+      "name": "builder-tests-docs",
+      "agent": "omp",
+      "model": "clawbay/clawbay/gpt-6.2-sol",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [
+        "tests",
+        "scripts",
+        "build.mjs",
+        "package.json",
+        ".conductor",
+        "README.md",
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "docs/releases",
+        "site/src"
+      ],
+      "instructions": "Build the tasks given to builder-tests-docs: small scripts with tests, this repo's factory files and the documents. Tests use temporary folders and clean up. Write documents in plain words and check each claim against the code. Before starting, run bash ~/.agents/skills/orca-checklist/scripts/checklist.sh resume. Never edit a locked file (tests/acceptance/m7, .orca-checklist or a protected path); if a locked test looks wrong, stop and tell the lead. Never use git checkout or git stash to undo work, never push, never touch main. Commit small changes on the session branch, without dist/. Never orchestrate, route work or change models or agents.",
+      "start": {
+        "kind": "condition",
+        "text": "The lead has locked the reviewed acceptance tests and named the lock commit",
+        "check": "jev"
+      }
+    },
+    {
+      "name": "reviewer",
+      "agent": "claude",
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "surface": "terminal",
+      "folders": [],
+      "instructions": "Independent reviewer: never edit, commit, install or run the full gates. You review twice. First, before any building: read the lead's acceptance tests and CHECKLIST.md with the orca-checklist reviewer prompt (checklist.sh prompt review). Judge the tests, the request, the check command and its runner, not product code; look mainly for what is missing, send one note and confirm the corrections. Second, after Task 8: review the whole branch once from git diff main...HEAD against each task's Files, Detail and Done when, with file:line evidence, and compare changed screenshots with the design board the task names. Post all findings in one board post, then check each fix again. If a test looks wrong after the lock, tell the lead."
+    }
+  ],
+  "candidates": [],
+  "sessions": {
+    "shareTabs": false,
+    "lazyStart": false
+  }
+}

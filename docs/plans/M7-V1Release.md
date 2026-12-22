@@ -60,7 +60,7 @@ M7 builds no factory feature. It needs each earlier milestone's exit met by Dec 
 **Gaps for M7 in the earlier plans** (each is small; M7 does not edit those plans, so Rohit's next EGM round on them picks it up):
 
 1.  **This repo's own factory setup.** No plan writes this repo's `.conductor/factory.json`, workstreams and teams for the real run (presets installed, the `factory` label, commands `unit`, `typecheck`, `links`, `harness`; `e2e` added live). F23.1 owns it as setup, not as a feature.
-2.  **The release version on "shipped".** The design's "shipped #34 in v0.5.16" was left out by M4 F12.2 Q7 ("a later feature can add `data.version`"). v1.0 must either draw it or excuse it (A1). Decided: it becomes a backlog item (section 7, decision 3).
+2.  **The release version on "shipped".** The design's "shipped #34 in v0.5.16" was left out by M4 F12.2 Q7 ("a later feature can add `data.version`"). v1.0 must either draw it or excuse it (A1). First decided: a backlog item (section 7, decision 3). Changed by the owner on 2026-12-22: moved to v2, because items ship at the Release gate before their release version is set. The release notes list it as a limitation.
 3.  **The Language switch** in the run report has no owner (M5 5.3 flag 9). Decided: `boardHidden` "dropped" for v1.0, candidate for v2.
 4.  **Playwright coverage.** AGENTS.md "Covered so far" lists the sidebar, Session and Start tabs, Teams tab and team editor as not covered. The M3 and M4 feature plans add tests as they touch each screen; F23.1 checks none is left uncovered, and any gap is a `v1.0-blocker` (A6).
 5.  **The Docs preset has never run live** (M2 item 8: "ships in M2 without running live"). Its first live run is in F23.2, on F23.4's docs.
@@ -101,7 +101,7 @@ M7 adds no screens. Its design work is the audit (A1): one table row per design 
 | Activity | M4 3.9, M5 3.5 | F12.5, F16.3, F17.2, F18, F22 |
 | Settings, every section | M4 3.10, M5 3.8 | F15.1, F15.2, F16.3, F17.1, F17.2, F18, F19, F20, F21, F22 |
 | Sidebar (four tabs) | M3 section 3, M4 3.11 | F11.1 to F11.5 |
-| Release version on "shipped" (Overview, Activity) | M4 F12.2 Q7 | backlog item (decision 3) |
+| Release version on "shipped" (Overview, Activity) | M4 F12.2 Q7 | v2 (owner, 2026-12-22) |
 
 The roadmap boards change too (F23.4): every feature row done, M7 marked reached, and the "Planned: Software Factory (designs)" section of the README becomes the shipped factory.
 
@@ -191,7 +191,7 @@ Accepted by Rohit on 2026-12-09 as recommended ("apply all"):
 
 1.  **Backlog source.** The repo has no open issues today. Seed 10 to 14 real issues in F23.1 from the follow-ups the plans already name (release version on "shipped", Playwright gaps, defects found by Dec 26, the v1.0 docs pages), sized for a day each, across all three presets. Real work this repo needs, not demo requests.
 2.  **Bar or date.** The bar wins. If A1 to A8 aren't met by Dec 31, ship `0.10.0` on Dec 31 as a release candidate and tag `v1.0.0` when the bar is met. The settled decision says "fully working and polished", so a date-only 1.0 would break it.
-3.  **Release version on "shipped" (design "in v0.5.16").** Make it a Development backlog item (adds `data.version` to `conductor/shipped` from the Release gate). It's small, real, and dogfoods Development end to end.
+3.  *Superseded 2026-12-22: moved to v2 (section 2.1, gap 2).* **Release version on "shipped" (design "in v0.5.16").** Make it a Development backlog item (adds `data.version` to `conductor/shipped` from the Release gate). It's small, real, and dogfoods Development end to end.
 4.  **Code freeze.** Dec 30 at 12:00 inclusive; ordinary work must merge beforehand, and no new item enters at or after the cutoff. The Release item enters at 11:30, not as a merge exemption. F23.3 defines blocker-fix eligibility and narrowly permits owner-approved version/notes and roadmap publication PRs only against their exact file manifests, with no product changes. If the bar is unmet, use decision 2's candidate path.
 5.  **Jev in the run.** Record the accepted M6 predecessor verdict and the Dec 26 shipping state. Use advice mode if connected, otherwise off; never switch the backlog run to decide mode. Link the separate accepted M6 decision-mode and Undo evidence. Jev never decides merge, release, deletion or a plan gate.
 6.  **Fix lane for factory-breaking bugs.** Fix by hand on a branch with a PR Rohit merges, logged as an intervention; everything else goes through the factory as a Support Bug item.
