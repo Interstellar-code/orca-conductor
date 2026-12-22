@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -44,6 +46,45 @@ test("equal-size changes, missing files and lost index keys fail", () => {
   const result = run("compare", before, snap("after.json"));
   expect(result.status).toBe(1);
   expect(result.stdout.trim().split("\n")).toEqual(["changed: index.json", "missing: old.json", "changed: run.json"]);
+});
+
+test("allows changes to store index values and added keys, but not lost keys or changed evidence", () => {
+  const indexes = ["index.json", "ns1/index.json", "ns1/archive/index.json"];
+  const evidence = "ns1/evidence/run/task/index.json";
+  for (const dir of ["ns1/archive", "ns1/evidence/run/task"]) mkdirSync(join(state, dir), { recursive: true });
+  for (const index of [...indexes, evidence]) writeFileSync(join(state, index), '{"keep":1}');
+  const before = snap("before.json");
+  for (const index of indexes) writeFileSync(join(state, index), '{"keep":2,"added":true}');
+  expect(run("compare", before, snap("after.json")).status).toBe(0);
+  for (const index of indexes) writeFileSync(join(state, index), '{"added":true}');
+  writeFileSync(join(state, evidence), '{"keep":2}');
+  const result = run("compare", before, snap("after.json"));
+  expect(result.status).toBe(1);
+  expect(result.stdout.trim().split("\n")).toEqual([...indexes, evidence].sort().map(index => `changed: ${index}`));
+});
+
+test.skipIf(process.platform === "win32")("skips real state sockets but refuses to follow symlinks", async () => {
+  const socket = join(state, "worker.sock");
+  const server = createServer();
+  const listening = once(server, "listening");
+  server.listen(socket);
+  await listening;
+  try {
+    const before = snap("before.json");
+    const { files } = JSON.parse(readFileSync(before, "utf8"));
+    expect(files).not.toHaveProperty("worker.sock");
+    expect(Object.keys(files)).toEqual(["index.json", "run.json"]);
+    symlinkSync(join(state, "run.json"), join(state, "alias.json"));
+    const out = join(root, "refused.json");
+    const result = run("snapshot", state, out);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("alias.json");
+    expect(existsSync(out)).toBe(false);
+  } finally {
+    const closed = once(server, "close");
+    server.close();
+    await closed;
+  }
 });
 
 test("unreadable state does not create an output file", () => {

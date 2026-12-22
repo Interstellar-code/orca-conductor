@@ -9,6 +9,9 @@ function within(root, path) {
   return name === "" || (name !== ".." && !name.startsWith(`..${sep}`) && !isAbsolute(name));
 }
 
+// Store indexes can gain keys during upgrade. Evidence indexes still require exact bytes.
+const storeIndex = /^(?:[^/]+\/(?:archive\/)?)?index\.json$/;
+
 function json(path, data) {
   try {
     return JSON.parse(data ?? readFileSync(path, "utf8"));
@@ -39,11 +42,12 @@ function snapshot(stateDir, outPath) {
         if (entry.name !== "work.lock") scan(path, `${name}/`);
         continue;
       }
-      if (entry.name.endsWith(".tmp") || entry.name.endsWith(".lock")) continue;
+      if (entry.isSymbolicLink()) throw new Error(`not a regular file: ${name}`);
+      if (entry.isSocket() || entry.name.endsWith(".tmp") || entry.name.endsWith(".lock")) continue;
       if (!entry.isFile()) throw new Error(`not a regular file: ${name}`);
       const data = readFileSync(path);
       const record = { size: data.length, sha256: createHash("sha256").update(data).digest("hex") };
-      if (name === "index.json") {
+      if (storeIndex.test(name)) {
         const index = json(name, data.toString("utf8"));
         if (!index || typeof index !== "object" || Array.isArray(index)) throw new Error(`expected a JSON object: ${name}`);
         record.keys = Object.keys(index).sort();
@@ -68,7 +72,7 @@ function records(path) {
   if (!files || typeof files !== "object" || Array.isArray(files)) throw new Error(`invalid snapshot: ${path}`);
   for (const [name, record] of Object.entries(files)) {
     if (!record || !Number.isSafeInteger(record.size) || record.size < 0 || !/^[a-f0-9]{64}$/.test(record.sha256) ||
-      (name === "index.json" && (!Array.isArray(record.keys) || record.keys.some(key => typeof key !== "string")))) {
+      (storeIndex.test(name) && (!Array.isArray(record.keys) || record.keys.some(key => typeof key !== "string")))) {
       throw new Error(`invalid snapshot record: ${path}`);
     }
   }
@@ -83,7 +87,7 @@ function compare(beforePath, afterPath) {
     if (!Object.hasOwn(after, name)) {
       console.log(`missing: ${name}`);
       failed = true;
-    } else if (name === "index.json" ? before[name].keys.some(key => !after[name].keys.includes(key)) :
+    } else if (storeIndex.test(name) ? before[name].keys.some(key => !after[name].keys.includes(key)) :
       before[name].size !== after[name].size || before[name].sha256 !== after[name].sha256) {
       console.log(`changed: ${name}`);
       failed = true;
