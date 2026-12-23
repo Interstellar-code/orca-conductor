@@ -33,7 +33,7 @@ A team block runs the named team as one stage. The item gets one worktree, creat
 | `command` | The command named in `exit.command` passes. |
 | `pr-checks` | The CI checks on the branch's pull request pass. With no pull request or no checks yet, it waits up to two minutes after the stage closes, then uses the fallback. |
 
-When the check fails, the same stage runs again as the next round. An unclear result uses the `exit` fallback, or `cmdcheck` when `exit.by` is `command`. The included flows use `checks-then-jev`, which behaves the same as `checks` in this version. A team block can also set `reworkMax`, a rework limit from 1 to 5. Conductor writes a `stage` number such as `1` or `2a` itself.
+When the check fails, the same stage runs again as the next round. An unclear result uses the `exit` fallback, or `cmdcheck` when `exit.by` is `command`. The included flows use `checks-then-jev`, which behaves as `checks` unless Jev, the optional decision model, is connected and on for the exit decision; then it can settle an unclear result. A team block can also set `reworkMax`, a rework limit from 1 to 5. Conductor writes a `stage` number such as `1` or `2a` itself.
 
 ### Decision blocks
 
@@ -114,7 +114,15 @@ Three flows ship with the plugin. Install one with `workstreams install`.
 
 Preset commands are not created for you. Define them in `factory.json` and the matching problems go away.
 
-QA in Development and Support expects the skill `orca-cli`, and UI fix in Support expects `impeccable`. Install them first, or set `skills.stageCheck` to `warn`. Otherwise the item can stop with `skill-missing`.
+These stages name skills. Conductor ships none of them.
+
+| Skill or tool | Stages that name it | When it is missing |
+| --- | --- | --- |
+| `codegraph` (not shipped with Conductor) | Build (`development`), Triage and Fix (`support`), Write (`docs`) | A warning at most |
+| `orca-cli` (Orca's own, not shipped with Conductor) | QA (`development` and `support`) | The item can stop |
+| `impeccable` (not shipped with Conductor) | UI fix (`support`) | The item can stop |
+
+Install `orca-cli` and `impeccable` first, or set `skills.stageCheck` to `warn`. Otherwise the item can stop with `skill-missing`.
 
 ## A small flow
 

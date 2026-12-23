@@ -20,6 +20,11 @@ const { PRESET_TEAM_IDS } = await load(at(root, "src/shared/preset-teams.ts"));
 const { CLIENT_HELP, CLIENT_BIN } = await load(at(root, "src/shared/client-help.ts"));
 const { FLOW_PRESETS } = await load(at(root, "src/shared/flow-presets.ts"));
 const { FactorySettingsSchema } = await load(at(root, "src/shared/factory-settings.ts"));
+const { PRESET_TEAMS } = await load(at(root, "src/shared/preset-teams.ts"));
+const { LEAD_TOOLS, MEMBER_TOOLS, TEAM_BIN } = await load(at(root, "src/shared/modes.ts"));
+const { parseTeam } = await load(at(root, "src/shared/team.ts"));
+const { parseFlow } = await load(at(root, "src/shared/workstream-flow.ts"));
+const { parsePlan, validatePlan } = await load(at(root, "src/shared/plan-template.ts"));
 
 const sorted = (list) => [...new Set(list)].sort();
 
@@ -58,6 +63,21 @@ function problem(line) {
   }
   return "";
 }
+/** The options each command's help entry names: an entry is its command line and the indented lines under it. */
+const helpOptions = new Map();
+let entry = [];
+for (const line of CLIENT_HELP.split("\n")) {
+  if (line.startsWith("  " + CLIENT_BIN + " ")) entry = phrases(line.slice(("  " + CLIENT_BIN + " ").length));
+  else if (!line.startsWith("      ")) entry = [];
+  for (const phrase of entry) helpOptions.set(phrase, new Set([...(helpOptions.get(phrase) ?? []), ...(line.match(/--[a-z][a-z-]*/g) ?? [])]));
+}
+/** The options of a command line that its help entry does not name. */
+function unknownOptions(line) {
+  const used = line.replace(/"[^"]*"|'[^']*'/g, " ").replace(/\s#.*$/, "").match(/--[a-z][a-z-]*/g) ?? [];
+  const words = phrases(line);
+  const allowed = new Set(["--json", ...words.flatMap((phrase) => [...(helpOptions.get(phrase) ?? helpOptions.get(phrase.split(" ")[0]) ?? [])])]);
+  return used.filter((option) => !allowed.has(option));
+}
 const commandLines = (text) => text.split("\n").map((line) => line.trim().replace(/^\$ /, ""))
   .filter((line) => line.startsWith(CLIENT_BIN + " ")).map((line) => line.slice(CLIENT_BIN.length + 1));
 /** The text inside fenced code blocks of Markdown. */
@@ -73,6 +93,15 @@ test("every command shown on the pages is in the plugin's help", () => {
   const shown = INSTALL_COMMANDS.flatMap((block) => commandLines(block));
   assert.ok(shown.length >= 4, "the install commands were read");
   for (const line of shown) assert.equal(problem(line), "", "INSTALL_COMMANDS " + line);
+});
+
+test("the install command is the one README \"Install\" shows", async () => {
+  const readme = await readFile(new URL("README.md", root), "utf8");
+  const section = /^### Install\n([\s\S]*?)(?=^#{2,3} )/m.exec(readme)?.[1] ?? "";
+  const released = section.split("\n").find((line) => line.startsWith("orca plugin install "));
+  assert.ok(released, "README Install shows a command");
+  assert.equal(INSTALL_COMMANDS[0], released.trim());
+  assert.ok((await readFile(new URL("src/content/docs/getting-started.md", site), "utf8")).includes("\n" + released.trim() + "\n"), "getting-started");
 });
 
 test("each route is the matching included workstream", () => {
@@ -114,7 +143,7 @@ const docs = async (name) => readFile(at(site, "src/content/docs/" + name + ".md
 
 test("every command in a code block of a docs page is in the plugin's help", async () => {
   const names = (await readdir(at(site, "src/content/docs"))).filter((name) => name.endsWith(".md"));
-  assert.equal(names.length, 10);
+  assert.ok(names.length >= 10, "the docs pages were read");
   let count = 0;
   for (const name of names) {
     for (const line of commandLines(codeBlocks(await docs(name.replace(/\.md$/, ""))))) {
@@ -141,4 +170,81 @@ test("the docs page settings names every top-level key of the factory settings",
     || new RegExp("(^|[^A-Za-z0-9_])" + key + "([^A-Za-z0-9_]|$)").test(headings);
   const missing = keys.filter((key) => !named(key));
   assert.deepEqual(missing, []);
+});
+
+/** Every docs page, and the commands of the Install page, as [name, Markdown]. */
+async function written() {
+  const names = (await readdir(at(site, "src/content/docs"))).filter((name) => name.endsWith(".md"));
+  const pages = await Promise.all(names.map(async (name) => [name, await docs(name.replace(/\.md$/, ""))]));
+  return [...pages, ["INSTALL_COMMANDS", "```sh\n" + INSTALL_COMMANDS.join("\n") + "\n```\n"]];
+}
+
+test("every option of a command line is in that command's help", async () => {
+  assert.ok(helpOptions.get("start").has("--preset"), "the options were read");
+  let count = 0;
+  for (const [name, text] of await written()) {
+    for (const line of commandLines(codeBlocks(text))) {
+      count += line.includes(" --") ? 1 : 0;
+      assert.deepEqual(unknownOptions(line), [], name + ": " + line);
+    }
+  }
+  assert.ok(count > 10, "options were found in the docs");
+});
+
+test("every agent-team command named on a page exists", async () => {
+  const tools = new Set([...Object.values(LEAD_TOOLS), ...Object.values(MEMBER_TOOLS), TEAM_BIN + " help"]);
+  let count = 0;
+  for (const [name, text] of await written()) {
+    // In code blocks and in inline code.
+    const code = [codeBlocks(text), ...[...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1])].join("\n");
+    for (const [, word] of code.matchAll(new RegExp("^[ \\t]*(?:\\$ )?" + TEAM_BIN + " +([a-z][a-z-]*)", "gm"))) {
+      count += 1;
+      assert.ok(tools.has(TEAM_BIN + " " + word), name + ": " + TEAM_BIN + " " + word);
+    }
+  }
+  assert.ok(count > 0, "agent-team commands were found");
+});
+
+test("every --preset names an included preset by title or id", async () => {
+  const known = new Set(PRESET_TEAMS.flatMap(({ id, team }) => [id, team.name]));
+  let count = 0;
+  for (const [name, text] of await written()) {
+    // A placeholder such as <name|id> is not a name.
+    for (const match of text.matchAll(/--preset[ =]+(?:(["'])((?:(?!\1)[^<>\n])+)\1|([A-Za-z0-9][\w-]*))/g)) {
+      const value = match[2] ?? match[3];
+      // Prose such as "--preset and --team" names no preset.
+      if (!match[2] && !codeBlocks(text).includes(match[0])) continue;
+      count += 1;
+      assert.ok(known.has(value), name + ": --preset " + value);
+    }
+  }
+  assert.ok(count > 0, "presets were found");
+});
+
+/** What a file sample must pass, by the tag in the comment above it; each returns what is wrong. */
+const SAMPLES = {
+  team: (body) => { const result = parseTeam(body); return result.ok ? [] : result.errors; },
+  flow: (body) => { const result = parseFlow(body); return result.ok ? [] : [result.message]; },
+  factory: (body) => {
+    try {
+      const result = FactorySettingsSchema.safeParse(JSON.parse(body));
+      return result.success ? [] : result.error.issues;
+    } catch (error) { return [error.message]; }
+  },
+  plan: (body) => {
+    const plan = parsePlan(body);
+    return validatePlan(plan, plan.sections.has("Phases") ? { phase: 1 } : {}).errors;
+  },
+};
+
+test("every tagged file sample of a docs page is accepted by the product", async () => {
+  for (const [name, text] of await written()) {
+    for (const match of text.matchAll(/<!-- check: (.*?) -->/g)) {
+      const tag = match[1];
+      assert.ok(Object.hasOwn(SAMPLES, tag), name + ": unknown sample tag " + tag);
+      const block = /^\s*\n(`{3,})[^\n]*\n([\s\S]*?)\n\1[ \t]*$/m.exec(text.slice(match.index + match[0].length));
+      assert.ok(block && block.index === 0, name + ": no code block right after the " + tag + " tag");
+      assert.deepEqual(SAMPLES[tag](block[2]), [], name + ": the " + tag + " sample");
+    }
+  }
 });

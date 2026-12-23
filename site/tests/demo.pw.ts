@@ -68,10 +68,18 @@ test.describe("decisions on sample cards", () => {
   test("sending a card back with a note removes it, says nothing was saved, and Undo brings it back", async ({ page }) => {
     await openDemo(page);
     await showApprovals(page);
-    await sendBack(page, UI_CHECK, "Please check the narrow layout");
+    await sendBack(page, PLAN, "Please check the narrow layout");
     await expect(sidebar(page).getByText(SENT_BACK)).toBeVisible();
     await sidebar(page).getByRole("button", { name: "Undo" }).click();
-    await expect(card(page, UI_CHECK)).toBeVisible();
+    await expect(card(page, PLAN)).toBeVisible();
+  });
+
+  test("a sent back UI check has no Undo", async ({ page }) => {
+    await openDemo(page);
+    await showApprovals(page);
+    await sendBack(page, UI_CHECK, "Please check the narrow layout");
+    await expect(sidebar(page).getByText(SENT_BACK)).toBeVisible();
+    await expect(sidebar(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
   });
 
   test("a reload brings both cards back", async ({ page }) => {
@@ -160,7 +168,7 @@ test.describe("the screens opened by their own address", () => {
     await page.getByRole("button", { name: "Open factory" }).click();
     await expect(page.getByText(INSTALLED)).toBeVisible();
     await page.getByRole("button", { name: /^Approvals/ }).first().click();
-    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("article", { name: /#131 Export to CSV/ }).getByRole("button", { name: "Retry" }).first().click();
     await expect(page.getByText(/Sample|saved|retried/i).filter({ hasText: /retry (started|saved)/i })).toHaveCount(0);
   });
 
@@ -179,6 +187,16 @@ test.describe("the screens opened by their own address", () => {
       expect(text).toContain('<meta name="robots" content="noindex">');
     }
   });
+});
+
+test("the UI check card shows its screenshots", async ({ page }) => {
+  await openDemo(page);
+  await showApprovals(page);
+  const target = card(page, UI_CHECK);
+  await target.scrollIntoViewIfNeeded();
+  await expect(target.getByRole("img").first()).toBeVisible();
+  await expect(target.getByText("Could not load")).toHaveCount(0);
+  await expect(status(page)).toHaveText("");
 });
 
 test("walking through all tabs of both screens causes no page error and no refusal", async ({ page }) => {
@@ -201,6 +219,14 @@ test("walking through all tabs of both screens causes no page error and no refus
   });
   const step = (name: string) => page.evaluate((value) => { Object.assign(window, { step: value }); }, name);
   await openDemo(page);
+  await page.waitForTimeout(600);
+  const noErrorText = async () => {
+    for (const screen of [sidebar(page), board(page)]) {
+      await expect(screen.getByText(INSTALLED)).toHaveCount(0);
+      await expect(screen.getByText("Could not read the decision model connection")).toHaveCount(0);
+    }
+  };
+  await noErrorText();
   for (const name of ["Overview", "Inbox", "Approvals", "Runs"]) {
     await step("sidebar " + name);
     await sidebar(page).locator("button").filter({ hasText: new RegExp("^" + name) }).first().click();
@@ -215,7 +241,7 @@ test("walking through all tabs of both screens causes no page error and no refus
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => (window as unknown as { refusals: string[] }).refusals), "refused requests").toEqual([]);
   await expect(status(page)).toHaveText("");
-  for (const screen of [sidebar(page), board(page)]) await expect(screen.getByText(INSTALLED)).toHaveCount(0);
+  await noErrorText();
 });
 
 test.describe("what needs the installed plugin", () => {
@@ -287,8 +313,9 @@ test.describe("what needs the installed plugin", () => {
     await showApprovals(page);
     await card(page, PLAN).getByRole("button", { name: "Approve" }).click();
     await expect(card(page, PLAN)).toHaveCount(0);
-    await sidebar(page).getByText("More", { exact: true }).click();
-    await sidebar(page).getByRole("button", { name: "Open run report" }).click();
+    const escalation = card(page, /#131 Export to CSV/);
+    await escalation.getByText("More", { exact: true }).click();
+    await escalation.getByRole("button", { name: "Open run report" }).click();
     await expect(status(page)).toHaveText(INSTALLED);
     await expect(view(page)).toHaveAttribute("data-view", "sidebar");
     await expect(card(page, PLAN)).toHaveCount(0);

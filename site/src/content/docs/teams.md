@@ -149,6 +149,54 @@ They are stored by the plugin, not in your repository, so every project has them
 
 All run in team mode except `release`, which runs in delegation mode. `bug-triage` also lists a candidate, `debugger`.
 
+### Agents and models in each preset
+
+These are the presets as shipped. A preset you edited keeps your version; `orca-conductor presets` prints what you have. Each agent CLI in a preset must be installed and signed in. Claude and Codex roles open as chats, and Gemini roles in a terminal.
+
+| Preset | Role | Agent and model | Effort |
+| --- | --- | --- | --- |
+| `plan-review` | lead | `claude` `claude-opus-5-5` | high |
+| `plan-review` | planner | `claude` `claude-opus-5-5` | high |
+| `plan-review` | reviewer | `claude` `claude-fable-5-2` | max |
+| `plan-build` | lead | `claude` `claude-opus-5-5` | medium |
+| `plan-build` | builder | `codex` `gpt-5.5-codex` | medium |
+| `plan-build` | builder-2 | `codex` `gpt-5.5-codex` | medium |
+| `plan-build` | reviewer | `claude` `claude-fable-5-2` | max |
+| `plan-build` | tester | `gemini` `gemini-2.5-pro` | CLI default |
+| `qa-live` | lead | `claude` `claude-sonnet-5-5` | medium |
+| `qa-live` | tester | `gemini` `gemini-2.5-pro` | CLI default |
+| `qa-live` | evidence | `claude` `claude-sonnet-5-5` | medium |
+| `qa-live` | reviewer | `claude` `claude-opus-5-5` | high |
+| `release` | lead | `claude` `claude-opus-5-5` | medium |
+| `release` | releaser | `claude` `claude-opus-5-5` | medium |
+| `bug-triage` | lead | `claude` `claude-sonnet-5-5` | medium |
+| `bug-triage` | tracer | `claude` `claude-sonnet-5-5` | medium |
+| `bug-triage` | sizer | `claude` `claude-haiku-5-5` | low |
+| `bug-triage` | debugger (candidate) | `claude` `claude-opus-5-5` | high |
+| `bug-fix` | lead | `codex` `gpt-5.5-codex` | medium |
+| `bug-fix` | fixer | `codex` `gpt-5.5-codex` | medium |
+| `bug-fix` | reviewer | `claude` `claude-fable-5-2` | max |
+| `bug-fix` | tester | `gemini` `gemini-2.5-pro` | CLI default |
+| `ui-polish` | lead | `claude` `claude-sonnet-5-5` | medium |
+| `ui-polish` | designer | `claude` `claude-sonnet-5-5` | medium |
+| `ui-polish` | builder | `codex` `gpt-5.5-codex` | medium |
+| `ui-polish` | checker | `claude` `claude-haiku-5-5` | low |
+| `docs-write` | lead | `claude` `claude-sonnet-5-5` | low |
+| `docs-write` | writer | `claude` `claude-sonnet-5-5` | low |
+| `docs-write` | reviewer | `claude` `claude-haiku-5-5` | low |
+
+### Skills the presets name
+
+Some preset instructions tell a member to use a skill or tool. Conductor does not ship any of them, so install what you need or edit a copy of the preset.
+
+| Skill or tool | Shipped with Conductor | Presets that name it |
+| --- | --- | --- |
+| `orchestration` (Orca's own skill) | not shipped with Conductor | `plan-review`, `plan-build` |
+| CodeGraph | not shipped with Conductor | `plan-review`, `plan-build`, `qa-live`, `bug-triage`, `bug-fix`, `docs-write` |
+| `test-driven-development` | not shipped with Conductor | `plan-build` |
+| `orca-cli` (Orca's own skill) | not shipped with Conductor | `plan-build`, `qa-live` |
+| `impeccable` | not shipped with Conductor | `ui-polish` |
+
 **Copy to project** in the sidebar's Teams tab writes `.conductor/teams/<slug>.team.json`. A second copy takes the first free numbered name, such as `bug-fix-2.team.json`. The copy is an ordinary file. When a name could mean a project file or a preset, the project file wins, except in `start --preset`, which looks only at presets. A preset is found by id first, then by exact title ignoring case, and for the CLI by a unique start of its title.
 
 ## Use a team

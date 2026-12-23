@@ -29,6 +29,8 @@
 .cd-chart{padding:20px;background:var(--page);border:1px solid var(--line)}.cd-chart svg{display:block;width:100%}.cd-chart .dim{opacity:.2}.cd-chart .gone{opacity:0}.cd-chart .clock{fill:var(--ink)}.cd-chart .clock.you{fill:var(--signal-text)}.cd-chart .lit,.cd-chart .dim,.cd-chart .txt,.cd-chart .gone{transition:opacity .35s var(--ease)}
 @media(max-width:900px){.cd .cd-nav :is(a,button){min-height:44px}}
 @media(max-width:600px){.cd-steps{grid-template-columns:repeat(3,minmax(0,1fr))}.cd-code pre{padding-right:20px;white-space:pre-wrap;overflow-wrap:anywhere}.cd .cd-code button{position:static;display:block;width:100%;min-height:44px;margin-top:-1px;text-align:center}}
+/* Above the phone layout, Copy gets its own column, so a long line scrolls beside it and never under it. */
+@media(min-width:601px){.cd-code:not(.plain){padding-right:92px;background:var(--page);border:1px solid var(--line)}.cd-code:not(.plain) pre{border:0;padding-right:0}.cd .cd-code button{top:7px;right:7px}}
 @media(prefers-reduced-motion:reduce){.cd *{transition:none!important}}
 
 /* Page layout, from the mockup's own style block. */
