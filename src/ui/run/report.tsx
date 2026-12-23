@@ -20,10 +20,6 @@ import { ComponentBody } from "./pages";
 import { PlanSignalsPanel } from "./plan-signals";
 import { RunEndTime, RunOutcomeBadge, RunOverride } from "./run-end";
 
-function focusAgent(terminalId: string) {
-  call("focus", { terminalId }).catch((error) => console.warn("[conductor] focus failed", error));
-}
-
 // Board posts have no reply IDs; only a later answer addressed to the question's author counts.
 function pendingQuestion(run: RunDetail) {
   if (run.mode !== "team" || run.status !== "active" || run.archived) return;
@@ -60,6 +56,21 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   const [page, setPage] = useState<ComponentPage | null>(null);
   const [questionJump, setQuestionJump] = useState<{ seq: number; visit: number }>();
   const [refreshing, setRefreshing] = useState(false);
+  const [focusError, setFocusError] = useState<{ runId: string; reason: string } | null>(null);
+  const focusAttempt = useRef(0);
+  // Only the latest click may report: an older, slower failure must not replace what the last click did.
+  const focusAgent = (terminalId: string) => {
+    const attempt = ++focusAttempt.current;
+    setFocusError(null);
+    call("focus", { terminalId }).catch((reason: unknown) => {
+      if (attempt === focusAttempt.current) setFocusError({ runId, reason: reason instanceof Error ? reason.message : String(reason) });
+    });
+  };
+  // Another run's failure must not be waiting here when this one is opened again.
+  useLayoutEffect(() => {
+    focusAttempt.current++;
+    setFocusError(null);
+  }, [runId]);
   const view = useMemo(() => (run ? overviewOf(run) : null), [run]);
   const live = useMemo(() => Object.fromEntries((run?.members ?? []).map((member) => [member.agentId, member.live])), [run]);
   const question = useMemo(() => run && pendingQuestion(run), [run]);
@@ -128,7 +139,12 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   return (
     <div ref={box} className={`r-root${width < 640 ? " narrow" : ""}${embedded ? " board-run-embedded" : ""}`}>
       {failure}
-      <RunHeader run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} status={status} title={title} team={team ?? run.boardLocator?.team?.title} answer={answer} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
+      {focusError?.runId === runId ? <div role="alert" className="r-callout" style={{ "--tone": "var(--bad)", position: "fixed", insetInline: 12, bottom: 12, marginInline: "auto", maxWidth: 520, zIndex: 60 } as CSSProperties}>
+        <Icon name="alert" size={15} />
+        <div className="grow">{t("report.focusFailed", { reason: focusError.reason })}</div>
+        <Button icon="x" variant="ghost" size="sm" title={t("report.focusDismiss")} onClick={() => setFocusError(null)} />
+      </div> : null}
+      <RunHeader run={run} now={now} leadId={leadId} refreshing={refreshing} loadedAt={loadedAt} onRefresh={doRefresh} embedded={embedded} status={status} title={title} team={team ?? run.boardLocator?.team?.title} answer={answer} onFocusAgent={focusAgent} onWhere={where && onBoardNavigate ? () => onBoardNavigate(where, run) : undefined} onTeam={teamRoute && onBoardNavigate ? () => onBoardNavigate(teamRoute, run) : undefined} />
       {run.archived ? <div className="r-callout" style={{ "--tone": "var(--info)" } as CSSProperties}><Icon name="lock" size={14} />{t("report.archivedReadOnly")}</div> : null}
       <ReportEvidence runId={run.id} />
       {typeof actions === "function" ? actions(run) : actions}
@@ -140,7 +156,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
         (event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[pages.indexOf(next)])?.focus();
       }}>{pages.map((entry) => <button key={entry} type="button" role="tab" aria-selected={entry === current} tabIndex={entry === current ? 0 : -1} className={entry === current ? "on" : ""} style={tint(entry === "flow" ? "var(--flow)" : componentColor(entry))} onClick={() => { if (entry === current) return; selectPage(entry); reveal(); }}><Icon name={entry === "flow" ? "data-flow" : pageIcon(entry)} size={14} /><span>{entry === "flow" ? t("flow.title") : pageName(entry, run.mode)}</span>{entry !== "flow" && <span className="r-tab-count">{countOf(entry)}</span>}</button>)}</nav>}
       {(!embedded || current === "flow") && <>
-      {!embedded && <Members run={run} />}
+      {!embedded && <Members run={run} onFocusAgent={focusAgent} />}
       <PlanSignalsPanel run={run} />
       <section className="r-panel r-diagram-panel">
         <FlowDiagram
@@ -166,7 +182,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
           }
         />
       </section>
-      {embedded && <Members run={run} />}
+      {embedded && <Members run={run} onFocusAgent={focusAgent} />}
       </>}
       {!embedded && <nav ref={tabs} className="r-tabs" role="tablist">
         {pages.map((entry) => (
@@ -183,7 +199,7 @@ export function RunReport({ runId, scope, embedded, team, boardHref, onBoardNavi
   );
 }
 
-export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, status, title, team, answer, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; status?: BoardRunStatus; title?: string; team?: string | null; answer?: ReactNode; onWhere?: () => void; onTeam?: () => void }) {
+export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, embedded, status, title, team, answer, onFocusAgent, onWhere, onTeam }: { run: RunDetail; now: number; leadId: string | null; refreshing: boolean; loadedAt: number; onRefresh(): void; embedded?: boolean; status?: BoardRunStatus; title?: string; team?: string | null; answer?: ReactNode; onFocusAgent?(terminalId: string): void; onWhere?: () => void; onTeam?: () => void }) {
   const active = run.status === "active";
   const end = active ? now : Date.parse(run.endedAt ?? run.updatedAt);
   const factory = run.factory && (!run.archived || embedded) ? factoryParts(run.factory) : null;
@@ -220,7 +236,7 @@ export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, e
           <div className="r-head-factory-fact"><dt>{t("factory.where")}</dt><dd><button type="button" className="r-link" onClick={onWhere}>{factory.where} →</button></dd></div>
         </> : <FactoryFacts item={embedded ? (factory.item ? t("board.runs.item", { item: factory.item }) : t("board.runs.noItem")) : factory.item} where={factory.where ?? (embedded ? t("board.runs.oneOffWhere") : null)} /> : embedded ? <FactoryFacts item={run.itemId ? t("board.runs.item", { item: run.itemId }) : t("board.runs.noItem")} where={t("board.runs.oneOffWhere")} /> : null}
         {(embedded || run.boardLocator) && <div><dt>{t("board.runs.team")}</dt><dd className="mono">{team && onTeam ? <button type="button" className="r-link" onClick={onTeam}>{team} →</button> : team || t("board.runs.noTeam")}</dd></div>}
-        {embedded && !leadId ? null : <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={leadId && !(embedded && run.archived) ? () => focusAgent(leadId) : undefined} /></dd></div>}
+        {embedded && !leadId ? null : <div><dt>{embedded ? t("board.runs.teamLead") : t("report.lead")}</dt><dd><PartyTag name={t("flow.lead")} tone="var(--lead)" onClick={onFocusAgent && leadId && !(embedded && run.archived) ? () => onFocusAgent(leadId) : undefined} /></dd></div>}
         <div><dt>{t("report.created")}</dt><dd>{timeText(run.createdAt)}</dd></div>
         {!active && run.endedAt ? (
           <div><dt>{t("runEnd.ended")}</dt><dd><RunEndTime endedAt={run.endedAt} /></dd></div>
@@ -236,7 +252,7 @@ export function RunHeader({ run, now, leadId, refreshing, loadedAt, onRefresh, e
   )}</RunOverride>;
 }
 
-function Members({ run }: { run: RunDetail }) {
+function Members({ run, onFocusAgent }: { run: RunDetail; onFocusAgent(terminalId: string): void }) {
   const count = memberCounter(run.members, run);
   const legend = memberLegend(run.members, run);
   const limited = legend.some(({ tone }) => tone === "limit");
@@ -256,7 +272,7 @@ function Members({ run }: { run: RunDetail }) {
           }) : null;
           const focusTitle = t("report.focus");
           return (
-            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}${state.tone === "limit" ? " r-member-limit" : ""}${state.replaced ? " r-member-replaced" : ""}`} onClick={() => focusAgent(member.agentId)} title={skills ? `${focusTitle}\n${skillsLabel} ${skills.map(({ text }) => text).join(", ")}` : focusTitle}>
+            <button key={member.agentId} type="button" className={`r-member${member.retired ? " retired" : ""}${state.tone === "limit" ? " r-member-limit" : ""}${state.replaced ? " r-member-replaced" : ""}`} onClick={() => onFocusAgent(member.agentId)} title={skills ? `${focusTitle}\n${skillsLabel} ${skills.map(({ text }) => text).join(", ")}` : focusTitle}>
               <span className="r-member-avatar">
                 <AgentAvatar agent={member.agent ?? "unknown"} model={member.model} size={32} title={runtime ?? member.role} />
                 <span className={`r-member-dot${pulse ? " live" : ""}`} style={{ "--tone": tone } as CSSProperties} />

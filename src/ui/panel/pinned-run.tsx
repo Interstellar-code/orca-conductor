@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TEAM_MODES, type TeamMode } from "../../shared/modes";
 import { runtimeLabel } from "../../shared/team";
 import type { LeadView, PendingBriefView } from "../../shared/views";
@@ -56,14 +56,54 @@ function Brief({ lead, pending, refresh }: { lead: LeadView; pending: PendingBri
   );
 }
 
-export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onStop }: {
-  lead: LeadView; refresh(): void; onEnd(): void; stopEnabled: boolean; stopRetained: boolean; onStop(): void;
+/** Stop tracking asks first: the run is forgotten only after the owner confirms. */
+function StopTrackingConfirm({ onCancel, onConfirm }: { onCancel(): void; onConfirm(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    const card = node.closest<HTMLElement>(".sidebar-pinned");
+    const section = node.closest("section");
+    const panel = node.closest<HTMLElement>('[role="tabpanel"]');
+    node.showModal();
+    // Taken away while still open (Stop became available, the lead ended, or a review covered the card): keep focus near.
+    return () => {
+      if (!node.open || node.isConnected) return;
+      if (card?.closest("[hidden]")) panel?.querySelector<HTMLButtonElement>(`section[aria-label="${t("runs.stop.review")}"] button`)?.focus();
+      else if (card?.isConnected) card.querySelector<HTMLButtonElement>(`button[aria-label="${t("runs.pinned.focusLead")}"]`)?.focus();
+      else if (section) { section.tabIndex = -1; section.focus(); }
+    };
+  }, []);
+  // close() hands focus back to the Stop tracking button before the dialog is removed.
+  return <dialog ref={dialog} className="fb-dialog" aria-labelledby="stop-tracking-title" aria-describedby="stop-tracking-text" onClose={onCancel}>
+    <div className="stack"><h3 id="stop-tracking-title" className="h3">{t("runs.pinned.endConfirmTitle")}</h3>
+    <p id="stop-tracking-text" className="small muted">{t("runs.pinned.endConfirmText")}</p>
+    <div className="row wrap">
+      <Button onClick={() => dialog.current?.close()}>{t("runs.pinned.endCancel")}</Button>
+      <Button variant="danger" onClick={() => { dialog.current?.close(); onConfirm(); }}>{t("runs.pinned.end")}</Button>
+    </div></div>
+  </dialog>;
+}
+
+export function PinnedRun({ lead, visible, refresh, onEnd, stopEnabled, stopRetained, onStop }: {
+  lead: LeadView; visible: boolean; refresh(): void; onEnd(): void; stopEnabled: boolean; stopRetained: boolean; onStop(): void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingEnd, setConfirmingEnd] = useState(false);
   const run = lead.run;
   const active = run?.status === "active";
   const { eligible: stopAvailable, reason: stopReason } = useStopEligibility(active && stopEnabled ? run.id : null);
+  const stopReplacesEnd = Boolean(run && (run.stopCleanup || stopRetained || (active && stopAvailable)));
+  // A dialog whose button or card went away is gone for good: it must not come back with them.
+  useEffect(() => { if (stopReplacesEnd || lead.ended || !visible) setConfirmingEnd(false); }, [stopReplacesEnd, lead.ended, visible]);
+  const endTrigger = useRef<HTMLSpanElement>(null);
+  const endFailed = useRef(false);
+  // The button is disabled while the request runs, which drops focus: give it back after a failure.
+  useEffect(() => {
+    if (busy || !endFailed.current) return;
+    endFailed.current = false;
+    endTrigger.current?.querySelector("button")?.focus();
+  }, [busy]);
   const state = chipState(lead.state);
   let done = 0;
   let doing = 0;
@@ -76,7 +116,7 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
   const total = done + doing + todo;
   const focus = (terminalId: string) => {
     setError(null);
-    void call("focus", { terminalId }).catch((reason: unknown) => setError(String(reason)));
+    void call("focus", { terminalId }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
   };
   const setMode = async (mode: TeamMode) => {
     if (busy || lead.locked) return;
@@ -96,7 +136,7 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
       await call("endSession", { terminalId: lead.terminalId });
       onEnd();
       refresh();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { endFailed.current = true; setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
   };
   const openReport = (runId: string) => {
@@ -155,12 +195,13 @@ export function PinnedRun({ lead, refresh, onEnd, stopEnabled, stopRetained, onS
         {total ? <div className="progress" role="progressbar" aria-label={t("runs.pinned.tasks")} aria-valuenow={done} aria-valuemax={total}><div style={{ width: `${done / total * 100}%` }} /></div> : null}
       </div> : null}
       {error ? <Banner tone="error">{error}</Banner> : null}
-      {run && (run.stopCleanup || stopRetained || (active && stopAvailable)) ? <StopRunControl key={run.id} run={run} enabled={stopEnabled && !busy && !lead.ended}
+      {run && stopReplacesEnd ? <StopRunControl key={run.id} run={run} enabled={stopEnabled && !busy && !lead.ended}
         cleanupEnabled={stopEnabled && !busy}
         onSubmitted={onStop} refresh={refresh} actions={report} /> : <div className="row wrap">
         {report}
         {!lead.ended ? <>
-          <Button variant="danger" size="sm" disabled={busy} onClick={() => void end()}>{t("runs.pinned.end")}</Button>
+          <span ref={endTrigger} style={{ display: "contents" }}><Button variant="danger" size="sm" disabled={busy} onClick={() => setConfirmingEnd(true)}>{t("runs.pinned.end")}</Button></span>
+          {confirmingEnd ? <StopTrackingConfirm onCancel={() => setConfirmingEnd(false)} onConfirm={() => void end()} /> : null}
           <span className="tiny muted">{t("runs.pinned.endHint")}</span>
           {active && stopReason ? <span className="tiny muted">{stopReason}</span> : null}
         </> : null}

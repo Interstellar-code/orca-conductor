@@ -1,0 +1,3 @@
+- alert:
+  - text: "Could not open the terminal: Terminal handle is stale."
+  - button "Dismiss"

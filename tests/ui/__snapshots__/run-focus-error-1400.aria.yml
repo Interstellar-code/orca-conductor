@@ -1,0 +1,3 @@
+- alert:
+  - text: "Could not open the terminal: Orca could not show that terminal."
+  - button "Dismiss"

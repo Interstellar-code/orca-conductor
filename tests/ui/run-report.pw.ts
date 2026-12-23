@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { expectLook, expectNoSideScroll, openRun, SIDEBAR_NOW } from "./harness";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { checkHistory, evidenceCalls, evidenceLook, historyStates } from "./evidence-harness";
@@ -345,6 +345,77 @@ test("standalone legacy report does not trust project metadata in the document",
   await page.goto(`${page.url()}&doc=${encodeURIComponent(JSON.stringify({ agentTeamRun: "factory-round-1", projectId: "project-b" }))}`);
   await expect(page.getByRole("button", { name: /Support › QA|web →/ })).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __boardOpenRequests: unknown[] }).__boardOpenRequests)).toEqual([]);
+});
+
+for (const [width, message] of [[1400, "Orca could not show that terminal."], [480, "Terminal handle is stale."]] as const) {
+  test(`${width}px a terminal that cannot be shown says why: ${message}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openRun(page, "question-pending");
+    await page.evaluate((reason) => { (window as unknown as { __focusError: string }).__focusError = reason; }, message);
+    const alert = page.getByRole("alert");
+    const fails = async (target: Locator) => {
+      await expect(alert).toHaveCount(0);
+      await target.click();
+      await expect(alert).toHaveText(`Could not open the terminal: ${message}`);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expectNoSideScroll(page);
+      await alert.getByRole("button", { name: "Dismiss" }).click();
+      await expect(alert).toHaveCount(0);
+    };
+    await fails(page.locator(".r-head-facts button.r-party-tag"));
+    await fails(page.locator(".r-members .r-member").filter({ hasText: "ui 2" }));
+    await fails(page.locator(".r-diagram").locator("button.r-party, button.r-party-chip").filter({ hasText: "ui 2" }));
+    await page.getByRole("tab", { name: /Team board/ }).click();
+    const chip = page.locator(".r-inbox").getByRole("button", { name: "ui 2", exact: true });
+    await fails(chip);
+    await chip.click();
+    await expectLook(page, alert, `run-focus-error-${width}.png`);
+    await expect(alert).toMatchAriaSnapshot({ name: `run-focus-error-${width}.aria.yml` });
+    // A later click that works clears the message.
+    await page.evaluate(() => { (window as unknown as { __focusError: string }).__focusError = ""; });
+    await chip.click();
+    await expect(alert).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => window.__focused)).toEqual(["term_ui"]);
+  });
+}
+
+test("an older terminal failure never replaces what a newer click did", async ({ page }) => {
+  await openRun(page, "question-pending");
+  type Focus = { __focusError: string; __holdNextFocus: boolean; __failHeldFocus(reason: string): void };
+  const click = () => page.locator(".r-head-facts button.r-party-tag").click();
+  const hold = () => page.evaluate(() => { (window as unknown as Focus).__holdNextFocus = true; });
+  const fail = (reason: string) => page.evaluate((text) => { (window as unknown as Focus).__failHeldFocus(text); }, reason);
+  const alert = page.getByRole("alert");
+  // The newer click works: the older failure stays quiet.
+  await hold();
+  await click();
+  await click();
+  await expect.poll(() => page.evaluate(() => window.__focused.length)).toBe(1);
+  await fail("Older failure.");
+  await expect(alert).toHaveCount(0);
+  // The newer click fails: its reason stays.
+  await hold();
+  await click();
+  await page.evaluate(() => { (window as unknown as Focus).__focusError = "Newer failure."; });
+  await click();
+  await expect(alert).toContainText("Newer failure.");
+  await fail("Older failure.");
+  await expect(alert).toContainText("Newer failure.");
+  await expect(alert).not.toContainText("Older failure.");
+});
+
+test("a terminal error does not come back after opening another run", async ({ page }) => {
+  await openRun(page, "question-pending");
+  const open = (id: string) => page.evaluate((run) => { (window as unknown as { __openRunDocument(id: string): void }).__openRunDocument(run); }, id);
+  await page.evaluate(() => { (window as unknown as { __focusError: string }).__focusError = "Terminal handle is stale."; });
+  await page.locator(".r-head-facts button.r-party-tag").click();
+  await expect(page.getByRole("alert")).toContainText("Terminal handle is stale.");
+  await open("outcome-done");
+  await expect(page.locator(".r-head")).toContainText("outcome-done");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await open("question-pending");
+  await expect(page.locator(".r-head")).toContainText("question-pending");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a missing run shows the not-found message", async ({ page }) => {

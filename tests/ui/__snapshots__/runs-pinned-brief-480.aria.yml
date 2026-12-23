@@ -33,5 +33,5 @@
     - text: "/Team \\(MA-\\d+\\): the orchestrator first works out the requirement with you as the liaison\\. Once you confirm the brief, members share a board, claim files and review each other's work\\./"
   - heading "Members · 0" [level=2]
   - text: No members started yet.
-  - button "End"
-  - text: Forgets the session; agents keep running.
+  - button "Stop tracking"
+  - text: Agents keep running.
