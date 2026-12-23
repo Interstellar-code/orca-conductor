@@ -4,7 +4,7 @@ import { orca } from "../../orca";
 import { ACTIVITY_FILTERS, type ActivityFilter } from "../../../shared/board-activity";
 import type { BoardGo } from "../tabs";
 import { t } from "../../i18n";
-import { Button, Spinner, useNow } from "../../kit";
+import { Banner, Button, Spinner, useNow } from "../../kit";
 import { agoText } from "../../run/common";
 import { groupByDay, shortWhen } from "./model";
 import type { ActivityState } from "./use-activity";
@@ -49,7 +49,7 @@ export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go
     </div>
     <div className="activity-list" ref={list} onScroll={(event) => onScroll(event.currentTarget.scrollTop)}>
       {data.loading && <div role="status" className="row"><Spinner />{t("board.activity.loading")}</div>}
-      {data.error && <div role="alert">{t("board.activity.error", { error: data.error })} <Button size="sm" onClick={data.retry}>{t("board.activity.retry")}</Button></div>}
+      {data.error && <Banner tone="error" action={<Button size="sm" onClick={data.retry}>{t("board.activity.retry")}</Button>}>{t("board.activity.error", { error: data.error })}</Banner>}
       {data.page && <>
         {openError && <div role="alert">{t("board.jev.openError")}</div>}
         {!!data.page.unreadableProjects?.length && <div role="alert">{t("board.jev.partial")} <Button size="sm" onClick={data.retry}>{t("app.retry")}</Button></div>}
@@ -78,7 +78,7 @@ export function Feed({ data, filter, item, run, onClearRun, onFilter, onItem, go
           {!data.page.nextBefore && item && <Button variant="ghost" size="sm" onClick={() => onItem()}>{t("board.activity.showAllItems")}</Button>}
           {data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
         </div>}
-        {data.olderError && <div role="alert">{t("board.activity.olderError", { error: data.olderError })} <Button size="sm" onClick={data.loadOlder}>{t("board.activity.retry")}</Button></div>}
+        {data.olderError && <Banner tone="error" action={<Button size="sm" onClick={data.loadOlder}>{t("board.activity.retry")}</Button>}>{t("board.activity.olderError", { error: data.olderError })}</Banner>}
         {data.page.rows.length > 0 && data.page.nextBefore && !data.olderError && <Button variant="ghost" size="sm" disabled={data.loadingOlder} onClick={data.loadOlder}>{t("board.activity.loadOlder")}</Button>}
       </>}
     </div>

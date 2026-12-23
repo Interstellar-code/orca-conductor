@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { BOARD_WIDTHS, openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll } from "./harness";
+import { expectReadable } from "./contrast";
 
 for (const scenario of ["quiet-hours", "stall-off"] as const) test(`M5 Overview ${scenario}`, async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "overview", feature: "overview", scenario });
@@ -329,3 +330,25 @@ for (const width of BOARD_WIDTHS) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Overview team state chips and edge labels are readable in the light theme", async ({ page }) => {
+  await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "board-sample", theme: "light" });
+  const card = page.locator(".overview-team").first();
+  for (const state of ["working", "waiting", "needs", "idle", "limited", "escalated"]) {
+    await card.evaluate((node, name) => {
+      node.classList.remove(...["working", "waiting", "needs", "idle", "limited", "escalated"].map((item) => `overview-team-${item}`));
+      node.classList.add(`overview-team-${name}`);
+    }, state);
+    await expectReadable(card.locator(".overview-state"), `${state} chip`);
+  }
+  await expectReadable(page.locator(".overview-state"), "state chip");
+  await expectReadable(page.locator(".overview-edge-label"), "edge label");
+  await expect(page.locator(".overview-edge > path").first()).toHaveCSS("opacity", /^0\.[59]$/);
+});
+
+test("Overview shows a failed team read as an error", async ({ page }) => {
+  await openBoardPage(page, { tab: "overview", feature: "overview", scenario: "teams-error", theme: "light" });
+  const error = page.getByRole("region", { name: "Factory flow" }).getByRole("alert");
+  await expect(error).toHaveText("Could not load teams: Teams could not be read.");
+  await expect(error).toHaveClass(/kit-banner error/);
+});

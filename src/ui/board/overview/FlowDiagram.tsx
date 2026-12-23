@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import type { BoardOverviewView, OverviewEdge } from "../../../shared/board-views";
 import { isLive } from "../../../shared/overview-edges";
 import { t } from "../../i18n";
+import { Banner } from "../../kit";
 import { teamLimitState } from "../../limits/model";
 import { DIRECT_RUNS, directEdgeId, groupKey, layoutFlow } from "./flow-layout";
 import { flowColors } from "./flow-tokens";
@@ -102,7 +103,7 @@ export function FlowDiagram({ view, filter, now, navigate, canNavigate, jev, go,
         <AutomationNode rect={layout.nodes.automation} view={view} now={now} {...nav} />
         {layout.groups.map(({ id, y }) => { const group = groups.get(id); return group && <GroupHeader key={id} group={group} y={y} />; })}
         {layout.teams.map((rect) => { const group = groups.get(rect.groupId); const team = group?.teams.find((item) => item.name === rect.name); return group && team && <TeamCard key={`${group.id}:${team.name}`} group={group} team={team} rect={rect} now={now} {...nav} />; })}
-        {hasTeamNotice && <div ref={teamNotice} className="overview-empty-teams" style={{ left: 906, top: 22 }}>{view.errors.teams ? t("board.overview.teamsError", { message: view.errors.teams }) : t("board.overview.noTeams")}</div>}
+        {hasTeamNotice && <div ref={teamNotice} className="overview-empty-teams" style={{ left: 906, top: 22 }}>{view.errors.teams ? <Banner tone="error">{t("board.overview.teamsError", { message: view.errors.teams })}</Banner> : t("board.overview.noTeams")}</div>}
         {layout.direct && <>
           <div className="overview-group" style={{ left: 906, top: layout.direct.y, width: 394, "--group-color": flowColors.shared } as CSSProperties}><span className="overview-swatch" /><h3 className="overview-direct-heading"><strong>{t("board.overview.directRuns")}</strong></h3>{view.directRuns.length > 0 && <span className="overview-group-count">{t("board.overview.directRunning", { count: view.directRuns.length })}</span>}</div>
           {layout.direct.cards.map((rect, index) => <DirectRunCard key={rect.id} run={view.directRuns[index]} rect={rect} {...nav} />)}

@@ -234,7 +234,7 @@ function ScopedArchive({ scope, route, refreshKey, go, hasTab, viewState, setVie
     ? () => go({ tab: "teams", projectId, team: teamFile }, { from: "archive" }) : undefined;
   function rowButton(row: ArchiveRow, grouped = false) {
     return <button className="ba-row" type="button" key={row.id} aria-pressed={selected === row.id} onClick={() => select(row.id)}>
-      <span className="ba-row-top"><Outcome row={row} /><b><InlineNote text={grouped ? row.stage || row.title : row.itemTitle || row.title} /></b><span className="ba-when">{date(row.endedAt ?? row.createdAt)}</span></span>
+      <span className="ba-row-top"><Outcome row={row} /><b title={grouped ? row.stage || row.title : row.itemTitle || row.title}><InlineNote text={grouped ? row.stage || row.title : row.itemTitle || row.title} /></b><span className="ba-when">{date(row.endedAt ?? row.createdAt)}</span></span>
       <span className="ba-sub">{!grouped && row.itemLabel && <span className="ba-mono">{row.itemLabel}</span>}{!grouped && <RunLocation row={row} />}{row.team && <span className="ba-mono">{row.team}</span>}
         <span>{duration(row)}</span>
         {row.tasks.total > 0 && <span>tasks {row.tasks.done}/{row.tasks.total}</span>}

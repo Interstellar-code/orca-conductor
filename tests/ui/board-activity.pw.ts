@@ -433,3 +433,10 @@ test("a deep-linked handoff is shown only after a read in the current scope", as
   await expect(handoffs.locator(".r-page")).toHaveCount(0);
   await expect(handoffs.getByRole("button", { name: /#52 Dark mode for the settings page →/ })).toHaveCount(0);
 });
+
+test("a failed Activity read shows the error banner with Retry", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", feature: "activity", scenario: "activity-error" as BoardScenario });
+  const error = page.getByRole("region", { name: "Activity" }).getByRole("alert");
+  await expect(error).toHaveClass(/kit-banner error/);
+  await expect(error.getByRole("button", { name: "Retry" })).toBeVisible();
+});

@@ -116,6 +116,7 @@ export function Wizard({
   const [team, setTeam] = useState(resume?.team ?? initial);
   const [fileName, setFileName] = useState(resume?.fileName ?? initialFile);
   const [fileEdited, setFileEdited] = useState(resume?.fileEdited ?? !!initialFile);
+  const [fileLeft, setFileLeft] = useState(false);
   const [step, setStep] = useState<WizardStep>(resume?.step ?? initialStep);
   const [visited, setVisited] = useState<WizardStep[]>(resume?.visited ?? [initialStep]);
   const [panel, setPanel] = useState<PanelState | null>(resume?.panel ?? null);
@@ -130,6 +131,7 @@ export function Wizard({
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const focusStep = useRef(false);
   const goalId = useId();
+  const fileErrorId = useId();
   const [swap, setSwap] = useState<StartCard | null>(null);
   const [source, setSource] = useState(resume?.source ?? (copy ? "copy" : presetId ? `preset:${presetId}` : "blank"));
   const [busy, setBusy] = useState(false);
@@ -149,6 +151,10 @@ export function Wizard({
   const dirty = JSON.stringify(team) !== JSON.stringify(saved ?? initial) || fileName !== initialFile;
   const changed = saved ? changedSteps(saved, team) : [];
   const problem = stepProblem(step, team, { fileName, taken, saved });
+  // A new team's file name problem shows under its field, once the team or file has a name, or the file field was edited or left.
+  const fileProblem = saved ? "" : fileNameProblem(fileName, taken, false);
+  const fileError = fileName || fileEdited || fileLeft || team.name.trim() ? fileProblem : "";
+  const footProblem = step === "start" && problem === fileProblem ? "" : problem;
   const solo = team.mode === "none" && !team.roles.length && !team.candidates.length;
   const panelOriginal = panel && (panel.kind === "role" ? team.roles[panel.index] : panel.kind === "cand" ? team.candidates[panel.index] : team.lead);
   const panelDirty = !!panel && JSON.stringify(panel.draft) !== JSON.stringify(panelOriginal);
@@ -326,10 +332,13 @@ export function Wizard({
         <p className="tz-sec-hint">{saved ? "The team's display name and file name. Copy as new team makes another file." : "Name the team and pick where it starts from. You can change everything in the next steps."}</p>
         <div className="tz-two">
           <Field label="Team name"><input className="tz-input" value={team.name} placeholder="Docs review team" onChange={(event) => { const name = event.target.value; update({ ...team, name }, !saved && !fileEdited ? fileStem(name) : fileName); }} /></Field>
-          <Field label="File name" hint={saved ? "The file name stays; Copy as new team makes another file." : fileNameProblem(fileName, taken, false) ? undefined : null}>
-            <input className="tz-input mono" value={fileName} readOnly={!!saved} onChange={(event) => { setFileEdited(true); update(team, event.target.value); }} />
-            {saved ? null : fileNameProblem(fileName, taken, false) ? <span className="tz-err">{fileNameProblem(fileName, taken, false)}</span> : <span className="tz-hint">Saved as .conductor/teams/{fileName || "<name>"}.team.json</span>}
-          </Field>
+          <div className="field">
+            <Field label="File name" hint={saved ? "The file name stays; Copy as new team makes another file." : undefined}>
+              <input className="tz-input mono" value={fileName} readOnly={!!saved} aria-invalid={fileError ? true : undefined} aria-describedby={fileError ? fileErrorId : undefined} onChange={(event) => { setFileEdited(true); update(team, event.target.value); }} onBlur={() => setFileLeft(true)} />
+              {saved || fileError ? null : <span className="tz-hint">Saved as .conductor/teams/{fileName || "<name>"}.team.json</span>}
+            </Field>
+            {fileError ? <span className="tz-err" id={fileErrorId}>{fileError}</span> : null}
+          </div>
         </div>
         {saved ? null : <div className="tz-field">
           <span className="tz-label">Start from</span>
@@ -467,7 +476,7 @@ export function Wizard({
     </dialog> : null}
     {error ? <p className="tz-bad" role="alert">{error}</p> : null}
     <footer className="tz-foot">
-      {problem ? <span className="tz-bad">{problem}</span> : null}
+      {footProblem ? <span className="tz-bad">{footProblem}</span> : null}
       <span className="tz-bar-spacer" />
       <span className="tz-of">Step {index + 1} of {steps.length}</span>
       <Button disabled={index === 0 || !!panel} onClick={previous}>← Back</Button>

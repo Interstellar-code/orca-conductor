@@ -446,3 +446,51 @@ test("source changes respect draft confirmation and Review can edit individual s
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText("Revised goal", { exact: true })).toBeVisible();
 });
+
+test("a new wizard shows no error until the file name is edited or left", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  const red = page.locator(".tz-err, .tz-bad");
+  const nextStep = page.getByRole("button", { name: "Next →" });
+  const fileName = page.getByLabel("File name");
+  await expect(red).toHaveCount(0);
+  await expect(fileName).not.toHaveAttribute("aria-invalid");
+  await expect(fileName).not.toHaveAttribute("aria-describedby");
+  await expect(nextStep).toBeDisabled();
+  await expect(page.getByText("Saved as .conductor/teams/<name>.team.json")).toBeVisible();
+  await fileName.focus();
+  await fileName.blur();
+  await expect(red).toHaveText(["Pick a file name."]);
+  await expect(fileName).toHaveAttribute("aria-invalid", "true");
+  await expect(fileName).toHaveAccessibleDescription("Pick a file name.");
+  await expect(nextStep).toBeDisabled();
+  await fileName.fill("Bad Name");
+  await expect(red).toHaveText(["Use lowercase letters, digits and dashes."]);
+  await expect(fileName).toHaveAccessibleDescription("Use lowercase letters, digits and dashes.");
+  await fileName.fill("good-name");
+  await expect(page.locator(".tz-err")).toHaveCount(0);
+  await expect(fileName).not.toHaveAttribute("aria-invalid");
+  await expect(fileName).not.toHaveAttribute("aria-describedby");
+});
+
+test("a team name with no Latin letters explains why Next is disabled, once", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await page.getByLabel("Team name").fill("测试队");
+  await expect(page.getByLabel("File name")).toHaveValue("");
+  await expect(page.locator(".tz-err, .tz-bad")).toHaveText(["Pick a file name."]);
+  await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+});
+
+test("the presets heading hint keeps the 11px size", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await expect(page.locator(".tm-presets-heading small")).toHaveCSS("font-size", "11px");
+});
+
+test("a typed team name that yields a taken file name shows its message at once", async ({ page }) => {
+  await openBoardPage(page, { tab: "teams", feature: "teams" });
+  await page.getByRole("button", { name: "+ New team" }).click();
+  await page.getByLabel("Team name").fill("plan build");
+  await expect(page.locator(".tz-err, .tz-bad")).toHaveText(["A team with this name exists."]);
+  await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+});

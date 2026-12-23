@@ -48,7 +48,7 @@ function PointRow({ id, props }: { id: JevPoint; props: Props }) {
     <th scope="row">{name}{!options && <small>{text("advice")}</small>}<Unsaved draft={fallbackDraft} path={path} saved={current} /></th>
     <td className="bs-asked">{id === "stuck" ? t("board.settings.stuck.asked") : text(`when.${id}`)}
       {id === "stuck" && <div className="row wrap">{policyFirst && <small>{t("board.settings.stuck.policyFirst")}</small>}
-        <button type="button" className="btn sm" onClick={() => go({ tab: "settings", section: "agents" })}>{t("board.settings.stuck.agentsLink")}</button></div>}</td>
+        <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "agents" })}>{t("board.settings.stuck.agentsLink")}</button></div>}</td>
     {live && <>
       <td data-label={text("by")}>{text(saved.mode === "decide" ? "provider" : policyFirst ? "policy" : current === "team-lead" ? "lead" : "owner")}</td>
       <td data-label={text("mode")}><SelectField draft={modeDraft} path={modePath} saved={saved.mode} label={`${name} ${text("mode")}`} disabled={disabled}

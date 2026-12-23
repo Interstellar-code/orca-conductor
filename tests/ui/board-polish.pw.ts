@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openBoardPage } from "./board-harness";
 import { expectLook, expectNoSideScroll, openSidebar } from "./harness";
+import { expectReadable } from "./contrast";
 
 test("Board Inbox waits for the dashboard across remount, decline and a fresh confirmation", async ({ page }) => {
   const sidebar = await page.context().newPage();
@@ -289,3 +290,19 @@ for (const [width, theme] of [[1400, "dark"], [1400, "light"], [800, "dark"]] as
     expect(errors).toEqual([]);
   });
 }
+
+test("Board badges, kind chips and the brief heading are readable in the light theme", async ({ page }) => {
+  await openBoardPage(page, { tab: "activity", feature: "activity", scenario: "board", theme: "light" });
+  await expectReadable(page.locator(".fb-project .badge"), "project badge");
+  await expectReadable(page.locator(".activity-kind"), "kind chip");
+  const row = page.locator(".activity-row").first();
+  for (const kind of ["command", "automation", "github", "team", "you", "jev"]) {
+    await row.evaluate((node, name) => { node.setAttribute("class", `activity-row activity-${name}`); }, kind);
+    await expectReadable(row.locator(".activity-kind"), `${kind} chip`);
+  }
+
+  await openBoardPage(page, { tab: "approvals", feature: "approvals", scenario: "approvals-loaded", theme: "light" });
+  const heading = page.locator(".approval-kind");
+  await expect(heading.filter({ hasText: "Brief to confirm" }).first()).toBeVisible();
+  await expectReadable(heading, "approval kind heading");
+});

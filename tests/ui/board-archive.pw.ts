@@ -432,3 +432,10 @@ test("Archive formats the note and expands or collapses a long preview", async (
   await page.getByRole("menuitem", { name: "Markdown summary" }).click();
   await expect(page.getByRole("textbox", { name: "Exported text" })).toHaveValue(note);
 });
+
+test("Archive list titles carry the full title as a tooltip", async ({ page }) => {
+  await openBoardPage(page, { tab: "archive", feature: "archive" });
+  const titles = page.locator(".ba-row-top b");
+  await expect(titles.first()).toBeVisible();
+  for (const title of await titles.all()) await expect(title).toHaveAttribute("title", (await title.textContent())!);
+});

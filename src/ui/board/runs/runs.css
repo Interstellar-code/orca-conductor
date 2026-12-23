@@ -3,6 +3,7 @@
 .board-runs > header h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .board-runs > header p { margin: 0; font-size: 12px; }
 .board-runs-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; min-height: 0; flex: 1; }
+.board-runs-layout.single { grid-template-columns: minmax(0, 1fr); }
 .board-runs-sidebar { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .board-runs-handoff { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted-fg); font-size: 12px; }
 .board-runs-handoff > button:not(.btn) { padding: 0; border: 0; background: none; color: var(--fg); font-weight: 700; cursor: pointer; }

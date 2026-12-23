@@ -367,8 +367,10 @@ for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const
           - button "Close"
           - heading "Planning"
           - button "See this team…"
-          - textbox "Team": plan-review
-          - textbox "Done when": Team lead decides
+          - term: Team
+          - definition: plan-review
+          - term: Done when
+          - definition: Team lead decides
           - heading "Items here now"
           - paragraph:
             - button "open run →"
@@ -419,3 +421,35 @@ for (const width of BOARD_WIDTHS) for (const theme of ["dark", "light"] as const
     });
   });
 }
+
+test("the view-mode panel is plain text and open run opens the run", async ({ page }) => {
+  // The fake host's Runs list has no row for the flow fixture's run, so add one: the click must select exactly it.
+  await page.addInitScript(() => {
+    let bridge: typeof window.orca;
+    Object.defineProperty(window, "orca", { configurable: true, get: () => bridge, set(value) {
+      bridge = value;
+      const request = value.plugin.request.bind(value.plugin);
+      value.plugin.request = async (name: string, input: unknown) => {
+        const result = await request(name, input);
+        return name === "api.boardRuns"
+          ? [...result as object[], { ...(result as object[])[1], id: "run-plan", title: "Planning run from the flow" }]
+          : result;
+      };
+    } });
+  });
+  await openBoardPage(page, { tab: "workstreams", production: true });
+  const board = page.getByRole("region", { name: "Workstreams", exact: true });
+  const nodes = board.getByRole("group", { name: "Workstream flow" }).getByRole("application").getByRole("button");
+  const panel = board.locator(".wf-panel");
+  await expect(nodes.first()).toBeVisible();
+  for (const node of await nodes.all()) {
+    await node.press("Enter");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("textbox")).toHaveCount(0);
+  }
+  await board.getByRole("complementary", { name: "Running now" }).getByRole("button", { name: /Planning/ }).click();
+  await expect(panel.getByRole("definition").first()).toHaveText("plan-review");
+  const link = panel.getByRole("button", { name: "open run →" });
+  await expect(link).toHaveClass(/inline-link/);
+  await link.click();
+  await expect(page.getByRole("button", { name: /Planning run from the flow/ })).toHaveAttribute("aria-current", "true");});
