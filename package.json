@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.15.2",
   "type": "module",
-  "description": "Agent teams for Orca: a lead agent that runs a request as a team (intake, shared task board, mailbox, plan approval, file claims) or by delegation, with members on their own agents and models, a live data-flow dashboard and a visual team editor.",
+  "description": "Run a request with a team of coding agents. A lead agrees a brief with you; members share a task board and claim files, or work alone and report back. Each role runs its own agent CLI and model. Includes a live run report, a team editor and, on macOS, a factory with approval gates.",
   "license": "MIT",
   "scripts": {
     "build": "node build.mjs",

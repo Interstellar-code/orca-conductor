@@ -69,7 +69,8 @@ export const ROUTES: {
 
 /** Every command the Install page shows, in order. One entry per code block. */
 export const INSTALL_COMMANDS: string[] = [
-  "orca plugin install https://github.com/Interstellar-code/orca-conductor",
+  "orca plugin install Interstellar-code/orca-conductor@install",
+  "orca plugin update interstellar-code.conductor",
   "orca-conductor projects",
   "cd ~/code/app\norca-conductor workstreams install development\norca-conductor workstreams check development",
   'cd ~/code/app\norca-conductor intake add "Export reports to CSV" --kind feature\norca-conductor intake pending',

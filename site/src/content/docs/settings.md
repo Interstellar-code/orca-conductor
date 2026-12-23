@@ -103,7 +103,7 @@ Merge and release, and one item per worktree, are always on. See [Limits and ale
 | `stuck` | Stuck or out of credits | `escalate` |
 | `plan`, `review`, `order` | Plan advice, Review verdict, Approvals order | none |
 
-The file also accepts `mode` (`off`, `advise` or `decide`) and `threshold` (0 to 1) on a point, except `inject` and `order`. They have no effect in this version.
+The file also accepts `mode` (`off`, `advise` or `decide`) and `threshold` (0 to 1) on a point, except `inject` and `order`. They apply when [Jev](#jev) is enabled with a model and connected. `mode` defaults to `decide`, and `plan` and `review` only advise unless `off`. With `decide`, Jev's answer is applied only when its score reaches `threshold` (default 0.85); a lower score uses the fallback. With `advise`, Jev's answer is never applied: the point's fallback applies. In a command check, that means a result Jev only advises on follows the `cmdcheck` fallback (by default it goes to you), whatever the exit code. A definite rule wins over Jev. Jev decisions have not been checked in an installed Orca.
 
 ### commands
 
@@ -119,7 +119,7 @@ A list of named commands. Ids are unique. See [Workstreams](/docs/workstreams/) 
 | `resultFile` | boolean | true or false | false |
 | `judge` | text | `exit`, `exit-then-jev`, `jev` | `exit` |
 
-The script runs as typed in a new POSIX `sh` terminal on this Mac. A failing line does not necessarily stop the next. For `judge`, only `exit` has an effect in this version. `resultFile` works only on a host that can verify result files, which installed Orca versions cannot today. A command cannot be removed while a workstream step, exit check or role start still uses it, and narrowing its scope is refused if a use would fall outside it.
+The script runs as typed in a new POSIX `sh` terminal on this Mac. A failing line does not necessarily stop the next. `judge` says who reads a check's result: `exit` uses the exit code, `exit-then-jev` asks Jev only after a non-zero exit or a timeout, and `jev` asks it for every result. Without Jev connected and the `cmdcheck` point on, the exit code decides. When Jev is asked and its answer is not applied (`advise`, a low score or no answer), the `cmdcheck` fallback applies (by default it goes to you), whatever the exit code. `resultFile` works only on a host that can verify result files, which installed Orca versions cannot today. A command cannot be removed while a workstream step, exit check or role start still uses it, and narrowing its scope is refused if a use would fall outside it.
 
 ### agents, fallbacks and onLimit
 
@@ -175,8 +175,30 @@ An agent id is lower case letters, digits, dots, hyphens and underscores. A chai
 | `archive.keepAtLeast` | integer | 50 to 2000 | 200 |
 | `archive.evidence` | text | `"30"`, `"90"`, `"keep"` | `"keep"` when absent |
 
-When `keepDays` is set, archived runs older than that many days can be removed, never below `keepAtLeast` runs, and never the archived runs of an open item. A null `keepDays` removes nothing. `evidence` has no effect in this version.
+When `keepDays` is set, archived runs older than that many days can be removed, never below `keepAtLeast` runs, and never the archived runs of an open item. A null `keepDays` removes nothing. `evidence` is how long UI check screenshots and recordings are kept: with `"30"` or `"90"`, a nightly clean-up deletes them for runs that closed more than that many days ago and no longer wait for a UI check. `"keep"` keeps them with the run, and removing a run removes its evidence. This has not been checked in an installed Orca.
 
-### Reserved: uitest and jev
+### uitest
 
-The file accepts a `uitest` section (app address and start command, readiness wait of 10 to 300 seconds with 60 as the default, up to 8 testers, screenshot and recording choices) and a `jev` section (`enabled` and a `model`). Both are stored as written and have no effect in this version.
+Settings for UI testing: a role with UI testing on tries the app, adds evidence, and its testing task then waits for a UI check. UI testing and evidence have not been checked in an installed Orca.
+
+| Key | Type | Allowed | Default |
+| --- | --- | --- | --- |
+| `uitest.app.address` | text | An `http` or `https` address, up to 200 characters | empty |
+| `uitest.app.start` | text | The id of a command for the whole factory, or empty | empty |
+| `uitest.app.waitSeconds` | integer | 10 to 300 | 60 |
+| `uitest.testers` | list | Up to 8 of `id`, `kind` (`orca`, `skill`, `mcp`, `command`) and `on` | empty |
+| `uitest.evidence.screenshots` | text | `steps`, `failures`, `end` | `steps` |
+| `uitest.evidence.recording` | boolean | true or false | false |
+| `uitest.evidence.onApproval` | boolean | true or false; show screenshots on the approval card | true |
+| `uitest.evidence.jevReads` | boolean | false only | false |
+
+The two built-in testers, `orca-browser` and `orca-computer`, are offered unless an entry turns one off. A `command` tester's `id` is the id of a command for the whole factory.
+
+### jev
+
+Jev is an optional decision model from TypeSafe. It is off by default. The key goes in the macOS Keychain, not in this file. The connection has not been checked against the real provider in an installed Orca.
+
+| Key | Type | Allowed | Default |
+| --- | --- | --- | --- |
+| `jev.enabled` | boolean | true or false; true needs a model | false |
+| `jev.model` | text | A model name; `rules` keeps Jev off | none |
