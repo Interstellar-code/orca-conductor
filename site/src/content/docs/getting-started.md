@@ -15,15 +15,21 @@ order: 1
 6. macOS for the software factory. Teams work without it.
 7. Optional: the GitHub CLI `gh`, installed and signed in with `gh auth login`, if you want labelled GitHub issues to enter the factory.
 
+## Before you start
+
+1. Agent CLIs. The first run below uses the Bug fix team preset: a Codex lead and fixer, a Claude reviewer (`claude-fable-5-2` at effort `max`) and a Gemini tester. Other presets use other models; [Teams](/docs/teams/#agents-and-models-in-each-preset) lists them all.
+2. Skills and tools. Conductor ships none. The `development` flow names `codegraph` and `orca-cli`, the `support` flow names `codegraph`, `orca-cli` and `impeccable`, and the `docs` flow names `codegraph`. All are not shipped with Conductor. See [Workstreams](/docs/workstreams/#the-included-workstreams) for what happens when one is missing, and [Teams](/docs/teams/#skills-the-presets-name) for the skills that preset instructions name, such as `orchestration` and `test-driven-development` (not shipped with Conductor either).
+3. Full access. Members that Conductor starts in a terminal do not ask before they run commands or edit files. Use a folder or worktree where that is acceptable.
+
 ## Install the plugin
 
-Install from the Git address, or open Orca, Settings, Plugins and install from the same address.
+Install the released plugin with Orca's command line:
 
 ```sh
-orca plugin install https://github.com/Interstellar-code/orca-conductor
+orca plugin install Interstellar-code/orca-conductor@install
 ```
 
-Review the plugin and enable it. It asks for workspace, agent, terminal, notification and storage access. The built files are part of the repository, so nothing needs building. To stay on one version, add `@<full commit id>` to the address.
+Review the plugin and enable it. It asks for workspace, agent, terminal, notification and storage access. The `install` branch holds the built plugin, so nothing needs building. To stay on one version, replace `@install` with `@<full commit id>` from that branch.
 
 What you should see: Conductor in the list of enabled plugins, and a Conductor icon in Orca's right sidebar.
 
