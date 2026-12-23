@@ -106,7 +106,7 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go, re
     <AgentTable agents={agents} settings={settings} draft={agentDraft} disabled={disabled} models={modelLists} limits={limits} roles={roles} now={now} />
     {capacity && typeof items === "number" && <p className="bs-note-box">
       {t("board.settings.agents.capacityNote", { items, total: capacity.agents.reduce((total, agent) => total + (agent.on ? agent.max ?? 0 : 0), 0) })}
-      {" "}<button type="button" className="btn sm bs-link" onClick={() => go({ tab: "settings", section: "capacity" })}>{t("board.settings.agents.capacityLink")}</button>
+      {" "}<button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "capacity" })}>{t("board.settings.agents.capacityLink")}</button>
     </p>}
     {teams.error && <ReadError retry={teams.retry}>{t("board.settings.agents.rolesUnknown")}</ReadError>}
     <ChainList settings={settings} draft={agentDraft} disabled={disabled} enabledModels={enabledModels} effectiveAgents={effectiveAgents}
@@ -126,7 +126,7 @@ export function Agents({ projectId, settings, decisions, draft, disabled, go, re
       <small>{rule?.mode === "decide"
         ? t("board.settings.decisions.agents", { threshold: thresholdText(rule.threshold) })
         : t("board.settings.agents.policyRule", { point: stuck.name, value: settingsPathEntry(stuckPath)!.valueText(stuck.fallback === "hold" ? "hold" : "escalate", stuckPath) })}</small>
-      <button type="button" className="btn sm" onClick={() => go({ tab: "settings", section: "decisions" })}>{t("board.settings.agents.decisionsLink")}</button>
+      <button type="button" className="btn sm ghost bs-link" onClick={() => go({ tab: "settings", section: "decisions" })}>{t("board.settings.agents.decisionsLink")}</button>
     </div>}
   </section>;
 }

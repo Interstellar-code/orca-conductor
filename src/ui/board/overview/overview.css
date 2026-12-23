@@ -29,9 +29,11 @@ button.overview-legend-item:focus-visible { outline: 2px solid var(--ring); outl
 .overview-skeleton span { height: 54px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--pop); }
 .overview-diagram-stage { position: relative; transform-origin: top left; font-size: 13px; }
 .overview-flow-svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
-.overview-edge { opacity: .5; }
-.overview-edge.is-live { opacity: .9; }
+/* Only the lines and dots are faint: the labels stay opaque so they can be read. */
+.overview-edge > :is(path, circle) { opacity: .5; }
+.overview-edge.is-live > :is(path, circle) { opacity: .9; }
 .overview-edge-label { fill: currentColor; stroke: var(--flow-canvas); stroke-width: 4px; paint-order: stroke; font-size: 13px; font-weight: 700; }
+.light .overview-edge .overview-edge-label { fill: color-mix(in srgb, currentColor 45%, black); }
 .overview-dot { filter: drop-shadow(0 0 3px currentColor); }
 .overview-dot-still { display: none; }
 @media (prefers-reduced-motion: reduce) { .overview-dot-moving { display: none; } .overview-dot-still { display: initial; } }
@@ -79,9 +81,13 @@ button.overview-node { cursor: pointer; }
 .overview-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .overview-direct-heading { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
 .overview-direct-card .overview-team-heading strong { min-width: 0; }
-.light .overview-direct-card.overview-team-working .overview-state { color: #3448a3; }
-.light .overview-direct-card.overview-team-waiting .overview-state { color: #075d6a; }
-.light .overview-direct-card.overview-team-needs .overview-state { color: #795000; }
+.light .overview-state { color: color-mix(in srgb, var(--flow-shared) 45%, black); }
+.light .overview-team-working .overview-state { color: #3448a3; }
+.light .overview-team-waiting .overview-state { color: #075d6a; }
+.light .overview-team-needs .overview-state { color: #795000; }
+.light .overview-team-limited .overview-state { color: color-mix(in srgb, var(--flow-limited) 45%, black); }
+.light .overview-team-escalated .overview-state { color: color-mix(in srgb, var(--flow-escalated) 45%, black); }
+.overview-empty-teams > .kit-banner { color: var(--fg); }
 .overview-direct-item { display: flex; gap: 8px; }
 .overview-direct-item span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-direct-item span + span { flex: none; }

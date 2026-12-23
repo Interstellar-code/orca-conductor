@@ -36,6 +36,10 @@
 html.light { color-scheme: light; --ok: #18794e; --warn: #ad5700; --bad: #cd2b31; --c-limit-ink: color-mix(in srgb, var(--c-brief) 50%, var(--fg)); }
 html.light { --jev-ink: color-mix(in srgb, var(--c-brief) 35%, var(--fg)); }
 html.light .jev-advice .muted { color: color-mix(in srgb, var(--muted-fg) 75%, var(--fg)); }
+/* Light theme: tone ink on a tone tint is too faint to read, so it is mixed with the text colour. */
+html.light :where(.badge) { color: color-mix(in srgb, var(--tone, var(--muted-fg)) 45%, var(--fg)); }
+.approval-kind { color: var(--tone); }
+html.light .approval-kind { color: color-mix(in srgb, var(--tone) 45%, var(--fg)); }
 .jev-advice .badge { color: var(--jev-ink); }
 html.dark .jev-advice .badge { color: color-mix(in srgb, var(--jev-ink) 70%, var(--fg)); }
 html.dark { color-scheme: dark; }

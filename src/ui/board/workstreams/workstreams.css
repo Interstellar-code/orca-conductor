@@ -33,6 +33,9 @@
 .wf-close { float: right; }
 .wf-panel label { display: block; margin: 12px 0; }
 .wf-panel input[readonly] { display: block; width: 100%; }
+.wf-fact { margin: 12px 0; }
+.wf-fact dt { color: var(--muted-fg); font-size: 11.5px; }
+.wf-fact dd { margin: 2px 0 0; }
 .wf-problems { padding: 10px; margin-bottom: 10px; border: 1px solid var(--c-plans); }
 .wf-canvas { position: relative; width: 100%; height: 540px; background: radial-gradient(var(--border) 1px, transparent 1px); background-size: 16px 16px; }
 .wf-canvas-hint { position: absolute; inset: auto 16px 16px; width: fit-content; max-width: calc(100% - 190px); margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--fg); background: var(--card); pointer-events: none; }

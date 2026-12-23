@@ -48,7 +48,7 @@ function Header({ card, now }: { card: Card; now: number }) {
   return <span className="row">
     <span className="tile" style={{ "--tone": tone } as CSSProperties}><Icon name={icon} /></span>
     <span className="grow tiny muted">
-      <strong style={{ color: tone }}>{t(`approvals.kinds.${card.kind}`)}</strong>
+      <strong className="approval-kind" style={{ "--tone": tone } as CSSProperties}>{t(`approvals.kinds.${card.kind}`)}</strong>
       {card.where.text && <> · {card.where.text}</>}
     </span>
     <span className="tiny muted" style={{ whiteSpace: "nowrap" }}>{t("approvals.cardAge", { age: durationText(waitingMs(card, now)) })}</span>

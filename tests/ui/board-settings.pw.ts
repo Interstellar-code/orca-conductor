@@ -321,3 +321,17 @@ test("Skills explains the stage stop and its default setting", async ({ page }) 
     .toHaveText("Stop the item (recommended)");
   await expect(page.locator("body")).not.toContainText(/ubuntu|\bhosts\b|\bjev\b/i, { useInnerText: true });
 });
+
+test("Decisions has its header tile and both cross-links are link style", async ({ page }) => {
+  await openBoardPage(page, { tab: "settings", feature: "settings" });
+  await sections(page).getByRole("button", { name: "Decisions", exact: true }).click();
+  const decisions = page.getByRole("region", { name: "Decisions", exact: true });
+  await expect(decisions.locator(".bs-section-head > span svg")).toBeVisible();
+  const agentsLink = decisions.getByRole("button", { name: "Settings › Agents →", exact: true });
+  await expect(agentsLink).toHaveClass(/btn sm ghost bs-link/);
+  await agentsLink.click();
+  const decisionsLink = page.locator(".bs-agents").getByRole("button", { name: "Settings › Decisions →", exact: true });
+  await expect(decisionsLink).toHaveClass(/btn sm ghost bs-link/);
+  await decisionsLink.click();
+  await expect(decisions).toBeVisible();
+});

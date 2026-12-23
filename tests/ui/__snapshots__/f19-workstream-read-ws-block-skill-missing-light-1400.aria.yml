@@ -3,11 +3,11 @@
   - text: Team stage 2
   - heading "Build" [level=3]
   - button "See this team…"
-  - text: Team
-  - textbox "Team": plan-build
+  - term: Team
+  - definition: plan-build
   - paragraph: missing-stage-skill is not installed on this Mac for Claude and Codex.
-  - text: Done when
-  - textbox "Done when": Team lead decides
+  - term: Done when
+  - definition: Team lead decides
   - heading "Items here now" [level=4]
   - strong: /#\d+ Build feature/
   - paragraph:

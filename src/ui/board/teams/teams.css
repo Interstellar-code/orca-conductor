@@ -34,7 +34,7 @@
 
 /* Presets: an uppercase heading with its hint, then one compact row each, two per line when wide. */
 .tm-presets-heading { margin: 4px 0 0; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-fg); }
-.tm-presets-heading small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.tm-presets-heading small { font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 .tm-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tm-preset { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .tm-preset-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

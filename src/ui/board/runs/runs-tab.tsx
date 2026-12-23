@@ -61,7 +61,7 @@ export function RunsTab({ scope, route, go, refreshKey, viewState, setViewState,
     <header><h2>{t("board.tabs.runs")}</h2><p className="muted">{t("board.runs.description")}{" "}
       {hasTab("archive") ? <button type="button" className="r-link" onClick={() => go({ tab: "archive" }, { from: "runs" })}>{t("board.runs.olderInArchive")}</button> : t("board.runs.olderInArchive")}.
     </p></header>
-    <div className="board-runs-layout">
+    <div className={`board-runs-layout${rows && (selected || rows.length > 0) ? "" : " single"}`}>
       <div className="board-runs-sidebar">
         <div className="board-runs-handoff">{t("board.runs.unavailable")}{" "}<button type="button" disabled={openingSidebar} onClick={() => void openSidebar()}>{t("board.approvals.openPanel")}</button>{" "}{t("board.runs.toAct")}
           {review && <Button size="sm" disabled={openingSidebar} onClick={() => void openSidebar(review)}>{t("board.runs.reviewStop")}</Button>}

@@ -19,6 +19,11 @@ type OpenDraft = WorkstreamDraft & { recovered?: boolean; initialProblems?: bool
 const text = (key: string, vars?: Record<string, string | number>) => t(`board.workstreams.${key}`, vars);
 const glowStates = ["working", "waiting", "needs", "escalated"] as const;
 
+/** A value the view-mode panel shows but cannot change: plain text, not an input. */
+function Fact({ label, value }: { label: string; value: string }) {
+  return <dl className="wf-fact"><dt>{label}</dt><dd>{value}</dd></dl>;
+}
+
 function WaitingRail({ title, rows, error = false }: { title: string; rows: readonly WaitingRow[]; error?: boolean }) {
   if (!error && !rows.length) return null;
   return <section className="wf-waiting" aria-label={title}>
@@ -234,17 +239,17 @@ function WorkstreamsProject({ projectId, state, route, ...props }: Omit<Props, "
             </div>
           </aside>} inspector={block && <aside className="wf-panel" aria-label={block.title}><button type="button" className="wf-close btn sm icon ghost" aria-label={text("close")} onClick={() => update({ block: "" })}>×</button><small>{block.kind === "team" ? text("teamStage", { stage: model.stageOf[block.id] ?? "" }) : block.kind}</small><h3>{block.title}</h3>
             {block.kind === "team" && <button className="btn sm" ref={teamTrigger} type="button" onClick={() => setTeamName(block.team)}>{text("seeTeam")}</button>}
-            {block.kind === "start" && <label>Where items come from<input className="input" readOnly value={block.sub} /></label>}
-            {block.kind === "team" && <><label>Team<input className="input" readOnly value={block.team} /></label>
+            {block.kind === "start" && <Fact label="Where items come from" value={block.sub} />}
+            {block.kind === "team" && <><Fact label="Team" value={block.team} />
               <StageSkillWarnings warnings={model.nodes.find(node => node.id === block.id)?.skillWarnings} />
-              <label>{text("doneWhen")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></label></>}
-            {block.kind === "decision" && <><label>Question<input className="input" readOnly value={block.question} /></label><label>Decision point<input className="input" readOnly value={block.point ?? ""} /></label><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
-            {block.kind === "command" && <label>{text("command")}<input className="input" readOnly value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} /></label>}
+              <Fact label={text("doneWhen")} value={model.nodes.find((node) => node.id === block.id)?.lines[1] ?? ""} /></>}
+            {block.kind === "decision" && <><Fact label="Question" value={block.question} /><Fact label="Decision point" value={block.point ?? ""} /><p>{model.nodes.find((node) => node.id === block.id)?.lines[1]}</p></>}
+            {block.kind === "command" && <Fact label={text("command")} value={model.nodes.find((node) => node.id === block.id)?.lines[0] ?? ""} />}
             {block.kind === "end" && <p>{block.sub}</p>}
             {block.kind === "gate" && <><p>{text("escalateAfter")}: {block.timeoutHours % 24 === 0 ? text("day", { count: block.timeoutHours / 24 }) : text("hours", { count: block.timeoutHours })}</p><GateNotify go={props.go} /></>}
             {block.kind === "command" && <p>{text("whatItDoes")}: {text(block.mode === "run" ? "runThenContinue" : "checkYesNo")}</p>}
             {value?.settingsError && <p role="alert">{text("commandsError", { message: value.settingsError })}</p>}
-            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p>{item.state === "waiting" && handoffs.has(item.itemId) && <p className="wf-wait-reason"><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {handoffs.get(item.itemId)}</p>}</div>)}{props.panelFooter}</aside>} />
+            <h4>{text("itemsHere")}</h4>{model.items.filter((item) => item.blockId === block.id).map((item) => <div key={item.itemId}><strong>{item.title}</strong><p>{item.meta}{item.go && props.hasTab(item.go.to === "run" ? "runs" : "approvals") && <> · <button type="button" className="btn inline-link" onClick={() => item.go && props.go(item.go.to === "run" ? { tab: "runs", run: item.go.id } : { tab: "approvals", card: item.go.id, projectId }, { from: "workstreams" })}>{text(item.go.to === "run" ? "openRun" : "openApproval")}</button></>}</p>{item.state === "waiting" && handoffs.has(item.itemId) && <p className="wf-wait-reason"><span aria-hidden="true">{ITEM_STATE_ICONS.waiting}</span> {handoffs.get(item.itemId)}</p>}</div>)}{props.panelFooter}</aside>} />
       </>}
     {teamName && <dialog ref={modal} className="wf-modal-backdrop" aria-modal="true" aria-label={teamName}
       onCancel={(event) => { event.preventDefault(); closeTeam(); }}

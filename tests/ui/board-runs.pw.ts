@@ -397,3 +397,32 @@ test("Runs loading and missing selection are distinct", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Run report" })).toContainText("This run is no longer available.");
   expect(await page.evaluate(() => window.__boardRequests.some(({ name, input }) => name === "api.boardRunDetail" && !!input && typeof input === "object" && "runId" in input && input.runId === "missing"))).toBe(false);
 });
+
+for (const [scenario, message] of [["runs-empty", "board-runs-empty"], ["runs-error", "board-runs-error"]] as const) {
+  test(`${scenario} message spans the tab`, async ({ page }) => {
+    await openBoardPage(page, { tab: "runs", feature: "runs", scenario });
+    const layout = (await page.locator(".board-runs-layout").boundingBox())!;
+    const box = (await page.locator(`.${message}`).boundingBox())!;
+    expect(box.width).toBeGreaterThan(layout.width - 2);
+    await expect(page.getByRole("region", { name: "Run report" })).toHaveCount(0);
+  });
+}
+
+test("runs-loading message spans the tab", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-loading" });
+  await expect(page.getByRole("status").filter({ hasText: "Loading runs" })).toBeVisible();
+  const layout = page.locator(".board-runs-layout");
+  await expect(layout).toHaveClass(/\bsingle\b/);
+  const box = (await page.locator(".board-runs-sidebar").boundingBox())!;
+  expect(box.width).toBeGreaterThan((await layout.boundingBox())!.width - 2);
+});
+
+test("a filtered-empty Runs list keeps its two columns", async ({ page }) => {
+  await openBoardPage(page, { tab: "runs", feature: "runs", scenario: "runs-filtered-empty" });
+  await page.getByRole("button", { name: "Working 0" }).click();
+  await expect(page.locator(".board-runs-empty")).toHaveText("No runs match this filter.");
+  await expect(page.locator(".board-runs-layout")).not.toHaveClass(/\bsingle\b/);
+  const list = (await page.locator(".board-runs-sidebar").boundingBox())!;
+  const report = (await page.getByRole("region", { name: "Run report" }).boundingBox())!;
+  expect(report.x).toBeGreaterThan(list.x + list.width);
+});
