@@ -214,6 +214,7 @@
   };
   const closedSidebarLeads = new Map();
   const closedRun = (run, endedAt) => ({ ...run, status: "closed", updatedAt: endedAt, endedAt, endReason: "lead-closed", outcome: "done", outcomeBy: "plugin" });
+  window.__endSidebarLead = (terminalId) => { endedLeads.add(terminalId); changed(); };
   window.__closeSidebarLead = (terminalId) => {
     const endedAt = new Date().toISOString();
     closedSidebarLeads.set(terminalId, endedAt);
@@ -686,6 +687,7 @@
   const reviewListeners = new Map();
   if (params.get("review") === "inbox") window.__wakeInboxReview = () => reviewListeners.get("inbox-review-changed")?.();
   let stopReviewPending = params.get("review") === "stop";
+  window.__openStopReview = () => reviewListeners.get("stop-review")?.({ runId: otherRow.id, title: otherRow.title, project: "support", worktreePath: otherRow.projectPath });
   if (workstreamReview) window.__wakeWorkstreamReview = () => reviewListeners.get("workstream-review-changed")?.();
   window.__settingsEvent = (event, value) => reviewListeners.get(event)?.(value);
   if (params.get("review") === "factory") window.__wakeBulkFactory = () => reviewListeners.get("bulk-factory-review-changed")?.();
@@ -1102,6 +1104,7 @@
           }
           if (name === "api.confirmBrief") { confirmed = true; changed(); return { ok: true, notified: true }; }
           if (name === "api.setMode") { modes.set(input.terminalId, input.mode); changed(); return { ok: true }; }
+          if (name === "api.endSession" && params.get("end") === "error") throw new Error("Could not forget the session.");
           if (name === "api.endSession") { endedLeads.add(input.terminalId); changed(); return { ok: true }; }
           if (name === "api.stopRun") {
             sidebarActions.push({ name, input });
@@ -1262,6 +1265,11 @@
             plannerFocusFails = false;
             throw new Error("Terminal unavailable.");
           }
+          if (window.__holdNextFocus) {
+            window.__holdNextFocus = false;
+            return new Promise((_, reject) => { window.__failHeldFocus = (reason) => reject(new Error(reason)); });
+          }
+          if (window.__focusError) throw new Error(window.__focusError);
           window.__focused.push(input.terminalId);
           return { ok: true };
         }
@@ -1282,7 +1290,10 @@
     },
     document: {
       get: async () => ({ version: 1, readOnly: false, content: { kind: "text", text: params.get("doc") ?? JSON.stringify({ agentTeamRun: runId, note: "Opens the Conductor run report." }) } }),
-      onDidChange: () => ({ dispose() {} }),
+      onDidChange: (listener) => {
+        window.__openRunDocument = (id) => listener({ version: 2, readOnly: false, content: { kind: "text", text: JSON.stringify({ agentTeamRun: id }) } });
+        return { dispose() {} };
+      },
       applyEdit: async () => { throw new Error("the run report must not edit its document"); },
     },
   });

@@ -59,8 +59,8 @@
       - text: Tasks 2 in progress · 1 to do · 2 done
       - progressbar "Tasks"
       - button "Open full report"
-      - button "End"
-      - text: Forgets the session; agents keep running.
+      - button "Stop tracking"
+      - text: Agents keep running.
     - region "Active runs":
       - heading "Active runs" [level=2]
       - alert:

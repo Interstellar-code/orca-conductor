@@ -108,7 +108,7 @@ export function RunsTab({ scope, state, refresh, hint, hintId, consumeHint, visi
               {localLeads.map((entry) => <option key={entry.terminalId} value={entry.terminalId}>{entry.run?.title ?? entry.teamTitle}</option>)}
             </select>
           </Field> : null}
-          {lead ? <PinnedRun key={lead.terminalId} lead={lead} refresh={refresh} onEnd={() => setPin(null)}
+          {lead ? <PinnedRun key={lead.terminalId} lead={lead} visible={visible} refresh={refresh} onEnd={() => setPin(null)}
             stopEnabled={visible && scope.ready && inWorkspace(focused, lead)} stopRetained={!!stopPin} onStop={() => setStopPin(lead)} />
             : <Empty icon="users">{t(pinValid ? "runs.locating" : "runs.pinned.empty")}</Empty>}
         </section>

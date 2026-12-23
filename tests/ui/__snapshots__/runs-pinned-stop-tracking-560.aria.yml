@@ -1,0 +1,5 @@
+- dialog "Stop tracking this run?":
+  - heading "Stop tracking this run?" [level=3]
+  - paragraph: The agents keep running in their terminals. Conductor stops showing their progress and will not tell you when they need you.
+  - button "Cancel"
+  - button "Stop tracking"

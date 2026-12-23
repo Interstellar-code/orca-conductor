@@ -636,6 +636,8 @@ export const STRINGS = {
   },
   "report": {
    "title": "Run report",
+   "focusFailed": "Could not open the terminal: {{reason}}",
+   "focusDismiss": "Dismiss",
    "planSignals": {
     "title": "Plan and signals",
     "provenance": "Plan provenance",
@@ -796,8 +798,11 @@ export const STRINGS = {
     "reportFailed": "Could not open the run report.",
     "tasks": "Tasks",
     "taskCounts": "{{doing}} in progress · {{todo}} to do · {{done}} done",
-    "end": "End",
-    "endHint": "Forgets the session; agents keep running."
+    "end": "Stop tracking",
+    "endHint": "Agents keep running.",
+    "endConfirmTitle": "Stop tracking this run?",
+    "endConfirmText": "The agents keep running in their terminals. Conductor stops showing their progress and will not tell you when they need you.",
+    "endCancel": "Cancel"
    },
    "stop": {
     "button": "Stop",
