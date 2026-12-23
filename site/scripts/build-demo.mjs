@@ -1,7 +1,7 @@
 // Builds the two demo screens into public/demo-app/ from the plugin's own pages and sample data.
 // Reads src/, dev/, dist/panel.html and tests/fixtures/; writes only inside site/.
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -48,6 +48,11 @@ await build({ entryPoints: [`${repo}dev/make-fixtures.ts`], outfile: fixtures, b
 node(fixtures);
 await copyFile(`${work}fixtures.js`, `${out}fixtures.js`);
 await copyFile(`${repo}dev/fake-orca.js`, `${out}fake-orca.js`);
+// fake-orca.js also reads these sample-data globals. Same bundles as dev/build-harness.mjs.
+for (const [entry, globalName] of [["fake-board-evidence.js", "evidenceHarness"], ["fake-board-jev.js", "jevHarness"]]) {
+  const { outputFiles } = await build({ entryPoints: [`${repo}dev/${entry}`], bundle: true, write: false, format: "iife", globalName, target: "es2022", logLevel: "warning" });
+  await appendFile(`${out}fixtures.js`, `\n${outputFiles[0].text}`);
+}
 
 // The sample data is dated; the pages' clock starts there so "ago" texts stay sensible. Same as dev/demo.mjs.
 const clock = inline(`{const R=Date,d=R.parse("2026-12-08T17:00:00Z")-R.now();window.Date=class extends R{constructor(...a){a.length?super(...a):super(R.now()+d)}static now(){return R.now()+d}}}`);

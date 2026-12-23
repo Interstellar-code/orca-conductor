@@ -15,7 +15,11 @@ export const ALLOWED = {
   sidebar: {
     // Reads
     ...names("state", "boardProjects", "boardRuns", "runs", "factorySummary", "factoryStatus", "workstreams", "events",
-      "approvals", "pendingGrants", "boardTakenOver", "intakeStatus", "intakePending", "teamFiles", "stopReady"),
+      "approvals", "pendingGrants", "boardTakenOver", "intakeStatus", "intakePending", "teamFiles", "stopReady",
+      "boardInboxItems", "decisions", "evidenceCapabilities", "evidenceImage"),
+    // Two reads that are not quite pure in the plugin; here the sample data alone answers them.
+    // readJevSetupHint posts "jev-setup" and clears the hint; jevStatus creates empty Jev state files when missing.
+    ...names("readJevSetupHint", "jevStatus"),
     // Without input these ask whether something waits for review; with input they would send it.
     "api.settingsReview": empty,
     "api.workstreamReview": empty,
@@ -35,7 +39,9 @@ export const ALLOWED = {
       "workstreamImpact", "boardTeams", "boardTeamRead", "capabilityCatalog", "installedAgents", "agentModels", "commands",
       "boardRuns", "boardRunDetail", "runCommandStatus", "canReviewStop", "boardActivity", "runs", "digest",
       "archiveRuns", "archiveDetail", "fallbackChains", "notifications", "digestRows", "intakeAutomations", "routing",
-      "archiveRetention", "uitest"),
+      "archiveRetention", "uitest", "boardInboxItems", "decisions", "runEvidence", "evidenceImage"),
+    // As in the sidebar: in the plugin this may create empty Jev state files.
+    ...names("jevStatus"),
     "api.boardInbox": action("checkAdd", "checkSend"),
     // View choices; the drawing is kept only in this page
     ...names("panelScope", "boardOverviewTip"),

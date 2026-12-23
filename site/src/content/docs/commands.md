@@ -102,7 +102,7 @@ orca-conductor approvals undo
 ```
 
 1. `approvals` and `approvals show` only read. All the others are owner commands.
-2. `--filter` changes which cards are shown, not the counts. `plans` includes briefs, gates, decisions and routes. `escalations` includes escalation cards. `ui` shows UI check cards, which this version does not create. `--limit` is 1 to 200.
+2. `--filter` changes which cards are shown, not the counts. `plans` includes briefs, gates, decisions and routes. `escalations` includes escalation cards. `ui` shows UI check cards: a finished testing task that waits for your check. UI checks have not been checked in an installed Orca. `--limit` is 1 to 200.
 3. Without `--project` or `--all-projects`, the command uses the project of the current directory, or all projects if it cannot find one. Do not give both.
 4. `--revision` works on every card action except `undo` and requires the revision that `show` printed. Put all options after the action word.
 5. `send-back` needs a note, and works only on a gate with a changes link. `--note -` prompts for it.

@@ -60,7 +60,7 @@ The TypeSafe key belongs in the macOS Keychain, not in `.conductor/factory.json`
 
 ### Jev at the decision points
 
-A definite rule wins. If the rule cannot decide, the worker can ask a connected Jev to choose from the options it supplies. In **Decide**, it applies a valid answer only when the score meets or exceeds **Sure at**. A lower score keeps the answer, score and note as advice and uses the existing fallback. **Advise** never changes the outcome. Missing input, an invalid reply or a provider failure uses the existing fallback. With Jev off, disconnected, set to the `rules` model, or disabled for the point, the factory behaves as it did in M5 for that point without asking TypeSafe.
+A definite rule wins. If the rule cannot decide, the worker can ask a connected Jev to choose from the options it supplies. In **Decide**, it applies a valid answer only when the score meets or exceeds **Sure at**. A lower score keeps the answer, score and note as advice and uses the existing fallback. With **Advise**, Jev's answer is never applied: the point's fallback applies. In a command check, that means a result Jev only advises on follows the Command check fallback (by default it goes to you), whatever the exit code. Missing input, an invalid reply or a provider failure uses the existing fallback. With Jev off, disconnected, set to the `rules` model, or disabled for the point, the factory behaves as it did in M5 for that point without asking TypeSafe.
 
 | Point | When Jev can help |
 | --- | --- |

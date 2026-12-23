@@ -13,6 +13,7 @@ const screens = ["sidebar", "board"];
 const READS = {
   sidebar: ["state", "boardProjects", "boardRuns", "runs", "factorySummary", "factoryStatus", "workstreams", "events",
     "approvals", "pendingGrants", "boardTakenOver", "intakeStatus", "intakePending", "teamFiles", "stopReady",
+    "boardInboxItems", "decisions", "evidenceCapabilities", "evidenceImage", "readJevSetupHint", "jevStatus",
     "approveCard", "sendBackCard", "undoLast", "panelScope"],
   board: ["state", "boardProjects", "boardRoute", "factorySummary", "factoryStatus", "factorySettings", "capacity", "limits",
     "bulkFactoryBusy", "boardOverview", "intakeStatus", "intakePending", "intakeIssues", "routeTargets", "boardGithubUrl",
@@ -20,7 +21,7 @@ const READS = {
     "workstreamImpact", "boardTeams", "boardTeamRead", "capabilityCatalog", "installedAgents", "agentModels", "commands",
     "boardRuns", "boardRunDetail", "runCommandStatus", "canReviewStop", "boardActivity", "runs", "digest",
     "archiveRuns", "archiveDetail", "fallbackChains", "notifications", "digestRows", "intakeAutomations", "routing",
-    "archiveRetention", "uitest", "panelScope", "boardOverviewTip"],
+    "archiveRetention", "uitest", "boardInboxItems", "decisions", "runEvidence", "evidenceImage", "jevStatus", "panelScope", "boardOverviewTip"],
 };
 const BY_INPUT = {
   sidebar: ["settingsReview", "workstreamReview", "inboxReview", "bulkFactoryReview", "pendingCommandRun"],

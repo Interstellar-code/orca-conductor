@@ -163,6 +163,19 @@ test.describe("copy buttons", () => {
     expect(await page.evaluate(() => getSelection()?.toString())).toBe(INSTALL_COMMANDS[0]);
   });
 
+  for (const path of ["install/", "docs/getting-started/"]) {
+    test("Copy does not lie over a long command on " + path, async ({ page }) => {
+      await page.goto(BASE + path);
+      const block = page.locator("[data-code]").first();
+      const pre = block.locator("pre");
+      await pre.evaluate((node) => { node.textContent = "orca plugin install " + "a-long-word-".repeat(30); });
+      expect(await pre.evaluate((node) => node.scrollWidth > node.clientWidth), "the command is long enough to scroll").toBe(true);
+      const code = (await pre.boundingBox())!;
+      const button = (await block.locator("[data-copy]").boundingBox())!;
+      expect(button.x).toBeGreaterThanOrEqual(code.x + code.width);
+    });
+  }
+
   test("a docs page copies its commands too", async ({ browser }) => {
     const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();

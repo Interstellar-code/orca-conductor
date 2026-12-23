@@ -5,7 +5,7 @@ import { INSTALL_COMMANDS } from "../data/facts";
 import PageLayout from "../layouts/PageLayout.astro";
 
 const page = (await getEntry("pages", "install"))!.data;
-const [plugin, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
+const [plugin, update, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
 ---
 
 <PageLayout
@@ -27,6 +27,8 @@ const [plugin, projects, workstreams, firstItem, team] = INSTALL_COMMANDS;
     <h2 id="install-add-the-plugin">Add the plugin</h2>
     <p class="sub">Review it in Orca's settings and enable it. It asks for workspace, agent, terminal, notification and storage access.</p>
     <CodeBlock code={plugin} label="the plugin install command" />
+    <p class="sub more">Later, update the installed plugin with this command:</p>
+    <CodeBlock code={update} label="the plugin update command" />
   </section>
 
   <section>
