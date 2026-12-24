@@ -204,6 +204,10 @@ export function createOverviewApi(deps: OverviewDeps) {
           loggedUnattributed.add(key);
         }
       }
+      // A sweep that found nothing has a saved time but no event; the arrow still shows that it ran.
+      const tick = classified.edges.find((e) => e.id === "tick")!;
+      const ran = automation.state === "ran" ? automation.lastRunAt : null;
+      if (ran && compareTimestamps(ran, since) >= 0 && (!tick.lastAt || compareTimestamps(ran, tick.lastAt) > 0)) tick.lastAt = ran;
       base.edges = classified.edges;
       base.truncated = events.value.truncated;
       base.intake.github.today = classified.edges.find((e) => e.id === "intake-github")!.count;

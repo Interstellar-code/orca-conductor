@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
 
+### Fixed
+- Saves no longer collide because of a large history file. Adding a factory event read the whole month's file while holding the state lock; it now reads only what was added since the last event.
+- A scheduled intake sweep that finds nothing no longer writes a history event. The Board still shows when the last sweep ran.
+- A busy state lock no longer shows as "Intake sweep failed". Intake, work item and history saves wait up to two seconds for another save, and Settings says that the next sweep tries again.
+
 ## [0.15.4] - 2026-12-24
 ### Fixed
 - The Factory Board Inbox loads routes and duplicate checks again. The worker refused that request from the Board, and a test now compares the requests in the built Board with the worker's list ([#304](https://github.com/Interstellar-code/orca-conductor/pull/304)).

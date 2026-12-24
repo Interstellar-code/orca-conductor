@@ -12,6 +12,8 @@ import { isTimestamp } from "../shared/work-items";
 
 export const WORK_LOCK_ATTEMPTS = 5;
 export const WORK_LOCK_RETRY_MS = 20;
+/** For factory state that several saves share: wait out an ordinary save instead of failing. */
+export const SHARED_SAVE_WAIT_MS = 2_000;
 /**
  * Clock slack before a lock whose recorded pid is in use again counts as older than this system start. Accepted limit:
  * the start time comes from the wall clock, so a forward jump longer than the uptime during a hold would defeat it.

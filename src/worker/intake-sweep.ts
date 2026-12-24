@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { InboxSweepBinding } from "../shared/inbox-actions";
-import { QUIET_SWEEP_META, sourceKeyOf, type IntakeSweepResult } from "../shared/intake";
+import { BUSY_LOCK_CODE, QUIET_SWEEP_META, sourceKeyOf, type IntakeSweepResult } from "../shared/intake";
 import { quietWindow } from "../shared/quiet-hours";
 import type { ProjectSelector } from "../shared/views";
 import type { CreateWorkItemInput, WorkItem } from "../shared/work-items";
@@ -69,6 +69,11 @@ function quietEndedSince(settings: IntakeContext["settings"], last: string, now:
   const today = quietWindow(quiet, now);
   const end = today.end <= now ? today.end : quietWindow(quiet, now, -1).end;
   return end > new Date(last);
+}
+
+/** A busy lock is shown as a wait, so it must not hide a failure that needs attention. */
+function shownError({ errors }: IntakeSweepResult) {
+  return errors.find(({ code }) => code !== BUSY_LOCK_CODE) ?? errors[0];
 }
 
 function staleSweepTarget(): IntakeStoreError {
@@ -321,10 +326,12 @@ export class IntakeSweep {
   }
 
   private async recordResult(projectId: string, result: IntakeSweepResult, save: boolean, stopped?: () => boolean): Promise<void> {
+    let saved = false;
     if (save && result.nextAt !== null && result.skipped !== "quiet-hours") {
       const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
       try {
-        await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome, reason: result.errors[0]?.code ?? result.skipped });
+        await this.deps.intake.store.recordSweep(projectId, { at: result.at, result: outcome, reason: shownError(result)?.code ?? result.skipped });
+        saved = true;
       } catch (error) {
         const failure = intakeError(error);
         if (!result.errors.some(({ code, message }) => code === failure.code && message === failure.message)) {
@@ -333,12 +340,16 @@ export class IntakeSweep {
       }
     }
     if (stopped?.()) return;
+    // Every project is swept every few minutes. The saved time above is enough when a scheduled sweep found nothing.
+    if (stopped && saved && !result.errors.length && !result.claimed.length && !result.routed
+      && (!result.skipped || result.skipped === "intake-off")) return;
     const outcome = result.errors.length ? "error" : result.skipped ? "skipped" : "ran";
-    const reason = result.errors[0]?.code ?? result.skipped;
+    const failure = shownError(result);
+    const reason = failure?.code ?? result.skipped;
     try {
       const event = {
         kind: "automation", action: "sweep-ran", text: "Intake sweep ran", projectId, actor: "automation",
-        meta: result.errors[0]?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : QUIET_SWEEP_META),
+        meta: failure?.message ?? (result.claimed.length || result.routed ? `${result.claimed.length} new · ${result.routed} routed` : QUIET_SWEEP_META),
         data: { result: outcome, reason, claimed: result.claimed.length, automation: "Intake sweep" },
       } as const;
       if (stopped) await this.deps.writer.recordUnlessStopped(event, result.at, stopped);
