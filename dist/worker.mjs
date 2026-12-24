@@ -31997,12 +31997,6 @@ var Store = class {
     return launch;
   }
   // ----- Session state, as the tools read it
-  sessionMode(leadTerminalId) {
-    return this.lead(leadTerminalId)?.mode ?? null;
-  }
-  sessionLock(leadTerminalId) {
-    return this.lead(leadTerminalId)?.locked ?? null;
-  }
   setSessionMode(leadTerminalId, mode) {
     return this.patchLead(leadTerminalId, { mode });
   }
