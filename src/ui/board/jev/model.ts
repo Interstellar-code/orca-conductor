@@ -1,9 +1,8 @@
 import type { UndoVerdict } from "../../../shared/decision-log";
 import type { JevStatus } from "./data";
 
-// S1 A1: board proposals only. S3 J2: TypeSafe accepts images, but M6 sends text only.
+// S1 A1: board proposals only.
 export const BOARD_SETUP_AUTHORIZED = false;
-export const JEV_TEXT_ONLY = true;
 
 export function jevLive(status: JevStatus | null | undefined): boolean {
   return status?.mode === "on" && status.model !== "rules";

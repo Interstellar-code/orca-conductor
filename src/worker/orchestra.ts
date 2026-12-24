@@ -21,9 +21,6 @@ export interface Dispatch {
   liveness?: string;
 }
 
-/** Whether this Orca knows the orchestration verbs the plugin needs; older ones keep the plugin's own dispatch path. */
-export const ORCHESTRATION_HELP = "orchestration worker-start";
-
 /** What Orca did with a message to a dispatch, as `orchestration send` reports it. */
 export interface SendResult {
   taskId?: string;
