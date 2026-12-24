@@ -39,7 +39,7 @@ function snapshot(stateDir, outPath) {
       const name = prefix + entry.name;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== "work.lock") scan(path, `${name}/`);
+        if (!/^work\.lock($|\.)/.test(entry.name)) scan(path, `${name}/`);
         continue;
       }
       if (entry.isSymbolicLink()) throw new Error(`not a regular file: ${name}`);

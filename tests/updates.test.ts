@@ -246,18 +246,15 @@ process.on("message", async ({ method, input, id }) => {
     }
     // A contention probe: the first time this worker finds the lock folder already there, it writes input.gate + ".go".
     if (method === "contend") {
-      const mkdir = fs.promises.mkdir;
-      fs.promises.mkdir = async (dir, ...rest) => {
-        try {
-          return await mkdir(dir, ...rest);
-        } catch (error) {
-          if (String(dir).endsWith("work.lock") && error.code === "EEXIST") {
-            fs.promises.mkdir = mkdir;
-            syncBuiltinESMExports();
-            fs.writeFileSync(input.gate + ".go", "");
-          }
-          throw error;
+      const lstat = fs.promises.lstat;
+      fs.promises.lstat = async (path, ...rest) => {
+        const found = await lstat(path, ...rest);
+        if (String(path).endsWith("work.lock")) {
+          fs.promises.lstat = lstat;
+          syncBuiltinESMExports();
+          fs.writeFileSync(input.gate + ".go", "");
         }
+        return found;
       };
       syncBuiltinESMExports();
       process.send({ id, value: null });

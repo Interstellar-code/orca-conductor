@@ -236,7 +236,7 @@ The Board header shows **Limits unknown** and Retry when the limits file cannot 
 
 You see `The Conductor state lock <path> is held by another worker (pid <n>).`, sometimes without the pid. Try again first: a running worker may hold it for a moment.
 
-Why, if it stays: Conductor was interrupted in the middle of a write, such as a power loss, and left a `work.lock` folder behind. It never removes a stale lock itself.
+Why, if it stays: Conductor could not prove that the lock's owner is gone. After an interrupted write, such as a power loss, the next write normally recovers by itself: it renames the old lock to `work.lock.stale-<id>` when its process no longer exists or the lock is older than the last system start. It never takes a lock whose owner may still be running, or one from another computer.
 
 Do, only when no Conductor worker is running against that data folder:
 

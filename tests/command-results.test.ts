@@ -1639,7 +1639,7 @@ it.each([["pass", 0], ["fail", 7], ["unclear", null]] as const)(
   },
 );
 
-it.skipIf(process.platform === "win32")("dead writer leaves the actual lock fail-closed until owner-assisted namespace recovery", async () => {
+it.skipIf(process.platform === "win32")("dead writer's lock is recovered without replaying its dispatch", async () => {
   const exe = join(root, "lock-owner.cjs");
   const source = fileURLToPath(new URL("../src/worker/command-results.ts", import.meta.url));
   await build({ stdin: { contents: `
@@ -1665,9 +1665,6 @@ it.skipIf(process.platform === "win32")("dead writer leaves the actual lock fail
     await expect(journal.reserve(next)).rejects.toBeInstanceOf(WorkLockBusyError);
     child.kill("SIGKILL");
     await expect(exited).resolves.toEqual([null, "SIGKILL"]);
-    await expect(journal.reserve(next)).rejects.toBeInstanceOf(WorkLockBusyError);
-    // Only the test's named isolated lock is removed, after its owner has been observed dead.
-    await rm(join(dir, "work.lock"), { recursive: true });
     const restarted = results();
     expect(await restarted.executions()).toMatchObject([{ context: manual, dispatching: false }]);
     const adapter = terminal();

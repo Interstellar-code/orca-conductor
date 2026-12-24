@@ -1,8 +1,9 @@
-// Cross-process write lock under a Conductor state namespace: atomic mkdir acquisition, owner record,
-// bounded retry with typed busy error, single-use release, and no automatic stale-lock stealing.
+// Cross-process write lock under a Conductor state namespace: the lock folder is published complete with its owner
+// record by one atomic rename, waits are bounded with a typed busy error, and release is single-use. A lock is set
+// aside automatically only when its owner is proven gone; age alone is never proof.
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, readdir, rmdir, unlink, type FileHandle } from "node:fs/promises";
-import { hostname } from "node:os";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, type FileHandle } from "node:fs/promises";
+import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 import { digestBrief } from "../shared/approvals";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +12,11 @@ import { isTimestamp } from "../shared/work-items";
 
 export const WORK_LOCK_ATTEMPTS = 5;
 export const WORK_LOCK_RETRY_MS = 20;
+/**
+ * Clock slack before a lock whose recorded pid is in use again counts as older than this system start. Accepted limit:
+ * the start time comes from the wall clock, so a forward jump longer than the uptime during a hold would defeat it.
+ */
+const BOOT_SLACK_MS = 60_000;
 export const workstreamDeleteJournalDir = "workstream-deletes";
 
 export const workstreamDeleteKey = (value: unknown) => digestBrief(value).slice("sha256:".length);
@@ -155,123 +161,229 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
+/** Locks this process is publishing or holding. A shutdown waits for them, because the host exits right after it. */
+let active = 0;
+const idleWaiters = new Set<() => void>();
+
+function settleLock(): void {
+  active -= 1;
+  if (active > 0) return;
+  for (const wake of idleWaiters) wake();
+  idleWaiters.clear();
+}
+
+/** Waits until this process holds no work lock, up to `timeoutMs`. Returns whether every lock was released. */
+export async function drainWorkLocks(timeoutMs: number): Promise<boolean> {
+  if (active === 0) return true;
+  return new Promise<boolean>((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      idleWaiters.delete(wake);
+      resolve(false);
+    }, timeoutMs);
+    idleWaiters.add(wake);
+  });
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Only "no such process" is proof. EPERM means the process is there but belongs to someone else.
+    return errorCode(error) !== "ESRCH";
+  }
+}
+
+/** macOS changes the suffix with the network (`.local`, `.lan`), so only the first label identifies the machine. */
+const machine = (name: string) => name.split(".")[0]!.toLowerCase();
+
+/** Rename failures that mean another folder is already at the target. Windows reports EPERM or EACCES for that. */
+const OCCUPIED = new Set(["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"]);
+
+/**
+ * Sets aside a lock whose owner is proven gone: the recorded process no longer exists on this machine, or the lock is
+ * older than the last system start. Returns whether the path may now be free. Anything unproven stays in place.
+ *
+ * Two workers can reach this together. The target name comes from the dead owner, and a folder cannot be renamed over
+ * a non-empty one, so once the first worker has moved the lock, the second cannot move the live lock that replaced it.
+ * The set-aside folder must therefore stay on disk.
+ */
+async function retireAbandoned(dir: string, stateRoot: string | undefined, log: (message: string) => void): Promise<boolean> {
+  const lockPath = workLockDir(dir);
+  const bootedAt = Date.now() - uptime() * 1000;
+  const owner = await readOwner(dir, stateRoot);
+  let key: string;
+  let reason: string;
+  if (owner) {
+    if (machine(owner.hostname) !== machine(hostname())) return false;
+    const gone = !processExists(owner.pid);
+    if (!gone && Date.parse(owner.createdAt) >= bootedAt - BOOT_SLACK_MS) return false;
+    // The owner may have released the lock and exited since the first read. It is gone now, so a lock that still
+    // names it can no longer be released by it.
+    if ((await readOwner(dir, stateRoot))?.token !== owner.token) return false;
+    key = workstreamDeleteKey(owner.token).slice(0, 32);
+    reason = gone ? `its worker (pid ${owner.pid}) is gone` : "it is older than the last system start";
+  } else {
+    // Earlier versions could be killed before the owner record was written. A system start since then is the only proof.
+    try {
+      const { ino, mtimeMs } = await lstat(lockPath);
+      if (mtimeMs >= bootedAt) return false;
+      if ((await readdir(lockPath)).length === 0) {
+        // Fails on a lock that was published meanwhile, because that one is never empty.
+        await rmdir(lockPath);
+        log(`work-lock: removed the empty ${lockPath}: it is older than the last system start`);
+        return true;
+      }
+      key = `${ino}-${Math.trunc(mtimeMs)}`;
+      reason = "it has no usable owner record and is older than the last system start";
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return true;
+      if (OCCUPIED.has(errorCode(error) ?? "")) return false;
+      throw error;
+    }
+  }
+  validateFactoryPaths(stateRoot, dir, "work.lock");
+  const retired = `${lockPath}.stale-${key}`;
+  try {
+    await rename(lockPath, retired);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return true;
+    if (OCCUPIED.has(errorCode(error) ?? "")) return false;
+    throw error;
+  }
+  log(`work-lock: moved an abandoned lock to ${retired}: ${reason}`);
+  return true;
+}
+
+/** Publishes a complete lock folder, or returns null when another worker's lock is already there. */
+async function publish(dir: string, stateRoot: string | undefined, log: (message: string) => void): Promise<WorkLock | null> {
+  const lockPath = workLockDir(dir);
+  const ownerPath = workLockOwnerFile(dir);
+  const owner: WorkLockOwner = {
+    pid: process.pid,
+    token: randomUUID(),
+    createdAt: new Date().toISOString(),
+    hostname: hostname(),
+  };
+  // Prepared under a name only this call uses, so a worker killed here leaves a stray folder and never a lock.
+  const staged = `${lockPath}.new-${owner.token}`;
+  let ourLock: Identity;
+  let ourOwner: Identity;
+  let handle: FileHandle | undefined;
+  let renaming = false;
+  active += 1;
+  try {
+    await mkdir(staged, { mode: 0o700 });
+    ourLock = await identityOf(staged);
+    handle = await open(join(staged, "owner.json"), "wx", 0o600);
+    // The identity of the file this handle opened, not of whatever the pathname names a moment later.
+    const { dev, ino } = await handle.stat({ bigint: true });
+    ourOwner = { dev, ino };
+    await handle.writeFile(`${JSON.stringify(owner, null, 2)}\n`, "utf8");
+    await handle.close();
+    handle = undefined;
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+    renaming = true;
+    await rename(staged, lockPath);
+  } catch (error) {
+    try {
+      await handle?.close().catch(() => {});
+      await rm(staged, { recursive: true, force: true });
+    } catch (cleanupError) {
+      log(`work-lock: failed to clean up ${staged}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
+    } finally {
+      settleLock();
+    }
+    // The staged folder was just created beside the target, so these mean contention, not a missing permission. The
+    // other lock may already be free again by now; the caller retries either way.
+    if (renaming && OCCUPIED.has(errorCode(error) ?? "")) return null;
+    throw error;
+  }
+
+  const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
+  const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+  let released = false;
+  return {
+    path: lockPath,
+    owner,
+    async release(): Promise<void> {
+      if (released) return;
+      released = true;
+      try {
+        // Revalidate the chain and confirm both entries are still the ones this lock created before deleting,
+        // so a swapped namespace or a successor's lock is never removed by this release. Residual window
+        // (accepted): the checks and the rename are separate calls, because POSIX has no atomic
+        // rename-by-identity; a folder replaced between them is not detected. The folder is private to this
+        // user and only Conductor writes there.
+        if (!proves(ourLock) || !proves(ourOwner)) {
+          log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
+          return;
+        }
+        if (!(await stillOurs(ownerPath, ourOwner, checkOwner)) && (await exists(ownerPath))) {
+          log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
+          return;
+        }
+        if (!(await stillOurs(lockPath, ourLock, checkLock))) {
+          log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
+          return;
+        }
+        // One rename frees the path, so a worker killed during cleanup never leaves a half-removed lock behind.
+        // Windows refuses it while another worker reads the owner record, so give that a moment.
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            await rename(lockPath, staged);
+            break;
+          } catch (error) {
+            if (attempt === WORK_LOCK_ATTEMPTS || !["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+            await delay(WORK_LOCK_RETRY_MS);
+          }
+        }
+        await rm(join(staged, "owner.json"), { force: true });
+        await rmdir(staged);
+      } catch (releaseError) {
+        log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
+      } finally {
+        settleLock();
+      }
+    },
+  };
+}
+
 export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}): Promise<WorkLock> {
   const { stateRoot, log = () => {}, sleep = delay, loggedBusy } = options;
   const lockPath = workLockDir(dir);
-  const ownerPath = workLockOwnerFile(dir);
 
   // Validate the namespace chain before touching the filesystem, and ensure the namespace folder exists.
   validateFactoryPaths(stateRoot, dir, "work.lock");
   if (!validateFactoryPaths(stateRoot, dir)) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    validateFactoryPaths(stateRoot, dir, "work.lock");
   }
 
-  for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= WORK_LOCK_ATTEMPTS; attempt += 1) {
     validateFactoryPaths(stateRoot, dir, "work.lock");
-    try {
-      await mkdir(lockPath, { mode: 0o700 });
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-      // Validate lock dir and owner file on contention; an unsafe owner path throws rather than reporting busy.
-      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-      if (attempt < WORK_LOCK_ATTEMPTS - 1) {
-        await sleep(WORK_LOCK_RETRY_MS);
-        continue;
-      }
-      const existing = await readOwner(dir, stateRoot);
-      const busy = new WorkLockBusyError(lockPath, existing?.pid ?? null);
-      const key = existing ? `${lockPath}\0${existing.token}` : lockPath;
-      if (!loggedBusy?.has(key)) {
-        loggedBusy?.add(key);
-        log(busy.message);
-      }
-      throw busy;
-    }
-
-    // Acquired the lock directory: write owner.json immediately; never retry a lock this operation created.
-    // Residual window (accepted, not designed out): if the namespace folder is moved or replaced after the mkdir
-    // above but before owner.json is written, this call still succeeds on the displaced lock. POSIX offers no
-    // atomic check for that; the folder is private to this user and only Conductor writes there.
-    const owner: WorkLockOwner = {
-      pid: process.pid,
-      token: randomUUID(),
-      createdAt: new Date().toISOString(),
-      hostname: hostname(),
-    };
-    const checkLock = () => void validateFactoryPaths(stateRoot, dir, "work.lock");
-    const checkOwner = () => void validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-    let lockId: Identity | undefined;
-    let ownerId: Identity | undefined;
-    let handle: FileHandle | undefined;
-    try {
-      lockId = await identityOf(lockPath);
-      validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-      handle = await open(ownerPath, "wx", 0o600);
-      // The identity of the file this handle opened, not of whatever the pathname names a moment later.
-      const { dev, ino } = await handle.stat({ bigint: true });
-      ownerId = { dev, ino };
-      await handle.writeFile(`${JSON.stringify(owner, null, 2)}\n`, "utf8");
-      await handle.close();
-      handle = undefined;
-    } catch (writeError) {
-      if (handle) {
-        try {
-          await handle.close();
-        } catch {
-          // Keep the original write error.
-        }
-      }
-      try {
-        // Remove only what this operation created and still finds at its path; anything else stays.
-        // Residual window: the identity check and the unlink or rmdir are separate calls (see release).
-        if (!proves(lockId) || (ownerId !== undefined && !proves(ownerId))) {
-          log(`work-lock: left ${lockPath} in place after owner write failure: the filesystem gives no file identity to prove it is this worker's`);
-        } else {
-          if (ownerId && (await stillOurs(ownerPath, ownerId, checkOwner))) await unlink(ownerPath);
-          if (await stillOurs(lockPath, lockId, checkLock)) await rmdir(lockPath);
-          else log(`work-lock: left ${lockPath} in place after owner write failure: it is no longer this worker's lock`);
-        }
-      } catch (cleanupError) {
-        log(`work-lock: failed to clean up ${lockPath} after owner write failure: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`);
-      }
-      throw writeError;
-    }
-
-    let released = false;
-    const ourLock = lockId;
-    const ourOwner = ownerId;
-    return {
-      path: lockPath,
-      owner,
-      async release(): Promise<void> {
-        if (released) return;
-        released = true;
-        try {
-          // Revalidate the chain and confirm both entries are still the ones this lock created before deleting,
-          // so a swapped namespace or a successor's lock is never removed by this release. Residual window
-          // (accepted): each check and its unlink or rmdir are separate calls, because POSIX has no atomic
-          // remove-by-identity; a folder replaced between them is not detected. The folder is private to this
-          // user and only Conductor writes there.
-          if (!proves(ourLock) || !proves(ourOwner)) {
-            log(`work-lock: left ${lockPath} in place on release: the filesystem gives no file identity to prove it is this worker's`);
-            return;
-          }
-          if (await stillOurs(ownerPath, ourOwner, checkOwner)) {
-            await unlink(ownerPath);
-          } else if (await exists(ownerPath)) {
-            log(`work-lock: left ${lockPath} in place on release: its owner record is no longer this worker's`);
-            return;
-          }
-          if (await stillOurs(lockPath, ourLock, checkLock)) await rmdir(lockPath);
-          else log(`work-lock: left ${lockPath} in place on release: it is no longer this worker's lock`);
-        } catch (releaseError) {
-          log(`work-lock: failed to release ${lockPath}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`);
-        }
-      },
-    };
+    const lock = (await exists(lockPath)) ? null : await publish(dir, stateRoot, log);
+    if (lock) return lock;
+    // Validate lock dir and owner file on contention; an unsafe owner path throws rather than reporting busy.
+    validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
+    if (attempt < WORK_LOCK_ATTEMPTS) await sleep(WORK_LOCK_RETRY_MS);
   }
 
-  // Unreachable because the final attempt either acquires or throws WorkLockBusyError.
-  throw new WorkLockBusyError(lockPath, null);
+  if (await retireAbandoned(dir, stateRoot, log)) {
+    validateFactoryPaths(stateRoot, dir, "work.lock");
+    const lock = (await exists(lockPath)) ? null : await publish(dir, stateRoot, log);
+    if (lock) return lock;
+  }
+
+  const existing = await readOwner(dir, stateRoot);
+  const busy = new WorkLockBusyError(lockPath, existing?.pid ?? null);
+  const key = existing ? `${lockPath}\0${existing.token}` : lockPath;
+  if (!loggedBusy?.has(key)) {
+    loggedBusy?.add(key);
+    log(busy.message);
+  }
+  throw busy;
 }

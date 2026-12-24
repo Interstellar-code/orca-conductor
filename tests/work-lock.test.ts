@@ -1,8 +1,14 @@
+import { writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { hostname, tmpdir, uptime } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireWorkLock, WORK_LOCK_ATTEMPTS, WORK_LOCK_RETRY_MS, WorkLockBusyError } from "../src/worker/work-lock";
+import { deactivate } from "../src/worker/main";
+import { acquireWorkLock, drainWorkLocks, WORK_LOCK_RETRY_MS, WorkLockBusyError } from "../src/worker/work-lock";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -12,6 +18,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     mkdir: vi.fn(actual.mkdir),
     open: vi.fn(actual.open),
     readFile: vi.fn(actual.readFile),
+    rename: vi.fn(actual.rename),
     rmdir: vi.fn(actual.rmdir),
     unlink: vi.fn(actual.unlink),
   };
@@ -27,6 +34,7 @@ beforeEach(async () => {
   vi.mocked(fs.mkdir).mockImplementation(actual.mkdir);
   vi.mocked(fs.open).mockImplementation(actual.open);
   vi.mocked(fs.readFile).mockImplementation(actual.readFile);
+  vi.mocked(fs.rename).mockImplementation(actual.rename);
   vi.mocked(fs.rmdir).mockImplementation(actual.rmdir);
   vi.mocked(fs.unlink).mockImplementation(actual.unlink);
   dir = await actual.mkdtemp(join(await actual.realpath(tmpdir()), "work-lock-"));
@@ -48,13 +56,11 @@ describe("work lock", () => {
     await expect(actual.stat(join(dir, "work.lock"))).rejects.toThrow(/ENOENT/);
   });
 
-  it("retries 5 mkdir attempts with 4 waits of 20 ms and fails with WorkLockBusyError naming path and pid", async () => {
+  it("makes 5 attempts with 4 waits of 20 ms and fails with WorkLockBusyError naming path and pid", async () => {
     const first = await acquireWorkLock(dir);
     const waits: number[] = [];
     const logs: string[] = [];
     const loggedBusy = new Set<string>();
-    const mkdirMock = vi.mocked(fs.mkdir);
-    mkdirMock.mockClear();
 
     const error = await acquireWorkLock(dir, {
       sleep: async (ms) => { waits.push(ms); },
@@ -66,7 +72,6 @@ describe("work lock", () => {
     expect((error as WorkLockBusyError).path).toBe(join(dir, "work.lock"));
     expect((error as WorkLockBusyError).ownerPid).toBe(process.pid);
     expect((error as Error).message).toBe(`The Conductor state lock ${join(dir, "work.lock")} is held by another worker (pid ${process.pid}).`);
-    expect(mkdirMock).toHaveBeenCalledTimes(WORK_LOCK_ATTEMPTS);
     expect(waits).toEqual([WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS]);
     expect(logs).toHaveLength(1);
 
@@ -109,7 +114,7 @@ describe("work lock", () => {
     expect((unreadable as WorkLockBusyError).ownerPid).toBeNull();
   });
 
-  it("never steals a lock because of age or a dead pid", async () => {
+  it("never takes another machine's lock, whatever its age or pid", async () => {
     const lockPath = join(dir, "work.lock");
     const ownerPath = join(lockPath, "owner.json");
     await actual.mkdir(lockPath, { mode: 0o700 });
@@ -127,7 +132,7 @@ describe("work lock", () => {
     await expect(actual.stat(ownerPath)).resolves.toBeDefined();
   });
 
-  it("removes the just-created lock directory when writing owner.json fails before bytes are written", async () => {
+  it("leaves no lock directory when writing owner.json fails before bytes are written", async () => {
     const boom = new Error("open failed");
     vi.mocked(fs.open).mockRejectedValueOnce(boom);
 
@@ -216,7 +221,6 @@ describe("work lock", () => {
     await expect(acquireWorkLock(dir, { log: (msg) => logs.push(msg) })).rejects.toBe(boom);
 
     expect(await actual.readFile(join(dir, "work.lock", "owner.json"), "utf8")).toBe(foreign);
-    expect(logs.some((msg) => msg.includes("no longer this worker's lock"))).toBe(true);
     await actual.rm(`${dir}-moved`, { recursive: true, force: true });
   });
 
@@ -244,12 +248,13 @@ describe("work lock", () => {
     expect(await actual.readFile(ownerFile, "utf8")).toBe(secondBytes);
     expect(logs.some((msg) => msg.includes("no file identity"))).toBe(true);
     expect(second.owner?.token).toBe(JSON.parse(secondBytes).token);
+    await second.release();
   });
 
   it("rethrows a mkdir failure other than EEXIST instead of reporting the lock as busy", async () => {
     const denied = Object.assign(new Error("EACCES: permission denied, mkdir"), { code: "EACCES" });
     vi.mocked(fs.mkdir).mockImplementation(async (path, ...rest) => {
-      if (String(path).endsWith("work.lock")) throw denied;
+      if (String(path).includes("work.lock")) throw denied;
       return actual.mkdir(path, ...rest);
     });
     const sleep = vi.fn(async () => {});
@@ -259,5 +264,168 @@ describe("work lock", () => {
     expect(result).toBe(denied);
     expect(result).not.toBeInstanceOf(WorkLockBusyError);
     expect(sleep).not.toHaveBeenCalled();
+  });
+});
+
+const lockPath = () => join(dir, "work.lock");
+const ownerFile = () => join(lockPath(), "owner.json");
+const setAside = async () => (await actual.readdir(dir)).filter((name) => name.startsWith("work.lock.stale-"));
+const bootedAt = () => Date.now() - uptime() * 1000;
+const quick = { sleep: async () => {} };
+
+async function leaveLock(owner: string | null, touched?: Date) {
+  await actual.mkdir(lockPath(), { mode: 0o700 });
+  if (owner !== null) await actual.writeFile(ownerFile(), owner);
+  if (touched) await actual.utimes(lockPath(), touched, touched);
+}
+
+const record = (fields: object = {}) => JSON.stringify({
+  pid: 99999999, token: "gone", createdAt: new Date().toISOString(), hostname: hostname(), ...fields,
+});
+
+describe("abandoned work lock", () => {
+  it("sets aside a lock whose process is gone and acquires in the same call", async () => {
+    await leaveLock(record());
+    const logs: string[] = [];
+    const lock = await acquireWorkLock(dir, { ...quick, log: (message) => logs.push(message) });
+    expect(JSON.parse(await actual.readFile(ownerFile(), "utf8")).token).toBe(lock.owner?.token);
+    expect(await setAside()).toHaveLength(1);
+    expect(logs).toEqual([expect.stringContaining("its worker (pid 99999999) is gone")]);
+    await lock.release();
+    expect((await actual.readdir(dir)).filter((name) => !name.includes(".stale-"))).toEqual([]);
+  });
+
+  it("recognises this machine when only the network suffix of its name changed", async () => {
+    await leaveLock(record({ hostname: `${hostname().split(".")[0]}.elsewhere` }));
+    await (await acquireWorkLock(dir, quick)).release();
+  });
+
+  it("keeps a lock whose process is running", async () => {
+    await leaveLock(record({ pid: process.pid }));
+    await expect(acquireWorkLock(dir, quick)).rejects.toBeInstanceOf(WorkLockBusyError);
+    expect(await setAside()).toEqual([]);
+  });
+
+  it("treats a process it may not signal as running", async () => {
+    await leaveLock(record());
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); });
+    try {
+      await expect(acquireWorkLock(dir, quick)).rejects.toBeInstanceOf(WorkLockBusyError);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it("sets aside a lock from before the system start even when its pid is in use again", async () => {
+    await leaveLock(record({ pid: process.pid, createdAt: new Date(bootedAt() - 3_600_000).toISOString() }));
+    await (await acquireWorkLock(dir, quick)).release();
+    expect(await setAside()).toHaveLength(1);
+  });
+
+  it.each([["an empty", ""], ["a damaged", "{\"pid\":"], ["no", null]])("frees a lock with %s owner record only when it predates the system start", async (_name, owner) => {
+    await leaveLock(owner);
+    await expect(acquireWorkLock(dir, quick)).rejects.toBeInstanceOf(WorkLockBusyError);
+    const before = new Date(bootedAt() - 3_600_000);
+    await actual.utimes(lockPath(), before, before);
+    await (await acquireWorkLock(dir, quick)).release();
+  });
+
+  it("does not move a lock that replaced the dead one during the check", async () => {
+    await leaveLock(record());
+    const live = record({ pid: process.pid, token: "live" });
+    const kill = vi.spyOn(process, "kill").mockImplementationOnce(() => {
+      // The dead owner's lock is replaced between the first read and the verdict.
+      writeFileSync(ownerFile(), live);
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    });
+    try {
+      await expect(acquireWorkLock(dir, quick)).rejects.toBeInstanceOf(WorkLockBusyError);
+    } finally {
+      kill.mockRestore();
+    }
+    expect(await actual.readFile(ownerFile(), "utf8")).toBe(live);
+  });
+
+  it("never moves a live lock to a dead owner's set-aside name", async () => {
+    await leaveLock(record());
+    await (await acquireWorkLock(dir, quick)).release();
+    const [aside] = await setAside();
+    const live = await acquireWorkLock(dir);
+    // What a slower second worker would do after reaching its verdict about the dead owner.
+    await expect(actual.rename(lockPath(), join(dir, aside!))).rejects.toThrow();
+    expect(JSON.parse(await actual.readFile(ownerFile(), "utf8")).token).toBe(live.owner?.token);
+    await live.release();
+  });
+
+  it("lets only one of many simultaneous callers hold the recovered lock", async () => {
+    for (let round = 0; round < 10; round += 1) {
+      await leaveLock(record({ token: `gone-${round}` }));
+      let holding = 0;
+      let most = 0;
+      const results = await Promise.allSettled(Array.from({ length: 12 }, async () => {
+        const lock = await acquireWorkLock(dir, { sleep: async () => {} });
+        holding += 1;
+        most = Math.max(most, holding);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        holding -= 1;
+        await lock.release();
+      }));
+      expect(most).toBe(1);
+      for (const result of results) if (result.status === "rejected") expect(result.reason).toBeInstanceOf(WorkLockBusyError);
+      await expect(actual.stat(lockPath())).rejects.toThrow(/ENOENT/);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("never needs manual cleanup after workers are killed at arbitrary moments", async () => {
+    const script = join(dir, "worker.cjs");
+    const source = fileURLToPath(new URL("../src/worker/work-lock.ts", import.meta.url));
+    await build({ stdin: { contents: `
+      const { acquireWorkLock } = require(${JSON.stringify(source)});
+      (async () => {
+        process.stdout.write("started");
+        for (;;) await (await acquireWorkLock(process.argv[2])).release();
+      })();
+    `, resolveDir: dir }, bundle: true, platform: "node", format: "cjs", outfile: script });
+    const state = join(dir, "state");
+    for (let round = 0; round < 25; round += 1) {
+      const child = spawn(process.execPath, [script, state], { stdio: ["ignore", "pipe", "inherit"] });
+      const exited = once(child, "exit");
+      await once(child.stdout, "data");
+      await new Promise((resolve) => setTimeout(resolve, round % 7));
+      child.kill("SIGKILL");
+      await exited;
+      await (await acquireWorkLock(state, quick)).release();
+    }
+  }, 60_000);
+});
+
+describe("shutdown", () => {
+  it("waits for a held lock, and reports one that outlasts the limit", async () => {
+    await expect(drainWorkLocks(10)).resolves.toBe(true);
+    const lock = await acquireWorkLock(dir);
+    await expect(drainWorkLocks(10)).resolves.toBe(false);
+    const drained = drainWorkLocks(5_000);
+    await lock.release();
+    await expect(drained).resolves.toBe(true);
+  });
+
+  it("retries a release that is briefly refused", async () => {
+    const logs: string[] = [];
+    const lock = await acquireWorkLock(dir, { log: (message) => logs.push(message) });
+    vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error("EPERM"), { code: "EPERM" }));
+    await lock.release();
+    expect(logs).toEqual([]);
+    await expect(actual.stat(lockPath())).rejects.toThrow(/ENOENT/);
+  });
+
+  it("does not let the worker finish deactivating while a save holds the lock", async () => {
+    const lock = await acquireWorkLock(dir);
+    let stopped = false;
+    const stopping = deactivate().then(() => { stopped = true; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(stopped).toBe(false);
+    await lock.release();
+    await stopping;
+    await expect(actual.stat(lockPath())).rejects.toThrow(/ENOENT/);
   });
 });
