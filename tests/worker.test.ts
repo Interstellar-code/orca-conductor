@@ -5520,6 +5520,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     expect(commands.has("api.installFlowPreset")).toBe(false);
     const board = { panel: { id: "board-frame", surface: "editor", contributionId: "factory-board" } } as never;
     await expect(commands.get("api.factoryStatus")!({ projectId }, board)).resolves.toMatchObject({ ok: true, paused: false });
+    await expect(commands.get("api.boardInboxItems")!({ projectId }, board)).resolves.toMatchObject({ rows: [] });
     const impact = { projectId, op: { kind: "delete", id: "support" } };
     await expect(commands.get("api.workstreamImpact")!(impact, board)).resolves.toMatchObject({ ok: true, items: [] });
     await expect(commands.get("api.workstreamImpact")!({ ...impact, panel: { surface: "editor", contributionId: "factory-board" } }))

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FactorySettingsView, IntakeApi } from "../src/shared/views";
 import { defaultFactorySettings } from "../src/shared/factory-settings";
+import { INBOX_BACKOFF_MS, INBOX_LOCK_RETRY_MS, INBOX_PASSIVE_MS, inboxRetryMs } from "../src/ui/panel/inbox-data";
 import { createInboxActions, productionInboxActions, type InboxWriteApi } from "../src/shared/inbox-actions";
 
 const project = { projectId: "alpha/one" };
@@ -12,6 +13,13 @@ const status: Awaited<ReturnType<IntakeApi["intakeStatus"]>> = {
 };
 const request = { id: "I00000001", title: "Export report", kind: "chore" as const, goesTo: null, issue: null, createdAt: "2026-12-10T09:00:00Z" };
 const key = "conductor.inbox.v1/alpha%2Fone/";
+
+it("reads the queue again within seconds after a busy lock, and backs off for other failures", () => {
+  expect(inboxRetryMs("The Conductor state lock /state/work.lock is held by another worker (pid 42).", null)).toBe(INBOX_LOCK_RETRY_MS);
+  expect(inboxRetryMs("The worker did not answer", null)).toBe(INBOX_BACKOFF_MS);
+  expect(inboxRetryMs(null, "GitHub is unavailable")).toBe(INBOX_BACKOFF_MS);
+  expect(inboxRetryMs(null, null)).toBe(INBOX_PASSIVE_MS);
+});
 
 function setup() {
   const data = new Map<string, string>();

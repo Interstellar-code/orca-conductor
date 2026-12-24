@@ -24442,18 +24442,19 @@ async function publish(dir, stateRoot, log) {
 }
 async function acquireWorkLock(dir, options = {}) {
   const { stateRoot, log = () => {
-  }, sleep: sleep2 = delay, loggedBusy } = options;
+  }, sleep: sleep2 = delay, loggedBusy, waitMs } = options;
+  const attempts2 = waitMs === void 0 ? WORK_LOCK_ATTEMPTS : Math.ceil(waitMs / WORK_LOCK_RETRY_MS) + 1;
   const lockPath = workLockDir(dir);
   validateFactoryPaths(stateRoot, dir, "work.lock");
   if (!validateFactoryPaths(stateRoot, dir)) {
     await mkdir(dir, { recursive: true, mode: 448 });
   }
-  for (let attempt = 1; attempt <= WORK_LOCK_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts2; attempt += 1) {
     validateFactoryPaths(stateRoot, dir, "work.lock");
     const lock = await exists(lockPath) ? null : await publish(dir, stateRoot, log);
     if (lock) return lock;
     validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-    if (attempt < WORK_LOCK_ATTEMPTS) await sleep2(WORK_LOCK_RETRY_MS);
+    if (attempt < attempts2) await sleep2(WORK_LOCK_RETRY_MS);
   }
   if (await retireAbandoned(dir, stateRoot, log)) {
     validateFactoryPaths(stateRoot, dir, "work.lock");
@@ -43880,6 +43881,7 @@ var IntakeStoreError = class extends Error {
     this.name = "IntakeStoreError";
   }
 };
+var INBOX_READ_WAIT_MS = 2e3;
 var digest3 = (key6) => createHash10("sha256").update(key6).digest("hex");
 var sendFile = (projectId3, sendId) => `send-${digest3(JSON.stringify([projectId3, sendId]))}.json`;
 var claimFile = (key6) => `claim-${digest3(key6)}.json`;
@@ -43952,8 +43954,8 @@ var IntakeStore = class {
       throw this.damaged(name3, error62);
     }
   }
-  async transaction(callback) {
-    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+  async transaction(callback, waitMs) {
+    const lock = await acquireWorkLock(this.dir, { ...this.lockOptions, ...waitMs !== void 0 && { waitMs } });
     let changed = false;
     let revised = false;
     const reviseInventory = async () => {
@@ -44098,7 +44100,7 @@ var IntakeStore = class {
   }
   async snapshot(projectId3) {
     for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
-      const revision2 = await this.transaction(() => this.inventoryVersion());
+      const revision2 = await this.transaction(() => this.inventoryVersion(), INBOX_READ_WAIT_MS);
       const names = (await this.files()).filter(isActiveName);
       const result2 = await this.transaction(async () => {
         if (revision2 !== await this.inventoryVersion()) return null;
@@ -44118,7 +44120,7 @@ var IntakeStore = class {
           }
         }
         return { requests, claims, sends, sweep: await this.sweepState(projectId3) };
-      });
+      }, INBOX_READ_WAIT_MS);
       if (result2) return result2;
     }
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");
@@ -59161,6 +59163,84 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
   return result2;
 }
 
+// src/worker/board-methods.ts
+var boardMethods = /* @__PURE__ */ new Set([
+  "agentModels",
+  "approvals",
+  "archiveDetail",
+  "archiveExport",
+  "archiveFollowUp",
+  "archiveReopen",
+  "archiveRetention",
+  "archiveRuns",
+  "boardActivity",
+  "boardComingUp",
+  "boardGithubUrl",
+  "boardInboxItems",
+  "boardOverview",
+  "boardProjects",
+  "boardRoute",
+  "boardRunDetail",
+  "boardRuns",
+  "boardTakenOver",
+  "evidenceCapabilities",
+  "evidenceImage",
+  "evidenceOpen",
+  "evidenceReveal",
+  "runEvidence",
+  "boardTeamDelete",
+  "boardTeamRead",
+  "boardTeamSave",
+  "boardTeams",
+  "commands",
+  "uitest",
+  "capabilityCatalog",
+  "capacity",
+  "decisions",
+  "digest",
+  "digestRows",
+  "factorySettings",
+  "factoryStatus",
+  "factorySummary",
+  "fallbackChains",
+  "flows",
+  "focus",
+  "installedAgents",
+  "intakeAutomations",
+  "intakeIssues",
+  "intakePending",
+  "intakeStatus",
+  "jevModels",
+  "jevStatus",
+  "limits",
+  "notifications",
+  "openApprovalLink",
+  "openBoardTeam",
+  "openReport",
+  "openRunWorktree",
+  "openTeamFile",
+  "deletePreset",
+  "panelScope",
+  "presets",
+  "proposeRunCommand",
+  "routeTargets",
+  "routing",
+  "runCommandMenu",
+  "runCommandStatus",
+  "runDetail",
+  "runs",
+  "savePreset",
+  "settingsOpenFile",
+  "skills",
+  "skillsRescan",
+  "start",
+  "state",
+  "teamFiles",
+  "workstreamEditContext",
+  "workstreamImpact",
+  "workstreams"
+]);
+
 // src/worker/board-owner.ts
 import { isAbsolute as isAbsolute19 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual14 } from "node:util";
@@ -64748,81 +64828,6 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
     authorizeFactoryWrite: async ({ action: action2 }, context) => action2 !== "saveFlow" && action2 !== "saveFactorySettings" && fromPanel(context),
     workstreamReviewAvailable: true
   });
-  const boardMethods = /* @__PURE__ */ new Set([
-    "agentModels",
-    "approvals",
-    "archiveDetail",
-    "archiveExport",
-    "archiveFollowUp",
-    "archiveReopen",
-    "archiveRetention",
-    "archiveRuns",
-    "boardActivity",
-    "boardComingUp",
-    "boardGithubUrl",
-    "boardOverview",
-    "boardProjects",
-    "boardRoute",
-    "boardRunDetail",
-    "boardRuns",
-    "boardTakenOver",
-    "evidenceCapabilities",
-    "evidenceImage",
-    "evidenceOpen",
-    "evidenceReveal",
-    "runEvidence",
-    "boardTeamDelete",
-    "boardTeamRead",
-    "boardTeamSave",
-    "boardTeams",
-    "commands",
-    "uitest",
-    "capabilityCatalog",
-    "capacity",
-    "decisions",
-    "digest",
-    "digestRows",
-    "factorySettings",
-    "factoryStatus",
-    "factorySummary",
-    "fallbackChains",
-    "flows",
-    "focus",
-    "installedAgents",
-    "intakeAutomations",
-    "intakeIssues",
-    "intakePending",
-    "intakeStatus",
-    "jevModels",
-    "jevStatus",
-    "limits",
-    "notifications",
-    "openApprovalLink",
-    "openBoardTeam",
-    "openReport",
-    "openRunWorktree",
-    "openTeamFile",
-    "deletePreset",
-    "panelScope",
-    "presets",
-    "proposeRunCommand",
-    "routeTargets",
-    "routing",
-    "runCommandMenu",
-    "runCommandStatus",
-    "runDetail",
-    "runs",
-    "savePreset",
-    "settingsOpenFile",
-    "skills",
-    "skillsRescan",
-    "start",
-    "state",
-    "teamFiles",
-    "workstreamEditContext",
-    "workstreamImpact",
-    "workstreams"
-  ]);
   const fromBoard = (caller) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor" && "contributionId" in caller && caller.contributionId === "factory-board";
   const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
   const workstreamReviews = registerWorkstreamReview(orca2.panels, fromBoard, async (command, panel) => {

@@ -5,7 +5,7 @@ import { Badge, Banner, Button, Empty, Icon, Spinner, useNow } from "../../kit";
 import { call, orca } from "../../orca";
 import { InboxAdd } from "../../panel/inbox-add";
 import { inboxTarget } from "../../../shared/inbox-actions";
-import { InboxActionsContext, readInboxSettings, useInboxPending, useInboxPendingOwner } from "../../panel/inbox-data";
+import { InboxActionsContext, isStateLockError, readInboxSettings, useInboxPending, useInboxPendingOwner } from "../../panel/inbox-data";
 import { pendingModel, sweepEstimate } from "../../panel/inbox-model";
 import type { PanelScope } from "../../panel/tabs";
 import { useSweep } from "../../panel/inbox-waiting";
@@ -56,7 +56,7 @@ function InboxContent({ scope, selector, refresh }: { scope: PanelScope; selecto
   const url = github.value?.url;
   const shell = orca().shell;
   const refreshReads = () => { refresh(); void reader?.refresh(true); };
-  const queueError = snapshot.error?.startsWith("The Conductor state lock ") ? t("board.inbox.queueLocked") : snapshot.error;
+  const queueError = isStateLockError(snapshot.error) ? t("board.inbox.queueLocked") : snapshot.error;
   const footer = <div className="stack board-inbox-link">
     {url && <><div className="row wrap">
       {shell && <Button icon="external" onClick={async () => {

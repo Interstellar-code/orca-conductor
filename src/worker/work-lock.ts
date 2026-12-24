@@ -60,6 +60,8 @@ export interface WorkLock {
 export interface WorkLockOptions {
   stateRoot?: string;
   log?: (message: string) => void;
+  /** How long to keep trying while another save holds the lock. The default is 4 short waits (80 ms). */
+  waitMs?: number;
   /** Injectable wait for deterministic tests; defaults to a real timer. */
   sleep?: (ms: number) => Promise<void>;
   /** Per-store deduplication set so a held lock instance is logged once, not on every retry or call. */
@@ -354,7 +356,8 @@ async function publish(dir: string, stateRoot: string | undefined, log: (message
 }
 
 export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}): Promise<WorkLock> {
-  const { stateRoot, log = () => {}, sleep = delay, loggedBusy } = options;
+  const { stateRoot, log = () => {}, sleep = delay, loggedBusy, waitMs } = options;
+  const attempts = waitMs === undefined ? WORK_LOCK_ATTEMPTS : Math.ceil(waitMs / WORK_LOCK_RETRY_MS) + 1;
   const lockPath = workLockDir(dir);
 
   // Validate the namespace chain before touching the filesystem, and ensure the namespace folder exists.
@@ -363,13 +366,13 @@ export async function acquireWorkLock(dir: string, options: WorkLockOptions = {}
     await mkdir(dir, { recursive: true, mode: 0o700 });
   }
 
-  for (let attempt = 1; attempt <= WORK_LOCK_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     validateFactoryPaths(stateRoot, dir, "work.lock");
     const lock = (await exists(lockPath)) ? null : await publish(dir, stateRoot, log);
     if (lock) return lock;
     // Validate lock dir and owner file on contention; an unsafe owner path throws rather than reporting busy.
     validateFactoryPaths(stateRoot, dir, "work.lock", "owner.json");
-    if (attempt < WORK_LOCK_ATTEMPTS) await sleep(WORK_LOCK_RETRY_MS);
+    if (attempt < attempts) await sleep(WORK_LOCK_RETRY_MS);
   }
 
   if (await retireAbandoned(dir, stateRoot, log)) {

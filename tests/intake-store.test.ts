@@ -104,6 +104,15 @@ describe("durable intake store", () => {
     expect((await store.snapshot(project.projectId)).requests).toHaveLength(1);
   });
 
+  it("waits for a save that outlasts the short lock wait instead of failing the Inbox read", async () => {
+    await store.bindRequest(project, "waiting", fields, null, at);
+    const lock = await acquireWorkLock(dir);
+    const read = store.snapshot(project.projectId);
+    const release = new Promise((resolve) => setTimeout(resolve, 400)).then(() => lock.release());
+    expect((await read).requests).toHaveLength(1);
+    await release;
+  });
+
   it("enumerates legacy history outside the lock and retries when the active inventory changes", async () => {
     await store.bindRequest(project, "before", fields, null, at);
     const history = await store.bindRequest(project, "history", fields, null, at);

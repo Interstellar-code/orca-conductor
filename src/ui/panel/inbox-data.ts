@@ -27,6 +27,14 @@ export const InboxActionsContext = createContext(productionInboxActions);
 export const INBOX_UNWIRED = "Intake is not available in this worker.";
 export const INBOX_PASSIVE_MS = 60_000;
 export const INBOX_BACKOFF_MS = 300_000;
+/** A save that holds the state lock normally ends within seconds. */
+export const INBOX_LOCK_RETRY_MS = 5_000;
+export const isStateLockError = (message: string | null | undefined): boolean => !!message?.startsWith("The Conductor state lock ");
+/** When to read the queue again after a read. */
+export function inboxRetryMs(error: string | null, githubError: string | null): number {
+  if (isStateLockError(error)) return INBOX_LOCK_RETRY_MS;
+  return error || githubError ? INBOX_BACKOFF_MS : INBOX_PASSIVE_MS;
+}
 export interface InboxPendingSnapshot {
   pending: IntakePendingView | null;
   status: IntakeStatus | ProjectIntakeStatus[] | null;
@@ -57,7 +65,7 @@ function pendingReader(selector: InboxSelector, lease: AbortSignal | null) {
       const statusError = status.status === "rejected" ? inboxError(status.reason) : null;
       const error = pendingError ?? statusError;
       const unwired = !snapshot.pending && pendingError === INBOX_UNWIRED;
-      next = Date.now() + (error || (pending.status === "fulfilled" && pending.value.githubError) ? INBOX_BACKOFF_MS : INBOX_PASSIVE_MS);
+      next = Date.now() + inboxRetryMs(error, pending.status === "fulfilled" ? pending.value.githubError : null);
       publish({
         pending: pending.status === "fulfilled" ? pending.value : snapshot.pending,
         status: status.status === "fulfilled" ? status.value : null,

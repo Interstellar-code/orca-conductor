@@ -72,6 +72,17 @@ test("Board Inbox can browse GitHub while the queue is locked", async ({ page })
   expect(errors).toEqual([]);
 });
 
+test("Board Inbox clears the locked message by itself a few seconds later", async ({ page }) => {
+  const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", scenario: "refresh-held" });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const locked = inbox.getByText("The intake queue is locked.", { exact: false });
+  await expect(locked).toBeVisible();
+  await page.clock.setFixedTime(await page.evaluate(() => Date.now()) + 6_000);
+  await expect(locked).toHaveCount(0, { timeout: 10_000 });
+  await expect(inbox.getByText("Export the run report as Markdown")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("Board Inbox queues a routed request with an issue, sends selected issues and sweeps", async ({ page }) => {
   const errors = await openBoardPage(page, { tab: "inbox", feature: "inbox", production: true });
   const inbox = page.getByRole("region", { name: "Inbox", exact: true });
