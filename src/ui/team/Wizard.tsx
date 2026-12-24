@@ -10,8 +10,7 @@ import type { SkillsScan } from "../../shared/skills";
 import { candidateHandle, runtimeLabel, type Preset } from "../../shared/team";
 import { t } from "../i18n";
 import { AgentAvatar, Button, Chip, Field, Icon } from "../kit";
-import { RuntimeEditor } from "./controls";
-import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type CandidateDraft, type RoleDraft, type TeamDraft } from "./draft";
+import { cleanRuntime, newCandidate, newRole, takenNames, uniqueName, type RoleDraft, type TeamDraft } from "./draft";
 import { RolePanel, type PanelState } from "./Panel";
 import { UiChips, UiContext, uiText, type CommandRoute } from "./RoleFields";
 import { TeamBlocks, modeLabel, runtimeMono } from "./TeamBlocks";
@@ -290,7 +289,6 @@ export function Wizard({
   const previous = () => { if (index > 0) navigate(steps[index - 1]!); };
   const title = saved ? "Edit team" : "New team";
   const file = fileName ? `.conductor/teams/${fileName}.team.json` : null;
-  const stepTitle = step === "start" && saved ? "Name" : labels[step];
   const startFrom = startCards(presets, copy);
   const words = team.goal.trim() ? team.goal.trim().split(/\s+/).length : 0;
   return <div className="tz-wizard">
