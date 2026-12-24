@@ -829,14 +829,6 @@ export class Store {
 
   // ----- Session state, as the tools read it
 
-  sessionMode(leadTerminalId: string): TeamMode | null {
-    return this.lead(leadTerminalId)?.mode ?? null;
-  }
-
-  sessionLock(leadTerminalId: string): CollabMode | null {
-    return this.lead(leadTerminalId)?.locked ?? null;
-  }
-
   setSessionMode(leadTerminalId: string, mode: TeamMode | null): Promise<void> {
     return this.patchLead(leadTerminalId, { mode });
   }
