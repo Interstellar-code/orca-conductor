@@ -1,7 +1,6 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { commandUses, type CommandDependencies } from "../shared/command-uses";
-import type { FactorySettings } from "../shared/factory-settings";
+import type { CommandDependencies } from "../shared/command-uses";
 import { matchPreset, teamTitle, TEAMS_DIR, type Preset, type Team } from "../shared/team";
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaWorker } from "./adapter";
@@ -53,10 +52,6 @@ export function projectCommandDependencies(catalog: Awaited<ReturnType<typeof re
     for (const label of unreadable) teams.push({ file: label, title: label, team: null });
   }
   return { flows, teams };
-}
-
-export async function readCommandUses(root: string, settings: FactorySettings, id: string, orca?: OrcaWorker) {
-  return commandUses(id, { ...await readCommandDependencies(root, orca), settings });
 }
 
 function roleCommands(selected: Selection[]) {
