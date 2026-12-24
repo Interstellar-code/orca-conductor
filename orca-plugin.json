@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "conductor",
   "name": "Conductor for Orca",
-  "version": "0.15.4",
+  "version": "0.15.5",
   "description": "Run a request with a team of coding agents. A lead agrees a brief with you; members share a task board and claim files, or work alone and report back. Each role runs its own agent CLI and model. Includes a live run report, a team editor and, on macOS, a factory with approval gates.",
   "author": {
     "name": "Interstellar-code",
