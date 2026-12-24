@@ -11,7 +11,7 @@ import {
 } from "../shared/intake";
 import { validateFactoryPaths } from "../shared/paths";
 import { syncDirectory, writeAtomic } from "./atomic-write";
-import { acquireWorkLock, WORK_LOCK_ATTEMPTS, type WorkLockOptions } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS, WORK_LOCK_ATTEMPTS, type WorkLockOptions } from "./work-lock";
 
 const nonempty = z.string().min(1);
 const timestamp = z.iso.datetime();
@@ -89,9 +89,6 @@ export class IntakeStoreError extends Error {
     this.name = "IntakeStoreError";
   }
 }
-
-/** The Inbox read waits out an ordinary save instead of failing the page. */
-export const INBOX_READ_WAIT_MS = 2_000;
 
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const sendFile = (projectId: string, sendId: string) => `send-${digest(JSON.stringify([projectId, sendId]))}.json`;
@@ -354,7 +351,7 @@ export class IntakeStore {
     // Capture the membership revision under the lock on both sides of directory enumeration.
     // Once it matches, only active names and sweep state are read under the second acquisition.
     for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
-      const revision = await this.transaction(() => this.inventoryVersion(), INBOX_READ_WAIT_MS);
+      const revision = await this.transaction(() => this.inventoryVersion(), SHARED_SAVE_WAIT_MS);
       const names = (await this.files()).filter(isActiveName);
       const result = await this.transaction(async () => {
         if (revision !== await this.inventoryVersion()) return null;
@@ -374,7 +371,7 @@ export class IntakeStore {
           }
         }
         return { requests, claims, sends, sweep: await this.sweepState(projectId) };
-      }, INBOX_READ_WAIT_MS);
+      }, SHARED_SAVE_WAIT_MS);
       if (result) return result;
     }
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");
@@ -749,8 +746,12 @@ export class IntakeStore {
   }
 
   async sweepState(projectId: string): Promise<IntakeSweepState["projects"][string] | null> {
-    const state = await this.read(sweepFile, intakeSweepStateSchema);
-    return state && Object.hasOwn(state.projects, projectId) ? state.projects[projectId] : null;
+    const projects = await this.sweepStates();
+    return Object.hasOwn(projects, projectId) ? projects[projectId] : null;
+  }
+
+  async sweepStates(): Promise<IntakeSweepState["projects"]> {
+    return (await this.read(sweepFile, intakeSweepStateSchema))?.projects ?? {};
   }
 
   recordSweep(projectId: string, sweep: IntakeSweepState["projects"][string]): Promise<void> {

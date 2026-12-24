@@ -178,16 +178,18 @@ const armBarrier = () => {
   if (!barrier) return;
   const { gate, file: target } = barrier;
   barrier = null;
-  const readFile = fs.promises.readFile;
-  fs.promises.readFile = async (file, ...rest) => {
+  // An append reads its month before it takes the lock, so it is stopped where it opens the file to write its row.
+  const name = target.endsWith(".jsonl") ? "open" : "readFile";
+  const original = fs.promises[name];
+  fs.promises[name] = async (file, ...rest) => {
     if (String(file).endsWith(target)) {
-      fs.promises.readFile = readFile;
+      fs.promises[name] = original;
       syncBuiltinESMExports();
       fs.writeFileSync(gate + ".held", "");
       const deadline = Date.now() + 5000;
       while (!fs.existsSync(gate + ".go") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
     }
-    return readFile(file, ...rest);
+    return original(file, ...rest);
   };
   syncBuiltinESMExports();
 };
@@ -237,7 +239,7 @@ process.on("message", async ({ method, input, id }) => {
       return;
     }
     // An in-lock barrier: armed by "barrier" and installed by the next stage or append after its priming read, so
-    // the write's own read of input.file, made while it holds the lock, marks input.gate + ".held" and waits for
+    // the write's own use of input.file, made while it holds the lock, marks input.gate + ".held" and waits for
     // input.gate + ".go" before going on.
     if (method === "barrier") {
       barrier = input;
@@ -642,7 +644,7 @@ if (args[0] === "agent" && args[1] === "launch") {
     const reread = await rpc<WorkItemView | null>(two.child, "item", { id: first.id });
     expect(reread?.visits.map((visit) => visit.stage).sort()).toEqual(["Build", "QA"]);
     expect(staged.visits.length + other.visits.length).toBe(3);
-    // The month file must exist for the append to read it under the lock, where the barrier waits.
+    // The first worker has chosen its event id when the barrier stops it, so a second append that did not wait would reuse it.
     const seed = await rpc<{ id: string }>(one.child, "append", { fields: eventFields, now: at });
     const [eventA, eventB] = await raced<{ id: string }>("append", "append", [
       { fields: eventFields, now: at },

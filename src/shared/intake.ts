@@ -76,6 +76,9 @@ export type IntakeRequest = z.output<typeof intakeRequestSchema>;
 
 /** Persisted in sweep-ran event metadata; keep the value compatible with existing logs. */
 export const QUIET_SWEEP_META = "Nothing new to route";
+export const BUSY_LOCK_CODE = "state-lock-busy";
+export const BUSY_LOCK_TEXT = "Another save is still running. Try again in a moment.";
+export const BUSY_SWEEP_META = "Another save was running. The next sweep tries again.";
 
 const sweepResult = z.enum(["ran", "skipped", "error"]);
 export type IntakeSweepOutcome = z.output<typeof sweepResult>;

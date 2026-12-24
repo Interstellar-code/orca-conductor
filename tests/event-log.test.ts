@@ -187,11 +187,11 @@ describe("factory event log", () => {
 
   it("does not append when shutdown overtakes the read under the event lock", async () => {
     const before = await events.append(eventInput({ text: "Before shutdown" }), T1);
-    const target = events as unknown as { lines(month: string): Promise<{ lines: string[]; separator: string }> };
-    const lines = target.lines.bind(target);
+    const target = events as unknown as { monthIndex(month: string): Promise<unknown> };
+    const monthIndex = target.monthIndex.bind(target);
     let stopped = false;
-    const read = vi.spyOn(target, "lines").mockImplementationOnce(async (month) => {
-      const result = await lines(month);
+    const read = vi.spyOn(target, "monthIndex").mockImplementationOnce(async (month) => {
+      const result = await monthIndex(month);
       stopped = true;
       return result;
     });
@@ -199,6 +199,27 @@ describe("factory event log", () => {
       await events.appendUnlessStopped(eventInput({ text: "Cancelled" }), T2, () => stopped);
       expect((await events.list()).events).toEqual([before]);
     } finally { read.mockRestore(); }
+  });
+
+  it("appends without reading the month again, and still sees rows and operations another process added", async () => {
+    const file = eventMonthFile(dir, "2026-12");
+    await events.appendOnce("first", eventInput({ text: "First" }), T1);
+    await events.append(eventInput({ text: "Second" }), T1);
+    const other = new EventLog(dir);
+    const theirs = await other.appendOnce("theirs \"quoted\"", eventInput({ text: "Theirs" }), T2);
+    vi.mocked(fs.readFile).mockClear();
+    const fourth = await events.appendOnce("fourth", eventInput({ text: "Fourth" }), T2);
+    expect(fourth.id).toBe("2026-12-000004");
+    expect(vi.mocked(fs.readFile)).not.toHaveBeenCalled();
+    expect(await events.appendOnce("theirs \"quoted\"", eventInput({ text: "Again" }), T3)).toEqual(theirs);
+    expect((await events.list()).events).toHaveLength(4);
+
+    // A replaced or edited file is read again in full, so slots and operations follow its new rows.
+    const rows = (await actual.readFile(file, "utf8")).trimEnd().split("\n");
+    await actual.writeFile(file, `${rows[0]}\n\n\n\n\n${"x".repeat(2_000)}\n`, "utf8");
+    expect((await events.appendOnce("fourth", eventInput({ text: "Fourth again" }), T3)).id).toBe("2026-12-000007");
+    await actual.rm(file);
+    expect((await events.append(eventInput({ text: "Fresh" }), T3)).id).toBe("2026-12-000001");
   });
 
   it("appends sequential ids in one month file, separates months, and reads newest first", async () => {
