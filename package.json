@@ -1,7 +1,7 @@
 {
   "name": "orca-conductor",
   "private": true,
-  "version": "0.15.3",
+  "version": "0.15.4",
   "type": "module",
   "description": "Run a request with a team of coding agents. A lead agrees a brief with you; members share a task board and claim files, or work alone and report back. Each role runs its own agent CLI and model. Includes a live run report, a team editor and, on macOS, a factory with approval gates.",
   "license": "MIT",
