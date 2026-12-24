@@ -3,11 +3,12 @@
   "manifestVersion": 2,
   "execution": "trusted-worker",
   "id": "conductor",
-  "name": "Conductor",
-  "version": "0.15.2",
-  "description": "Run a request with a team of agents: a lead that does intake, a shared task board, plan approval, messages and file claims (team mode), or splits the work across isolated members (delegation mode). Each role runs on its own agent CLI and model. Live data-flow dashboard, visual team editor, presets, and @team in any new agent.",
+  "name": "Conductor for Orca",
+  "version": "0.15.3",
+  "description": "Run a request with a team of coding agents. A lead agrees a brief with you; members share a task board and claim files, or work alone and report back. Each role runs its own agent CLI and model. Includes a live run report, a team editor and, on macOS, a factory with approval gates.",
   "author": {
-    "name": "DueGin"
+    "name": "Interstellar-code",
+    "url": "https://github.com/Interstellar-code"
   },
   "license": "MIT",
   "icon": "assets/icon.png",
