@@ -8,9 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
 
+## [0.15.4] - 2026-12-24
 ### Fixed
-- The Factory Board Inbox loads routes and duplicate checks again. The worker refused that request from the Board, and a test now compares the requests in the built Board with the worker's list.
-- The Inbox waits up to two seconds for a save in progress, and checks again after a few seconds instead of five minutes when the queue is still locked.
+- The Factory Board Inbox loads routes and duplicate checks again. The worker refused that request from the Board, and a test now compares the requests in the built Board with the worker's list ([#304](https://github.com/Interstellar-code/orca-conductor/pull/304)).
+- The Inbox waits up to two seconds for a save in progress, and checks again after a few seconds instead of five minutes when the queue is still locked ([#304](https://github.com/Interstellar-code/orca-conductor/pull/304)).
+
+See the [0.15.4 release notes](docs/releases/0.15.4.md).
 
 ## [0.15.3] - 2026-12-24
 ### Changed
