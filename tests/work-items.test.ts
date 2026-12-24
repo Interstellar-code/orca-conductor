@@ -528,13 +528,14 @@ describe("work item storage", () => {
     const original = await fs.readFile(path);
     const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
     const failure = new Error("replacement failed");
-    vi.mocked(fs.rename).mockImplementationOnce(async (from, to) => {
+    vi.mocked(fs.rename).mockImplementation(async (from, to) => {
       if (to === path) throw failure;
       await rename(from, to);
     });
     items.onChange = vi.fn();
     const stage = { workstream: "Delivery", stage: "Build" };
     await expect(items.setStage(item.id, stage, T2)).rejects.toBe(failure);
+    vi.mocked(fs.rename).mockImplementation(rename);
     expect(await fs.readFile(path)).toEqual(original);
     expect(await fs.readdir(join(dir, "items"))).toEqual([`${item.id}.json`]);
     expect(items.onChange).not.toHaveBeenCalled();
@@ -621,8 +622,13 @@ describe("work item storage", () => {
     const path = workItemFile(dir, id);
     const before = await fs.readFile(path);
     const operation = automatic("unmatched");
-    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("route replacement failed"));
+    const { rename } = await vi.importActual<typeof fs>("node:fs/promises");
+    vi.mocked(fs.rename).mockImplementation(async (from, to) => {
+      if (to === path) throw new Error("route replacement failed");
+      await rename(from, to);
+    });
     await expect(items.route(id, operation, T1, () => unmatched)).rejects.toThrow("route replacement failed");
+    vi.mocked(fs.rename).mockImplementation(rename);
     const reloaded = new WorkItems(dir);
     expect(await fs.readFile(path)).toEqual(before);
     expect(await reloaded.routeReceipt(id, operation)).toBeUndefined();

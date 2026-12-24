@@ -102,6 +102,7 @@ import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { sameStopLead, Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
+import { drainWorkLocks } from "./work-lock";
 import { WorkstreamDeletes } from "./workstream-delete";
 import { registerWorkstreamDrafts } from "./workstream-draft";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
@@ -1714,9 +1715,14 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
 const deactivateHandlers = new Set<() => void>();
 
-export function deactivate(): void {
+/** Orca ends the worker 2 s after asking it to stop, and at once when this settles. Stay inside that limit. */
+const LOCK_DRAIN_MS = 1_500;
+
+export async function deactivate(): Promise<void> {
   for (const handler of deactivateHandlers) handler();
   deactivateHandlers.clear();
+  // Orca exits the process as soon as this settles, so a save in progress must release its lock first.
+  await drainWorkLocks(LOCK_DRAIN_MS);
 }
 
 type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<ShimResponse>;

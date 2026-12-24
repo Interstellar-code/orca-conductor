@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
 
+### Fixed
+- The factory no longer stays blocked by "The intake queue is locked" after Orca quits or kills the plugin during a save. Shutdown waits for a save in progress, a lock always carries its owner, and a lock whose owner is proven gone is set aside automatically ([#301](https://github.com/Interstellar-code/orca-conductor/issues/301)).
+
 ## [0.15.2] - 2026-12-22
 ### Added
 - Offline release checks: `npm run check:dist` (rebuilds `dist/` in isolation and compares against tracked bundles), `node scripts/check-links.mjs` (local Markdown links and images), and `node scripts/upgrade-check.mjs` (saved-state snapshot and compare before/after an upgrade) ([#285](https://github.com/Interstellar-code/orca-conductor/pull/285)).

@@ -37,7 +37,7 @@ it("records pending operations without reserving execution and retires only the 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it.skipIf(process.platform === "win32").each(["prepared", "dispatching", "launched", "started", "late-result"] as const)("retains a stranded lock after a %s crash until owner-assisted recovery", async stage => {
+it.skipIf(process.platform === "win32").each(["prepared", "dispatching", "launched", "started", "late-result"] as const)("recovers the lock after a %s crash without launching the command again", async stage => {
   const root = await mkdtemp(join(tmpdir(), "run-prepared-crash-"));
   const dir = join(root, "state");
   const source = fileURLToPath(new URL("../src/worker/command-results.ts", import.meta.url));
@@ -102,8 +102,6 @@ it.skipIf(process.platform === "win32").each(["prepared", "dispatching", "launch
     const store = { readReservedRun: async () => ({ id: context.runId, status: "active" }) } as unknown as Store;
     const recovery = createRunCommands({ adapter: {} as OrcaAdapter, store, items, results: journal, changed,
       ...(stage !== "prepared" && { discovery, runner, writer: { recordOnce } as never }) });
-    await expect(recovery.recover()).rejects.toThrow();
-    await rm(join(dir, "work.lock"), { recursive: true });
     await recovery.recover();
     if (stage === "dispatching") {
       const view = await recovery.status({ runId: context.runId });
