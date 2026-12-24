@@ -11,7 +11,7 @@ import { cutText } from "./text";
 export const RUN_COMPONENTS = ["brief", "tasks", "plans", "board", "claims", "split", "contexts", "reports", "summary"] as const;
 export type RunComponent = (typeof RUN_COMPONENTS)[number];
 
-export const FLOW_ACTIONS = [
+const FLOW_ACTIONS = [
   "confirm", "publish", "deliver", "add", "update", "drop", "reopen", "claim", "assign", "done", "release", "reassign", "reject",
   "submit", "approve", "return", "verdict", "notify", "post", "read", "round", "conflict", "report", "collect", "close", "selfClaim",
   "split", "followup", "warn", "start", "continue", "attention", "resume", "summarize",
