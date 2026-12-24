@@ -90,6 +90,9 @@ export class IntakeStoreError extends Error {
   }
 }
 
+/** The Inbox read waits out an ordinary save instead of failing the page. */
+export const INBOX_READ_WAIT_MS = 2_000;
+
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 const sendFile = (projectId: string, sendId: string) => `send-${digest(JSON.stringify([projectId, sendId]))}.json`;
 const claimFile = (key: string) => `claim-${digest(key)}.json`;
@@ -182,8 +185,8 @@ export class IntakeStore {
     }
   }
 
-  private async transaction<T>(callback: (tx: Transaction) => Promise<T>): Promise<T> {
-    const lock = await acquireWorkLock(this.dir, this.lockOptions);
+  private async transaction<T>(callback: (tx: Transaction) => Promise<T>, waitMs?: number): Promise<T> {
+    const lock = await acquireWorkLock(this.dir, { ...this.lockOptions, ...(waitMs !== undefined && { waitMs }) });
     let changed = false;
     let revised = false;
     const reviseInventory = async () => {
@@ -351,7 +354,7 @@ export class IntakeStore {
     // Capture the membership revision under the lock on both sides of directory enumeration.
     // Once it matches, only active names and sweep state are read under the second acquisition.
     for (let attempt = 0; attempt < WORK_LOCK_ATTEMPTS; attempt++) {
-      const revision = await this.transaction(() => this.inventoryVersion());
+      const revision = await this.transaction(() => this.inventoryVersion(), INBOX_READ_WAIT_MS);
       const names = (await this.files()).filter(isActiveName);
       const result = await this.transaction(async () => {
         if (revision !== await this.inventoryVersion()) return null;
@@ -371,7 +374,7 @@ export class IntakeStore {
           }
         }
         return { requests, claims, sends, sweep: await this.sweepState(projectId) };
-      });
+      }, INBOX_READ_WAIT_MS);
       if (result) return result;
     }
     throw new IntakeStoreError("state-lock-busy", "The intake inventory changed during each snapshot attempt.");

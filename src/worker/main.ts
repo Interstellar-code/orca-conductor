@@ -21,7 +21,7 @@ import type { ShimExec, ShimExecResult, ShimRequest, ShimResponse } from "../sha
 import type { Caller } from "./caller";
 import type { AppState, IntakeApi } from "../shared/views";
 import { OrcaAdapter, type OrcaWorker } from "./adapter";
-import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type Api, type ApiDeps } from "./api";
+import { createApi, createApprovalReads, createBoardWorkstreamEditApi, type ApiDeps } from "./api";
 import { createRunCommands } from "./run-command";
 import { createStoppedRoleWaitReconciler } from "./role-start-check";
 import { createApprovalActions, endRunByOwner } from "./approval-actions";
@@ -62,6 +62,7 @@ import { FactoryWriter } from "./factory-writer";
 import { reconcileFlows, type ValidFlowEntry } from "./flow-sync";
 import { gatePass, type GatePassDeps } from "./gate-pass";
 import { createBoardInboxActions } from "./board-inbox-actions";
+import { boardMethods } from "./board-methods";
 import { createBoardOwner, duplicateOwner, StopRefused, type BoardOwner, type StopCleanupPort, type StopResult, type StopReview } from "./board-owner";
 import { registerInboxReview } from "./inbox-review";
 import { localStopCleanup } from "./stop-cleanup";
@@ -1163,15 +1164,6 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
     workstreamReviewAvailable: true,
   });
-  const boardMethods = new Set<string>([
-    "agentModels", "approvals", "archiveDetail", "archiveExport", "archiveFollowUp", "archiveReopen", "archiveRetention", "archiveRuns", "boardActivity", "boardComingUp", "boardGithubUrl",
-    "boardOverview", "boardProjects", "boardRoute", "boardRunDetail", "boardRuns", "boardTakenOver",
-    "evidenceCapabilities", "evidenceImage", "evidenceOpen", "evidenceReveal", "runEvidence",
-    "boardTeamDelete", "boardTeamRead", "boardTeamSave", "boardTeams", "commands", "uitest",
-    "capabilityCatalog", "capacity", "decisions", "digest", "digestRows", "factorySettings", "factoryStatus", "factorySummary", "fallbackChains", "flows", "focus", "installedAgents", "intakeAutomations", "intakeIssues",
-    "intakePending", "intakeStatus", "jevModels", "jevStatus", "limits", "notifications", "openApprovalLink", "openBoardTeam", "openReport", "openRunWorktree", "openTeamFile",
-    "deletePreset", "panelScope", "presets", "proposeRunCommand", "routeTargets", "routing", "runCommandMenu", "runCommandStatus", "runDetail", "runs", "savePreset", "settingsOpenFile", "skills", "skillsRescan", "start", "state", "teamFiles", "workstreamEditContext", "workstreamImpact", "workstreams",
-  ] satisfies (keyof Api)[]);
   const fromBoard = (caller: unknown) => !!caller && typeof caller === "object" && "surface" in caller && caller.surface === "editor"
     && "contributionId" in caller && caller.contributionId === "factory-board";
   const workstreamDrafts = registerWorkstreamDrafts(adapter, fromBoard);
