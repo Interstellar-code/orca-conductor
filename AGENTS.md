@@ -116,9 +116,8 @@ Conductor keeps a project's own files under `.conductor/`, one canonical layout 
 
 ## Code Navigation (CodeGraph)
 
-- The repo is indexed by CodeGraph (`.codegraph/`, local to each machine and not tracked in git; run `codegraph init` once on a new host). Use `codegraph_explore` (MCP) or `codegraph explore "<symbols or question>"` before grep or file reads to find symbols, callers and call paths.
-- Run `codegraph impact <symbol>` before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`), and `codegraph cycles` before opening a PR.
-- CodeGraph can stop at the socket and IPC boundary or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there.
+- This repo is indexed on the remote CodeGraph Hub (no local `.codegraph/` folder is needed). Use `codegraph_explore` (MCP) with `repo: "orca-conductor"` (or `projectPath`) before grep or file reads to find symbols, callers, call paths, and blast radius—especially before changing shared contracts (`src/shared/ipc.ts`, `src/shared/collab.ts`, `src/shared/team.ts`, `Store`).
+- CodeGraph indexes the remote default branch on a schedule and can stop at socket/IPC boundaries or string-dispatched handlers; follow up with `rg` and `npm run typecheck` there or for unpushed local edits.
 
 ## Branches and pull requests
 
