@@ -1491,11 +1491,6 @@ export function postLine(post: BoardPost): string {
   return `#${post.seq} [round ${post.round}] ${post.author} · ${post.kind}${to}\n${post.text.split("\n").map((line) => `  ${line}`).join("\n")}${files}`;
 }
 
-/** The board after `since`, oldest first. */
-export function boardText(run: Run, since = 0): string {
-  return boardPage(run, since, Infinity).text;
-}
-
 /**
  * The board after `since`, oldest first, within `budget` characters. `lastSeq` is the last post shown, so a reader's
  * marker never moves past posts it didn't get; at least one post is shown even when it alone exceeds the budget.
@@ -1572,11 +1567,6 @@ export interface PendingBrief {
 /** Where a brief was recorded: a timeline position, or a time when the timeline was renumbered since. */
 export type BriefPosition = number | { seq: number } | { at: string };
 
-/** The position to check a confirmation against: the recorded one while the timeline keeps its epoch, the time otherwise. */
-export function briefPosition(pending: Pick<PendingBrief, "seq" | "epoch" | "at">, epoch: string | undefined): BriefPosition {
-  return pending.epoch !== undefined && pending.epoch === epoch ? { seq: pending.seq } : { at: pending.at };
-}
-
 /**
  * Whether `quote` is the user's confirmation of a brief recorded at `after`: a fair part of a message the user sent
  * after the brief was shown, not a message the plugin sent. The request, or anything said before the brief, can't count,
@@ -1595,27 +1585,4 @@ export function confirmsBrief(conversation: readonly ChatMessage[], after: Brief
     // A word picked out of a long correction isn't a confirmation.
     return text.includes(needle) && needle.length >= Math.min(text.length, Math.ceil(text.length * 0.4));
   });
-}
-
-/** The user and assistant messages in a timeline page (`timeline.refetch().entries`), oldest first. */
-export function conversationFrom(entries: readonly unknown[]): ChatMessage[] {
-  return entries
-    .flatMap((entry) => {
-      if (!entry || typeof entry !== "object") return [];
-      const { item, seqStart, timestamp } = entry as { item?: unknown; seqStart?: unknown; timestamp?: unknown };
-      if (!item || typeof item !== "object" || typeof seqStart !== "number") return [];
-      const { type, text } = item as { type?: unknown; text?: unknown };
-      if (typeof text !== "string" || (type !== "user_message" && type !== "assistant_message")) return [];
-      return [{ role: type === "user_message" ? "user" : "assistant", text, seq: seqStart, ...(typeof timestamp === "string" ? { at: timestamp } : {}) } as ChatMessage];
-    })
-    .sort((a, b) => a.seq - b.seq);
-}
-
-/** The end of a timeline page: the last position in it, 0 when empty. */
-export function timelineEnd(entries: readonly unknown[]): number {
-  return entries.reduce<number>((end, entry) => {
-    const value = entry && typeof entry === "object" ? (entry as { seqEnd?: unknown; seqStart?: unknown }) : {};
-    const seq = typeof value.seqEnd === "number" ? value.seqEnd : typeof value.seqStart === "number" ? value.seqStart : 0;
-    return Math.max(end, seq);
-  }, 0);
 }

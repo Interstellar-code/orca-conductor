@@ -42,7 +42,6 @@ export const RuntimeSchema = z.object({
   surface: z.enum(SURFACES).optional(),
 });
 
-export const START_KINDS = ["lead", "after", "condition"] as const;
 export const StartSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("lead") }),
   z.object({ kind: z.literal("after"), roles: z.array(name).default([]), result: z.enum(["done", "passed"]).default("done") }),
