@@ -9,7 +9,7 @@ import { openRole, roleGate, stuckRoles, taskSettled, uiBlocked } from "./role-s
 import { startSummary, type Start } from "./team";
 import { cutText } from "./text";
 
-export const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
+const POST_KINDS = ["brief", "update", "finding", "question", "answer", "done", "note"] as const;
 export type PostKind = (typeof POST_KINDS)[number];
 /** What a member may post; the brief and notes come from the lead. */
 export const MEMBER_POST_KINDS = ["update", "finding", "question", "answer", "done"] as const;

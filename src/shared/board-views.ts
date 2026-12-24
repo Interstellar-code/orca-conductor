@@ -91,7 +91,6 @@ const boardLink = z.strictObject({
   note: z.string().optional(),
 });
 
-export type BoardLink = z.infer<typeof boardLink>;
 export type BoardLinkError = { error: "invalid-json" | "invalid-link" };
 
 export function parseBoardLink(text: string): { projectId: string } | BoardLinkError {
