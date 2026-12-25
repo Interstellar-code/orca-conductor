@@ -27,6 +27,33 @@ test("the theme choice is stored and survives a reload", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
+test("sidebar tracks the reading position and collapses without navigating", async ({ page }) => {
+  await page.goto(BASE);
+  const nav = page.getByRole("navigation", { name: "Site" });
+  const toggle = nav.getByRole("button", { name: "Start sections" });
+  await toggle.press("Enter");
+  await expect(nav.getByText("One night")).toBeHidden();
+  await toggle.click();
+  await nav.getByText("One night").click();
+  await expect(nav.locator('[aria-current="location"]')).toHaveText("One night");
+  await page.locator("#proof").evaluate((heading) => heading.scrollIntoView());
+  await expect(nav.locator('[aria-current="location"]')).toHaveText("One real run");
+});
+
+test("long Docs menu scrolls independently with search and footer pinned", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await page.goto(BASE + "docs/troubleshooting/");
+  const nav = page.locator(".cd-nav");
+  await expect(nav.locator('[aria-current="page"]')).toBeInViewport();
+  const search = await input(page).boundingBox();
+  const footer = await page.locator(".side-foot").boundingBox();
+  expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await nav.evaluate((el) => el.scrollTop = 0);
+  expect(await input(page).boundingBox()).toEqual(search);
+  expect(await page.locator(".side-foot").boundingBox()).toEqual(footer);
+  await expect(page.locator(".side-foot")).toBeInViewport();
+});
+
 test.describe("phone menu", () => {
   test.use({ viewport: { width: 390, height: 800 } });
 

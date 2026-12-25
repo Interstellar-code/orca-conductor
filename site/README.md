@@ -65,7 +65,7 @@ When the plugin's sample data or screens change, the demo changes with them. A r
 ## Add a page
 
 1. Write the text in `src/content/pages/<name>.md` (front matter: `title`, `crumb`, `description`, `lead`), or for a docs page in `src/content/docs/<name>.md` (front matter: `title`, `description`, `lead`, `order`). Docs pages need no other file: `/docs/<name>/` is built, listed in the docs index, the menu of the docs section, the sitemap and the search.
-2. For a page outside Docs, add `src/pages/<name>.astro` that renders `PageLayout` (`src/layouts/PageLayout.astro`), and add its entry (label, path with a trailing slash, icon name) to `menu` in `src/site.config.ts`. Use the components of `src/components/` and the colours, type and spacing of `src/styles/tokens.css`.
+2. For a page outside Docs, add `src/pages/<name>.astro` that renders `PageLayout` (`src/layouts/PageLayout.astro`), and add its entry (label, path with a trailing slash, icon name) to `menu` in `src/site.config.ts`. The sidebar numbers pages in menu order. Use the components of `src/components/` and the colours, type and spacing of `src/styles/tokens.css`.
 3. Write internal links from the site root (`/install/`) and pass them through `withBase()` in `.astro` files; in Markdown the build adds the base path.
 4. Add the page to `PAGES` in `tests/links.check.mjs` and `tests/pages.pw.ts`, so that it is built, linked, listed in the sitemap and tested at three widths in both themes.
 5. A new picture goes in `src/assets/` and on the list in `src/data/launch.json` (`stand-in` until it is the final one); `npm run launch-check` fails when a picture of a page is missing from the list.
