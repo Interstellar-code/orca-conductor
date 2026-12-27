@@ -8,9 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.1, rollback and known limits.
 
+## [0.15.6] - 2026-12-27
 ### Fixed
+- A factory stage can no longer finish as done, and an item can no longer pass the Release gate, while its worktree has uncommitted changes. The lead is told which files to commit, and the Release gate names the branch to merge ([#313](https://github.com/Interstellar-code/orca-conductor/issues/313), [#318](https://github.com/Interstellar-code/orca-conductor/pull/318)).
+- `orca-conductor help` lists `skills` and `skills rescan` ([#291](https://github.com/Interstellar-code/orca-conductor/issues/291), [#317](https://github.com/Interstellar-code/orca-conductor/pull/317)).
 
-- A factory stage can no longer finish, and an item can no longer pass the Release gate, while its worktree has uncommitted changes. The lead is told which files to commit, and the Release gate names the branch to merge (#313).
+See the [0.15.6 release notes](docs/releases/0.15.6.md).
 
 ## [0.15.5] - 2026-12-24
 ### Fixed
