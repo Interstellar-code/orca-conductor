@@ -100,19 +100,24 @@ test("live reads replace a reviewed pause after another surface resumes the proj
   } finally { await link.dispose(); }
 });
 
-test("live reads restore controls after an expired project review", async ({ page }) => {
-  await page.exposeFunction("__requestBulkFactory", () => { throw new Error("The factory review expired. Try again."); });
+test("an expired project review rereads freshly changed state without a changed event", async ({ page }) => {
+  // The project moves to paused during the review, so showing "Paused" afterwards proves a fresh read,
+  // not the pre-review "Running" state. No `changed` event is fired.
+  await page.exposeFunction("__requestBulkFactory", async () => {
+    await page.evaluate(() => {
+      (window as unknown as { __boardFixture: { setFactoryPaused(id: string, value: boolean): void } }).__boardFixture.setFactoryPaused("web", true);
+    });
+    throw new Error("The factory review expired. Try again.");
+  });
   await openBoardPage(page, { production: true });
   const header = page.locator(".fb-header");
   const pause = header.getByRole("button", { name: "Pause factory", exact: true });
   await pause.click();
   const expired = page.getByRole("alert").filter({ hasText: "The factory review expired." });
   await expect(expired).toBeVisible();
-  await page.evaluate(() => {
-    (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
-  });
-  await expect(header.locator(".fb-status")).toHaveText("Running");
-  await expect(pause).toBeEnabled();
+  await expect(header.locator(".fb-status")).toHaveText("Paused");
+  const resume = header.getByRole("button", { name: "Resume factory", exact: true });
+  await expect(resume).toBeEnabled();
   await expect(expired).toBeVisible();
 });
 

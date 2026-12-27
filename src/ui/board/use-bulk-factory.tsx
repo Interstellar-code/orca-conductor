@@ -9,7 +9,7 @@ import type { BoardScope } from "./tabs";
 import type { useBoardData } from "./use-board-data";
 
 export function useBulkFactory(scope: BoardScope | null, projects: readonly BoardProjectView[],
-  { data, refreshKey, completedRead, latestStartedRead }: Pick<ReturnType<typeof useBoardData>, "data" | "refreshKey" | "completedRead" | "latestStartedRead">,
+  { data, refreshKey, completedRead, latestStartedRead, reread }: Pick<ReturnType<typeof useBoardData>, "data" | "refreshKey" | "completedRead" | "latestStartedRead" | "reread">,
   loading: boolean, refresh: () => void) {
   const enabled = scope !== null;
   const projectId = scope && "projectId" in scope ? scope.projectId : null;
@@ -71,7 +71,10 @@ export function useBulkFactory(scope: BoardScope | null, projects: readonly Boar
       } else if (!all) setOutcome({ projectId, refreshKey, declined: true });
     } catch (reason) {
       const error = reason instanceof Error ? reason.message : String(reason);
-      if (submitted) setReadback({ projectId, refreshKey, startedThrough: latestStartedRead() });
+      if (submitted) {
+        setReadback({ projectId, refreshKey, startedThrough: latestStartedRead() });
+        reread();
+      }
       setOutcome({ projectId, refreshKey, error, unknown: submitted });
     } finally {
       running.current = false;
