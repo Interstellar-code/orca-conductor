@@ -31121,6 +31121,7 @@ function buildStageBrief(item2, flow, block2, previous, round, context = {}) {
   if (round > 1) requirements.push(`Round ${round}: ${previous?.failure ? `Address the last failure.
 ${untrustedText("Previous stage failure", previous.failure)}` : "Address the requested changes."}`);
   const constraints = [`Work in the factory item's checkout for ${flow.name} › ${block2.title}.`];
+  if (!context.release) constraints.push("Commit every file this stage changes, tracked build output included, on the worktree's current branch before closing. The stage cannot close as done with uncommitted changes. Never commit secrets. Do not commit when nothing changed.");
   if (block2.skills.length) constraints.push(`Use these skills: ${block2.skills.join(", ")}.`);
   if (context.time) constraints.push(`Stage started at ${context.time.startedAt}${context.time.deadlineAt ? `; deadline ${context.time.deadlineAt}` : ""}.`);
   if (context.planning) {
@@ -32281,6 +32282,10 @@ async function secret(dir, create) {
 function sign(key6, lead, binding) {
   return createHmac("sha256", key6).update(JSON.stringify([lead.path, lead.projectId, lead.runLink, lead.brief, binding])).digest();
 }
+function isReleaseStage(factory) {
+  const binding = factory;
+  return !!(binding?.release || binding?.releaseRunId);
+}
 async function verifyStageBinding(dir, lead) {
   const mark = lead.factory;
   if (!mark?.signature || !/^[0-9a-f]{64}$/.test(mark.signature) || !lead.brief || digestBrief(lead.brief.brief) !== mark.briefDigest) return null;
@@ -32474,7 +32479,7 @@ var StageRunner = class {
       skillWarnings = problems.warnings.join("; ") || void 0;
     }
     const planning = await this.planning(flow, block2, project4.root);
-    const { brief: full } = buildStageBrief(item2, flow, block2, item2.flow.lastResult, effect2.round, { planning, time: { startedAt: admittedAt } });
+    const { brief: full } = buildStageBrief(item2, flow, block2, item2.flow.lastResult, effect2.round, { planning, release, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
     if (successorRunId) brief.requirements.unshift("An earlier lead stopped at a usage limit. Check git status, git log, and finished work first; continue what remains without repeating completed work.");
     if (release) brief.requirements.unshift(releaseGoal);
@@ -32553,6 +32558,7 @@ var StageRunner = class {
       ...successorRunId && { successorRunId },
       ...restart && { restart },
       ...skillWarnings && { skillWarnings },
+      ...release && { release: true },
       ...delegation && { releaseRunId: successorRunId ?? store2.newId() }
     };
     const scan = this.deps.skillsScan?.snapshot() ?? null;
@@ -33607,6 +33613,52 @@ async function importPlan(input4) {
   };
 }
 
+// src/worker/worktree-work.ts
+import { execFile as execFile5 } from "node:child_process";
+import { promisify as promisify4 } from "node:util";
+var exec2 = promisify4(execFile5);
+var NAMED_FILES = 3;
+async function git3(cwd, args) {
+  const { stdout } = await exec2("git", ["--no-optional-locks", ...args], { cwd, timeout: 1e4, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  return stdout;
+}
+async function readWorktreeWork(path2, baseline) {
+  try {
+    const [status, branch] = await Promise.all([
+      git3(path2, [
+        "-c",
+        "core.quotePath=false",
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=normal",
+        "--no-renames",
+        "--",
+        ".",
+        ":(exclude).conductor/runs",
+        ":(exclude).conductor/.gitignore"
+      ]),
+      git3(path2, ["branch", "--show-current"])
+    ]);
+    const commits = baseline ? await git3(path2, ["rev-list", "--count", "--first-parent", `${baseline}..HEAD`]).then(Number, () => null) : null;
+    return { branch: branch.trim() || null, uncommitted: status.split("\n").filter(Boolean).map((line) => line.slice(3)), commits };
+  } catch {
+    return null;
+  }
+}
+function uncommittedText(work) {
+  if (!work?.uncommitted.length) return null;
+  const more = work.uncommitted.length - NAMED_FILES;
+  return `The item's worktree has uncommitted changes: ${work.uncommitted.slice(0, NAMED_FILES).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+}
+function mergeText(work) {
+  if (!work) return "The item's worktree could not be read. Check its branch before you approve.";
+  const uncommitted = uncommittedText(work);
+  if (uncommitted) return `${uncommitted} Send it back so the team commits them.`;
+  if (!work.branch) return "The item's worktree is not on a branch. Check its commits before you approve.";
+  if (work.commits === 0) return `Branch ${work.branch} has no new commits: there is nothing to merge.`;
+  return `Branch to merge: ${work.branch}${work.commits === null ? "" : ` (${work.commits} commit${work.commits === 1 ? "" : "s"})`}.`;
+}
+
 // src/worker/gates.ts
 var AbortedStaleGate = class extends ApprovalError {
   constructor() {
@@ -33981,10 +34033,20 @@ function createGateService({ items, state, writer, approvals, project: project4,
     await recover();
     return updated;
   }
+  async function requireCommittedRelease(request3, { projectId: projectId3, operationId }) {
+    const snapshot = await items.routeSnapshot(request3.itemId);
+    const path2 = snapshot?.item.flow?.workspacePath ?? snapshot?.item.workspacePath;
+    if (!snapshot || !path2 || snapshot.item.projectId !== projectId3 || snapshot.gateIntent?.action.operationId === operationId || gateReceipt(snapshot, operationId)) return;
+    const selected2 = await project4(projectId3);
+    if (!selected2 || gateIn(selected2, request3).gate.purpose !== "release") return;
+    const work = await readWorktreeWork(path2);
+    if (work?.uncommitted.length) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", mergeText(work));
+  }
   async function decide2(request3, operation2, kind2, note, approvalId) {
     if (kind2 === "changes" && !note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
     const { itemId, workstream, block: block2, visit: visit6, visitAt } = request3;
     const { operationId, principal, projectId: projectId3 } = operation2;
+    if (kind2 === "approved") await requireCommittedRelease(request3, operation2);
     return transact(request3, operation2, async ({ save, lease, snapshot, project: current, at: at3, holdReason }) => {
       const { item: item2, revision: revision2 } = snapshot;
       const action2 = {
@@ -34289,6 +34351,9 @@ function memberPlans(runs, leadOf, itemById) {
 function teamName(lead) {
   return lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : void 0) : null;
 }
+function itemBaseline(leads, itemId) {
+  return leads.filter((lead) => lead.factory?.itemId === itemId).sort((a, b) => compareTimestamps(a.createdAt, b.createdAt)).map(({ factory }) => factory.baseline).find(Boolean);
+}
 function createApprovalQueue(deps) {
   async function collect(context, at3, {
     cardId,
@@ -34469,6 +34534,8 @@ function createApprovalQueue(deps) {
         card2.worktreePath = flow.workspacePath ?? item2.workspacePath ?? null;
         card2.continuation = gate2?.continuation ?? null;
         if (gate2?.reviewed) card2.plan = { path: gate2.reviewed.canonicalPath, digest: gate2.reviewed.digest, phase: gate2.reviewed.phase, review: gate2.reviewed.review };
+        const release = gate2?.purpose === "release" && card2.worktreePath ? await readWorktreeWork(card2.worktreePath, itemBaseline(context.leads, item2.id)) : void 0;
+        if (release !== void 0 && !release?.uncommitted.length) card2.summary = `${card2.summary} ${mergeText(release)}`.trim();
         if (reason2) {
           const edge = awaiting.continuation?.kind === "edge" ? awaiting.continuation : null;
           const origin = edge && project4?.flows[edge.source.workstream];
@@ -34521,6 +34588,7 @@ function createApprovalQueue(deps) {
             why: gate2?.purpose === "plan" && !gate2.reviewed ? "The Plan visit has no reviewed provenance." : "The action target could not be resolved."
           });
         }
+        if (release?.uncommitted.length) card2.actions = card2.actions.map((action2) => action2.name === "approve" ? { ...action2, enabled: false, why: mergeText(release) } : action2);
         const point = gate2 ? gate2.purpose === "plan" ? "plan" : gate2.purpose === "release" ? null : "review" : card2.decision?.point ?? awaiting.point ?? (kind2 === "route" ? "route" : credit || awaiting.code === "rework-limit" ? "stuck" : null);
         if (projectId3 && deps.adviceFor && isJevPoint(point) && point !== "uicheck") {
           card2.advice = await deps.adviceFor(projectId3, { itemId: item2.id }, point).catch((error62) => {
@@ -37401,7 +37469,7 @@ function skillsView(scan, project4) {
 }
 
 // src/worker/evidence.ts
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 import { createHash as createHash8, randomUUID as randomUUID10 } from "node:crypto";
 
 // src/worker/app-under-test.ts
@@ -37739,7 +37807,7 @@ import { constants as constants7 } from "node:fs";
 import { lstat as lstat5, mkdir as mkdir7, mkdtemp, open as open7, readdir as readdir8, realpath as realpath8, rm as rm2, stat as stat3, writeFile as writeFile4 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute as isAbsolute7, join as join21, relative as relative6 } from "node:path";
-import { promisify as promisify4 } from "node:util";
+import { promisify as promisify5 } from "node:util";
 
 // src/worker/project-protection-lock.ts
 import { createHash as createHash7 } from "node:crypto";
@@ -37756,7 +37824,7 @@ async function acquireProjectProtectionLock(stateRoot, root, options = {}) {
 }
 
 // src/worker/evidence.ts
-var execute = promisify4(execFile5);
+var execute = promisify5(execFile6);
 var readFlags = constants7.O_RDONLY | constants7.O_NOFOLLOW | constants7.O_NONBLOCK;
 var thumbnailBytes = (512 * 1024 - 1024) * 3 / 4;
 var itemSchema = external_exports.object({
@@ -42787,9 +42855,13 @@ ${page.text}`));
       const archiveMembers = closeMembers ?? legacyArchive;
       const closingNote = cutText(note?.trim() ?? "", 4e3);
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
-      await leadContext(agent);
+      const { lead } = await leadContext(agent);
       const active2 = store.leadRun(agent.id, true);
       if (!active2) return ok2("No run is in progress.");
+      if (lead.factory && !isReleaseStage(lead.factory) && canEndRun(active2) && (outcome ?? deriveOutcome(active2)) === "done") {
+        const uncommitted = uncommittedText(await readWorktreeWork(lead.path));
+        if (uncommitted) return fail(`${uncommitted} Commit the stage's work on this worktree's branch, then close again. Remove only files this stage created by mistake. Never commit secrets: if a file is not this stage's, leave it, tell the owner and close as partial with a note.`);
+      }
       const run = await store.mutate(active2.id, (current) => {
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at3 = now();
@@ -43631,11 +43703,11 @@ function stallStep(previous, input4) {
 }
 
 // src/worker/github.ts
-import { execFile as execFile6 } from "node:child_process";
+import { execFile as execFile7 } from "node:child_process";
 import { accessSync as accessSync3, constants as constants8 } from "node:fs";
 import { stat as stat5 } from "node:fs/promises";
 import { delimiter as delimiter2, join as join24 } from "node:path";
-import { promisify as promisify5 } from "node:util";
+import { promisify as promisify6 } from "node:util";
 var GithubError = class extends Error {
   constructor(code, message3, uncertain = false) {
     super(message3);
@@ -43647,7 +43719,7 @@ var GithubError = class extends Error {
 var GH_TIMEOUT_MS = 6e4;
 var execRunner = async (binary, args, options) => {
   try {
-    const { stdout } = await promisify5(execFile6)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await promisify6(execFile7)(binary, args, { timeout: GH_TIMEOUT_MS, ...options, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     return stdout;
   } catch (error62) {
     if (error62.code === "ENOENT") {
@@ -55198,6 +55270,10 @@ var CLIENT_HELP = `${CLIENT_BIN}: run tasks with a Conductor agent team in Orca,
   ${CLIENT_BIN} digest [--send] [--json]         Print the latest digest; --send builds and queues one now
   ${CLIENT_BIN} commands list [--project <id|path>] [--json]
                                                  Named commands: id, name, scope, last result and use count
+  ${CLIENT_BIN} skills [--project <id|path>] [--json]
+                                                 Show scanned skills and MCP servers, with project assignments if selected
+  ${CLIENT_BIN} skills rescan [--project <id|path>] [--json]
+                                                 Refresh and show the machine's skills and MCP server scan
   ${CLIENT_BIN} limits [--json]                  List this machine's active model limits, earliest expiry first
   ${CLIENT_BIN} limits clear <model|key>         Clear one limit by its exact launch model or agent:model key
                                                  Model aliases are not merged
@@ -56999,11 +57075,11 @@ var ManualCommands = class {
 };
 
 // src/worker/decisions.ts
-import { execFile as execFile7 } from "node:child_process";
+import { execFile as execFile8 } from "node:child_process";
 import { createHash as createHash15 } from "node:crypto";
 import { access, mkdir as mkdir16, readFile as readFile20 } from "node:fs/promises";
 import { dirname as dirname7, join as join38 } from "node:path";
-import { promisify as promisify6 } from "node:util";
+import { promisify as promisify7 } from "node:util";
 var selectionsSchema = external_exports.object({
   version: external_exports.literal(1),
   selections: external_exports.record(external_exports.string(), external_exports.object({
@@ -57014,7 +57090,7 @@ var selectionsSchema = external_exports.object({
 });
 var PlanSelectionError = class extends Error {
 };
-var gitExec = promisify6(execFile7);
+var gitExec = promisify7(execFile8);
 var defaultGit = async (args, cwd) => {
   const { stdout } = await gitExec("git", args, { cwd, timeout: 1e4, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
   return stdout;
@@ -57592,7 +57668,11 @@ function createStageObserver({ runs, terminalAlive, commands, decide: decide2, p
       if (effect2.how === "pr-checks") return await pollChecks?.(item2) ?? null;
       if (effect2.how !== "command") {
         const run = runs.get(effect2.runId);
-        return run ? { ...key6, type: "exit-result", ...evaluateStageExit(run, effect2.how, project4.settings, (id12) => runs.get(id12)) } : null;
+        if (!run) return null;
+        const verdict2 = evaluateStageExit(run, effect2.how, project4.settings, (id12) => runs.get(id12));
+        const path2 = flow.workspacePath ?? item2.workspacePath;
+        const uncommitted = verdict2.result !== "fail" && path2 && !isReleaseStage(runs.lead(run.leadAgentId)?.factory) ? uncommittedText(await readWorktreeWork(path2)) : null;
+        return { ...key6, type: "exit-result", ...uncommitted ? { result: "fail", detail: `${uncommitted} Commit them before closing the stage.` } : verdict2 };
       }
     }
     if (effect2.started && receipt3?.kind === "command" && commands) {
@@ -62626,8 +62706,8 @@ function listenWhenFree(server, path2, log, attempts2 = 60, delayMs = 1e3, optio
 }
 
 // src/worker/pr-checks.ts
-import { execFile as execFile8 } from "node:child_process";
-import { promisify as promisify7 } from "node:util";
+import { execFile as execFile9 } from "node:child_process";
+import { promisify as promisify8 } from "node:util";
 var DEFAULT_TIMEOUT_MS = 3e4;
 var DISCOVERY_GRACE_MS = 12e4;
 var NO_CHECKS = "No pull request checks were reported.";
@@ -62652,7 +62732,7 @@ var STATE_STATUS = {
 function createGhRunner(timeoutMs) {
   return async (binary, args, options) => {
     try {
-      const { stdout } = await promisify7(execFile8)(binary, args, {
+      const { stdout } = await promisify8(execFile9)(binary, args, {
         cwd: options.cwd,
         env: options.env,
         timeout: timeoutMs,
