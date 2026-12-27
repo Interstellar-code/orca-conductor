@@ -108,9 +108,7 @@ test("live reads restore controls after an expired project review", async ({ pag
   await pause.click();
   const expired = page.getByRole("alert").filter({ hasText: "The factory review expired." });
   await expect(expired).toBeVisible();
-  await page.evaluate(() => {
-    (window as unknown as { __boardFixture: { changed(): void } }).__boardFixture.changed();
-  });
+  // The error path itself triggers a foreground read; no `changed` event is needed.
   await expect(header.locator(".fb-status")).toHaveText("Running");
   await expect(pause).toBeEnabled();
   await expect(expired).toBeVisible();
