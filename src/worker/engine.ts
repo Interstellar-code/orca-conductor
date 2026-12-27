@@ -611,6 +611,10 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (input.type === "resume" && result.state?.pendingHandoff && flow?.held) {
         result.state = { ...result.state, pendingHandoff: { ...result.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
       }
+      // The queued visit's time identifies the entry; time spent waiting for a slot is not time in the block.
+      if (input.type === "enter" && result.state && result.state !== flow) {
+        result.state = { ...result.state, clockFrom: now.toISOString() };
+      }
       const floor = pause.resume?.startedAt;
       if (floor && result.state && result.state !== item.flow && !result.state.takenOver
         && (!result.state.clockFrom || compareTimestamps(result.state.clockFrom, floor) < 0)) {
@@ -642,8 +646,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       }
       const updated = await commitStep(save, item, revision, at, result,
         input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined, lease);
-      const skipped = skip && skipOpenPlanGate(context, updated);
-      return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
+      const skipAt = input.type === "enter" ? now.toISOString() : at;
+      const skipped = skip && skipOpenPlanGate({ ...context, at: skipAt }, updated);
+      return skipped ? commitStep(save, updated, revision + 1, skipAt, skipped) : updated;
     });
     if (publication) await decisions!.record(publication);
     if (waitEvent) await writer.recordOnce(...waitEvent);

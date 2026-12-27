@@ -155,6 +155,73 @@ it("starts the oldest queued item when an in-flight slot is released and records
 });
 
 it.each([
+  { first: "a decision", planGate: false },
+  { first: "a plan gate that is off", planGate: true },
+])("starts the time limit when a queued item gets its slot, not when it was queued ($first first)", async ({ planGate }) => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "conductor-slot-clock-"));
+  try {
+    const namespace = join(root, "conductor");
+    const items = new WorkItems(namespace, { stateRoot: root });
+    const state = new FactoryState(root, namespace);
+    const log = new EventLog(namespace, { stateRoot: root });
+    let now = at;
+    const writer = new FactoryWriter(items, log, () => now);
+    const defaults = defaultFactorySettings();
+    const settings = { ...defaults, gates: { ...defaults.gates, planApproval: false },
+      capacity: { itemsInFlight: 4, perWorkstream: { support: 1 } } };
+    // A team block restarts the clock at launch, so only another kind of first block shows the queue time.
+    const support = FlowSchema.parse({ version: 1, name: "Support", color: "#123456", blocks: [
+      { ...pos, id: "start", kind: "start", title: "Start", sub: "" },
+      ...(planGate ? [{ ...pos, id: "plan", kind: "gate", title: "Plan", who: "owner", timeoutHours: 24, purpose: "plan" }] : []),
+      { ...pos, id: "route", kind: "decision", title: "Route", question: "Which kind of bug is it?", by: "rules-then-jev", point: "route" },
+      { ...pos, id: "end", kind: "end", title: "End", sub: "" },
+    ], links: [
+      { id: "start-next", from: "start", to: planGate ? "plan" : "route", on: "next" },
+      ...(planGate ? [{ id: "plan-approved", from: "plan", to: "route", on: "approved" }] : []),
+      { id: "route-yes", from: "route", to: "end", on: "yes" },
+      { id: "route-no", from: "route", to: "end", on: "no" },
+    ] });
+    const project = { root, settings, flows: { support: { flow: support } } };
+    const store = new Store(namespace);
+    const capacity = createCapacityAdmission({ project: async () => ({ root, workstreams: ["support"] }),
+      readSettings: async () => ({ ok: true, path: join(root, ".conductor/factory.json"), source: "file", revision: "fixture", settings }),
+      items, store, log: () => {} });
+    const engine = createEngine({ items, state, writer, project: async () => project, clock: () => now, capacity });
+    const pass = () => gatePass({ items, writer, project: async () => project, state, clock: () => now });
+    const routed: WorkItem[] = [];
+    for (const index of [0, 1]) {
+      const routedAt = new Date(Date.parse(at) - (2 - index) * 1000).toISOString();
+      const created = await items.create({ title: `Bug ${index}`, kind: "bug", source: "manual", projectId: "repo" }, routedAt);
+      const receipt = await items.route(created.id, { origin: "intake", operationId: `route-${created.id}`, projectId: "repo" }, routedAt, () => ({
+        outcome: { outcome: "routed", target: { workstream: "support", block: null }, via: "rule", reason: "Matched" }, stage: "start",
+      }));
+      await writer.recordOnce(receipt.auditKey, receipt.event, receipt.at);
+      await items.acknowledgeRoute(receipt);
+      routed.push(created);
+    }
+    const [occupant, queued] = routed as [WorkItem, WorkItem];
+    await engine.tick();
+    expect((await items.get(occupant.id))?.flow?.block).toBe("route");
+    expect((await items.get(queued.id))?.flow).toBeNull();
+
+    now = new Date(Date.parse(at) + 5 * 3_600_000).toISOString();
+    const snapshot = (await items.routeSnapshot(occupant.id))!;
+    await items.setFlowState(occupant.id, { ...snapshot.item.flow!, takenOver: { at: now, worktreePath: null } }, snapshot.item.status, now,
+      { expectedRevision: snapshot.revision });
+    await engine.tick();
+    await pass();
+    const admitted = await items.get(queued.id);
+    expect(admitted).toMatchObject({ status: "working", flow: { block: "route", clockFrom: now } });
+
+    now = new Date(Date.parse(now) + 5 * 3_600_000).toISOString();
+    await pass();
+    expect(await items.get(queued.id)).toMatchObject({ status: "escalated", flow: { awaiting: { code: "stage-time" } } });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it.each([
   { differentProjects: false, release: "takeover" },
   { differentProjects: true, release: "takeover" },
   { differentProjects: true, release: "ended lead" },
