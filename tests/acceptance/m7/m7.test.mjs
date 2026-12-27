@@ -175,6 +175,6 @@ test("T8 operators can find all checks and the draft names current limitations",
   const notes = read("docs/releases/1.0.0.md");
   for (const term of ["draft", "capacity", "quiet hours", "Jev", "Run now", "Run command", "Reveal in Finder", "full-size", "fallbacks", "notifications", "UI testing", "not yet checked live", "v2"]) expect(notes.toLowerCase().includes(term.toLowerCase()), term).toBe(true);
   expect(/(?:issue\s+|#)76\b/i.test(notes)).toBe(true);
-  expect(/upgrad\w*[\s\S]{0,150}from\s+[*`]*0\.15\.1\b/i.test(notes)).toBe(true);
+  expect(/upgrad\w*[\s\S]{0,150}from\s+[*`]*0\.15\.6\b/i.test(notes)).toBe(true);
   expect(notes).not.toMatch(/up to 0\.12\.0|not a shipped screen/i);
 });
