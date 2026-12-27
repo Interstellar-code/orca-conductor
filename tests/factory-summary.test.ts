@@ -8,6 +8,7 @@ import { FLOW_PRESETS } from "../src/shared/flow-presets";
 import type { OrcaAdapter, WorkspaceRow } from "../src/worker/adapter";
 import { createApi, createApprovalReads } from "../src/worker/api";
 import { EventLog } from "../src/worker/event-log";
+import { IntakeStore } from "../src/worker/intake-store";
 import { ProjectProblems } from "../src/worker/project-problems";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
@@ -34,7 +35,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { force: true, recursive: true }); });
 
-function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>, projectProblems?: Parameters<typeof createApi>[0]["projectProblems"]) {
+function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>, projectProblems?: Parameters<typeof createApi>[0]["projectProblems"],
+  more: Partial<Parameters<typeof createApi>[0]> = {}) {
   const projects = ["a", "b"].map((id) => ({ id, name: id, path: join(root, id), hostId: "local", kind: "folder" }));
   const workspaces: WorkspaceRow[] = projects.map(({ id, name, path }) => ({ id: `workspace-${id}`, name, path,
     kind: "folder", projectId: id, project: name, hostId: "local", branch: null }));
@@ -42,7 +44,7 @@ function apiFor(installedHandoffs?: () => Promise<ReadonlySet<string>>, projectP
     orca: { host: { call: async () => ({ projects }) }, storage: { get: async () => false } } } as unknown as OrcaAdapter;
   const deps = { adapter, store, workItems: items, eventLog: events };
   const approvalReads = createApprovalReads(deps, { clock: () => now, project: async (id) => ({ root: join(root, id), flows, settings }) });
-  return createApi({ ...deps, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [], approvalReads, installedHandoffs, projectProblems });
+  return createApi({ ...deps, settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [], approvalReads, installedHandoffs, projectProblems, ...more });
 }
 
 async function item(projectId: string, title: string) {
@@ -104,6 +106,24 @@ describe("factory summary", () => {
     ]));
     expect((await api.factorySummary({ projectId: "b" })).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
     expect((await apiFor().factorySummary()).automations.map(({ name }) => name)).not.toContain("Stage hand-off");
+  });
+
+  it("shows a saved sweep that wrote no event, in the summary and on the Overview, instead of the older failure", async () => {
+    const failedAt = new Date(2026, 11, 8, 15).toISOString();
+    await events.append({ projectId: "a", kind: "automation", action: "sweep-ran", text: "Intake sweep ran", actor: "automation", meta: "Offline",
+      data: { result: "error", reason: "network", claimed: 0, automation: "Intake sweep" } }, failedAt);
+    const intake = new IntakeStore(store.dir);
+    const api = apiFor(undefined, undefined, { sweepStates: () => intake.sweepStates() });
+    const sweep = async () => (await api.factorySummary()).automations.find(({ name }) => name === "Intake sweep");
+    expect(await sweep()).toMatchObject({ state: "error", lastRunAt: failedAt, reason: "network" });
+    await intake.recordSweep("a", { at: later, result: "ran", reason: null });
+    expect(await sweep()).toMatchObject({ state: "ran", lastRunAt: later, reason: null, detail: "Nothing new to route" });
+    // The Overview reads the real clock.
+    const ran = new Date().toISOString();
+    await intake.recordSweep("a", { at: ran, result: "ran", reason: null });
+    const overview = await api.boardOverview({ projectId: "a" });
+    expect(overview.automation).toMatchObject({ state: "ran", lastRunAt: ran });
+    expect(overview.edges.find(({ id }) => id === "tick")).toMatchObject({ lastAt: ran });
   });
 
   it("bounds its event queries with sweep-only history and still reports the latest sweep", async () => {

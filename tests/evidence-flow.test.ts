@@ -147,9 +147,10 @@ it("keeps a managed UI check and its evidence through restart, retry, and projec
     expect(await readFile(join(dir, "evidence", first.id, "E3.png"))).toEqual(shot);
     expect(await done(one)).toMatchObject({ isError: false, text: "T1 is done and waits for a UI check. End your turn." });
     expect(await task(first.id)).toMatchObject({ state: "done", uiCheck: { state: "waiting", check: 1 } });
+    // A change that lands while a recovery pass runs waits for the next pass, one second later.
     await vi.waitFor(async () => expect(await getCard()).toMatchObject({ evidence: { total: 3, failedStep: 3, items: [
       { label: "Page loaded", check: 1 }, { label: "Menu opened", check: 1 }, { label: "Menu failed", check: 1, failed: true },
-    ] } }));
+    ] } }), { timeout: 2500 });
     const before = await getCard();
     expect(await task(first.id, 1)).toMatchObject({ state: "todo", owner: null });
     expect(launch).not.toHaveBeenCalled();
@@ -175,7 +176,7 @@ it("keeps a managed UI check and its evidence through restart, retry, and projec
     expect(two).not.toBe(one);
     expect(await add(two, "Menu passes on retry", 1)).toMatchObject({ isError: false, text: "Evidence added: E4" });
     expect((await done(two)).isError).toBe(false);
-    await vi.waitFor(getCard);
+    await vi.waitFor(getCard, { timeout: 2500 });
     const retry = await getCard();
     expect(retry.id).not.toBe(restored.id);
     expect(retry.evidence).toMatchObject({ total: 1, failedStep: null, items: [{ check: 2, label: "Menu passes on retry" }] });

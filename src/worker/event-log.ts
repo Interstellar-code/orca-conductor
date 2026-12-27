@@ -8,6 +8,7 @@ import { eventMonthFile, validateFactoryPaths, workLockDir } from "../shared/pat
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
 import { compareTimestamps, EVENT_ID, eventFileName, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
 import { syncDirectory } from "./atomic-write";
+import { EventIndex, type MonthIndex } from "./event-index";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 import { holdsFlowLease, type FlowLease } from "./work-items";
 
@@ -21,22 +22,32 @@ type EventRow = FactoryEvent & { dedupKey?: string };
 export class EventLog {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
+  private readonly index = new EventIndex();
   private jevIndex?: { projects: Set<FactoryEvent["projectId"]>; ready: Promise<void> };
   private automationCache?: { at: string; latest: Map<string, FactoryEvent>; future: FactoryEvent[]; loading?: Promise<void> };
   onChange?: (event: FactoryEvent) => void;
 
-  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log"> = {}) {
+  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log" | "waitMs"> = {}) {
     this.lockOptions = { ...options, loggedBusy: new Set() };
   }
 
-  private async lines(month: string): Promise<{ lines: string[]; separator: string }> {
+  private async lines(month: string): Promise<{ lines: string[] }> {
     const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
     const text = found ? await readFile(eventMonthFile(this.dir, month), "utf8") : "";
-    if (!text) return { lines: [], separator: "" };
+    if (!text) return { lines: [] };
     const lines = text.split("\n");
-    const terminated = lines.at(-1) === "";
-    if (terminated) lines.pop();
-    return { lines, separator: terminated ? "" : "\n" };
+    if (lines.at(-1) === "") lines.pop();
+    return { lines };
+  }
+
+  private async monthIndex(month: string): Promise<MonthIndex | null> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`)) return null;
+    return this.index.read(month, eventMonthFile(this.dir, month));
+  }
+
+  /** The first read of a month is the slow one, so it happens before the lock is taken. */
+  private async warmIndex(month: string): Promise<void> {
+    if (!this.index.has(month)) await this.monthIndex(month);
   }
 
   private record(month: string, index: number, line: string): EventRow | null {
@@ -147,10 +158,11 @@ export class EventLog {
       .map((name) => name.slice(0, -6)).sort().reverse();
   }
 
-  // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
+  // The key and event share one physical write. The index only rules months out; the row itself decides.
   private async findOperation(operationId: string): Promise<FactoryEvent | null> {
     const key = `"dedupKey":${JSON.stringify(operationId)}`;
     for (const month of await this.months()) {
+      if (!(await this.monthIndex(month))?.has(operationId)) continue;
       const { lines } = await this.lines(month);
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         if (!lines[index].includes(key)) continue;
@@ -171,15 +183,25 @@ export class EventLog {
     if (!fields.ok) throw new Error(fields.error);
     const month = eventFileName(now);
     if (stopped?.()) return null;
+    // Rows never change, so the slow lookup of a repeated operation runs before the lock. The lock is still taken: its last
+    // holder has then flushed the row to disk. A failure here is not lost: the same read runs again under the lock.
+    let known: FactoryEvent | null = null;
+    if (!lease) {
+      await this.warmIndex(month).catch(() => undefined);
+      if (operationId !== undefined) known = await this.findOperation(operationId).catch(() => null);
+    }
     const lock = lease ? undefined : await acquireWorkLock(this.dir, this.lockOptions);
     let event: FactoryEvent;
     try {
       if (operationId !== undefined) {
-        const original = await this.findOperation(operationId);
+        const original = known ?? await this.findOperation(operationId);
         if (original) return original;
       }
       const { stateRoot } = this.lockOptions;
-      const { lines, separator } = await this.lines(month);
+      const index = await this.monthIndex(month);
+      const tail = index?.tail ?? "";
+      const separator = tail ? "\n" : "";
+      const used = (index?.lines ?? 0) + (tail ? 1 : 0);
       if (stopped?.()) return null;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
         if (stopped) mkdirSync(join(this.dir, "events"), { recursive: true, mode: 0o700 });
@@ -188,8 +210,8 @@ export class EventLog {
           if (lease) await syncDirectory(this.dir);
         }
       }
-      if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
-      event = { id: slotId(month, lines.length + 1), at: now, ...fields.value };
+      if (tail) this.record(month, used - 1, tail);
+      event = { id: slotId(month, used + 1), at: now, ...fields.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
       const row = operationId === undefined ? event : { ...event, dedupKey: operationId };
       const text = `${separator}${JSON.stringify(row)}\n`;

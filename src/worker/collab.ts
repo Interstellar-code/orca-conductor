@@ -2371,12 +2371,6 @@ function leadTeamRun(leadId: string): Run | undefined {
   return run?.mode === "team" ? run : undefined;
 }
 
-/** The plugin is about to act on its own (hand out a task, start a round), so a wait shouldn't stop yet. */
-function nextStepPending(run: Run): boolean {
-  const step = nextStep(run);
-  return step.kind === "dispatch" || step.kind === "verdicts" || step.kind === "next-round";
-}
-
 /** The caller's team run; a member that is idle in the run's view but calls a tool is in a turn, so it is marked working. */
 async function memberTeamRun(agentId: string, touch = true): Promise<{ run: Run; member: RunMember } | null> {
   const found = store.memberRun(agentId);

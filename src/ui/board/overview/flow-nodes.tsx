@@ -64,7 +64,7 @@ export function automationDescription(a: BoardOverviewView["automation"]): strin
 }
 
 export function automationStatus(a: BoardOverviewView["automation"], now: number): string {
-  return a.paused ? t("board.overview.automationPaused") : a.quietUntil ? t("board.overview.automationQuiet", { time: holdTime(a.quietUntil) }) : a.state === "error" ? t("board.overview.automationFailed", { reason: a.reason ?? "" }) : !a.lastRunAt || !a.nextAt ? t("board.overview.automationNever") : t("board.overview.automationRan", { age: duration(now - Date.parse(a.lastRunAt)), next: duration(Date.parse(a.nextAt) - now) });
+  return a.paused ? t("board.overview.automationPaused") : a.quietUntil ? t("board.overview.automationQuiet", { time: holdTime(a.quietUntil) }) : a.state === "error" ? t("board.overview.automationFailed", { reason: a.reason ?? "" }) : !a.lastRunAt || !a.nextAt ? t("board.overview.automationNever") : t(a.state === "skipped" ? "board.overview.automationSkipped" : "board.overview.automationRan", { age: duration(now - Date.parse(a.lastRunAt)), next: duration(Date.parse(a.nextAt) - now) });
 }
 export function AutomationNode({ rect, view, now, ...nav }: { rect: Rect; view: BoardOverviewView; now: number } & Navigation) {
   const a = view.automation;

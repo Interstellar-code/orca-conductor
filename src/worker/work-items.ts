@@ -262,7 +262,7 @@ export class WorkItems {
   private readonly diagnosed = new Set<string>();
   onChange?: () => void;
 
-  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log"> = {}) {
+  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log" | "waitMs"> = {}) {
     this.lockOptions = { ...options, loggedBusy: new Set() };
   }
 

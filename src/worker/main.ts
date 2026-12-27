@@ -103,7 +103,7 @@ import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { sameStopLead, Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
-import { drainWorkLocks } from "./work-lock";
+import { drainWorkLocks, SHARED_SAVE_WAIT_MS } from "./work-lock";
 import { WorkstreamDeletes } from "./workstream-delete";
 import { registerWorkstreamDrafts } from "./workstream-draft";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
@@ -187,8 +187,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     await seedPresets(orca).catch((error) => log(`Conductor presets: unable to seed built-ins: ${error instanceof Error ? error.message : String(error)}`));
     if (cancelled) throw cancelledError;
-    const workItems = new WorkItems(namespace, { stateRoot: root, log });
-    const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    const workItems = new WorkItems(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
+    const eventLog = new EventLog(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
     const adapter = new OrcaAdapter(orca, cliPath);
     const workstreamDeletes = new WorkstreamDeletes(namespace, root, workItems, eventLog);
     if (workstreamDeletes.hasJournals()) {
@@ -652,7 +652,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return { projectId, changed: result.changed };
       } },
     };
-    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
+    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
     const workstreamEdits = createBoardWorkstreamEditApi(adapter, workItems, {
       items: workItems, deletes: workstreamDeletes, events: eventLog, namespace, stateRoot: root, clock,
       reconcile: (projectId, save, scope) => reconcileFlows(projectId, save, {
@@ -1160,6 +1160,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     approvalReads: approvalQueue.reads, resolveStageTeam, decisionLog,
     jev, retention, evidence, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
+    sweepStates: () => intakeStore.sweepStates(),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
     workstreamReviewAvailable: true,
