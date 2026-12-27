@@ -21,7 +21,9 @@ import type { createUiCheck } from "./evidence";
 import { leadRuntime, modelKey, NO_FREE_MODEL } from "./fallback";
 import { inspectApprovalGate, type createRetryModels } from "./gates";
 import { countApprovalsToday, type LeadSession, type Store } from "./store";
+import type { StageBinding } from "./stage-runner";
 import type { RouteSnapshot, WorkItems } from "./work-items";
+import { mergeText, readWorktreeWork } from "./worktree-work";
 
 export interface ApprovalGateVisit {
   itemId: string;
@@ -118,6 +120,12 @@ function memberPlans(runs: readonly Run[], leadOf: (run: Run) => LeadSession | u
 
 function teamName(lead: LeadSession | undefined): string | null {
   return lead ? teamTitle(lead.team, lead.source.kind === "file" ? lead.source.file : undefined) : null;
+}
+
+/** The commit the item's worktree started from, as its first stage recorded it. Display only: the signature is not checked. */
+function itemBaseline(leads: readonly LeadSession[], itemId: string): string | undefined {
+  return leads.filter((lead) => lead.factory?.itemId === itemId).sort((a, b) => compareTimestamps(a.createdAt, b.createdAt))
+    .map(({ factory }) => (factory as Partial<StageBinding>).baseline).find(Boolean);
 }
 
 /** Read-only projection. Actions re-resolve the source, then validate the exact visit/revision under the owning lock. */
@@ -281,6 +289,9 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
         card.worktreePath = flow.workspacePath ?? item.workspacePath ?? null;
         card.continuation = gate?.continuation ?? null;
         if (gate?.reviewed) card.plan = { path: gate.reviewed.canonicalPath, digest: gate.reviewed.digest, phase: gate.reviewed.phase, review: gate.reviewed.review };
+        const release = gate?.purpose === "release" && card.worktreePath
+          ? await readWorktreeWork(card.worktreePath, itemBaseline(context.leads, item.id)) : undefined;
+        if (release !== undefined && !release?.uncommitted.length) card.summary = `${card.summary} ${mergeText(release)}`.trim();
         if (reason) {
           const edge = awaiting.continuation?.kind === "edge" ? awaiting.continuation : null;
           const origin = edge && project?.flows[edge.source.workstream];
@@ -332,6 +343,8 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
             ...action, enabled: false, why: gate?.purpose === "plan" && !gate.reviewed ? "The Plan visit has no reviewed provenance." : "The action target could not be resolved.",
           });
         }
+        if (release?.uncommitted.length) card.actions = card.actions.map((action) => action.name === "approve"
+          ? { ...action, enabled: false, why: mergeText(release) } : action);
         const point = gate ? gate.purpose === "plan" ? "plan" : gate.purpose === "release" ? null : "review"
           : card.decision?.point ?? awaiting.point ?? (kind === "route" ? "route"
             : credit || awaiting.code === "rework-limit" ? "stuck" : null);

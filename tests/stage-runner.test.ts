@@ -22,9 +22,10 @@ import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGateService } from "../src/worker/gates";
 import { onAgentLaunch, shellQuote } from "../src/worker/hooks";
-import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
+import { isReleaseStage, StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { gitWorktree } from "./fixtures/git-worktree";
 
 const at = new Date().toISOString();
 const flow = FLOW_PRESETS.find(({ id }) => id === "development")!.flow;
@@ -474,6 +475,18 @@ it("warns but starts a Release replacement on its override lead without checking
   expect(store.lead("terminal-replacement")?.team.roles).toEqual([]);
 });
 
+it("marks a team-mode Release stage too, so its close is not held for uncommitted output (#313)", async () => {
+  const { runner } = setup();
+  const input = await request("rel");
+  input.resolvedTeam = { source: { kind: "preset", presetId: "release" }, team: { ...PRESET_TEAMS.find(({ id }) => id === "release")!.team, mode: "team" } };
+  const result = await runner.start(input);
+  if (result.kind !== "stage") throw new Error("Expected stage receipt");
+  const binding = await verifyStageBinding(dir, store.lead(result.leadId)!);
+  expect(binding).toMatchObject({ release: true });
+  expect(binding?.releaseRunId).toBeUndefined();
+  expect(isReleaseStage(binding!)).toBe(true);
+});
+
 it("registers the actual Release delegation as a linked verify-only run without team kickoff", async () => {
   const { runner, adapter, prompts } = setup();
   const input = await request("rel");
@@ -484,6 +497,9 @@ it("registers the actual Release delegation as a linked verify-only run without 
   expect(prompts[0]).toContain("Verify and report only");
   expect(prompts[0]).not.toContain("Prepare the release");
   expect(prompts[0]).toContain("release exit command");
+  expect(prompts[0]).not.toContain("Commit every file");
+  // Verifying may rebuild tracked output; an approved branch gets no new commit for it (#313).
+  gitWorktree(path).write("rebuilt.js", "x");
   initCollaboration(adapter, store, async (lead) => ({ team: lead.team, source: "Release fixture" }));
   const close = await handleShim({ command: "close", terminalId: result.leadId, workspaceId: "repo::item", cwd: path, userDataPath: null,
     input: { outcome: "done", note: "Verified without publishing" } });
@@ -491,7 +507,6 @@ it("registers the actual Release delegation as a linked verify-only run without 
   expect(store.get(result.runId!)).toMatchObject({ status: "closed", endReason: "lead-closed", outcome: "done" });
 
   await mkdir(join(root, ".conductor"));
-  await mkdir(path);
   await writeFile(join(root, ".conductor", "factory.json"), JSON.stringify({ version: 1,
     commands: [{ id: "release", name: "Release verification", line: "test -d . && printf verified" }] }));
   vi.spyOn(adapter, "runInTerminal").mockImplementation(async (cwd, line) => {
