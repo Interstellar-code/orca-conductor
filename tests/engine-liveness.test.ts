@@ -19,6 +19,7 @@ import { reconcileFlows } from "../src/worker/flow-sync";
 import { engineProjects } from "../src/worker/main";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { gitWorktree } from "./fixtures/git-worktree";
 
 const at = "2026-12-10T12:00:00.000Z";
 const next = "2026-12-10T12:01:00.000Z";
@@ -94,6 +95,30 @@ it("the observer and sweep emit one team closure for the final successor and lin
   const events = (await log.list({ itemId: id })).events;
   expect(events.filter(({ action }) => action === "finished")).toEqual([expect.objectContaining({ runId: last.id, actor: "lead" })]);
   expect(await items.get(id)).toMatchObject({ status: "needs", visits: [expect.objectContaining({ runId: last.id }), expect.objectContaining({ stage: "release" })] });
+});
+
+it.each(["lead-closed", "lead-gone"] as const)("sends a %s stage back to its team while its work is uncommitted (#313)", async (endReason) => {
+  const id = await route();
+  const { engine, start } = driver(runs);
+  await engine.tick();
+  const tree = gitWorktree(join(root, "item"));
+  const item = (await items.get(id))!;
+  await items.setFlowState(id, { ...item.flow!, workspacePath: tree.path }, item.status, at);
+  tree.write("fix.ts", "fixed");
+  now = next;
+  await runs.create(endRun(linkedRun(id, "R00000001"), { endReason, now }));
+  await engine.tick();
+  await engine.tick();
+  expect(await items.get(id)).toMatchObject({ status: "working", flow: { block: "build",
+    lastResult: { failure: expect.stringContaining("uncommitted changes: fix.ts") } } });
+  expect(start).toHaveBeenCalledTimes(2);
+  tree.commit("Fix");
+  const current = (await items.get(id))!;
+  await runs.create(endRun({ ...linkedRun(id, "R00000002", next), reworkRound: 2,
+    factoryVisit: { blockId: "build", visitAt: current.visits.at(-1)!.at } }, { endReason: "lead-closed", now }));
+  await engine.tick();
+  await engine.tick();
+  expect(await items.get(id)).toMatchObject({ status: "needs", flow: { block: "release" } });
 });
 
 it("never observes an exit or admits another stage after Stop parks a linked visit", async () => {

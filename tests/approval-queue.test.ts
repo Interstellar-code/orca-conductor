@@ -18,6 +18,7 @@ import { createGateService, createRetryModels } from "../src/worker/gates";
 import { Store } from "../src/worker/store";
 import { readPlanDigest } from "../src/worker/plan-import";
 import { WorkItems } from "../src/worker/work-items";
+import { gitWorktree } from "./fixtures/git-worktree";
 
 const projectId = "conductor";
 const at = "2026-12-08T15:00:00.000Z";
@@ -191,6 +192,32 @@ describe("worker approvals queue", () => {
     else expect(outcome.flow?.block).toBe(destination);
     if (kind === "command") expect(outcome.flow?.pendingEffect).toMatchObject({ type: "run-command" });
     expect((await queue.read(context)).cards).toEqual([]);
+  });
+
+  it.each([false, true])("refuses a release with uncommitted work, then names the branch to merge (timeout %s)", async (timedOut) => {
+    const tree = gitWorktree(join(root, "item"));
+    const request = await park("support", "rgate", { timedOut });
+    const item = (await items.get(request.itemId))!;
+    await items.setFlowState(item.id, { ...item.flow!, workspacePath: tree.path }, item.status, at);
+    context = { ...context, leads: [{ terminalId: "lead", createdAt: at, factory: { itemId: item.id, baseline: tree.baseline } } as never] };
+    tree.write("fix.ts", "fixed");
+    const { gates, queue } = services();
+    const why = expect.stringContaining("uncommitted changes: fix.ts");
+    const blocked = await queue.read(context);
+    expect(blocked.problems).toEqual([]);
+    expect(blocked.cards[0]!.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "approve", enabled: false, why }), expect.objectContaining({ name: "send-back", enabled: true })]));
+    await expect(gates.approve(request, owner("early"))).rejects.toThrow("uncommitted changes: fix.ts");
+    expect((await items.get(item.id))?.flow?.block).toBe("rgate");
+    tree.commit("Fix");
+    const [card] = (await queue.read(context)).cards;
+    expect(card).toMatchObject({ summary: expect.stringContaining("Branch to merge: factory-item (1 commit).") });
+    expect(card!.actions.find(({ name }) => name === "approve")).toMatchObject({ enabled: true });
+    const shipped = await gates.approve(request, owner("ship"));
+    expect(shipped.status).toBe("shipped");
+    // A replay of the recorded approval is not judged again by later edits.
+    tree.write("later.ts", "x");
+    expect(await gates.approve(request, owner("ship"))).toMatchObject({ status: "shipped" });
   });
 
   it("keeps a timed-out gate's age from its gate visit, so it sorts ahead of a gate that has waited less", async () => {

@@ -339,6 +339,9 @@ async function createHarness(opts: {
 
   async function closeRun(runId: string, optsClose: { unfinishedTask?: boolean; note?: string } = {}) {
     advance(60);
+    // A stage commits its work before it closes (#313).
+    gitSync(worktreePath, ["add", "-A"]);
+    gitSync(worktreePath, ["commit", "--allow-empty", "-m", "Stage work"]);
     await activeRuns.mutate(runId, (existing) => {
       const tasks = existing.tasks.map((task, idx) => ({
         ...task,

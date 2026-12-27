@@ -19,6 +19,7 @@ import { verifyStageBinding } from "./stage-runner";
 import type { LeadSession, Store } from "./store";
 import { readPlanDigest } from "./plan-import";
 import type { FlowLease, FlowSave, GateActionIntent, GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
+import { mergeText, readWorktreeWork } from "./worktree-work";
 
 type GateProject = EngineProject;
 type GateBlock = Extract<FlowBlock, { kind: "gate" }>;
@@ -443,10 +444,23 @@ export function createGateService({ items, state, writer, approvals, project, cl
     return updated;
   }
 
+  /** Reads Git outside the work-item lock. An approval already recorded or being recovered keeps its result. */
+  async function requireCommittedRelease(request: GateVisit, { projectId, operationId }: OwnerOperation) {
+    const snapshot = await items.routeSnapshot(request.itemId);
+    const path = snapshot?.item.flow?.workspacePath ?? snapshot?.item.workspacePath;
+    if (!snapshot || !path || snapshot.item.projectId !== projectId
+      || snapshot.gateIntent?.action.operationId === operationId || gateReceipt(snapshot, operationId)) return;
+    const selected = await project(projectId);
+    if (!selected || gateIn(selected, request).gate.purpose !== "release") return;
+    const work = await readWorktreeWork(path);
+    if (work?.uncommitted.length) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", mergeText(work));
+  }
+
   async function decide(request: GateVisit, operation: OwnerOperation, kind: "approved" | "changes", note: string, approvalId?: string) {
     if (kind === "changes" && !note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
     const { itemId, workstream, block, visit, visitAt } = request;
     const { operationId, principal, projectId } = operation;
+    if (kind === "approved") await requireCommittedRelease(request, operation);
     return transact(request, operation, async ({ save, lease, snapshot, project: current, at, holdReason }) => {
       const { item, revision } = snapshot;
       const action: GateActionReceipt = { projectId, operationId, workstream, block, visit, visitAt, at, note, kind,

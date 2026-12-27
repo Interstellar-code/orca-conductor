@@ -11,6 +11,8 @@ export interface StageBriefContext {
     source: { kind: "file"; file: string } | { kind: "preset"; presetId: string };
     roles: readonly string[];
   };
+  /** The Release stage only verifies and reports, so it is not asked to commit. */
+  release?: boolean;
   time?: { startedAt: string; deadlineAt?: string };
 }
 
@@ -48,6 +50,7 @@ export function buildStageBrief(item: Pick<WorkItem, "id" | "title" | "details" 
   if (round > 1) requirements.push(`Round ${round}: ${previous?.failure ? `Address the last failure.\n${untrustedText("Previous stage failure", previous.failure)}` : "Address the requested changes."}`);
 
   const constraints = [`Work in the factory item's checkout for ${flow.name} › ${block.title}.`];
+  if (!context.release) constraints.push("Commit every file this stage changes, tracked build output included, on the worktree's current branch before closing. The stage cannot close as done with uncommitted changes. Never commit secrets. Do not commit when nothing changed.");
   if (block.skills.length) constraints.push(`Use these skills: ${block.skills.join(", ")}.`);
   if (context.time) constraints.push(`Stage started at ${context.time.startedAt}${context.time.deadlineAt ? `; deadline ${context.time.deadlineAt}` : ""}.`);
   if (context.planning) {

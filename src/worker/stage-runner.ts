@@ -39,6 +39,7 @@ export interface StageBinding extends FactoryLaunch {
   baseline: string;
   planVisit?: string;
   planGate?: { blockId: string; visitAt: string };
+  release?: true;
   releaseRunId?: string;
   successorRunId?: string;
   restart?: Run["restart"];
@@ -64,6 +65,12 @@ async function secret(dir: string, create: boolean): Promise<Buffer | null> {
 
 function sign(key: Buffer, lead: BoundLead, binding: Omit<StageBinding, "signature">): Buffer {
   return createHmac("sha256", key).update(JSON.stringify([lead.path, lead.projectId, lead.runLink, lead.brief, binding])).digest();
+}
+
+/** The Release run only verifies and reports, so it has no work of its own to commit. */
+export function isReleaseStage(factory: FactoryLaunch | undefined): boolean {
+  const binding = factory as Partial<StageBinding> | undefined;
+  return !!(binding?.release || binding?.releaseRunId);
 }
 
 export async function verifyStageBinding(dir: string, lead: BoundLead): Promise<StageBinding | null> {
@@ -262,7 +269,7 @@ export class StageRunner {
       skillWarnings = problems.warnings.join("; ") || undefined;
     }
     const planning = await this.planning(flow, block, project.root);
-    const { brief: full } = buildStageBrief(item, flow, block, item.flow.lastResult, effect.round, { planning, time: { startedAt: admittedAt } });
+    const { brief: full } = buildStageBrief(item, flow, block, item.flow.lastResult, effect.round, { planning, release, time: { startedAt: admittedAt } });
     const { userConfirmation: _, ...brief } = full;
     if (successorRunId) brief.requirements.unshift("An earlier lead stopped at a usage limit. Check git status, git log, and finished work first; continue what remains without repeating completed work.");
     if (release) brief.requirements.unshift(releaseGoal);
@@ -303,7 +310,7 @@ export class StageRunner {
       ...(gate && { planVisit: gate.visit }), ...(approvedVisit && { planGate: { blockId: approvedVisit.stage, visitAt: approvedVisit.at } }),
       ...(successorRunId && { successorRunId }), ...(restart && { restart }),
       ...(skillWarnings && { skillWarnings }),
-      ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
+      ...(release && { release: true as const }), ...(delegation && { releaseRunId: successorRunId ?? store.newId() }) };
     const scan = this.deps.skillsScan?.snapshot() ?? null;
     const skillNames = new Set(stageSkills);
     const missingNames = new Set(stageSkills.filter((name) => skillStatus(scan, team.lead.agent, name) === "missing"));

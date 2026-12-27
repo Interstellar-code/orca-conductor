@@ -21,11 +21,12 @@ import { readFactorySettings } from "./factory-settings";
 import { modelKey } from "./fallback";
 import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
-import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
+import { isReleaseStage, StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
 import { FlowRevisionMismatchError, matchesRecoveryFence, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
   type FlowSave, type LeadLimited, type RouteSnapshot, type WorkItems } from "./work-items";
 import { WorkLockBusyError } from "./work-lock";
+import { readWorktreeWork, uncommittedText } from "./worktree-work";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
@@ -154,7 +155,13 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
       if (effect.how === "pr-checks") return await pollChecks?.(item) ?? null;
       if (effect.how !== "command") {
         const run = runs.get(effect.runId);
-        return run ? { ...key, type: "exit-result", ...evaluateStageExit(run, effect.how, project.settings, (id) => runs.get(id)) } : null;
+        if (!run) return null;
+        const verdict = evaluateStageExit(run, effect.how, project.settings, (id) => runs.get(id));
+        // A lead's own close already refuses this. A run closed another way is unclear, and its fallback could answer yes.
+        const path = flow.workspacePath ?? item.workspacePath;
+        const uncommitted = verdict.result !== "fail" && path && !isReleaseStage(runs.lead(run.leadAgentId)?.factory)
+          ? uncommittedText(await readWorktreeWork(path)) : null;
+        return { ...key, type: "exit-result", ...(uncommitted ? { result: "fail" as const, detail: `${uncommitted} Commit them before closing the stage.` } : verdict) };
       }
     }
     if (effect.started && receipt?.kind === "command" && commands) {

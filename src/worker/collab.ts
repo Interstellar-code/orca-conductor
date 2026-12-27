@@ -5,7 +5,7 @@ import * as z from "zod";
 import { ApprovalError, digestBrief, type ApprovalErrorCode } from "../shared/approvals";
 import {
   addBatch, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
-  DEFAULT_TEAM_ROUNDS, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
+  DEFAULT_TEAM_ROUNDS, deriveOutcome, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MAX_TEAM_SIZE, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, reviewPlan, roundComplete, RUN_OUTCOMES, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, waitingOn, workingMembers, mayTake,
@@ -46,7 +46,8 @@ import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } fro
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
-import { verifyStageBinding, type StageBinding } from "./stage-runner";
+import { isReleaseStage, verifyStageBinding, type StageBinding } from "./stage-runner";
+import { readWorktreeWork, uncommittedText } from "./worktree-work";
 import type { CommandRunner } from "./commands";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
@@ -3330,9 +3331,14 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const archiveMembers = closeMembers ?? legacyArchive;
       const closingNote = cutText(note?.trim() ?? "", 4000);
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
-      await leadContext(agent);
+      const { lead } = await leadContext(agent);
       const active = store.leadRun(agent.id, true);
       if (!active) return ok("No run is in progress.");
+      // The owner merges a factory item from its commits, so a stage is not done while its work is only on disk.
+      if (lead.factory && !isReleaseStage(lead.factory) && canEndRun(active) && (outcome ?? deriveOutcome(active)) === "done") {
+        const uncommitted = uncommittedText(await readWorktreeWork(lead.path));
+        if (uncommitted) return fail(`${uncommitted} Commit the stage's work on this worktree's branch, then close again. Remove only files this stage created by mistake. Never commit secrets: if a file is not this stage's, leave it, tell the owner and close as partial with a note.`);
+      }
       const run = await store.mutate(active.id, (current) => {
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at = now();
