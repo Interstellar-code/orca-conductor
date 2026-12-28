@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Fixed
 - Reading or saving command results waits up to two seconds for another save, like other saves do. Before, it failed after 80 ms ([#314](https://github.com/Interstellar-code/orca-conductor/issues/314)).
+- A rejected plan that moves on to a gate while Build recovers now sends the "waiting" notification ([#290](https://github.com/Interstellar-code/orca-conductor/issues/290)).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 

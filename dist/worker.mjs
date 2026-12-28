@@ -34253,7 +34253,7 @@ function createGateService({ items, state, writer, approvals, project: project4,
       const match = rejectedPlanTarget(snapshot.item, current, request3);
       if (!match || match.gate.id !== candidate.gate.id || match.check.id !== candidate.check.id) return snapshot.item;
       const { item: item2, revision: revision2 } = snapshot;
-      const { flow, workstream, gate: gate2, check: check2 } = match;
+      const { flow, workstream, check: check2 } = match;
       const at3 = clock2();
       const hold = await startHold({ state, quietHours: current.settings.quietHours }, projectId3, new Date(at3));
       const holdReason = hold.held ? hold.reason : void 0;
@@ -34270,7 +34270,8 @@ function createGateService({ items, state, writer, approvals, project: project4,
         detail: !valid && proof ? "The reviewed plan changed again before Build could recover." : reviewed.detail
       });
       if (!result2.visit) result2.visit = { openVisit: { workstream, stage: check2.id, note: detail, via: null } };
-      const audit = valid && !holdReason ? { kind: "conductor", action: "gate-waiting", actor: "conductor", text: `${itemLabel(item2)} waits at ${gate2.title}`, meta: reviewed.detail } : { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check2.id } };
+      const audit = { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check2.id } };
+      noteGateWait({ flows: current.flows, settings: current.settings, at: at3 }, item2, result2);
       return saveOutcome(save, itemId, revision2, outcomeFor(item2, result2, { operationId: `rejected-build:${effectId}`, at: at3 }, audit));
     });
     await recover();
@@ -56936,6 +56937,7 @@ var ManualCommands = class {
   retry = /* @__PURE__ */ new Map();
   timer;
   stopped = false;
+  recovering = /* @__PURE__ */ new Set();
   async status(requestId) {
     const known = this.completed.get(requestId);
     if (known) return known;
@@ -57099,6 +57101,15 @@ var ManualCommands = class {
   }
   /** Reconcile before registering any command handlers. Never replay a launch. */
   async recover() {
+    const recovery = this.recoverOnce();
+    this.recovering.add(recovery);
+    try {
+      await recovery;
+    } finally {
+      this.recovering.delete(recovery);
+    }
+  }
+  async recoverOnce() {
     for (const [id12, operation2] of this.retry) if (!inFlight.has(id12)) await this.persist(id12, operation2);
     const active2 = (await this.results.executions()).filter(({ context, ended, uncertain }) => context.trigger === "manual" && context.from === "settings" && !(ended && uncertain));
     for (const entry of active2) {
@@ -57117,6 +57128,10 @@ var ManualCommands = class {
       }
     }
     if (active2.length || this.retry.size) this.schedule();
+  }
+  /** Waits for recovery already in progress; stops nothing and never starts new work. */
+  async drain() {
+    await Promise.allSettled([...this.recovering]);
   }
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */
   async confirmedStop(id12) {
