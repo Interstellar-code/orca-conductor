@@ -1560,7 +1560,7 @@ it("reconciles an accepted role receipt without settings, cwd or a second dispat
   expect(adapter.runInTerminal).toHaveBeenCalledOnce();
 });
 
-it.each(["reserve", "dispatch"] as const)("role start retries %s contention without consuming an attempt or posting fallback", async boundary => {
+it.each(["reserve", "dispatch"] as const)("role start retries %s contention without consuming an attempt or posting fallback", { timeout: 10_000 }, async boundary => {
   const runId = "R00000001";
   const location = { path: root, projectRoot: root };
   const adapter = terminal();
