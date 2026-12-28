@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Fixed
 - An item that waited in the queue longer than the Escalate-after limit is no longer escalated as soon as it gets a slot. The limit now counts from when the item enters its first block ([#323](https://github.com/Interstellar-code/orca-conductor/issues/323)).
+- When a team's lead stops or a check command times out, **Answer yes** and **Answer no** on the approval card work again. Before, both were off and the item could not move on ([#327](https://github.com/Interstellar-code/orca-conductor/issues/327)).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
