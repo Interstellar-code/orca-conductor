@@ -34,7 +34,7 @@ export class ManualCommands {
   private readonly retry = new Map<string, () => Promise<void>>();
   private timer?: NodeJS.Timeout;
   private stopped = false;
-  private recovery?: Promise<void>;
+  private readonly recovering = new Set<Promise<void>>();
 
   constructor(private readonly results: CommandResults, private readonly runner: CommandRunner,
     private readonly writer: Pick<FactoryWriter, "recordOnce">, private readonly changed: () => void,
@@ -169,10 +169,9 @@ export class ManualCommands {
 
   /** Reconcile before registering any command handlers. Never replay a launch. */
   async recover(): Promise<void> {
-    if (this.recovery) return this.recovery;
-    const recovery = this.recoverOnce().finally(() => { if (this.recovery === recovery) this.recovery = undefined; });
-    this.recovery = recovery;
-    return recovery;
+    const recovery = this.recoverOnce();
+    this.recovering.add(recovery);
+    try { await recovery; } finally { this.recovering.delete(recovery); }
   }
 
   private async recoverOnce(): Promise<void> {
@@ -196,7 +195,7 @@ export class ManualCommands {
 
   /** Waits for recovery already in progress; stops nothing and never starts new work. */
   async drain(): Promise<void> {
-    await this.recovery?.catch(() => {});
+    await Promise.allSettled([...this.recovering]);
   }
 
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */

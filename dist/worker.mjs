@@ -56876,7 +56876,7 @@ var ManualCommands = class {
   retry = /* @__PURE__ */ new Map();
   timer;
   stopped = false;
-  recovery;
+  recovering = /* @__PURE__ */ new Set();
   async status(requestId) {
     const known = this.completed.get(requestId);
     if (known) return known;
@@ -57040,12 +57040,13 @@ var ManualCommands = class {
   }
   /** Reconcile before registering any command handlers. Never replay a launch. */
   async recover() {
-    if (this.recovery) return this.recovery;
-    const recovery = this.recoverOnce().finally(() => {
-      if (this.recovery === recovery) this.recovery = void 0;
-    });
-    this.recovery = recovery;
-    return recovery;
+    const recovery = this.recoverOnce();
+    this.recovering.add(recovery);
+    try {
+      await recovery;
+    } finally {
+      this.recovering.delete(recovery);
+    }
   }
   async recoverOnce() {
     for (const [id12, operation2] of this.retry) if (!inFlight.has(id12)) await this.persist(id12, operation2);
@@ -57069,8 +57070,7 @@ var ManualCommands = class {
   }
   /** Waits for recovery already in progress; stops nothing and never starts new work. */
   async drain() {
-    await this.recovery?.catch(() => {
-    });
+    await Promise.allSettled([...this.recovering]);
   }
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */
   async confirmedStop(id12) {
