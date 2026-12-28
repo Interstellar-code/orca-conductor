@@ -54950,6 +54950,7 @@ ${lines.join("\n")}
       } finally {
         await handle.close();
       }
+      await syncDirectory(this.dir);
       for (const name3 of moving) {
         await unlink9(join36(this.folder, name3));
         this.settled.delete(name3);

@@ -11,7 +11,7 @@ import {
 import type { Run } from "../shared/collab";
 import { validateFactoryPaths, validateStateFile } from "../shared/paths";
 import type { FactoryEventData } from "../shared/work-items";
-import { writeAtomic } from "./atomic-write";
+import { syncDirectory, writeAtomic } from "./atomic-write";
 import { ApprovalStore, type LockedApprovalStore, type UnsignedApprovalRecord } from "./approval-store";
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { readPlanDigest } from "./plan-import";
@@ -456,6 +456,7 @@ export class ApprovalService {
       } finally {
         await handle.close();
       }
+      await syncDirectory(this.dir);
       for (const name of moving) {
         await unlink(join(this.folder, name));
         this.settled.delete(name);
