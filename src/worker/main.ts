@@ -229,7 +229,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     const clock = () => new Date().toISOString();
     const cleanup = stopCleanup === undefined ? localStopCleanup(adapter) : stopCleanup;
-    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
+    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems }, SHARED_SAVE_WAIT_MS);
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const quiet = {
       roots: async () => (await localFactoryProjects(orca)).map(({ projectId, projectPath: root }) => ({ projectId, root })),
@@ -685,7 +685,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         },
       }, projectId, now),
     });
-    closers.push(() => notifier.stop());
+    closers.push(() => { notifier.stop(); return notifier.settle(); });
     const reportNotifyError = (error: unknown) => log(`Factory notifications: ${error instanceof Error ? error.message : String(error)}`);
     await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
@@ -1701,7 +1701,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       owner.dispose();
       stopLiveness();
       runChanges.stop();
-      await Promise.allSettled([stopSweep(), retention.stop()]);
+      await Promise.allSettled([stopSweep(), retention.stop(), roleDecisions.drain(), ...statusTurns.values(), ...limitDecisions.values()]);
     },
   };
 }

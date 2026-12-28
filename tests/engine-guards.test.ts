@@ -18,6 +18,7 @@ import { createQuietReconciler } from "../src/worker/start-hold";
 import { StageRefused } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { SHARED_SAVE_WAIT_MS } from "../src/worker/work-lock";
 
 const initial = "2026-12-01T00:00:00.000Z";
 const later = "2026-12-01T04:00:00.000Z";
@@ -52,9 +53,9 @@ let now: string;
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "conductor-engine-guards-"));
   namespace = join(root, "conductor");
-  items = new WorkItems(namespace, { stateRoot: root });
-  state = new FactoryState(root, namespace);
-  log = new EventLog(namespace, { stateRoot: root });
+  items = new WorkItems(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
+  state = new FactoryState(root, namespace, undefined, SHARED_SAVE_WAIT_MS);
+  log = new EventLog(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
   now = initial;
   writer = new FactoryWriter(items, log, () => now);
   current = { root, settings: defaultFactorySettings(), flows: { [home]: { flow: graph } } };
@@ -406,8 +407,8 @@ it("serializes an owner decision queued during reconciliation with Resume cleara
   await ready.wait;
   const decision = gates().approve(gateVisit(item), owner("decision-racing-resume"));
   finish.release();
-  await resume;
-  expect(await decision).toMatchObject({ status: "working", flow: { held: null, clockFrom: later, block: "command" } });
+  const [, result] = await Promise.all([resume, decision]);
+  expect(result).toMatchObject({ status: "working", flow: { held: null, clockFrom: later, block: "command" } });
   expect(await state.isPaused(projectId)).toMatchObject({ paused: false, resume: null });
 });
 

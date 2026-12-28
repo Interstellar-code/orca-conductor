@@ -400,5 +400,6 @@ export function createNotifier(deps: NotifierDeps) {
     drain: (now?: Date) => queue(() => pass(now ?? deps.now())),
     drainComments,
     stop: () => { stopped = true; },
+    settle: async () => { await Promise.allSettled([...(eventPass ? [eventPass] : []), ...(commentPass ? [commentPass] : []), tail]); },
   };
 }

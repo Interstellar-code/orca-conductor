@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FactoryState } from "../src/worker/factory-state";
 import { EventLog } from "../src/worker/event-log";
 import * as locks from "../src/worker/work-lock";
-import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS, WorkLockBusyError } from "../src/worker/work-lock";
 
 const at = "2026-03-01T10:00:00Z";
 const later = "2026-03-01T11:00:00Z";
@@ -98,6 +98,9 @@ describe("project pause state", () => {
     expect(await state.beginResume("project-a", current, later)).toMatchObject({ ok: true, changed: true });
   });
 
+      const shared = new FactoryState(dir, namespace, undefined, SHARED_SAVE_WAIT_MS);
+      expect(await shared.setPaused("project-a", true, at)).toMatchObject({ ok: true, changed: true });
+      expect(await shared.isPaused("project-a")).toMatchObject({ paused: true });
   it("shares the work admission lock rather than changing pause during a held reservation", async () => {
     const lock = await acquireWorkLock(namespace, { stateRoot: dir });
     try {
@@ -155,6 +158,7 @@ describe("project pause state", () => {
       unrelated: { paused: true, since: at },
     } } });
   });
+
 
   it("reports root-state lock contention and releases the namespace admission lock", async () => {
     const lock = await acquireWorkLock(dir);
