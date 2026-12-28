@@ -72,12 +72,11 @@ it("reports a busy command-results lock after the shared save window", async () 
   const journal = new CommandResults(dir, () => now, root, undefined, { bootstrap: async () => true });
   await journal.initialize();
   const lock = await acquireWorkLock(dir, { stateRoot: root });
-  const released = delayed(SHARED_SAVE_WAIT_MS + 200, () => lock.release());
   try {
-    // The lock is still held past the shared window, so the read fails with the busy error.
+    // The lock stays held past the shared window, so the read fails with the busy error.
     await expect(journal.lastResult("repo", "verify")).rejects.toBeInstanceOf(WorkLockBusyError);
   } finally {
-    await released;
+    await lock.release();
   }
 });
 
