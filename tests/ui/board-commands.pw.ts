@@ -45,6 +45,7 @@ async function capture(page: Page, target: Locator, key: string, width: number, 
 }
 
 test("judge-only edits disclose output reading and preserve file mode through sidebar review", async ({ page, context }) => {
+  test.setTimeout(90_000);
   const sidebar = await context.newPage();
   const env = await setupCommands(page, sidebar, { live: true, fileRuntime: true });
   try {

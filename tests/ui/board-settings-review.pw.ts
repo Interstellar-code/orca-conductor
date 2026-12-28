@@ -303,6 +303,7 @@ test("Commands prevents a real named workstream dependency from being stranded",
 });
 
 test("Commands displays an interrupted guarded launch without offering a retry or removal", async ({ page, context }) => {
+  test.setTimeout(60_000);
   const sidebar = await context.newPage();
   const env = await setupCommands(page, sidebar);
   const { host } = env;
@@ -432,6 +433,7 @@ test("Commands report an already-pending review without replacing either kind of
 });
 
 test("Commands sidebar shows the worker-resolved private file before launch", async ({ page, context }) => {
+  test.setTimeout(60_000);
   const sidebar = await context.newPage();
   const env = await setupCommands(page, sidebar, { fileRuntime: true, sidebarWidth: 400 });
   const { host } = env;

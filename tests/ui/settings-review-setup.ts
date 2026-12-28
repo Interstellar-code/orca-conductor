@@ -14,6 +14,7 @@ type Schedule = (callback: () => void, delay: number) => NodeJS.Timeout;
 
 export async function setup(board: Page, sidebar: Page, width = 1400, { scenario = "settings", schedule }: { scenario?: "settings" | "agents"; schedule?: Schedule } = {}) {
   const root = await mkdtemp(join(tmpdir(), "board-settings-ui-"));
+  const requests = new Set<Promise<unknown>>();
   const bundle = join(root, "host.mjs");
   // Replace only the bundled host's timer, not Playwright's retry and timeout machinery.
   buildSync({
@@ -38,15 +39,24 @@ export async function setup(board: Page, sidebar: Page, width = 1400, { scenario
     }, { event, value }).catch(() => {});
   });
   let sidebarOpened = 0;
+  const request = async (name: string, input: unknown, surface: "board" | "sidebar") => {
+    const work = Promise.resolve(host.request(name, input, surface));
+    requests.add(work);
+    try { return await work; } finally { requests.delete(work); }
+  };
   const bind = (page: Page, surface: "board" | "sidebar") => page.exposeFunction("__settingsWorker", (name: string, input: unknown) => {
     if (name === "api.factorySettings") return host.settings();
     if (name === "api.openConductorPanel") { sidebarOpened++; return null; }
-    return host.request(name, input, surface);
+    return request(name, input, surface);
   });
   await bind(board, "board"); await bind(sidebar, "sidebar");
   await openSidebar(sidebar, { params: { review: "settings" }, clock: null });
   await openBoardPage(board, { tab: "settings", feature: "settings", scenario, width });
-  return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() { host.stop(); await rm(root, { recursive: true, force: true }); } };
+  return { root, host, get sidebarOpened() { return sidebarOpened; }, async close() {
+    await Promise.allSettled([...requests]);
+    host.stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  } };
 }
 
 export async function setupCommands(board: Page, sidebar: Page, { width = 1400, sidebarWidth = 480,
@@ -91,12 +101,12 @@ export async function setupCommands(board: Page, sidebar: Page, { width = 1400, 
     const errors = await openBoardPage(board, { tab: "settings", feature: "settings", scenario: "commands-open", width, theme, production: true });
     const fixture = host;
     return { host: fixture, errors, sidebarErrors, setTime(seconds: number) { module.setWorkerTime(Date.parse(commandNow) + seconds * 1000); },
-      async close() { await Promise.all([board.close(), sidebar.close()]); await Promise.allSettled(requests); await fixture.stop(); await rm(temp, { recursive: true, force: true }); } };
+      async close() { await Promise.all([board.close(), sidebar.close()]); await Promise.allSettled(requests); await fixture.stop(); await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } };
   } catch (error) {
     await Promise.all([board.close(), sidebar.close()]);
     await Promise.allSettled(requests);
     await host?.stop();
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     throw error;
   }
 }
