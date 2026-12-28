@@ -4098,6 +4098,21 @@ describe("team members whose turn ends before their work does", () => {
   });
 });
 
+it("reopens a done task when an omitted-files update has an invalid dependency", async () => {
+  const at = "2026-12-08T12:00:00.000Z";
+  await store.setLead(lead("team"));
+  let run = createRun({ id: "R00000A03", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Files", now: at });
+  run = upsertMember(run, { role: "writer", agentId: "writer", title: "writer", task: "" }, at);
+  run = addTasks(run, [{ title: "Base", role: "writer" }, { title: "Write", role: "writer", after: ["T1"], files: ["src/old.ts"] }], "lead", at).run;
+  run = { ...run, tasks: run.tasks.map((task) => task.id === "T2" ? { ...task, state: "done", result: "previous result" } : task) };
+  await store.create(run);
+  const result = await shim("lead1", "tasks", { update: [{ id: "T2", state: "todo", feedback: "Retry", after: ["T9"] }] });
+  expect(result.isError).toBe(false);
+  expect(result.text).toContain("T2 can only wait for earlier tasks, not T9.");
+  expect(store.get(run.id)!.tasks.find((task) => task.id === "T2")).toMatchObject({ state: "todo", deps: ["T1"], files: ["src/old.ts"], feedback: "Retry" });
+  expect(store.get(run.id)!.claims).toEqual(run.claims);
+});
+
 it("rejects a conflicting files update on a done task without reopening it", async () => {
   const at = "2026-12-08T12:00:00.000Z";
   await store.setLead(lead("team"));

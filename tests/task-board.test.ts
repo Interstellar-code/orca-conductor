@@ -81,6 +81,11 @@ describe("usage limit transitions", () => {
     expect(unstaffedRoles(settled)).not.toContain("api");
     expect(claimPaths(settled, "u", ["src/api"], T).conflicts).toEqual([{ path: "src/api", heldBy: "api", held: "src/api/schema.ts" }]);
     expect(updateTasks(settled, [{ id: "T1", role: "ui" }], T).run).toBe(settled);
+    const blockedFiles = updateTasks(settled, [{ id: "T1", files: [] }], T);
+    expect(blockedFiles.errors).toHaveLength(1);
+    expect(blockedFiles.run).toBe(settled);
+    expect(taskOf(blockedFiles.run, "T1")).toEqual(taskOf(settled, "T1"));
+    expect(blockedFiles.run.claims).toEqual(settled.claims);
 
     const swap = swapMember(settled, "a", { outcome: "swapped", to }, T);
     expect(swap.claims).toEqual([]);
