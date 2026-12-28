@@ -146,7 +146,7 @@ export class EventLog {
       cache.future = [];
       for (const event of future) this.cacheAutomation(event);
     }
-    return [...cache.latest.values()];
+    return [...cache.latest.values()].map(copyRow);
   }
 
   append(input: AppendFactoryEventInput, now: string): Promise<FactoryEvent> {

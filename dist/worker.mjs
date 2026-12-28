@@ -30502,7 +30502,7 @@ var EventLog = class {
       cache.future = [];
       for (const event of future) this.cacheAutomation(event);
     }
-    return [...cache.latest.values()];
+    return [...cache.latest.values()].map(copyRow);
   }
   append(input4, now2) {
     return this.appendRow(input4, now2);

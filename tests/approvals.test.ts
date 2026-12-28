@@ -139,6 +139,10 @@ describe("approval transitions", () => {
       expect(delivered).toContain("GRANT_FORBIDDEN");
       await restarted.recover();
       expect(await codes()).toEqual(delivered);
+      // From here on recovery covers audit files again, archiving included.
+      now = new Date(Date.parse(initial) + AUDIT_ARCHIVE_AFTER_MS + 1).toISOString();
+      await restarted.recover();
+      expect(existsSync(join(dir, "approval-audit-archive.jsonl"))).toBe(true);
     });
 
     it("still delivers a new refusal at once while old files wait", async () => {
