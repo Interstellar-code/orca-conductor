@@ -736,7 +736,7 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
     await expect(active.get("api.proposeRunCommand")!({ ...input, commandId: "verify", expectedRevision: "defaults",
       operationId: "123e4567-e89b-42d3-a456-426614174000", line: "unsafe" }, board))
       .resolves.toMatchObject({ ok: false, error: { code: "invalid" } });
-    deactivate();
+    await deactivate();
     await activate(host as unknown as OrcaWorker, { cliPath, scheduledIntake: false, stopCleanup: {
       probe: async () => "live", interrupt: async () => "closed", fenceAttached: async () => "settled",
     } });
@@ -788,7 +788,7 @@ it("activates Stop only for the dashboard; Board review selects the exact run wi
     });
     expect(host.host.call.mock.calls.map(([method]) => method)).not.toContain("terminal.close");
   } finally {
-    deactivate();
+    await deactivate();
     vi.unstubAllEnvs();
   }
 });

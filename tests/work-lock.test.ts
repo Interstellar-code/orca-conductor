@@ -422,7 +422,7 @@ describe("shutdown", () => {
     const lock = await acquireWorkLock(dir);
     let stopped = false;
     const stopping = deactivate().then(() => { stopped = true; });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
     expect(stopped).toBe(false);
     await lock.release();
     await stopping;

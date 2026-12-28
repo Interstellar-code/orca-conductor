@@ -153,7 +153,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await held?.release();
-  deactivate();
+  await deactivate();
   vi.useRealTimers();
   vi.unstubAllEnvs();
   await rm(home, { force: true, recursive: true });
@@ -168,7 +168,7 @@ it("stores the Overview tip dismissal in Orca preferences across worker activati
   await expect(tip()({}, editor)).resolves.toBe(false);
   await expect(tip()({ dismissed: true }, dashboard)).rejects.toThrow("only available in the Factory Board");
   await expect(tip()({ dismissed: true }, editor)).resolves.toBe(true);
-  deactivate();
+  await deactivate();
   await start();
   await expect(tip()({}, editor)).resolves.toBe(true);
 });
@@ -216,7 +216,7 @@ it("restricts Inbox to the Board, recovers a request after restart, labels issue
   await call("intakeIssues", scope);
   const send = { ...scope, action: "send", target, numbers: [45] };
   expect(await handler(send, board)).toMatchObject({ confirmed: [{ number: 45, result: "labelled" }] });
-  deactivate();
+  await deactivate();
   await start(true);
   const reopened = reviewedBoard;
   expect(await reopened({ ...scope, action: "checkAdd" }, board)).toMatchObject({ state: "committed", request: { title: fields.title } });
@@ -334,7 +334,38 @@ it("records scheduled and pending operational failures once per hour even when s
     expect(await call("intakeSweep", scope)).toMatchObject({ errors: [{ code: "invalid_json" }] });
     expect(await errors()).toHaveLength(2);
   } finally {
-    deactivate();
+    await deactivate();
+    vi.useRealTimers();
+  }
+});
+
+it("waits for an in-flight scheduled sweep write when deactivated", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(at));
+  const entered = gate();
+  const release = gate();
+  const original = IntakeStore.prototype.recordSweep;
+  const spy = vi.spyOn(IntakeStore.prototype, "recordSweep").mockImplementation(async function (this: IntakeStore, ...args) {
+    entered.open();
+    await release.promise;
+    return original.apply(this, args);
+  });
+  try {
+    await start(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await entered.promise;
+    let drained = false;
+    const draining = deactivate().then(() => { drained = true; });
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(drained).toBe(false);
+    release.open();
+    await draining;
+    expect(drained).toBe(true);
+    expect(await new IntakeStore(namespace, { stateRoot: root }).sweepState(scope.projectId)).toMatchObject({ result: "ran" });
+  } finally {
+    release.open();
+    spy.mockRestore();
+    await deactivate();
     vi.useRealTimers();
   }
 });
@@ -364,7 +395,7 @@ it("abandons only the original project's unresolved create and never adopts its 
   const original = await call("intakeAddOutcome", outcomeInput);
   const terminal = { ...original, state: "abandoned" };
   expect(await call("intakeAbandon", input)).toEqual(terminal);
-  deactivate();
+  await deactivate();
   await start();
   expect(await call("intakeAbandon", input)).toEqual(terminal);
   expect(await call("intakeAddOutcome", outcomeInput)).toEqual(terminal);
@@ -400,7 +431,7 @@ it("distinguishes not-seen, incomplete and committed across lost panel replies, 
   await expect(call("intakeResume", { ...resume, projectId: "second" })).rejects.toMatchObject({ code: "request-not-found" });
   respond.open();
   await lost;
-  deactivate();
+  await deactivate();
   await start();
   expect(await call("intakeAddOutcome", { ...outcomeInput, projectId: "second" })).toEqual({ state: "not-seen" });
   await expect(call("intakeResume", resume).then(() => { throw new Error("committed reply lost"); })).rejects.toThrow("committed reply lost");
@@ -435,7 +466,7 @@ it("keeps independent Send outcomes after interrupted transport, and accepts onl
   await held!.release();
   held = undefined;
   remote.get(45)!.state = "closed";
-  deactivate();
+  await deactivate();
   await start();
   expect(await call("intakeSendOutcome", { ...scope, sendId })).toEqual({ state: "incomplete", results: [
     { number: 44, result: "labelled" }, { number: 45, result: "uncertain" }, { number: 46, result: "unattempted" },
@@ -511,7 +542,7 @@ it("sets aside an uncertain batch after restart, allowing other issues without r
   await start();
   await call("intakeIssues", scope);
   expect(await send(45)).toMatchObject({ unresolved: [45] });
-  deactivate();
+  await deactivate();
   await start();
   const summary = await run("checkSend") as { batchId: string };
   expect(summary).toMatchObject({ unresolved: [45] });
@@ -590,7 +621,7 @@ it.each(["decline", "project", "root", "settings", "expiry", "disconnect", "rest
   if (reason === "root") firstProject = secondProject;
   if (reason === "settings") await settings(firstProject, false);
   if (reason === "disconnect") controller.abort();
-  if (reason === "restart") { deactivate(); await start(); }
+  if (reason === "restart") { await deactivate(); await start(); }
   const clock = reason === "expiry" ? vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000) : undefined;
   try {
     const answer = calls.get("api.answerInbox")!;
@@ -740,7 +771,7 @@ it.each(["decline", "expiry", "disconnect", "restart", "catalog", "root", "scope
     const abort = new AbortController();
     const { settled, decision } = await proposeBulk(resume ? "resume" : "pause", abort.signal);
     if (reason === "disconnect") abort.abort();
-    if (reason === "restart") { deactivate(); await start(); }
+    if (reason === "restart") { await deactivate(); await start(); }
     if (reason === "catalog") await thirdProject();
     if (reason === "root") {
       firstProject = join(home, "moved");

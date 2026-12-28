@@ -265,6 +265,6 @@ export function createRetention(deps: RetentionDeps) {
     timer = setInterval(() => run(false), 30 * 60_000);
     timer.unref();
   }
-  function stop() { stopped = true; clearInterval(timer); timer = undefined; }
+  async function stop() { stopped = true; clearInterval(timer); timer = undefined; await flight; }
   return { start, stop, runOnce, preview, registerSweeper };
 }

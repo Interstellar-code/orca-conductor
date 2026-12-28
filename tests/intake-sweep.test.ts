@@ -161,6 +161,33 @@ it("finishes a bound receipt after scheduled shutdown without recording sweep co
   }
 });
 
+it("waits for an in-flight scheduled sweep write when stopped", async () => {
+  const intake = new IntakeService(deps);
+  const entered = gate();
+  const release = gate();
+  const record = store.recordSweep.bind(store);
+  vi.spyOn(store, "recordSweep").mockImplementation(async (...args) => {
+    entered.open();
+    await release.promise;
+    return record(...args);
+  });
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {});
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await entered.promise;
+    let stopped = false;
+    const stopping = Promise.resolve(stop()).then(() => { stopped = true; });
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(stopped).toBe(false);
+    release.open();
+    await stopping;
+    expect(stopped).toBe(true);
+    expect(await store.sweepState(projectId)).toMatchObject({ result: "ran" });
+  } finally { release.open(); await stop(); vi.useRealTimers(); }
+});
+
 it("a real sweep with nothing to claim or route writes a quiet event compatible with existing logs", async () => {
   const intake = new IntakeService(deps);
   const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });

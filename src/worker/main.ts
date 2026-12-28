@@ -162,14 +162,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   const ready = new Promise<ShimHandler | null>((resolve) => { resolveReady = resolve; });
   let cancelled = false;
   const server = createShim(ownSocket, ready, () => cancelled);
-  const closers: Array<() => void> = [];
+  const closers: Array<() => void | Promise<void>> = [];
   let rejectBinding: ((error: Error) => void) | undefined;
   const cancelledError = new Error("Conductor activation was cancelled");
-  const close = () => {
+  const close = async () => {
     cancelled = true;
     resolveReady(null);
     rejectBinding?.(cancelledError);
-    for (const stop of closers.splice(0)) stop();
+    await Promise.allSettled(closers.splice(0).map(async (stop) => { await stop(); }));
   };
   deactivateHandlers.add(close);
 
@@ -748,7 +748,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
-    close();
+    await close();
     throw error;
   }
 }
@@ -756,7 +756,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
 // The 30s engine and 60s intake timers share a namespace. Queue one project at a
 // time so an engine tick can run between projects, and coalesce overdue ticks.
 export function startFactorySweeps(tick: () => Promise<void>, intake: IntakeSweep,
-  listProjects: Parameters<IntakeSweep["startScheduled"]>[0], log: (message: string) => void) {
+  listProjects: Parameters<IntakeSweep["startScheduled"]>[0], log: (message: string) => void): () => Promise<void> {
   let tail = Promise.resolve();
   let ticking = false;
   let stopped = false;
@@ -771,10 +771,10 @@ export function startFactorySweeps(tick: () => Promise<void>, intake: IntakeSwee
     try { await schedule(tick); } finally { ticking = false; }
   });
   const stopIntake = intake.startScheduled(listProjects, log, schedule);
-  return () => {
+  return async () => {
     stopped = true;
-    stopIntake();
-    stopSweep();
+    await Promise.all([stopIntake(), stopSweep()]);
+    await tail;
   };
 }
 
@@ -1670,7 +1670,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   return {
     serve,
-    stop: () => {
+    stop: async () => {
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
@@ -1698,24 +1698,37 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       bulkFactoryReview.stop();
       overviewTip.dispose();
       owner.dispose();
-      stopSweep();
-      retention.stop();
+      await stopSweep();
+      await retention.stop();
       stopLiveness();
       runChanges.stop();
     },
   };
 }
 
-const deactivateHandlers = new Set<() => void>();
+const deactivateHandlers = new Set<() => void | Promise<void>>();
 
 /** Orca ends the worker 2 s after asking it to stop, and at once when this settles. Stay inside that limit. */
 const LOCK_DRAIN_MS = 1_500;
 
 export async function deactivate(): Promise<void> {
-  for (const handler of deactivateHandlers) handler();
+  const handlers = [...deactivateHandlers];
   deactivateHandlers.clear();
-  // Orca exits the process as soon as this settles, so a save in progress must release its lock first.
-  await drainWorkLocks(LOCK_DRAIN_MS);
+  const started = Date.now();
+  let expired = false;
+  let expire!: () => void;
+  const deadline = new Promise<void>((resolve) => { expire = () => { expired = true; resolve(); }; });
+  const timer = setTimeout(expire, LOCK_DRAIN_MS);
+  timer.unref?.();
+  try {
+    // Waiting for in-flight sweeps and saves lets their writes settle before the host removes the state folder.
+    await Promise.race([Promise.allSettled(handlers.map(async (handler) => { await handler(); })), deadline]);
+    if (expired) return;
+    const left = Math.max(0, LOCK_DRAIN_MS - (Date.now() - started));
+    await Promise.race([drainWorkLocks(left), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<ShimResponse>;

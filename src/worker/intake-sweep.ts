@@ -96,24 +96,32 @@ export class IntakeSweep {
   }
 
   startScheduled(listProjects: () => Promise<IntakeProject[]>, log: (message: string) => void,
-    schedule: (run: () => Promise<void>) => Promise<void> = (run) => run()): () => void {
-    if (typeof this.deps.receipt?.route !== "function") return () => {};
+    schedule: (run: () => Promise<void>) => Promise<void> = (run) => run()): () => Promise<void> {
+    if (typeof this.deps.receipt?.route !== "function") return async () => {};
     let ticking = false;
     let stopped = false;
+    const flights = new Set<Promise<void>>();
     const timer = setInterval(() => {
       if (ticking) return;
       ticking = true;
-      void (async () => {
+      const flight = (async () => {
         for (const project of await listProjects()) {
           if (stopped) return;
           await schedule(async () => {
             if (!stopped) await this.runProject(project, true, undefined, () => stopped);
           }).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
         }
-      })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`)).finally(() => { ticking = false; });
+      })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`));
+      flights.add(flight);
+      // Keep the tick tracked until its sweep write settles so shutdown can wait for it.
+      void flight.finally(() => { ticking = false; flights.delete(flight); });
     }, 60_000);
     timer.unref?.();
-    return () => { stopped = true; clearInterval(timer); };
+    return async () => {
+      stopped = true;
+      clearInterval(timer);
+      await Promise.allSettled([...flights]);
+    };
   }
 
   private async runProject(project: IntakeProject, scheduled = false, binding?: InboxSweepBinding, stopped?: () => boolean): Promise<IntakeSweepResult> {

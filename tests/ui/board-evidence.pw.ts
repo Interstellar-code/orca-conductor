@@ -221,5 +221,5 @@ for (const sendBack of [false, true]) test(`ui-check worker handoff and ${sendBa
     await expect(pending).toHaveCount(0);
     await expect.poll(async () => (await host!.persisted()).tasks[0]).toMatchObject(sendBack
       ? { state: "todo", feedback: "Fix the clipped label.", uiReserved: 2 } : { state: "done", uiCheck: { state: "passed" } });
-  } finally { host?.close(); await sidebar.close(); await rm(home, { recursive: true, force: true }); }
+  } finally { await host?.close(); await sidebar.close(); await rm(home, { recursive: true, force: true }); }
 });

@@ -2291,19 +2291,31 @@ async function trySummarize(leadId: string): Promise<boolean> {
 }
 
 /** Reconciles runs and registered factory duties on the same interval. */
-let sweeping: ReturnType<typeof setInterval> | null = null;
-export function startSweep(onTick?: () => void | Promise<void>): () => void {
+let sweeping: NodeJS.Timeout | null = null;
+const sweepFlights = new Set<Promise<void>>();
+export function startSweep(onTick?: () => void | Promise<void>): () => Promise<void> {
   if (!sweeping) {
-    sweeping = setInterval(async () => {
-      for (const run of store.activeRuns()) void reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`));
-      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) void trySummarize(lead.terminalId).catch(() => undefined);
-      try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
-    }, 30_000);
+    const run = () => {
+      const flight = (async () => {
+        const work: Promise<unknown>[] = [];
+        for (const run of store.activeRuns()) work.push(reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`)));
+        for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => undefined));
+        try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
+        await Promise.allSettled(work);
+      })().finally(() => sweepFlights.delete(flight));
+      sweepFlights.add(flight);
+      return flight;
+    };
+    sweeping = setInterval(run, 30_000);
     sweeping.unref?.();
   }
-  return () => {
-    if (sweeping) clearInterval(sweeping);
-    sweeping = null;
+  const timer = sweeping;
+  return async () => {
+    if (sweeping === timer) {
+      clearInterval(sweeping);
+      sweeping = null;
+    }
+    await Promise.allSettled([...sweepFlights]);
   };
 }
 

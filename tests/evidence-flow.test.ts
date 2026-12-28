@@ -156,7 +156,7 @@ it("keeps a managed UI check and its evidence through restart, retry, and projec
     expect(launch).not.toHaveBeenCalled();
     expect((await request(first, first.lead, "close", {})).isError).toBe(true);
 
-    deactivate();
+    await deactivate();
     vi.setSystemTime(new Date(Date.parse(now) + 120_000));
     probe.mockClear();
     await boot();
@@ -213,7 +213,7 @@ it("keeps a managed UI check and its evidence through restart, retry, and projec
     expect(history.filter(event => event.action === "app-started" || event.action === "app-stopped").map(event => event.action).sort())
       .toEqual(["app-started", "app-stopped"]);
   } finally {
-    deactivate();
+    await deactivate();
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllEnvs();

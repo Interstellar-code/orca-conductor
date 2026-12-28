@@ -694,12 +694,12 @@ client.stdout.on("data", chunk => { out += chunk; });
 client.stderr.on("data", chunk => { err += chunk; });
 const result = new Promise(resolve => client.on("close", resolve));
 await requestArrived;
-if (mode === "deactivate") module.deactivate();
+if (mode === "deactivate") await module.deactivate();
 release();
 const activated = await activation;
 const code = await result;
 proxy.close();
-module.deactivate();
+await module.deactivate();
 console.log(JSON.stringify({ code, out, err, activated }));
 `;
     const result = await new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
@@ -813,8 +813,7 @@ const { status, stdout, stderr } = spawnSync("/bin/sh", [wrapper, "sessions"], {
 const oldAnswer = await probe(activeSocket);
 const failedAnswer = await probe(failedSocket);
 const registrations = [beforeRegistered, oldHost.active.size, newHost.active.size];
-replacement.deactivate();
-incumbent.deactivate();
+await Promise.all([replacement.deactivate(), incumbent.deactivate()]);
 console.log(JSON.stringify({ previous, published, afterShutdown: files(), renames, activation,
   wrapper: { status, stdout, stderr }, oldAnswer, failedAnswer, registrations }));
 `;
