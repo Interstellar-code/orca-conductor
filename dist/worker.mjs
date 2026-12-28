@@ -34253,7 +34253,7 @@ function createGateService({ items, state, writer, approvals, project: project4,
       const match = rejectedPlanTarget(snapshot.item, current, request3);
       if (!match || match.gate.id !== candidate.gate.id || match.check.id !== candidate.check.id) return snapshot.item;
       const { item: item2, revision: revision2 } = snapshot;
-      const { flow, workstream, gate: gate2, check: check2 } = match;
+      const { flow, workstream, check: check2 } = match;
       const at3 = clock2();
       const hold = await startHold({ state, quietHours: current.settings.quietHours }, projectId3, new Date(at3));
       const holdReason = hold.held ? hold.reason : void 0;
@@ -34270,7 +34270,8 @@ function createGateService({ items, state, writer, approvals, project: project4,
         detail: !valid && proof ? "The reviewed plan changed again before Build could recover." : reviewed.detail
       });
       if (!result2.visit) result2.visit = { openVisit: { workstream, stage: check2.id, note: detail, via: null } };
-      const audit = valid && !holdReason ? { kind: "conductor", action: "gate-waiting", actor: "conductor", text: `${itemLabel(item2)} waits at ${gate2.title}`, meta: reviewed.detail } : { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check2.id } };
+      const audit = { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check2.id } };
+      noteGateWait({ flows: current.flows, settings: current.settings, at: at3 }, item2, result2);
       return saveOutcome(save, itemId, revision2, outcomeFor(item2, result2, { operationId: `rejected-build:${effectId}`, at: at3 }, audit));
     });
     await recover();
