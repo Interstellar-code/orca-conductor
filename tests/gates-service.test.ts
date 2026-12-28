@@ -387,7 +387,7 @@ it.each([true, false])("invalidates only the rejected Build effect and checks th
   expect(await gates.recoverRejectedBuild(refused, check)).toEqual(recovered);
 });
 
-it("records one gate-waiting event when a rejected Build's plan check lands on a gate, and one on the yes path", async () => {
+it.each([true, false])("records one gate-waiting event when a rejected Build's plan check lands on a gate (valid=%s)", async (valid) => {
   const planCheck = "plan-check";
   const reviewGate = "review-gate";
   const gated = { ...advance, flows: { [workstream]: { flow: FlowSchema.parse({
@@ -404,22 +404,20 @@ it("records one gate-waiting event when a rejected Build's plan check lands on a
     ],
   }) } } };
   const gates = service(undefined, gated);
-  for (const valid of [true, false]) {
-    const { request, planImport } = await reviewedGate();
-    const approved = await gates.approve(request, { ...approval, operationId: `approve-${valid}` });
-    const effect = approved.flow!.pendingEffect!;
-    await writeFile(join(root, planImport.canonicalPath), "Changed plan bytes\n");
-    const latest = { ...planImport, digest: await readPlanDigest(root, planImport.canonicalPath) };
-    const refused = { itemId: request.itemId, projectId, effectId: effect.id, visit: effect.visit, detail: "Build refused the old digest." };
-    const recovered = await gates.recoverRejectedBuild(refused, async () => valid
-      ? { proof: latest, detail: "Reviewed the new bytes" }
-      : { proof: null, detail: "The new bytes have no passing review" });
-    expect(recovered).toMatchObject({ status: "needs", flow: {
-      block: valid ? block : reviewGate, awaiting: { code: "gate-waiting" } } });
-    const waits = (await log.list({ itemId: request.itemId })).events.filter(({ action }) => action === "gate-waiting");
-    expect(waits).toHaveLength(1);
-    expect(waits[0]).toMatchObject({ itemId: request.itemId, projectId, text: expect.stringContaining(valid ? "Plan approval" : "Review gate") });
-  }
+  const { request, planImport } = await reviewedGate();
+  const approved = await gates.approve(request, { ...approval, operationId: `approve-${valid}` });
+  const effect = approved.flow!.pendingEffect!;
+  await writeFile(join(root, planImport.canonicalPath), "Changed plan bytes\n");
+  const latest = { ...planImport, digest: await readPlanDigest(root, planImport.canonicalPath) };
+  const refused = { itemId: request.itemId, projectId, effectId: effect.id, visit: effect.visit, detail: "Build refused the old digest." };
+  const recovered = await gates.recoverRejectedBuild(refused, async () => valid
+    ? { proof: latest, detail: "Reviewed the new bytes" }
+    : { proof: null, detail: "The new bytes have no passing review" });
+  expect(recovered).toMatchObject({ status: "needs", flow: {
+    block: valid ? block : reviewGate, awaiting: { code: "gate-waiting" } } });
+  const waits = (await log.list({ itemId: request.itemId })).events.filter(({ action }) => action === "gate-waiting");
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toMatchObject({ itemId: request.itemId, projectId, text: expect.stringContaining(valid ? "Plan approval" : "Review gate") });
 });
 
 it("keeps a disabled Plan gate's skip distinct from approval and defers the skip while paused", async () => {
