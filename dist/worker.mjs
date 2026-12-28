@@ -63134,7 +63134,7 @@ function createRetention(deps) {
     stopped = true;
     clearInterval(timer);
     timer = void 0;
-    await flight;
+    await flight?.catch(() => void 0);
   }
   return { start, stop, runOnce, preview, registerSweeper };
 }
@@ -65649,10 +65649,9 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       bulkFactoryReview.stop();
       overviewTip.dispose();
       owner.dispose();
-      await stopSweep();
-      await retention.stop();
       stopLiveness();
       runChanges.stop();
+      await Promise.allSettled([stopSweep(), retention.stop()]);
     }
   };
 }
@@ -65661,24 +65660,18 @@ var LOCK_DRAIN_MS = 1500;
 async function deactivate() {
   const handlers = [...deactivateHandlers];
   deactivateHandlers.clear();
-  const started = Date.now();
-  let expired3 = false;
   let expire;
   const deadline = new Promise((resolve6) => {
-    expire = () => {
-      expired3 = true;
-      resolve6();
-    };
+    expire = resolve6;
   });
   const timer = setTimeout(expire, LOCK_DRAIN_MS);
   timer.unref?.();
   try {
-    await Promise.race([Promise.allSettled(handlers.map(async (handler) => {
+    const handlersSettled = Promise.allSettled(handlers.map(async (handler) => {
       await handler();
-    })), deadline]);
-    if (expired3) return;
-    const left = Math.max(0, LOCK_DRAIN_MS - (Date.now() - started));
-    await Promise.race([drainWorkLocks(left), deadline]);
+    }));
+    const locksDrained = drainWorkLocks(LOCK_DRAIN_MS);
+    await Promise.race([Promise.all([handlersSettled, locksDrained]), deadline]);
   } finally {
     clearTimeout(timer);
   }

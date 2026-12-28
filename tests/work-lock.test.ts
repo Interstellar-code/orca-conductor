@@ -422,7 +422,8 @@ describe("shutdown", () => {
     const lock = await acquireWorkLock(dir);
     let stopped = false;
     const stopping = deactivate().then(() => { stopped = true; });
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    // Real timer turn: deactivate must not settle across a held lock on the real clock.
+    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(stopped).toBe(false);
     await lock.release();
     await stopping;

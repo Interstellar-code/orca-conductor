@@ -1698,10 +1698,9 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       bulkFactoryReview.stop();
       overviewTip.dispose();
       owner.dispose();
-      await stopSweep();
-      await retention.stop();
       stopLiveness();
       runChanges.stop();
+      await Promise.allSettled([stopSweep(), retention.stop()]);
     },
   };
 }
@@ -1714,18 +1713,15 @@ const LOCK_DRAIN_MS = 1_500;
 export async function deactivate(): Promise<void> {
   const handlers = [...deactivateHandlers];
   deactivateHandlers.clear();
-  const started = Date.now();
-  let expired = false;
   let expire!: () => void;
-  const deadline = new Promise<void>((resolve) => { expire = () => { expired = true; resolve(); }; });
+  const deadline = new Promise<void>((resolve) => { expire = resolve; });
   const timer = setTimeout(expire, LOCK_DRAIN_MS);
   timer.unref?.();
   try {
-    // Waiting for in-flight sweeps and saves lets their writes settle before the host removes the state folder.
-    await Promise.race([Promise.allSettled(handlers.map(async (handler) => { await handler(); })), deadline]);
-    if (expired) return;
-    const left = Math.max(0, LOCK_DRAIN_MS - (Date.now() - started));
-    await Promise.race([drainWorkLocks(left), deadline]);
+    // Stop handlers and drain work locks against the same deadline; timeout cannot skip lock draining.
+    const handlersSettled = Promise.allSettled(handlers.map(async (handler) => { await handler(); }));
+    const locksDrained = drainWorkLocks(LOCK_DRAIN_MS);
+    await Promise.race([Promise.all([handlersSettled, locksDrained]), deadline]);
   } finally {
     clearTimeout(timer);
   }
