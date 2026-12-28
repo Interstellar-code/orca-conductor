@@ -33,7 +33,7 @@ const panel = { panel: { id: "sidebar-1", surface: "panel", contributionId: COND
 it.each(["verified", "unavailable", "wrong-worktree"] as const)("cleans up only recorded endpoints through activated Undo (%s)", async mode => {
   const home = await mkdtemp(join(await realpath(tmpdir()), "jev-stop-"));
   onTestFinished(async () => {
-    deactivate();
+    await deactivate();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     await rm(home, { force: true, recursive: true });
@@ -148,7 +148,7 @@ it.each(["verified", "unavailable", "wrong-worktree"] as const)("cleans up only 
   expect(probes.mock.calls.map(([endpoint]) => endpoint.id)).not.toContain(unproved);
   expect((await durable()).member(changesDuringProbe)).toMatchObject(reassign(changesDuringProbe));
   probes.mockClear();
-  deactivate();
+  await deactivate();
   const index = await durable();
   await index.setMember(reassign(reused));
   const reassigned = index.member(reused);

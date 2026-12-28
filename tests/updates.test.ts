@@ -232,7 +232,7 @@ let status = "starting";
 void activate(host, { cliPath }).then(() => { status = "ready"; }, (error) => { status = String(error); });
 process.on("message", async ({ method, input, id }) => {
   try {
-    if (method === "cancel") deactivate();
+    if (method === "cancel") await deactivate();
     if (method === "hold") {
       held.set("lock", await acquireWorkLock(input.dir));
       process.send({ id, value: { path: held.get("lock").path } });
@@ -294,9 +294,9 @@ process.on("message", async ({ method, input, id }) => {
     process.send({ id, error: String(error.stack ?? error) });
   }
 });
-process.on("disconnect", () => {
+process.on("disconnect", async () => {
   clearInterval(scan);
-  deactivate();
+  await deactivate();
   process.exit(0);
 });
 `);

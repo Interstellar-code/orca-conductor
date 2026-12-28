@@ -246,6 +246,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
+  let stopped = false;
   const inFlight = new Set<string>();
   const pendingCancellations = new Map<string, () => Promise<void>>();
 
@@ -802,7 +803,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
-    if (!start || inFlight.has(id) || pendingCancellations.has(id)) return;
+    if (stopped || !start || inFlight.has(id) || pendingCancellations.has(id)) return;
     inFlight.add(id);
     try {
       let deferred: LeadLimited | undefined;
@@ -817,6 +818,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : undefined))?.agent;
       const demand = prepare ? await resolveDemand(selected.root, ref, resolveTeam, agent) : undefined;
       const reservation = await items.withFlowLock(async (save, lease) => {
+        if (stopped) return;
         let snapshot = await items.routeSnapshot(id);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const projectId = snapshot.item.projectId;
@@ -1285,6 +1287,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
       let itemsFull = false;
       for (const { id, input } of contenders) {
+        if (stopped) break;
         if (itemsFull && input?.type === "enter") continue;
         await attempt(async () => {
           await mirror();
@@ -1311,7 +1314,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   return {
     handle, answerOwner, resume, recover, observeItem, runTickHooks, consumeRecovery,
     validateLaunch, replayUiHandoff, attachUi(checks: NonNullable<typeof ui>) { ui = checks; },
-    tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
+    /** Lets a launch in progress finish and be recorded; everything else waits for the next start. */
+    stop() { stopped = true; },
+    tick: () => stopped ? ticking ?? Promise.resolve() : ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);
       return () => { if (listeners.get(name) === listener) listeners.delete(name); };

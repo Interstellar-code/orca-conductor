@@ -11,8 +11,8 @@ import { Store } from "../../src/worker/store";
 export async function approvalWorker(home: string) {
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.HOME = process.env.USERPROFILE = home;
-  const close = () => {
-    deactivate();
+  const close = async () => {
+    await deactivate();
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
@@ -58,5 +58,5 @@ export async function approvalWorker(home: string) {
         return handler(input, { panel: surface === "board" ? board : sidebar } as unknown as Parameters<Handler>[1]);
       },
     };
-  } catch (error) { close(); throw error; }
+  } catch (error) { await close(); throw error; }
 }

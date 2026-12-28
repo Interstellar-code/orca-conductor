@@ -41866,22 +41866,36 @@ async function trySummarize(leadId) {
   return true;
 }
 var sweeping = null;
+var sweepFlights = /* @__PURE__ */ new Set();
 function startSweep(onTick) {
   if (!sweeping) {
-    sweeping = setInterval(async () => {
-      for (const run of store.activeRuns()) void reconcile(run.id).catch((error62) => orca().orca.log(`sweep of ${run.id} failed: ${String(error62)}`));
-      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) void trySummarize(lead.terminalId).catch(() => void 0);
-      try {
-        await onTick?.();
-      } catch (error62) {
-        orca().orca.log(`factory sweep: ${String(error62)}`);
-      }
-    }, 3e4);
+    const run = () => {
+      const work = [];
+      for (const run2 of store.activeRuns()) work.push(reconcile(run2.id).catch((error62) => orca().orca.log(`sweep of ${run2.id} failed: ${String(error62)}`)));
+      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => void 0));
+      const tick = (async () => {
+        try {
+          await onTick?.();
+        } catch (error62) {
+          orca().orca.log(`factory sweep: ${String(error62)}`);
+        }
+      })();
+      const flight = Promise.allSettled([...work, tick]).then(() => {
+        sweepFlights.delete(flight);
+      });
+      sweepFlights.add(flight);
+      return tick;
+    };
+    sweeping = setInterval(run, 3e4);
     sweeping.unref?.();
   }
-  return () => {
-    if (sweeping) clearInterval(sweeping);
-    sweeping = null;
+  const timer = sweeping;
+  return async () => {
+    if (sweeping === timer) {
+      clearInterval(sweeping);
+      sweeping = null;
+    }
+    await Promise.allSettled([...sweepFlights]);
   };
 }
 async function withLeadMail(leadId, result2) {
@@ -57839,6 +57853,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
   const listeners = /* @__PURE__ */ new Map();
   let mirroring;
   let ticking;
+  let stopped = false;
   const inFlight2 = /* @__PURE__ */ new Set();
   const pendingCancellations = /* @__PURE__ */ new Map();
   async function cancelUnstarted(id12, cancel) {
@@ -58510,7 +58525,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     });
   }
   async function applyLaunch(id12, selected2, recoverOnly = false) {
-    if (!start || inFlight2.has(id12) || pendingCancellations.has(id12)) return;
+    if (stopped || !start || inFlight2.has(id12) || pendingCancellations.has(id12)) return;
     inFlight2.add(id12);
     try {
       let deferred;
@@ -58524,6 +58539,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : void 0))?.agent;
       const demand = prepare ? await resolveDemand(selected2.root, ref, resolveTeam, agent) : void 0;
       const reservation = await items.withFlowLock(async (save, lease) => {
+        if (stopped) return;
         let snapshot = await items.routeSnapshot(id12);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const projectId3 = snapshot.item.projectId;
@@ -59000,6 +59016,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
       let itemsFull = false;
       for (const { id: id12, input: input4 } of contenders) {
+        if (stopped) break;
         if (itemsFull && input4?.type === "enter") continue;
         await attempt(async () => {
           await mirror();
@@ -59036,7 +59053,11 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     attachUi(checks) {
       ui = checks;
     },
-    tick: () => ticking ??= sweep().finally(() => {
+    /** Lets a launch in progress finish and be recorded; everything else waits for the next start. */
+    stop() {
+      stopped = true;
+    },
+    tick: () => stopped ? ticking ?? Promise.resolve() : ticking ??= sweep().finally(() => {
       ticking = void 0;
     }),
     onTick(name3, listener) {
@@ -60414,28 +60435,33 @@ var IntakeSweep = class {
     return this.runProject(project4, false, binding);
   }
   startScheduled(listProjects, log, schedule = (run) => run()) {
-    if (typeof this.deps.receipt?.route !== "function") return () => {
+    if (typeof this.deps.receipt?.route !== "function") return async () => {
     };
     let ticking = false;
     let stopped = false;
+    const flights = /* @__PURE__ */ new Set();
     const timer = setInterval(() => {
       if (ticking) return;
       ticking = true;
-      void (async () => {
+      const flight = (async () => {
         for (const project4 of await listProjects()) {
           if (stopped) return;
           await schedule(async () => {
             if (!stopped) await this.runProject(project4, true, void 0, () => stopped);
           }).catch((error62) => log(`Scheduled intake sweep for ${project4.projectId}: ${String(error62)}`));
         }
-      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`)).finally(() => {
+      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`));
+      flights.add(flight);
+      void flight.finally(() => {
         ticking = false;
+        flights.delete(flight);
       });
     }, 6e4);
     timer.unref?.();
-    return () => {
+    return async () => {
       stopped = true;
       clearInterval(timer);
+      await Promise.allSettled([...flights]);
     };
   }
   async runProject(project4, scheduled = false, binding, stopped) {
@@ -63189,10 +63215,11 @@ function createRetention(deps) {
     timer = setInterval(() => run(false), 30 * 6e4);
     timer.unref();
   }
-  function stop() {
+  async function stop() {
     stopped = true;
     clearInterval(timer);
     timer = void 0;
+    await flight?.catch(() => void 0);
   }
   return { start, stop, runOnce, preview, registerSweeper };
 }
@@ -63870,11 +63897,13 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
   const closers = [];
   let rejectBinding;
   const cancelledError = new Error("Conductor activation was cancelled");
-  const close = () => {
+  const close = async () => {
     cancelled = true;
     resolveReady(null);
     rejectBinding?.(cancelledError);
-    for (const stop of closers.splice(0)) stop();
+    await Promise.allSettled(closers.splice(0).map(async (stop) => {
+      await stop();
+    }));
   };
   deactivateHandlers.add(close);
   try {
@@ -63924,9 +63953,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected"
       }, new Date(at3).toISOString())
     });
-    closers.push(() => {
-      void jev2.stop();
-    });
+    closers.push(() => jev2.stop());
     const effects = createDecisionEffects();
     const routing = createRouting({
       decisions: { effects, askDecision: (request3) => askDecision(request3), record: (receipt3) => decisionLog.record(receipt3) },
@@ -64010,7 +64037,10 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     await stop?.recover();
     const manualCommands = new ManualCommands(commandResults2, commands, factoryWriter, changed, Date.now, log);
     const storage = commandStorage(commandResults2, factoryWriter);
-    closers.push(() => manualCommands.stop());
+    closers.push(() => {
+      manualCommands.stop();
+      return manualCommands.drain();
+    });
     const recoverCommands = async () => {
       await commandResults2.recoverAutomated({ items: workItems, store: store2, runner: commands, log });
       await workItems.replayCommandAcks((ack) => commandResults2.acknowledge(ack));
@@ -64310,6 +64340,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         return config2.ok ? config2.settings.stallWatch : null;
       }
     });
+    closers.push(() => engine.stop());
     closers.push(engine.onTick("stall-watch", stallWatch));
     const recovering = (what) => (error62) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error62 instanceof Error ? error62.message : String(error62)}`);
     await engine.recover().catch(recovering("Factory recovery"));
@@ -64653,7 +64684,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     });
   } catch (error62) {
     deactivateHandlers.delete(close);
-    close();
+    await close();
     throw error62;
   }
 }
@@ -64677,10 +64708,10 @@ function startFactorySweeps(tick, intake, listProjects, log) {
     }
   });
   const stopIntake = intake.startScheduled(listProjects, log, schedule);
-  return () => {
+  return async () => {
     stopped = true;
-    stopIntake();
-    stopSweep();
+    await Promise.all([stopIntake(), stopSweep()]);
+    await tail;
   };
 }
 function registerGatePass(engine, deps, recoverAudit) {
@@ -65677,7 +65708,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   });
   return {
     serve,
-    stop: () => {
+    stop: async () => {
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
@@ -65705,19 +65736,31 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       bulkFactoryReview.stop();
       overviewTip.dispose();
       owner.dispose();
-      stopSweep();
-      retention.stop();
       stopLiveness();
       runChanges.stop();
+      await Promise.allSettled([stopSweep(), retention.stop()]);
     }
   };
 }
 var deactivateHandlers = /* @__PURE__ */ new Set();
 var LOCK_DRAIN_MS = 1500;
 async function deactivate() {
-  for (const handler of deactivateHandlers) handler();
+  const handlers = [...deactivateHandlers];
   deactivateHandlers.clear();
-  await drainWorkLocks(LOCK_DRAIN_MS);
+  let expire;
+  const deadline = new Promise((resolve6) => {
+    expire = resolve6;
+  });
+  const timer = setTimeout(expire, LOCK_DRAIN_MS);
+  timer.unref?.();
+  try {
+    const settled = Promise.allSettled(handlers.map(async (handler) => {
+      await handler();
+    })).then(() => drainWorkLocks(LOCK_DRAIN_MS));
+    await Promise.race([settled, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 function createShim(path2, ready2, cancelled) {
   const startupError = { text: "Conductor activation was cancelled or failed.", isError: true };

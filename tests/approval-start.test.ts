@@ -91,7 +91,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  deactivate();
+  await deactivate();
   vi.restoreAllMocks();
   mockHome.path = "";
   await rm(home, { recursive: true, force: true });

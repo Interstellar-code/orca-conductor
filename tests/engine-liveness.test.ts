@@ -185,6 +185,30 @@ it("recovers a closure recorded while the worker was down without a second stage
   expect((await log.list({ itemId: id })).events.filter(({ action }) => action === "finished")).toEqual([expect.objectContaining({ runId: "R00000001", at: next })]);
 });
 
+it.each([false, true])("starts no further stage once stopped during a launch (stopped: %s)", async (stops) => {
+  const ids = [await route(), await route()];
+  const settings = { ...defaultFactorySettings(), capacity: { itemsInFlight: 2, perWorkstream: { delivery: 2 } } };
+  const create = () => {
+    const start = vi.fn(async () => {
+      if (stops && start.mock.calls.length === 1) engine.stop();
+      return { kind: "stage" as const, workspacePath: root, leadId: "lead" };
+    });
+    const engine = createEngine({ items, state: new FactoryState(root, namespace), writer: new FactoryWriter(items, log, () => now), clock: () => now,
+      project: async () => ({ root, settings, flows: { delivery: { flow } } }), start });
+    return { engine, start };
+  };
+  const first = create();
+  await first.engine.tick();
+  expect(first.start).toHaveBeenCalledTimes(stops ? 1 : 2);
+  const started = async () => (await Promise.all(ids.map((id) => items.get(id)))).filter((item) => item?.flow?.pendingEffect?.started).length;
+  expect(await started()).toBe(stops ? 1 : 2);
+  await first.engine.tick();
+  expect(first.start).toHaveBeenCalledTimes(stops ? 1 : 2);
+  // The next start picks up what was left.
+  await create().engine.tick();
+  expect(await started()).toBe(2);
+});
+
 it("escalates a lost lead that never kicked off without writing a closure", async () => {
   const id = await route();
   const { engine } = driver(runs, false);
