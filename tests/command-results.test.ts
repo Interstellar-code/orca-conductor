@@ -1708,7 +1708,11 @@ it.skipIf(process.platform === "win32")("dead writer's lock is recovered without
       expect(await restarted.lastResult("repo", "verify")).toBeNull();
       expect((await log.list()).events).toEqual([]);
       await restarted.reserve(next);
-    } finally { manualRunner.stop(); }
+    } finally {
+      manualRunner.stop();
+      // Its own timer may have started a recovery.
+      await manualRunner.drain();
+    }
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await exited.catch(() => {});

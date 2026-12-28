@@ -10,7 +10,7 @@ import { createNotifier } from "../src/worker/notify";
 
 const start = Date.parse("2026-12-08T18:00:00.000Z");
 const reason = "The stage exceeded its time limit";
-type Notifier = { stop(): void; onEvents(): Promise<void>; drain(): Promise<void>; drainComments(): Promise<void> };
+type Notifier = { stop(): void; settle(): Promise<void>; onEvents(): Promise<void>; drain(): Promise<void>; drainComments(): Promise<void> };
 
 describe("GitHub escalation comments", () => {
   let dir: string;
@@ -54,6 +54,8 @@ describe("GitHub escalation comments", () => {
 
   afterEach(async () => {
     for (const notifier of notifiers) notifier.stop();
+    // A drain starts its comment pass without awaiting it.
+    await Promise.all(notifiers.map((notifier) => notifier.settle()));
     await rm(dir, { recursive: true, force: true });
   });
 
