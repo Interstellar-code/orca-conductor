@@ -34565,6 +34565,9 @@ function createApprovalQueue(deps) {
           }
         }
         if (kind2 === "decision" && block2?.kind === "decision") card2.decision = { point: awaiting.point ?? block2.point ?? null, question: block2.question };
+        else if (kind2 === "decision" && (block2?.kind === "team" || block2?.kind === "command" && block2.mode === "check")) {
+          card2.decision = { point: awaiting.point ?? null, question: `Did ${block2.title} pass? ${awaiting.reason}`.trim() };
+        }
         if (route) {
           card2.revision = digestBrief({ since, ...route });
           card2.route = { code: awaiting.code, choices: projectId3 ? (await deps.targets(projectId3)).map(({ workstream: workstream2, block: block3, title: title2 }) => ({ workstream: workstream2, block: block3, label: title2 })) : [] };
@@ -58189,6 +58192,9 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       if (input4.type === "resume" && result2.state?.pendingHandoff && flow?.held) {
         result2.state = { ...result2.state, pendingHandoff: { ...result2.state.pendingHandoff, at: currentVisit(item2)?.at ?? flow.held.since } };
       }
+      if (input4.type === "enter" && result2.state && result2.state !== flow) {
+        result2.state = { ...result2.state, clockFrom: now2.toISOString() };
+      }
       const floor = pause.resume?.startedAt;
       if (floor && result2.state && result2.state !== item2.flow && !result2.state.takenOver && (!result2.state.clockFrom || compareTimestamps(result2.state.clockFrom, floor) < 0)) {
         result2.state = { ...result2.state, clockFrom: floor };
@@ -58229,8 +58235,9 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
         input4.type === "stage-closed" ? { attachRunId: input4.runId } : publication2 ? { decision: publication2 } : void 0,
         lease
       );
-      const skipped = skip && skipOpenPlanGate(context, updated2);
-      return skipped ? commitStep(save, updated2, revision2 + 1, at3, skipped) : updated2;
+      const skipAt = input4.type === "enter" ? now2.toISOString() : at3;
+      const skipped = skip && skipOpenPlanGate({ ...context, at: skipAt }, updated2);
+      return skipped ? commitStep(save, updated2, revision2 + 1, skipAt, skipped) : updated2;
     });
     if (publication2) await decisions.record(publication2);
     if (waitEvent) await writer.recordOnce(...waitEvent);
