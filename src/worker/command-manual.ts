@@ -34,6 +34,7 @@ export class ManualCommands {
   private readonly retry = new Map<string, () => Promise<void>>();
   private timer?: NodeJS.Timeout;
   private stopped = false;
+  private readonly recovering = new Set<Promise<void>>();
 
   constructor(private readonly results: CommandResults, private readonly runner: CommandRunner,
     private readonly writer: Pick<FactoryWriter, "recordOnce">, private readonly changed: () => void,
@@ -168,6 +169,12 @@ export class ManualCommands {
 
   /** Reconcile before registering any command handlers. Never replay a launch. */
   async recover(): Promise<void> {
+    const recovery = this.recoverOnce();
+    this.recovering.add(recovery);
+    try { await recovery; } finally { this.recovering.delete(recovery); }
+  }
+
+  private async recoverOnce(): Promise<void> {
     for (const [id, operation] of this.retry) if (!inFlight.has(id)) await this.persist(id, operation);
     const active = (await this.results.executions()).filter(({ context, ended, uncertain }) =>
       context.trigger === "manual" && context.from === "settings" && !(ended && uncertain));
@@ -184,6 +191,11 @@ export class ManualCommands {
       finally { inFlight.delete(id); }
     }
     if (active.length || this.retry.size) this.schedule();
+  }
+
+  /** Waits for recovery already in progress; stops nothing and never starts new work. */
+  async drain(): Promise<void> {
+    await Promise.allSettled([...this.recovering]);
   }
 
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */

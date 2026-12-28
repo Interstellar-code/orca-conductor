@@ -25,6 +25,7 @@ import { registerSettingsReview, settingsReviewChanges } from "../../src/worker/
 import { Store } from "../../src/worker/store";
 import { WorkItems } from "../../src/worker/work-items";
 import { createRunCommands } from "../../src/worker/run-command";
+import { drainWorkLocks } from "../../src/worker/work-lock";
 import type { Run } from "../../src/shared/collab";
 
 type Surface = "board" | "sidebar" | "another-board";
@@ -237,6 +238,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     async restartCommandHandlers() {
       runs.stop();
       manual.stop();
+      await manual.drain();
+      if (!await drainWorkLocks(5_000)) throw new Error("Command fixture work lock did not drain before restart.");
       results = new CommandResults(namespace, Date.now, home, files, { bootstrap: async () => true });
       manual = createManual(results);
       await manual.recover();
@@ -252,6 +255,15 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       return handle;
     },
     async events() { return (await log.list()).events; },
-    stop() { review.stop(); runs.stop(); manual.stop(); owners.dispose(); return jev?.stop(); },
+    async stop() {
+      review.stop(); runs.stop(); manual.stop();
+      try {
+        await manual.drain();
+        if (!await drainWorkLocks(5_000)) throw new Error("Command fixture work lock did not drain before teardown.");
+      } finally {
+        await jev?.stop();
+        owners.dispose();
+      }
+    },
   };
 }
