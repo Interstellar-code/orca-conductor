@@ -24,7 +24,7 @@ G1: A lead can update an existing task's file list, and task claims remain consi
 
 ## Design
 ### Update task files and reconcile claims (applies to: 1, 2)
-Extend `TaskChange` in `src/shared/collab.ts` with optional `files`, then update `updateTasks` to normalize and reconcile the requested list with existing claims as one atomic transition. Follow the established `claimPaths`/`releaseClaims` rules; preserve unrelated claims, including a claim still required by another held task of the same member, and reject the whole change if a requested path overlaps a claim held by another working member. The per-member path claims are reconciled through the union of files across that member's held tasks. Expose the field through the lead's `tasks update` tool schema in `src/worker/collab.ts`; `agent-team help tasks` is generated from that schema. Update the lead-facing instructions in `src/shared/prompt.ts` to explain that `tasks update` can replace `files`. Cover replacement, claim reconciliation, same-member shared claims, conflicting claims, and omission behavior in `tests/task-board.test.ts`.
+Extend `TaskChange` in `src/shared/collab.ts` with optional `files`, then update `updateTasks` to normalize and reconcile the requested list with existing claims as one atomic transition. Follow the established `claimPaths`/`releaseClaims` rules; preserve unrelated claims, including a claim still required by another held task of the same member, and reject the whole change if a requested path overlaps a claim held by another working member. The per-member path claims are reconciled through the union of files across that member's held tasks. In the `src/worker/collab.ts` `tasks update` handler, propagate every `updateTasks` error and do not call `rejectTask` or otherwise reopen/reassign a task if the file-list update conflicts; the task and its claims must remain unchanged on rejection. Expose the field through the lead's `tasks update` tool schema in `src/worker/collab.ts`; `agent-team help tasks` is generated from that schema. Update the lead-facing instructions in `src/shared/prompt.ts` to explain that `tasks update` can replace `files`. Cover replacement, claim reconciliation, same-member shared claims, conflicting claims, and omission behavior in `tests/task-board.test.ts`.
 
 ## Constraints
 1. Do not build concurrently with other work that changes `src/worker/collab.ts`; coordinate the Build schedule so this work has exclusive access to that file.
@@ -35,14 +35,14 @@ Extend `TaskChange` in `src/shared/collab.ts` with optional `files`, then update
 K1 — Updating claims while a task is actively owned can strand obsolete claims or expose in-progress files — level 3 — guard: reconcile claims atomically and retain conflict checks before applying the task change — task 1
 
 ## Open Questions
-Q1 — Should the owner approve the proposed replacement, atomic-conflict, and active-task claim policies at the Plan gate? — blocks: 1, 2 — pick: approve the proposed policies unless a different contract is required.
+Q1 — Should the owner approve the proposed replacement, atomic-conflict, and active-task claim policies at the Plan gate? — blocks: none — pick: approve the proposed policies unless a different contract is required.
 
 ## Tasks
 ### 1. Add file-list updates and claim reconciliation
 - Role: builder-core
 - After: none
 - Files: src/shared/collab.ts, src/worker/collab.ts
-- Done when: `TaskChange` supports optional `files`; `tasks update` accepts replacement lists and `agent-team help tasks` documents the field because help is generated from the tool schema; `updateTasks` applies the task and claim transition atomically, reconciles claims through the union of files in the member's held tasks so a claim shared with another held task is not released, rejects conflicting claims without changing the prior task or claims, and leaves behavior unchanged when `files` is omitted; focused typecheck and relevant worker/shared tests pass. Do not start this task concurrently with any other task changing `src/worker/collab.ts`.
+- Done when: `TaskChange` supports optional `files`; `tasks update` accepts replacement lists and `agent-team help tasks` documents the field because help is generated from the tool schema; `updateTasks` applies the task and claim transition atomically, reconciles claims through the union of files in the member's held tasks so a claim shared with another held task is not released, rejects conflicting claims without changing the prior task or claims, and leaves behavior unchanged when `files` is omitted. The `tasks update` handler propagates update errors and does not reopen/reassign a task when a file-list update conflicts; focused typecheck and relevant worker/shared tests pass. Do not start this task concurrently with any other task changing `src/worker/collab.ts`.
 
 ### 2. Add file-update tests and agent guidance
 - Role: builder-tests-docs
@@ -63,7 +63,7 @@ Q1 — Should the owner approve the proposed replacement, atomic-conflict, and a
 4. The reviewer returns one passing verdict and matching SHA-256 digest for the frozen final plan bytes.
 
 ## Gates
-1. Owner approves or changes the pending file replacement, active-task claim reconciliation, and conflict behavior at the Plan gate before implementation (proves: G1).
+1. Owner approves or changes the pending file replacement, active-task claim reconciliation, and conflict behavior at the Plan gate before implementation. This owner decision blocks dispatch of tasks 1 and 2 (proves: G1).
 2. Reviewer independently returns a passing verdict for the final frozen plan bytes before Planning completes (proves: G1).
 
 ## Not in scope
