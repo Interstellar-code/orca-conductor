@@ -30736,14 +30736,15 @@ var messages2 = {
   resume_mismatch: "No matching resume operation is pending."
 };
 var FactoryState = class {
-  constructor(root, namespace, audit) {
+  constructor(root, namespace, audit, waitMs) {
     this.root = root;
     this.namespace = namespace;
+    this.waitMs = waitMs;
     this.path = join12(root, "factory-state.json");
     if (audit) this.audit = audit;
     else {
-      const items = new WorkItems(namespace, { stateRoot: root });
-      this.audit = { items, writer: new FactoryWriter(items, new EventLog(namespace, { stateRoot: root }), () => (/* @__PURE__ */ new Date()).toISOString()) };
+      const items = new WorkItems(namespace, { stateRoot: root, waitMs: this.waitMs });
+      this.audit = { items, writer: new FactoryWriter(items, new EventLog(namespace, { stateRoot: root, waitMs: this.waitMs }), () => (/* @__PURE__ */ new Date()).toISOString()) };
     }
   }
   path;
@@ -30852,10 +30853,10 @@ var FactoryState = class {
   async update(projectId3, now2, mutate, lease) {
     if (!projectId3 || !isTimestamp(now2)) throw new Error("Project id and a valid state timestamp are required.");
     if (lease && !holdsFlowLease(lease, workLockDir(this.namespace))) throw new Error("Resume needs the live namespace admission lock.");
-    const admissionLock = lease ? void 0 : await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    const admissionLock = lease ? void 0 : await acquireWorkLock(this.namespace, { stateRoot: this.root, waitMs: this.waitMs });
     let rootLock;
     try {
-      rootLock = await acquireWorkLock(this.root);
+      rootLock = await acquireWorkLock(this.root, { waitMs: this.waitMs });
       const current = await this.readFactoryState();
       if (!current.ok) return current;
       const { state } = current;
@@ -52783,7 +52784,7 @@ function createApi(deps) {
   const checkSelection = checkTeamSelection.bind(null, orca2);
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => (/* @__PURE__ */ new Date()).toISOString());
-  const factoryState = deps.factoryState ?? new FactoryState(dirname5(store2.dir), store2.dir, { writer: factoryWriter, items: workItems });
+  const factoryState = deps.factoryState ?? new FactoryState(dirname5(store2.dir), store2.dir, { writer: factoryWriter, items: workItems }, SHARED_SAVE_WAIT_MS);
   async function teamSettingsRoot(root, team) {
     if (team.mode === "none" || !team.roles.some((role2) => role2.start?.kind === "condition" && role2.start.check === "command" && role2.start.command)) return root;
     const project4 = await factoryRoot(adapter, { workspacePath: root });
@@ -54667,7 +54668,7 @@ var ApprovalService = class {
     this.deps = deps;
     this.folder = join36(dir, "approval-transitions");
     this.archive = join36(dir, "approval-audit-archive.jsonl");
-    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log, waitMs: SHARED_SAVE_WAIT_MS });
   }
   folder;
   store;
@@ -56951,7 +56952,13 @@ var ManualCommands = class {
   retry = /* @__PURE__ */ new Map();
   timer;
   stopped = false;
-  recovering = /* @__PURE__ */ new Set();
+  pending = /* @__PURE__ */ new Set();
+  track(task) {
+    this.pending.add(task);
+    return task.finally(() => {
+      this.pending.delete(task);
+    });
+  }
   async status(requestId) {
     const known = this.completed.get(requestId);
     if (known) return known;
@@ -56959,7 +56966,10 @@ var ManualCommands = class {
     if (!entry || entry.context.from !== "settings") return null;
     return requestStatus(entry);
   }
-  async runCommandManual(snapshot) {
+  runCommandManual(snapshot) {
+    return this.track(this.launch(snapshot));
+  }
+  async launch(snapshot) {
     const { requestId: invocationId, projectId: projectId3, cwd, command } = snapshot;
     const context = {
       projectId: projectId3,
@@ -57114,14 +57124,8 @@ var ManualCommands = class {
     this.timer.unref();
   }
   /** Reconcile before registering any command handlers. Never replay a launch. */
-  async recover() {
-    const recovery = this.recoverOnce();
-    this.recovering.add(recovery);
-    try {
-      await recovery;
-    } finally {
-      this.recovering.delete(recovery);
-    }
+  recover() {
+    return this.track(this.recoverOnce());
   }
   async recoverOnce() {
     for (const [id12, operation2] of this.retry) if (!inFlight.has(id12)) await this.persist(id12, operation2);
@@ -57143,12 +57147,15 @@ var ManualCommands = class {
     }
     if (active2.length || this.retry.size) this.schedule();
   }
-  /** Waits for recovery already in progress; stops nothing and never starts new work. */
+  /** Waits for operations already in progress; stops nothing and never starts new work. */
   async drain() {
-    await Promise.allSettled([...this.recovering]);
+    await Promise.allSettled([...this.pending]);
   }
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */
-  async confirmedStop(id12) {
+  confirmedStop(id12) {
+    return this.track(this.recordCancellation(id12));
+  }
+  async recordCancellation(id12) {
     const entry = (await this.results.executions()).find(({ context }) => context.invocationId === id12);
     if (!entry || entry.context.from !== "settings" || !entry.handle || await this.runner.alive(entry.handle)) return;
     await this.results.finish(entry.context, {
@@ -62436,6 +62443,9 @@ function createNotifier(deps) {
     drainComments,
     stop: () => {
       stopped = true;
+    },
+    settle: async () => {
+      await Promise.allSettled([...eventPass ? [eventPass] : [], ...commentPass ? [commentPass] : [], tail]);
     }
   };
 }
@@ -63966,7 +63976,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     });
     const clock2 = () => (/* @__PURE__ */ new Date()).toISOString();
     const cleanup = stopCleanup === void 0 ? localStopCleanup(adapter) : stopCleanup;
-    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
+    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems }, SHARED_SAVE_WAIT_MS);
     const changed = () => {
       try {
         orca2.panels.post("changed", { runs: [] });
@@ -64572,7 +64582,10 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         }
       }, projectId3, now2)
     });
-    closers.push(() => notifier.stop());
+    closers.push(() => {
+      notifier.stop();
+      return notifier.settle();
+    });
     const reportNotifyError = (error62) => log(`Factory notifications: ${error62 instanceof Error ? error62.message : String(error62)}`);
     await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
@@ -65738,7 +65751,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
       owner.dispose();
       stopLiveness();
       runChanges.stop();
-      await Promise.allSettled([stopSweep(), retention.stop()]);
+      await Promise.allSettled([stopSweep(), retention.stop(), roleDecisions.drain(), ...statusTurns.values(), ...limitDecisions.values()]);
     }
   };
 }

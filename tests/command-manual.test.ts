@@ -116,6 +116,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const instance of instances) instance.stop();
+  await Promise.all(instances.map((instance) => instance.drain()));
   await rm(root, { recursive: true, force: true });
 });
 

@@ -98,9 +98,24 @@ describe("project pause state", () => {
     expect(await state.beginResume("project-a", current, later)).toMatchObject({ ok: true, changed: true });
   });
 
+  it.each(["namespace", "root"])("waits past the old retry limit for the %s lock", async (target) => {
+    const lock = await acquireWorkLock(target === "root" ? dir : namespace, target === "root" ? {} : { stateRoot: dir });
+    const acquire = locks.acquireWorkLock;
+    let waits = 0;
+    vi.spyOn(locks, "acquireWorkLock").mockImplementation((path, options) => acquire(path, {
+      ...options,
+      sleep: async () => { if (++waits === 5) await lock.release(); },
+    }));
+    try {
       const shared = new FactoryState(dir, namespace, undefined, SHARED_SAVE_WAIT_MS);
       expect(await shared.setPaused("project-a", true, at)).toMatchObject({ ok: true, changed: true });
+      expect(waits).toBe(5);
       expect(await shared.isPaused("project-a")).toMatchObject({ paused: true });
+    } finally {
+      if (waits < 5) await lock.release();
+    }
+  });
+
   it("shares the work admission lock rather than changing pause during a held reservation", async () => {
     const lock = await acquireWorkLock(namespace, { stateRoot: dir });
     try {
