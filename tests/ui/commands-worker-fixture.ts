@@ -258,7 +258,8 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
     async stop() {
       review.stop(); runs.stop(); manual.stop();
       await manual.drain();
-      await Promise.all([drainWorkLocks(1_500), jev?.stop()]);
+      if (!await drainWorkLocks(5_000)) throw new Error("Command fixture work lock did not drain before teardown.");
+      await jev?.stop();
       owners.dispose();
     },
   };
