@@ -183,7 +183,7 @@ for (const surface of ["board", "report"] as const) {
       } finally {
         await Promise.all([page.close(), sidebar.close()]);
         await Promise.allSettled(requests);
-        host?.stop();
+        await host?.stop();
         await rm(temp, { recursive: true, force: true });
       }
     });
