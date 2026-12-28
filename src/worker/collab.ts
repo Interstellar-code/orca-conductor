@@ -3132,18 +3132,28 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         for (const { candidate: _candidate, ...change } of update ?? []) {
           const before = taskOf(state, change.id);
           const reopeningDone = before?.state === "done" && change.state === "todo";
+          const replacingFiles = change.files !== undefined;
           const stamp = now();
+          // Without a file replacement, the reopen still takes effect if an optional edit fails.
+          if (reopeningDone && !replacingFiles) {
+            const reopened = rejectTask(state, change.id, change.feedback ?? "", stamp);
+            if (reopened.error) {
+              errors.push(reopened.error);
+              continue;
+            }
+            state = reopened.run;
+          }
           let result = updateTasks(state, [reopeningDone
             ? { ...change, state: undefined, feedback: undefined }
             : { ...change, role: change.role === undefined ? undefined : change.role && !anyone(change.role) ? roleName(change.role) : null }
           ], stamp);
-          if (reopeningDone && !result.errors.length) {
+          if (reopeningDone && replacingFiles && !result.errors.length) {
             const reopened = rejectTask(result.run, change.id, change.feedback ?? "", stamp);
             result = { run: reopened.run, errors: reopened.error ? [reopened.error] : [] };
           }
           if (result.errors.length) {
             errors.push(...result.errors);
-            fileUpdateFailed ||= change.files !== undefined;
+            fileUpdateFailed ||= replacingFiles;
             continue;
           }
           state = result.run;

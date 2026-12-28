@@ -1098,17 +1098,25 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
     const reassigned = change.role !== undefined && !sameRole(change.role, task.role);
     const reopen = change.state === "todo" || (reassigned && task.state === "doing");
     const owner = reopen || change.state === "dropped" ? null : task.owner;
-    const holder = task.owner && task.state === "doing" ? memberOf(next, task.owner) : undefined;
-    if (holder && holder.limit?.outcome !== "waiting" && memberLimitPending(holder) && owner === null) {
+    const oldOwner = task.state === "doing" ? task.owner : null;
+    const holder = oldOwner ? memberOf(next, oldOwner) : undefined;
+    const replacement = change.files;
+    const files = replacement === undefined ? task.files : [...new Set(replacement.map(normalizePath))];
+    let removed = owner === null && replacement === undefined ? task.files : undefined;
+    if (replacement !== undefined && oldOwner && task.files.length) {
+      const retained = new Set(owner ? files : []);
+      for (const other of next.tasks) {
+        if (other !== task && other.state === "doing" && other.owner === oldOwner) {
+          for (const path of other.files) retained.add(path);
+        }
+      }
+      removed = task.files.filter((path) => !retained.has(path));
+    }
+    if (holder && (owner === null || removed?.length) && holder.limit?.outcome !== "waiting" && memberLimitPending(holder)) {
       errors.push(`${task.id} is still held by ${holder.title} until its turn stops.`);
       continue;
     }
-    let files = task.files;
-    if (change.files === undefined) {
-      if (task.owner && owner === null && files.length) next = releaseClaims(next, task.owner, files);
-    } else {
-      files = [...new Set(change.files.map(normalizePath))];
-      const oldOwner = task.state === "doing" ? task.owner : null;
+    if (replacement !== undefined) {
       const claimed = oldOwner && owner && files.length ? claimPaths(next, oldOwner, files, now) : undefined;
       const conflicts = claimed?.conflicts ?? claimConflicts(next, oldOwner, files);
       if (conflicts.length) {
@@ -1116,17 +1124,8 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
         continue;
       }
       if (claimed) next = claimed.run;
-      if (oldOwner && task.files.length) {
-        const retained = new Set(owner ? files : []);
-        for (const other of next.tasks) {
-          if (other !== task && other.state === "doing" && other.owner === oldOwner) {
-            for (const path of other.files) retained.add(path);
-          }
-        }
-        const removed = task.files.filter((path) => !retained.has(path));
-        if (removed.length) next = releaseClaims(next, oldOwner, removed);
-      }
     }
+    if (task.owner && removed?.length) next = releaseClaims(next, task.owner, removed);
     const updated: BoardTask = {
       ...task,
       title: change.title?.trim() || task.title,
