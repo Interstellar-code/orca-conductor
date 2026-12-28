@@ -239,7 +239,7 @@ export async function commandsWorkerFixture(home: string, emit: (name: string, v
       runs.stop();
       manual.stop();
       await manual.drain();
-      await drainWorkLocks(1_500);
+      if (!await drainWorkLocks(5_000)) throw new Error("Command fixture work lock did not drain before restart.");
       results = new CommandResults(namespace, Date.now, home, files, { bootstrap: async () => true });
       manual = createManual(results);
       await manual.recover();
