@@ -23,7 +23,7 @@ import { readFactorySettings } from "../src/worker/factory-settings";
 import { createRoleStartCheck } from "../src/worker/role-start-check";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
-import { acquireWorkLock, SHARED_SAVE_WAIT_MS, WorkLockBusyError } from "../src/worker/work-lock";
+import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
 const base = { projectId: "repo", commandId: "verify", actor: "conductor" as const, resultPolicy: "exit-only" as const };
 const context: CommandContext = { ...base, invocationId: "inv-1", trigger: "block" };
