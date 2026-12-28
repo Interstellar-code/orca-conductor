@@ -5,10 +5,14 @@ All notable changes to Orca Conductor are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+
+## [0.15.8] - 2026-12-28
 ### Changed
 - Approval actions no longer reread every old audit file. Each delivered file is read once per start, and delivered files older than 90 days move into one archive file, `approval-audit-archive.jsonl`. Nothing is deleted, and undelivered files never move ([#118](https://github.com/Interstellar-code/orca-conductor/issues/118)).
 
-See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+See the [0.15.8 release notes](docs/releases/0.15.8.md).
 
 ## [0.15.7] - 2026-12-28
 ### Fixed
