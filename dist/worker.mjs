@@ -47039,7 +47039,7 @@ var CommandResults = class {
   /** Initialize only with independently verified host evidence; never infer first use from missing files. */
   async initialize() {
     if (!this.currency) throw new Error(unavailableJournal);
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try {
       await this.bootstrap();
       await this.readLocked();
@@ -47053,7 +47053,7 @@ var CommandResults = class {
       return this.readLocked();
     }
     if (!this.currency) return this.readLocked();
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try {
       return await this.readLocked();
     } finally {
@@ -47089,7 +47089,7 @@ var CommandResults = class {
       return write();
     }
     const run = async () => {
-      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
       try {
         await write();
       } finally {

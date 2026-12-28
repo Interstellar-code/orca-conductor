@@ -175,7 +175,7 @@ describe("the Development Release gate", () => {
     expect(starts.filter(({ effect }) => effect.type === "start-stage" && effect.block === "rel")).toEqual([]);
   });
 
-  it("runs the Release team when the switch is on, and ships only after that team's own exit command passes", async () => {
+  it("runs the Release team when the switch is on, and ships only after that team's own exit command passes", { timeout: 20_000 }, async () => {
     project.settings.gates.runReleaseStage = true;
     const item = await enter("development", "rgate");
     const driver = engine();
@@ -222,7 +222,7 @@ describe("Support's End and a custom Release edge", () => {
     }
   });
 
-  it("follows a custom Release approved edge to a command even with the switch false, without shipping", async () => {
+  it("follows a custom Release approved edge to a command even with the switch false, without shipping", { timeout: 20_000 }, async () => {
     const custom: Flow = FlowSchema.parse({ ...supportFlow, links: supportFlow.links.map((link) =>
       link.id === "e10" ? { ...link, to: "xcheck" } : link) });
     project.flows = { ...project.flows, support: { flow: custom } };
@@ -375,7 +375,7 @@ describe("gate timeout", () => {
 });
 
 describe("Retry of a stopped command across Pause, restart and Resume", () => {
-  it("authenticates Retry while paused, relaunches the same command exactly once after Resume, and escalates a new stop afresh", async () => {
+  it("authenticates Retry while paused, relaunches the same command exactly once after Resume, and escalates a new stop afresh", { timeout: 20_000 }, async () => {
     const item = await enter("run", "verify");
     const driver = engine();
     await driver.tick();

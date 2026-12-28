@@ -281,7 +281,8 @@ it("blocks Settings reads, previews and approval when witnessed command state di
   expect(requested).toEqual({ requestId: preview.requestId });
 });
 
-it("reports Settings lock contention without cancelling a pending preview", async () => {
+// Each busy assertion waits out the full shared save window while the lock stays held.
+it("reports Settings lock contention without cancelling a pending preview", { timeout: 30_000 }, async () => {
   const { revision } = await h.view();
   const proposal = await h.commandProposal("a", { kind: "remove", id: unit.id, expect: unit });
   const withLock = async (check: () => Promise<void>) => {
