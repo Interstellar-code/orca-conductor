@@ -57853,6 +57853,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
   const listeners = /* @__PURE__ */ new Map();
   let mirroring;
   let ticking;
+  let stopped = false;
   const inFlight2 = /* @__PURE__ */ new Set();
   const pendingCancellations = /* @__PURE__ */ new Map();
   async function cancelUnstarted(id12, cancel) {
@@ -58524,7 +58525,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     });
   }
   async function applyLaunch(id12, selected2, recoverOnly = false) {
-    if (!start || inFlight2.has(id12) || pendingCancellations.has(id12)) return;
+    if (stopped || !start || inFlight2.has(id12) || pendingCancellations.has(id12)) return;
     inFlight2.add(id12);
     try {
       let deferred;
@@ -58538,6 +58539,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : void 0))?.agent;
       const demand = prepare ? await resolveDemand(selected2.root, ref, resolveTeam, agent) : void 0;
       const reservation = await items.withFlowLock(async (save, lease) => {
+        if (stopped) return;
         let snapshot = await items.routeSnapshot(id12);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const projectId3 = snapshot.item.projectId;
@@ -59014,6 +59016,7 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
       let itemsFull = false;
       for (const { id: id12, input: input4 } of contenders) {
+        if (stopped) break;
         if (itemsFull && input4?.type === "enter") continue;
         await attempt(async () => {
           await mirror();
@@ -59050,7 +59053,11 @@ function createEngine({ items, state, writer, project: project4, prepareReconcil
     attachUi(checks) {
       ui = checks;
     },
-    tick: () => ticking ??= sweep().finally(() => {
+    /** Lets a launch in progress finish and be recorded; everything else waits for the next start. */
+    stop() {
+      stopped = true;
+    },
+    tick: () => stopped ? ticking ?? Promise.resolve() : ticking ??= sweep().finally(() => {
       ticking = void 0;
     }),
     onTick(name3, listener) {
@@ -63946,9 +63953,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected"
       }, new Date(at3).toISOString())
     });
-    closers.push(() => {
-      void jev2.stop();
-    });
+    closers.push(() => jev2.stop());
     const effects = createDecisionEffects();
     const routing = createRouting({
       decisions: { effects, askDecision: (request3) => askDecision(request3), record: (receipt3) => decisionLog.record(receipt3) },
@@ -64032,7 +64037,10 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     await stop?.recover();
     const manualCommands = new ManualCommands(commandResults2, commands, factoryWriter, changed, Date.now, log);
     const storage = commandStorage(commandResults2, factoryWriter);
-    closers.push(() => manualCommands.stop());
+    closers.push(() => {
+      manualCommands.stop();
+      return manualCommands.drain();
+    });
     const recoverCommands = async () => {
       await commandResults2.recoverAutomated({ items: workItems, store: store2, runner: commands, log });
       await workItems.replayCommandAcks((ack) => commandResults2.acknowledge(ack));
@@ -64332,6 +64340,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         return config2.ok ? config2.settings.stallWatch : null;
       }
     });
+    closers.push(() => engine.stop());
     closers.push(engine.onTick("stall-watch", stallWatch));
     const recovering = (what) => (error62) => log(`${PLUGIN_MESSAGE_PREFIX} ${what} failed at startup: ${error62 instanceof Error ? error62.message : String(error62)}`);
     await engine.recover().catch(recovering("Factory recovery"));
@@ -65745,11 +65754,10 @@ async function deactivate() {
   const timer = setTimeout(expire, LOCK_DRAIN_MS);
   timer.unref?.();
   try {
-    const handlersSettled = Promise.allSettled(handlers.map(async (handler) => {
+    const settled = Promise.allSettled(handlers.map(async (handler) => {
       await handler();
-    }));
-    const locksDrained = drainWorkLocks(LOCK_DRAIN_MS);
-    await Promise.race([Promise.all([handlersSettled, locksDrained]), deadline]);
+    })).then(() => drainWorkLocks(LOCK_DRAIN_MS));
+    await Promise.race([settled, deadline]);
   } finally {
     clearTimeout(timer);
   }

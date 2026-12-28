@@ -370,6 +370,38 @@ it("waits for an in-flight scheduled sweep write when deactivated", async () => 
   }
 });
 
+it("waits for a lock taken while the stop handlers are still settling", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(at));
+  const entered = gate();
+  const release = gate();
+  const spy = vi.spyOn(IntakeStore.prototype, "recordSweep").mockImplementation(async () => {
+    entered.open();
+    await release.promise;
+  });
+  let lock: Awaited<ReturnType<typeof acquireWorkLock>> | undefined;
+  try {
+    await start(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await entered.promise;
+    let drained = false;
+    const draining = deactivate().then(() => { drained = true; });
+    lock = await acquireWorkLock(await mkdtemp(join(home, "late-lock-")));
+    release.open();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(drained).toBe(false);
+    await lock.release();
+    lock = undefined;
+    await draining;
+  } finally {
+    release.open();
+    await lock?.release();
+    spy.mockRestore();
+    await deactivate();
+    vi.useRealTimers();
+  }
+});
+
 it("abandons only the original project's unresolved create and never adopts its late marked issue", async () => {
   await start();
   const create = github.createIssue;

@@ -218,7 +218,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         ...event, text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected",
       }, new Date(at).toISOString()),
     });
-    closers.push(() => { void jev.stop(); });
+    closers.push(() => jev.stop());
     const effects = createDecisionEffects();
     const routing = createRouting({
       decisions: { effects, askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
@@ -283,7 +283,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     await stop?.recover();
     const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
     const storage = commandStorage(commandResults, factoryWriter);
-    closers.push(() => manualCommands.stop());
+    closers.push(() => { manualCommands.stop(); return manualCommands.drain(); });
     const recoverCommands = async () => {
       await commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
       await workItems.replayCommandAcks((ack) => commandResults.acknowledge(ack));
@@ -507,6 +507,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return config.ok ? config.settings.stallWatch : null;
       },
     });
+    closers.push(() => engine.stop());
     closers.push(engine.onTick("stall-watch", stallWatch));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
     // the engine tick retry, which reports the same typed error until the cause is fixed.
@@ -1718,10 +1719,10 @@ export async function deactivate(): Promise<void> {
   const timer = setTimeout(expire, LOCK_DRAIN_MS);
   timer.unref?.();
   try {
-    // Stop handlers and drain work locks against the same deadline; timeout cannot skip lock draining.
-    const handlersSettled = Promise.allSettled(handlers.map(async (handler) => { await handler(); }));
-    const locksDrained = drainWorkLocks(LOCK_DRAIN_MS);
-    await Promise.race([Promise.all([handlersSettled, locksDrained]), deadline]);
+    // Work that no handler tracks can take a lock while the handlers settle, so drain after them, within one deadline.
+    const settled = Promise.allSettled(handlers.map(async (handler) => { await handler(); }))
+      .then(() => drainWorkLocks(LOCK_DRAIN_MS));
+    await Promise.race([settled, deadline]);
   } finally {
     clearTimeout(timer);
   }
