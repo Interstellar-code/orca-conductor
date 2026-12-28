@@ -96,6 +96,8 @@ interface ApprovalDependencies {
   readRun?: (id: string) => Promise<Run | undefined>;
   /** Where skipped stray files are reported. */
   log?: (message: string) => void;
+  /** Leave audit-only files out of recovery until settleAudits has read them; the caller must call it once it is up. */
+  deferAudits?: boolean;
 }
 
 interface Transaction {
@@ -154,11 +156,34 @@ export class ApprovalService {
   private readonly settled = new Map<string, number>();
   private readonly archive: string;
   private archiving = false;
+  /** While true, recovery leaves the audit-only files to settleAudits, so neither start-up nor an owner action waits for thousands of them. */
+  private deferring: boolean;
+  private stopped = false;
+  private settling: Promise<void> | undefined;
 
   constructor(private readonly dir: string, private readonly deps: ApprovalDependencies) {
     this.folder = join(dir, "approval-transitions");
     this.archive = join(dir, "approval-audit-archive.jsonl");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
+    this.deferring = deps.deferAudits ?? false;
+  }
+
+  /** Delivers the audit files that start-up left. After a failure the next recovery reads them itself and reports the cause. */
+  settleAudits(): Promise<void> {
+    return this.settling ??= (async () => {
+      try {
+        const names = (await this.names()).filter((name) => auditName.test(name));
+        await this.flush(names, () => this.stopped);
+      } finally {
+        if (!this.stopped) this.deferring = false;
+      }
+    })();
+  }
+
+  /** Ends settleAudits after the file it is on. The rest waits for the next start. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.settling?.catch(() => undefined);
   }
 
   grantPlanApproval(input: GrantPlan): Promise<PlanRecord> {
@@ -419,9 +444,10 @@ export class ApprovalService {
       const refusal = await materialize(intent);
       if (refusal !== "pending") await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
-    await this.flush(names);
+    const due = this.deferring ? names.filter((name) => approvalName.test(name)) : names;
+    await this.flush(due);
     // Housekeeping must never refuse an approval; the files stay in place and the next recovery tries again.
-    await this.archiveSettled(names).catch((error) => { this.deps.log?.(`approvals: could not archive old audit files: ${String(error)}`); });
+    await this.archiveSettled(due).catch((error) => { this.deps.log?.(`approvals: could not archive old audit files: ${String(error)}`); });
   }
 
   /**
@@ -684,9 +710,10 @@ export class ApprovalService {
     }
   }
 
-  private async flush(names: Iterable<string>): Promise<void> {
+  private async flush(names: Iterable<string>, stopped?: () => boolean): Promise<void> {
     try {
       for (const name of names) {
+        if (stopped?.()) return;
         if (this.settled.has(name)) continue;
         const entry = await this.readJournal(name);
         if (entry?.type === "audit" && entry.rows.every(({ delivered }) => delivered)) {

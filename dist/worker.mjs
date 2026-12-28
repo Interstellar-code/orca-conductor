@@ -28156,7 +28156,7 @@ function noteGateWait(context, item2, result2) {
 }
 
 // src/worker/start-hold.ts
-import { readFile as readFile9 } from "node:fs/promises";
+import { readFile as readFile8 } from "node:fs/promises";
 import { join as join13 } from "node:path";
 
 // src/shared/quiet-hours.ts
@@ -28190,12 +28190,12 @@ function quietEnd(q, now2) {
 
 // src/worker/factory-state.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { readFile as readFile8 } from "node:fs/promises";
+import { readFile as readFile7 } from "node:fs/promises";
 import { join as join12 } from "node:path";
 
 // src/worker/event-log.ts
 import { closeSync as closeSync3, fsyncSync as fsyncSync2, mkdirSync as mkdirSync2, openSync as openSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { mkdir as mkdir5, open as open5, readdir as readdir5, readFile as readFile7 } from "node:fs/promises";
+import { mkdir as mkdir5, open as open5, readdir as readdir5 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 
 // src/shared/board-activity.ts
@@ -28282,12 +28282,20 @@ import { readFile as readFile5 } from "node:fs/promises";
 var NEWLINE = 10;
 var ANCHOR_BYTES = 256;
 var IndexedMonth = class _IndexedMonth {
-  lines = 0;
+  constructor(month, parse3) {
+    this.month = month;
+    this.parse = parse3;
+  }
+  rows = [];
   tail = "";
   keys = /* @__PURE__ */ new Set();
   offset = 0;
   anchor = Buffer.alloc(0);
   seen = "";
+  size = 0;
+  get lines() {
+    return this.rows.length;
+  }
   static stamp(path2) {
     const { dev, ino, size, mtimeNs } = statSync(path2, { bigint: true });
     return { file: `${dev}:${ino}`, size: Number(size), seen: `${dev}:${ino}:${size}:${mtimeNs}` };
@@ -28299,7 +28307,7 @@ var IndexedMonth = class _IndexedMonth {
   catchUp(path2) {
     const { file: file2, size, seen } = _IndexedMonth.stamp(path2);
     if (seen === this.seen) return true;
-    if (!this.seen.startsWith(`${file2}:`) || size < this.offset) return false;
+    if (!this.seen.startsWith(`${file2}:`) || size <= this.size) return false;
     const start = this.offset - this.anchor.length;
     const added = Buffer.alloc(size - start);
     const fd = openSync2(path2, "r");
@@ -28320,8 +28328,11 @@ var IndexedMonth = class _IndexedMonth {
   add(bytes, seen) {
     const end = bytes.lastIndexOf(NEWLINE) + 1;
     const finished = bytes.subarray(0, end);
-    for (let at3 = finished.indexOf(NEWLINE); at3 !== -1; at3 = finished.indexOf(NEWLINE, at3 + 1)) this.lines++;
-    for (const [, key6] of finished.toString("utf8").matchAll(/"dedupKey":("(?:[^"\\]|\\.)*")/g)) {
+    const text3 = finished.toString("utf8");
+    const lines = text3.split("\n");
+    lines.pop();
+    for (const line of lines) this.rows.push(this.parse(this.month, this.rows.length, line));
+    for (const [, key6] of text3.matchAll(/"dedupKey":("(?:[^"\\]|\\.)*")/g)) {
       try {
         this.keys.add(JSON.parse(key6));
       } catch {
@@ -28329,20 +28340,39 @@ var IndexedMonth = class _IndexedMonth {
     }
     this.tail = bytes.subarray(end).toString("utf8");
     this.offset += end;
+    this.size = this.offset + bytes.length - end;
     this.anchor = Buffer.from(Buffer.concat([this.anchor, finished.subarray(-ANCHOR_BYTES)]).subarray(-ANCHOR_BYTES));
     this.seen = seen;
   }
 };
 var EventIndex = class {
+  constructor(parse3) {
+    this.parse = parse3;
+  }
   months = /* @__PURE__ */ new Map();
+  loading = /* @__PURE__ */ new Map();
   has(month) {
     return this.months.has(month);
   }
   async read(month, path2) {
-    const known = this.months.get(month);
-    if (known?.catchUp(path2)) return known;
+    for (; ; ) {
+      const known = this.months.get(month);
+      if (known?.catchUp(path2)) return known;
+      const active2 = this.loading.get(month);
+      if (!active2) break;
+      await active2.catch(() => void 0);
+    }
+    const load = this.load(month, path2);
+    this.loading.set(month, load);
+    try {
+      return await load;
+    } finally {
+      this.loading.delete(month);
+    }
+  }
+  async load(month, path2) {
     const { seen } = IndexedMonth.stamp(path2);
-    const fresh = new IndexedMonth();
+    const fresh = new IndexedMonth(month, this.parse);
     fresh.add(await readFile5(path2), seen);
     this.months.set(month, fresh);
     return fresh;
@@ -30356,6 +30386,14 @@ var eventScopeSchema = external_exports.union([
   external_exports.strictObject({ projectId: external_exports.string().min(1) }),
   external_exports.strictObject({ allProjects: external_exports.literal(true) })
 ]);
+function parseSlot(month, index, line) {
+  const event = parseEventLine(line);
+  return event?.id === slotId(month, index + 1) && eventFileName(event.at) === month ? event : null;
+}
+function copyRow(row3) {
+  const { dedupKey: _, ...event } = structuredClone(row3);
+  return event;
+}
 var EventLog = class {
   constructor(dir, options = {}) {
     this.dir = dir;
@@ -30363,17 +30401,20 @@ var EventLog = class {
   }
   lockOptions;
   diagnosed = /* @__PURE__ */ new Set();
-  index = new EventIndex();
+  index = new EventIndex(parseSlot);
   jevIndex;
   automationCache;
   onChange;
-  async lines(month) {
-    const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
-    const text3 = found ? await readFile7(eventMonthFile(this.dir, month), "utf8") : "";
-    if (!text3) return { lines: [] };
-    const lines = text3.split("\n");
-    if (lines.at(-1) === "") lines.pop();
-    return { lines };
+  /** Every line of the month: `at` gives the row in a slot, or null for a line that is not an event. */
+  async rows(month) {
+    const found = await this.monthIndex(month);
+    if (!found) return { length: 0, at: () => null };
+    const { rows, tail, lines } = found;
+    const last2 = tail ? parseSlot(month, lines, tail) : null;
+    return {
+      length: lines + (tail ? 1 : 0),
+      at: (index) => (index < lines ? rows[index] : last2) ?? this.invalid(month, index)
+    };
   }
   async monthIndex(month) {
     if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`)) return null;
@@ -30383,10 +30424,8 @@ var EventLog = class {
   async warmIndex(month) {
     if (!this.index.has(month)) await this.monthIndex(month);
   }
-  record(month, index, line) {
+  invalid(month, index) {
     const id12 = slotId(month, index + 1);
-    const event = parseEventLine(line);
-    if (event?.id === id12 && eventFileName(event.at) === month) return event;
     if (!this.diagnosed.has(id12)) {
       this.diagnosed.add(id12);
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
@@ -30409,9 +30448,9 @@ var EventLog = class {
   }
   async indexJevDecisions(projects) {
     for (const month of await this.months()) {
-      const { lines } = await this.lines(month);
-      for (let index = 0; index < lines.length; index++) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = 0; index < rows.length; index++) {
+        const event = rows.at(index);
         if (event && jevOutcome(event)) projects.add(event.projectId);
       }
     }
@@ -30442,9 +30481,9 @@ var EventLog = class {
       const active2 = cache;
       active2.loading = (async () => {
         for (const month of await this.months()) {
-          const { lines } = await this.lines(month);
-          for (let index = lines.length - 1; index >= 0; index--) {
-            const event = this.record(month, index, lines[index]);
+          const rows = await this.rows(month);
+          for (let index = rows.length - 1; index >= 0; index--) {
+            const event = rows.at(index);
             if (event) this.cacheAutomation(event);
           }
         }
@@ -30463,7 +30502,7 @@ var EventLog = class {
       cache.future = [];
       for (const event of future) this.cacheAutomation(event);
     }
-    return [...cache.latest.values()];
+    return [...cache.latest.values()].map(copyRow);
   }
   append(input4, now2) {
     return this.appendRow(input4, now2);
@@ -30482,16 +30521,12 @@ var EventLog = class {
   }
   // The key and event share one physical write. The index only rules months out; the row itself decides.
   async findOperation(operationId) {
-    const key6 = `"dedupKey":${JSON.stringify(operationId)}`;
     for (const month of await this.months()) {
       if (!(await this.monthIndex(month))?.has(operationId)) continue;
-      const { lines } = await this.lines(month);
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        if (!lines[index].includes(key6)) continue;
-        const row3 = this.record(month, index, lines[index]);
-        if (row3?.dedupKey !== operationId) continue;
-        delete row3.dedupKey;
-        return row3;
+      const rows = await this.rows(month);
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const row3 = rows.at(index);
+        if (row3?.dedupKey === operationId) return copyRow(row3);
       }
     }
     return null;
@@ -30527,7 +30562,7 @@ var EventLog = class {
           if (lease) await syncDirectory(this.dir);
         }
       }
-      if (tail) this.record(month, used - 1, tail);
+      if (tail && !parseSlot(month, used - 1, tail)) this.invalid(month, used - 1);
       event = { id: slotId(month, used + 1), at: now2, ...fields2.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
       const row3 = operationId === void 0 ? event : { ...event, dedupKey: operationId };
@@ -30571,9 +30606,9 @@ var EventLog = class {
     const projectId3 = scope2.projectId;
     let count2 = 0;
     for (const month of await this.months()) {
-      const { lines } = await this.lines(month);
-      for (let index = 0; index < lines.length; index++) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = 0; index < rows.length; index++) {
+        const event = rows.at(index);
         if (event && (projectId3 === void 0 || event.projectId === projectId3) && include(event)) count2++;
       }
     }
@@ -30592,20 +30627,19 @@ var EventLog = class {
       if (!pastCursor && month > before.slice(0, 7)) continue;
       if (!pastCursor && month < before.slice(0, 7)) break;
       if (throughMonth && month < throughMonth) break;
-      const { lines } = await this.lines(month);
-      let index = lines.length - 1;
+      const rows = await this.rows(month);
+      let index = rows.length - 1;
       if (!pastCursor) {
         const slot = Number(before.slice(8));
-        if (slot < 1 || slot > lines.length) break;
+        if (slot < 1 || slot > rows.length) break;
         index = slot - 2;
         pastCursor = true;
       }
       const floor = month === throughMonth ? Number(through.slice(8)) - 1 : -1;
       for (; index >= 0 && index >= floor; index--) {
-        const event = this.record(month, index, lines[index]);
+        const event = rows.at(index);
         if (event && include(event)) {
-          delete event.dedupKey;
-          events.push(event);
+          events.push(copyRow(event));
         }
         if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
@@ -30628,9 +30662,9 @@ var EventLog = class {
       if (pastCursor && since !== void 0 && month < eventFileName(since)) break;
       if (!pastCursor && month > before.slice(0, 7)) continue;
       if (!pastCursor && month < before.slice(0, 7)) break;
-      const { lines } = await this.lines(month);
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const event = rows.at(index);
         if (!event) continue;
         if (!pastCursor) {
           pastCursor = event.id === before;
@@ -30643,8 +30677,7 @@ var EventLog = class {
         if (projectId3 !== void 0 && projectId3 !== event.projectId) continue;
         if (since !== void 0 && compareTimestamps(event.at, since) < 0) continue;
         if (events.length === limit) return { events, nextBefore: events[events.length - 1].id };
-        delete event.dedupKey;
-        events.push(event);
+        events.push(copyRow(event));
       }
     }
     if (!pastCursor) throw new Error(`The before cursor ${before} was not found.`);
@@ -30755,7 +30788,7 @@ var FactoryState = class {
     try {
       validateFactoryPaths(this.root, this.namespace);
       if (!validateStateFile(this.path)) return { ok: true, state: { version: 1, projects: {} } };
-      const state = stateSchema.parse(JSON.parse(await readFile8(this.path, "utf8")));
+      const state = stateSchema.parse(JSON.parse(await readFile7(this.path, "utf8")));
       return { ok: true, state };
     } catch {
       return this.failure("state_unreadable");
@@ -30943,7 +30976,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
   const hasCheckpoint = () => validateStateFile(path2);
   const reconcile2 = async (projectId3, now2, input4, save, lease, tick = true) => {
     validateFactoryPaths(void 0, dir);
-    const state = validateStateFile(path2) ? checkpointSchema.parse(JSON.parse(await readFile9(path2, "utf8"))) : { version: 1, projects: {} };
+    const state = validateStateFile(path2) ? checkpointSchema.parse(JSON.parse(await readFile8(path2, "utf8"))) : { version: 1, projects: {} };
     let previous = Object.hasOwn(state.projects, projectId3) ? state.projects[projectId3] : void 0;
     let stamped = false;
     const persist = async () => {
@@ -31038,7 +31071,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
 // src/worker/stage-runner.ts
 import { execFile as execFile3 } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile as readFile11, writeFile as writeFile2 } from "node:fs/promises";
+import { readFile as readFile10, writeFile as writeFile2 } from "node:fs/promises";
 import { join as join15 } from "node:path";
 import { promisify as promisify2 } from "node:util";
 
@@ -31305,7 +31338,7 @@ Could not load ${problem.part}: ${problem.message}`);
 
 // src/worker/store.ts
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync3 } from "node:fs";
-import { readdir as readdir6, readFile as readFile10, rename as rename4, unlink as unlink3 } from "node:fs/promises";
+import { readdir as readdir6, readFile as readFile9, rename as rename4, unlink as unlink3 } from "node:fs/promises";
 import { join as join14 } from "node:path";
 
 // src/shared/flow.ts
@@ -31636,13 +31669,13 @@ var Store = class {
   load() {
     this.loaded ??= (async () => {
       try {
-        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile10(join14(this.dir, "index.json"), "utf8")) };
+        this.index = { leads: {}, members: {}, launches: {}, planners: {}, ...JSON.parse(await readFile9(join14(this.dir, "index.json"), "utf8")) };
       } catch {
       }
       for (const name3 of await readdir6(join14(this.dir, "runs")).catch(() => [])) {
         if (!name3.endsWith(".json")) continue;
         try {
-          const run = normalizeRun(JSON.parse(await readFile10(join14(this.dir, "runs", name3), "utf8")));
+          const run = normalizeRun(JSON.parse(await readFile9(join14(this.dir, "runs", name3), "utf8")));
           this.runs.set(run.id, run);
         } catch {
         }
@@ -31660,7 +31693,7 @@ var Store = class {
     if (!ARCHIVED_RUN_ID.test(id12)) throw new Error("Invalid reserved run id.");
     const path2 = join14(this.dir, "runs", `${id12}.json`);
     if (!validateStateFile(path2)) return await this.readArchived(id12) ?? void 0;
-    const run = normalizeRun(JSON.parse(await readFile10(path2, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile9(path2, "utf8")));
     if (run.id !== id12) throw new Error("The reserved run file has a different identity.");
     return run;
   }
@@ -31954,7 +31987,7 @@ var Store = class {
     for (const row3 of archived) {
       const path2 = join14(this.archiveDir, `${row3.id}.json`);
       if (!validateStateFile(path2)) throw new Error(`Archived run ${row3.id} is missing.`);
-      const raw = JSON.parse(await readFile10(path2, "utf8"));
+      const raw = JSON.parse(await readFile9(path2, "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== row3.id || !("status" in raw) || raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid archived run ${row3.id}.`);
       }
@@ -31966,7 +31999,7 @@ var Store = class {
     for (const name3 of names) {
       const id12 = name3.slice(0, -5);
       if (!validateStateFile(join14(this.dir, "runs", name3))) throw new Error(`Run ${id12} is missing.`);
-      const raw = JSON.parse(await readFile10(join14(this.dir, "runs", name3), "utf8"));
+      const raw = JSON.parse(await readFile9(join14(this.dir, "runs", name3), "utf8"));
       if (!raw || typeof raw !== "object" || !("id" in raw) || raw.id !== id12 || !("status" in raw) || raw.status !== "active" && raw.status !== "closed" || !("updatedAt" in raw) || typeof raw.updatedAt !== "string" || "supersededBy" in raw && raw.supersededBy !== null && typeof raw.supersededBy !== "string") {
         throw new Error(`Invalid run ${id12}.`);
       }
@@ -31995,7 +32028,7 @@ var Store = class {
     if (!ARCHIVED_RUN_ID.test(id12)) return void 0;
     const path2 = join14(this.archiveDir, `${id12}.json`);
     if (!validateStateFile(path2)) return void 0;
-    const run = normalizeRun(JSON.parse(await readFile10(path2, "utf8")));
+    const run = normalizeRun(JSON.parse(await readFile9(path2, "utf8")));
     if (run.id !== id12 || run.status !== "closed") throw new Error(`Invalid archived run ${id12}.`);
     return run;
   }
@@ -32005,7 +32038,7 @@ var Store = class {
     let keepRows = false;
     let keepReceipts = false;
     if (validateStateFile(path2)) {
-      const parsed = await readFile10(path2, "utf8").then((text3) => archiveIndexSchema.parse(JSON.parse(text3))).catch(() => void 0);
+      const parsed = await readFile9(path2, "utf8").then((text3) => archiveIndexSchema.parse(JSON.parse(text3))).catch(() => void 0);
       const { rows } = parsed ?? {};
       if (rows?.length === ids.size && new Set(rows.map((row3) => row3.id)).size === ids.size && rows.every((row3) => ids.has(row3.id))) {
         keepRows = true;
@@ -32276,7 +32309,7 @@ async function secret(dir, create) {
     });
     if (!validateStateFile(file2)) return null;
   }
-  const key6 = await readFile11(file2);
+  const key6 = await readFile10(file2);
   return key6.length === 32 ? key6 : null;
 }
 function sign(key6, lead, binding) {
@@ -37478,7 +37511,7 @@ import { createHash as createHash8, randomUUID as randomUUID10 } from "node:cryp
 
 // src/worker/app-under-test.ts
 import { randomUUID as randomUUID9 } from "node:crypto";
-import { mkdir as mkdir6, readFile as readFile12, readdir as readdir7, realpath as realpath6, unlink as unlink4, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir6, readFile as readFile11, readdir as readdir7, realpath as realpath6, unlink as unlink4, writeFile as writeFile3 } from "node:fs/promises";
 import { join as join19 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 import { isDeepStrictEqual as isDeepStrictEqual6 } from "node:util";
@@ -37562,7 +37595,7 @@ function createAppUnderTest(deps) {
   }
   async function load(projectId3) {
     try {
-      const lock = lockSchema.parse(JSON.parse(await readFile12(path2(projectId3), "utf8")));
+      const lock = lockSchema.parse(JSON.parse(await readFile11(path2(projectId3), "utf8")));
       const claim2 = lock.appReceipt?.claim;
       if (lock.projectId !== projectId3 || claim2 && (claim2.projectId !== projectId3 || claim2.runId !== lock.runId || claim2.worktree !== lock.worktree || claim2.commandId !== lock.command || claim2.purpose.type !== "app" || claim2.purpose.generation !== lock.generation)) throw new Error("UI lock identity mismatch.");
       return lock;
@@ -38767,7 +38800,7 @@ function createUiCheck(deps) {
 
 // src/worker/collab.ts
 import { randomUUID as randomUUID12 } from "node:crypto";
-import { readFile as readFile14, stat as stat4 } from "node:fs/promises";
+import { readFile as readFile13, stat as stat4 } from "node:fs/promises";
 import { isAbsolute as isAbsolute8, join as join23 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual7 } from "node:util";
 
@@ -39628,7 +39661,7 @@ function createRoleDecisions(deps) {
 }
 
 // src/worker/transcripts.ts
-import { readFile as readFile13 } from "node:fs/promises";
+import { readFile as readFile12 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import { join as join22 } from "node:path";
 function claudeProjectDirs(cwd) {
@@ -39646,7 +39679,7 @@ async function claudeTranscript(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile13(join22(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile12(join22(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -39671,7 +39704,7 @@ async function claudeTurn(cwd, sessionId2) {
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
     try {
-      raw = await readFile13(join22(dir, `${sessionId2}.jsonl`), "utf8");
+      raw = await readFile12(join22(dir, `${sessionId2}.jsonl`), "utf8");
     } catch {
       continue;
     }
@@ -41842,7 +41875,7 @@ async function finishPlanner(terminalId) {
     if (delay3) await sleep(delay3);
     const turn = await claudeTurn(job.root, orca().agents.get(terminalId)?.sessionId ?? null);
     if (turn.found && !(turn.ended && turn.endedAt >= since)) continue;
-    const parsed = parseTeam(await readFile14(join23(job.root, job.file), "utf8").catch(() => ""));
+    const parsed = parseTeam(await readFile13(join23(job.root, job.file), "utf8").catch(() => ""));
     await store.setPlanner({ ...job, status: parsed.ok ? "done" : "failed", errors: parsed.ok ? [] : parsed.errors, endedAt: now() });
     if (parsed.ok) {
       const workspaces = await orca().listWorkspaces().catch(() => []);
@@ -43333,7 +43366,7 @@ async function handleShim(request3, caller = null) {
     const given = String(request3.input?.file ?? request3.input?.text ?? "").trim();
     if (!given) return { isError: true, text: "Usage: agent-team check-team <path to a .team.json file>" };
     const path2 = isAbsolute8(given) ? given : join23(request3.cwd, given);
-    const parsed2 = parseTeam(await readFile14(path2, "utf8").catch(() => ""));
+    const parsed2 = parseTeam(await readFile13(path2, "utf8").catch(() => ""));
     return parsed2.ok ? { isError: false, text: `OK: ${given} is a valid team (${parsed2.team.roles.length} roles, ${parsed2.team.candidates.length} candidates, mode ${parsed2.team.mode}).` } : { isError: true, text: `${given} has problems:
 ${parsed2.errors.map((error62) => `- ${error62}`).join("\n")}` };
   }
@@ -44004,7 +44037,7 @@ function createGithubClient(options) {
 
 // src/worker/intake-store.ts
 import { createHash as createHash10, randomBytes as randomBytes2, randomUUID as randomUUID13 } from "node:crypto";
-import { lstat as lstat6, mkdir as mkdir8, readFile as readFile15, readdir as readdir9, rename as rename5, unlink as unlink5 } from "node:fs/promises";
+import { lstat as lstat6, mkdir as mkdir8, readFile as readFile14, readdir as readdir9, rename as rename5, unlink as unlink5 } from "node:fs/promises";
 import { join as join25 } from "node:path";
 var nonempty = external_exports.string().min(1);
 var timestamp7 = external_exports.iso.datetime();
@@ -44158,7 +44191,7 @@ var IntakeStore = class {
   async read(name3, schema) {
     if (!this.exists(name3)) return null;
     try {
-      return schema.parse(JSON.parse(await readFile15(join25(this.dir, folderFor(name3), name3), "utf8")));
+      return schema.parse(JSON.parse(await readFile14(join25(this.dir, folderFor(name3), name3), "utf8")));
     } catch (error62) {
       if (error62.code === "ENOENT") return null;
       throw this.damaged(name3, error62);
@@ -46727,7 +46760,7 @@ var guardPresetWrite = async (orca2, before, after, commit) => {
 
 // src/worker/command-results.ts
 import { createHash as createHash12 } from "node:crypto";
-import { lstat as lstat8, readFile as readFile16, realpath as realpath10, stat as stat7 } from "node:fs/promises";
+import { lstat as lstat8, readFile as readFile15, realpath as realpath10, stat as stat7 } from "node:fs/promises";
 import { isAbsolute as isAbsolute10, join as join27 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual10 } from "node:util";
 
@@ -47007,8 +47040,8 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !await this.privateFile(this.file) || !await this.privateFile(witness)) {
       throw new Error(unavailableJournal);
     }
-    const text3 = await readFile16(this.file, "utf8");
-    const proof = witnessSchema.parse(JSON.parse(await readFile16(witness, "utf8")));
+    const text3 = await readFile15(this.file, "utf8");
+    const proof = witnessSchema.parse(JSON.parse(await readFile15(witness, "utf8")));
     if (proof.state !== "committed" || proof.hash !== digest4(text3)) throw new Error(unavailableJournal);
     return text3;
   }
@@ -47017,7 +47050,7 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir)) throw new Error(unavailableJournal);
     const witness = this.witnessPath();
     if (await this.privateFile(witness)) return;
-    const text3 = await this.privateFile(this.file) ? await readFile16(this.file, "utf8") : null;
+    const text3 = await this.privateFile(this.file) ? await readFile15(this.file, "utf8") : null;
     if (!await this.currency.bootstrap({ namespace: this.dir, journal: text3 })) throw new Error(unavailableJournal);
     const journal = text3 ?? JSON.stringify({ version: 1, active: [], latest: [], removals: [], runStatuses: [], runOperations: [] });
     stateSchema3.parse(JSON.parse(journal));
@@ -47084,7 +47117,7 @@ var CommandResults = class {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !validateStateFile(this.file)) {
       return { version: 1, active: [], latest: [], removals: [] };
     }
-    const parsed = stateSchema3.safeParse(JSON.parse(await readFile16(this.file, "utf8")));
+    const parsed = stateSchema3.safeParse(JSON.parse(await readFile15(this.file, "utf8")));
     if (!parsed.success) throw new Error("Command results are damaged. Launch is blocked.");
     return parsed.data;
   }
@@ -51893,7 +51926,7 @@ function overviewSweep(events, projectId3, settings, paused) {
 }
 
 // src/worker/digest.ts
-import { mkdir as mkdir12, readdir as readdir11, readFile as readFile17, unlink as unlink8 } from "node:fs/promises";
+import { mkdir as mkdir12, readdir as readdir11, readFile as readFile16, unlink as unlink8 } from "node:fs/promises";
 import { join as join32 } from "node:path";
 
 // src/shared/notify.ts
@@ -52168,7 +52201,7 @@ function digestStorage(stateDir) {
       if (!digestId.test(id12) || !directory4()) return null;
       const path2 = join32(folder2, `${id12}.json`);
       if (!validateStateFile(path2)) return null;
-      const contents = await readFile17(path2, "utf8").catch((error62) => {
+      const contents = await readFile16(path2, "utf8").catch((error62) => {
         if (error62.code === "ENOENT") return null;
         throw error62;
       });
@@ -54252,7 +54285,7 @@ function createReturnToFactory({ items, writer, clock: clock2, project: project4
 
 // src/worker/approvals-log.ts
 import { randomUUID as randomUUID20 } from "node:crypto";
-import { readFile as readFile18 } from "node:fs/promises";
+import { readFile as readFile17 } from "node:fs/promises";
 import { join as join34, resolve } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual13 } from "node:util";
 var REPLAY_WINDOW = 200;
@@ -54303,7 +54336,7 @@ var ApprovalJournal = class {
   }
   async read(file2) {
     if (!validateFactoryPaths(this.stateRoot, this.dir) || !validateStateFile(file2)) return null;
-    return readFile18(file2, "utf8");
+    return readFile17(file2, "utf8");
   }
   async save(file2, value2) {
     if (!validateFactoryPaths(this.stateRoot, this.dir)) throw new Error("Approval journal namespace is missing.");
@@ -54409,7 +54442,7 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID21 } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir15, open as open11, readdir as readdir13, readFile as readFile19, unlink as unlink9 } from "node:fs/promises";
+import { lstat as lstat13, mkdir as mkdir15, open as open11, readdir as readdir13, readFile as readFile18, unlink as unlink9 } from "node:fs/promises";
 import { join as join36 } from "node:path";
 
 // src/worker/approval-store.ts
@@ -54668,6 +54701,7 @@ var ApprovalService = class {
     this.folder = join36(dir, "approval-transitions");
     this.archive = join36(dir, "approval-audit-archive.jsonl");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
+    this.deferring = deps.deferAudits ?? false;
   }
   folder;
   store;
@@ -54676,6 +54710,26 @@ var ApprovalService = class {
   settled = /* @__PURE__ */ new Map();
   archive;
   archiving = false;
+  /** While true, recovery leaves the audit-only files to settleAudits, so neither start-up nor an owner action waits for thousands of them. */
+  deferring;
+  stopped = false;
+  settling;
+  /** Delivers the audit files that start-up left. After a failure the next recovery reads them itself and reports the cause. */
+  settleAudits() {
+    return this.settling ??= (async () => {
+      try {
+        const names = (await this.names()).filter((name3) => auditName.test(name3));
+        await this.flush(names, () => this.stopped);
+      } finally {
+        if (!this.stopped) this.deferring = false;
+      }
+    })();
+  }
+  /** Ends settleAudits after the file it is on. The rest waits for the next start. */
+  async stop() {
+    this.stopped = true;
+    await this.settling?.catch(() => void 0);
+  }
   grantPlanApproval(input4) {
     return this.change(async (tx) => {
       if (!knownOwner(input4.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
@@ -54927,8 +54981,9 @@ var ApprovalService = class {
       const refusal = await materialize(intent);
       if (refusal !== "pending") await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
-    await this.flush(names);
-    await this.archiveSettled(names).catch((error62) => {
+    const due = this.deferring ? names.filter((name3) => approvalName.test(name3)) : names;
+    await this.flush(due);
+    await this.archiveSettled(due).catch((error62) => {
       this.deps.log?.(`approvals: could not archive old audit files: ${String(error62)}`);
     });
   }
@@ -55168,7 +55223,7 @@ ${lines.join("\n")}
     const path2 = join36(this.folder, name3);
     try {
       if (!await this.folderExists() || !validateStateFile(path2)) return void 0;
-      const entry = journalSchema.parse(JSON.parse(await readFile19(path2, "utf8")));
+      const entry = journalSchema.parse(JSON.parse(await readFile18(path2, "utf8")));
       if (entry.type === "approval" ? name3 !== `${entry.grant.id}.json` : !auditName.test(name3)) throw new ApprovalError("APPROVAL_UNREADABLE");
       return entry;
     } catch (error62) {
@@ -55186,9 +55241,10 @@ ${lines.join("\n")}
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
   }
-  async flush(names) {
+  async flush(names, stopped) {
     try {
       for (const name3 of names) {
+        if (stopped?.()) return;
         if (this.settled.has(name3)) continue;
         const entry = await this.readJournal(name3);
         if (entry?.type === "audit" && entry.rows.every(({ delivered }) => delivered)) {
@@ -57167,7 +57223,7 @@ var ManualCommands = class {
 // src/worker/decisions.ts
 import { execFile as execFile8 } from "node:child_process";
 import { createHash as createHash15 } from "node:crypto";
-import { access, mkdir as mkdir16, readFile as readFile20 } from "node:fs/promises";
+import { access, mkdir as mkdir16, readFile as readFile19 } from "node:fs/promises";
 import { dirname as dirname7, join as join38 } from "node:path";
 import { promisify as promisify7 } from "node:util";
 var selectionsSchema = external_exports.object({
@@ -57241,7 +57297,7 @@ var Decider = class {
     const file2 = this.stateFile();
     if (!file2) return Object.fromEntries(this.memory);
     try {
-      const raw = await readFile20(file2, "utf8");
+      const raw = await readFile19(file2, "utf8");
       return selectionsSchema.parse(JSON.parse(raw)).selections;
     } catch (error62) {
       if (error62.code === "ENOENT") return {};
@@ -60713,7 +60769,7 @@ var IntakeSweep = class {
 
 // src/worker/decision-log.ts
 import { createHash as createHash17 } from "node:crypto";
-import { mkdir as mkdir17, readFile as readFile21 } from "node:fs/promises";
+import { mkdir as mkdir17, readFile as readFile20 } from "node:fs/promises";
 import { isAbsolute as isAbsolute20, resolve as resolve5 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual15 } from "node:util";
 var actions = {
@@ -60912,7 +60968,7 @@ function createDecisionLog(deps) {
   async function load(projectId3, file2) {
     try {
       if (!validateFactoryPaths(stateRoot, dir) || !validateStateFile(file2)) return [];
-      const records = recordsSchema.parse(JSON.parse(await readFile21(file2, "utf8")));
+      const records = recordsSchema.parse(JSON.parse(await readFile20(file2, "utf8")));
       if (records.some((row3) => row3.projectId !== projectId3) || new Set(records.map((row3) => row3.id)).size !== records.length) {
         throw new Error("invalid records");
       }
@@ -62052,7 +62108,7 @@ function createCardAdvice(deps) {
 }
 
 // src/worker/notify.ts
-import { readFile as readFile22 } from "node:fs/promises";
+import { readFile as readFile21 } from "node:fs/promises";
 import { join as join41 } from "node:path";
 var minute = 6e4;
 var day2 = 24 * 60 * minute;
@@ -62139,7 +62195,7 @@ function createNotifier(deps) {
   }
   async function load() {
     if (!validateFactoryPaths(void 0, deps.stateDir)) throw new Error("Notification state directory is missing.");
-    if (validateStateFile(file2)) return stateSchema5.parse(JSON.parse(await readFile22(file2, "utf8")));
+    if (validateStateFile(file2)) return stateSchema5.parse(JSON.parse(await readFile21(file2, "utf8")));
   }
   async function save(state) {
     if (stopped) return;
@@ -62442,7 +62498,7 @@ function createNotifier(deps) {
 
 // src/worker/stall-watch.ts
 import { createHash as createHash19, randomUUID as randomUUID28 } from "node:crypto";
-import { readFile as readFile23 } from "node:fs/promises";
+import { readFile as readFile22 } from "node:fs/promises";
 import { join as join42 } from "node:path";
 var nudgeSchema = external_exports.strictObject({
   at: external_exports.string(),
@@ -62582,7 +62638,7 @@ function createStallWatch({ dir, items, runs, events, state, settings, adapter, 
   }
   async function watch() {
     validateFactoryPaths(void 0, dir);
-    const disk = validateStateFile(path2) ? fileSchema2.parse(JSON.parse(await readFile23(path2, "utf8"))) : { version: 1, runs: {} };
+    const disk = validateStateFile(path2) ? fileSchema2.parse(JSON.parse(await readFile22(path2, "utf8"))) : { version: 1, runs: {} };
     const records = new Map(Object.entries(disk.runs));
     const at3 = clock2();
     const now2 = Date.parse(at3);
@@ -62952,7 +63008,7 @@ async function pollPrChecks(port, item2, now2 = Date.now()) {
 }
 
 // src/worker/retention.ts
-import { readdir as readdir14, readFile as readFile24, stat as stat10 } from "node:fs/promises";
+import { readdir as readdir14, readFile as readFile23, stat as stat10 } from "node:fs/promises";
 import { join as join43 } from "node:path";
 var isItemsError = (error62) => typeof error62 === "object" && error62 !== null && "code" in error62 && error62.code === "items_unreadable";
 async function protectEvidenceSave(stateRoot, root, patches, save) {
@@ -62976,7 +63032,7 @@ function createRetention(deps) {
   async function state() {
     try {
       if (!validateStateFile(statePath)) return null;
-      const value2 = JSON.parse(await readFile24(statePath, "utf8"));
+      const value2 = JSON.parse(await readFile23(statePath, "utf8"));
       if (!value2 || typeof value2 !== "object") return null;
       const s = value2;
       return typeof s.lastRunAt === "string" && (s.lastOkAt === null || typeof s.lastOkAt === "string") && typeof s.removed === "number" && typeof s.bytes === "number" && (s.error === null || typeof s.error === "string") ? s : null;
@@ -62991,7 +63047,7 @@ function createRetention(deps) {
       if (!name3.endsWith(".json")) continue;
       const id12 = name3.slice(0, -5);
       if (!isWorkItemId(id12) || !validateFactoryPaths(deps.stateRoot, deps.stateDir, "items", name3)) throw new Error(`Unreadable work item ${name3}.`);
-      const raw = JSON.parse(await readFile24(join43(deps.stateDir, "items", name3), "utf8"));
+      const raw = JSON.parse(await readFile23(join43(deps.stateDir, "items", name3), "utf8"));
       const obj = raw && typeof raw === "object" && "recordVersion" in raw && "item" in raw ? raw.item : raw;
       if (!obj || typeof obj !== "object" || !("visits" in obj) || !Array.isArray(obj.visits) || obj.visits.some((visit6) => !visit6 || typeof visit6 !== "object" || !("runId" in visit6))) {
         throw new Error(`Incomplete work item ${name3}.`);
@@ -63418,7 +63474,7 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
 }
 
 // src/worker/workstream-delete.ts
-import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile25, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink10 } from "node:fs/promises";
+import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile24, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink10 } from "node:fs/promises";
 import { dirname as dirname10, isAbsolute as isAbsolute21, join as join45 } from "node:path";
 var digest5 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
 var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute21), id: workstreamIdSchema });
@@ -63471,7 +63527,7 @@ var WorkstreamDeletes = class {
     if (!managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2])) return null;
     try {
       managedPath(this.stateRoot, this.namespace, [workstreamDeleteJournalDir, operation2], "journal.json");
-      const journal = journalSchema2.parse(JSON.parse(await readFile25(join45(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
+      const journal = journalSchema2.parse(JSON.parse(await readFile24(join45(this.namespace, workstreamDeleteJournalDir, operation2, "journal.json"), "utf8")));
       if (key5(journal) !== operation2 || !parseFlow(journal.original).ok || journal.step > this.total(journal) || journal.complete !== (journal.step === this.total(journal))) {
         throw new Error("Inconsistent workstream deletion journal.");
       }
@@ -63586,7 +63642,7 @@ var WorkstreamDeletes = class {
       await syncDirectory(this.namespace);
       await syncDirectory(dirname10(dirname10(keptAt)));
       if (managedPath(this.stateRoot, this.namespace, ["deleted-flows", project4], backup)) {
-        if (await readFile25(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
+        if (await readFile24(keptAt, "utf8") !== journal.original) throw new Error("Workstream backup does not match the journal.");
       } else await writeAtomic(keptAt, journal.original, void 0, true);
     });
     let position = 1;
@@ -63631,7 +63687,7 @@ var WorkstreamDeletes = class {
     }
     await step2(position, async () => {
       if (managedPath(void 0, journal.projectPath, [PROJECT_DIR, "workstreams"], `${journal.id}.flow.json`)) {
-        if (await readFile25(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
+        if (await readFile24(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
         await unlink10(target5);
         await syncDirectory(targetDir);
       }
@@ -64074,6 +64130,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       writer: factoryWriter,
       clock: () => (/* @__PURE__ */ new Date()).toISOString(),
       log,
+      deferAudits: true,
       openVisit: async (repo, itemId, blockId2) => {
         const item2 = await workItems.get(itemId);
         if (!item2 || item2.projectId !== repo || item2.status === "shipped" || item2.status === "ended" || item2.flow?.takenOver) return null;
@@ -64086,6 +64143,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
         return item2.visits.findLast((visit6) => visit6.workstream === open12.workstream && visit6.stage === blockId2)?.at ?? null;
       }
     });
+    closers.push(() => approvals.stop());
     const projects = engineProjects(adapter, workItems, factoryState, clock2, projectProblems);
     let currentLimit;
     const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -64679,6 +64737,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     resolveReady(attached.serve);
     await engine.tick().catch(recovering("Factory recovery"));
     if (cancelled) throw cancelledError;
+    void approvals.settleAudits().catch(recovering("Approval audit delivery"));
     void skillsScan.scan().catch((error62) => {
       if (!cancelled) recovering("Skills scan")(error62);
     });
