@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -23,8 +23,8 @@ const approvalName = /^APR-[0-9a-f]{8}\.json$/;
 const auditName = /^audit-[0-9a-f-]{36}\.json$/;
 /** Delivered audit files older than this move into one archive file; nothing is deleted (#118). */
 export const AUDIT_ARCHIVE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
-/** Files moved per recovery, so a large backlog never holds the state lock for long. */
-export const AUDIT_ARCHIVE_BATCH = 500;
+/** Files moved per recovery, so a large backlog never delays one owner action for long. */
+export const AUDIT_ARCHIVE_BATCH = 100;
 const action = z.enum([...APPROVAL_EVENT_ACTIONS.you, ...APPROVAL_EVENT_ACTIONS.conductor, "gate-approved"]);
 type Action = z.infer<typeof action>;
 const ordinal: Record<Action, number> = {
@@ -62,7 +62,6 @@ const approvalEntry = z.strictObject({
 const journalSchema = z.discriminatedUnion("type", [approvalEntry, z.strictObject({ ...entryBase, type: z.literal("audit") })]);
 type Journal = z.infer<typeof journalSchema>;
 type ApprovalEntry = z.infer<typeof approvalEntry>;
-const archivedAudit = z.strictObject({ name: z.string().regex(auditName), rows: z.array(auditRow) });
 type AuditRow = z.infer<typeof auditRow>;
 type ScopeProjection = z.infer<typeof scopeProjection>;
 
@@ -154,6 +153,7 @@ export class ApprovalService {
   /** Audit files with every row delivered, with their newest row's time. They never change again, so they are read once (#118). */
   private readonly settled = new Map<string, number>();
   private readonly archive: string;
+  private archiving = false;
 
   constructor(private readonly dir: string, private readonly deps: ApprovalDependencies) {
     this.folder = join(dir, "approval-transitions");
@@ -424,28 +424,45 @@ export class ApprovalService {
     await this.archiveSettled(names).catch((error) => { this.deps.log?.(`approvals: could not archive old audit files: ${String(error)}`); });
   }
 
-  /** Moves old delivered audit files into the archive. The archive is saved before a file is removed, and a repeat adds no duplicates. */
+  /**
+   * Moves old delivered audit files into the archive. They never change again, so this needs no state lock and no reread of the archive.
+   * The archive is on disk before a file is removed: a crash in between can repeat a line under the same name, never lose one.
+   */
   private async archiveSettled(names: readonly string[]): Promise<void> {
+    if (this.archiving) return;
     const before = Date.parse(this.deps.clock()) - AUDIT_ARCHIVE_AFTER_MS;
     const due = names.filter((name) => (this.settled.get(name) ?? Infinity) < before).slice(0, AUDIT_ARCHIVE_BATCH);
     if (!due.length) return;
-    await this.store.withLock(async () => {
-      const text = validateStateFile(this.archive) ? await readFile(this.archive, "utf8") : "";
-      const archived = new Set(text.split("\n").filter(Boolean).map((line) => archivedAudit.parse(JSON.parse(line)).name));
+    this.archiving = true;
+    try {
       const moving: string[] = [];
-      let added = "";
+      const lines: string[] = [];
       for (const name of due) {
         const entry = await this.readJournal(name);
-        if (entry?.type !== "audit" || !entry.rows.every(({ delivered }) => delivered)) continue;
+        if (entry?.type !== "audit" || !entry.rows.every(({ delivered }) => delivered)) {
+          this.settled.delete(name);
+          continue;
+        }
         moving.push(name);
-        if (!archived.has(name)) added += `${canonicalJson({ name, rows: entry.rows })}\n`;
+        lines.push(canonicalJson({ name, rows: entry.rows }));
       }
-      if (added) await writeAtomic(this.archive, text + added, undefined, true);
+      if (!moving.length) return;
+      validateStateFile(this.archive);
+      const handle = await open(this.archive, "a", 0o600);
+      try {
+        // The leading newline keeps a line cut short by a crash from swallowing the next one.
+        await handle.appendFile(`\n${lines.join("\n")}\n`);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       for (const name of moving) {
         await unlink(join(this.folder, name));
         this.settled.delete(name);
       }
-    });
+    } finally {
+      this.archiving = false;
+    }
   }
 
   private async freshPlan(workspaceRoot: string, planPath: string): Promise<string> {
@@ -648,7 +665,9 @@ export class ApprovalService {
       const entry = journalSchema.parse(JSON.parse(await readFile(path, "utf8")));
       if (entry.type === "approval" ? name !== `${entry.grant.id}.json` : !auditName.test(name)) throw new ApprovalError("APPROVAL_UNREADABLE");
       return entry;
-    } catch {
+    } catch (error) {
+      // Archived by another recovery after this one listed it.
+      if (auditName.test(name) && (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
   }

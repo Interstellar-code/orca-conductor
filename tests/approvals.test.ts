@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalError } from "../src/shared/approvals";
 import { createRun } from "../src/shared/collab";
-import { ApprovalService, AUDIT_ARCHIVE_AFTER_MS } from "../src/worker/approvals";
+import { ApprovalService, AUDIT_ARCHIVE_AFTER_MS, AUDIT_ARCHIVE_BATCH } from "../src/worker/approvals";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { WorkItems } from "../src/worker/work-items";
@@ -138,38 +138,60 @@ describe("approval transitions", () => {
 
     it("never moves an undelivered file, however old", async () => {
       await approvals.recordRefusal("GRANT_FORBIDDEN");
+      await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const restarted = service();
+      await restarted.recover();
       const [name] = await files();
       const path = join(folder(), name!);
       const entry = JSON.parse(await readFile(path, "utf8"));
       entry.rows[0].delivered = false;
       await writeFile(path, JSON.stringify(entry));
       now = later(1);
-      vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("interrupted"));
-      await expect(service().recover()).rejects.toMatchObject(refused("APPROVAL_UNREADABLE"));
+      await restarted.recover();
       expect(await files()).toEqual([name]);
-      expect(existsSync(archive())).toBe(false);
+      expect((await archived()).map((line) => line.name)).not.toContain(name);
+      // The next recovery delivers it; only then may it move.
+      await restarted.recover();
+      expect(JSON.parse(await readFile(path, "utf8")).rows[0].delivered).toBe(true);
     });
 
-    it("adds no duplicate when a move stopped after the archive was saved", async () => {
+    it("takes no state lock to archive and leaves the rest for the next recovery", async () => {
+      for (let index = 0; index < 3; index++) await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const [sample] = await files();
+      const text = await readFile(join(folder(), sample!), "utf8");
+      for (let index = 3; index <= AUDIT_ARCHIVE_BATCH; index++) {
+        await writeFile(join(folder(), `audit-00000000-0000-4000-8000-${String(index).padStart(12, "0")}.json`), text, { mode: 0o600 });
+      }
+      now = later(1);
+      const restarted = service();
+      const read = vi.spyOn(restarted as unknown as { readJournal(name: string): Promise<unknown> }, "readJournal");
+      const locked: boolean[] = [];
+      const original = read.getMockImplementation() ?? Object.getPrototypeOf(restarted).readJournal.bind(restarted);
+      read.mockImplementation((name) => { locked.push(existsSync(join(dir, "work.lock"))); return original(name); });
+      await restarted.recover();
+      expect(locked).not.toContain(true);
+      expect(await files()).toHaveLength(1);
+      await restarted.recover();
+      expect(await files()).toEqual([]);
+      expect(new Set((await archived()).map((line) => line.name)).size).toBe(AUDIT_ARCHIVE_BATCH + 1);
+    });
+
+    it("keeps later lines readable after a line cut short, and keeps files it cannot archive", async () => {
       await approvals.recordRefusal("GRANT_FORBIDDEN");
       const [name] = await files();
-      const text = await readFile(join(folder(), name!), "utf8");
+      await writeFile(archive(), '{"name":"audit-cut', { mode: 0o600 });
       now = later(1);
-      await service().recover();
-      await writeFile(join(folder(), name!), text, { mode: 0o600 });
       await service().recover();
       expect(await files()).toEqual([]);
-      expect(await archived()).toHaveLength(1);
-    });
-
-    it("keeps every file and still recovers when the archive is damaged", async () => {
+      expect(JSON.parse((await readFile(archive(), "utf8")).trim().split("\n").at(-1)!).name).toBe(name);
+      await rm(archive());
+      await mkdir(archive());
+      now = initial;
       await approvals.recordRefusal("GRANT_FORBIDDEN");
-      const before = await files();
-      await writeFile(archive(), "not json\n", { mode: 0o600 });
+      const kept = await files();
       now = later(1);
       await expect(service().recover()).resolves.toBeUndefined();
-      expect(await files()).toEqual(before);
-      expect(await readFile(archive(), "utf8")).toBe("not json\n");
+      expect(await files()).toEqual(kept);
     });
   });
 
