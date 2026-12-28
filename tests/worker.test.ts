@@ -4098,6 +4098,23 @@ describe("team members whose turn ends before their work does", () => {
   });
 });
 
+it("rejects a conflicting files update on a done task without reopening it", async () => {
+  const at = "2026-12-08T12:00:00.000Z";
+  await store.setLead(lead("team"));
+  let run = createRun({ id: "R00000A02", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Files", now: at });
+  run = upsertMember(run, { role: "writer", agentId: "writer", title: "writer", task: "" }, at);
+  run = upsertMember(run, { role: "other", agentId: "other", title: "other", task: "" }, at);
+  run = addTasks(run, [{ title: "Write", role: "writer", files: ["src/old.ts"] }, { title: "Other", role: "other", files: ["src/held"] }], "lead", at).run;
+  run = completeTask(claimTask(run, "writer", "T1", at).run, "writer", "T1", "done", at).run;
+  run = claimTask(run, "other", "T2", at).run;
+  await store.create(run);
+  const result = await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo", feedback: "Retry", files: ["src/held/file.ts"] }] });
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("src/held/file.ts");
+  expect(store.get(run.id)!.tasks).toEqual(run.tasks);
+  expect(store.get(run.id)!.claims).toEqual(run.claims);
+});
+
 describe("durable member plan votes from agent-team tasks", () => {
   const runId = "R00000A01";
   const member = "vote-writer";

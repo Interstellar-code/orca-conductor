@@ -358,6 +358,34 @@ describe("sending tasks back", () => {
     expect(taskBoardText(run)).toContain("sent back: missing the email field");
   });
 
+  it("replaces and normalizes files while preserving shared and unrelated claims", () => {
+    let run = addTasks(team(), [{ title: "Shared", role: "api", files: ["src/api/schema.ts"] }], "lead", T).run;
+    run = claimTask(run, "a", "T1", T).run;
+    run = claimTask(run, "a", "T5", T).run;
+    run = claimPaths(run, "a", ["notes.txt"], T).run;
+    const changed = updateTasks(run, [{ id: "T1", files: [" ./src/new.ts ", "src/new.ts"] }], T);
+    expect(changed.errors).toEqual([]);
+    expect(taskOf(changed.run, "T1")?.files).toEqual(["src/new.ts"]);
+    expect(changed.run.claims.map((claim) => claim.path)).toEqual(["src/api/schema.ts", "notes.txt", "src/new.ts"]);
+    const omitted = updateTasks(changed.run, [{ id: "T1", title: "Changed" }], T);
+    expect(taskOf(omitted.run, "T1")?.files).toEqual(["src/new.ts"]);
+    expect(omitted.run.claims).toEqual(changed.run.claims);
+    const cleared = updateTasks(omitted.run, [{ id: "T1", files: [] }], T);
+    expect(taskOf(cleared.run, "T1")?.files).toEqual([]);
+    expect(cleared.run.claims.map((claim) => claim.path)).toEqual(["src/api/schema.ts", "notes.txt"]);
+  });
+
+  it("rejects a conflicting file update without partially changing the task or claims", () => {
+    let run = claimTask(team(), "a", "T1", T).run;
+    run = claimPaths(run, "u", ["src/ui"], T).run;
+    const changed = updateTasks(run, [{ id: "T1", title: "Changed", files: ["src/new.ts", "src/ui/page.ts"] }], T);
+    expect(changed.errors).toHaveLength(1);
+    expect(changed.errors[0]).toContain("src/ui/page.ts");
+    expect(changed.run).toBe(run);
+    expect(taskOf(changed.run, "T1")).toEqual(taskOf(run, "T1"));
+    expect(changed.run.claims).toEqual(run.claims);
+  });
+
   it("lets the lead reassign, reopen with feedback or drop tasks", () => {
     let run = claimTask(team(), "u", "T4", T).run;
     run = updateTasks(run, [{ id: "T4", role: "api", feedback: "api knows the endpoints" }], T).run;
