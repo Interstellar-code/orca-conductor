@@ -5,13 +5,24 @@ All notable changes to Orca Conductor are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+
 ### Fixed
 - Factory pause and approval saves wait for ordinary shared-lock contention instead of failing after 80 ms. Full-speed test fixtures also allow time for socket requests and drain command recovery before deleting their state ([#300](https://github.com/Interstellar-code/orca-conductor/issues/300)).
+
+## [0.15.9] - 2026-12-28
+### Added
+- The plan-build team checks a plan's file limits before the build starts ([#295](https://github.com/Interstellar-code/orca-conductor/issues/295)).
+
+### Fixed
 - Reading or saving command results waits up to two seconds for another save, like other saves do. Before, it failed after 80 ms ([#314](https://github.com/Interstellar-code/orca-conductor/issues/314)).
 - A rejected plan that moves on to a gate while Build recovers now sends the "waiting" notification ([#290](https://github.com/Interstellar-code/orca-conductor/issues/290)).
 - When Orca stops Conductor, writes still in progress get up to 1.5 seconds to finish before the worker ends ([#292](https://github.com/Interstellar-code/orca-conductor/issues/292)).
+- The sidebar and Factory Board no longer reread the whole event log on every refresh. Conductor reads each month once and then only new events, which cuts its CPU use with a long history.
+- Conductor starts faster when many old approval audit files exist: it delivers them after start-up instead of before. Nothing is deleted.
 
-See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+See the [0.15.9 release notes](docs/releases/0.15.9.md).
 
 ## [0.15.8] - 2026-12-28
 ### Changed

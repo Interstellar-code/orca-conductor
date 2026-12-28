@@ -54,7 +54,9 @@
     },
     {
       "name": "reviewer",
-      "agent": "antigravity",
+      "agent": "claude",
+      "model": "claude-sonnet-5-6",
+      "effort": "medium",
       "surface": "terminal",
       "folders": [],
       "instructions": "Read-only reviewer: never edit files or commit. Review once, when all build tasks are done, from `git diff main...HEAD` and the plan's Files and Done when rather than by re-reading whole files; against each plan task (Files, Done when), the Technical Plan and the Acceptance items, with file:line evidence. Post all findings in one board post, and send back only what misses the plan with exact feedback. Check that nothing marked Deferred was built. Use codegraph explore/impact and rg. Do not run installs or the full gates."

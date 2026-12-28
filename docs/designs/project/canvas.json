@@ -30,7 +30,7 @@
       "y": 6200
     },
     "FactoryCapacityStates.dc.html": {
-"h": 3000,
+      "h": 3000,
       "page": "factory",
       "title": "Factory · Capacity states",
       "w": 1400,
@@ -325,7 +325,7 @@
       "fill": "blue",
       "page": "factory",
       "source": "a687b1b7911d3d3020b499e612a286877fbbb074",
-      "text": "What remains hidden. The full pre-D4 board is commit a687b1b7911d3d3020b499e612a286877fbbb074.\n• Overview: Telegram (O1; v2).\n• Teams: Plan with AI and Enhance with AI (later candidates).\n• Archive: cost, tokens and cost sort (X1; not recorded).\n• Settings: Stage hand-off until installed support is reported (S4; F8/F15.1).\n• Decision point inject (later candidate, umbrella decision 9).\n\nOverview team cards are illustrative; the plugin groups teams by workstream (F8).",
+      "text": "What remains hidden, one line per element: <elements> · <v2 or dropped for v1.0> · <reason>. The full pre-D4 board is commit a687b1b7911d3d3020b499e612a286877fbbb074.\n• Overview: Telegram, one topic per work item, gates and replies by phone · v2 · settled decision (risks board)\n• Jev later decision points: model routing per task, test and CI failure triage, PR risk tier · v2 · roadmap puts them after the factory ships\n• Decision point inject · v2 · no reader exists\n• Teams: Plan with AI and Enhance with AI · v2 · later candidates\n• Remote hosts: Ubuntu server, host choice, host columns in Skills, Capacity and hosts · dropped for v1.0 · Mac only\n• Factory on Windows, Linux, WSL or SSH workspaces · dropped for v1.0 · Mac only; team mode keeps its current platform support\n• Conductor chat · dropped · none exists\n• Run report: Language switch · dropped for v1.0 (v2 candidate) · no owner\n• Archive: cost, tokens and cost sort · dropped · Orca records neither\n• Overview: illustrative team cards · dropped for v1.0 · drawn as illustration only; the plugin groups teams by workstream\n• Settings: Stage hand-off · v2 · waits for installed support to be reported\n• Release version on shipped items (Overview, Activity) · v2 · owner decision, 2026-12-22\n• New factory features found during the run · v2 · M7 only fixes; ideas become after-v1 issues",
       "w": 340,
       "x": -560,
       "y": 0

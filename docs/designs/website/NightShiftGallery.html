@@ -1,0 +1,553 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conductor · Factory studies</title><style>
+*{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#f4f1e8;font:15px/1.45 system-ui,sans-serif}main{display:grid;grid-template-columns:212px minmax(0,1fr);max-width:1220px;margin:auto;min-height:100dvh}aside{background:#12151a;padding:28px 14px;border-right:1px solid #29313a}h1,h2,h3,p{margin:0}h1{font-size:23px;margin:0 10px 24px;letter-spacing:-.06em}h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.04em}h3{font-size:20px;letter-spacing:-.025em}strong,small{font:13px ui-monospace,monospace;color:#acb9c9}a,button{color:#d2dae2;font:inherit;text-decoration:none;cursor:pointer;background:none;border:0;text-align:left}a:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:1px}a:hover,button:hover{background:#242d38;color:#fff}aside a{display:flex;align-items:center;gap:12px;padding:12px 9px;border-left:3px solid transparent;font-size:14px}aside a[aria-current]{background:#1b222c;border-color:#ff9547;color:white}aside a[aria-current] strong,#count{color:#ff994e}article{width:min(100%, max(720px,105vh));padding:16px 24px;margin:auto}header,.row,footer,#choices{display:flex;align-items:center;justify-content:space-between;gap:8px}header{margin-bottom:12px}#screen{border:1px solid #374250;background:#141a22}svg{display:block;width:100%}svg text{fill:#fff;font:600 16px monospace}#copy{padding:14px 18px;min-height:123px}p{color:#bdc9d6;max-width:70ch;margin-top:6px}#play{min-width:94px;padding:10px 12px;text-align:center;background:#ff994e;border-radius:4px;color:#12151a;font-weight:650}#timeline{display:flex;gap:4px;margin:12px 0;flex-wrap:wrap}#timeline button{flex:1;position:relative;padding:11px 5px 7px;border-top:3px solid #354050;font-size:14px}#timeline button[aria-pressed=true],#choices button[aria-pressed=true]{color:#ffad70;border-color:#ff994e}#choices{justify-content:flex-start;flex-wrap:wrap}#choices button{padding:7px 12px;border:1px solid #5b697e;border-radius:4px;font-size:14px;margin-bottom:12px}footer{margin-top:16px}footer a{color:#dfebf8}#scene {pointer-events:none}#meter{height:3px;background:#233248}#meter div{height:100%;background:#ff994e;transform-origin:left}select{display:none}#index{color:#f4f1e8} @media(max-width:850px){main{display:block}aside{padding:12px 16px;display:flex;justify-content:space-between;align-items:center}h1{margin:0;font-size:21px}select{display:block;color:white;background:#202936;border:1px solid #617088;padding:10px;max-width:59%;font:inherit}aside nav{display:none}article{padding:14px 10px}#timeline button{flex:1 0 23%;font-size:13px}#copy{min-height:160px;padding:12px}h3{font-size:18px}#play{min-width:82px}footer{font-size:13px}small{font-size:11px}#title{line-height:1.15}header{min-height:54px}}
+</style><main><aside><h1>Conductor</h1><nav id="menu" aria-label="Animation gallery"></nav><select aria-label="Choose an animation"></select></aside><article><header><div><small id="index"></small><h2 id="title"></h2></div><small id="count"></small></header><div id="choices" role="group" aria-label="Scenario"></div><section id="screen"><div id="stage"></div><div id="meter"><div></div></div><div id="copy"><div class="row"><h3 id="caption"></h3><button id="play">Play</button></div><p id="desc"></p></div></section><nav id="timeline" aria-label="Jump to a scene"></nav><footer><small>Sample data</small><a id="next"></a></footer></article></main>
+<script>(() => {
+  // Isometric projection and scenery
+  var backdrop = '<svg viewBox="0 0 960 580" role="img" aria-label="Isometric Conductor factory with a return conveyor and a closed release gate"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0c1834"/><stop offset="1" stop-color="#5774a0"/></linearGradient><linearGradient id="sunrise" x2="0" y2="1"><stop stop-color="#527caa"/><stop offset=".35" stop-color="#ffba88"/><stop offset=".66" stop-color="#ffe5ab"/></linearGradient></defs><rect width="960" height="580" fill="url(#sky)"/><g id="art"></g></svg>';
+  var P = ([x, y, z = 0]) => [480 + (x - y) * 0.96, 136 + (x + y) * 0.45 - z];
+  var pts = (a) => a.map((v) => P(v).join(",")).join(" ");
+  var face = (a, c, s = "#101c2c", w = 1) => `<polygon points="${pts(a)}" fill="${c}" stroke="${s}" stroke-width="${w}" stroke-linejoin="round"/>`;
+  var line = (a, c, w = 1, d = "") => `<polyline points="${pts(a)}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="${d}"/>`;
+  var top = (x, y, z, l, b, c, s = "none") => face([[x, y, z], [x + l, y, z], [x + l, y + b, z], [x, y + b, z]], c, s);
+  var box = (x, y, z, l, b, h, [u, v, t2], s = "#162337") => face([[x, y + b, z], [x + l, y + b, z], [x + l, y + b, z + h], [x, y + b, z + h]], u, s) + face([[x + l, y, z], [x + l, y + b, z], [x + l, y + b, z + h], [x + l, y, z + h]], v, s) + top(x, y, z + h, l, b, t2, s);
+  var disk = (x, y, z, r, c) => {
+    let [a, b] = P([x, y, z]);
+    return `<ellipse cx="${a}" cy="${b}" rx="${r}" ry="${r * 0.47}" fill="${c}"/>`;
+  };
+  function drum(x, y, z, r, h, c, t2) {
+    let [a, b] = P([x, y, z]);
+    return disk(x, y, z, r, c) + `<rect x="${a - r}" y="${b - h}" width="${2 * r}" height="${h}" fill="${c}"/>` + disk(x, y, z + h, r, t2);
+  }
+  var steel = ["#607b97", "#364b67", "#a7bfce"];
+  var dark = ["#263d55", "#162a42", "#4e6881"];
+  var gold = ["#e48b36", "#a84e21", "#ffd17a"];
+  var white = ["#bccfda", "#71889d", "#ebf1ed"];
+  var black = ["#101e31", "#0e1726", "#304559"];
+  var art = "";
+  var add = (s) => art += s;
+  for (let i = 1; i < 138; i++) add(`<circle cx="${i * 277 % 959}" cy="${i * i * 31 % 240}" r="${i % 5 === 0 ? 1.4 : 0.75}" fill="#c2d5ee"/>`);
+  add('<circle cx="817" cy="61" r="32" fill="#fff1cd"/><circle cx="829" cy="51" r="29" fill="#152442"/><g id="dawn" opacity="0"><rect width="960" height="580" fill="url(#sunrise)"/><circle id="sun" cx="812" cy="80" r="35" fill="#fff0c1"/></g>');
+  for (let i = 0; i < 3; i++) {
+    let p = "0,580 ";
+    for (let j = 0; j <= 32; j++) p += `${j * 30},${180 + i * 42 + Math.sin(j * 0.5 + i) * 20 - Math.abs(Math.cos(j * 2.7 + i)) * 38} `;
+    add(`<polygon points="${p}960,580" fill="${["#31486b", "#213653", "#192b44"][i]}" opacity=".77"/>`);
+  }
+  for (let i = 0; i < 43; i++) {
+    let x = i * 23, y = 199 + i * 31 % 67;
+    add(`<rect x="${x}" y="${y}" width="23" height="130" fill="#172841"/>`);
+    for (let j = 0; j < 7; j++) add(`<path d="M${x + 4} ${y + 7 + j * 10}h5m5 0h4" stroke="${(i + j) % 5 ? "#304968" : "#e5af70"}" stroke-width="2"/>`);
+  }
+  add('<rect y="314" width="960" height="266" fill="#101d30"/>');
+  for (let i = 0; i < 25; i++) add(`<path d="M0 ${324 + i * 11}h960" stroke="#152439"/>`);
+  add(disk(220, 220, -62, 405, "#0a1422"));
+  add(box(0, 0, -39, 440, 440, 35, dark));
+  add(box(0, 0, -7, 440, 440, 7, steel));
+  for (let i = 0; i < 11; i++) for (let j = 0; j < 11; j++) add(top(i * 40, j * 40, 0, 40, 40, (i + j) % 2 ? "#475d72" : "#42586d", "#34495f"));
+  for (let i = 12; i < 425; i += 28) {
+    add(box(i, 440, -29, 16, 2, 10, black));
+    add(box(440, i, -29, 2, 16, 10, black));
+  }
+  for (let i = 0; i < 2; i++) for (let j = 12; j < 412; j += 31) {
+    const a = (n, z) => i ? [j + n, 4, z] : [4, j + n, z];
+    add(line([a(0, 0), a(0, 24), a(31, 24)], "#e69044", 3) + line([a(0, 12), a(31, 12)], "#ad622e", 2));
+  }
+  function monitor(x, y) {
+    add(box(x, y, 0, 64, 36, 37, steel) + box(x - 2, y - 2, 37, 68, 40, 5, white) + box(x + 8, y, 42, 45, 7, 29, black));
+    for (let i = 0; i < 4; i++) add(line([[x + 13, y + 8, 64 - i * 5], [x + 26 + i * 6, y + 8, 64 - i * 5]], "#8ee4dc", 2));
+    add(top(x + 15, y + 15, 43, 32, 12, "#30445b"));
+    for (let i = 0; i < 3; i++) add(line([[x + 18, y + 18 + i * 3, 44], [x + 43, y + 18 + i * 3, 44]], "#9aaeb9", 1));
+  }
+  function robot(x, y, flip, id) {
+    const arm = (a2, b2) => line([a2, b2], "#102035", 23) + line([a2, b2], "#e38a35", 18) + line([a2, b2], "#ffd080", 7);
+    let a = [x, y, 37], b = [x - 31 * flip, y - 6, 99], c = [x + 17 * flip, y + 29, 109], d = [x + 29 * flip, y + 47, 86];
+    add(disk(x + 9, y, 1, 39, "#304254") + drum(x, y, 0, 26, 19, "#162638", "#7a92a4") + drum(x, y, 19, 20, 18, "#c2642c", "#ffbe65"));
+    const [px, py] = P(a);
+    add(`<g id="${id}" style="transform-origin:${px}px ${py}px">` + arm(a, b) + arm(b, c) + line([c, d], "#182639", 13) + line([c, d], "#9fb5c7", 7));
+    for (const q of [a, b, c]) {
+      let [u, v] = P(q);
+      add(`<circle cx="${u}" cy="${v}" r="12" stroke="#ffd480" stroke-width="3" fill="#22354a"/><circle cx="${u}" cy="${v}" r="5" fill="#a5b7c5"/>`);
+    }
+    add(line([d, [d[0], d[1], 69]], "#e4e6d9", 5) + `</g>`);
+  }
+  function prop(fn, ...args) {
+    const previous = art;
+    art = "";
+    ({ robot, monitor })[fn](...args);
+    const result = art;
+    art = previous;
+    return result;
+  }
+
+  // Station illustrations and movement
+  var sky = backdrop.replace("Isometric Conductor factory with a return conveyor and a closed release gate", "Isometric miniature of a Conductor workflow").replace('<g id="art"></g>', `<g id="art">${art}</g><g id="scene"></g>`);
+  var mint = ["#52958e", "#2a6168", "#a7e6cc"];
+  var red = ["#c6594f", "#843b3a", "#ffa491"];
+  var blue = ["#5688c1", "#2d507d", "#a7d6fe"];
+  var colors = { gold, steel, white, dark, mint, red, blue, black };
+  var point = ([x, y]) => [(y - 136) / 0.9 + (x - 480) / 1.92, (y - 136) / 0.9 - (x - 480) / 1.92];
+  var g = (x, y, s, more = "") => `<g transform="translate(${x} ${y})" ${more}>${s}</g>`;
+  var local = (s) => g(-480, -136, s);
+  var text = (x, y, t2, c = "#fff3d4", size = 16) => `<text x="${x}" y="${y}" text-anchor="middle" style="font:600 ${size}px ui-monospace,monospace;letter-spacing:0;fill:${c}">${t2}</text>`;
+  var label = (x, y, t2, c = "#d9e8f2") => g(x, y, `<rect x="${-t2.length * 5 - 12}" y="-15" width="${t2.length * 10 + 24}" height="30" rx="4" stroke="#58718b" fill="#0e1929"/>${text(0, 6, t2, c)}`);
+  var pivot = (x, y, s) => g(x, y, local(s));
+  function windows(x, y, z, n, c) {
+    let out = "";
+    for (let i = 0; i < n; i++) out += face([[x + i * 13, y, z], [x + i * 13 + 10, y, z], [x + i * 13 + 10, y, z + 16], [x + i * 13, y, z + 16]], c, "#1b2b40", 2);
+    return out;
+  }
+  function hall(c) {
+    let s = box(-55, -40, 1, 110, 80, 74, dark) + box(-59, -43, 73, 118, 86, 5, steel);
+    for (let i = 0; i < 2; i++) {
+      s += windows(-50, 41, 12 + i * 25, 8, c[2]);
+      let y = -40 + 40 * i;
+      s += face([[-55, y, 78], [55, y, 78], [55, y + 37, 99], [-55, y + 37, 99]], "#86a2b9") + face([[55, y, 78], [55, y + 37, 99], [55, y + 37, 78]], "#2a4259") + windows(-51, y + 38, 79, 8, "#ffdb96");
+    }
+    for (let i = 0; i < 4; i++) s += box(55, -34 + i * 18, 10, 3, 14, 49, black) + line([[59, -27 + i * 18, 14], [59, -27 + i * 18, 53]], c[2], 4);
+    return s + drum(-24, -24, 87, 11, 45, "#29415b", "#6f869e") + drum(-24, -24, 110, 11, 9, "#e58b39", "#efa44e") + disk(-24, -24, 132, 7, "#152438");
+  }
+  function desk(c) {
+    return prop("monitor", -28, -19) + box(-21, 32, 1, 27, 19, 17, dark) + box(-24, 30, 18, 33, 24, 6, c) + box(-24, 50, 24, 33, 6, 26, c) + box(-6, 4, 43, 12, 10, 17, c);
+  }
+  function tower(c) {
+    let s = box(-26, -22, 0, 52, 44, 86, steel);
+    for (let i = 0; i < 6; i++) s += box(-22, 22, 6 + i * 13, 44, 3, 10, black) + line([[-19, 26, 10 + i * 13], [-12, 26, 10 + i * 13]], c[2], 3);
+    return s + box(-19, -16, 86, 38, 32, 3, dark) + disk(0, 0, 90, 12, "#1a2c41") + disk(0, 0, 91, 5, c[2]);
+  }
+  function folder(c) {
+    let s = box(-37, -16, 3, 74, 6, 55, c) + box(-37, -16, 57, 30, 6, 9, c);
+    for (let i = 0; i < 3; i++) s += box(-33, -7 + i * 7, 6, 66, 4, 46 - i * 3, white);
+    return s + box(-37, 16, 2, 74, 5, 34, c) + box(-24, 21, 16, 30, 1, 8, white);
+  }
+  function paper(c) {
+    let s = box(-32, -12, 0, 64, 18, 7, dark) + box(-27, -2, 7, 54, 4, 67, white) + box(-27, 2, 57, 54, 2, 14, c);
+    for (let i = 0; i < 5; i++) s += line([[-19, 4, 48 - i * 8], [i % 2 ? 7 : 19, 4, 48 - i * 8]], "#465a76", 3);
+    return s;
+  }
+  function gate(c) {
+    let s = "";
+    for (const x of [-43, 33]) s += box(x, -7, 0, 10, 15, 76, dark) + drum(x + 5, 0, 76, 6, 9, c[0], c[2]);
+    s += box(-47, -10, 66, 94, 20, 7, steel) + box(-40, 6, 21, 80, 5, 11, black);
+    for (let i = 0; i < 6; i++) s += box(-40 + i * 14, 7, 21, 7, 5, 11, c);
+    return s;
+  }
+  function chip(c) {
+    let s = drum(0, 0, 0, 47, 10, "#1c344f", "#6985a3") + drum(0, 0, 10, 41, 9, "#18273c", "#203d57");
+    for (let i = 0; i < 4; i++) s += box(-24, -24, 19 + i * 12, 48, 48, 8, i === 3 ? c : steel);
+    return s + box(-14, -14, 64, 28, 28, 4, black) + line([[-9, -7, 69], [0, 6, 69], [10, -9, 69]], c[2], 4);
+  }
+  function scanner(c) {
+    let s = box(-46, -36, 0, 92, 72, 8, steel) + box(-38, -31, 8, 76, 62, 3, black);
+    for (const y of [-35, 24]) s += box(-12, y, 8, 24, 11, 71, steel);
+    return s + box(-15, -38, 79, 30, 76, 10, dark) + line([[-5, -32, 90], [-5, 32, 90]], c[2], 5) + box(-22, -18, 11, 36, 36, 32, c);
+  }
+  var props = { hall, desk, tower, folder, paper, gate, chip, scanner, arm: () => prop("robot", 0, 0, 1, "joint"), crate: (c) => box(-24, -24, 0, 48, 48, 43, c) + box(-5, -24, 0, 10, 48, 44, white) };
+  function station(x, y, kind, name, tone = "steel", scale = 1) {
+    const c = colors[tone], s = props[kind](c);
+    return g(x, y, `<g transform="scale(${scale})">${local(disk(5, 3, 0, 65, "#25374b") + box(-45, -42, 0, 90, 84, 5, dark) + line([[-43, 43, 5], [43, 43, 5], [45, -41, 5]], c[2], 2) + s)}</g>` + (name ? label(0, 45 * scale + 6, name) : ""));
+  }
+  function track(nodes, tone = "steel", wide = false) {
+    const a = nodes.map(point), c = colors[tone];
+    let s = line(a, "#142238", wide ? 32 : 13) + line(a, c[0], wide ? 25 : 7) + line(a, wide ? "#24374a" : c[2], wide ? 21 : 2, wide ? "3 5" : "6 6");
+    for (const v of a) s += disk(...v, 1, wide ? 12 : 6, c[1]) + disk(...v, 2, wide ? 7 : 3, c[2]);
+    return s;
+  }
+  function cargo(tone = "gold", mark = "") {
+    const c = colors[tone];
+    return local(box(-14, -14, 0, 28, 28, 26, c) + box(-3, -14, 0, 6, 28, 27, white)) + (mark ? text(0, -45, mark, "#fff1c8", 16) : "");
+  }
+  var unit = (id, content) => `<g id="${id}">${content}</g>`;
+  var clamp = (t2) => Math.max(0, Math.min(1, t2));
+  var ease = (t2) => clamp(t2) ** 2 * (3 - 2 * clamp(t2));
+  function move(id, nodes, t2, opacity2 = 1) {
+    const e = document.getElementById(id), n = clamp(t2) * (nodes.length - 1), a = nodes[Math.floor(n)], b = nodes[Math.ceil(n)], f = ease(n % 1);
+    e.setAttribute("transform", `translate(${a[0] + (b[0] - a[0]) * f} ${a[1] + (b[1] - a[1]) * f})`);
+    e.setAttribute("opacity", clamp(opacity2));
+  }
+  function appear(id, t2) {
+    const e = document.getElementById(id), v = ease(t2);
+    e.setAttribute("opacity", v);
+    e.setAttribute("transform", `translate(0 ${-42 * (1 - v)})`);
+  }
+  function opacity(id, t2) {
+    document.getElementById(id).setAttribute("opacity", clamp(t2));
+  }
+  function pulse(id, x, y, c = "#f7b664") {
+    return unit(id, `<ellipse cx="${x}" cy="${y}" rx="91" ry="44" fill="none" stroke="${c}" stroke-width="3" stroke-dasharray="12 5"/>`);
+  }
+  function lamp(x, y) {
+    return pivot(x, y, box(0, 0, 0, 6, 6, 100, dark) + box(0, -26, 100, 10, 32, 5, steel) + box(2, -24, 97, 6, 22, 3, gold));
+  }
+  var base = lamp(107, 333) + lamp(832, 305);
+
+  // Team and workstream sequences
+  var handoff = (id, route, t2) => move(id, route, t2, Math.min(t2 * 9, 1));
+  var links = [[479, 228], [253, 334], [480, 440], [705, 334]];
+  var [lead, left, front, right] = links;
+  var node = (i, type, name, col) => station(...links[i], type, name, col);
+  var glow = (i) => pulse("focus" + i, ...links[i]);
+  var piece = (id, c) => unit(id, cargo(c));
+  var deskline = () => [left, front, right].map((n) => track([lead, n])).join("");
+  var work = [{
+    id: "new",
+    title: "New here",
+    name: "From one desk to a team",
+    steps: [["Solo", "One agent, one brief", "A small edit can stay in a single conversation."], ["Split", "The work grows", "A CSV export needs a query, a download button and someone to check both."], ["Team", "Two builders join", "The lead splits the query and interface into separate tasks."], ["Review", "A reviewer joins the team", "The reviewer checks the combined change against the brief."]],
+    build() {
+      return base + unit("rails", deskline()) + node(0, "desk", "Lead", "gold") + unit("spec", station(608, 204, "paper", "Brief", "gold", 0.75)) + unit("a", node(1, "desk", "Query", "blue")) + unit("b", node(3, "desk", "Interface", "mint")) + unit("c", node(2, "desk", "Review", "gold")) + piece("one", "blue") + piece("two", "mint");
+    },
+    frame(t2) {
+      appear("spec", (t2 - 0.85) * 2);
+      opacity("rails", (t2 - 1.1) * 2);
+      appear("a", (t2 - 1.9) * 3);
+      appear("b", (t2 - 2.18) * 3);
+      appear("c", (t2 - 2.96) * 2);
+      handoff("one", [lead, left, [416, 423]], (t2 - 2) * 0.57);
+      handoff("two", [lead, right, [544, 423]], (t2 - 2.24) * 0.57);
+    }
+  }, {
+    id: "factory",
+    title: "Software Factory",
+    name: "Two requests, one factory",
+    steps: [["Intake", "Two requests arrive", "A feature and a support ticket enter the same Inbox."], ["Route", "The work splits", "The CSV export takes Development. A display bug goes to Support."], ["Parallel", "Two teams can work at once", "With capacity available, both items progress in their own worktrees."], ["Hold", "One waits. One keeps moving.", "The feature waits for plan approval while the support team continues its fix."], ["Review", "Two different decisions", "The feature still needs plan approval. The repaired bug reaches its release gate after checks and QA."]],
+    build() {
+      const p1 = [[220, 331], [430, 228], [665, 339]], p2 = [[220, 331], [430, 430], [665, 339]];
+      return base + track(p1, "blue", true) + track(p2, "mint", true) + station(205, 313, "folder", "Inbox", "gold") + station(434, 210, "hall", "Development", "blue", 0.92) + station(429, 414, "arm", "Support", "mint", 0.86) + station(696, 314, "gate", "Release", "gold") + unit("stop", label(536, 191, "Plan held", "#ffa254")) + unit("done", label(723, 212, "QA passed", "#a7e6cc")) + piece("feature", "blue") + piece("bug", "mint");
+    },
+    frame(t2) {
+      move("feature", [[133, 348], [240, 309], [453, 214], [527, 252]], Math.min(t2 / 3, 0.99));
+      move("bug", [[147, 373], [240, 348], [419, 432], [535, 391], [662, 330]], (t2 - 0.23) / 4.3);
+      opacity("stop", (t2 - 2.88) * 4);
+      opacity("done", (t2 - 4.1) * 3);
+      document.getElementById("joint").setAttribute("transform", `rotate(${t2 > 1.5 && t2 < 4 ? 12 * Math.sin(4 * Math.PI * t2) : 0} 480 99)`);
+    }
+  }, {
+    id: "teams",
+    title: "Teams",
+    name: "The handoff",
+    steps: [["Brief", "The lead reads the brief", "The goal is one export file with correctly escaped rows."], ["Assign", "The lead distributes tasks", "One builder owns the query. A second owns the interface."], ["Claim", "Each builder claims files", "The team board shows who is editing which files."], ["Check", "An independent review", "Both results reach the reviewer, who checks the complete change."], ["Return", "The lead reports back", "A single report brings the work and the review back to the owner."]],
+    build() {
+      return base + deskline() + track([left, front, right], "mint") + glow(0) + glow(1) + glow(2) + glow(3) + node(0, "desk", "Lead", "gold") + node(1, "desk", "Builder A", "blue") + node(3, "desk", "Builder B", "mint") + node(2, "paper", "Reviewer", "white") + unit("claim", label(224, 225, "query.ts", "#b6ddff") + label(732, 225, "export.tsx", "#a9f3db")) + piece("a", "blue") + piece("b", "mint") + piece("report", "gold");
+    },
+    frame(t2) {
+      [0, 1, 2, 3].forEach((i) => opacity("focus" + i, (t2 < 1 || t2 >= 4 ? i === 0 : t2 < 3 ? i === 1 || i === 3 : i === 2) ? 1 : 0));
+      opacity("claim", Math.min((t2 - 1.83) * 5, (3.25 - t2) * 4));
+      for (const [id, p] of [["a", left], ["b", right]]) move(id, [lead, p, front], t2 < 2.8 ? (t2 - 0.9) * 0.58 : 0.5 + (t2 - 2.8) * 0.55, Math.min((t2 - 0.8) * 7, (4 - t2) * 5));
+      handoff("report", [front, lead], (t2 - 3.85) * 1.2);
+    }
+  }, {
+    id: "routes",
+    title: "Workstreams",
+    name: "A fork in Support",
+    choice: ["Code bug", "UI bug"],
+    steps: [["Route", "What kind of bug is this?", "Choose a ticket type to follow its path through the Support workstream."], ["Dispatch", "The router picks a team", ""], ["Fix", "The change takes shape", ""], ["QA", "The branches meet at QA", "The QA team checks the result before the item reaches your gate."], ["Gate", "The release stays in your hands", "You review the evidence and handle the release. The factory waits."]],
+    build(ui) {
+      const r = [[151, 321], [325, 238], [496, 205], [656, 308]], u = [[151, 321], [366, 424], [656, 308]];
+      return base + track(r, ui ? "dark" : "blue", true) + track(u, ui ? "mint" : "dark", true) + track([[656, 308], [764, 361]], "gold") + station(160, 318, "chip", "Route", "gold", 0.72) + unit("code", station(326, 231, "desk", "Triage", "blue", 0.78) + station(509, 211, "arm", "Fix", "blue", 0.74)) + unit("ui", station(362, 412, "desk", "UI fix", "mint")) + station(633, 301, "scanner", "QA", "mint", 0.84) + station(764, 360, "gate", "Release", "gold", 0.8) + piece("job", ui ? "mint" : "blue");
+    },
+    frame(t2, ui) {
+      opacity("code", ui ? 0.38 : 1);
+      opacity("ui", ui ? 1 : 0.38);
+      move("job", ui ? [[147, 323], [362, 417], [362, 417], [652, 309], [746, 358]] : [[147, 323], [325, 241], [510, 218], [652, 309], [746, 358]], (t2 - 0.48) / 4);
+    },
+    detail(i, ui) {
+      return i === 1 ? ui ? "A visual defect goes directly to the UI polish team." : "A code defect goes to bug triage for diagnosis." : i === 2 ? ui ? "The UI team adjusts the layout and sends it to QA." : "The fix team repairs the defect and runs the end-to-end check before QA." : null;
+    }
+  }];
+
+  // Checks, decisions, reports and repository sequences
+  var piece2 = (id, c) => unit(id, cargo(c));
+  var network = [[172, 328], [316, 235], [487, 194], [681, 269], [749, 366], [538, 440], [306, 396]];
+  var modules = [["folder", "Intake", "gold"], ["tower", "Routes", "steel"], ["desk", "Teams", "blue"], ["scanner", "Checks", "mint"], ["gate", "Approvals", "gold"], ["paper", "Reports", "white"], ["tower", "Archive", "steel"]];
+  var history = [[202, 331], [365, 243], [550, 215], [736, 315], [527, 437]];
+  var files = [["folder", ".conductor/", "gold"], ["paper", "factory.json", "white"], ["folder", "teams/", "blue"], ["folder", "workstreams/", "mint"], ["folder", "runs/", "steel"]];
+  var folders = [[483, 199], [177, 326], [362, 408], [585, 411], [786, 322]];
+  var explore = [{
+    id: "testing",
+    title: "Testing",
+    name: "A second pass",
+    steps: [["Scan", "The first export arrives", "The test uses a name with a comma: Davis, Jo. That name should stay in one column."], ["Reject", "The row has an extra column", "The test catches the split. The first attempt is marked failed."], ["Repair", "The builder quotes the field", "The same example goes back through the check, not a simpler replacement."], ["Retest", "The row now stays intact", "The check passes. The previous failure remains part of the run."], ["Evidence", "QA records the result", "An independent tester checks the file and attaches evidence for review."]],
+    build() {
+      return base + track([[214, 328], [462, 222], [713, 337]], "steel", true) + track([[462, 222], [521, 381], [381, 441], [214, 328]], "red", true) + station(208, 316, "arm", "Build", "gold") + station(463, 218, "scanner", "CSV check", "blue", 1.14) + station(709, 326, "desk", "QA", "mint") + unit("fail", label(462, 95, "FAIL  /  3 fields", "#ff9c8d")) + unit("pass", label(462, 95, "PASS  /  2 fields", "#a0efc9")) + unit("proof", station(571, 431, "paper", "Evidence", "mint", 0.78)) + unit("ray", '<path d="M422 182l82 37" stroke="#b1fff2" stroke-width="5"/>') + piece2("bad", "red") + piece2("good", "mint");
+    },
+    frame(t2) {
+      move("bad", [[238, 322], [458, 211], [522, 379], [379, 441], [225, 331]], t2 < 1.2 ? t2 / 4 : 0.25 + (t2 - 1.2) * 0.65, (2.57 - t2) * 8);
+      move("good", [[225, 331], [458, 211], [670, 321]], (t2 - 2.48) * 0.55, (t2 - 2.48) * 8);
+      opacity("fail", Math.min((t2 - 0.97) * 8, (2.6 - t2) * 6));
+      opacity("pass", (t2 - 3.38) * 7);
+      appear("proof", (t2 - 4.18) * 2);
+      opacity("ray", t2 > 0.65 && t2 < 1.23 || t2 > 3.1 && t2 < 3.6 ? 1 : 0);
+      document.getElementById("ray").setAttribute("transform", `translate(0 ${Math.sin(t2 * 21) * 19})`);
+      document.getElementById("joint").setAttribute("transform", `rotate(${t2 > 2 && t2 < 2.6 ? 16 * Math.sin((t2 - 2) * 10.47) : 0} 480 99)`);
+    }
+  }, {
+    id: "jev",
+    title: "Jev",
+    name: "The decision threshold",
+    choice: ["Score 0.72", "Score 0.85", "Score 0.96"],
+    steps: [["Request", "A routing question arrives", "Jev is optional and off by default. This example assumes it is connected in Decide mode."], ["Read", "No rule settles this item", "A definite routing rule would win. Here the sample model suggests Support."], ["Compare", "The threshold is 0.85", "Choose a sample score. A score equal to the threshold qualifies."], ["Decide", "The decision takes a path", ""]],
+    build(v) {
+      const pass = v > 0;
+      return base + track([[208, 303], [453, 392], [669, 270]], pass ? "mint" : "dark", true) + track([[453, 392], [630, 452]], pass ? "dark" : "gold", true) + station(215, 305, "folder", "Inbox", "blue") + station(450, 382, "chip", "Jev", "mint", 1.1) + station(679, 268, "tower", "Support", "mint") + station(628, 442, "desk", "Owner", "gold", 0.8) + label(434, 105, "Routing threshold   0.85") + '<g transform="translate(293 131)"><rect width="282" height="18" fill="#0e1e32" stroke="#789ab2"/><rect id="bar" x="1" y="1" height="16" fill="' + (pass ? "#96ddcb" : "#ffb368") + '"/><path d="M239 -7v32" stroke="#fff" stroke-width="3"/><text id="score" x="125" y="43"></text></g>' + piece2("ticket", pass ? "mint" : "gold");
+    },
+    frame(t2, v) {
+      const n = [0.72, 0.85, 0.96][v] * ease((t2 - 1.15) * 0.85);
+      document.getElementById("bar").setAttribute("width", n * 280);
+      document.getElementById("score").textContent = n.toFixed(2);
+      move("ticket", [[232, 291], [455, 365], v ? [662, 272] : [611, 430]], t2 < 2.6 ? ease(t2 * 0.8) * 0.5 : 0.5 + ease(t2 - 2.6) * 0.5);
+    },
+    detail(i, v) {
+      if (i === 3) return v ? "The score meets the threshold. This sample item takes the suggested Support route." : "The score is too low. The default routing fallback sends the question to the owner.";
+    }
+  }, {
+    id: "atlas",
+    title: "Factory Atlas",
+    name: "Inside the network",
+    steps: [["Intake", "A request enters the Inbox", "A manual request or labelled issue becomes a factory item."], ["Routes", "Routing selects a workstream", "The selected workstream determines the stage order."], ["Teams", "A team takes a stage", "The lead coordinates roles, models and external skills."], ["Checks", "The result is checked", "Commands and QA provide evidence before the owner decides."], ["Approvals", "A gate holds the item", "The owner can send work back. The next stops show records, not an automatic release."], ["Reports", "Open the run report", "Follow the brief, tasks, handoffs and recorded outcome."], ["Archive", "Revisit an ended run", "An archived report is read-only. Eligible items can be reopened separately."]],
+    build() {
+      return base + track(network, "mint") + network.map((n) => track([n, [480, 328]], "steel")).join("") + station(480, 330, "hall", "Factory", "blue", 0.72) + network.map((p, i) => pulse("p" + i, ...p) + station(...p, ...modules[i], 0.76)).join("") + piece2("trace", "white");
+    },
+    frame(t2) {
+      let n = Math.min(6, Math.floor(t2));
+      network.forEach((p, i) => opacity("p" + i, i === n ? 1 : 0));
+      move("trace", network, Math.max(0, n - 1 + ease((t2 - n) * 1.8)) / 6);
+    }
+  }, {
+    id: "runs",
+    title: "Runs",
+    name: "Replaying the record",
+    steps: [["09:00", "The brief is confirmed", "The lead records the goal: export the visible report as a CSV file."], ["09:08", "Two tasks are claimed", "The report records a query task and a download task, each with a separate owner."], ["09:36", "The first check fails", "The team records the failed CSV fixture and returns the task for correction."], ["09:52", "The correction passes", "The reviewer checks the new result. Both attempts remain in the history."], ["10:04", "The lead closes the run", "Both tasks are done. The report is available to read. A completed run does not mean a release."]],
+    build() {
+      return base + track(history, "steel") + history.map((p, i) => unit("r" + i, station(...p, ["paper", "desk", "scanner", "paper", "tower"][i], ["Brief", "2 claims", "Failed", "Passed", "Report"][i], ["white", "blue", "red", "mint", "gold"][i], 0.9))).join("") + history.map((_, i) => unit("log" + i, label(354, 326 + i * 33, ["09:00   Brief", "09:08   Tasks", "09:36   Error", "09:52   Check", "10:04   Close"][i], ["#fff", "#b7dafa", "#ffad9c", "#a0efc9", "#ffba7d"][i]))).join("") + piece2("record", "gold");
+    },
+    frame(t2) {
+      history.forEach((_, i) => {
+        appear("r" + i, i === 0 ? 1 : (t2 - i + 0.15) * 2.5);
+        opacity("log" + i, i === 0 ? 1 : (t2 - i) * 3);
+      });
+      move("record", history, (t2 - 0.28) / 4);
+    }
+  }, {
+    id: "repo",
+    title: "Your repo",
+    name: "Under .conductor/",
+    steps: [["Root", "Start in the root checkout", "The project keeps its shared configuration in one .conductor/ directory."], ["Settings", "factory.json sets the rules", "The project stores routing, gates and command definitions here."], ["Teams", "A team file defines roles", "teams/plan-build.team.json describes how the project\u2019s build team works."], ["Flows", "A flow file connects stages", "workstreams/development.flow.json describes the route from planning to the release gate."], ["Local", "Report links stay local", "runs/ contains ignored .team-run.json links. The actual run records stay outside the checkout."]],
+    build() {
+      return base + folders.slice(1).map((p, i) => unit("branch" + i, track([folders[0], p], i === 3 ? "steel" : "mint"))).join("") + folders.map((p, i) => unit("file" + i, station(...p, ...files[i], i === 0 ? 1.18 : 0.82))).join("") + unit("ignored", label(774, 224, "Git ignored", "#ffbf80")) + piece2("copy", "white");
+    },
+    frame(t2) {
+      const i = Math.min(4, Math.floor(t2));
+      folders.forEach((p, j) => {
+        if (j) {
+          appear("file" + j, (t2 - j) * 2.2);
+          opacity("branch" + (j - 1), (t2 - j + 0.33) * 4);
+        }
+      });
+      opacity("ignored", (t2 - 4.25) * 3);
+      move("copy", [folders[0], folders[i]], (t2 - i) * 2.4, i ? Math.min(1, (0.5 - t2 + i) * 6) : 0);
+    }
+  }];
+
+  // <stdin>
+  var $ = (id) => document.getElementById(id);
+  var list = [...work, ...explore];
+  var select = document.querySelector("select");
+  var play = $("play");
+  var reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  var num = (n) => String(n).padStart(2, "0");
+  var beat = 2600;
+  $("stage").innerHTML = sky;
+  var scene = $("scene");
+  var story;
+  var choice = 0;
+  var t = 0;
+  var last = -1;
+  var active = false;
+  var frame = 0;
+  var stamp = 0;
+  for (const [i, s] of [{ title: "Night shift", id: "night" }, ...list].entries()) {
+    const url = i ? "#" + s.id : "#night";
+    $("menu").insertAdjacentHTML("beforeend", `<a href="${url}"><strong>${num(i + 1)}</strong>${s.title}</a>`);
+    select.add(new Option(`${num(i + 1)} \xB7 ${s.title}`, url));
+  }
+  select.onchange = () => location.href = select.value;
+  function button(parent, name, handler) {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.onclick = handler;
+    $(parent).append(b);
+    return b;
+  }
+  function pause() {
+    cancelAnimationFrame(frame);
+    active = false;
+    play.textContent = reduced.matches ? "Next" : t >= story.steps.length ? "Replay" : t > 0 ? "Resume" : "Play";
+  }
+  function draw() {
+    const i = Math.min(story.steps.length - 1, Math.floor(t));
+    story.frame(t, choice);
+    $("meter").firstElementChild.style.transform = `scaleX(${clamp(t / story.steps.length)})`;
+    if (last === i) return;
+    last = i;
+    const [, heading, copy] = story.steps[i];
+    $("caption").textContent = heading;
+    $("desc").textContent = story.detail?.(i, choice) || copy;
+    $("count").textContent = `${i + 1} / ${story.steps.length}`;
+    [...$("timeline").children].forEach((b, j) => b.setAttribute("aria-pressed", j === i));
+  }
+  function tick(now) {
+    t = Math.min(story.steps.length, t + (now - stamp) / beat);
+    stamp = now;
+    draw();
+    if (t >= story.steps.length) return pause();
+    frame = requestAnimationFrame(tick);
+  }
+  function start() {
+    if (active) return pause();
+    if (reduced.matches) return jump((last + 1) % story.steps.length);
+    if (t >= story.steps.length) t = 0;
+    stamp = performance.now();
+    active = true;
+    play.textContent = "Pause";
+    draw();
+    frame = requestAnimationFrame(tick);
+  }
+  function jump(i) {
+    t = i === story.steps.length - 1 ? story.steps.length : i + 0.9;
+    pause();
+    draw();
+  }
+  function render() {
+    scene.innerHTML = story.build(choice);
+    last = -1;
+    [...$("choices").children].forEach((b, i) => b.setAttribute("aria-pressed", i === choice));
+    draw();
+  }
+  function open() {
+    const night = location.hash === "#night";
+    const player = document.querySelector("iframe");
+    if (player) player.remove();
+    if (night) {
+      if (story) pause();
+      document.querySelector("article").hidden = true;
+      const el = document.createElement("iframe");
+      el.title = "Night shift";
+      el.srcdoc = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Night Shift II \xB7 Conductor concept</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0d10;color:#f4f1e8;font:16px/1.45 system-ui,sans-serif;min-height:100dvh;display:grid;place-items:center}main{width:min(min(980px,105vh),94vw);padding:22px 0}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}header{margin-bottom:16px}h1,h2,p{margin:0}h1{font-size:clamp(23px,4vw,36px);letter-spacing:-.05em}h2{font-size:clamp(19px,3vw,26px);letter-spacing:-.035em}small,p{color:#b4bbc5}small,time{font:13px ui-monospace,monospace}header b{color:#ff994e}.frame{border:1px solid #36404b;background:#12151a}svg{display:block;width:100%}svg text{font:bold 14px ui-monospace,monospace;letter-spacing:1px;fill:#d7e2e7}#caption{padding:18px 22px;min-height:113px}button{background:none;color:#b4bbc5;font:inherit;border:0;cursor:pointer}button:focus-visible{outline:2px solid white;outline-offset:2px}button:hover{color:white;background:#202733}#play{background:#ff9547;color:#141310;font-weight:650;min-width:102px;height:42px;border-radius:4px}nav{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:12px}nav button{padding:10px 4px;border-top:3px solid #303842;text-align:left;font-size:13px}nav button[aria-pressed=true]{border-color:#ff9547;color:#ffa258}time{display:block;font-weight:bold;margin-bottom:3px}footer{margin-top:12px}footer small{font-size:12px}#status{color:#ffad6e}#brief{font-size:14px;margin-top:4px} @media(max-width:620px){main{width:96vw}nav{grid-template-columns:repeat(3,1fr)}#caption{padding:12px;min-height:140px}#play{min-width:78px}header small{font-size:11px}footer{align-items:flex-start}footer small{font-size:10px}}
+</style><main><header><h1>Conductor <b>/</b> Night shift</h1><small>Export reports to CSV</small></header><div class="frame">
+<svg viewBox="0 0 960 580" role="img" aria-label="Isometric Conductor factory with a return conveyor and a closed release gate"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0c1834"/><stop offset="1" stop-color="#5774a0"/></linearGradient><linearGradient id="sunrise" x2="0" y2="1"><stop stop-color="#527caa"/><stop offset=".35" stop-color="#ffba88"/><stop offset=".66" stop-color="#ffe5ab"/></linearGradient></defs><rect width="960" height="580" fill="url(#sky)"/><g id="art"></g></svg>
+<div id="caption"><div class="line"><h2 id="headline"></h2><button id="play">Play</button></div><p id="brief"></p></div></div><nav aria-label="Choose a scene"></nav><footer><small>Illustrative run \xB7 sample times</small><small id="status"></small></footer></main>
+<script type="module">
+const $=id=>document.getElementById(id),draw=(id,s)=>$(id).insertAdjacentHTML('beforeend',s);
+const P=([x,y,z=0])=>[480+(x-y)*.96,136+(x+y)*.45-z];
+const pts=a=>a.map(v=>P(v).join(',')).join(' ');
+const face=(a,c,s='#101c2c',w=1)=>\`<polygon points="\${pts(a)}" fill="\${c}" stroke="\${s}" stroke-width="\${w}" stroke-linejoin="round"/>\`;
+const line=(a,c,w=1,d='')=>\`<polyline points="\${pts(a)}" fill="none" stroke="\${c}" stroke-width="\${w}" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="\${d}"/>\`;
+const top=(x,y,z,l,b,c,s='none')=>face([[x,y,z],[x+l,y,z],[x+l,y+b,z],[x,y+b,z]],c,s);
+const box=(x,y,z,l,b,h,[u,v,t],s='#162337')=>face([[x,y+b,z],[x+l,y+b,z],[x+l,y+b,z+h],[x,y+b,z+h]],u,s)+face([[x+l,y,z],[x+l,y+b,z],[x+l,y+b,z+h],[x+l,y,z+h]],v,s)+top(x,y,z+h,l,b,t,s);
+const disk=(x,y,z,r,c)=>{let [a,b]=P([x,y,z]);return \`<ellipse cx="\${a}" cy="\${b}" rx="\${r}" ry="\${r*.47}" fill="\${c}"/>\`};
+function drum(x,y,z,r,h,c,t){let [a,b]=P([x,y,z]);return disk(x,y,z,r,c)+\`<rect x="\${a-r}" y="\${b-h}" width="\${2*r}" height="\${h}" fill="\${c}"/>\`+disk(x,y,z+h,r,t)}
+const steel=['#607b97','#364b67','#a7bfce'],dark=['#263d55','#162a42','#4e6881'],gold=['#e48b36','#a84e21','#ffd17a'],white=['#bccfda','#71889d','#ebf1ed'],black=['#101e31','#0e1726','#304559'];
+let art='';const add=s=>art+=s;
+for(let i=1;i<138;i++)add(\`<circle cx="\${i*277%959}" cy="\${i*i*31%240}" r="\${i%5===0?1.4:.75}" fill="#c2d5ee"/>\`);
+add('<circle cx="817" cy="61" r="32" fill="#fff1cd"/><circle cx="829" cy="51" r="29" fill="#152442"/><g id="dawn" opacity="0"><rect width="960" height="580" fill="url(#sunrise)"/><circle id="sun" cx="812" cy="80" r="35" fill="#fff0c1"/></g>');
+for(let i=0;i<3;i++){let p='0,580 ';for(let j=0;j<=32;j++)p+=\`\${j*30},\${180+i*42+Math.sin(j*.5+i)*20-Math.abs(Math.cos(j*2.7+i))*38} \`;add(\`<polygon points="\${p}960,580" fill="\${['#31486b','#213653','#192b44'][i]}" opacity=".77"/>\`)}
+for(let i=0;i<43;i++){let x=i*23,y=199+(i*31%67);add(\`<rect x="\${x}" y="\${y}" width="23" height="130" fill="#172841"/>\`);for(let j=0;j<7;j++)add(\`<path d="M\${x+4} \${y+7+j*10}h5m5 0h4" stroke="\${(i+j)%5?'#304968':'#e5af70'}" stroke-width="2"/>\`)}
+add('<rect y="314" width="960" height="266" fill="#101d30"/>');
+for(let i=0;i<25;i++)add(\`<path d="M0 \${324+i*11}h960" stroke="#152439"/>\`);
+add(disk(220,220,-62,405,'#0a1422'));add(box(0,0,-39,440,440,35,dark));add(box(0,0,-7,440,440,7,steel));
+for(let i=0;i<11;i++)for(let j=0;j<11;j++)add(top(i*40,j*40,0,40,40,(i+j)%2?'#475d72':'#42586d','#34495f'));
+for(let i=12;i<425;i+=28){add(box(i,440,-29,16,2,10,black));add(box(440,i,-29,2,16,10,black))}
+for(let i=0;i<2;i++)for(let j=12;j<412;j+=31){const a=(n,z)=>i?[j+n,4,z]:[4,j+n,z];add(line([a(0,0),a(0,24),a(31,24)],'#e69044',3)+line([a(0,12),a(31,12)],'#ad622e',2))}
+// Central assembly hall, glazing and three saw-toothed roof bays.
+add(box(38,33,0,185,146,90,dark));add(box(34,30,85,194,153,6,steel));
+for(let i=0;i<10;i++){let x=44+i*17.5;add(box(x,179,35,14,2,39,black));for(let j=0;j<3;j++)add(face([[x+2,182,38+j*12],[x+13,182,38+j*12],[x+13,182,47+j*12],[x+2,182,47+j*12]],(i+j)%4?'#ffc886':'#f3a156','none'))}
+for(let i=0;i<7;i++){let y=39+i*19;add(box(223,y,19,2,16,55,black));for(let j=0;j<4;j++)add(face([[226,y+2,22+j*13],[226,y+14,22+j*13],[226,y+14,32+j*13],[226,y+2,32+j*13]],i===3?'#e7b577':'#80c5d2','none'))}
+for(let i=0;i<3;i++){let y=33+i*48;add(face([[38,y,91],[223,y,91],[223,y+44,117],[38,y+44,117]],'#7892a6'));add(face([[223,y,91],[223,y+44,117],[223,y+44,91]],'#314760'));add(box(38,y+42,91,185,3,26,dark));for(let j=0;j<12;j++){let x=42+j*15;add(face([[x,y+46,95],[x+12,y+46,95],[x+12,y+46,113],[x,y+46,113]],'#fcdda0','#495a6e'));add(line([[x,y,92],[x,y+42,118]],'#a1b3c0',1.5))}add(box(36,y+41,116,190,6,3,steel))}
+for(const [x,y,h] of [[58,58,162],[100,58,147]]){add(drum(x,y,100,14,h-100,'#293c51','#8fa3b6'));for(let z=h-37;z<h;z+=18)add(drum(x,y,z,14,8,'#da7838','#f4ac63'));add(drum(x,y,h,16,5,'#4e6378','#a7bacc')+disk(x,y,h+5,11,'#17243a'))}
+for(let i=0;i<4;i++){let y=72+i*23;add(line([[230,y,42],[250,y,42],[250,y,9],[301,y,9]],'#122239',10)+line([[230,y,43],[250,y,43],[250,y,10],[301,y,10]],'#839bad',6))}
+function monitor(x,y){add(box(x,y,0,64,36,37,steel)+box(x-2,y-2,37,68,40,5,white)+box(x+8,y,42,45,7,29,black));for(let i=0;i<4;i++)add(line([[x+13,y+8,64-i*5],[x+26+i*6,y+8,64-i*5]],'#8ee4dc',2));add(top(x+15,y+15,43,32,12,'#30445b'));for(let i=0;i<3;i++)add(line([[x+18,y+18+i*3,44],[x+43,y+18+i*3,44]],'#9aaeb9',1))}
+monitor(34,244);monitor(247,173);
+for(let i=0;i<3;i++){add(box(280+i*28,25,0,25,36,63,dark));for(let j=0;j<6;j++)add(box(282+i*28,61,6+j*9,21,2,6,black)+line([[285+i*28,64,9+j*9],[288+i*28,64,9+j*9]],'#81e0d7',2))}
+function robot(x,y,flip,id){const arm=(a,b)=>line([a,b],'#102035',23)+line([a,b],'#e38a35',18)+line([a,b],'#ffd080',7);let a=[x,y,37],b=[x-31*flip,y-6,99],c=[x+17*flip,y+29,109],d=[x+29*flip,y+47,86];add(disk(x+9,y,1,39,'#304254')+drum(x,y,0,26,19,'#162638','#7a92a4')+drum(x,y,19,20,18,'#c2642c','#ffbe65'));const [px,py]=P(a);add(\`<g id="\${id}" style="transform-origin:\${px}px \${py}px">\`+arm(a,b)+arm(b,c)+line([c,d],'#182639',13)+line([c,d],'#9fb5c7',7));for(const q of [a,b,c]){let [u,v]=P(q);add(\`<circle cx="\${u}" cy="\${v}" r="12" stroke="#ffd480" stroke-width="3" fill="#22354a"/><circle cx="\${u}" cy="\${v}" r="5" fill="#a5b7c5"/>\`)}add(line([d,[d[0],d[1],69]],'#e4e6d9',5)+\`</g>\`)}
+robot(145,256,1,'robot');robot(285,219,-1,'inspector');
+// L-shaped conveyor and an inset return lane.
+for(let i=0;i<6;i++)add(box(45+i*54,339,0,12,24,31,dark)+box(338,65+i*48,0,24,12,31,dark));
+add(box(32,320,25,346,58,10,black)+box(320,48,25,58,272,10,black));
+for(let i=0;i<43;i++)add(box(34+i*8,324,35,5,50,3,steel));for(let i=0;i<34;i++)add(box(324,50+i*8,35,50,5,3,steel));
+add(box(32,376,25,346,3,14,steel)+box(376,48,25,3,330,14,steel));
+for(let i=0;i<20;i++)add(line([[40+i*17,380,30],[47+i*17,380,30]],'#202d40',3)+line([[380,52+i*16,30],[380,59+i*16,30]],'#132b41',3));
+const ret=[[282,349,39],[282,412,39],[175,412,39],[175,349,39]];add(line(ret,'#162234',21)+line(ret,'#60758b',14)+\`<polyline id="returnTrack" points="\${pts(ret)}" fill="none" stroke-dasharray="8 6" stroke-width="4"/>\`);
+add(box(267,310,0,20,11,101,steel)+box(267,310,101,20,79,10,white));
+add('<g id="parcel"></g>');add(box(267,380,0,20,10,101,steel)+box(264,379,64,26,13,35,dark));
+add(\`<g id="beam">\${line([[277,323,96],[277,378,96]],'#82f6ec',4)}</g>\`);
+add(box(309,63,0,12,13,104,dark)+box(379,63,0,12,13,104,dark)+box(307,60,101,86,19,12,steel));
+add(box(312,78,42,77,5,12,black));for(let i=0;i<5;i++)add(box(315+i*15,79,42,7,5,12,gold));
+const [bx,by]=P([386,69,120]);add(\`<circle id="beacon" cx="\${bx}" cy="\${by}" r="7"/>\`);
+for(let j=0;j<3;j++)add(box(402,165+j*31,0,24,26,22,j===1?steel:gold)+box(410,165+j*31,0,4,26,23,dark));
+for(const [x,y] of [[20,400],[410,295]]){add(box(x,y,0,8,8,122,dark)+box(x-3,y-28,118,14,39,6,steel)+box(x-1,y-25,114,10,24,4,['#ffe3a3','#ffcf85','#ffe6ab']))}
+const labels=[['Plan',56,385,0],['Build',162,420,0],['Tests',303,422,0],['QA',430,249,0],['Release',418,67,0]];
+labels.forEach(([label,x,y,z],i)=>{let [a,b]=P([x,y,z]);add(\`<g transform="translate(\${a} \${b+24})"><rect id="sign\${i}" x="-45" y="-14" width="90" height="28" rx="3" fill="#101a29" stroke="#647d95"/><text \${i===2?'id="scanLabel"':''} y="5" text-anchor="middle">\${label}</text></g>\`)});
+add('<text id="readout" x="24" y="34" style="font-size:16px;fill:#d7e5ef"></text>');$('art').innerHTML=art;
+const paths=[[[60,349]],[[60,349],[175,349]],[[175,349],[282,349],[282,349],[282,412],[175,412],[175,349]],[[175,349],[282,349],[282,349],[349,349],[349,217]],[[349,217],[349,217],[349,111]],[[349,111]]];
+const ease=t=>t*t*(3-2*t);
+const parcel=box(-16,-16,0,32,32,32,['#f9d69b','#c39865','#ffeac1'])+box(-3,-16,0,6,32,33,['#c38249','#bf854e','#edae65']);
+$('parcel').innerHTML=\`<g transform="translate(-480 -136)">\${parcel}</g><text transform="matrix(.96 .45 0 1 -11 -4)" style="font-size:12px;fill:#112835">CSV</text><g id="slip"><path d="M-9-33v-29h22v29z" fill="#edfff6" stroke="#294456"/><path d="M-5-49l5 5 9-12" stroke="#277664" stroke-width="3" fill="none"/></g>\`;
+function render(t){const route=paths[step],v=Math.min(1,t*1.2)*(route.length-1),a=route[Math.floor(v)],b=route[Math.ceil(v)],k=ease(v%1),x=a[0]+(b[0]-a[0])*k,y=a[1]+(b[1]-a[1])*k;
+$('parcel').setAttribute('transform',\`translate(\${P([x,y,41])})\`);$('slip').style.opacity=step>=4?1:0;
+const checking=(step===2||step===3)&&x>256&&x<304&&y<377;
+$('beam').style.opacity=checking?1:0;$('beam').setAttribute('transform',\`translate(0 \${15*Math.sin(t*35)+25})\`);
+const failed=step===2&&t>.21,passed=step>3||step===3&&t>.34;
+$('scanLabel').textContent=failed?'FAIL':passed?'PASS':checking?'CHECK':'Tests';$('scanLabel').style.fill=failed?'#ff998e':passed?'#96e2ca':'#d7e2e7';
+$('returnTrack').style.stroke=failed?'#ff998e':'#8fa2b5';$('returnTrack').style.strokeDashoffset=failed?-t*100:0;
+$('robot').style.transform=\`rotate(\${step===1||step===2?Math.sin(t*Math.PI*4)*14:0}deg)\`;$('inspector').style.transform=\`rotate(\${step===3?Math.sin(t*Math.PI*4)*17:0}deg)\`;
+$('beacon').style.fill=step>=4?'#ff9547':'#415569';$('dawn').style.opacity=step===5?ease(t):0;$('sun').setAttribute('cy',160-86*ease(t));}
+const scenes=[['21:40','Plan','You approve the plan','The team can now build this version of the CSV export.',0],['21:41','Build','The builders get to work','Two agents take separate tasks and claim the files they need.',1],['23:52','Rework','A test catches a mistake','A comma in a customer name breaks the export. The change goes back to Build.',2],['00:47','QA','The fix passes its tests','A separate QA team opens the export and checks the rows against the original report.',3],['01:35','Hold','The factory stops here','QA attaches the evidence. The release gate stays closed until you decide.',4],['07:10','Morning','One decision is waiting','Read the evidence. Send the work back, or merge and release it yourself.',4]];
+const reduced=matchMedia('(prefers-reduced-motion: reduce)'),nav=document.querySelector('nav');let step=0,elapsed=0,previous=0,playing=false,frame=0;const duration=3200;
+function show(){const [time,label,title,desc,station]=scenes[step];$('headline').textContent=title;$('brief').textContent=desc;$('status').textContent=\`\${step+1} / 6 \xB7 \${time}\`;$('readout').textContent=\`\${time}   /   \${step>=4?'1 DECISION WAITING':label.toUpperCase()}\`;[...nav.children].forEach((el,i)=>el.setAttribute('aria-pressed',i===step));for(let i=0;i<5;i++)$('sign'+i).style.stroke=i===station?(step===0||step>=4?'#ff9547':'#c3edf4'):'#586878';render(elapsed/duration)}
+function pause(){playing=false;cancelAnimationFrame(frame);$('play').textContent=step===5&&elapsed===duration?'Replay':elapsed===0&&step===0?'Play':'Resume'}
+function tick(now){elapsed=Math.min(duration,elapsed+now-previous);previous=now;render(elapsed/duration);if(elapsed===duration){if(step===5)return pause();step++;elapsed=0;show()}frame=requestAnimationFrame(tick)}
+function start(){if(playing)return pause();if(reduced.matches){step=(step+1)%6;elapsed=duration;show();return}if(elapsed===duration){step=(step+1)%6;elapsed=0}playing=true;previous=performance.now();show();$('play').textContent='Pause';frame=requestAnimationFrame(tick)}
+scenes.forEach(([time,name],i)=>{const btn=document.createElement('button');btn.innerHTML=\`<time>\${time}</time>\${name}\`;btn.onclick=()=>{step=i;elapsed=duration;pause();show();$('play').textContent=reduced.matches?'Next':i===5?'Replay':'Continue'};nav.append(btn)});
+$('play').onclick=start;document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)pause()});function init(){step=reduced.matches?5:0;elapsed=reduced.matches?duration:0;pause();show();if(reduced.matches)$('play').textContent='Next'}reduced.addEventListener('change',init);init();
+<\/script></html>`;
+      el.style = "border:0;width:100%;height:90dvh";
+      document.querySelector("main").append(el);
+      select.selectedIndex = 0;
+      [...$("menu").children].forEach((a, i2) => i2 ? a.removeAttribute("aria-current") : a.setAttribute("aria-current", "page"));
+      document.title = "Night shift \xB7 Conductor animations";
+      return;
+    }
+    document.querySelector("article").hidden = false;
+    const i = Math.max(0, list.findIndex((s) => s.id === location.hash.slice(1)));
+    story = list[i];
+    choice = 0;
+    t = reduced.matches ? story.steps.length : 0;
+    pause();
+    document.title = story.title + " \xB7 Conductor animations";
+    $("index").textContent = num(i + 2) + " / " + story.title;
+    $("title").textContent = story.name;
+    select.selectedIndex = i + 1;
+    [...$("menu").children].forEach((a, j) => j === i + 1 ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    $("timeline").replaceChildren();
+    $("choices").replaceChildren();
+    story.steps.forEach(([name], j) => button("timeline", name, () => jump(j)));
+    story.choice?.forEach((name, j) => button("choices", name, () => {
+      choice = j;
+      render();
+    }));
+    const next = list[(i + 1) % list.length];
+    $("next").textContent = "Next: " + next.title + " \u2192";
+    $("next").href = "#" + next.id;
+    render();
+    if (!reduced.matches && !document.hidden) start();
+  }
+  play.onclick = start;
+  window.addEventListener("hashchange", open);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && story) pause();
+  });
+  reduced.addEventListener("change", open);
+  open();
+})();
+</script></html>
