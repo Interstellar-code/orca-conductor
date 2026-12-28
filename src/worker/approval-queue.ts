@@ -319,6 +319,10 @@ export function createApprovalQueue(deps: ApprovalQueueDeps) {
           }
         }
         if (kind === "decision" && block?.kind === "decision") card.decision = { point: awaiting.point ?? block.point ?? null, question: block.question };
+        // A team exit or a check command can also wait for the owner's yes or no; the engine settles both (#327).
+        else if (kind === "decision" && (block?.kind === "team" || (block?.kind === "command" && block.mode === "check"))) {
+          card.decision = { point: awaiting.point ?? null, question: `Did ${block.title} pass? ${awaiting.reason}`.trim() };
+        }
         if (route) {
           card.revision = digestBrief({ since, ...route });
           card.route = { code: awaiting.code, choices: projectId ? (await deps.targets(projectId)).map(({ workstream, block, title }) => ({ workstream, block, label: title })) : [] };
