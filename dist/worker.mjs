@@ -34565,6 +34565,9 @@ function createApprovalQueue(deps) {
           }
         }
         if (kind2 === "decision" && block2?.kind === "decision") card2.decision = { point: awaiting.point ?? block2.point ?? null, question: block2.question };
+        else if (kind2 === "decision" && (block2?.kind === "team" || block2?.kind === "command" && block2.mode === "check")) {
+          card2.decision = { point: awaiting.point ?? null, question: `Did ${block2.title} pass? ${awaiting.reason}`.trim() };
+        }
         if (route) {
           card2.revision = digestBrief({ since, ...route });
           card2.route = { code: awaiting.code, choices: projectId3 ? (await deps.targets(projectId3)).map(({ workstream: workstream2, block: block3, title: title2 }) => ({ workstream: workstream2, block: block3, label: title2 })) : [] };
