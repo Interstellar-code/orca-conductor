@@ -15,6 +15,7 @@ import type { GatePassDeps } from "../src/worker/gate-pass";
 import { createGateService } from "../src/worker/gates";
 import { registerGatePass } from "../src/worker/main";
 import { WorkItems } from "../src/worker/work-items";
+import { SHARED_SAVE_WAIT_MS } from "../src/worker/work-lock";
 
 const initial = "2026-12-01T00:00:00.000Z";
 const hour = "2026-12-01T01:00:00.000Z";
@@ -44,9 +45,9 @@ let now: string;
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "conductor-liveness-"));
   namespace = join(root, "conductor");
-  items = new WorkItems(namespace, { stateRoot: root });
-  state = new FactoryState(root, namespace);
-  events = new EventLog(namespace, { stateRoot: root });
+  items = new WorkItems(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
+  state = new FactoryState(root, namespace, undefined, SHARED_SAVE_WAIT_MS);
+  events = new EventLog(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
   writer = new FactoryWriter(items, events, () => now);
   project = { root, settings: defaultFactorySettings(), flows: { [workstream]: { flow: graph } } };
   now = initial;
@@ -108,7 +109,7 @@ it("reports one failed timeout check without losing the next item's escalation o
   await enter();
   await enter();
   const [first, second] = await items.all();
-  const passItems = new WorkItems(namespace, { stateRoot: root });
+  const passItems = new WorkItems(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
   const snapshot = passItems.routeSnapshot.bind(passItems);
   vi.spyOn(passItems, "routeSnapshot").mockImplementation(async (id) => {
     if (id === first!.id) throw new Error("Cannot read the first timeout candidate");
@@ -152,8 +153,8 @@ it("recovers interrupted Resume before the pass and runs it only once on that ti
   await expect(driver().resume(projectId, resumeId)).rejects.toThrow("interrupted clock write");
   crash.mockRestore();
   expect(await state.isPaused(projectId)).toMatchObject({ paused: true, resume: { operationId: resumeId } });
-  items = new WorkItems(namespace, { stateRoot: root });
-  state = new FactoryState(root, namespace);
+  items = new WorkItems(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
+  state = new FactoryState(root, namespace, undefined, SHARED_SAVE_WAIT_MS);
   const clock = vi.fn(() => now);
   await driver({ clock }).tick();
   expect(clock).toHaveBeenCalledTimes(1);
