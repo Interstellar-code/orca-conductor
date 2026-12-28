@@ -19,6 +19,7 @@ import { verifyStageBinding } from "./stage-runner";
 import type { LeadSession, Store } from "./store";
 import { readPlanDigest } from "./plan-import";
 import type { FlowLease, FlowSave, GateActionIntent, GateActionReceipt, RouteSnapshot, WorkItems } from "./work-items";
+import { mergeText, readWorktreeWork } from "./worktree-work";
 
 type GateProject = EngineProject;
 type GateBlock = Extract<FlowBlock, { kind: "gate" }>;
@@ -443,10 +444,23 @@ export function createGateService({ items, state, writer, approvals, project, cl
     return updated;
   }
 
+  /** Reads Git outside the work-item lock. An approval already recorded or being recovered keeps its result. */
+  async function requireCommittedRelease(request: GateVisit, { projectId, operationId }: OwnerOperation) {
+    const snapshot = await items.routeSnapshot(request.itemId);
+    const path = snapshot?.item.flow?.workspacePath ?? snapshot?.item.workspacePath;
+    if (!snapshot || !path || snapshot.item.projectId !== projectId
+      || snapshot.gateIntent?.action.operationId === operationId || gateReceipt(snapshot, operationId)) return;
+    const selected = await project(projectId);
+    if (!selected || gateIn(selected, request).gate.purpose !== "release") return;
+    const work = await readWorktreeWork(path);
+    if (work?.uncommitted.length) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", mergeText(work));
+  }
+
   async function decide(request: GateVisit, operation: OwnerOperation, kind: "approved" | "changes", note: string, approvalId?: string) {
     if (kind === "changes" && !note) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "Add a note before sending the item back.");
     const { itemId, workstream, block, visit, visitAt } = request;
     const { operationId, principal, projectId } = operation;
+    if (kind === "approved") await requireCommittedRelease(request, operation);
     return transact(request, operation, async ({ save, lease, snapshot, project: current, at, holdReason }) => {
       const { item, revision } = snapshot;
       const action: GateActionReceipt = { projectId, operationId, workstream, block, visit, visitAt, at, note, kind,
@@ -614,7 +628,7 @@ export function createGateService({ items, state, writer, approvals, project, cl
       const match = rejectedPlanTarget(snapshot.item, current, request);
       if (!match || match.gate.id !== candidate.gate.id || match.check.id !== candidate.check.id) return snapshot.item;
       const { item, revision } = snapshot;
-      const { flow, workstream, gate, check } = match;
+      const { flow, workstream, check } = match;
       const at = clock();
       const hold = await startHold({ state, quietHours: current.settings.quietHours }, projectId, new Date(at));
       const holdReason = hold.held ? hold.reason : undefined;
@@ -629,9 +643,8 @@ export function createGateService({ items, state, writer, approvals, project, cl
         detail: !valid && proof ? "The reviewed plan changed again before Build could recover." : reviewed.detail,
       });
       if (!result.visit) result.visit = { openVisit: { workstream, stage: check.id, note: detail, via: null } };
-      const audit: FactoryWriteEvent = valid && !holdReason
-        ? { kind: "conductor", action: "gate-waiting", actor: "conductor", text: `${itemLabel(item)} waits at ${gate.title}`, meta: reviewed.detail }
-        : { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check.id } };
+      const audit: FactoryWriteEvent = { kind: "conductor", action: "stage-moved", actor: "conductor", text: detail, data: { blockId: check.id } };
+      noteGateWait({ flows: current.flows, settings: current.settings, at }, item, result);
       return saveOutcome(save, itemId, revision, outcomeFor(item, result, { operationId: `rejected-build:${effectId}`, at }, audit));
     });
     await recover();

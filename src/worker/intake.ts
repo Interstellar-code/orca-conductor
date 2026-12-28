@@ -2,7 +2,7 @@ import { z } from "zod";
 import { buildQuestion } from "../shared/decide-question";
 import type { FactorySettings } from "../shared/factory-settings";
 import {
-  intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, kindFromLabels, sourceKeyOf,
+  BUSY_LOCK_CODE, BUSY_LOCK_TEXT, intakeAddFieldsSchema, intakeIssueFiltersSchema, intakeRequestIdSchema, kindFromLabels, sourceKeyOf,
   type IntakeAddFields, type IntakeAddOutcome, type IntakeAddResult, type IntakeIssueFilters, type IntakeIssuesResult,
   type IntakeRequest, type IntakeSendOutcome, type IntakeSendResult, type IntakeSendRow, type IntakeSource,
 } from "../shared/intake";
@@ -98,7 +98,7 @@ function duplicateCandidates(issues: GithubIssue[]) {
 
 export function intakeError(error: unknown): { code: string; message: string } {
   if (error instanceof GithubError || error instanceof IntakeStoreError || error instanceof StartHoldError) return { code: error.code, message: error.message };
-  if (error instanceof WorkLockBusyError) return { code: "state-lock-busy", message: error.message };
+  if (error instanceof WorkLockBusyError) return { code: BUSY_LOCK_CODE, message: BUSY_LOCK_TEXT };
   if (error instanceof z.ZodError) return { code: "invalid-input", message: error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`).join("; ") };
   return { code: "intake-failed", message: error instanceof Error ? error.message : String(error) };
 }
@@ -853,6 +853,8 @@ export class IntakeService {
   }
 
   async recordPrecheckError(projectId: string, error: { code: string; message: string }): Promise<void> {
+    // Another save was running. That is no fault of the sweep, and the next check is a minute away.
+    if (error.code === BUSY_LOCK_CODE) return;
     const at = this.now();
     const hour = at.slice(0, 13);
     await this.deps.writer.recordOnce(JSON.stringify(["intake-precheck", projectId, error.code, hour]), {

@@ -129,15 +129,15 @@ describe("factory event log", () => {
   it("waits for a replacement automation backfill before resolving overlapping summary times", async () => {
     await events.append({ kind: "automation", action: "sweep-ran", text: "Early", actor: "automation", projectId: "a" }, T1);
     await events.append({ kind: "automation", action: "sweep-ran", text: "Late", actor: "automation", projectId: "a" }, T3);
-    const target = events as unknown as { lines(month: string): Promise<{ lines: string[]; separator: string }> };
-    const lines = target.lines.bind(events);
+    const target = events as unknown as { rows(month: string): Promise<unknown> };
+    const lines = target.rows.bind(events);
     let releaseFirst!: () => void;
     let releaseSecond!: () => void;
     let secondStarted!: () => void;
     const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
     const second = new Promise<void>((resolve) => { releaseSecond = resolve; });
     const started = new Promise<void>((resolve) => { secondStarted = resolve; });
-    vi.spyOn(target, "lines").mockImplementationOnce(async (month) => { await first; return lines(month); })
+    vi.spyOn(target, "rows").mockImplementationOnce(async (month) => { await first; return lines(month); })
       .mockImplementationOnce(async (month) => { secondStarted(); await second; return lines(month); });
     const middle = events.latestAutomations(T2);
     const earlier = events.latestAutomations(T1);
@@ -187,11 +187,11 @@ describe("factory event log", () => {
 
   it("does not append when shutdown overtakes the read under the event lock", async () => {
     const before = await events.append(eventInput({ text: "Before shutdown" }), T1);
-    const target = events as unknown as { lines(month: string): Promise<{ lines: string[]; separator: string }> };
-    const lines = target.lines.bind(target);
+    const target = events as unknown as { monthIndex(month: string): Promise<unknown> };
+    const monthIndex = target.monthIndex.bind(target);
     let stopped = false;
-    const read = vi.spyOn(target, "lines").mockImplementationOnce(async (month) => {
-      const result = await lines(month);
+    const read = vi.spyOn(target, "monthIndex").mockImplementationOnce(async (month) => {
+      const result = await monthIndex(month);
       stopped = true;
       return result;
     });
@@ -199,6 +199,57 @@ describe("factory event log", () => {
       await events.appendUnlessStopped(eventInput({ text: "Cancelled" }), T2, () => stopped);
       expect((await events.list()).events).toEqual([before]);
     } finally { read.mockRestore(); }
+  });
+
+  it("appends without reading the month again, and still sees rows and operations another process added", async () => {
+    const file = eventMonthFile(dir, "2026-12");
+    await events.appendOnce("first", eventInput({ text: "First" }), T1);
+    await events.append(eventInput({ text: "Second" }), T1);
+    const other = new EventLog(dir);
+    const theirs = await other.appendOnce("theirs \"quoted\"", eventInput({ text: "Theirs" }), T2);
+    vi.mocked(fs.readFile).mockClear();
+    const fourth = await events.appendOnce("fourth", eventInput({ text: "Fourth" }), T2);
+    expect(fourth.id).toBe("2026-12-000004");
+    expect(vi.mocked(fs.readFile)).not.toHaveBeenCalled();
+    expect(await events.appendOnce("theirs \"quoted\"", eventInput({ text: "Again" }), T3)).toEqual(theirs);
+    expect((await events.list()).events).toHaveLength(4);
+
+    // A replaced or edited file is read again in full, so slots and operations follow its new rows.
+    const rows = (await actual.readFile(file, "utf8")).trimEnd().split("\n");
+    await actual.writeFile(file, `${rows[0]}\n\n\n\n\n${"x".repeat(2_000)}\n`, "utf8");
+    expect((await events.appendOnce("fourth", eventInput({ text: "Fourth again" }), T3)).id).toBe("2026-12-000007");
+    await actual.rm(file);
+    expect((await events.append(eventInput({ text: "Fresh" }), T3)).id).toBe("2026-12-000001");
+  });
+
+  it("reads and parses a month once, then only added rows, and never hands out its own copy", async () => {
+    await events.append(eventInput({ text: "First", data: { team: "a" } }), T1);
+    const reads = vi.mocked(fs.readFile);
+    reads.mockClear();
+    const reader = new EventLog(dir);
+    const [one, two] = await Promise.all([reader.list(), reader.scan({ limit: 5, budget: 5, include: () => true })]);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(one.events).toEqual(two.events);
+    one.events[0]!.text = "Changed by a caller";
+    (one.events[0]!.data as Record<string, unknown>).team = "changed";
+    expect((await reader.list()).events).toMatchObject([{ text: "First", data: { team: "a" } }]);
+
+    await events.appendOnce("second", eventInput({ text: "Second" }), T2);
+    reads.mockClear();
+    const listed = (await reader.list()).events;
+    expect(listed.map(({ text }) => text)).toEqual(["Second", "First"]);
+    expect(listed[0]).not.toHaveProperty("dedupKey");
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it("sees a month edited in place at the same size", async () => {
+    await events.append(eventInput({ text: "Aaaa" }), T1);
+    await events.append(eventInput({ text: "Last" }), T2);
+    expect((await events.list()).events).toHaveLength(2);
+    const file = eventMonthFile(dir, "2026-12");
+    await actual.writeFile(file, (await actual.readFile(file, "utf8")).replace("Aaaa", "Bbbb"), "utf8");
+    await actual.utimes(file, new Date(), new Date(Date.now() + 5_000));
+    expect((await events.list()).events.map(({ text }) => text)).toEqual(["Last", "Bbbb"]);
   });
 
   it("appends sequential ids in one month file, separates months, and reads newest first", async () => {

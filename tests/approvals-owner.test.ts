@@ -88,7 +88,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  deactivate();
+  await deactivate();
   handlers.clear();
   notify.mockClear();
   vi.unstubAllEnvs();

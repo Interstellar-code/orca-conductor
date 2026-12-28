@@ -1,5 +1,5 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, writeFileSync } from "node:fs";
-import { mkdir, open, readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { jevOutcome } from "../shared/board-activity";
@@ -8,6 +8,7 @@ import { eventMonthFile, validateFactoryPaths, workLockDir } from "../shared/pat
 import type { EventsQuery, FactoryEventPage } from "../shared/views";
 import { compareTimestamps, EVENT_ID, eventFileName, isTimestamp, normalizeEventInput, parseEventLine, type AppendFactoryEventInput, type FactoryEvent } from "../shared/work-items";
 import { syncDirectory } from "./atomic-write";
+import { EventIndex, type MonthIndex } from "./event-index";
 import { acquireWorkLock, type WorkLockOptions } from "./work-lock";
 import { holdsFlowLease, type FlowLease } from "./work-items";
 
@@ -18,31 +19,53 @@ const eventScopeSchema = z.union([
 ]);
 type EventRow = FactoryEvent & { dedupKey?: string };
 
+function parseSlot(month: string, index: number, line: string): EventRow | null {
+  const event = parseEventLine(line);
+  return event?.id === slotId(month, index + 1) && eventFileName(event.at) === month ? event : null;
+}
+
+/** Rows are shared between readers, so callers get their own, without the storage key. */
+function copyRow(row: EventRow): FactoryEvent {
+  const { dedupKey: _, ...event } = structuredClone(row);
+  return event as FactoryEvent;
+}
+
 export class EventLog {
   private readonly lockOptions: WorkLockOptions;
   private readonly diagnosed = new Set<string>();
+  private readonly index = new EventIndex<EventRow>(parseSlot);
   private jevIndex?: { projects: Set<FactoryEvent["projectId"]>; ready: Promise<void> };
   private automationCache?: { at: string; latest: Map<string, FactoryEvent>; future: FactoryEvent[]; loading?: Promise<void> };
   onChange?: (event: FactoryEvent) => void;
 
-  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log"> = {}) {
+  constructor(private readonly dir: string, options: Pick<WorkLockOptions, "stateRoot" | "log" | "waitMs"> = {}) {
     this.lockOptions = { ...options, loggedBusy: new Set() };
   }
 
-  private async lines(month: string): Promise<{ lines: string[]; separator: string }> {
-    const found = validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`);
-    const text = found ? await readFile(eventMonthFile(this.dir, month), "utf8") : "";
-    if (!text) return { lines: [], separator: "" };
-    const lines = text.split("\n");
-    const terminated = lines.at(-1) === "";
-    if (terminated) lines.pop();
-    return { lines, separator: terminated ? "" : "\n" };
+  /** Every line of the month: `at` gives the row in a slot, or null for a line that is not an event. */
+  private async rows(month: string): Promise<{ length: number; at(index: number): EventRow | null }> {
+    const found = await this.monthIndex(month);
+    if (!found) return { length: 0, at: () => null };
+    const { rows, tail, lines } = found;
+    const last = tail ? parseSlot(month, lines, tail) : null;
+    return {
+      length: lines + (tail ? 1 : 0),
+      at: (index) => (index < lines ? rows[index] : last) ?? this.invalid(month, index),
+    };
   }
 
-  private record(month: string, index: number, line: string): EventRow | null {
+  private async monthIndex(month: string): Promise<MonthIndex<EventRow> | null> {
+    if (!validateFactoryPaths(this.lockOptions.stateRoot, this.dir, "events", `${month}.jsonl`)) return null;
+    return this.index.read(month, eventMonthFile(this.dir, month));
+  }
+
+  /** The first read of a month is the slow one, so it happens before the lock is taken. */
+  private async warmIndex(month: string): Promise<void> {
+    if (!this.index.has(month)) await this.monthIndex(month);
+  }
+
+  private invalid(month: string, index: number): null {
     const id = slotId(month, index + 1);
-    const event = parseEventLine(line);
-    if (event?.id === id && eventFileName(event.at) === month) return event;
     if (!this.diagnosed.has(id)) {
       this.diagnosed.add(id);
       this.lockOptions.log?.(`Invalid factory event record: ${eventMonthFile(this.dir, month)} (slot ${index + 1})`);
@@ -67,9 +90,9 @@ export class EventLog {
 
   private async indexJevDecisions(projects: Set<FactoryEvent["projectId"]>) {
     for (const month of await this.months()) {
-      const { lines } = await this.lines(month);
-      for (let index = 0; index < lines.length; index++) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = 0; index < rows.length; index++) {
+        const event = rows.at(index);
         if (event && jevOutcome(event)) projects.add(event.projectId);
       }
     }
@@ -106,9 +129,9 @@ export class EventLog {
       const active = cache;
       active.loading = (async () => {
         for (const month of await this.months()) {
-          const { lines } = await this.lines(month);
-          for (let index = lines.length - 1; index >= 0; index--) {
-            const event = this.record(month, index, lines[index]);
+          const rows = await this.rows(month);
+          for (let index = rows.length - 1; index >= 0; index--) {
+            const event = rows.at(index);
             if (event) this.cacheAutomation(event);
           }
         }
@@ -123,7 +146,7 @@ export class EventLog {
       cache.future = [];
       for (const event of future) this.cacheAutomation(event);
     }
-    return [...cache.latest.values()];
+    return [...cache.latest.values()].map(copyRow);
   }
 
   append(input: AppendFactoryEventInput, now: string): Promise<FactoryEvent> {
@@ -147,17 +170,14 @@ export class EventLog {
       .map((name) => name.slice(0, -6)).sort().reverse();
   }
 
-  // The key and event share one physical write. Searching the rows avoids an independently recoverable index.
+  // The key and event share one physical write. The index only rules months out; the row itself decides.
   private async findOperation(operationId: string): Promise<FactoryEvent | null> {
-    const key = `"dedupKey":${JSON.stringify(operationId)}`;
     for (const month of await this.months()) {
-      const { lines } = await this.lines(month);
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        if (!lines[index].includes(key)) continue;
-        const row = this.record(month, index, lines[index]);
-        if (row?.dedupKey !== operationId) continue;
-        delete row.dedupKey;
-        return row;
+      if (!(await this.monthIndex(month))?.has(operationId)) continue;
+      const rows = await this.rows(month);
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const row = rows.at(index);
+        if (row?.dedupKey === operationId) return copyRow(row);
       }
     }
     return null;
@@ -171,15 +191,25 @@ export class EventLog {
     if (!fields.ok) throw new Error(fields.error);
     const month = eventFileName(now);
     if (stopped?.()) return null;
+    // Rows never change, so the slow lookup of a repeated operation runs before the lock. The lock is still taken: its last
+    // holder has then flushed the row to disk. A failure here is not lost: the same read runs again under the lock.
+    let known: FactoryEvent | null = null;
+    if (!lease) {
+      await this.warmIndex(month).catch(() => undefined);
+      if (operationId !== undefined) known = await this.findOperation(operationId).catch(() => null);
+    }
     const lock = lease ? undefined : await acquireWorkLock(this.dir, this.lockOptions);
     let event: FactoryEvent;
     try {
       if (operationId !== undefined) {
-        const original = await this.findOperation(operationId);
+        const original = known ?? await this.findOperation(operationId);
         if (original) return original;
       }
       const { stateRoot } = this.lockOptions;
-      const { lines, separator } = await this.lines(month);
+      const index = await this.monthIndex(month);
+      const tail = index?.tail ?? "";
+      const separator = tail ? "\n" : "";
+      const used = (index?.lines ?? 0) + (tail ? 1 : 0);
       if (stopped?.()) return null;
       if (!validateFactoryPaths(stateRoot, this.dir, "events")) {
         if (stopped) mkdirSync(join(this.dir, "events"), { recursive: true, mode: 0o700 });
@@ -188,8 +218,8 @@ export class EventLog {
           if (lease) await syncDirectory(this.dir);
         }
       }
-      if (separator) this.record(month, lines.length - 1, lines[lines.length - 1]);
-      event = { id: slotId(month, lines.length + 1), at: now, ...fields.value };
+      if (tail && !parseSlot(month, used - 1, tail)) this.invalid(month, used - 1);
+      event = { id: slotId(month, used + 1), at: now, ...fields.value };
       validateFactoryPaths(stateRoot, this.dir, "events", `${month}.jsonl`);
       const row = operationId === undefined ? event : { ...event, dedupKey: operationId };
       const text = `${separator}${JSON.stringify(row)}\n`;
@@ -231,9 +261,9 @@ export class EventLog {
     const projectId = scope.projectId;
     let count = 0;
     for (const month of await this.months()) {
-      const { lines } = await this.lines(month);
-      for (let index = 0; index < lines.length; index++) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = 0; index < rows.length; index++) {
+        const event = rows.at(index);
         if (event && (projectId === undefined || event.projectId === projectId) && include(event)) count++;
       }
     }
@@ -261,20 +291,19 @@ export class EventLog {
       if (!pastCursor && month > before!.slice(0, 7)) continue;
       if (!pastCursor && month < before!.slice(0, 7)) break;
       if (throughMonth && month < throughMonth) break;
-      const { lines } = await this.lines(month);
-      let index = lines.length - 1;
+      const rows = await this.rows(month);
+      let index = rows.length - 1;
       if (!pastCursor) {
         const slot = Number(before!.slice(8));
-        if (slot < 1 || slot > lines.length) break;
+        if (slot < 1 || slot > rows.length) break;
         index = slot - 2;
         pastCursor = true;
       }
       const floor = month === throughMonth ? Number(through!.slice(8)) - 1 : -1;
       for (; index >= 0 && index >= floor; index--) {
-        const event = this.record(month, index, lines[index]);
+        const event = rows.at(index);
         if (event && include(event)) {
-          delete event.dedupKey;
-          events.push(event);
+          events.push(copyRow(event));
         }
         if (--remaining === 0 || events.length === limit || index === floor) {
           return { events, nextBefore: index > 0 || m < months.length - 1 ? slotId(month, index + 1) : null };
@@ -298,9 +327,9 @@ export class EventLog {
       if (pastCursor && since !== undefined && month < eventFileName(since)) break;
       if (!pastCursor && month > before!.slice(0, 7)) continue;
       if (!pastCursor && month < before!.slice(0, 7)) break;
-      const { lines } = await this.lines(month);
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        const event = this.record(month, index, lines[index]);
+      const rows = await this.rows(month);
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const event = rows.at(index);
         if (!event) continue;
         if (!pastCursor) {
           pastCursor = event.id === before;
@@ -313,8 +342,7 @@ export class EventLog {
         if (projectId !== undefined && projectId !== event.projectId) continue;
         if (since !== undefined && compareTimestamps(event.at, since) < 0) continue;
         if (events.length === limit) return { events, nextBefore: events[events.length - 1].id };
-        delete event.dedupKey;
-        events.push(event);
+        events.push(copyRow(event));
       }
     }
     if (!pastCursor) throw new Error(`The before cursor ${before} was not found.`);

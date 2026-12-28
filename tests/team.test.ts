@@ -11,12 +11,13 @@ describe("an old team file with a language", () => {
 });
 
 // Canonical serializer output from 784bc533, before role start was added.
-// Two hashes were updated for new text, with the serializer unchanged: plan-draft's when it dropped the retired EGM
-// skills, ship's when releases moved to the install branch.
-const legacyHashes: Record<string, string> = {
+// Hashes were updated for new text, with the serializer unchanged: plan-draft's when it dropped the retired EGM
+// skills, ship's when releases moved to the install branch. plan-build's goal is edited by runs in this repo, so its bytes are not pinned.
+const legacyHashes: Record<string, string | null> = {
   "m2-bootstrap.team.json": "7c8c68e03e935591ec3bb6ffeed1a8ea9226d747cb504b2ef1ec01cfc497d510",
   "plan-build-omp.team.json": "a01f3f3547fb33e2b378d6bfb95f518674c1f41b642c71987949fcb91d8b0141",
-  "plan-build.team.json": "d2feadac359edc5e725fc3a9ce023b378cacdcfb858c04f551c659d852754eea",
+  // Not pinned: runs edit plan-build's goal; schema and round-trip still checked below.
+  "plan-build.team.json": null,
   "plan-draft.team.json": "7beeb251808291c767fb5e6bb26ebcaae15a5b2b1586a9b23707891275e9c040",
   "ship.team.json": "7e20624fd638ee44596d9a19c7d18f67c3ad70a048d69a3cf482bdf166ebc7ff",
   "ui-build.team.json": "9d9c0dd35489bbe6505d1a331fd35f119e838c45dddf28cafcaff62af09873bc",
@@ -30,7 +31,7 @@ describe("legacy team files", () => {
       expect(team.version).toBe(1);
       expect(team.roles.every((role) => role.start === undefined)).toBe(true);
       expect(TeamSchema.parse(JSON.parse(serialized))).toEqual(team);
-      expect(createHash("sha256").update(serialized).digest("hex")).toBe(hash);
+      if (hash !== null) expect(createHash("sha256").update(serialized).digest("hex")).toBe(hash);
     }
   });
 });

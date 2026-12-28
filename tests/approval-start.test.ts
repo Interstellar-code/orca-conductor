@@ -91,7 +91,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  deactivate();
+  await deactivate();
   vi.restoreAllMocks();
   mockHome.path = "";
   await rm(home, { recursive: true, force: true });
@@ -292,6 +292,27 @@ describe("approval-bound kickoff", () => {
     } finally {
       handle.mockReset().mockImplementation(noSubscription);
     }
+  });
+
+  it("starts without the old audit files and delivers them once it is up", async () => {
+    const failing = new ApprovalService(namespace, { stateRoot: root, clock: () => firstVisit,
+      writer: { recordOnce: async () => { throw new Error("interrupted"); } }, openVisit: async () => null });
+    await expect(failing.recordRefusal("GRANT_FORBIDDEN")).rejects.toMatchObject({ code: "APPROVAL_UNREADABLE" });
+    const refusals = async () => (await new EventLog(namespace, { stateRoot: root }).list({ scope: { allProjects: true } })).events
+      .filter(({ action }) => action === "approval-refused");
+    expect(await refusals()).toEqual([]);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const settle = ApprovalService.prototype.settleAudits;
+    const settling = vi.spyOn(ApprovalService.prototype, "settleAudits").mockImplementation(async function (this: ApprovalService) {
+      await held;
+      return settle.call(this);
+    });
+    await activate(fakeOrca, { cliPath: "/fake/orca" });
+    expect(settling).toHaveBeenCalledTimes(1);
+    expect(await refusals()).toEqual([]);
+    release();
+    await vi.waitFor(async () => expect((await refusals()).map(({ data }) => data?.code)).toContain("GRANT_FORBIDDEN"), { timeout: 10_000 });
   });
 
   it("exposes a spent approval when kickoff refused after consuming it", async () => {

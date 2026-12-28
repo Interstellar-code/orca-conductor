@@ -27,6 +27,8 @@ import { isWorkItemId } from "../shared/factory-ids";
 import { currentVisit, EVENT_ID, FACTORY_EVENT_KINDS, itemLabel, WORK_ITEM_KINDS, WORK_ITEM_STATUSES, type WorkItem } from "../shared/work-items";
 import type { Flow } from "../shared/workstream-flow";
 import type { OrcaAdapter, WorkspaceRow } from "./adapter";
+import type { IntakeSweepState } from "../shared/intake";
+import { withSavedSweeps } from "./latest-sweeps";
 import { builtinLimitViews, type Limits } from "./limits";
 import { chainView } from "./fallback";
 import { isChatHandle, surfaceOf } from "../shared/agents";
@@ -111,6 +113,8 @@ export interface ApiDeps {
   stateRoot?: string;
   factoryState?: FactoryState;
   intakeSweepRunning?: (projectId: string) => boolean;
+  /** Each project's last saved sweep, which can be newer than its last sweep event. */
+  sweepStates?: () => Promise<IntakeSweepState["projects"]>;
   routing?: RoutingService;
   approvalReads?: ApprovalReads;
   resolveStageTeam?: ResolveStageTeam;
@@ -997,6 +1001,14 @@ export function createApi(deps: ApiDeps) {
     }
   }
 
+  async function latestAutomations(at: string) {
+    const [events, saved] = await Promise.all([eventLog.latestAutomations(at), deps.sweepStates?.().catch((error) => {
+      orca.log(`The saved intake sweep times could not be read: ${String(error)}`);
+      return {};
+    }) ?? {}]);
+    return withSavedSweeps(events, saved, at);
+  }
+
   async function openWorktree({ workspaceId, path }: { workspaceId?: string; path: string }): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
       const id = workspaceId ?? (await adapter.listWorkspaces()).find((row) => row.path === path)?.id;
@@ -1098,7 +1110,7 @@ export function createApi(deps: ApiDeps) {
       const context = await approvalReads.context(selector);
       const queue = await approvalReads.readResolved(context, { limit: 1, comingUpLimit: 0 });
       return buildFactorySummary(context, context.scope.projectId || context.scope.allProjects ? await workItems.all() : [], queue, {
-        events: eventLog, installedHandoffs: deps.installedHandoffs, engineProblems: (ids) => deps.projectProblems?.list(ids) ?? [],
+        events: { list: (query) => eventLog.list(query), latestAutomations }, installedHandoffs: deps.installedHandoffs, engineProblems: (ids) => deps.projectProblems?.list(ids) ?? [],
         settings: async (id) => {
           const project = context.projects.find((project) => project.id === id);
           if (!project) return null;
@@ -1765,7 +1777,7 @@ export function createApi(deps: ApiDeps) {
       items: async ({ projectId }) => (await workItems.all()).filter((item) => item.projectId === projectId),
       async automation({ projectId }) {
         const [config, status, events] = await Promise.all([
-          api.factorySettings({ projectId }), api.factoryStatus({ projectId }), eventLog.latestAutomations(new Date().toISOString()),
+          api.factorySettings({ projectId }), api.factoryStatus({ projectId }), latestAutomations(new Date().toISOString()),
         ]);
         if (!config.ok) throw new Error(config.error.message);
         if (!status.ok) throw new Error(status.error.message);

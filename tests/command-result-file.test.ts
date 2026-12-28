@@ -198,7 +198,7 @@ it.skipIf(process.platform === "win32")("default activation without host runtime
     expect(runtimeControl.child.mock.calls.filter(([file, args]) => file === process.execPath && args[0] === "-e")).toEqual([]);
     await expect(readFile(wouldLaunch)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
-    deactivate();
+    await deactivate();
     vi.unstubAllEnvs();
   }
 });
@@ -264,7 +264,7 @@ it.skipIf(process.platform === "win32").each(["named", "inline"] as const)("regi
     const snapshot = await items.routeSnapshot(item.id);
     expect(snapshot?.launch?.admissionWait).toBeUndefined();
     expect(launch).toHaveBeenCalledTimes(1);
-  } finally { launch.mockRestore(); deactivate(); vi.unstubAllEnvs(); }
+  } finally { launch.mockRestore(); await deactivate(); vi.unstubAllEnvs(); }
 });
 
 it.skipIf(process.platform === "win32").each(["report", "runs"] as const)("registered worker command path: %s", async mode => {
@@ -340,7 +340,7 @@ it.skipIf(process.platform === "win32").each(["report", "runs"] as const)("regis
         }));
     } finally { trust.mockRestore(); launch.mockRestore(); }
   } finally {
-    deactivate();
+    await deactivate();
     vi.unstubAllEnvs();
   }
 });

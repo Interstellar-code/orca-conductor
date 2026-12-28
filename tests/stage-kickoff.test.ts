@@ -14,6 +14,7 @@ import { readPlanDigest } from "../src/worker/plan-import";
 import { StageRunner, verifyStageBinding } from "../src/worker/stage-runner";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
+import { gitWorktree } from "./fixtures/git-worktree";
 
 const at = new Date().toISOString();
 const planPath = "docs/plans/feature.md";
@@ -156,6 +157,34 @@ it("does not lose Resume when it races the release of kickoff staffing locks", a
   expect(admitStaffing).toHaveBeenCalledTimes(2);
   expect(adapter.launch).toHaveBeenCalledTimes(1);
   expect(runs.allRuns()).toMatchObject([{ members: [{ role: "builder" }] }]);
+});
+
+it("closes a factory stage as done only once its work is committed (#313)", async () => {
+  const tree = gitWorktree(workspace);
+  await setup();
+  expect(await start()).toMatchObject({ isError: false });
+  const [run] = runs.allRuns();
+  await runs.mutate(run!.id, (current) => ({ ...current, tasks: current.tasks.map((task) => ({ ...task, state: "done" as const })) }));
+  const close = (input: object = {}) => handleShim({ command: "close", terminalId, workspaceId, cwd: workspace, userDataPath: null, input });
+  tree.write("fix.ts", "fixed");
+  expect(await close()).toMatchObject({ isError: true, text: expect.stringMatching(/uncommitted changes: fix\.ts\. Commit the stage's work/) });
+  expect(await close({ outcome: "done", note: "Finished" })).toMatchObject({ isError: true });
+  expect(runs.get(run!.id)?.status).toBe("active");
+  tree.commit("Fix");
+  expect(await close()).toMatchObject({ isError: false });
+  expect(runs.get(run!.id)).toMatchObject({ status: "closed", outcome: "done" });
+});
+
+it.each(["nothing changed", "not done"] as const)("still closes a factory stage when %s", async (why) => {
+  const tree = gitWorktree(workspace);
+  await setup();
+  expect(await start()).toMatchObject({ isError: false });
+  const [run] = runs.allRuns();
+  await runs.mutate(run!.id, (current) => ({ ...current, tasks: current.tasks.map((task) => ({ ...task, state: "done" as const })) }));
+  if (why === "not done") tree.write("half.ts", "half");
+  const input = why === "not done" ? { outcome: "partial", note: "Out of time" } : {};
+  expect(await handleShim({ command: "close", terminalId, workspaceId, cwd: workspace, userDataPath: null, input })).toMatchObject({ isError: false });
+  expect(runs.get(run!.id)).toMatchObject({ status: "closed", outcome: why === "not done" ? "partial" : "done" });
 });
 
 it("binds the signed worker board and exact gate approval before publication", async () => {

@@ -2281,6 +2281,7 @@ export const STRINGS = {
     "sweepsAndNudges": "Sweeps intake, nudges teams",
     "automationQuiet": "Quiet hours until {{time}} · nothing new starts",
     "automationRan": "Ran {{age}} ago · next in {{next}}",
+    "automationSkipped": "Skipped {{age}} ago · next in {{next}}",
     "automationNever": "Not run yet",
     "automationPaused": "Paused · nothing new starts",
     "automationFailed": "Last sweep failed: {{reason}}",

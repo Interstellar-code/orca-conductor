@@ -23,7 +23,7 @@ import { readFactorySettings } from "../src/worker/factory-settings";
 import { createRoleStartCheck } from "../src/worker/role-start-check";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
-import { WorkLockBusyError } from "../src/worker/work-lock";
+import { acquireWorkLock, WorkLockBusyError } from "../src/worker/work-lock";
 
 const base = { projectId: "repo", commandId: "verify", actor: "conductor" as const, resultPolicy: "exit-only" as const };
 const context: CommandContext = { ...base, invocationId: "inv-1", trigger: "block" };
@@ -55,6 +55,36 @@ function terminal() {
 }
 
 const results = () => new CommandResults(dir, () => now, root);
+
+it("waits for the shared save window when reading command results", async () => {
+  const journal = new CommandResults(dir, () => now, root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const lock = await acquireWorkLock(dir, { stateRoot: root });
+  const released = delayed(150, () => lock.release());
+  try {
+    await expect(journal.lastResult("repo", "verify")).resolves.toBeNull();
+  } finally {
+    await released;
+  }
+});
+
+it("reports a busy command-results lock after the shared save window", async () => {
+  const journal = new CommandResults(dir, () => now, root, undefined, { bootstrap: async () => true });
+  await journal.initialize();
+  const lock = await acquireWorkLock(dir, { stateRoot: root });
+  try {
+    // The lock stays held past the shared window, so the read fails with the busy error.
+    await expect(journal.lastResult("repo", "verify")).rejects.toBeInstanceOf(WorkLockBusyError);
+  } finally {
+    await lock.release();
+  }
+});
+
+function delayed(ms: number, release: () => Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => { release().then(resolve, reject); }, ms);
+  });
+}
 
 async function receiptless(options: { legacy?: boolean; noTarget?: boolean; prepared?: boolean } = {}) {
   const currency = { bootstrap: async () => true };
@@ -1530,7 +1560,7 @@ it("reconciles an accepted role receipt without settings, cwd or a second dispat
   expect(adapter.runInTerminal).toHaveBeenCalledOnce();
 });
 
-it.each(["reserve", "dispatch"] as const)("role start retries %s contention without consuming an attempt or posting fallback", async boundary => {
+it.each(["reserve", "dispatch"] as const)("role start retries %s contention without consuming an attempt or posting fallback", { timeout: 10_000 }, async boundary => {
   const runId = "R00000001";
   const location = { path: root, projectRoot: root };
   const adapter = terminal();
@@ -1639,7 +1669,7 @@ it.each([["pass", 0], ["fail", 7], ["unclear", null]] as const)(
   },
 );
 
-it.skipIf(process.platform === "win32")("dead writer's lock is recovered without replaying its dispatch", async () => {
+it.skipIf(process.platform === "win32")("dead writer's lock is recovered without replaying its dispatch", { timeout: 10_000 }, async () => {
   const exe = join(root, "lock-owner.cjs");
   const source = fileURLToPath(new URL("../src/worker/command-results.ts", import.meta.url));
   await build({ stdin: { contents: `

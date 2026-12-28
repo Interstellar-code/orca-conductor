@@ -32,7 +32,7 @@ export function projectDirectRuns(rows: readonly BoardRunRow[]): OverviewDirectR
     .map(({ id, team, title, status, startedAt, tasks }) => ({ id, team, title, status, startedAt, tasks }));
 }
 
-export interface BoardRunInfo {
+interface BoardRunInfo {
   runId: string;
   projectId: string | null;
   team: { title: string; file: string | null } | null;

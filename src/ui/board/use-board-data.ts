@@ -99,5 +99,6 @@ export function useBoardData(reads: BoardReads, scope: BoardScope | null, projec
       setRefreshKey(++epoch.current);
       reread.current?.();
     },
+    reread: () => reread.current?.(),
   };
 }

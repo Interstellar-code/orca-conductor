@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { BoardTab } from "../../../shared/board-views";
 import type { RunDetail, RunListEntry, RunListPage } from "../../../shared/views";
 import { t } from "../../i18n";

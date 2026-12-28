@@ -108,7 +108,7 @@ it("requires separate proofs, an indexed regular file and a contained run direct
 it("dispatches every evidence method from the board and leaves unverified Mac operations disabled", async () => {
   const home = await mkdtemp(join(tmpdir(), "ev-"));
   vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home);
-  onTestFinished(async () => { deactivate(); vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(home, { recursive: true, force: true }); });
+  onTestFinished(async () => { await deactivate(); vi.unstubAllEnvs(); vi.restoreAllMocks(); await rm(home, { recursive: true, force: true }); });
   const handlers = new Map<string, Parameters<OrcaWorker["panels"]["handle"]>[1]>();
   const register = () => ({ dispose() {} });
   const create = vi.spyOn(worker, "createApi");

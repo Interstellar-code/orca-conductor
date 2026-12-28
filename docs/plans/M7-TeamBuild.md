@@ -123,7 +123,7 @@ none
 
 ## Not in scope
 1. A way around Orca's missing host proof for Run now and Run command.
-2. Live checks of Jev and UI testing, the run on real issues, the two unattended nights, screenshots, install and upgrade checks, and the release itself.
+2. Live checks of Jev and UI testing, the run on real issues, screenshots, install and upgrade checks, and the release itself.
 3. Issues 118, 121, 129 and 130, and the owner's further ideas.
 4. Acceptance checklists, audit tables and scripts that only check them.
 5. The release version on shipped items (issue 76): the owner moved it to v2 on 2026-12-22, because items ship before their release version is set.

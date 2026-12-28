@@ -15,7 +15,7 @@ import { commandClaimSchema, commandContextSchema, commandHandleSchema, commandO
   type RecoveryAck, type RecoveryBinding, type ReserveBinding } from "./commands";
 import type { Store } from "./store";
 import { holdsFlowLease, matchesRecoveryFence, type CommandAcknowledgment, type FlowLease, type FlowSave, type RouteSnapshot, type WorkItems } from "./work-items";
-import { acquireWorkLock, WorkLockBusyError } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS, WorkLockBusyError } from "./work-lock";
 
 export function createRoleCommandAdmission(items: WorkItems, journal: CommandResults, runner: CommandRunner, enabled: boolean) {
   return async (input: Parameters<CommandRunner["start"]>[0], admission: { state: "waiting" | "fenced"; persistFence(): Promise<boolean> }): Promise<CommandHandle | null> => {
@@ -300,7 +300,7 @@ export class CommandResults {
   /** Initialize only with independently verified host evidence; never infer first use from missing files. */
   async initialize(): Promise<void> {
     if (!this.currency) throw new Error(unavailableJournal);
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try {
       await this.bootstrap();
       await this.readLocked();
@@ -313,7 +313,7 @@ export class CommandResults {
       return this.readLocked();
     }
     if (!this.currency) return this.readLocked();
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try { return await this.readLocked(); }
     finally { await lock.release(); }
   }
@@ -349,7 +349,7 @@ export class CommandResults {
     }
     // Local writers take turns, but each still competes for the namespace lock with other writers.
     const run = async () => {
-      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
       try { await write(); } finally { await lock.release(); }
     };
     const previous = journalWrites.get(this.file);

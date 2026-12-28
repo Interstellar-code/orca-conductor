@@ -103,7 +103,7 @@ import { StageRunner, verifyStageBinding } from "./stage-runner";
 import { sameStopLead, Store } from "./store";
 import { readPresets, resolveNamedTeam, seedPresets, teamOfLead } from "./teams";
 import { WorkItems } from "./work-items";
-import { drainWorkLocks } from "./work-lock";
+import { drainWorkLocks, SHARED_SAVE_WAIT_MS } from "./work-lock";
 import { WorkstreamDeletes } from "./workstream-delete";
 import { registerWorkstreamDrafts } from "./workstream-draft";
 import { hasRoutingTarget, listWorkstreamFlows } from "./workstream-flows";
@@ -162,14 +162,14 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
   const ready = new Promise<ShimHandler | null>((resolve) => { resolveReady = resolve; });
   let cancelled = false;
   const server = createShim(ownSocket, ready, () => cancelled);
-  const closers: Array<() => void> = [];
+  const closers: Array<() => void | Promise<void>> = [];
   let rejectBinding: ((error: Error) => void) | undefined;
   const cancelledError = new Error("Conductor activation was cancelled");
-  const close = () => {
+  const close = async () => {
     cancelled = true;
     resolveReady(null);
     rejectBinding?.(cancelledError);
-    for (const stop of closers.splice(0)) stop();
+    await Promise.allSettled(closers.splice(0).map(async (stop) => { await stop(); }));
   };
   deactivateHandlers.add(close);
 
@@ -187,8 +187,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     await seedPresets(orca).catch((error) => log(`Conductor presets: unable to seed built-ins: ${error instanceof Error ? error.message : String(error)}`));
     if (cancelled) throw cancelledError;
-    const workItems = new WorkItems(namespace, { stateRoot: root, log });
-    const eventLog = new EventLog(namespace, { stateRoot: root, log });
+    const workItems = new WorkItems(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
+    const eventLog = new EventLog(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
     const adapter = new OrcaAdapter(orca, cliPath);
     const workstreamDeletes = new WorkstreamDeletes(namespace, root, workItems, eventLog);
     if (workstreamDeletes.hasJournals()) {
@@ -218,7 +218,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         ...event, text: event.action === "jev-connected" ? "Jev connected" : "Jev disconnected",
       }, new Date(at).toISOString()),
     });
-    closers.push(() => { void jev.stop(); });
+    closers.push(() => jev.stop());
     const effects = createDecisionEffects();
     const routing = createRouting({
       decisions: { effects, askDecision: request => askDecision(request), record: receipt => decisionLog.record(receipt) },
@@ -283,7 +283,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     await stop?.recover();
     const manualCommands = new ManualCommands(commandResults, commands, factoryWriter, changed, Date.now, log);
     const storage = commandStorage(commandResults, factoryWriter);
-    closers.push(() => manualCommands.stop());
+    closers.push(() => { manualCommands.stop(); return manualCommands.drain(); });
     const recoverCommands = async () => {
       await commandResults.recoverAutomated({ items: workItems, store, runner: commands, log });
       await workItems.replayCommandAcks((ack) => commandResults.acknowledge(ack));
@@ -310,7 +310,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
       readRun: (id) => store.readReservedRun(id),
-      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log,
+      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log, deferAudits: true,
       openVisit: async (repo, itemId, blockId) => {
         const item = await workItems.get(itemId);
         if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return null;
@@ -327,6 +327,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
+    closers.push(() => approvals.stop());
     const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
     let currentLimit: LimitLookup | undefined;
     const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -507,6 +508,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return config.ok ? config.settings.stallWatch : null;
       },
     });
+    closers.push(() => engine.stop());
     closers.push(engine.onTick("stall-watch", stallWatch));
     // A recovery failure (an unreadable approval store, for one) must not keep the plugin from loading: log it and let
     // the engine tick retry, which reports the same typed error until the cause is fixed.
@@ -652,7 +654,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return { projectId, changed: result.changed };
       } },
     };
-    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log });
+    const intakeStore = new IntakeStore(namespace, { stateRoot: root, log, waitMs: SHARED_SAVE_WAIT_MS });
     const workstreamEdits = createBoardWorkstreamEditApi(adapter, workItems, {
       items: workItems, deletes: workstreamDeletes, events: eventLog, namespace, stateRoot: root, clock,
       reconcile: (projectId, save, scope) => reconcileFlows(projectId, save, {
@@ -745,10 +747,12 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     // Launches can use the attached socket; activation still owns the initial recovery tick.
     await engine.tick().catch(recovering("Factory recovery"));
     if (cancelled) throw cancelledError;
+    // Thousands of old audit files would use up Orca's 10 s activation limit, so they are read once the plugin is up.
+    void approvals.settleAudits().catch(recovering("Approval audit delivery"));
     void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
-    close();
+    await close();
     throw error;
   }
 }
@@ -756,7 +760,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
 // The 30s engine and 60s intake timers share a namespace. Queue one project at a
 // time so an engine tick can run between projects, and coalesce overdue ticks.
 export function startFactorySweeps(tick: () => Promise<void>, intake: IntakeSweep,
-  listProjects: Parameters<IntakeSweep["startScheduled"]>[0], log: (message: string) => void) {
+  listProjects: Parameters<IntakeSweep["startScheduled"]>[0], log: (message: string) => void): () => Promise<void> {
   let tail = Promise.resolve();
   let ticking = false;
   let stopped = false;
@@ -771,10 +775,10 @@ export function startFactorySweeps(tick: () => Promise<void>, intake: IntakeSwee
     try { await schedule(tick); } finally { ticking = false; }
   });
   const stopIntake = intake.startScheduled(listProjects, log, schedule);
-  return () => {
+  return async () => {
     stopped = true;
-    stopIntake();
-    stopSweep();
+    await Promise.all([stopIntake(), stopSweep()]);
+    await tail;
   };
 }
 
@@ -1160,6 +1164,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     approvalReads: approvalQueue.reads, resolveStageTeam, decisionLog,
     jev, retention, evidence, commandResults, onCommandTrustLost: (): void => commandRuns.invalidate(),
     intakeSweepRunning: (projectId) => intakeSweep.isRunning(projectId),
+    sweepStates: () => intakeStore.sweepStates(),
     problems: () => problems, projectProblems,
     authorizeFactoryWrite: async ({ action }, context) => action !== "saveFlow" && action !== "saveFactorySettings" && fromPanel(context),
     workstreamReviewAvailable: true,
@@ -1669,7 +1674,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
 
   return {
     serve,
-    stop: () => {
+    stop: async () => {
       stopStatus.dispose();
       stopLimitListener();
       stopLimitTick();
@@ -1697,24 +1702,33 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       bulkFactoryReview.stop();
       overviewTip.dispose();
       owner.dispose();
-      stopSweep();
-      retention.stop();
       stopLiveness();
       runChanges.stop();
+      await Promise.allSettled([stopSweep(), retention.stop()]);
     },
   };
 }
 
-const deactivateHandlers = new Set<() => void>();
+const deactivateHandlers = new Set<() => void | Promise<void>>();
 
 /** Orca ends the worker 2 s after asking it to stop, and at once when this settles. Stay inside that limit. */
 const LOCK_DRAIN_MS = 1_500;
 
 export async function deactivate(): Promise<void> {
-  for (const handler of deactivateHandlers) handler();
+  const handlers = [...deactivateHandlers];
   deactivateHandlers.clear();
-  // Orca exits the process as soon as this settles, so a save in progress must release its lock first.
-  await drainWorkLocks(LOCK_DRAIN_MS);
+  let expire!: () => void;
+  const deadline = new Promise<void>((resolve) => { expire = resolve; });
+  const timer = setTimeout(expire, LOCK_DRAIN_MS);
+  timer.unref?.();
+  try {
+    // Work that no handler tracks can take a lock while the handlers settle, so drain after them, within one deadline.
+    const settled = Promise.allSettled(handlers.map(async (handler) => { await handler(); }))
+      .then(() => drainWorkLocks(LOCK_DRAIN_MS));
+    await Promise.race([settled, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type ShimHandler = (request: ShimRequest, caller: Caller | null) => Promise<ShimResponse>;

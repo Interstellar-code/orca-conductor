@@ -281,6 +281,8 @@ describe("offline CLI bundles", () => {
         expect(result).toMatchObject({ status: 0, stderr: "" });
         if (name === "orca-conductor") {
           expect(result.stdout).toContain("orca-conductor start <path>");
+          expect(result.stdout).toContain("orca-conductor skills [--project <id|path>] [--json]");
+          expect(result.stdout).toContain("orca-conductor skills rescan [--project <id|path>] [--json]");
         } else {
           expect(result.stdout).toMatch(/Lead commands:[\s\S]*agent-team brief[\s\S]*Member commands:[\s\S]*agent-team task/);
           expect(result.stdout).toContain("agent-team check-team");

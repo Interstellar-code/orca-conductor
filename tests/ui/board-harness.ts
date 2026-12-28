@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { expect, type Page } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import type { BoardScenario, OverviewScenario } from "../../dev/board-fixtures";
 import type { JevScenario } from "../../dev/board-jev-fixtures";
@@ -20,10 +21,8 @@ export async function openBoardPage(page: Page, { tab, scenario = "running", wid
 } = {}): Promise<string[]> {
   let harnessFile = harnessFiles.get(production);
   if (!harnessFile) {
-    const { project, workerIndex } = test.info();
-    mkdirSync(project.outputDir, { recursive: true });
     const kind = production ? "production" : "fixtures";
-    harnessFile = join(project.outputDir, `board-harness-${kind}-${workerIndex}.html`);
+    harnessFile = join(mkdtempSync(join(tmpdir(), "orca-board-harness-")), `board-harness-${kind}.html`);
     execFileSync(process.execPath, [resolve("dev/build-board-harness.mjs"), harnessFile, kind]);
     harnessFiles.set(production, harnessFile);
   }

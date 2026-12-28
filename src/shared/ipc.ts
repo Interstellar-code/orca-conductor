@@ -1,20 +1,6 @@
 // What passes between the `agent-team` command, the panels and the worker.
 import type { IntakeExitCode } from "./intake";
 
-export interface EvidenceAddInput {
-  action: "add";
-  file: string;
-  attempt: string;
-  label: string;
-  step?: number;
-  failed?: boolean;
-  seconds?: number;
-}
-
-export interface EvidenceStatusInput {
-  action: "status";
-}
-
 /** A command from an agent's shell. Its identity is the Orca terminal it runs in. */
 export interface ShimRequest {
   command: string;
@@ -34,6 +20,7 @@ export interface ShimRequest {
   client?: boolean;
 }
 
+/** Final answer. For protocol 2, the worker sends it with `kind: "reply"` and closes the connection. */
 export interface ShimResponse {
   text: string;
   isError: boolean;
@@ -59,9 +46,4 @@ export interface ShimExecResult {
   result?: unknown;
   error?: string;
   code?: string;
-}
-
-/** Worker → command, protocol 2: the answer; the connection ends after it. */
-export interface ShimReply extends ShimResponse {
-  kind: "reply";
 }

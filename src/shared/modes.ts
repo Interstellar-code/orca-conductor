@@ -52,10 +52,6 @@ export function allowsMode(effective: TeamMode, mode: CollabMode): boolean {
   return effective === "auto" || effective === mode;
 }
 
-export function isCollabMode(value: unknown): value is CollabMode {
-  return typeof value === "string" && (COLLAB_MODES as readonly string[]).includes(value);
-}
-
 export function isTeamMode(value: unknown): value is TeamMode {
   return typeof value === "string" && (TEAM_MODES as readonly string[]).includes(value);
 }

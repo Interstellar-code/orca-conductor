@@ -11,7 +11,7 @@ import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { GithubError, type GithubIssue } from "../src/worker/github";
 import { IntakeService, type IntakeServiceDeps } from "../src/worker/intake";
-import { IntakeStore } from "../src/worker/intake-store";
+import { IntakeStore, IntakeStoreError } from "../src/worker/intake-store";
 import { IntakeSweep, intakeRoutingReceipt, type IntakeReceiptPort } from "../src/worker/intake-sweep";
 import { startFactorySweeps } from "../src/worker/main";
 import { createRouting } from "../src/worker/routing";
@@ -159,6 +159,33 @@ it("finishes a bound receipt after scheduled shutdown without recording sweep co
     stop();
     vi.useRealTimers();
   }
+});
+
+it("waits for an in-flight scheduled sweep write when stopped", async () => {
+  const intake = new IntakeService(deps);
+  const entered = gate();
+  const release = gate();
+  const record = store.recordSweep.bind(store);
+  vi.spyOn(store, "recordSweep").mockImplementation(async (...args) => {
+    entered.open();
+    await release.promise;
+    return record(...args);
+  });
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {});
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await entered.promise;
+    let stopped = false;
+    const stopping = Promise.resolve(stop()).then(() => { stopped = true; });
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(stopped).toBe(false);
+    release.open();
+    await stopping;
+    expect(stopped).toBe(true);
+    expect(await store.sweepState(projectId)).toMatchObject({ result: "ran" });
+  } finally { release.open(); await stop(); vi.useRealTimers(); }
 });
 
 it("a real sweep with nothing to claim or route writes a quiet event compatible with existing logs", async () => {
@@ -409,6 +436,52 @@ it.each(["manual-create", "github-send"] as const)("blocks admission after remot
   expect(await items.all()).toEqual([]);
   expect(route).not.toHaveBeenCalled();
   if (scenario === "github-send") expect(await audit("labeled")).toEqual([expect.objectContaining({ actor: "user" })]);
+});
+
+it("saves the time of a scheduled sweep that finds nothing without writing an event, and records one that finds work", async () => {
+  const intake = new IntakeService(deps);
+  const sweep = new IntakeSweep({ intake, items, writer, receipt: { route: routed() } });
+  let settled: Promise<void> = Promise.resolve();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = sweep.startScheduled(async () => [await intake.resolveProject(scope)], () => {}, (run) => (settled = run()));
+  const tick = async () => {
+    const before = settled;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(settled).not.toBe(before));
+    await settled;
+  };
+  try {
+    await tick();
+    expect(await store.sweepState(projectId)).toEqual({ at: now, result: "ran", reason: null });
+    expect(await audit("sweep-ran")).toEqual([]);
+    await intake.add(manual);
+    now = new Date(Date.parse(now) + 10 * 60_000).toISOString();
+    await tick();
+    expect(await audit("sweep-ran")).toEqual([expect.objectContaining({ at: now, data: expect.objectContaining({ claimed: 1 }) })]);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("shows a real failure even when a busy lock came first", async () => {
+  await installSupport();
+  remote.set(44, issue(44));
+  remote.set(45, issue(45));
+  const route = vi.fn<IntakeReceiptPort["route"]>()
+    .mockRejectedValueOnce(new IntakeStoreError("state-lock-busy", "busy"))
+    .mockRejectedValueOnce(new IntakeStoreError("invalid-receipt", "Routing failed."));
+  const result = await new IntakeSweep({ intake: new IntakeService(deps), items, writer, receipt: { route } }).run(scope);
+  expect(result.errors.map(({ code }) => code)).toEqual(["state-lock-busy", "invalid-receipt"]);
+  expect(await store.sweepState(projectId)).toMatchObject({ result: "error", reason: "invalid-receipt" });
+  expect(await audit("sweep-ran")).toEqual([expect.objectContaining({ meta: "Routing failed.",
+    data: expect.objectContaining({ result: "error", reason: "invalid-receipt" }) })]);
+});
+
+it("does not record a busy lock as a failed sweep", async () => {
+  const intake = new IntakeService(deps);
+  await intake.recordPrecheckError(projectId, { code: "state-lock-busy", message: "busy" });
+  expect(await audit("sweep-ran")).toEqual([]);
 });
 
 it("distinguishes valid pause from settings damage without admitting work", async () => {

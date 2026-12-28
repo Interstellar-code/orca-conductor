@@ -24,8 +24,8 @@ v1.0 ships when all eight hold. Each line names how it is proven; F23.1 turns th
 | A1 | **Every board element is live or excused.** Walk the Factory board (Overview, Inbox, Approvals, Workstreams, Teams, Runs, Archive, Activity, Settings with every section), the four sidebar tabs and the run report against the live plugin. Each element is live, or is a `boardHidden` row whose owner is "v2" or "dropped" with a one-line reason. No row says M5, M6 or M7. | F23.1 audit table, owner walk-through in Orca |
 | A2 | **Every milestone exit passes again, on real items.** Replay the accepted shipped branch of each M2 to M6 exit on backlog items: SVG display, read-only Settings, screenshots-only UI evidence and Jev advice or off are proven when those are the recorded predecessor verdicts. Link M6's separate decision-mode and Undo evidence; do not switch the backlog run to decide mode. | F23.2 run log, predecessor verdict and M6 evidence, item history, Activity |
 | A3 | **The backlog ships through the factory.** At least 10 real issues of this repo enter through intake and reach the Release gate; at least 8 are merged by Rohit. All three presets carry at least one item (Development, Support, Docs). | F23.2 run log, GitHub |
-| A4 | **Unattended for real.** Two nights with items in flight, no hands on the keyboard, and the next morning the board alone says what happened (M5 exit, again). | F23.2 run log |
-| A5 | **The owner touches only two gates.** Across the normal run Rohit acts only at Plan approval and Release, factory-raised escalations and the logged Deploy step. The named, timestamped acceptance-replay actions in F23.2 are exempt from A5 only; N1 and N2 remain intervention-free. Any other step-in is logged as an intervention and filed as a `v1.0-blocker`. Every intervention's cause is fixed with a test or lowered by Rohit with a reason in the release notes. | F23.2 intervention log, F23.3 triage |
+| A4 | **Dropped.** Was: two unattended nights. Rohit removed it on 2026-12-28 as unnecessary at this stage. It is not a condition for 1.0.0, also where this plan says "A1 to A8" or "A2 to A5". | none |
+| A5 | **The owner touches only two gates.** Across the normal run Rohit acts only at Plan approval and Release, factory-raised escalations and the logged Deploy step. The named, timestamped acceptance-replay actions in F23.2 are exempt from A5. Any other step-in is logged as an intervention and filed as a `v1.0-blocker`. Every intervention's cause is fixed with a test or lowered by Rohit with a reason in the release notes. | F23.2 intervention log, F23.3 triage |
 | A6 | **No open blocker.** Every defect found is triaged (F23.3); none labelled `v1.0-blocker` is open; every fix has a test in the matching suite. | GitHub label query, `npm test`, `npm run test:ui`, `npm run typecheck` |
 | A7 | **Docs match the product.** README, release notes and AGENTS.md describe the factory as it ships; README screenshots are live captures, not designs; the design canvas and the roadmap show every feature done. | F23.4 checklist |
 | A8 | **Installs and upgrades cleanly.** A Git install of the `v1.0.0` tag works in a clean Orca; an upgrade from 0.9.1 on Rohit's Mac keeps runs, archive, items and events; the rollback steps work. | F23.5 install and upgrade check |
@@ -54,7 +54,7 @@ M7 builds no factory feature. It needs each earlier milestone's exit met by Dec 
 | M2 | Intake (manual and the `factory` label), routing, the workstream engine with exit checks, gates, retry cap, escalation, pause, the Approvals queue with Undo; the three preset flows and eight preset teams | F23.2 |
 | M3 | Sidebar Overview, Inbox, Approvals, Runs; the run report's factory line | F23.2, A1 |
 | M4 | The full board, Workstreams canvas edit and display, Teams editor and wizard, role start conditions, Settings shell and sections, Archive, Activity | F23.2, A1 |
-| M5 | Limit detection and fallback chains, capacity, quiet hours, stall watch, notifications and the daily digest, skills scan | F23.2 (the nights), A4 |
+| M5 | Limit detection and fallback chains, capacity, quiet hours, stall watch, notifications and the daily digest, skills scan | F23.2, A2 |
 | M6 | F20 commands in `factory.json` run in a run's worktree and as Command blocks (this repo's `unit`, `typecheck`, `e2e` checks); F21 UI check stage evidence for UI items; F22 Jev with its off state, log and Undo | F23.2, A1 |
 
 **Gaps for M7 in the earlier plans** (each is small; M7 does not edit those plans, so Rohit's next EGM round on them picks it up):
@@ -123,8 +123,8 @@ Output: the checklist, the audit table, the seeded issues. No code.
 
 The run that proves A2 to A5.
 
-1.  **Protocol.** Day 1 (Dec 27): Support items via the `factory` label, Development items via manual requests, at the settings set up in F23.1. Day 2 to 3: the rest of the backlog, the M4 exit steps (canvas edit, wizard team, Settings change) done on real items, two nights unattended. Day 4 (Dec 30): only items already in flight; nothing new enters at or after 12:00 (the code freeze, decision 4).
-2.  **Run log** `docs/plans/M7-run-log.md`: one row per item (issue, preset, stages, rounds, run ids, time to Release gate, merged or not), one row per exit step replayed (1.2), one row per owner intervention (A5), one row per night (what moved, what waited, what the board said in the morning).
+1.  **Protocol.** Day 1 (Dec 27): Support items via the `factory` label, Development items via manual requests, at the settings set up in F23.1. Day 2 to 3: the rest of the backlog, the M4 exit steps (canvas edit, wizard team, Settings change) done on real items. Day 4 (Dec 30): only items already in flight; nothing new enters at or after 12:00 (the code freeze, decision 4).
+2.  **Run log** `docs/plans/M7-run-log.md`: one row per item (issue, preset, stages, rounds, run ids, time to Release gate, merged or not), one row per exit step replayed (1.2), one row per owner intervention (A5).
 3.  **Exit criteria:** A2 to A5 met. If the factory cannot run at all for half a day, the run pauses, the cause becomes a `v1.0-blocker`, and the days after it shift; the bar does not shrink (decision 2).
 
 ### F23.3 Fix-triage loop (Dec 27 to 30, continuous)
@@ -183,7 +183,7 @@ F23.5's README "Releasing" text and AGENTS.md rows are written into its report a
 2.  **The factory fixing itself.** A bug in the engine can stop the items that would fix it. The hand-fix lane in F23.3 is the escape hatch; every use is logged.
 3.  **Too few natural events.** A week may produce no usage limit or stall. Provoke them on purpose (1.2) rather than leave A2 unproven.
 4.  **Five working days over the holidays.** Weekends count as working days on this roadmap; Dec 31 is fixed by the settled decision. The bar wins over the date (decision 2).
-5.  **Live-only behaviour.** Harnesses don't prove nights, limits or notifications. A4 needs two real nights on the Mac; Orca notifications while the app is closed may be lost (M5 risk 5), so the digest and Approvals stay the record.
+5.  **Live-only behaviour.** Harnesses don't prove limits or notifications, and with A4 dropped no unattended night proves them for 1.0.0; Orca notifications while the app is closed may be lost (M5 risk 5), so the digest and Approvals stay the record.
 
 ## 7. Decisions
 

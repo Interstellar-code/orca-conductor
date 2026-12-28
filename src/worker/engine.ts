@@ -21,11 +21,12 @@ import { readFactorySettings } from "./factory-settings";
 import { modelKey } from "./fallback";
 import { noteGateWait } from "./gate-wait";
 import { skipOpenPlanGate } from "./gates";
-import { StageRefused, type ResolvedStageTeam } from "./stage-runner";
+import { isReleaseStage, StageRefused, type ResolvedStageTeam } from "./stage-runner";
 import type { Store } from "./store";
 import { FlowRevisionMismatchError, matchesRecoveryFence, type EngineRouteEntry, type FlowCommit, type FlowLaunch, type FlowLease,
   type FlowSave, type LeadLimited, type RouteSnapshot, type WorkItems } from "./work-items";
 import { WorkLockBusyError } from "./work-lock";
+import { readWorktreeWork, uncommittedText } from "./worktree-work";
 
 export type LaunchReceipt = NonNullable<FlowLaunch["receipt"]>;
 
@@ -154,7 +155,13 @@ export function createStageObserver({ runs, terminalAlive, commands, decide, pol
       if (effect.how === "pr-checks") return await pollChecks?.(item) ?? null;
       if (effect.how !== "command") {
         const run = runs.get(effect.runId);
-        return run ? { ...key, type: "exit-result", ...evaluateStageExit(run, effect.how, project.settings, (id) => runs.get(id)) } : null;
+        if (!run) return null;
+        const verdict = evaluateStageExit(run, effect.how, project.settings, (id) => runs.get(id));
+        // A lead's own close already refuses this. A run closed another way is unclear, and its fallback could answer yes.
+        const path = flow.workspacePath ?? item.workspacePath;
+        const uncommitted = verdict.result !== "fail" && path && !isReleaseStage(runs.lead(run.leadAgentId)?.factory)
+          ? uncommittedText(await readWorktreeWork(path)) : null;
+        return { ...key, type: "exit-result", ...(uncommitted ? { result: "fail" as const, detail: `${uncommitted} Commit them before closing the stage.` } : verdict) };
       }
     }
     if (effect.started && receipt?.kind === "command" && commands) {
@@ -239,6 +246,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   const listeners = new Map<string, () => void | Promise<void>>();
   let mirroring: Promise<void> | undefined;
   let ticking: Promise<void> | undefined;
+  let stopped = false;
   const inFlight = new Set<string>();
   const pendingCancellations = new Map<string, () => Promise<void>>();
 
@@ -604,6 +612,10 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       if (input.type === "resume" && result.state?.pendingHandoff && flow?.held) {
         result.state = { ...result.state, pendingHandoff: { ...result.state.pendingHandoff, at: currentVisit(item)?.at ?? flow.held.since } };
       }
+      // The queued visit's time identifies the entry; time spent waiting for a slot is not time in the block.
+      if (input.type === "enter" && result.state && result.state !== flow) {
+        result.state = { ...result.state, clockFrom: now.toISOString() };
+      }
       const floor = pause.resume?.startedAt;
       if (floor && result.state && result.state !== item.flow && !result.state.takenOver
         && (!result.state.clockFrom || compareTimestamps(result.state.clockFrom, floor) < 0)) {
@@ -635,8 +647,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       }
       const updated = await commitStep(save, item, revision, at, result,
         input.type === "stage-closed" ? { attachRunId: input.runId } : publication ? { decision: publication } : undefined, lease);
-      const skipped = skip && skipOpenPlanGate(context, updated);
-      return skipped ? commitStep(save, updated, revision + 1, at, skipped) : updated;
+      const skipAt = input.type === "enter" ? now.toISOString() : at;
+      const skipped = skip && skipOpenPlanGate({ ...context, at: skipAt }, updated);
+      return skipped ? commitStep(save, updated, revision + 1, skipAt, skipped) : updated;
     });
     if (publication) await decisions!.record(publication);
     if (waitEvent) await writer.recordOnce(...waitEvent);
@@ -790,7 +803,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   }
 
   async function applyLaunch(id: string, selected: EngineProject, recoverOnly = false) {
-    if (!start || inFlight.has(id) || pendingCancellations.has(id)) return;
+    if (stopped || !start || inFlight.has(id) || pendingCancellations.has(id)) return;
     inFlight.add(id);
     try {
       let deferred: LeadLimited | undefined;
@@ -805,6 +818,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       const agent = (intended?.to ?? (pending?.type === "start-stage" ? pending.model : undefined))?.agent;
       const demand = prepare ? await resolveDemand(selected.root, ref, resolveTeam, agent) : undefined;
       const reservation = await items.withFlowLock(async (save, lease) => {
+        if (stopped) return;
         let snapshot = await items.routeSnapshot(id);
         if (!snapshot?.item.projectId || !snapshot.item.flow) return;
         const projectId = snapshot.item.projectId;
@@ -1273,6 +1287,7 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
       contenders.sort((a, b) => compareAdmissions({ at: a.at, itemId: a.id }, { at: b.at, itemId: b.id }));
       let itemsFull = false;
       for (const { id, input } of contenders) {
+        if (stopped) break;
         if (itemsFull && input?.type === "enter") continue;
         await attempt(async () => {
           await mirror();
@@ -1299,7 +1314,9 @@ export function createEngine({ items, state, writer, project, prepareReconcile, 
   return {
     handle, answerOwner, resume, recover, observeItem, runTickHooks, consumeRecovery,
     validateLaunch, replayUiHandoff, attachUi(checks: NonNullable<typeof ui>) { ui = checks; },
-    tick: () => ticking ??= sweep().finally(() => { ticking = undefined; }),
+    /** Lets a launch in progress finish and be recorded; everything else waits for the next start. */
+    stop() { stopped = true; },
+    tick: () => stopped ? ticking ?? Promise.resolve() : ticking ??= sweep().finally(() => { ticking = undefined; }),
     onTick(name: string, listener: () => void | Promise<void>) {
       listeners.set(name, listener);
       return () => { if (listeners.get(name) === listener) listeners.delete(name); };

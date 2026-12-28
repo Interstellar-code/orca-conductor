@@ -5,7 +5,7 @@ import * as z from "zod";
 import { ApprovalError, digestBrief, type ApprovalErrorCode } from "../shared/approvals";
 import {
   addBatch, addPost, addTasks, assignTasks, attachPacket, batchToSummarize, briefText, claimPaths, claimTask, completeTask, confirmsBrief, createRun,
-  DEFAULT_TEAM_ROUNDS, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
+  DEFAULT_TEAM_ROUNDS, deriveOutcome, endRun, excerpt, finishMember, heldTasks, inboxOf, inboxText, leadInbox, markCollected, markInbox, markPlansNotified, markVerdictsDelivered, MAX_NUDGES,
   MAX_ROUNDS, MAX_TEAM_SIZE, MEMBER_POST_KINDS, memberName, memberOf, memberTitle, nextStep, pathsOverlap, pendingPlans, rejectTask, releaseClaims, releaseTask,
   retireMember, retireRole, reviewPlan, roundComplete, RUN_OUTCOMES, runFinished, runSummary, startBatch, startRound, submitPlan, summarizeBatch, taskBoardText, taskDetail, taskOf,
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, waitingOn, workingMembers, mayTake,
@@ -46,7 +46,8 @@ import type { ApprovalFactoryVisit, ApprovalKickoffIntent, ApprovalService } fro
 import { asCaller, type Caller as ShellCaller } from "./caller";
 import { detectOrchestration, Orchestra, resetOrchestrationSupport } from "./orchestra";
 import { formatPlanErrors, importPlan, readPlanDigest, resolvePlanTeam } from "./plan-import";
-import { verifyStageBinding, type StageBinding } from "./stage-runner";
+import { isReleaseStage, verifyStageBinding, type StageBinding } from "./stage-runner";
+import { readWorktreeWork, uncommittedText } from "./worktree-work";
 import type { CommandRunner } from "./commands";
 import { factoryRoot } from "./factory-root";
 import { readFactorySettings } from "./factory-settings";
@@ -2290,19 +2291,32 @@ async function trySummarize(leadId: string): Promise<boolean> {
 }
 
 /** Reconciles runs and registered factory duties on the same interval. */
-let sweeping: ReturnType<typeof setInterval> | null = null;
-export function startSweep(onTick?: () => void | Promise<void>): () => void {
+let sweeping: NodeJS.Timeout | null = null;
+const sweepFlights = new Set<Promise<void>>();
+export function startSweep(onTick?: () => void | Promise<void>): () => Promise<void> {
   if (!sweeping) {
-    sweeping = setInterval(async () => {
-      for (const run of store.activeRuns()) void reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`));
-      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) void trySummarize(lead.terminalId).catch(() => undefined);
-      try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
-    }, 30_000);
+    const run = () => {
+      const work: Promise<unknown>[] = [];
+      for (const run of store.activeRuns()) work.push(reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`)));
+      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => undefined));
+      const tick = (async () => {
+        try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
+      })();
+      // Shutdown waits for the background work too; the tick itself does not.
+      const flight: Promise<void> = Promise.allSettled([...work, tick]).then(() => { sweepFlights.delete(flight); });
+      sweepFlights.add(flight);
+      return tick;
+    };
+    sweeping = setInterval(run, 30_000);
     sweeping.unref?.();
   }
-  return () => {
-    if (sweeping) clearInterval(sweeping);
-    sweeping = null;
+  const timer = sweeping;
+  return async () => {
+    if (sweeping === timer) {
+      clearInterval(sweeping);
+      sweeping = null;
+    }
+    await Promise.allSettled([...sweepFlights]);
   };
 }
 
@@ -2369,12 +2383,6 @@ function contextEvent(agentId: string, spec: MemberSpec, continued: boolean, not
 function leadTeamRun(leadId: string): Run | undefined {
   const run = store.leadRun(leadId, false);
   return run?.mode === "team" ? run : undefined;
-}
-
-/** The plugin is about to act on its own (hand out a task, start a round), so a wait shouldn't stop yet. */
-function nextStepPending(run: Run): boolean {
-  const step = nextStep(run);
-  return step.kind === "dispatch" || step.kind === "verdicts" || step.kind === "next-round";
 }
 
 /** The caller's team run; a member that is idle in the run's view but calls a tool is in a turn, so it is marked working. */
@@ -3336,9 +3344,14 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       const archiveMembers = closeMembers ?? legacyArchive;
       const closingNote = cutText(note?.trim() ?? "", 4000);
       if (outcome && !closingNote) return fail("Give a note saying why the outcome differs.");
-      await leadContext(agent);
+      const { lead } = await leadContext(agent);
       const active = store.leadRun(agent.id, true);
       if (!active) return ok("No run is in progress.");
+      // The owner merges a factory item from its commits, so a stage is not done while its work is only on disk.
+      if (lead.factory && !isReleaseStage(lead.factory) && canEndRun(active) && (outcome ?? deriveOutcome(active)) === "done") {
+        const uncommitted = uncommittedText(await readWorktreeWork(lead.path));
+        if (uncommitted) return fail(`${uncommitted} Commit the stage's work on this worktree's branch, then close again. Remove only files this stage created by mistake. Never commit secrets: if a file is not this stage's, leave it, tell the owner and close as partial with a note.`);
+      }
       const run = await store.mutate(active.id, (current) => {
         if (current.status === "closed" || !canEndRun(current)) return current;
         const at = now();

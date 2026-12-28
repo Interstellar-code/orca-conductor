@@ -134,6 +134,8 @@ orca-conductor digest [--send] [--json]
 orca-conductor commands list [--project <id|path>] [--json]
 orca-conductor limits [--json]
 orca-conductor limits clear <model|key>
+orca-conductor skills [--project <id|path>] [--json]
+orca-conductor skills rescan [--project <id|path>] [--json]
 ```
 
 | Command | What it does |
@@ -151,6 +153,8 @@ orca-conductor limits clear <model|key>
 | `commands list` | Lists named commands: id, name, scope, last result and use count. It shows no script text. |
 | `limits` | Lists active model limits, earliest expiry first. |
 | `limits clear` | Clears one limit by model name or `agent:model` key. Names are not merged across aliases. |
+| `skills` | Shows the skills and MCP servers found in the last scan, with project assignments if you select a project. |
+| `skills rescan` | Scans this machine again and shows the result. Run it after installing or changing a skill or server. |
 
 There is no command to launch, change or approve a named command. The shell cannot edit the settings file either.
 
