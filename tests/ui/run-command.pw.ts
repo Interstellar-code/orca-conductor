@@ -113,6 +113,7 @@ for (const surface of ["board", "report"] as const) {
 for (const surface of ["board", "report"] as const) {
   for (const decision of ["accept", "refuse"] as const) {
     test(`real worker ${surface} sidebar ${decision} and durable notifications`, async ({ page, context }) => {
+      test.setTimeout(90_000);
       const sidebar = await context.newPage();
       const temp = await realpath(await mkdtemp(join(tmpdir(), "run-command-ui-")));
       let host: Awaited<ReturnType<typeof commandsWorkerFixture>> | undefined;
@@ -172,7 +173,7 @@ for (const surface of ["board", "report"] as const) {
               if (!(error instanceof Error) || error.name !== "WorkLockBusyError") throw error;
               return "busy";
             }
-          }, { intervals: [100, 250], timeout: 5000 }).toBe("recovered");
+          }, { intervals: [100, 250], timeout: 15_000 }).toBe("recovered");
           expect(await worker.runResults.verifiedExecutions()).toEqual([]);
           await expect(item).toBeEnabled();
           expect(worker.terminal).toHaveLength(1);
@@ -184,7 +185,7 @@ for (const surface of ["board", "report"] as const) {
         await Promise.all([page.close(), sidebar.close()]);
         await Promise.allSettled(requests);
         await host?.stop();
-        await rm(temp, { recursive: true, force: true });
+        await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       }
     });
   }

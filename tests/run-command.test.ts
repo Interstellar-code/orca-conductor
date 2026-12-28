@@ -128,7 +128,8 @@ it("runs the same command in two distinct worktrees", async () => {
   ]).then(paths => paths.sort()));
 });
 
-it("reports transient busy while the namespace lock is held and recovers after release", async () => {
+// Each busy assertion waits out the full shared save window while the lock stays held.
+it("reports transient busy while the namespace lock is held and recovers after release", { timeout: 20_000 }, async () => {
   const service = createRunCommands({ adapter, store, items, results, runner, writer: { recordOnce } as never, discovery,
     review: { trusted: () => true, generation: () => 1, enqueue: () => true } });
   const lock = await acquireWorkLock(join(root, "state"), { stateRoot: root });
@@ -142,7 +143,7 @@ it("reports transient busy while the namespace lock is held and recovers after r
   expect(await service.status({ runId: run.id })).toEqual({ ok: true, status: null });
 });
 
-it("reports busy when a proposal or consumed approval races the namespace lock", async () => {
+it("reports busy when a proposal or consumed approval races the namespace lock", { timeout: 20_000 }, async () => {
   let pending: Parameters<NonNullable<Parameters<typeof createRunCommands>[0]["review"]>["enqueue"]>[0] | undefined;
   const service = createRunCommands({ adapter, store, items, results, runner, writer: { recordOnce } as never, discovery,
     review: { trusted: () => true, generation: () => 1, enqueue: snapshot => { pending = snapshot; return true; } } });

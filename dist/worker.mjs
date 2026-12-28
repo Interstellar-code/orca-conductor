@@ -25887,11 +25887,11 @@ function mentionPrompt(run, posts) {
 }
 function leadNoticePrompt(run, fallback = "team-lead") {
   if (run.mode === "team") {
-    const open11 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
+    const open12 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing").length;
     const stalled = stalledLine(run);
     const stuck = stuckRoles(run, { fallback });
     const waiting = stuck.length ? ` Roles waiting for their start: ${stuck.map(({ role: role2, reason: reason2, text: text3 }) => `${role2} (${reason2}${text3 ? `; condition: ${text3}` : ""})`).join("; ")}. To start one, run \`${T.tasks} '{"startNow":["<role>"]}'\`.` : "";
-    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open11 ? ` with ${open11} task${open11 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
+    return `${PLUGIN_MESSAGE_PREFIX} Team run ${run.id} "${run.title}" finished round ${run.round} of ${run.rounds}${open12 ? ` with ${open12} task${open12 === 1 ? "" : "s"} still open` : ""}.${stalled ? ` ${stalled}` : ""}${waiting} Run \`${T.wait}\` (it returns at once) and \`${T.board}\` to read the board, check the done tasks against the brief's acceptance criteria, send back what misses them (\`${T.tasks}\`), and report to the user.`;
   }
   return `${PLUGIN_MESSAGE_PREFIX} Delegation run ${run.id} "${run.title}": every member has finished. Run \`${T.wait}\` (it returns at once) to collect their results, then report to the user.`;
 }
@@ -30105,8 +30105,8 @@ var WorkItems = class {
   async saveFlowLocked(id12, flow, status, now2, commit) {
     if (!WORK_ITEM_STATUSES.includes(status)) throw new Error("Invalid work item status.");
     const normalized2 = normalizeItemFlow(flow);
-    const open11 = commit?.openVisit ? normalizeStageInput(commit.openVisit) : void 0;
-    if (open11 && !open11.ok) throw new Error(open11.error);
+    const open12 = commit?.openVisit ? normalizeStageInput(commit.openVisit) : void 0;
+    if (open12 && !open12.ok) throw new Error(open12.error);
     return this.updateLocked(id12, now2, (item2, record3) => {
       if (commit && record3.revision !== commit.expectedRevision) throw new FlowRevisionMismatchError();
       const gate2 = commit?.gate;
@@ -30197,7 +30197,7 @@ var WorkItems = class {
       else if (commit?.route) item2.route = commit.route;
       if (commit?.duplicate === null) delete item2.duplicate;
       else if (commit?.duplicate) item2.duplicate = commit.duplicate;
-      if (commit && !commit.decision && commit.route === void 0 && commit.duplicate === void 0 && !gate2 && !open11 && (commit.closeNote === void 0 || !visit6) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
+      if (commit && !commit.decision && commit.route === void 0 && commit.duplicate === void 0 && !gate2 && !open12 && (commit.closeNote === void 0 || !visit6) && !commit.events?.length && !attach && status === item2.status && isDeepStrictEqual4(normalized2, item2.flow) && isDeepStrictEqual4(nextLaunch, record3.flowLaunch)) return false;
       if (normalized2?.uiSource && item2.flow?.pendingEffect?.type === "start-stage" && prior?.receipt?.kind === "stage") {
         record3.uiStage = { flow: item2.flow, launch: prior, runId: normalized2.uiSource.runId };
       }
@@ -30205,9 +30205,9 @@ var WorkItems = class {
       if (record3.uiTransition && (normalized2?.uiGrant?.operationId === record3.uiTransition.operationId || normalized2?.visit !== record3.uiTransition.sourceVisit)) delete record3.uiTransition;
       if (nextLaunch) record3.flowLaunch = nextLaunch;
       else delete record3.flowLaunch;
-      if (open11 || commit?.closeNote !== void 0) closeVisit(item2, now2, commit?.closeNote);
-      if (open11) {
-        const { status: _status, ...stage } = open11.value;
+      if (open12 || commit?.closeNote !== void 0) closeVisit(item2, now2, commit?.closeNote);
+      if (open12) {
+        const { status: _status, ...stage } = open12.value;
         item2.visits.push({ ...stage, at: now2, leftAt: null });
       }
       retainWorktree(item2, normalized2);
@@ -30959,18 +30959,18 @@ function createQuietReconciler({ dir, items, events, changed }) {
       const changedSettings = !previous || previous.enabled !== hours.enabled || previous.from !== hours.from || previous.to !== hours.to;
       if (!changedSettings && (!hours.enabled || previous?.checkedAt === at3)) return;
       const edges = [];
-      let open11 = previous?.openSince ?? null;
+      let open12 = previous?.openSince ?? null;
       let floor = null;
       const start = (edge, end2, schedule) => {
-        open11 = edge.toISOString();
-        edges.push({ action: "quiet-started", start: open11, at: open11, until: end2.toISOString(), schedule });
+        open12 = edge.toISOString();
+        edges.push({ action: "quiet-started", start: open12, at: open12, until: end2.toISOString(), schedule });
       };
       const end = (edge, schedule) => {
-        if (!open11) return;
+        if (!open12) return;
         const ended = edge.toISOString();
-        edges.push({ action: "quiet-ended", start: open11, at: ended, until: null, schedule });
+        edges.push({ action: "quiet-ended", start: open12, at: ended, until: null, schedule });
         floor = ended;
-        open11 = null;
+        open12 = null;
       };
       if (previous) {
         const checked2 = new Date(previous.checkedAt);
@@ -30987,7 +30987,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
         if (changedSettings) end(now3, old);
       }
       const currentEnd = quietEnd(hours, now3);
-      if (currentEnd && !open11) {
+      if (currentEnd && !open12) {
         const today = quietWindow(hours, now3);
         const window = today.start > now3 ? quietWindow(hours, now3, -1) : today;
         start(previous && changedSettings ? now3 : window.start, currentEnd, hours);
@@ -31023,7 +31023,7 @@ function createQuietReconciler({ dir, items, events, changed }) {
           data: edge.until ? { heldCount, until: edge.until } : { heldCount }
         }, edge.at, lease);
       }
-      previous = state.projects[projectId3] = { ...hours, openSince: open11, checkedAt: at3 };
+      previous = state.projects[projectId3] = { ...hours, openSince: open12, checkedAt: at3 };
       await persist();
       if (edges.length) changed?.();
     }
@@ -33667,8 +33667,8 @@ var AbortedStaleGate = class extends ApprovalError {
 };
 function assertVisit(item2, { workstream, block: block2, visit: visit6, visitAt }) {
   const flow = item2.flow;
-  const open11 = currentVisit(item2);
-  if (!flow || flow.terminal || flow.takenOver || flow.workstream !== workstream || flow.block !== block2 || flow.visit !== visit6 || open11?.workstream !== workstream || open11.stage !== block2 || open11.at !== visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const open12 = currentVisit(item2);
+  if (!flow || flow.terminal || flow.takenOver || flow.workstream !== workstream || flow.block !== block2 || flow.visit !== visit6 || open12?.workstream !== workstream || open12.stage !== block2 || open12.at !== visitAt) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
   return flow;
 }
 function gateIn(project4, { workstream, block: block2 }) {
@@ -33699,9 +33699,9 @@ function waitingGate(item2, visit6) {
   return { flow, awaiting, timedOut };
 }
 function inspectApprovalGate(item2, projectId3, project4) {
-  const open11 = currentVisit(item2);
-  if (!open11 || !item2.flow?.visit) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-  const visit6 = { itemId: item2.id, workstream: open11.workstream, block: open11.stage, visit: item2.flow.visit, visitAt: open11.at };
+  const open12 = currentVisit(item2);
+  if (!open12 || !item2.flow?.visit) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+  const visit6 = { itemId: item2.id, workstream: open12.workstream, block: open12.stage, visit: item2.flow.visit, visitAt: open12.at };
   const { flow, awaiting } = waitingGate(item2, visit6);
   const { gate: gate2, graph } = gateIn(project4, visit6);
   const approved = resolvedGateDestination(project4, graph, gate2, visit6.workstream, "approved");
@@ -33855,8 +33855,8 @@ function grantInput(item2, action2, principal, workspaceRoot) {
 function rejectedPlanTarget(item2, project4, { projectId: projectId3, effectId, visit: visit6 }) {
   const flow = item2.flow;
   const effect2 = flow?.pendingEffect;
-  const open11 = currentVisit(item2);
-  if (item2.projectId !== projectId3 || !flow || flow.terminal || flow.takenOver || flow.awaiting?.runId || open11?.runId || effect2?.type !== "start-stage" || effect2.id !== effectId || effect2.visit !== visit6 || flow.visit !== visit6 || open11?.workstream !== effect2.workstream || open11.stage !== effect2.block || !flow.gateOutcome || flow.gateOutcome.decision === "changes") return;
+  const open12 = currentVisit(item2);
+  if (item2.projectId !== projectId3 || !flow || flow.terminal || flow.takenOver || flow.awaiting?.runId || open12?.runId || effect2?.type !== "start-stage" || effect2.id !== effectId || effect2.visit !== visit6 || flow.visit !== visit6 || open12?.workstream !== effect2.workstream || open12.stage !== effect2.block || !flow.gateOutcome || flow.gateOutcome.decision === "changes") return;
   const workstream = effect2.workstream;
   const loaded = project4.flows[workstream];
   if (!loaded || "error" in loaded) return;
@@ -34566,6 +34566,9 @@ function createApprovalQueue(deps) {
           }
         }
         if (kind2 === "decision" && block2?.kind === "decision") card2.decision = { point: awaiting.point ?? block2.point ?? null, question: block2.question };
+        else if (kind2 === "decision" && (block2?.kind === "team" || block2?.kind === "command" && block2.mode === "check")) {
+          card2.decision = { point: awaiting.point ?? null, question: `Did ${block2.title} pass? ${awaiting.reason}`.trim() };
+        }
         if (route) {
           card2.revision = digestBrief({ since, ...route });
           card2.route = { code: awaiting.code, choices: projectId3 ? (await deps.targets(projectId3)).map(({ workstream: workstream2, block: block3, title: title2 }) => ({ workstream: workstream2, block: block3, label: title2 })) : [] };
@@ -35011,12 +35014,12 @@ function prepareOwnerAction(source, ref, input4) {
       break;
     }
     case "retry": {
-      const open11 = currentVisit(item2);
+      const open12 = currentVisit(item2);
       const model = input4.model ?? (isCreditRetry(flow.awaiting) ? checked2.card.retryModel ?? void 0 : void 0);
-      if (open11 && flow.visit) return {
+      if (open12 && flow.visit) return {
         ...base2,
         name: "retry",
-        visit: { itemId: item2.id, workstream: open11.workstream, block: open11.stage, visit: flow.visit, visitAt: open11.at },
+        visit: { itemId: item2.id, workstream: open12.workstream, block: open12.stage, visit: flow.visit, visitAt: open12.at },
         ...model !== void 0 && { model }
       };
       break;
@@ -35400,13 +35403,13 @@ var tokenPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 var flags = constants5.O_RDWR | constants5.O_NONBLOCK | constants5.O_NOFOLLOW | 32;
 var unavailable2 = { kind: "unavailable" };
 var supported;
-function createJevLeases(stateRoot, { platform: platform2 = process.platform, open: open11 = openSync4 } = {}) {
+function createJevLeases(stateRoot, { platform: platform2 = process.platform, open: open12 = openSync4 } = {}) {
   const root = join17(stateRoot, "jev-leases");
   let privateRoot;
   function openLock(path2, extra) {
     let fd;
     try {
-      fd = open11(path2, flags | extra, 384);
+      fd = open12(path2, flags | extra, 384);
       const stat12 = fstatSync(fd, { bigint: true });
       const link3 = lstatSync4(path2, { bigint: true });
       if (!stat12.isFile() || stat12.nlink !== 1n || stat12.uid !== BigInt(process.getuid()) || (stat12.mode & 0o777n) !== 0o600n || stat12.dev !== link3.dev || stat12.ino !== link3.ino) return unavailable2;
@@ -35437,7 +35440,7 @@ function createJevLeases(stateRoot, { platform: platform2 = process.platform, op
       if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 511) !== 448 || dir.dev !== parent.dev) return false;
       const path2 = realpathSync(root);
       if (!/^\/dev\/disk\d+(?:s\d+)*\s/m.test(execFileSync2("/bin/df", ["-l", "-P", path2], { encoding: "utf8", timeout: 1e3 }))) return false;
-      if (supported === void 0 || open11 !== openSync4) {
+      if (supported === void 0 || open12 !== openSync4) {
         const probe = join17(path2, `${randomUUID6()}.probe`);
         const first = openLock(probe, constants5.O_CREAT | constants5.O_EXCL);
         if (first.kind !== "held") return false;
@@ -35450,10 +35453,10 @@ function createJevLeases(stateRoot, { platform: platform2 = process.platform, op
           first.lock.release();
           unlinkSync2(probe);
         }
-        if (open11 === openSync4) supported = passed;
+        if (open12 === openSync4) supported = passed;
         if (!passed) return false;
       }
-      if (supported === false && open11 === openSync4) return false;
+      if (supported === false && open12 === openSync4) return false;
       privateRoot = path2;
       return true;
     } catch {
@@ -35505,7 +35508,7 @@ var TYPESAFE_ORIGIN = "https://api.typesafe.ai";
 var MAX_RESPONSE = 1048576;
 var JevResponseTooLarge = class extends Error {
 };
-function createJevHttps(open11 = request2) {
+function createJevHttps(open12 = request2) {
   const dispatch2 = new AsyncLocalStorage3();
   const fetch2 = async (input4, init) => {
     const flight = dispatch2.getStore();
@@ -35520,7 +35523,7 @@ function createJevHttps(open11 = request2) {
     return new Promise((resolve6, reject) => {
       let reply;
       let failure9;
-      const outbound = open11(url2, {
+      const outbound = open12(url2, {
         method: init.method,
         agent: false,
         rejectUnauthorized: true,
@@ -42890,11 +42893,11 @@ ${page.text}`));
           if (result2.stopped) stopped += 1;
         }
       }
-      const open11 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
-      const ids = open11.map((task) => task.id).join(", ");
+      const open12 = run.tasks.filter((task) => task.state === "todo" || task.state === "doing");
+      const ids = open12.map((task) => task.id).join(", ");
       const stoppedNote = ` Stopped ${stopped} member worker${stopped === 1 ? "" : "s"} in Orca.`;
       const recorded = ` Outcome: ${run.outcome}${run.outcomeBy === "lead" ? ` (derived: ${run.derivedOutcome})` : ""}.`;
-      return ok2(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open11.length ? ` ${open11.length} task${open11.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
+      return ok2(`Closed run ${run.id} "${run.title}".${recorded}${archiveMembers ? ` Closed ${archived} member terminal${archived === 1 ? "" : "s"}.${stopped ? stoppedNote : ""}` : ""}${open12.length ? ` ${open12.length} task${open12.length === 1 ? " was" : "s were"} still open: ${ids}.` : ""}`);
     }
   });
   const readTool = defineTool({
@@ -47037,7 +47040,7 @@ var CommandResults = class {
   /** Initialize only with independently verified host evidence; never infer first use from missing files. */
   async initialize() {
     if (!this.currency) throw new Error(unavailableJournal);
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try {
       await this.bootstrap();
       await this.readLocked();
@@ -47051,7 +47054,7 @@ var CommandResults = class {
       return this.readLocked();
     }
     if (!this.currency) return this.readLocked();
-    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+    const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
     try {
       return await this.readLocked();
     } finally {
@@ -47087,7 +47090,7 @@ var CommandResults = class {
       return write();
     }
     const run = async () => {
-      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot });
+      const lock = await acquireWorkLock(this.dir, { stateRoot: this.stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
       try {
         await write();
       } finally {
@@ -54392,7 +54395,7 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID21 } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir15, readdir as readdir13, readFile as readFile19 } from "node:fs/promises";
+import { lstat as lstat13, mkdir as mkdir15, open as open11, readdir as readdir13, readFile as readFile19, unlink as unlink9 } from "node:fs/promises";
 import { join as join36 } from "node:path";
 
 // src/worker/approval-store.ts
@@ -54553,6 +54556,8 @@ var timestamp9 = external_exports.iso.datetime({ offset: true });
 var opId = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 var approvalName = /^APR-[0-9a-f]{8}\.json$/;
 var auditName = /^audit-[0-9a-f-]{36}\.json$/;
+var AUDIT_ARCHIVE_AFTER_MS = 90 * 24 * 60 * 60 * 1e3;
+var AUDIT_ARCHIVE_BATCH = 100;
 var action = external_exports.enum([...APPROVAL_EVENT_ACTIONS.you, ...APPROVAL_EVENT_ACTIONS.conductor, "gate-approved"]);
 var ordinal2 = {
   "approval-requested": 0,
@@ -54647,11 +54652,16 @@ var ApprovalService = class {
     this.dir = dir;
     this.deps = deps;
     this.folder = join36(dir, "approval-transitions");
+    this.archive = join36(dir, "approval-audit-archive.jsonl");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
   store;
   reported = /* @__PURE__ */ new Set();
+  /** Audit files with every row delivered, with their newest row's time. They never change again, so they are read once (#118). */
+  settled = /* @__PURE__ */ new Map();
+  archive;
+  archiving = false;
   grantPlanApproval(input4) {
     return this.change(async (tx) => {
       if (!knownOwner(input4.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
@@ -54904,6 +54914,51 @@ var ApprovalService = class {
       if (refusal !== "pending") await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
     await this.flush(names);
+    await this.archiveSettled(names).catch((error62) => {
+      this.deps.log?.(`approvals: could not archive old audit files: ${String(error62)}`);
+    });
+  }
+  /**
+   * Moves old delivered audit files into the archive. They never change again, so this needs no state lock and no reread of the archive.
+   * The archive is on disk before a file is removed: a crash in between can repeat a line under the same name, never lose one.
+   */
+  async archiveSettled(names) {
+    if (this.archiving) return;
+    const before = Date.parse(this.deps.clock()) - AUDIT_ARCHIVE_AFTER_MS;
+    const due = names.filter((name3) => (this.settled.get(name3) ?? Infinity) < before).slice(0, AUDIT_ARCHIVE_BATCH);
+    if (!due.length) return;
+    this.archiving = true;
+    try {
+      const moving = [];
+      const lines = [];
+      for (const name3 of due) {
+        const entry = await this.readJournal(name3);
+        if (entry?.type !== "audit" || !entry.rows.every(({ delivered }) => delivered)) {
+          this.settled.delete(name3);
+          continue;
+        }
+        moving.push(name3);
+        lines.push(canonicalJson({ name: name3, rows: entry.rows }));
+      }
+      if (!moving.length) return;
+      validateStateFile(this.archive);
+      const handle = await open11(this.archive, "a", 384);
+      try {
+        await handle.appendFile(`
+${lines.join("\n")}
+`);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await syncDirectory(this.dir);
+      for (const name3 of moving) {
+        await unlink9(join36(this.folder, name3));
+        this.settled.delete(name3);
+      }
+    } finally {
+      this.archiving = false;
+    }
   }
   async freshPlan(workspaceRoot, planPath) {
     try {
@@ -55102,7 +55157,8 @@ var ApprovalService = class {
       const entry = journalSchema.parse(JSON.parse(await readFile19(path2, "utf8")));
       if (entry.type === "approval" ? name3 !== `${entry.grant.id}.json` : !auditName.test(name3)) throw new ApprovalError("APPROVAL_UNREADABLE");
       return entry;
-    } catch {
+    } catch (error62) {
+      if (auditName.test(name3) && error62.code === "ENOENT") return void 0;
       throw new ApprovalError("APPROVAL_UNREADABLE");
     }
   }
@@ -55119,7 +55175,12 @@ var ApprovalService = class {
   async flush(names) {
     try {
       for (const name3 of names) {
+        if (this.settled.has(name3)) continue;
         const entry = await this.readJournal(name3);
+        if (entry?.type === "audit" && entry.rows.every(({ delivered }) => delivered)) {
+          this.settled.set(name3, Math.max(...entry.rows.map(({ at: at3 }) => Date.parse(at3))));
+          continue;
+        }
         for (const audit of entry?.rows ?? []) {
           if (audit.delivered) continue;
           const key6 = rowKey(audit);
@@ -63330,7 +63391,7 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
 }
 
 // src/worker/workstream-delete.ts
-import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile25, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink9 } from "node:fs/promises";
+import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile25, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink10 } from "node:fs/promises";
 import { dirname as dirname10, isAbsolute as isAbsolute21, join as join45 } from "node:path";
 var digest5 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
 var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute21), id: workstreamIdSchema });
@@ -63544,7 +63605,7 @@ var WorkstreamDeletes = class {
     await step2(position, async () => {
       if (managedPath(void 0, journal.projectPath, [PROJECT_DIR, "workstreams"], `${journal.id}.flow.json`)) {
         if (await readFile25(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
-        await unlink9(target5);
+        await unlink10(target5);
         await syncDirectory(targetDir);
       }
     });
@@ -63986,13 +64047,13 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
       openVisit: async (repo, itemId, blockId2) => {
         const item2 = await workItems.get(itemId);
         if (!item2 || item2.projectId !== repo || item2.status === "shipped" || item2.status === "ended" || item2.flow?.takenOver) return null;
-        const open11 = currentVisit(item2);
-        if (open11?.stage === blockId2) return open11.at;
+        const open12 = currentVisit(item2);
+        if (open12?.stage === blockId2) return open12.at;
         const intent = continuation.getStore();
         const flow = item2.flow;
         const grant = intent?.factoryGrant;
-        if (!intent || intent.repo !== repo || grant?.itemId !== itemId || grant.blockId !== blockId2 || !open11 || flow?.pendingEffect?.type !== "start-stage" || flow.block !== open11.stage || flow.gateOutcome?.decision !== "approved" || flow.gateOutcome.approvalId !== intent.approvalId || !flow.gateOutcome.visit.endsWith(`:${open11.workstream}/${blockId2}`)) return null;
-        return item2.visits.findLast((visit6) => visit6.workstream === open11.workstream && visit6.stage === blockId2)?.at ?? null;
+        if (!intent || intent.repo !== repo || grant?.itemId !== itemId || grant.blockId !== blockId2 || !open12 || flow?.pendingEffect?.type !== "start-stage" || flow.block !== open12.stage || flow.gateOutcome?.decision !== "approved" || flow.gateOutcome.approvalId !== intent.approvalId || !flow.gateOutcome.visit.endsWith(`:${open12.workstream}/${blockId2}`)) return null;
+        return item2.visits.findLast((visit6) => visit6.workstream === open12.workstream && visit6.stage === blockId2)?.at ?? null;
       }
     });
     const projects = engineProjects(adapter, workItems, factoryState, clock2, projectProblems);

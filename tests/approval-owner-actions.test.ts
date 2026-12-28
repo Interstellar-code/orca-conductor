@@ -278,6 +278,34 @@ describe("scoped owner mutations", () => {
     ]);
   });
 
+  it.each([
+    { block: "build", point: "exit", answer: "yes" },
+    { block: "build", point: "exit", answer: "no" },
+    { block: "xcheck", point: "cmdcheck", answer: "yes" },
+    { block: "xcheck", point: "cmdcheck", answer: "no" },
+  ] as const)("lets the owner answer $answer when $block could not settle its own result (#327)", async ({ block, point, answer }) => {
+    const workstream = "development";
+    const reason = "The stage did not close normally with its lead.";
+    const item = await seed(workstream, block, { kind: "decision", code: "decision-sent-to-you", point, reason, at }, "needs");
+    await items.setFlowState(item.id, { ...item.flow!, pendingEffect: null }, "needs", at);
+    const { actions, queue, events } = services();
+    const [card] = (await queue.read(context)).cards;
+    const loaded = selected.flows[workstream];
+    if (!("flow" in loaded)) throw new Error("Missing flow");
+    const title = loaded.flow.blocks.find(({ id }) => id === block)!.title;
+    expect(card.decision).toEqual({ point, question: `Did ${title} pass? ${reason}` });
+    expect(card.actions).toMatchObject([{ name: "answer-yes", enabled: true }, { name: "answer-no", enabled: true }]);
+    const input = prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, { name: "answer", answer });
+    expect(await actions.perform(input, owner("settle"))).toMatchObject({ ok: true });
+    const link = loaded.flow.links.find(({ from, on }) => from === block && on === (point === "exit" ? "next" : answer));
+    const flow = (await items.get(item.id))?.flow;
+    expect(flow?.block).toBe(point === "exit" && answer === "no" ? block : link!.to);
+    expect(flow?.awaiting?.code).not.toBe("decision-sent-to-you");
+    expect((await events.list({ itemId: item.id, kind: ["decision"] })).events).toMatchObject([
+      { action: "decided", data: { operationId: "settle", answer } },
+    ]);
+  });
+
   it("clears a prepared entry after an unexpected failure so the next owner action is not blocked", async () => {
     const workstream = "development";
     const block = "xcheck";
