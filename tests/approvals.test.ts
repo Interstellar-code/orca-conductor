@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalError } from "../src/shared/approvals";
 import { createRun } from "../src/shared/collab";
-import { ApprovalService } from "../src/worker/approvals";
+import { ApprovalService, AUDIT_ARCHIVE_AFTER_MS } from "../src/worker/approvals";
 import { EventLog } from "../src/worker/event-log";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { WorkItems } from "../src/worker/work-items";
@@ -97,6 +97,80 @@ describe("approval transitions", () => {
     expect(locked.filter((held) => !held)).toHaveLength(3);
     expect((await rows()).filter(({ action }) => action === "approval-refused").map(({ data }) => data?.code).sort())
       .toEqual(["APPROVAL_UNREADABLE", "GRANT_FORBIDDEN", "GRANT_FORBIDDEN"]);
+  });
+
+  it("reads a delivered audit file once, not on every recovery (#118)", async () => {
+    await approvals.recordRefusal("GRANT_FORBIDDEN");
+    await approvals.recordRefusal("GRANT_FORBIDDEN");
+    const restarted = service();
+    const read = vi.spyOn(restarted as unknown as { readJournal(name: string): Promise<unknown> }, "readJournal");
+    await restarted.recover();
+    expect(read).toHaveBeenCalledTimes(2);
+    await restarted.recover();
+    expect(read).toHaveBeenCalledTimes(2);
+    vi.spyOn(writer, "recordOnce").mockRejectedValueOnce(new Error("interrupted"));
+    await expect(restarted.recordRefusal("GRANT_FORBIDDEN")).rejects.toMatchObject(refused("APPROVAL_UNREADABLE"));
+    await restarted.recover();
+    expect((await rows()).filter(({ data }) => data?.code === "GRANT_FORBIDDEN")).toHaveLength(3);
+  });
+
+  describe("audit archive (#118)", () => {
+    const folder = () => join(dir, "approval-transitions");
+    const archive = () => join(dir, "approval-audit-archive.jsonl");
+    const files = async () => (await readdir(folder())).filter((name) => name.startsWith("audit-")).sort();
+    const archived = async () => (await readFile(archive(), "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const later = (ms: number) => new Date(Date.parse(initial) + AUDIT_ARCHIVE_AFTER_MS + ms).toISOString();
+
+    it("moves delivered files older than 90 days and keeps their rows", async () => {
+      await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const [name] = await files();
+      const saved = JSON.parse(await readFile(join(folder(), name!), "utf8"));
+      now = later(0);
+      await service().recover();
+      expect(await files()).toEqual([name]);
+      expect(existsSync(archive())).toBe(false);
+      now = later(1);
+      await service().recover();
+      expect(await files()).toEqual([]);
+      expect(await archived()).toEqual([{ name, rows: saved.rows }]);
+      expect((await rows()).filter(({ action }) => action === "approval-refused")).toHaveLength(1);
+    });
+
+    it("never moves an undelivered file, however old", async () => {
+      await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const [name] = await files();
+      const path = join(folder(), name!);
+      const entry = JSON.parse(await readFile(path, "utf8"));
+      entry.rows[0].delivered = false;
+      await writeFile(path, JSON.stringify(entry));
+      now = later(1);
+      vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("interrupted"));
+      await expect(service().recover()).rejects.toMatchObject(refused("APPROVAL_UNREADABLE"));
+      expect(await files()).toEqual([name]);
+      expect(existsSync(archive())).toBe(false);
+    });
+
+    it("adds no duplicate when a move stopped after the archive was saved", async () => {
+      await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const [name] = await files();
+      const text = await readFile(join(folder(), name!), "utf8");
+      now = later(1);
+      await service().recover();
+      await writeFile(join(folder(), name!), text, { mode: 0o600 });
+      await service().recover();
+      expect(await files()).toEqual([]);
+      expect(await archived()).toHaveLength(1);
+    });
+
+    it("keeps every file and still recovers when the archive is damaged", async () => {
+      await approvals.recordRefusal("GRANT_FORBIDDEN");
+      const before = await files();
+      await writeFile(archive(), "not json\n", { mode: 0o600 });
+      now = later(1);
+      await expect(service().recover()).resolves.toBeUndefined();
+      expect(await files()).toEqual(before);
+      expect(await readFile(archive(), "utf8")).toBe("not json\n");
+    });
   });
 
   it("binds the entry reference, and a record without one matches only a plan without one", async () => {

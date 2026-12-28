@@ -54394,7 +54394,7 @@ var ApprovalJournal = class {
 
 // src/worker/approvals.ts
 import { randomBytes as randomBytes4, randomUUID as randomUUID21 } from "node:crypto";
-import { lstat as lstat13, mkdir as mkdir15, readdir as readdir13, readFile as readFile19 } from "node:fs/promises";
+import { lstat as lstat13, mkdir as mkdir15, readdir as readdir13, readFile as readFile19, unlink as unlink9 } from "node:fs/promises";
 import { join as join36 } from "node:path";
 
 // src/worker/approval-store.ts
@@ -54555,6 +54555,8 @@ var timestamp9 = external_exports.iso.datetime({ offset: true });
 var opId = external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 var approvalName = /^APR-[0-9a-f]{8}\.json$/;
 var auditName = /^audit-[0-9a-f-]{36}\.json$/;
+var AUDIT_ARCHIVE_AFTER_MS = 90 * 24 * 60 * 60 * 1e3;
+var AUDIT_ARCHIVE_BATCH = 500;
 var action = external_exports.enum([...APPROVAL_EVENT_ACTIONS.you, ...APPROVAL_EVENT_ACTIONS.conductor, "gate-approved"]);
 var ordinal2 = {
   "approval-requested": 0,
@@ -54603,6 +54605,7 @@ var approvalEntry = external_exports.strictObject({
   kickoffRefusal: external_exports.string().optional()
 }).refine(({ grant, terminal, kickoff }) => grant.status === "granted" && (!terminal || terminal.id === grant.id && terminal.kind === grant.kind && terminal.status !== "granted") && (!kickoff || terminal?.usedBy?.kind === "kickoff" && terminal.usedBy.runId === kickoff.run.id));
 var journalSchema = external_exports.discriminatedUnion("type", [approvalEntry, external_exports.strictObject({ ...entryBase, type: external_exports.literal("audit") })]);
+var archivedAudit = external_exports.strictObject({ name: external_exports.string().regex(auditName), rows: external_exports.array(auditRow) });
 var reopened = "The gate was reopened after you approved it. Approve again.";
 var knownOwner = (principal) => principal?.type === "owner" && (principal.via === "panel" || principal.via === "cli") && typeof principal.osUser === "string" && principal.osUser !== "";
 var rowKey = ({ operationId, ordinal: ordinal3 }) => `approval:${operationId}:${ordinal3}`;
@@ -54649,11 +54652,15 @@ var ApprovalService = class {
     this.dir = dir;
     this.deps = deps;
     this.folder = join36(dir, "approval-transitions");
+    this.archive = join36(dir, "approval-audit-archive.jsonl");
     this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
   }
   folder;
   store;
   reported = /* @__PURE__ */ new Set();
+  /** Audit files with every row delivered, with their newest row's time. They never change again, so they are read once (#118). */
+  settled = /* @__PURE__ */ new Map();
+  archive;
   grantPlanApproval(input4) {
     return this.change(async (tx) => {
       if (!knownOwner(input4.principal)) throw new ApprovalError("GRANT_FORBIDDEN");
@@ -54906,6 +54913,33 @@ var ApprovalService = class {
       if (refusal !== "pending") await this.finishKickoff(intent.approvalId, intent.run.id, refusal);
     }
     await this.flush(names);
+    await this.archiveSettled(names).catch((error62) => {
+      this.deps.log?.(`approvals: could not archive old audit files: ${String(error62)}`);
+    });
+  }
+  /** Moves old delivered audit files into the archive. The archive is saved before a file is removed, and a repeat adds no duplicates. */
+  async archiveSettled(names) {
+    const before = Date.parse(this.deps.clock()) - AUDIT_ARCHIVE_AFTER_MS;
+    const due = names.filter((name3) => (this.settled.get(name3) ?? Infinity) < before).slice(0, AUDIT_ARCHIVE_BATCH);
+    if (!due.length) return;
+    await this.store.withLock(async () => {
+      const text3 = validateStateFile(this.archive) ? await readFile19(this.archive, "utf8") : "";
+      const archived = new Set(text3.split("\n").filter(Boolean).map((line) => archivedAudit.parse(JSON.parse(line)).name));
+      const moving = [];
+      let added = "";
+      for (const name3 of due) {
+        const entry = await this.readJournal(name3);
+        if (entry?.type !== "audit" || !entry.rows.every(({ delivered }) => delivered)) continue;
+        moving.push(name3);
+        if (!archived.has(name3)) added += `${canonicalJson({ name: name3, rows: entry.rows })}
+`;
+      }
+      if (added) await writeAtomic(this.archive, text3 + added, void 0, true);
+      for (const name3 of moving) {
+        await unlink9(join36(this.folder, name3));
+        this.settled.delete(name3);
+      }
+    });
   }
   async freshPlan(workspaceRoot, planPath) {
     try {
@@ -55121,7 +55155,12 @@ var ApprovalService = class {
   async flush(names) {
     try {
       for (const name3 of names) {
+        if (this.settled.has(name3)) continue;
         const entry = await this.readJournal(name3);
+        if (entry?.type === "audit" && entry.rows.every(({ delivered }) => delivered)) {
+          this.settled.set(name3, Math.max(...entry.rows.map(({ at: at3 }) => Date.parse(at3))));
+          continue;
+        }
         for (const audit of entry?.rows ?? []) {
           if (audit.delivered) continue;
           const key6 = rowKey(audit);
@@ -63318,7 +63357,7 @@ function createSkillsScan({ adapter, now: now2 = Date.now, file: file2, mcpEnabl
 }
 
 // src/worker/workstream-delete.ts
-import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile25, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink9 } from "node:fs/promises";
+import { mkdir as mkdir18, mkdtemp as mkdtemp2, readFile as readFile25, readdir as readdir15, rename as rename7, rm as rm3, unlink as unlink10 } from "node:fs/promises";
 import { dirname as dirname10, isAbsolute as isAbsolute21, join as join45 } from "node:path";
 var digest5 = external_exports.string().regex(/^sha256:[a-f0-9]{64}$/);
 var scope = external_exports.strictObject({ projectId: external_exports.string().min(1), projectPath: external_exports.string().refine(isAbsolute21), id: workstreamIdSchema });
@@ -63532,7 +63571,7 @@ var WorkstreamDeletes = class {
     await step2(position, async () => {
       if (managedPath(void 0, journal.projectPath, [PROJECT_DIR, "workstreams"], `${journal.id}.flow.json`)) {
         if (await readFile25(target5, "utf8") !== journal.original) throw new Error("The workstream changed on disk during deletion.");
-        await unlink9(target5);
+        await unlink10(target5);
         await syncDirectory(targetDir);
       }
     });
