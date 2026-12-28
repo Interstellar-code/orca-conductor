@@ -18,9 +18,9 @@ G1: A lead can update an existing task's file list, and task claims remain consi
 5. Existing task update behavior remains intact when `files` is omitted.
 
 ## Decisions
-1. Pending owner review: define the update contract as replacement of the task's complete file list, normalized consistently with task creation (applies to: 1, 2).
-2. Pending owner review: reject a conflicting file-list update atomically, retaining both the prior task list and claims (applies to: 1, 2).
-3. Pending owner review: permit list changes on task states already accepted by `tasks update`; for an actively held task, reconcile claims as part of the same update and do not silently revoke another member's claim (applies to: 1, 2).
+1. Pending owner review: define the update contract as replacement of the task's complete file list, normalized consistently with task creation (applies to: 1, 2)
+2. Pending owner review: reject a conflicting file-list update atomically, retaining both the prior task list and claims (applies to: 1, 2)
+3. Pending owner review: permit list changes on task states already accepted by `tasks update`; for an actively held task, reconcile claims as part of the same update and do not silently revoke another member's claim (applies to: 1, 2)
 
 ## Design
 ### Update task files and reconcile claims (applies to: 1, 2)
@@ -63,8 +63,8 @@ Q1 — Should the owner approve the proposed replacement, atomic-conflict, and a
 4. The reviewer returns one passing verdict and matching SHA-256 digest for the frozen final plan bytes.
 
 ## Gates
-1. Owner approves or changes the pending file replacement, active-task claim reconciliation, and conflict behavior at the Plan gate before implementation. This owner decision blocks dispatch of tasks 1 and 2 (proves: G1).
-2. Reviewer independently returns a passing verdict for the final frozen plan bytes before Planning completes (proves: G1).
+1. Owner approves or changes the pending file replacement, active-task claim reconciliation, and conflict behavior at the Plan gate before implementation. This owner decision blocks dispatch of tasks 1 and 2 (proves: G1)
+2. Reviewer independently returns a passing verdict for the final frozen plan bytes before Planning completes (proves: G1)
 
 ## Not in scope
 1. Building or changing other work that touches `src/worker/collab.ts` concurrently.
