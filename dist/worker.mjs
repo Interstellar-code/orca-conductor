@@ -41870,19 +41870,21 @@ var sweepFlights = /* @__PURE__ */ new Set();
 function startSweep(onTick) {
   if (!sweeping) {
     const run = () => {
-      const flight = (async () => {
-        const work = [];
-        for (const run2 of store.activeRuns()) work.push(reconcile(run2.id).catch((error62) => orca().orca.log(`sweep of ${run2.id} failed: ${String(error62)}`)));
-        for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => void 0));
+      const work = [];
+      for (const run2 of store.activeRuns()) work.push(reconcile(run2.id).catch((error62) => orca().orca.log(`sweep of ${run2.id} failed: ${String(error62)}`)));
+      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => void 0));
+      const tick = (async () => {
         try {
           await onTick?.();
         } catch (error62) {
           orca().orca.log(`factory sweep: ${String(error62)}`);
         }
-        await Promise.allSettled(work);
-      })().finally(() => sweepFlights.delete(flight));
+      })();
+      const flight = Promise.allSettled([...work, tick]).then(() => {
+        sweepFlights.delete(flight);
+      });
       sweepFlights.add(flight);
-      return flight;
+      return tick;
     };
     sweeping = setInterval(run, 3e4);
     sweeping.unref?.();

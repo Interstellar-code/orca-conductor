@@ -2296,15 +2296,16 @@ const sweepFlights = new Set<Promise<void>>();
 export function startSweep(onTick?: () => void | Promise<void>): () => Promise<void> {
   if (!sweeping) {
     const run = () => {
-      const flight = (async () => {
-        const work: Promise<unknown>[] = [];
-        for (const run of store.activeRuns()) work.push(reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`)));
-        for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => undefined));
+      const work: Promise<unknown>[] = [];
+      for (const run of store.activeRuns()) work.push(reconcile(run.id).catch((error) => orca().orca.log(`sweep of ${run.id} failed: ${String(error)}`)));
+      for (const lead of store.leads().filter((entry) => !entry.endedAt && orca().isIdle(entry.terminalId))) work.push(trySummarize(lead.terminalId).catch(() => undefined));
+      const tick = (async () => {
         try { await onTick?.(); } catch (error) { orca().orca.log(`factory sweep: ${String(error)}`); }
-        await Promise.allSettled(work);
-      })().finally(() => sweepFlights.delete(flight));
+      })();
+      // Shutdown waits for the background work too; the tick itself does not.
+      const flight: Promise<void> = Promise.allSettled([...work, tick]).then(() => { sweepFlights.delete(flight); });
       sweepFlights.add(flight);
-      return flight;
+      return tick;
     };
     sweeping = setInterval(run, 30_000);
     sweeping.unref?.();
