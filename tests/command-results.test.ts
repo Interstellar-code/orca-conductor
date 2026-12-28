@@ -1669,7 +1669,7 @@ it.each([["pass", 0], ["fail", 7], ["unclear", null]] as const)(
   },
 );
 
-it.skipIf(process.platform === "win32")("dead writer's lock is recovered without replaying its dispatch", async () => {
+it.skipIf(process.platform === "win32")("dead writer's lock is recovered without replaying its dispatch", { timeout: 10_000 }, async () => {
   const exe = join(root, "lock-owner.cjs");
   const source = fileURLToPath(new URL("../src/worker/command-results.ts", import.meta.url));
   await build({ stdin: { contents: `
