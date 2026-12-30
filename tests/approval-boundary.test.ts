@@ -545,7 +545,7 @@ describe("layer 4: the agent environment is refused", () => {
   it("stops owner commands including factory resume under piped stdin", async () => {
     const run = (args: string[], env: Record<string, string>) =>
       new Promise<{ code: number | string | null | undefined; stderr: string; stdout: string }>((resolve) => {
-        execFile(process.execPath, [binary, ...args], { timeout: 5_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
+        execFile(process.execPath, [binary, ...args], { timeout: 20_000, env: { PATH: process.env.PATH ?? "", ...env } }, (error, stdout, stderr) =>
           resolve({ code: error ? Number(error.code ?? 1) : 0, stderr, stdout }));
       });
     for (const args of [["approve", planPath], ["approve", "--list"], ["revoke", "APR-deadbeef"], ["undo", "APR-deadbeef"], ["factory", "resume"], ["factory", "pause", "--owner"]]) {

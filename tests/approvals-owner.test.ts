@@ -99,8 +99,8 @@ afterEach(async () => {
 async function wire(command: string, input: unknown, agent = false): Promise<ShimResponse> {
   const client = connect(socket, () => client.write(`${JSON.stringify({ command, input, client: !agent,
     terminalId: agent ? terminalId : null, workspaceId: agent ? "ws" : null, userDataPath: null, cwd: root })}\n`));
-  // Fail promptly if the socket does not answer; a normal response ends the stream immediately.
-  client.setTimeout(1500, () => client.destroy(new Error(`No socket result for ${command}`)));
+  // Intake and approval requests perform multiple bounded lock waits before replying.
+  client.setTimeout(60_000, () => client.destroy(new Error(`No socket result for ${command}`)));
   client.setEncoding("utf8");
   let body = "";
   for await (const chunk of client) body += chunk;
@@ -166,7 +166,7 @@ describe("approvals owner boundary on the activated worker", () => {
     expect(await pending()).toEqual([]);
     const { events } = await new EventLog(namespace).list({ limit: 200 });
     expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "approval-refused" })]));
-  }, 15_000); // Dozens of audited socket calls; a loaded full run can pass the 5 s default.
+  });
 
   it("returns the card-specific refusal for an invalid queue request", async () => {
     await expect(panel("confirmBriefCard", { projectId })).resolves.toMatchObject({

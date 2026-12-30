@@ -16,6 +16,7 @@ import { ApprovalStore, type LockedApprovalStore, type UnsignedApprovalRecord } 
 import type { FactoryWriteEvent, FactoryWriter } from "./factory-writer";
 import { readPlanDigest } from "./plan-import";
 import type { FlowLease } from "./work-items";
+import { SHARED_SAVE_WAIT_MS } from "./work-lock";
 
 const timestamp = z.iso.datetime({ offset: true });
 const opId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -164,7 +165,7 @@ export class ApprovalService {
   constructor(private readonly dir: string, private readonly deps: ApprovalDependencies) {
     this.folder = join(dir, "approval-transitions");
     this.archive = join(dir, "approval-audit-archive.jsonl");
-    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log });
+    this.store = new ApprovalStore(dir, { stateRoot: deps.stateRoot, log: deps.log, waitMs: SHARED_SAVE_WAIT_MS });
     this.deferring = deps.deferAudits ?? false;
   }
 

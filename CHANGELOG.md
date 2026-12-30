@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
+### Fixed
+- Factory pause and approval saves wait for ordinary shared-lock contention instead of failing after 80 ms. Full-speed test fixtures also allow time for socket requests and drain command recovery before deleting their state ([#300](https://github.com/Interstellar-code/orca-conductor/issues/300)).
+
 ## [0.15.9] - 2026-12-28
 ### Added
 - The plan-build team checks a plan's file limits before the build starts ([#295](https://github.com/Interstellar-code/orca-conductor/issues/295)).

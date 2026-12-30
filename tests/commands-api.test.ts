@@ -76,6 +76,9 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const handlers = new Map<string, Handler>();
   let published: SettingsReview | undefined;
   let ready = barrier();
+  // Work nobody may be awaiting when the test ends; close() waits for it so nothing writes into a removed folder.
+  const work: Promise<unknown>[] = [];
+  const track = <T>(task: Promise<T>) => { work.push(task); return task; };
   const panels = {
     post(name: string, value: unknown) {
       if (name === "settings-review") published = value as SettingsReview;
@@ -132,6 +135,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   const isBoard = (p: unknown) => !!p && typeof p === "object" && "surface" in p && p.surface === "editor"
     && "contributionId" in p && p.contributionId === "factory-board";
   const runs = registerCommandRuns(adapter, results, manual, storage, reserved, isBoard, scope, change);
+  const reviews = commandReviews(adapter, results, storage, reserved, async id => id, change, jev);
   const review = registerSettingsReview(panels, isBoard, async command => {
     const project = await factoryRoot(adapter, { projectId: command.projectId });
     if (!project.ok) throw new Error(project.error.message);
@@ -146,7 +150,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
   ({ root, command }, recheck) => config.updateFactorySettings(root, current => {
     const updated = validateSettingsPatches(current, command.patches);
     return updated.ok ? updated.settings : "invalid_settings";
-  }, { recheck, expectedRevision: command.revision }), commandReviews(adapter, results, storage, reserved, async id => id, change, jev));
+  }, { recheck, expectedRevision: command.revision }), { ...reviews, inspect: command => track(reviews.inspect(command)) });
   const registry = createOwnerRegistry({ approvals: new ApprovalService(ns, {
     stateRoot: dir, writer, clock: () => at, openVisit: async () => null,
   }), store,
@@ -163,7 +167,7 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     settings: async () => ({ directive: false, defaultTeam: "" }), problems: () => [] });
   const reads = api.commands;
   const call = (name: string, input: unknown, context: ReturnType<typeof panel> & { signal?: AbortSignal } = board) =>
-    Promise.resolve().then(() => handlers.get(`api.${name}`)!(input, context as unknown as Parameters<Handler>[1]));
+    track(Promise.resolve().then(() => handlers.get(`api.${name}`)!(input, context as unknown as Parameters<Handler>[1])));
   const view = async (projectId = "a") => {
     const result = await reads({ projectId });
     if (!result.ok) throw new Error(result.error.message);
@@ -204,7 +208,12 @@ async function fixture(dir: string, fileMode = false, restarting = false) {
     cli, registry, clientRequest, change, scope, runs, judge,
     focus: (projectId: keyof typeof roots) => { focus = projectId; }, all: (value: boolean) => { all = value; },
     trustAs: (value: boolean) => { trusted = value; },
-    close() { review.stop(); runs.stop(); manual.stop(); registry.dispose(); },
+    async close() {
+      review.stop(); runs.stop(); manual.stop(); registry.dispose();
+      await Promise.allSettled(work);
+      // Includes a recovery that the manual commands' own timer started.
+      await manual.drain();
+    },
   };
 }
 
@@ -218,7 +227,7 @@ beforeEach(async () => {
   h = await fixture(dir);
 });
 afterEach(async () => {
-  h?.close();
+  await h?.close();
   vi.restoreAllMocks();
   vi.useRealTimers();
   await rm(dir, { recursive: true, force: true });
@@ -745,7 +754,7 @@ describe("Settings Run now", () => {
 
     for (const days of [1, 365]) {
       vi.setSystemTime(Date.parse(at) + days * 86_400_000);
-      h.close();
+      await h.close();
       h = await fixture(dir, false, true);
       await h.manual.recover();
       expect((await h.view()).commands[0]).toMatchObject(guarded);
@@ -762,7 +771,7 @@ describe("Settings Run now", () => {
   it("projects a known terminal's interruption as history only after restart verifies it is gone", async () => {
     const preview = await pendingRun();
     expect(await h.respond(preview)).toEqual({ ok: true, invocationId: preview.requestId });
-    h.close();
+    await h.close();
     h = await fixture(dir, false, true);
     h.terminalAlive.mockResolvedValue(false);
     await h.manual.recover();
@@ -827,7 +836,7 @@ describe("Settings Run now", () => {
     await h.runner.poll(running);
     expect((await h.view()).commands[0]).toMatchObject({ guarded: true, running: null });
 
-    h.close();
+    await h.close();
     vi.setSystemTime(Date.now() + 365 * 86_400_000);
     h = await fixture(dir, false, true);
     expect((await h.view()).commands[0]).toMatchObject({ guarded: true, running: null, usedBy: [] });
@@ -991,7 +1000,7 @@ describe("result file status", () => {
   it.each([[true, 7, "passed"], [false, 0, "failed"]] as const)(
     "reports file ok=%s with raw exit %s and bounded text only to its requesting Board",
     async (ok, exitCode, outcome) => {
-      h.close();
+      await h.close();
       const childDir = join(dir, "verified-child");
       await mkdir(childDir, { mode: 0o700 });
       h = await fixture(childDir, true);

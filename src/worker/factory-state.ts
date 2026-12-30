@@ -63,12 +63,12 @@ export class FactoryState {
   private readonly path: string;
   private readonly audit: AuditPorts;
 
-  constructor(private readonly root: string, private readonly namespace: string, audit?: AuditPorts) {
+  constructor(private readonly root: string, private readonly namespace: string, audit?: AuditPorts, private readonly waitMs?: number) {
     this.path = join(root, "factory-state.json");
     if (audit) this.audit = audit;
     else {
-      const items = new WorkItems(namespace, { stateRoot: root });
-      this.audit = { items, writer: new FactoryWriter(items, new EventLog(namespace, { stateRoot: root }), () => new Date().toISOString()) };
+      const items = new WorkItems(namespace, { stateRoot: root, waitMs: this.waitMs });
+      this.audit = { items, writer: new FactoryWriter(items, new EventLog(namespace, { stateRoot: root, waitMs: this.waitMs }), () => new Date().toISOString()) };
     }
   }
 
@@ -176,10 +176,10 @@ export class FactoryState {
     // Always take the namespace admission lock before the root lock. Different
     // namespaces share one state file and must serialize its read/modify/write.
     if (lease && !holdsFlowLease(lease, workLockDir(this.namespace))) throw new Error("Resume needs the live namespace admission lock.");
-    const admissionLock = lease ? undefined : await acquireWorkLock(this.namespace, { stateRoot: this.root });
+    const admissionLock = lease ? undefined : await acquireWorkLock(this.namespace, { stateRoot: this.root, waitMs: this.waitMs });
     let rootLock: WorkLock | undefined;
     try {
-      rootLock = await acquireWorkLock(this.root);
+      rootLock = await acquireWorkLock(this.root, { waitMs: this.waitMs });
       const current = await this.readFactoryState();
       if (!current.ok) return current;
       const { state } = current;

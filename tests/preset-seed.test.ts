@@ -170,7 +170,7 @@ describe("seeding the built-in preset teams", () => {
       const presets = (await handlers.get("api.presets")?.({})) as Preset[];
       expect(presets.map((preset) => preset.id)).toEqual(SLUGS);
       expect(presets.map((preset) => preset.team.name)).toEqual(TITLES);
-      deactivateWorker();
+      await deactivateWorker();
       // A second start adds nothing: the storage still holds the same eight.
       const before = stored.get(PRESETS_KEY);
       await activateWorker(worker);
@@ -220,7 +220,7 @@ describe("seeding the built-in preset teams", () => {
       });
       expect(notify).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/p-one.*p-two/));
     } finally {
-      deactivateWorker();
+      await deactivateWorker();
       runCli.mockRestore();
       rawCli.mockRestore();
       focused.mockRestore();
