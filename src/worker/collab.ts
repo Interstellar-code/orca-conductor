@@ -11,7 +11,7 @@ import {
   taskReady, TO_ALL, touchMember, undeliveredVerdicts, unstaffedRoles, updateMember, updateTasks, upsertMember, wakeMembers, waitingOn, workingMembers, mayTake,
   acceptTasks, boardPage, canResumeMember, closeMember, homeRole, linkSwapSuccessor, markMemberLimit, memberLimitPending,
   releaseRoles, resumeLimitedMember, roleMovedAfterLimit, servesRole, swapMember, taskNeedsLimitReassignment,
-  type BoardTask, type Brief, type ModelRef, type NewTask, type PendingBrief, type Run, type RunMember, type StopEndpoint, type SwapRecord, type TaskChange,
+  type BoardTask, type Brief, type ModelRef, type NewTask, type PendingBrief, type Run, type RunMember, type StopEndpoint, type SwapRecord,
 } from "../shared/collab";
 import { effectiveFallback } from "../shared/decision-fallbacks";
 import type { ReplacementIntent } from "../shared/item-flow";
@@ -3087,6 +3087,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         candidate: z.string().optional().describe("For a new job name in role: the candidate that does it; the role is formed on it for this session"),
         state: z.enum(["todo", "dropped"]).optional().describe("todo reopens (a done task needs feedback); dropped cancels"),
         after: z.array(z.union([z.number().int().min(1), z.string().min(1)])).optional().describe("Ids of earlier tasks it waits for, such as T2 (2 means T2)"),
+        files: z.array(z.string()).optional().describe("Replace the full file list; [] clears it"),
         feedback: z.string().optional().describe("Why it is reopened or reassigned; the next owner reads it"),
       })).optional(),
       review: z.array(z.object({
@@ -3115,6 +3116,8 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       // Tasks name the role as it is spelled where it was made.
       const roleName = (role: string) => roleSpec(resolved.ctx, role)?.name ?? role;
       const errors: string[] = [];
+      let fileUpdateFailed = false;
+      let changed = false;
       await store.mutate(run.id, (current) => {
         if (current.status !== "active") {
           errors.push("The run has closed.");
@@ -3128,14 +3131,31 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         }
         for (const { candidate: _candidate, ...change } of update ?? []) {
           const before = taskOf(state, change.id);
-          if (before?.state === "done" && change.state === "todo") {
-            const result = rejectTask(state, change.id, change.feedback ?? "", now());
-            if (result.error) errors.push(result.error);
-            else state = updateTasks(result.run, [{ ...change, state: undefined, feedback: undefined } as TaskChange], now()).run;
+          const reopeningDone = before?.state === "done" && change.state === "todo";
+          const replacingFiles = change.files !== undefined;
+          const stamp = now();
+          // Without a file replacement, the reopen still takes effect if an optional edit fails.
+          if (reopeningDone && !replacingFiles) {
+            const reopened = rejectTask(state, change.id, change.feedback ?? "", stamp);
+            if (reopened.error) {
+              errors.push(reopened.error);
+              continue;
+            }
+            state = reopened.run;
+          }
+          let result = updateTasks(state, [reopeningDone
+            ? { ...change, state: undefined, feedback: undefined }
+            : { ...change, role: change.role === undefined ? undefined : change.role && !anyone(change.role) ? roleName(change.role) : null }
+          ], stamp);
+          if (reopeningDone && replacingFiles && !result.errors.length) {
+            const reopened = rejectTask(result.run, change.id, change.feedback ?? "", stamp);
+            result = { run: reopened.run, errors: reopened.error ? [reopened.error] : [] };
+          }
+          if (result.errors.length) {
+            errors.push(...result.errors);
+            fileUpdateFailed ||= replacingFiles;
             continue;
           }
-          const result = updateTasks(state, [{ ...change, role: change.role === undefined ? undefined : change.role && !anyone(change.role) ? roleName(change.role) : null } as TaskChange], now());
-          errors.push(...result.errors);
           state = result.run;
           // A member that loses a task it is working on is told, so it stops instead of doing it twice.
           const after = taskOf(state, change.id);
@@ -3143,6 +3163,17 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             const reason = change.feedback ? ` (${change.feedback.trim()})` : "";
             const text = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text, to: [before.ownerTitle], files: [] }, now()).run;
+          } else if (replacingFiles && before?.state === "doing" && before.owner && before.ownerTitle && after) {
+            // A member that keeps its task still has the old list in its prompt, and may lose claims others can now take.
+            const added = after.files.filter((path) => !before.files.includes(path));
+            const dropped = before.files.filter((path) => !after.files.includes(path));
+            if (added.length || dropped.length) {
+              const held = new Set(state.claims.filter((claim) => claim.agentId === before.owner).map((claim) => claim.path));
+              const released = dropped.filter((path) => !held.has(path));
+              const show = (paths: readonly string[]) => paths.map((path) => path || ".").join(", ");
+              const text = `${before.id} "${before.title}": the lead changed its files. Files now (claimed for you): ${show(after.files) || "none"}.${released.length ? ` No longer claimed for you: ${show(released)}. Stop editing them unless they are inside a file or folder you still hold.` : ""}`;
+              state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text, to: [before.ownerTitle], files: [] }, now()).run;
+            }
           }
         }
         if (accept?.length) {
@@ -3166,6 +3197,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             }
           }
         }
+        changed = state !== current;
         return state;
       });
       let voteWarning: string | undefined;
@@ -3177,10 +3209,10 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
           orca().orca.log(`[conductor] ${run.id}: ${voteWarning}`);
         }
       }
-      await advance(run.id);
+      if (!fileUpdateFailed || changed) await advance(run.id);
       const latest = store.get(run.id)!;
-      return leadMail(agent.id, ok([
-        errors.length ? `Some changes were not made:\n${errors.map((error) => `- ${error}`).join("\n")}\n` : "Done.",
+      return leadMail(agent.id, (fileUpdateFailed ? fail : ok)([
+        errors.length ? `Some changes were not made:\n${errors.map((error) => `- ${error}`).join("\n")}\n${changed ? "The other changes were saved; do not send them again.\n" : ""}` : "Done.",
         ...(voteWarning ? [voteWarning] : []),
         taskBoardText(latest, leadReadsOne),
         "",

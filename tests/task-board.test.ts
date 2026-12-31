@@ -81,6 +81,11 @@ describe("usage limit transitions", () => {
     expect(unstaffedRoles(settled)).not.toContain("api");
     expect(claimPaths(settled, "u", ["src/api"], T).conflicts).toEqual([{ path: "src/api", heldBy: "api", held: "src/api/schema.ts" }]);
     expect(updateTasks(settled, [{ id: "T1", role: "ui" }], T).run).toBe(settled);
+    const blockedFiles = updateTasks(settled, [{ id: "T1", files: [] }], T);
+    expect(blockedFiles.errors).toHaveLength(1);
+    expect(blockedFiles.run).toBe(settled);
+    expect(taskOf(blockedFiles.run, "T1")).toEqual(taskOf(settled, "T1"));
+    expect(blockedFiles.run.claims).toEqual(settled.claims);
 
     const swap = swapMember(settled, "a", { outcome: "swapped", to }, T);
     expect(swap.claims).toEqual([]);
@@ -356,6 +361,46 @@ describe("sending tasks back", () => {
     run = rejectTask(run, "T1", "missing the email field", T).run;
     expect(taskOf(run, "T1")).toMatchObject({ state: "todo", owner: null, role: "api", feedback: "missing the email field", result: "previous attempt: first try" });
     expect(taskBoardText(run)).toContain("sent back: missing the email field");
+  });
+
+  it("replaces and normalizes files while preserving shared and unrelated claims", () => {
+    let run = addTasks(team(), [{ title: "Shared", role: "api", files: ["src/api/schema.ts"] }], "lead", T).run;
+    run = claimTask(run, "a", "T1", T).run;
+    run = claimTask(run, "a", "T5", T).run;
+    run = claimPaths(run, "a", ["notes.txt"], T).run;
+    const changed = updateTasks(run, [{ id: "T1", files: [" ./src/new.ts ", "src/new.ts"] }], T);
+    expect(changed.errors).toEqual([]);
+    expect(taskOf(changed.run, "T1")?.files).toEqual(["src/new.ts"]);
+    expect(changed.run.claims.map((claim) => claim.path)).toEqual(["src/api/schema.ts", "notes.txt", "src/new.ts"]);
+    const omitted = updateTasks(changed.run, [{ id: "T1", title: "Changed" }], T);
+    expect(taskOf(omitted.run, "T1")?.files).toEqual(["src/new.ts"]);
+    expect(omitted.run.claims).toEqual(changed.run.claims);
+    const cleared = updateTasks(omitted.run, [{ id: "T1", files: [] }], T);
+    expect(taskOf(cleared.run, "T1")?.files).toEqual([]);
+    expect(cleared.run.claims.map((claim) => claim.path)).toEqual(["src/api/schema.ts", "notes.txt"]);
+  });
+
+  it("keeps a folder or file that another task of the same member still needs", () => {
+    let run = addTasks(team(), [{ title: "Folder", role: "api", files: ["lib"] }, { title: "File", role: "api", files: ["lib/a.ts"] }], "lead", T).run;
+    run = claimTask(run, "a", "T5", T).run;
+    run = claimTask(run, "a", "T6", T).run;
+    const narrowed = updateTasks(run, [{ id: "T5", files: ["lib/b.ts"] }], T);
+    expect(narrowed.errors).toEqual([]);
+    expect(narrowed.run.claims.map((claim) => claim.path).sort()).toEqual(["lib/a.ts", "lib/b.ts"]);
+    const widened = updateTasks(narrowed.run, [{ id: "T5", files: ["lib"] }], T);
+    expect(widened.errors).toEqual([]);
+    expect(widened.run.claims.map((claim) => claim.path).sort()).toEqual(["lib", "lib/a.ts"]);
+  });
+
+  it("rejects a conflicting file update without partially changing the task or claims", () => {
+    let run = claimTask(team(), "a", "T1", T).run;
+    run = claimPaths(run, "u", ["src/ui"], T).run;
+    const changed = updateTasks(run, [{ id: "T1", title: "Changed", files: ["src/new.ts", "src/ui/page.ts"] }], T);
+    expect(changed.errors).toHaveLength(1);
+    expect(changed.errors[0]).toContain("src/ui/page.ts");
+    expect(changed.run).toBe(run);
+    expect(taskOf(changed.run, "T1")).toEqual(taskOf(run, "T1"));
+    expect(changed.run.claims).toEqual(run.claims);
   });
 
   it("lets the lead reassign, reopen with feedback or drop tasks", () => {

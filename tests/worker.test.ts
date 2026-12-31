@@ -4098,6 +4098,100 @@ describe("team members whose turn ends before their work does", () => {
   });
 });
 
+it("reopens a done task when an omitted-files update has an invalid dependency", async () => {
+  const at = "2026-12-08T12:00:00.000Z";
+  await store.setLead(lead("team"));
+  let run = createRun({ id: "R00000A03", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Files", now: at });
+  run = upsertMember(run, { role: "writer", agentId: "writer", title: "writer", task: "" }, at);
+  run = addTasks(run, [{ title: "Base", role: "writer" }, { title: "Write", role: "writer", after: ["T1"], files: ["src/old.ts"] }], "lead", at).run;
+  run = { ...run, tasks: run.tasks.map((task) => task.id === "T2" ? { ...task, state: "done", result: "previous result" } : task) };
+  await store.create(run);
+  const result = await shim("lead1", "tasks", { update: [{ id: "T2", state: "todo", feedback: "Retry", after: ["T9"] }] });
+  expect(result.isError).toBe(false);
+  expect(result.text).toContain("T2 can only wait for earlier tasks, not T9.");
+  expect(store.get(run.id)!.tasks.find((task) => task.id === "T2")).toMatchObject({ state: "todo", deps: ["T1"], files: ["src/old.ts"], feedback: "Retry" });
+  expect(store.get(run.id)!.claims).toEqual(run.claims);
+});
+
+it("rejects a conflicting files update on a done task without reopening it", async () => {
+  const at = "2026-12-08T12:00:00.000Z";
+  await store.setLead(lead("team"));
+  let run = createRun({ id: "R00000A02", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Files", now: at });
+  run = upsertMember(run, { role: "writer", agentId: "writer", title: "writer", task: "" }, at);
+  run = upsertMember(run, { role: "other", agentId: "other", title: "other", task: "" }, at);
+  run = addTasks(run, [{ title: "Write", role: "writer", files: ["src/old.ts"] }, { title: "Other", role: "other", files: ["src/held"] }], "lead", at).run;
+  run = completeTask(claimTask(run, "writer", "T1", at).run, "writer", "T1", "done", at).run;
+  run = claimTask(run, "other", "T2", at).run;
+  await store.create(run);
+  const result = await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo", feedback: "Retry", files: ["src/held/file.ts"] }] });
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("src/held/file.ts");
+  expect(store.get(run.id)!.tasks).toEqual(run.tasks);
+  expect(store.get(run.id)!.claims).toEqual(run.claims);
+});
+
+describe("changing the files of an existing task", () => {
+  const at = "2026-12-08T12:00:00.000Z";
+  /** T1 of the writer with src/old.ts, T2 of the other member, which holds src/held. */
+  const filesRun = async (id: string, state: "doing" | "done") => {
+    await store.setLead(lead("team"));
+    let run = createRun({ id, leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Files", now: at });
+    run = upsertMember(run, { role: "writer", agentId: "writer", title: "writer", task: "" }, at);
+    run = upsertMember(run, { role: "other", agentId: "other", title: "other", task: "" }, at);
+    run = addTasks(run, [{ title: "Write", role: "writer", files: ["src/old.ts", "src/kept.ts"] }, { title: "Other", role: "other", files: ["src/held"] }], "lead", at).run;
+    run = claimTask(run, "writer", "T1", at).run;
+    if (state === "done") run = completeTask(run, "writer", "T1", "done", at).run;
+    run = claimTask(run, "other", "T2", at).run;
+    await store.create(run);
+    return run;
+  };
+  const notes = (id: string) => store.get(id)!.posts.filter((post) => post.kind === "note" && post.text.includes("changed its files"));
+
+  it("tells the member that keeps the task which files it holds and which it lost", async () => {
+    const run = await filesRun("R00000A04", "doing");
+    const result = await shim("lead1", "tasks", { update: [{ id: "T1", files: ["src/kept.ts", "src/new.ts"] }] });
+    expect(result.isError).toBe(false);
+    expect(store.get(run.id)!.tasks[0]).toMatchObject({ state: "doing", owner: "writer", files: ["src/kept.ts", "src/new.ts"] });
+    expect(store.get(run.id)!.claims.filter((claim) => claim.agentId === "writer").map((claim) => claim.path).sort()).toEqual(["src/kept.ts", "src/new.ts"]);
+    expect(notes(run.id)).toHaveLength(1);
+    expect(notes(run.id)[0]).toMatchObject({ author: "lead", to: ["writer"] });
+    expect(notes(run.id)[0]!.text).toContain("Files now (claimed for you): src/kept.ts, src/new.ts.");
+    expect(notes(run.id)[0]!.text).toContain("No longer claimed for you: src/old.ts.");
+  });
+
+  it("sends no note when the list stays the same", async () => {
+    const run = await filesRun("R00000A05", "doing");
+    await shim("lead1", "tasks", { update: [{ id: "T1", files: ["src/kept.ts", "src/old.ts"] }] });
+    expect(notes(run.id)).toEqual([]);
+  });
+
+  it("reopens a done task with its new files and the feedback", async () => {
+    const run = await filesRun("R00000A06", "done");
+    const result = await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo", feedback: "Also change new.ts", files: ["src/new.ts"] }] });
+    expect(result.isError).toBe(false);
+    expect(store.get(run.id)!.tasks[0]).toMatchObject({ files: ["src/new.ts"], feedback: "Also change new.ts" });
+    expect(store.get(run.id)!.tasks[0]!.state).not.toBe("done");
+  });
+
+  it("keeps a done task and its files when the reopen has no feedback", async () => {
+    const run = await filesRun("R00000A07", "done");
+    const result = await shim("lead1", "tasks", { update: [{ id: "T1", state: "todo", files: ["src/new.ts"] }] });
+    expect(result.isError).toBe(true);
+    expect(result.text).not.toContain("The other changes were saved");
+    expect(store.get(run.id)!.tasks).toEqual(run.tasks);
+  });
+
+  it("says the rest of a batch was saved when one file list is refused", async () => {
+    const run = await filesRun("R00000A08", "doing");
+    const result = await shim("lead1", "tasks", { add: [{ title: "Extra", role: "writer" }], update: [{ id: "T1", files: ["src/held/file.ts"] }] });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("src/held/file.ts");
+    expect(result.text).toContain("The other changes were saved; do not send them again.");
+    expect(store.get(run.id)!.tasks.map((task) => task.title)).toEqual(["Write", "Other", "Extra"]);
+    expect(store.get(run.id)!.tasks[0]!.files).toEqual(["src/old.ts", "src/kept.ts"]);
+  });
+});
+
 describe("durable member plan votes from agent-team tasks", () => {
   const runId = "R00000A01";
   const member = "vote-writer";

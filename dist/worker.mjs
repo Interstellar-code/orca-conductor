@@ -20734,14 +20734,18 @@ function pathsOverlap(a, b) {
   const right = normalizePath(b);
   return left === "" || right === "" || left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
+function claimConflicts(run, agentId3, wanted) {
+  if (!wanted.length || !run.claims.length) return [];
+  const holders = new Set(run.members.filter((entry) => busy2(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
+  return wanted.flatMap(
+    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId3 && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
+  );
+}
 function claimPaths(run, agentId3, paths, now2) {
   const member = memberOf(run, agentId3);
   if (!member) return { run, conflicts: [] };
   const wanted = [...new Set(paths.map(normalizePath))];
-  const holders = new Set(run.members.filter((entry) => busy2(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
-  const conflicts = wanted.flatMap(
-    (path2) => run.claims.filter((claim2) => claim2.agentId !== agentId3 && holders.has(claim2.agentId) && pathsOverlap(claim2.path, path2)).map((claim2) => ({ path: path2 || ".", heldBy: claim2.role, held: claim2.path || "." }))
-  );
+  const conflicts = claimConflicts(run, agentId3, wanted);
   if (conflicts.length) return { run, conflicts };
   const own2 = new Set(run.claims.filter((claim2) => claim2.agentId === agentId3).map((claim2) => claim2.path));
   const added = wanted.filter((path2) => !own2.has(path2)).map((path2) => ({ role: member.role, agentId: agentId3, path: path2, at: now2 }));
@@ -21108,18 +21112,41 @@ function updateTasks(run, changes, now2) {
     const reassigned = change.role !== void 0 && !sameRole(change.role, task.role);
     const reopen = change.state === "todo" || reassigned && task.state === "doing";
     const owner = reopen || change.state === "dropped" ? null : task.owner;
-    const holder = task.owner && task.state === "doing" ? memberOf(next, task.owner) : void 0;
-    if (holder && holder.limit?.outcome !== "waiting" && memberLimitPending(holder) && owner === null) {
+    const oldOwner = task.state === "doing" ? task.owner : null;
+    const holder = oldOwner ? memberOf(next, oldOwner) : void 0;
+    const replacement = change.files;
+    const files = replacement === void 0 ? task.files : [...new Set(replacement.map(normalizePath))];
+    let removed2 = owner === null && replacement === void 0 ? task.files : void 0;
+    if (replacement !== void 0 && oldOwner && task.files.length) {
+      const retained = new Set(owner ? files : []);
+      for (const other of next.tasks) {
+        if (other !== task && other.state === "doing" && other.owner === oldOwner) {
+          for (const path2 of other.files) retained.add(path2);
+        }
+      }
+      removed2 = task.files.filter((path2) => !retained.has(path2));
+    }
+    if (holder && (owner === null || removed2?.length) && holder.limit?.outcome !== "waiting" && memberLimitPending(holder)) {
       errors.push(`${task.id} is still held by ${holder.title} until its turn stops.`);
       continue;
     }
-    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
+    if (replacement !== void 0) {
+      const claimed = oldOwner && owner && files.length ? claimPaths(next, oldOwner, files, now2) : void 0;
+      const conflicts = claimed?.conflicts ?? claimConflicts(next, oldOwner, files);
+      if (conflicts.length) {
+        errors.push(`${task.id}'s files are held: ${conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}.`);
+        continue;
+      }
+      if (claimed) next = claimed.run;
+    }
+    if (task.owner && removed2?.length) next = releaseClaims(next, task.owner, removed2);
     const updated = {
       ...task,
       title: change.title?.trim() || task.title,
       detail: change.detail !== void 0 ? change.detail.trim() : task.detail,
       role: change.role !== void 0 ? change.role?.trim() ? change.role.trim() : null : task.role,
       deps,
+      files,
       state: change.state ?? (reopen ? "todo" : task.state),
       ...reopen ? { verdict: void 0, acceptedAt: void 0 } : {},
       ...reopen && task.uiCheck ? reserveUiRetry(task) : {},
@@ -25677,6 +25704,7 @@ function teamRules(team) {
     "4. The run: the plugin posts the brief, puts the tasks on the board and starts a member for each role that has a ready task (a role whose tasks wait for others starts when its first task is ready; roles on the same agent and model share one member, which does the tasks of each). Members claim ready tasks, mark them done with what they changed, and take the next one. The plugin hands open tasks to idle members and starts members for roles with work. Members message each other and you through the board. After the work the plugin runs a review round: members check each other's done tasks and send back what doesn't meet the brief.",
     ...usesStart(team) ? [`   A role with a start condition gets no member and no task until its condition holds. Do not give its work to another role. The plugin starts it as soon as the roles it waits for meet the required Done or Passed result. For a condition you judge, read the board; when it holds, run \`${T.tasks} '{"startNow":["<role>"]}'\`. When you have checked a role's done tasks against the brief, run \`${T.tasks} '{"accept":["T3"]}'\`: the plugin then closes that role's idle tab and starts a new member if the role gets more work.`] : [],
     `5. Lead the run without waiting in it: after \`${T.kickoff}\`, end your turn. The plugin messages you when a plan waits for your approval, a member writes to you or needs the user, and when a round has finished; messages to you also come back in your command output. Approve plans or send them back with feedback (\`${T.tasks}\`); answer questions (\`${T.broadcast}\` to several members, \`${T.send}\` to one); add, reassign, reopen with feedback, or drop tasks (\`${T.tasks}\`); a task you took off a member, or that a member stopped on, is not handed back to that member by itself: set it todo again (or give it to a role) to hand it back; then end your turn again. \`${T.wait}\` returns at once with what has come in.`,
+    `   To change a task's files, use \`${T.tasks}\` update with \`files\` as the complete replacement list; an empty list clears it.`,
     `6. Integrate: when the plugin tells you the run has finished, read the board (\`${T.board}\`), check every acceptance criterion against the done tasks, send back tasks that miss one and end your turn until they are done again. Then report to the user what was done, how it was checked and what is left.`,
     `7. When the user accepts the result, run \`${T.close}\`. ${outcomeRule} A follow-up that changes the requirement goes through intake again.`,
     `   Exception: a worker-issued factory stage has no user to accept the result. After you have integrated and checked it (step 6), run \`${T.close}\` yourself without waiting for a reply, with the honest outcome: pass \`outcome\` and a \`note\` if any acceptance criterion is not met. The worker moves the item on from the closed run.`
@@ -42665,6 +42693,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         candidate: string2().optional().describe("For a new job name in role: the candidate that does it; the role is formed on it for this session"),
         state: _enum2(["todo", "dropped"]).optional().describe("todo reopens (a done task needs feedback); dropped cancels"),
         after: array(union([number2().int().min(1), string2().min(1)])).optional().describe("Ids of earlier tasks it waits for, such as T2 (2 means T2)"),
+        files: array(string2()).optional().describe("Replace the full file list; [] clears it"),
         feedback: string2().optional().describe("Why it is reopened or reassigned; the next owner reads it")
       })).optional(),
       review: array(object({
@@ -42691,6 +42720,8 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       if (resolved.formed.length) await store.setSessionRoles(agent.id, resolved.ctx.sessionRoles);
       const roleName = (role2) => roleSpec(resolved.ctx, role2)?.name ?? role2;
       const errors = [];
+      let fileUpdateFailed = false;
+      let changed = false;
       await store.mutate(run.id, (current) => {
         if (current.status !== "active") {
           errors.push("The run has closed.");
@@ -42704,20 +42735,45 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
         }
         for (const { candidate: _candidate, ...change } of update ?? []) {
           const before = taskOf(state, change.id);
-          if (before?.state === "done" && change.state === "todo") {
-            const result3 = rejectTask(state, change.id, change.feedback ?? "", now());
-            if (result3.error) errors.push(result3.error);
-            else state = updateTasks(result3.run, [{ ...change, state: void 0, feedback: void 0 }], now()).run;
+          const reopeningDone = before?.state === "done" && change.state === "todo";
+          const replacingFiles = change.files !== void 0;
+          const stamp = now();
+          if (reopeningDone && !replacingFiles) {
+            const reopened2 = rejectTask(state, change.id, change.feedback ?? "", stamp);
+            if (reopened2.error) {
+              errors.push(reopened2.error);
+              continue;
+            }
+            state = reopened2.run;
+          }
+          let result2 = updateTasks(state, [
+            reopeningDone ? { ...change, state: void 0, feedback: void 0 } : { ...change, role: change.role === void 0 ? void 0 : change.role && !anyone(change.role) ? roleName(change.role) : null }
+          ], stamp);
+          if (reopeningDone && replacingFiles && !result2.errors.length) {
+            const reopened2 = rejectTask(result2.run, change.id, change.feedback ?? "", stamp);
+            result2 = { run: reopened2.run, errors: reopened2.error ? [reopened2.error] : [] };
+          }
+          if (result2.errors.length) {
+            errors.push(...result2.errors);
+            fileUpdateFailed ||= replacingFiles;
             continue;
           }
-          const result2 = updateTasks(state, [{ ...change, role: change.role === void 0 ? void 0 : change.role && !anyone(change.role) ? roleName(change.role) : null }], now());
-          errors.push(...result2.errors);
           state = result2.run;
           const after = taskOf(state, change.id);
           if (before?.state === "doing" && before.owner && before.ownerTitle && after?.owner !== before.owner) {
             const reason2 = change.feedback ? ` (${change.feedback.trim()})` : "";
             const text3 = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason2}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text3, to: [before.ownerTitle], files: [] }, now()).run;
+          } else if (replacingFiles && before?.state === "doing" && before.owner && before.ownerTitle && after) {
+            const added = after.files.filter((path2) => !before.files.includes(path2));
+            const dropped = before.files.filter((path2) => !after.files.includes(path2));
+            if (added.length || dropped.length) {
+              const held = new Set(state.claims.filter((claim2) => claim2.agentId === before.owner).map((claim2) => claim2.path));
+              const released = dropped.filter((path2) => !held.has(path2));
+              const show = (paths) => paths.map((path2) => path2 || ".").join(", ");
+              const text3 = `${before.id} "${before.title}": the lead changed its files. Files now (claimed for you): ${show(after.files) || "none"}.${released.length ? ` No longer claimed for you: ${show(released)}. Stop editing them unless they are inside a file or folder you still hold.` : ""}`;
+              state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text3, to: [before.ownerTitle], files: [] }, now()).run;
+            }
           }
         }
         if (accept?.length) {
@@ -42743,6 +42799,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             }
           }
         }
+        changed = state !== current;
         return state;
       });
       let voteWarning;
@@ -42754,12 +42811,12 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
           orca().orca.log(`[conductor] ${run.id}: ${voteWarning}`);
         }
       }
-      await advance(run.id);
+      if (!fileUpdateFailed || changed) await advance(run.id);
       const latest = store.get(run.id);
-      return leadMail(agent.id, ok2([
+      return leadMail(agent.id, (fileUpdateFailed ? fail : ok2)([
         errors.length ? `Some changes were not made:
 ${errors.map((error62) => `- ${error62}`).join("\n")}
-` : "Done.",
+${changed ? "The other changes were saved; do not send them again.\n" : ""}` : "Done.",
         ...voteWarning ? [voteWarning] : [],
         taskBoardText(latest, leadReadsOne),
         "",

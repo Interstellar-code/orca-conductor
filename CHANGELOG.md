@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Changing a task's files:** a lead can now replace the file list of an existing task with `agent-team tasks` (`update` with `files`; an empty list clears it). File claims follow the new list, and a list that overlaps another working member's files is refused without changing the task. A member that is working on the task is told its new files and which ones it no longer holds ([#294](https://github.com/Interstellar-code/orca-conductor/issues/294)).
+
 ### Fixed
 - Approve, Send back and Undo no longer show a failure when the action was saved but its activity record was not written yet. The message says some records are still pending, and Conductor writes them on a later check ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
 - Owner actions in the sidebar wait up to 60 seconds for Conductor's answer, like other requests, before they say the outcome is unknown ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).

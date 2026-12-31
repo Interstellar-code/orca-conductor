@@ -586,17 +586,22 @@ export interface ClaimConflict {
   held: string;
 }
 
+function claimConflicts(run: Run, agentId: string | null, wanted: readonly string[]): ClaimConflict[] {
+  if (!wanted.length || !run.claims.length) return [];
+  const holders = new Set(run.members.filter((entry) => busy(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
+  return wanted.flatMap((path) =>
+    run.claims
+      .filter((claim) => claim.agentId !== agentId && holders.has(claim.agentId) && pathsOverlap(claim.path, path))
+      .map((claim) => ({ path: path || ".", heldBy: claim.role, held: claim.path || "." })),
+  );
+}
+
 /** Claims paths for a member; nothing is claimed when another working member holds an overlapping path. */
 export function claimPaths(run: Run, agentId: string, paths: readonly string[], now: string): { run: Run; conflicts: ClaimConflict[] } {
   const member = memberOf(run, agentId);
   if (!member) return { run, conflicts: [] };
   const wanted = [...new Set(paths.map(normalizePath))];
-  const holders = new Set(run.members.filter((entry) => busy(entry) || memberLimitPending(entry)).map((entry) => entry.agentId));
-  const conflicts = wanted.flatMap((path) =>
-    run.claims
-      .filter((claim) => claim.agentId !== agentId && holders.has(claim.agentId) && pathsOverlap(claim.path, path))
-      .map((claim) => ({ path: path || ".", heldBy: claim.role, held: claim.path || "." })),
-  );
+  const conflicts = claimConflicts(run, agentId, wanted);
   if (conflicts.length) return { run, conflicts };
   const own = new Set(run.claims.filter((claim) => claim.agentId === agentId).map((claim) => claim.path));
   const added = wanted.filter((path) => !own.has(path)).map((path) => ({ role: member.role, agentId, path, at: now }));
@@ -1058,6 +1063,8 @@ export interface TaskChange {
   state?: "todo" | "dropped";
   /** Ids of earlier tasks; a bare number is the task of that number (2 is T2). */
   after?: ReadonlyArray<string | number>;
+  /** Replaces the task's complete file list; [] clears it. */
+  files?: readonly string[];
   /** Why it is reopened; reopening a done task with feedback sends it back to its role. */
   feedback?: string;
 }
@@ -1091,18 +1098,41 @@ export function updateTasks(run: Run, changes: readonly TaskChange[], now: strin
     const reassigned = change.role !== undefined && !sameRole(change.role, task.role);
     const reopen = change.state === "todo" || (reassigned && task.state === "doing");
     const owner = reopen || change.state === "dropped" ? null : task.owner;
-    const holder = task.owner && task.state === "doing" ? memberOf(next, task.owner) : undefined;
-    if (holder && holder.limit?.outcome !== "waiting" && memberLimitPending(holder) && owner === null) {
+    const oldOwner = task.state === "doing" ? task.owner : null;
+    const holder = oldOwner ? memberOf(next, oldOwner) : undefined;
+    const replacement = change.files;
+    const files = replacement === undefined ? task.files : [...new Set(replacement.map(normalizePath))];
+    let removed = owner === null && replacement === undefined ? task.files : undefined;
+    if (replacement !== undefined && oldOwner && task.files.length) {
+      const retained = new Set(owner ? files : []);
+      for (const other of next.tasks) {
+        if (other !== task && other.state === "doing" && other.owner === oldOwner) {
+          for (const path of other.files) retained.add(path);
+        }
+      }
+      removed = task.files.filter((path) => !retained.has(path));
+    }
+    if (holder && (owner === null || removed?.length) && holder.limit?.outcome !== "waiting" && memberLimitPending(holder)) {
       errors.push(`${task.id} is still held by ${holder.title} until its turn stops.`);
       continue;
     }
-    if (task.owner && owner === null && task.files.length) next = releaseClaims(next, task.owner, task.files);
+    if (replacement !== undefined) {
+      const claimed = oldOwner && owner && files.length ? claimPaths(next, oldOwner, files, now) : undefined;
+      const conflicts = claimed?.conflicts ?? claimConflicts(next, oldOwner, files);
+      if (conflicts.length) {
+        errors.push(`${task.id}'s files are held: ${conflicts.map((conflict) => `${conflict.path} by ${conflict.heldBy}`).join("; ")}.`);
+        continue;
+      }
+      if (claimed) next = claimed.run;
+    }
+    if (task.owner && removed?.length) next = releaseClaims(next, task.owner, removed);
     const updated: BoardTask = {
       ...task,
       title: change.title?.trim() || task.title,
       detail: change.detail !== undefined ? change.detail.trim() : task.detail,
       role: change.role !== undefined ? (change.role?.trim() ? change.role.trim() : null) : task.role,
       deps,
+      files,
       state: change.state ?? (reopen ? "todo" : task.state),
       ...(reopen ? { verdict: undefined, acceptedAt: undefined } : {}),
       ...(reopen && task.uiCheck ? reserveUiRetry(task) : {}),
