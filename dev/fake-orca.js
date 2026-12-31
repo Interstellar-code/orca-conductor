@@ -235,6 +235,7 @@
     "kickoff-failed": { ...spentGrant, kickoffStatus: "failed" },
     "kickoff-pending": { ...spentGrant, kickoffStatus: "pending" },
     undone: { ...approvalFixtures.grant, status: "revoked", state: "revoked" },
+    "other-workspace": { ...approvalFixtures.grant, scope: { ...approvalFixtures.grant.scope, workspaceId: "another-workspace" } },
   })[approval] ?? null : null;
   // Detached from panel mounts: this namespace models one synthetic worker lifetime.
   const pendingRequests = new Map();
@@ -1166,6 +1167,7 @@
           const { plan } = approvalFixtures.pendingBrief;
           if (name === "api.approvalFor") {
             if (!grant || input.planPath !== grant.scope.planPath || input.phase !== grant.scope.phase || input.projectId !== grant.scope.repo) return null;
+            if (grant.scope.workspaceId && input.workspaceId && grant.scope.workspaceId !== input.workspaceId) return null;
             return grant?.state === "granted" && Date.parse(grant.expiresAt) <= Date.now() ? { ...grant, state: "expired" } : grant;
           }
           if (name === "api.grantApproval") {

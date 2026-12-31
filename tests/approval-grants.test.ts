@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkTeam } from "../src/shared/team";
-import type { GrantRequestView } from "../src/shared/views";
+import type { GrantRequestView, ProjectSelector } from "../src/shared/views";
 import type { OrcaAdapter } from "../src/worker/adapter";
 import { createApi } from "../src/worker/api";
 import { approvalWorkspace, CONDUCTOR_PANEL_CONTRIBUTION_ID, createOwnerRegistry, pendingBriefRevision, type OwnerRegistry } from "../src/worker/approval-grants";
 import { ApprovalService } from "../src/worker/approvals";
+import type { FactoryProject } from "../src/worker/factory-root";
 import { lockoutFile } from "../src/worker/owner-lockout";
 import { EventLog } from "../src/worker/event-log";
 import { Store, type LeadSession } from "../src/worker/store";
@@ -58,6 +59,7 @@ const digest = (plan: string) => `sha256:${createHash("sha256").update(plan).dig
 const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
 const changed = vi.fn();
 const notify = vi.fn(async () => true);
+const lookup = vi.fn(async ({ projectId = "repo" }: ProjectSelector): Promise<FactoryProject> => ({ ok: true, projectId, root: workspace }));
 const log = vi.fn<(message: string) => void>();
 const ownerUser = vi.fn(() => "owner");
 const sendBackCard = vi.fn(async () => ({}));
@@ -90,7 +92,7 @@ beforeEach(async () => {
   });
   registry = createOwnerRegistry({
     approvals, store, notify, changed, ownerUser, log,
-    workspace: async ({ projectId = "repo" }) => ({ ok: true, projectId, root: workspace }),
+    workspace: lookup,
     resolveTeam: async () => ({ team, source: { kind: "file", file: "build.team.json" } }),
     actions: { sendBackCard: { execute: sendBackCard }, returnToFactory: { execute: returnToFactory, panelOnly: true } },
     verifyBoard: (context, projectId) => context === board && projectId === "repo",
@@ -264,6 +266,18 @@ describe("owner panel boundary", () => {
     expect(await approvals.readApprovalRecords()).toEqual([]);
     await store.patchLead("lead", { workspaceId: "tree-a" });
     await expect(panel("grantApproval", { ...input, phase: null })).resolves.toMatchObject({ ok: true, record: { scope: { phase: null, workspaceId: "tree-a" } } });
+  });
+
+  it("binds a lead without a saved workspace to the one Orca lists at its path", async () => {
+    const plan = { template: "conductor-plan v1", path: planPath, digest: digest(text), phase: null, phases: null, source: "start-plan",
+      labels: [1], entry: null, review: "not-required" } as const;
+    const brief = { brief: { title: "Plan", goal: "Build", requirements: [], acceptance: [], constraints: [], outOfScope: [] },
+      roles: [], tasks: [], rounds: 1, reason: "", planApproval: false, seq: 1, at: startedAt, plan: { ...plan, labels: [1] } };
+    await store.setLead({ terminalId: "lead", workspaceId: null, path: workspace, projectId: "repo", projectName: "Repo",
+      source: { kind: "inline" }, team, mode: null, locked: null, roles: [], brief, agentSessionId: null, createdAt: startedAt, endedAt: null });
+    lookup.mockResolvedValueOnce({ ok: true, projectId: "repo", root: workspace, workspaceId: "tree-a" });
+    await expect(panel("grantApproval", { terminalId: "lead", planPath, phase: null, projectId: "repo", expectedDigest: plan.digest }))
+      .resolves.toMatchObject({ ok: true, record: { scope: { workspaceId: "tree-a" } } });
   });
 
   it("shows a bound approval only in its own workspace, and an unbound one everywhere", async () => {

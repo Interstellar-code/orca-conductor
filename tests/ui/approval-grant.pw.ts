@@ -52,6 +52,17 @@ for (const [scenario, copy] of [
   });
 }
 
+test("an approval bound to another workspace does not hide this lead's own Approve plan", async ({ page }) => {
+  await open(page, "other-workspace");
+  const card = page.getByRole("region", { name: "Plan approval" });
+  const approve = card.getByRole("button", { name: "Approve plan", exact: true });
+  await expect(approve).toBeEnabled();
+  await expect(card.getByRole("status")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await approve.click();
+  await expect(card.getByText("Approved for sha256:ab12cd34 · expires 14:02")).toBeVisible();
+});
+
 for (const [status, copy] of [
   ["failed", "Approval spent; no run start was confirmed. Approve again to retry."],
   ["pending", "Approval spent; run start is pending recovery. Restart Conductor to retry recovery."],
