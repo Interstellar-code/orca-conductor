@@ -37,7 +37,7 @@ import { createDecisionEffects } from "../src/worker/decision-effects";
 import { resolvePoint } from "../src/shared/jev";
 import { roleGate } from "../src/shared/role-start";
 import { quietNow } from "../src/worker/start-hold";
-import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
+import { isOwnerMessage, lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { conductorStateRoot, dataDir, workItemFile } from "../src/shared/paths";
 import { createJev, JEV_OWNER_SCHEMAS } from "../src/worker/jev";
 import { createKeychain, type KeychainRunner } from "../src/worker/keychain";
@@ -4181,7 +4181,7 @@ describe("agent-team ask-owner (#296)", () => {
       say("Build the toggle", -60_000);
       await ask("May we?");
       for (const text of ["[conductor] Run R1 needs you.", "──── From: writer (term_writer) ────\nDone", "/compact", "<command-name>/compact</command-name>", "[Request interrupted by user]",
-        "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_abc`.", "You have 2 orchestration messages. Run `orca orchestration check --run run_1 --terminal term_abc`.", "Please carry out this task from my Orca coordinator.", "=== TASK ===\nDo it"]) say(text, 60_000);
+        "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_abc`.", "You have 2 orchestration messages. Run `orca orchestration check --run run_1 --terminal term_abc`.", "Please carry out this task from my Orca coordinator.", "=== TASK ===\nDo it", '<pasted_content id="1">\n[conductor] Run R1 needs you.\n</pasted_content>']) say(text, 60_000);
       say([{ type: "tool_result", content: "ok" }], 60_000);
       expect(await closeAnsweredQuestion("lead1")).toBe(false);
       expect(store.ownerQuestion("lead1")?.text).toBe("May we?");
@@ -4192,6 +4192,11 @@ describe("agent-team ask-owner (#296)", () => {
       vi.unstubAllEnvs();
       rmSync(config, { recursive: true, force: true });
     }
+  });
+
+  it("takes a pasted answer as the owner's", () => {
+    expect(isOwnerMessage('<pasted_content id="1">\nYes, both files\n</pasted_content>')).toBe(true);
+    expect(isOwnerMessage("<system-reminder>note</system-reminder>")).toBe(false);
   });
 
   it.each([["human", true], ["task-notification", false], ["peer", false]] as const)("reads a prompt queued while the lead worked, from %s", async (kind, answers) => {

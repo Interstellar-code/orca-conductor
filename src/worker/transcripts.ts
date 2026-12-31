@@ -242,8 +242,9 @@ export function isOrcaMail(text: string): boolean {
  * a note the agent's own program writes as the user (tags, an interruption, the summary after compacting).
  */
 export function isOwnerMessage(text: string): boolean {
-  const words = ownerWords(text).trim();
-  return words !== "" && !isOrcaMail(text) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
+  // Claude wraps what a person pastes in a tag; what is inside is judged like typed text.
+  const words = ownerWords(text).trim().replace(/^<pasted_content\b[^>]*>\s*/, "");
+  return words !== "" && !isOrcaMail(text) && !isOrcaMail(words) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
 }
 
 /** Notes Orca puts in front of the owner's own words in the same message: a bot chat's Needs-you items, when it was sent. */

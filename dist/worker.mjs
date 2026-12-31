@@ -39887,8 +39887,8 @@ function isOrcaMail(text3) {
   return header.test(text3.trim()) || header.test(ownerWords(text3).trim());
 }
 function isOwnerMessage(text3) {
-  const words = ownerWords(text3).trim();
-  return words !== "" && !isOrcaMail(text3) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
+  const words = ownerWords(text3).trim().replace(/^<pasted_content\b[^>]*>\s*/, "");
+  return words !== "" && !isOrcaMail(text3) && !isOrcaMail(words) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
 }
 var OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
 function ownerWords(text3) {
