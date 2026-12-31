@@ -9,8 +9,13 @@ const id = z.string().min(1);
 const timestamp = z.iso.datetime({ offset: true });
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const visit = { itemId: id, blockId: id, visitAt: timestamp };
-/** `entry` picks the base commit of a later phase. Records written before 0.9.4 have none and match only a plan without one. */
-const planScopeSchema = z.strictObject({ repo: id, planPath: id, phase: z.number().int().positive().nullable(), entry: id.nullable().optional() });
+/**
+ * `entry` picks the base commit of a later phase. Records written before 0.9.4 have none and match only a plan without one.
+ * `workspaceId` is the workspace of the lead that asked. A record without one (no lead named, or a factory gate) starts from any workspace of the project.
+ */
+const planScopeSchema = z.strictObject({
+  repo: id, planPath: id, phase: z.number().int().positive().nullable(), entry: id.nullable().optional(), workspaceId: id.optional(),
+});
 const gateScopeSchema = z.strictObject({ repo: id, ...visit });
 const briefScopeSchema = z.strictObject({ repo: id, itemId: id.optional() });
 const principalSchema = z.strictObject({ type: z.literal("owner"), via: z.enum(["panel", "cli"]), osUser: id });

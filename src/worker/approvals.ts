@@ -109,6 +109,7 @@ interface Transaction {
 }
 
 const reopened = "The gate was reopened after you approved it. Approve again.";
+const otherWorkspace = "The approval is for a lead in another workspace. Ask the owner to approve this lead's plan.";
 const knownOwner = (principal: ApprovalPrincipal) => principal?.type === "owner"
   && (principal.via === "panel" || principal.via === "cli") && typeof principal.osUser === "string" && principal.osUser !== "";
 const rowKey = ({ operationId, ordinal }: AuditRow) => `approval:${operationId}:${ordinal}`;
@@ -234,6 +235,9 @@ export class ApprovalService {
       const plan = input.run.plan;
       if (record.kind !== "plan" || !plan || record.scope.repo !== input.repo || record.scope.planPath !== plan.path
         || record.scope.phase !== plan.phase || (record.scope.entry ?? null) !== (plan.entry ?? null) || !sameVisit(record.factoryGrant, input.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (record.scope.workspaceId !== undefined && record.scope.workspaceId !== input.run.workspaceId) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", otherWorkspace);
+      }
       if (record.factoryGrant) await this.requireVisit(input.repo, record.factoryGrant);
       if (record.planDigest !== plan.digest || record.planDigest !== await this.freshPlan(input.workspaceRoot, plan.path)) {
         throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");

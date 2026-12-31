@@ -166,6 +166,23 @@ describe("approval-bound kickoff", () => {
     expect(store.allRuns()).toHaveLength(1);
   });
 
+  it("refuses a second lead with the same plan in another workspace, then starts the lead that asked", async () => {
+    const grant = await service.grantPlanApproval({ principal, scope: { repo, planPath, phase: null, workspaceId },
+      planDigest: provenance.digest, workspaceRoot: workspace });
+    await store.setLead({ ...store.lead(terminalId)!, terminalId: "other-lead", workspaceId: "other-workspace" });
+    // The caller's own claim about its workspace is not trusted: the saved lead decides.
+    const refused = await kickoff({ approvalId: grant.id }, "other-lead");
+    expect(refused).toMatchObject(failure("APPROVAL_SCOPE_MISMATCH"));
+    expect(refused.text).toContain("another workspace");
+    expect(store.allRuns()).toEqual([]);
+    expect(store.pendingBrief("other-lead")).toBeTruthy();
+    const { events } = await new EventLog(namespace, { stateRoot: root }).list();
+    expect(events.filter(({ action }) => action === "approval-refused")).toMatchObject([{ data: { code: "APPROVAL_SCOPE_MISMATCH" } }]);
+
+    await expect(kickoff({ approvalId: grant.id })).resolves.toMatchObject({ isError: false });
+    expect(store.allRuns()).toMatchObject([{ approvalId: grant.id, leadAgentId: terminalId, workspaceId }]);
+  });
+
   it("audits an unreadable approval without a pending brief or a trusted record scope", async () => {
     const grant = await planGrant();
     await store.setPendingBrief(terminalId, null);

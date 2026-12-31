@@ -56,11 +56,11 @@ afterEach(async () => {
 const plan = () => approvals.grantPlanApproval({ principal, scope, planDigest: digest, workspaceRoot: root });
 const rows = async () => (await events.list({ scope: { allProjects: true } })).events;
 const recordFile = (id: string) => join(dir, "approvals", `${id}.json`);
-const kickoff = (approvalId: string, patch: { repo?: string; phase?: number; path?: string; entry?: string } = {}) => ({
+const kickoff = (approvalId: string, patch: { repo?: string; phase?: number; path?: string; entry?: string; workspaceId?: string } = {}) => ({
   approvalId,
   repo: patch.repo ?? scope.repo,
   workspaceRoot: root,
-  run: createRun({ id: "R00000001", leadAgentId: "lead", workspaceId: "worktree", mode: "team", title: "Build", now, plan: {
+  run: createRun({ id: "R00000001", leadAgentId: "lead", workspaceId: patch.workspaceId ?? "worktree", mode: "team", title: "Build", now, plan: {
     template: "conductor-plan v1", path: patch.path ?? scope.planPath, digest, phase: patch.phase ?? scope.phase,
     phases: 2, source: "start-plan", labels: [1], entry: patch.entry ?? null, review: "not-required",
   } }),
@@ -262,6 +262,19 @@ describe("approval transitions", () => {
       await expect(service().recover()).resolves.toBeUndefined();
       expect(await files()).toEqual(kept);
     });
+  });
+
+  it("refuses a workspace-bound plan from another workspace and leaves it for the one that asked", async () => {
+    const bound = await approvals.grantPlanApproval({ principal, scope: { ...scope, workspaceId: "worktree" }, planDigest: digest, workspaceRoot: root });
+    const elsewhere = () => approvals.consumePlanApproval(kickoff(bound.id, { workspaceId: "other-worktree" }));
+    await expect(elsewhere()).rejects.toMatchObject({ code: "APPROVAL_SCOPE_MISMATCH", message: expect.stringContaining("another workspace") });
+    expect((await approvals.readApprovalRecords())[0]).toMatchObject({ status: "granted", scope: { workspaceId: "worktree" } });
+    // The binding is signed and survives a restart.
+    approvals = service();
+    await expect(elsewhere()).rejects.toMatchObject(refused("APPROVAL_SCOPE_MISMATCH"));
+    await expect(approvals.consumePlanApproval(kickoff(bound.id))).resolves.toMatchObject({ status: "used" });
+    const unbound = await plan();
+    await expect(approvals.consumePlanApproval(kickoff(unbound.id, { workspaceId: "other-worktree" }))).resolves.toMatchObject({ status: "used" });
   });
 
   it("binds the entry reference, and a record without one matches only a plan without one", async () => {

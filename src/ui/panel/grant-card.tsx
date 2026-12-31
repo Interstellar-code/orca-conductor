@@ -51,11 +51,11 @@ export function PlanApproval({ lead, plan, canApprove, ownerControls }: { lead: 
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const lastRead = useRef(0);
-  const { terminalId, path, projectId } = lead;
+  const { terminalId, path, projectId, workspaceId } = lead;
   const { path: planPath, phase, digest } = plan;
   const read = useCallback(() => {
     const id = ++lastRead.current;
-    return call("approvalFor", { planPath, phase, workspacePath: path, projectId: projectId ?? undefined }).then((view) => {
+    return call("approvalFor", { planPath, phase, workspacePath: path, workspaceId: workspaceId ?? undefined, projectId: projectId ?? undefined }).then((view) => {
       if (id !== lastRead.current) return;
       setRecord(view?.kind === "plan" ? view : null);
       setReadStatus("ready");
@@ -64,7 +64,7 @@ export function PlanApproval({ lead, plan, canApprove, ownerControls }: { lead: 
       setRecord(null);
       setReadStatus("error");
     });
-  }, [planPath, phase, path, projectId]);
+  }, [planPath, phase, path, projectId, workspaceId]);
   useEffect(() => {
     const unsub = onSidebarChanged(read);
     void read();

@@ -1026,14 +1026,14 @@ export function createApi(deps: ApiDeps) {
     }
   }
 
-  async function approvalRecords(selector: ApprovalSelector = {}, matches?: (record: ApprovalRecord) => boolean): Promise<ApprovalView[]> {
+  async function approvalRecords(selector: ApprovalSelector = {}, matches?: (record: ApprovalRecord, workspaceId?: string) => boolean): Promise<ApprovalView[]> {
     const { allProjects, projectId, workspacePath } = selector;
     if (allProjects !== undefined && typeof allProjects !== "boolean") throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (allProjects && (projectId !== undefined || workspacePath !== undefined)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
     if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
     const project = allProjects ? null : await approvalWorkspace(adapter, { projectId, workspacePath });
     const records = (await deps.approvals.readApprovalRecords(true)).filter((record) =>
-      (!project || record.scope.repo === project.projectId) && (!matches || matches(record)),
+      (!project || record.scope.repo === project.projectId) && (!matches || matches(record, project?.workspaceId)),
     );
     const roots = new Map<string, Promise<string>>();
     const now = Date.now();
@@ -1399,8 +1399,10 @@ export function createApi(deps: ApiDeps) {
     approvalRecords: (selector: ApprovalSelector = {}) => approvalRecords(selector),
     approvalFor: async (input: ApprovalLookup): Promise<ApprovalView | null> => {
       if (!input || input.allProjects) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      const records = await approvalRecords(input, (record) => "planPath" in input
+      const usableFrom = (bound: string | undefined, workspaceId: string | undefined) => !bound || !workspaceId || bound === workspaceId;
+      const records = await approvalRecords(input, (record, found) => "planPath" in input
         ? record.kind === "plan" && record.scope.planPath === input.planPath && record.scope.phase === input.phase
+          && usableFrom(record.scope.workspaceId, input.workspaceId ?? found)
         : record.kind === "gate" && record.scope.itemId === input.itemId && record.scope.blockId === input.blockId && record.scope.visitAt === input.visitAt);
       return records[0] ?? null;
     },
