@@ -12,6 +12,10 @@ See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.1
 
 - **Plan approvals belong to one workspace:** approving a lead's plan in the panel now ties the approval to that lead's workspace. A lead in another workspace of the same project is refused, even with the same plan, and its card asks for its own approval. Approvals given with `orca-conductor approve` name no lead and still work from any workspace of the project, as do approvals given before this change. Going back to 0.15.12 or older after such an approval exists, even a used or withdrawn one, stops those versions from listing approvals or recovering unfinished ones; restore a copy of the Conductor state taken before the update ([#121](https://github.com/Interstellar-code/orca-conductor/issues/121)).
 
+### Fixed
+
+- Retry, Take over, Answer, Route and Confirm brief no longer show a failure when the action was saved but some follow-up work was not finished. The message says if work is still pending, and Conductor finishes it later. Take over now also closes the old run and terminals in that case, and an answer is no longer forgotten while its activity record is late ([#350](https://github.com/Interstellar-code/orca-conductor/issues/350)).
+
 ## [0.15.12] - 2026-12-31
 ### Added
 

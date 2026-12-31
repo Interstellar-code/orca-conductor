@@ -35270,11 +35270,19 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         break;
       }
       case "answer": {
+        const saved = ({ action: action2, data }) => action2 === "decided" && data?.operationId === operationId && data.answer === input4.answer;
         let before;
         let found = false;
-        do {
+        for await (const { itemId, entry } of items.pendingFlowEvents()) {
+          if (itemId === input4.itemId && saved(entry.event)) {
+            at3 = entry.at;
+            found = true;
+            break;
+          }
+        }
+        if (!found) do {
           const page = await events.list({ itemId: input4.itemId, scope: { projectId: input4.projectId }, kind: ["decision"], before, limit: 200 });
-          const event = page.events.find(({ action: action2, data }) => action2 === "decided" && data?.operationId === operationId && data.answer === input4.answer);
+          const event = page.events.find(saved);
           if (event) {
             at3 = event.at;
             found = true;
@@ -35336,12 +35344,15 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure9 };
       });
-      await journal.mirror(result2.entry);
-      if (result2.failure) return approvalFailure(result2.failure);
-      if (result2.routeFailure) return { ok: false, error: "unsupported", message: result2.routeFailure };
       const last2 = result2.entry.record.last;
-      if (input4.name !== "take-over") return { ok: true, message: last2.message, last: last2 };
-      const cleanupFailures = await cleanupTakeOver(input4.itemId);
+      const report = (error62) => log?.(`${last2.message} (${operationId}), but its follow-up did not finish: ${String(error62)}`);
+      await journal.mirror(result2.entry).catch(report);
+      if (result2.failure !== void 0) report(result2.failure);
+      if (result2.routeFailure) return { ok: false, error: "unsupported", message: result2.routeFailure };
+      if (input4.name !== "take-over") {
+        return { ok: true, message: result2.failure === void 0 ? last2.message : `${last2.message}; some follow-up work is still pending`, last: last2 };
+      }
+      const cleanupFailures = await cleanupTakeOver(input4.itemId).catch((error62) => [`Cleanup: ${String(error62)}`]);
       await engine.recover().catch((error62) => {
         cleanupFailures.push(`Owner audit: ${String(error62)}`);
       });
@@ -37350,7 +37361,9 @@ ${prepared.detail}`,
       }
       return tx.commit(operationId, this.briefRecord(payload, at3, operationId));
     });
-    await queue.journal.mirror(entry);
+    await queue.journal.mirror(entry).catch((error62) => {
+      this.deps.log?.(`Brief confirmed (${operationId}), but the last-action copy was not written: ${String(error62)}`);
+    });
     const lead = saved ?? this.deps.store.lead(terminalId);
     let audited = true;
     if (lead) await this.auditBrief(lead).catch(() => {

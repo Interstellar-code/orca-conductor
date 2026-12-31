@@ -406,6 +406,22 @@ describe("approval reads and owner confirmation", () => {
     }
   });
 
+  it("reports a saved brief confirmation even when the last-action copy cannot be written (#350)", async () => {
+    const source = sources();
+    const { registry, confirm, notify } = ownerRegistry(source);
+    try {
+      await pendingBrief();
+      const [card] = (await source.api.approvals({ projectId })).cards;
+      vi.spyOn(source.journal, "mirror").mockRejectedValueOnce(new Error("ENOSPC"));
+      expect(await confirm({ projectId, cardId: card.id, revision: card.revision })).toMatchObject({ ok: true, briefConfirmation: { saved: true } });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(store.lead("lead1")?.brief?.confirmedBy).toBe("panel");
+    } finally {
+      registry.dispose();
+      source.host.mockRestore();
+    }
+  });
+
   it("attributes a verified terminal brief confirmation to the CLI", async () => {
     const source = sources();
     const { registry, notify, handlers } = ownerRegistry(source);
