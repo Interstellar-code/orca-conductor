@@ -36,9 +36,13 @@ export interface ClientDeps {
   digest?: Pick<DigestService, "command">;
   lastReply(terminalId: string): Promise<string | null>;
   send(terminalId: string, text: string): Promise<boolean>;
+  /** The owner's message reached the lead: its open question is answered. */
+  answered?(terminalId: string, questionId: string): Promise<void>;
   state(terminalId: string): string | null;
   /** Orca's workspaces (worktrees and folders), to find the project of a worktree outside the project's folder. */
   workspaces(): Promise<{ path: string; projectId?: string | null }[]>;
+  /** Closes the lead's open question when the owner answered it in the lead's own terminal or chat; true when it did. */
+  typedAnswer?(terminalId: string): Promise<boolean>;
   sleep?(ms: number): Promise<void>;
   now?(): number;
 }
@@ -395,6 +399,7 @@ function sessionLines(lead: LeadView): string[] {
     run ? `  run ${run.id}: ${run.title} · ${run.mode} · ${run.status} · round ${run.round}/${run.rounds}` : "  no run yet",
     lead.pendingBrief?.factory ? `  a factory brief is recorded; the factory starts the team itself: ${lead.pendingBrief.brief.title}`
       : lead.pendingBrief && !lead.pendingBrief.confirmed ? `  a brief waits for confirmation: ${lead.pendingBrief.brief.title}` : null,
+    lead.ownerQuestion ? `  the lead asks you: ${lead.ownerQuestion.text.replace(/\n/g, "\n    ")}` : null,
   ].filter((line): line is string => !!line);
 }
 
@@ -680,6 +685,10 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const leads = async () => (await api.state()).leads;
   const lead = async (given: string | undefined) => pickLead(await leads(), given);
 
+  /** The session without a question the owner answered in the lead's own terminal or chat. */
+  const settled = async (view: LeadView): Promise<LeadView> =>
+    view.ownerQuestion && await deps.typedAnswer?.(view.terminalId).catch(() => false) ? { ...view, ownerQuestion: undefined } : view;
+
   /** Waits until the lead stops working: it replied, a brief waits, or it is blocked; or the time runs out. */
   const waitFor = async (terminalId: string, seconds: number) => {
     const deadline = now() + seconds * 1000;
@@ -687,8 +696,9 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     let sawWork = false;
     let idleSince: number | null = null;
     for (;;) {
-      const view = await api.session({ terminalId });
-      if (!view) return fail(`The session ${terminalId} is gone.`);
+      const session = await api.session({ terminalId });
+      if (!session) return fail(`The session ${terminalId} is gone.`);
+      const view = await settled(session);
       const state = deps.state(terminalId) ?? view.state;
       const leadWorking = state === "working";
       // The lead doesn't wait for its members: it ends its turn while they work and is woken when they report. So the
@@ -710,6 +720,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const outcome =
         view.ended ? "ended"
         : state === "blocked" ? "blocked"
+        // A question stops the wait at once, also while the lead or its members still work.
+        : view.ownerQuestion ? "question"
         : membersBlocked.length ? "member"
         : briefWaits && !working ? "brief"
         // An agent reports idle while it starts: idle counts once it worked, or after a while without working.
@@ -721,6 +733,7 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
         const head = {
           ended: "The session has ended.",
           blocked: "The lead is waiting for a permission in Orca: allow or deny it there, then wait again.",
+          question: `The lead asks you a question: answer it with \`${CLIENT_BIN} say ${terminalId} <answer>\`, then wait again.`,
           member: `A member waits for a person in Orca (a permission prompt in its terminal or chat): ${membersBlocked.map((member) => member.title).join(", ")}. Answer it there, then wait again.`,
           brief: "The lead recorded a brief and waits for confirmation: `confirm` it, or `say` what to change.",
           replied: "The lead finished its turn.",
@@ -1011,7 +1024,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const found = await lead(words[0]);
       if (typeof found === "string") return fail(found);
       const reply = await deps.lastReply(found.terminalId).catch(() => null);
-      return ok(statusLines(found, reply), { session: found, lastReply: reply });
+      const session = await settled(found);
+      return ok(statusLines(session, reply), { session, lastReply: reply });
     }
 
     case "wait": {
@@ -1029,6 +1043,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       if (!message) return fail(`Usage: ${CLIENT_BIN} say <lead> <message>`);
       if (found.ended) return fail("That session has ended.");
       const sent = await deps.send(found.terminalId, message);
+      // The answer arrived; a failed save only leaves the question open, and must not look like a failed send.
+      if (sent && found.ownerQuestion) await deps.answered?.(found.terminalId, found.ownerQuestion.id).catch(() => undefined);
       return sent ? ok([`Sent to ${found.terminalId}. \`${CLIENT_BIN} wait ${found.terminalId}\` waits for its answer.`], { sent: true }) : fail("Orca did not take the message: the lead's terminal may be gone.");
     }
 

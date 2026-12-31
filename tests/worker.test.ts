@@ -21,7 +21,7 @@ import { createEngine, createStageObserver } from "../src/worker/engine";
 import { StageRunner } from "../src/worker/stage-runner";
 import * as factorySettingsModule from "../src/worker/factory-settings";
 import { createBoardOwner } from "../src/worker/board-owner";
-import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy } from "../src/worker/collab";
+import { closeAnsweredQuestion, advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy } from "../src/worker/collab";
 import * as collaborationModule from "../src/worker/collab";
 import { LAUNCH_MARKER, onAgentLaunch, onAgentPrompt, parseDirective, shellQuote, shellTokens, shellWords, type HookDeps } from "../src/worker/hooks";
 import activateWorker, { deactivate as deactivateWorker } from "../src/worker/main";
@@ -37,7 +37,7 @@ import { createDecisionEffects } from "../src/worker/decision-effects";
 import { resolvePoint } from "../src/shared/jev";
 import { roleGate } from "../src/shared/role-start";
 import { quietNow } from "../src/worker/start-hold";
-import { lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
+import { isOwnerMessage, lastReplyFromScreen, typedAfter } from "../src/worker/transcripts";
 import { conductorStateRoot, dataDir, workItemFile } from "../src/shared/paths";
 import { createJev, JEV_OWNER_SCHEMAS } from "../src/worker/jev";
 import { createKeychain, type KeychainRunner } from "../src/worker/keychain";
@@ -4128,6 +4128,132 @@ it("rejects a conflicting files update on a done task without reopening it", asy
   expect(result.text).toContain("src/held/file.ts");
   expect(store.get(run.id)!.tasks).toEqual(run.tasks);
   expect(store.get(run.id)!.claims).toEqual(run.claims);
+});
+
+describe("agent-team ask-owner (#296)", () => {
+  const ask = (question: string) => shim("lead1", "ask-owner", { question });
+
+  it("stores the lead's question, shows it in the session view and closes it once answered", async () => {
+    await store.setLead(lead("team"));
+    const dir = mkdtempSync(join(tmpdir(), "ask-owner-"));
+    const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toBeUndefined();
+    expect(await ask("  May we change types.ts?  ")).toMatchObject({ isError: false, text: expect.stringContaining("end your turn") });
+    const open = store.lead("lead1")!.ownerQuestion!;
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toMatchObject({ id: open.id, text: "May we change types.ts?" });
+    await store.clearOwnerQuestion("lead1", "another");
+    expect(store.lead("lead1")!.ownerQuestion).toEqual(open);
+    await store.clearOwnerQuestion("lead1", open.id);
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("replaces an open question, and withdraws one", async () => {
+    await store.setLead(lead("team"));
+    await ask("First?");
+    expect((await ask("Second?")).text).toContain('This replaces your open question: "First?"');
+    expect(store.lead("lead1")!.ownerQuestion?.text).toBe("Second?");
+    expect((await shim("lead1", "ask-owner", { answered: true })).text).toContain("The question is closed.");
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+    for (const input of [{}, { question: "  " }, { question: "Both?", answered: true }]) expect((await shim("lead1", "ask-owner", input)).isError).toBe(true);
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+  });
+
+  it("refuses a member and points it to its lead", async () => {
+    await store.setLead(lead("team"));
+    await store.setMember({ terminalId: "term_writer", leadTerminalId: "lead1", role: "writer", agent: "claude", title: "writer", createdAt: new Date().toISOString() });
+    expect(await shim("term_writer", "ask-owner", { question: "May I?" })).toMatchObject({ isError: true, text: expect.stringContaining("Only the lead can ask the owner") });
+    expect(store.lead("lead1")!.ownerQuestion).toBeUndefined();
+  });
+
+  it("closes the question once the owner's words are in the lead's Claude transcript", async () => {
+    const config = mkdtempSync(join(tmpdir(), "ask-owner-claude-"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    try {
+      await store.setLead({ ...lead("team"), agentSessionId: "s1" });
+      const project = join(config, "projects", store.lead("lead1")!.path.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(project, { recursive: true });
+      const lines: string[] = [];
+      const say = (content: unknown, offset: number) => {
+        lines.push(JSON.stringify({ type: "user", message: { role: "user", content }, timestamp: new Date(Date.now() + offset).toISOString() }));
+        writeFileSync(join(project, "s1.jsonl"), lines.join("\n"));
+      };
+      say("Build the toggle", -60_000);
+      await ask("May we?");
+      for (const text of ["[conductor] Run R1 needs you.", "──── From: writer (term_writer) ────\nDone", "/compact", "<command-name>/compact</command-name>", "[Request interrupted by user]",
+        "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_abc`.", "You have 2 orchestration messages. Run `orca orchestration check --run run_1 --terminal term_abc`.", "Please carry out this task from my Orca coordinator.", "=== TASK ===\nDo it", '<pasted_content id="1">\n[conductor] Run R1 needs you.\n</pasted_content>']) say(text, 60_000);
+      say([{ type: "tool_result", content: "ok" }], 60_000);
+      expect(await closeAnsweredQuestion("lead1")).toBe(false);
+      expect(store.ownerQuestion("lead1")?.text).toBe("May we?");
+      say("Yes, go ahead", 60_000);
+      expect(await closeAnsweredQuestion("lead1")).toBe(true);
+      expect(store.ownerQuestion("lead1")).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it("takes a pasted answer as the owner's", () => {
+    expect(isOwnerMessage('<pasted_content id="1">\nYes, both files\n</pasted_content>')).toBe(true);
+    expect(isOwnerMessage("<system-reminder>note</system-reminder>")).toBe(false);
+  });
+
+  it.each([["human", true], ["task-notification", false], ["peer", false]] as const)("reads a prompt queued while the lead worked, from %s", async (kind, answers) => {
+    const config = mkdtempSync(join(tmpdir(), "ask-owner-queued-"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    try {
+      await store.setLead({ ...lead("team"), agentSessionId: "s1" });
+      const project = join(config, "projects", store.lead("lead1")!.path.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(project, { recursive: true });
+      await ask("May we?");
+      const timestamp = new Date(Date.now() + 60_000).toISOString();
+      writeFileSync(join(project, "s1.jsonl"), [
+        { type: "attachment", timestamp, attachment: { type: "queued_command", commandMode: "prompt", prompt: "Yes", origin: { kind } } },
+        ...(answers ? [] : [{ type: "user", timestamp, origin: { kind }, message: { role: "user", content: "Yes" } }]),
+      ].map((entry) => JSON.stringify(entry)).join("\n"));
+      expect(await closeAnsweredQuestion("lead1")).toBe(answers);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it("closes the question once the owner's words are in the lead's chat", async () => {
+    const chat = "structured-agent-session-ask";
+    const entries = [{ kind: "message", role: "user", text: "Build the toggle" }];
+    const cli = vi.spyOn(fake, "runCli").mockImplementation(async () => ({ entries: [...entries] }) as never);
+    try {
+      await store.setLead({ ...lead("team"), terminalId: chat });
+      await shim(chat, "ask-owner", { question: "May we?" });
+      expect(await closeAnsweredQuestion(chat)).toBe(false);
+      entries.push({ kind: "message", role: "user", text: "[conductor] Run R1 needs you." });
+      expect(await closeAnsweredQuestion(chat)).toBe(false);
+      entries.push({ kind: "message", role: "user", text: "Yes" });
+      expect(await closeAnsweredQuestion(chat)).toBe(true);
+      expect(store.ownerQuestion(chat)).toBeNull();
+    } finally {
+      cli.mockRestore();
+    }
+  });
+
+  it("drops a question when a run starts after it, and when its own run closes", async () => {
+    const at = "2026-12-31T12:00:00.000Z";
+    await store.setLead(lead("team"));
+    await ask("Before the run?");
+    expect(store.ownerQuestion("lead1")?.text).toBe("Before the run?");
+    await store.create(createRun({ id: "R00000B01", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Ask", now: at }));
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+    expect((await shim("lead1", "close")).isError).toBe(false);
+    expect(store.ownerQuestion("lead1")).toBeNull();
+    await store.create(createRun({ id: "R00000B02", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Ask", now: at }));
+    await ask("During the run?");
+    expect(store.ownerQuestion("lead1")?.text).toBe("During the run?");
+    expect((await shim("lead1", "status")).text).toContain("Your open question to the owner: During the run?");
+    expect((await shim("lead1", "close")).isError).toBe(false);
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+    expect(store.ownerQuestion("lead1")).toBeNull();
+  });
 });
 
 describe("changing the files of an existing task", () => {

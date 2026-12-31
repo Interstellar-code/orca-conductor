@@ -35,7 +35,7 @@ import { ensureAutomations, unverifiedAutomationPort } from "./automations";
 import { CLIENT_BIN } from "../shared/client-help";
 import { handleClient, handleOwnerAction } from "./client";
 import { clientPathsFile, installClientCommand, writeCurrent } from "./client-install";
-import { advance, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
+import { advance, closeAnsweredQuestion, closeReplacedLead, endOrphanedRuns, handleShim, initCollaboration, kickoffDisposition, lastMessage, materializeApprovalKickoff, noteAgentWorking, onAgentStatus, onMemberLimit, reconcileMemberLimits, replacementBusy, resumeFactoryStaffing, startSweep, type ApprovalKickoffDeps, type LimitSettings } from "./collab";
 import { CommandRefused, CommandRunner } from "./commands";
 import { CommandResults, createRoleCommandAdmission, type AutomatedRecoveryCapability, type JournalBootstrapProof } from "./command-results";
 import { ManualCommands } from "./command-manual";
@@ -1636,7 +1636,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), answered: (id, questionId) => store.clearOwnerQuestion(id, questionId), typedAnswer: closeAnsweredQuestion, state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };

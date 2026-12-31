@@ -58,7 +58,7 @@ import { createRoleStartCheck } from "./role-start-check";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
 import { readPresets } from "./teams";
-import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
+import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, isOwnerMessage, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
 const BOARD_LIMIT = 24_000;
 
@@ -203,6 +203,22 @@ async function chatConversation(leadId: string) {
 /** A chat lead's last messages when its brief is recorded: only what the user says after them can confirm it. */
 async function chatSnapshot(leadId: string): Promise<string[] | undefined> {
   return (await chatConversation(leadId))?.filter((message) => message.role === "user").map((message) => message.text).slice(-3);
+}
+
+/**
+ * Closes the lead's open question when the owner answered in the lead's own chat or Claude terminal, which Orca doesn't
+ * report to the plugin. Other terminals have no conversation to read: there `say` or the lead closes it.
+ */
+async function closeAnsweredQuestion(leadId: string): Promise<boolean> {
+  const lead = store.lead(leadId);
+  const question = store.ownerQuestion(leadId);
+  if (!lead || !question) return false;
+  const transcript = await claudeTranscript(lead.path, lead.agentSessionId, true);
+  const said = transcript ? transcript.filter((message) => message.role === "user" && message.at > Date.parse(question.at))
+    : question.chat ? userMessagesAfter((await chatConversation(leadId)) ?? [], question.chat) : [];
+  if (!said.some((message) => isOwnerMessage(message.text))) return false;
+  await store.clearOwnerQuestion(leadId, question.id);
+  return true;
 }
 
 /**
@@ -2569,6 +2585,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     async execute(_input, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
+      const question = store.ownerQuestion(agent.id);
       const source = ctx.locked
         ? " (auto settled on it; locked for this session)"
         : ctx.override ? ` (switched by the user for this session; the team file says ${ctx.team.mode})` : " (from the team file)";
@@ -2580,6 +2597,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         rosterText(ctx),
         "",
         run ? runSummary(run) : "No run yet.",
+        ...(question ? ["", `Your open question to the owner: ${question.text}`] : []),
       ].join("\n"), { mode: ctx.effective, configured: ctx.team.mode, override: ctx.override, locked: ctx.locked, run: run ? { id: run.id, mode: run.mode, status: run.status, round: run.round, rounds: run.rounds } : null }));
     },
   });
@@ -3306,6 +3324,29 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     },
   });
 
+  const askOwnerTool = defineTool({
+    name: L.askOwner,
+    title: "Ask the owner a question",
+    description: "Ask the owner (the user you work for) something only they can decide, such as a file outside the plan or a change of scope. The question ends their `orca-conductor wait` at once, also while members work, and shows in `status` until they answer. Put all you need to know in one question: a new one replaces the open one. Members can't ask; they go through you.",
+    input: z.object({
+      question: z.string().trim().min(1).max(4000).optional().describe("The question, with the options and your recommendation when there are any"),
+      answered: z.literal(true).optional().describe("Instead of a question: withdraw the open one, because it was answered another way or no longer matters"),
+    }),
+    async execute({ question, answered }, { agent }) {
+      await leadContext(agent);
+      if (!question === !answered) return fail("Give either question or answered: true.");
+      const open = store.ownerQuestion(agent.id);
+      if (!question) {
+        if (!open) return leadMail(agent.id, ok("No question is open."));
+        await store.clearOwnerQuestion(agent.id, open.id);
+        return leadMail(agent.id, ok("The question is closed."));
+      }
+      const chat = await chatSnapshot(agent.id);
+      await store.setOwnerQuestion(agent.id, { id: randomUUID(), text: question, at: now(), runId: store.leadRun(agent.id, true)?.id ?? null, ...(chat ? { chat } : {}) });
+      return leadMail(agent.id, ok(`Asked the owner.${open ? ` This replaces your open question: "${excerpt(open.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. When you have it, run ${L.askOwner} '{"answered":true}' if ${L.status} still shows the question. Members keep working meanwhile.`));
+    },
+  });
+
   // The lead never waits in this command: it ends its turn, and the plugin messages it when the run needs it (see
   // nextStep). The command only collects what has come in, so the lead's session isn't held up while members work.
   const waitTool = defineTool({
@@ -3779,7 +3820,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     execute: (input, context) => asActor(actorOf(context.agent.id), () => Promise.resolve(tool.execute(input, context))),
   });
   return {
-    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
+    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, askOwnerTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
     member: [readTool, taskTool, postTool, claimTool, reportTool, evidenceTool].map((tool) => as(tool, (agentId) => agentId)),
   };
 }
@@ -3857,6 +3898,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
     return { isError: false, text: ["Commands (`agent-team <command> '<json>'`, or the JSON on stdin):", ...tools.map((entry) => `  ${entry.name.replace(`${TEAM_BIN} `, "")}  ${entry.title}`), "", "`agent-team help <command>` shows its fields."].join("\n") };
   }
   const tool = tools.find((entry) => entry.name === `${TEAM_BIN} ${name}`);
+  if (!tool && member && LEAD_TOOLS.askOwner === `${TEAM_BIN} ${name}`) return { isError: true, text: `Only the lead can ask the owner. Ask your lead instead: ${MEMBER_TOOLS.post} with kind "question" in a team run, or ${MEMBER_TOOLS.report} in a delegation.` };
   if (!tool) return { isError: true, text: `Unknown command "${name}". Commands: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request.input ?? {});
   if (!parsed.success) {
@@ -3883,5 +3925,5 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
   }
 }
 
-export { advance, lastMessage, leadContext, reconcile, sendIfIdle, userConfirmed };
+export { advance, closeAnsweredQuestion, lastMessage, leadContext, reconcile, sendIfIdle, userConfirmed };
 export type { LeadContext };

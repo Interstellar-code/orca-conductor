@@ -48,6 +48,16 @@ export interface FactoryLaunch {
 }
 
 /** A lead's session: the terminal it runs in, its team and its mode. */
+export interface OwnerQuestion {
+  id: string;
+  text: string;
+  at: string;
+  /** The run in progress when it was asked: the question goes away with it, and when a new run starts. */
+  runId: string | null;
+  /** A chat lead's last user messages when it asked; what the owner says after them is the answer. */
+  chat?: string[];
+}
+
 export interface LeadSession {
   terminalId: string;
   workspaceId: string | null;
@@ -61,6 +71,8 @@ export interface LeadSession {
   locked: CollabMode | null;
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel" | "cli"; transcript?: string[]; chat?: string[] }) | null;
+  /** What the lead asked the owner with `agent-team ask-owner`, until the owner answers. */
+  ownerQuestion?: OwnerQuestion | null;
   /** Accepted owner card confirmation and its audit outbox; legacy confirms never set this. */
   ownerBriefConfirmation?: { operationId: string; revision: string; at: string; projectId: string; title: string; via?: "panel" | "cli"; audited?: true };
   factory?: FactoryLaunch;
@@ -410,6 +422,7 @@ export class Store {
       const actor = actors.getStore() ?? "plugin";
       const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
       await this.save(run);
+      await this.dropOwnerQuestion(run.leadAgentId);
       return run;
     });
   }
@@ -454,6 +467,7 @@ export class Store {
     const recorded = after.signals === signals ? after : { ...after, signals };
     const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), new Date().toISOString());
     await this.save(run);
+    if (before.status === "active" && run.status === "closed") await this.dropOwnerQuestion(run.leadAgentId, run.id);
     return run;
   }
 
@@ -862,6 +876,32 @@ export class Store {
 
   setPendingBrief(leadTerminalId: string, brief: LeadSession["brief"]): Promise<void> {
     return this.patchLead(leadTerminalId, { brief });
+  }
+
+  setOwnerQuestion(leadTerminalId: string, ownerQuestion: OwnerQuestion): Promise<void> {
+    return this.patchLead(leadTerminalId, { ownerQuestion });
+  }
+
+  /** The lead's open question, unless its run has ended or another has started since. */
+  ownerQuestion(leadTerminalId: string): OwnerQuestion | null {
+    const lead = this.lead(leadTerminalId);
+    const question = lead?.endedAt ? null : lead?.ownerQuestion;
+    return question && question.runId === (this.leadRun(leadTerminalId, true)?.id ?? null) ? question : null;
+  }
+
+  /** A new run, or the end of the run it was asked in, settles a question. The run is saved already, so a failure is only reported. */
+  private async dropOwnerQuestion(leadTerminalId: string, runId?: string): Promise<void> {
+    const question = this.lead(leadTerminalId)?.ownerQuestion;
+    if (!question || (runId !== undefined && question.runId !== runId)) return;
+    await this.clearOwnerQuestion(leadTerminalId, question.id).catch((error: unknown) => this.report(`[conductor] Could not clear the question of ${leadTerminalId}: ${String(error)}`));
+  }
+
+  /** Clears only the question that was answered: the lead may have asked a newer one meanwhile. */
+  clearOwnerQuestion(leadTerminalId: string, questionId: string): Promise<void> {
+    return this.updateIndex((index) => {
+      const lead = index.leads[leadTerminalId];
+      if (lead?.ownerQuestion?.id === questionId) index.leads[leadTerminalId] = { ...lead, ownerQuestion: null };
+    });
   }
 }
 

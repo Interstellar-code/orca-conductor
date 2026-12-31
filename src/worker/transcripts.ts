@@ -25,8 +25,12 @@ function textOf(content: unknown): string {
   return content.map((part) => (part && typeof part === "object" && (part as { type?: string }).type === "text" ? String((part as { text?: unknown }).text ?? "") : "")).join("\n").trim();
 }
 
-/** The user and assistant text messages of a Claude session, oldest first; null when the transcript is not found. */
-export async function claudeTranscript(cwd: string, sessionId: string | null | undefined): Promise<TranscriptMessage[] | null> {
+/**
+ * The user and assistant text messages of a Claude session, oldest first; null when the transcript is not found. With
+ * `queued`, also what a person typed while the agent worked: Claude may keep that only as a queued prompt, and user
+ * entries it marks as coming from anyone else are left out.
+ */
+export async function claudeTranscript(cwd: string, sessionId: string | null | undefined, queued = false): Promise<TranscriptMessage[] | null> {
   if (!sessionId) return null;
   for (const dir of claudeProjectDirs(cwd)) {
     let raw: string;
@@ -39,7 +43,15 @@ export async function claudeTranscript(cwd: string, sessionId: string | null | u
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       try {
-        const entry = JSON.parse(line) as { type?: string; message?: { role?: string; content?: unknown }; timestamp?: string; isMeta?: boolean };
+        const entry = JSON.parse(line) as { type?: string; message?: { role?: string; content?: unknown }; timestamp?: string; isMeta?: boolean; origin?: { kind?: string } | null;
+          attachment?: { type?: string; commandMode?: string; prompt?: unknown; isMeta?: boolean; origin?: { kind?: string } | null } };
+        if (queued && entry.type === "attachment") {
+          const { attachment } = entry;
+          const text = attachment?.type === "queued_command" && attachment.commandMode === "prompt" && attachment.origin?.kind === "human" && !attachment.isMeta ? textOf(attachment.prompt) : "";
+          if (text) messages.push({ role: "user", text, at: entry.timestamp ? Date.parse(entry.timestamp) : 0 });
+          continue;
+        }
+        if (queued && entry.type === "user" && entry.origin?.kind && entry.origin.kind !== "human") continue;
         if ((entry.type !== "user" && entry.type !== "assistant") || entry.isMeta) continue;
         const text = textOf(entry.message?.content);
         if (!text) continue;
@@ -222,6 +234,17 @@ export async function orcaConversation(cli: OrcaCli, orcaSessionId: string): Pro
 export function isOrcaMail(text: string): boolean {
   const header = /^─{2,}\s*From:[^\n]*─{2,}\s*(?:\n|$)/;
   return header.test(text.trim()) || header.test(ownerWords(text).trim());
+}
+
+/**
+ * Whether a user message is the owner talking to the agent: not the plugin's, not Orca mail or the notice Orca types
+ * into a terminal about it, not a task Orca dispatched, not a slash command, and not
+ * a note the agent's own program writes as the user (tags, an interruption, the summary after compacting).
+ */
+export function isOwnerMessage(text: string): boolean {
+  // Claude wraps what a person pastes in a tag; what is inside is judged like typed text.
+  const words = ownerWords(text).trim().replace(/^<pasted_content\b[^>]*>\s*/, "");
+  return words !== "" && !isOrcaMail(text) && !isOrcaMail(words) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
 }
 
 /** Notes Orca puts in front of the owner's own words in the same message: a bot chat's Needs-you items, when it was sent. */
