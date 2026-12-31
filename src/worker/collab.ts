@@ -3163,6 +3163,17 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
             const reason = change.feedback ? ` (${change.feedback.trim()})` : "";
             const text = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text, to: [before.ownerTitle], files: [] }, now()).run;
+          } else if (replacingFiles && before?.state === "doing" && before.owner && before.ownerTitle && after) {
+            // A member that keeps its task still has the old list in its prompt, and may lose claims others can now take.
+            const added = after.files.filter((path) => !before.files.includes(path));
+            const dropped = before.files.filter((path) => !after.files.includes(path));
+            if (added.length || dropped.length) {
+              const held = new Set(state.claims.filter((claim) => claim.agentId === before.owner).map((claim) => claim.path));
+              const released = dropped.filter((path) => !held.has(path));
+              const show = (paths: readonly string[]) => paths.map((path) => path || ".").join(", ");
+              const text = `${before.id} "${before.title}": the lead changed its files. Files now (claimed for you): ${show(after.files) || "none"}.${released.length ? ` No longer claimed for you: ${show(released)}. Stop editing them unless they are inside a file or folder you still hold.` : ""}`;
+              state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text, to: [before.ownerTitle], files: [] }, now()).run;
+            }
           }
         }
         if (accept?.length) {
@@ -3201,7 +3212,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
       if (!fileUpdateFailed || changed) await advance(run.id);
       const latest = store.get(run.id)!;
       return leadMail(agent.id, (fileUpdateFailed ? fail : ok)([
-        errors.length ? `Some changes were not made:\n${errors.map((error) => `- ${error}`).join("\n")}\n` : "Done.",
+        errors.length ? `Some changes were not made:\n${errors.map((error) => `- ${error}`).join("\n")}\n${changed ? "The other changes were saved; do not send them again.\n" : ""}` : "Done.",
         ...(voteWarning ? [voteWarning] : []),
         taskBoardText(latest, leadReadsOne),
         "",

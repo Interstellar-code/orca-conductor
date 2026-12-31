@@ -380,6 +380,18 @@ describe("sending tasks back", () => {
     expect(cleared.run.claims.map((claim) => claim.path)).toEqual(["src/api/schema.ts", "notes.txt"]);
   });
 
+  it("keeps a folder or file that another task of the same member still needs", () => {
+    let run = addTasks(team(), [{ title: "Folder", role: "api", files: ["lib"] }, { title: "File", role: "api", files: ["lib/a.ts"] }], "lead", T).run;
+    run = claimTask(run, "a", "T5", T).run;
+    run = claimTask(run, "a", "T6", T).run;
+    const narrowed = updateTasks(run, [{ id: "T5", files: ["lib/b.ts"] }], T);
+    expect(narrowed.errors).toEqual([]);
+    expect(narrowed.run.claims.map((claim) => claim.path).sort()).toEqual(["lib/a.ts", "lib/b.ts"]);
+    const widened = updateTasks(narrowed.run, [{ id: "T5", files: ["lib"] }], T);
+    expect(widened.errors).toEqual([]);
+    expect(widened.run.claims.map((claim) => claim.path).sort()).toEqual(["lib", "lib/a.ts"]);
+  });
+
   it("rejects a conflicting file update without partially changing the task or claims", () => {
     let run = claimTask(team(), "a", "T1", T).run;
     run = claimPaths(run, "u", ["src/ui"], T).run;

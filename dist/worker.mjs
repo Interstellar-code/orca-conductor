@@ -42764,6 +42764,16 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
             const reason2 = change.feedback ? ` (${change.feedback.trim()})` : "";
             const text3 = `${before.id} "${before.title}": the lead ${after?.state === "dropped" ? "dropped it" : "took it off you"}${reason2}. Stop working on it.`;
             state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text3, to: [before.ownerTitle], files: [] }, now()).run;
+          } else if (replacingFiles && before?.state === "doing" && before.owner && before.ownerTitle && after) {
+            const added = after.files.filter((path2) => !before.files.includes(path2));
+            const dropped = before.files.filter((path2) => !after.files.includes(path2));
+            if (added.length || dropped.length) {
+              const held = new Set(state.claims.filter((claim2) => claim2.agentId === before.owner).map((claim2) => claim2.path));
+              const released = dropped.filter((path2) => !held.has(path2));
+              const show = (paths) => paths.map((path2) => path2 || ".").join(", ");
+              const text3 = `${before.id} "${before.title}": the lead changed its files. Files now (claimed for you): ${show(after.files) || "none"}.${released.length ? ` No longer claimed for you: ${show(released)}. Stop editing them unless they are inside a file or folder you still hold.` : ""}`;
+              state = addPost(state, { author: "lead", agentId: agent.id, kind: "note", text: text3, to: [before.ownerTitle], files: [] }, now()).run;
+            }
           }
         }
         if (accept?.length) {
@@ -42806,7 +42816,7 @@ ${check2.errors.map((error62) => `- ${error62}`).join("\n")}`);
       return leadMail(agent.id, (fileUpdateFailed ? fail : ok2)([
         errors.length ? `Some changes were not made:
 ${errors.map((error62) => `- ${error62}`).join("\n")}
-` : "Done.",
+${changed ? "The other changes were saved; do not send them again.\n" : ""}` : "Done.",
         ...voteWarning ? [voteWarning] : [],
         taskBoardText(latest, leadReadsOne),
         "",
