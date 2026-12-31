@@ -284,7 +284,7 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = (lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown") as LeadView["state"];
   const name = baseName(lead.path);
-  const question = deps.store.ownerQuestion(lead.terminalId);
+  const question = lead.ownerQuestion ? deps.store.ownerQuestion(lead.terminalId) : null;
   return {
     terminalId: lead.terminalId,
     workspaceId: lead.workspaceId,
