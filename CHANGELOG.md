@@ -6,11 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+
+## [0.15.12] - 2026-12-31
 ### Added
 
 - **Questions to you during a run:** a lead can ask you something with `agent-team ask-owner`. The question ends `orca-conductor wait` at once, also while members work, with the outcome `question`. `orca-conductor status` shows it until you answer with `orca-conductor say`, or in the lead's chat or Claude terminal. Members can't ask you directly; they go through the lead ([#296](https://github.com/Interstellar-code/orca-conductor/issues/296)).
 
-See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
+See the [0.15.12 release notes](docs/releases/0.15.12.md).
 
 ## [0.15.11] - 2026-12-31
 ### Added
