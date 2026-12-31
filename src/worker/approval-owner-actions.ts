@@ -70,7 +70,7 @@ export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalC
 
 interface OwnerActionDeps {
   journal: ApprovalJournal;
-  items: Pick<WorkItems, "all" | "withFlowLock" | "routeSnapshot" | "routeReceipt" | "pendingFlowEvents">;
+  items: Pick<WorkItems, "all" | "withFlowLock" | "routeSnapshot" | "routeReceipt" | "flowEventsOf">;
   store: Pick<Store, "get" | "lead" | "leadRun" | "mutate" | "patchLead">;
   gates: { retry(input: ApprovalGateVisit & { escalatedAt: string; model?: string }, owner: ApprovalOwnerOperation): Promise<WorkItem> };
   limitedLead?(item: WorkItem): Promise<LeadSession | undefined>;
@@ -213,13 +213,12 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
         const saved = ({ action, data }: { action: string; data?: Record<string, unknown> | null }) =>
           action === "decided" && data?.operationId === operationId && data.answer === input.answer;
         let before: string | undefined;
-        let found = false;
         // The answer and its event are saved together, and the event reaches the log later. Look at what still waits first:
         // an event only ever moves from there to the log, so this order cannot miss it.
-        for await (const { itemId, entry } of items.pendingFlowEvents()) {
-          if (itemId === input.itemId && saved(entry.event)) { at = entry.at; found = true; break; }
-        }
-        if (!found) do {
+        const waiting = (await items.flowEventsOf(input.itemId)).find(({ event }) => saved(event));
+        let found = !!waiting;
+        if (waiting) at = waiting.at;
+        else do {
           const page = await events.list({ itemId: input.itemId, scope: { projectId: input.projectId }, kind: ["decision"], before, limit: 200 });
           const event = page.events.find(saved);
           if (event) { at = event.at; found = true; break; }

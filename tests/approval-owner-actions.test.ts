@@ -461,12 +461,17 @@ describe("an owner action that was saved before its follow-up failed (#350)", ()
     await routing.drain();
     expect((await events.list({ itemId: item.id })).events.filter(({ action }) => action === "routed")).toHaveLength(1);
 
+    // A refused route stays refused, also when its own activity record is late.
+    const other = await items.create({ title: "No rule either", kind: "chore", source: "manual", projectId }, at);
+    await routing.routeIntake(other.id, projectId, "intake-2");
+    const refused = await only(queue, { name: "route", destination: triage });
     const receipt = items.routeReceipt.bind(items);
     vi.spyOn(items, "routeReceipt").mockImplementation(async (...args) => {
       const saved = await receipt(...args);
       return saved && { ...saved, outcome: { outcome: "escalated", code: "no-rule", reason: "No rule matches" } };
     });
-    expect(await actions.perform(input, owner("saved-route"))).toMatchObject({ ok: false, error: "unsupported", message: "No rule matches" });
+    vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("Event log is busy"));
+    expect(await actions.perform(refused, owner("refused-route"))).toMatchObject({ ok: false, error: "unsupported", message: "No rule matches" });
   });
 
   it("finishes the Take over cleanup in the same request", async () => {

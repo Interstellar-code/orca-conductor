@@ -14,7 +14,7 @@ See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.1
 
 ### Fixed
 
-- Retry, Take over, Answer, Route and Confirm brief no longer show a failure when the action was saved but some follow-up work was not finished. The message says if work is still pending, and Conductor finishes it later. Take over now also closes the old run and terminals in that case, and an answer is no longer forgotten while its activity record is late ([#350](https://github.com/Interstellar-code/orca-conductor/issues/350)).
+- Retry, Take over, Answer, Route and Confirm brief no longer show a failure when the action was saved but some follow-up work was not finished. The message says if work is still pending. Conductor finishes late activity records on its next check, and an unfinished Take over cleanup or brief record on its next start. Take over now also closes the old run and terminals in that case, and an answer is no longer forgotten while its activity record is late ([#350](https://github.com/Interstellar-code/orca-conductor/issues/350)).
 
 ## [0.15.12] - 2026-12-31
 ### Added

@@ -956,6 +956,11 @@ export class WorkItems {
     }
   }
 
+  /** One item's events that are saved but not yet in the event log. */
+  async flowEventsOf(id: string): Promise<readonly PendingFlowEvent[]> {
+    return (isWorkItemId(id) ? await this.read(id) : undefined)?.flowOutbox ?? [];
+  }
+
   async *pendingFlowEvents(): AsyncGenerator<{ itemId: string; entry: PendingFlowEvent }> {
     for await (const { item, flowOutbox } of this.records()) {
       for (const entry of flowOutbox ?? []) yield { itemId: item.id, entry };

@@ -30336,6 +30336,10 @@ var WorkItems = class {
       }
     }
   }
+  /** One item's events that are saved but not yet in the event log. */
+  async flowEventsOf(id12) {
+    return (isWorkItemId(id12) ? await this.read(id12) : void 0)?.flowOutbox ?? [];
+  }
   async *pendingFlowEvents() {
     for await (const { item: item2, flowOutbox } of this.records()) {
       for (const entry of flowOutbox ?? []) yield { itemId: item2.id, entry };
@@ -35272,15 +35276,10 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
       case "answer": {
         const saved = ({ action: action2, data }) => action2 === "decided" && data?.operationId === operationId && data.answer === input4.answer;
         let before;
-        let found = false;
-        for await (const { itemId, entry } of items.pendingFlowEvents()) {
-          if (itemId === input4.itemId && saved(entry.event)) {
-            at3 = entry.at;
-            found = true;
-            break;
-          }
-        }
-        if (!found) do {
+        const waiting = (await items.flowEventsOf(input4.itemId)).find(({ event }) => saved(event));
+        let found = !!waiting;
+        if (waiting) at3 = waiting.at;
+        else do {
           const page = await events.list({ itemId: input4.itemId, scope: { projectId: input4.projectId }, kind: ["decision"], before, limit: 200 });
           const event = page.events.find(saved);
           if (event) {
