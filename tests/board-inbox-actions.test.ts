@@ -6,6 +6,7 @@ import { defaultFactorySettings } from "../src/shared/factory-settings";
 import type { InboxWriteApi } from "../src/shared/inbox-actions";
 import { IntakeStore } from "../src/worker/intake-store";
 import { createBoardInboxActions } from "../src/worker/board-inbox-actions";
+import { holdWorkLock } from "./held-lock";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -69,6 +70,13 @@ it("serializes callers for a project and does not repeat an unresolved Add", asy
   await pending;
   await expect(second.add(project, draft, target)).rejects.toThrow("existing Add");
   expect(api.intakeAdd).toHaveBeenCalledTimes(1);
+});
+
+it("waits for another save before it records an Add (#326)", async () => {
+  const { dir, api } = setup();
+  const held = await holdWorkLock(dir, dirname(dir));
+  expect(await openBoard(dir, api).add(project, draft, target)).toMatchObject({ state: "committed" });
+  await held.released;
 });
 
 it("rejects a stale acknowledgment after another batch is confirmed", async () => {

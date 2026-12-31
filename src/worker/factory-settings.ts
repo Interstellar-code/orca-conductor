@@ -9,7 +9,7 @@ import { validateStateFile } from "../shared/paths";
 import { PROJECT_DIR } from "../shared/team";
 import { isTimestamp } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
-import { acquireWorkLock, WorkLockBusyError } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS, WorkLockBusyError } from "./work-lock";
 
 const messages = {
   invalid_json: "Factory settings are not valid JSON.",
@@ -274,7 +274,7 @@ async function readIntent(path: string): Promise<SettingsSaveIntent | undefined>
 }
 
 async function withAuditLock<T>(namespace: string, work: () => Promise<T>): Promise<T> {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname(namespace) });
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname(namespace), waitMs: SHARED_SAVE_WAIT_MS });
   try {
     return await work();
   } finally {

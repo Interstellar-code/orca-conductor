@@ -18,6 +18,7 @@ import { FactoryState } from "../src/worker/factory-state";
 import { FactoryWriter } from "../src/worker/factory-writer";
 import { createPrChecks, parsePrChecksOutput, pollPrChecks } from "../src/worker/pr-checks";
 import { WorkItems } from "../src/worker/work-items";
+import { holdWorkLock } from "./held-lock";
 
 const initial = "2026-11-30T23:59:00.000Z";
 const later = "2026-12-01T00:01:00.000Z";
@@ -281,6 +282,20 @@ describe("Decider plan check integration", () => {
     for (const { id } of [first, second]) {
       expect(selections[`${id}:development`]).toEqual({ workspacePath: repoDir, baseline, selectedPath: path });
     }
+  });
+
+  it("saves a plan selection after waiting for another save (#326)", async () => {
+    const project = makeProject({ development: { flow: devPreset } });
+    const engine = createEngine({ items, state, writer, clock: () => now, project: async () => project, start: async () => startStage() });
+    const item = await routeItem("development");
+    const atCheck = await advanceToPlanCheck(engine, item.id);
+    await writeFile(join(repoDir, "docs/plans/feature.md"), validPlan());
+    const held = await holdWorkLock(namespace, root);
+    const decider = new Decider({ dir: namespace, resolveTeam, baselineFor: async () => baseline });
+    await decider.decide(atCheck, project);
+    await held.released;
+    const { selections } = JSON.parse(await readFile(join(namespace, "plan-decisions.json"), "utf8"));
+    expect(selections[`${item.id}:development`]).toMatchObject({ selectedPath: "docs/plans/feature.md" });
   });
 
   it.each(["{", '{"version":2,"selections":{}}', '{"version":1,"selections":{"item":null}}'])("reports and preserves damaged selection data: %s", async (contents) => {

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- Approve, Send back and Undo no longer show a failure when the action was saved but its activity record was not written yet. The message says the record is still pending, and Conductor writes it later ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+- Owner actions in the sidebar wait up to 60 seconds for Conductor's answer, like other requests, before they say the outcome is unknown ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+- Plan selections, factory settings, model limits and Inbox actions wait up to two seconds for another save instead of failing after 80 ms. The busy message no longer blames another worker when the same worker holds the lock ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
 ## [0.15.10] - 2026-12-31

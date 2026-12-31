@@ -24220,9 +24220,8 @@ var WorkLockBusyError = class extends Error {
   path;
   ownerPid;
   constructor(path2, ownerPid) {
-    super(
-      ownerPid !== null ? `The Conductor state lock ${path2} is held by another worker (pid ${ownerPid}).` : `The Conductor state lock ${path2} is held by another worker.`
-    );
+    const holder = ownerPid === null ? "another worker" : ownerPid === process.pid ? `another save in this worker (pid ${ownerPid})` : `another worker (pid ${ownerPid})`;
+    super(`The Conductor state lock ${path2} is held by ${holder}.`);
     this.name = "WorkLockBusyError";
     this.path = path2;
     this.ownerPid = ownerPid;
@@ -24668,7 +24667,7 @@ async function readIntent(path2) {
   if (validateStateFile(path2)) return settingsIntentSchema.parse(JSON.parse(await readFile2(path2, "utf8")));
 }
 async function withAuditLock(namespace, work) {
-  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace) });
+  const lock = await acquireWorkLock(namespace, { stateRoot: dirname3(namespace), waitMs: SHARED_SAVE_WAIT_MS });
   try {
     return await work();
   } finally {
@@ -26270,7 +26269,7 @@ function createLimits(deps) {
       return entry;
     };
     try {
-      const lock = await acquireWorkLock(lockPath, { stateRoot: root });
+      const lock = await acquireWorkLock(lockPath, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
       try {
         if (stopped) return { entry, previous, cleared: false };
         const read = await refresh();
@@ -34906,7 +34905,7 @@ function exactReceipt(snapshot, input4, operationId) {
   }
   return receipt3;
 }
-function createApprovalActions({ journal, gates, items }) {
+function createApprovalActions({ journal, gates, items, log }) {
   async function last2() {
     const record3 = (await journal.current())?.record;
     if (!record3) return null;
@@ -34933,8 +34932,8 @@ function createApprovalActions({ journal, gates, items }) {
         try {
           if (input4.name === "undo") {
             await gates.reopen({ ...input4.gate, actionId: input4.actionId }, owner, () => {
-              const current = tx.current()?.record;
-              if (current?.last.actionId !== input4.actionId || current.projectId !== input4.projectId || !current.last.undoable) {
+              const current2 = tx.current()?.record;
+              if (current2?.last.actionId !== input4.actionId || current2.projectId !== input4.projectId || !current2.last.undoable) {
                 throw new ApprovalActionRefused("final", "Only the latest committed owner action can be undone.");
               }
             });
@@ -34955,9 +34954,15 @@ function createApprovalActions({ journal, gates, items }) {
         const entry2 = await tx.commit(operationId, committedGate(input4, receipt3, snapshot));
         return { entry: entry2, failure: failure10 };
       });
-      await journal.mirror(entry);
-      if (failure9) return approvalFailure(failure9, input4.name === "undo");
-      return { ok: true, message: entry.record.last.message, last: (await last2())?.last ?? null };
+      const saved = entry.record.last;
+      const unfinished = failure9 === void 0 ? [] : [failure9];
+      await journal.mirror(entry).catch((error62) => {
+        unfinished.push(error62);
+      });
+      const current = await last2().then((record3) => record3?.last ?? null, () => ({ ...saved, undoable: false, undoUntil: null }));
+      if (!unfinished.length) return { ok: true, message: saved.message, last: current };
+      for (const error62 of unfinished) log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error62)}`);
+      return { ok: true, message: `${saved.message}; its activity record is still pending`, last: current };
     } catch (error62) {
       return approvalFailure(error62, input4.name === "undo");
     }
@@ -57320,7 +57325,7 @@ var Decider = class {
     const dir = dirname7(file2);
     try {
       await mkdir16(dir, { recursive: true, mode: 448 });
-      const lock = await acquireWorkLock(dir, { stateRoot: dirname7(dir) });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname7(dir), waitMs: SHARED_SAVE_WAIT_MS });
       try {
         const all = await this.loadSelections();
         all[key6] = record3;
@@ -59494,7 +59499,7 @@ function createBoardInboxActions(dir, api, stateRoot, store2) {
       if (outcome.state !== "not-seen") throw new Error("The request is recorded. Check its current status.");
     },
     async withJournalLock(change) {
-      const lock = await acquireWorkLock(dir, { stateRoot });
+      const lock = await acquireWorkLock(dir, { stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
       try {
         change();
       } finally {
@@ -64450,7 +64455,7 @@ async function activate(orca2, { cliPath, intakePorts, scheduledIntake = SCHEDUL
     await approvals.recover(async (intent) => kickoffDisposition(await materializeApprovalKickoff(store2, intent, kickoff))).catch(recovering("Approval start recovery"));
     if (cancelled) throw cancelledError;
     const journal = new ApprovalJournal(namespace, root);
-    const gateActions = createApprovalActions({ journal, gates, items: workItems });
+    const gateActions = createApprovalActions({ journal, gates, items: workItems, log });
     const itemActions = createApprovalOwnerActions({
       journal,
       items: workItems,

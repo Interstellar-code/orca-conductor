@@ -75,11 +75,9 @@ export class WorkLockBusyError extends Error {
   readonly ownerPid: number | null;
 
   constructor(path: string, ownerPid: number | null) {
-    super(
-      ownerPid !== null
-        ? `The Conductor state lock ${path} is held by another worker (pid ${ownerPid}).`
-        : `The Conductor state lock ${path} is held by another worker.`,
-    );
+    const holder = ownerPid === null ? "another worker"
+      : ownerPid === process.pid ? `another save in this worker (pid ${ownerPid})` : `another worker (pid ${ownerPid})`;
+    super(`The Conductor state lock ${path} is held by ${holder}.`);
     this.name = "WorkLockBusyError";
     this.path = path;
     this.ownerPid = ownerPid;

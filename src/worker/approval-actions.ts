@@ -103,6 +103,8 @@ interface ApprovalActionsDeps {
   journal: ApprovalJournal;
   gates: GateActionPort;
   items: Pick<WorkItems, "routeSnapshot">;
+  /** Where a failure after a saved action is reported; the action itself still counts. */
+  log?: (message: string) => void;
 }
 
 function committedGate(input: PreparedGateAction, receipt: GateActionReceipt, snapshot: RouteSnapshot): ApprovalJournalRecord {
@@ -135,7 +137,7 @@ export interface ApprovalActions {
   recover(): Promise<void>;
 }
 
-export function createApprovalActions({ journal, gates, items }: ApprovalActionsDeps): ApprovalActions {
+export function createApprovalActions({ journal, gates, items, log }: ApprovalActionsDeps): ApprovalActions {
   async function last(): Promise<ApprovalJournalRecord | null> {
     const record = (await journal.current())?.record;
     if (!record) return null;
@@ -188,9 +190,14 @@ export function createApprovalActions({ journal, gates, items }: ApprovalActions
         const entry = await tx.commit(operationId, committedGate(input, receipt, snapshot));
         return { entry, failure };
       });
-      await journal.mirror(entry);
-      if (failure) return approvalFailure(failure, input.name === "undo");
-      return { ok: true, message: entry.record!.last.message, last: (await last())?.last ?? null };
+      // The action is saved from here on, so nothing below may report it as failed. Recovery finishes what is left.
+      const saved = entry.record!.last;
+      const unfinished: unknown[] = failure === undefined ? [] : [failure];
+      await journal.mirror(entry).catch((error: unknown) => { unfinished.push(error); });
+      const current = await last().then((record) => record?.last ?? null, () => ({ ...saved, undoable: false, undoUntil: null }));
+      if (!unfinished.length) return { ok: true, message: saved.message, last: current };
+      for (const error of unfinished) log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error)}`);
+      return { ok: true, message: `${saved.message}; its activity record is still pending`, last: current };
     } catch (error) {
       return approvalFailure(error, input.name === "undo");
     }

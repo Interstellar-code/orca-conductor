@@ -19,6 +19,8 @@ import { FactoryWriter } from "../src/worker/factory-writer";
 import { createGateService } from "../src/worker/gates";
 import { readPlanDigest } from "../src/worker/plan-import";
 import { WorkItems } from "../src/worker/work-items";
+import { SHARED_SAVE_WAIT_MS } from "../src/worker/work-lock";
+import { holdWorkLock } from "./held-lock";
 
 const projectId = "conductor";
 const at = "2026-12-08T15:00:00.000Z";
@@ -44,9 +46,9 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-function services() {
-  const events = new EventLog(namespace, { stateRoot: root });
-  const state = new FactoryState(root, namespace);
+function services({ waitMs, log }: { waitMs?: number; log?: (message: string) => void } = {}) {
+  const events = new EventLog(namespace, { stateRoot: root, waitMs });
+  const state = new FactoryState(root, namespace, undefined, waitMs);
   const writer = new FactoryWriter(items, events, () => now);
   const project = async (id: string) => id === projectId ? selected : null;
   const journal = new ApprovalJournal(namespace, root);
@@ -57,7 +59,7 @@ function services() {
       return item?.projectId === id && visit?.stage === blockId ? visit.at : null;
     } });
   const gates = createGateService({ items, approvals, state, writer, project, clock: () => now });
-  const actions = createApprovalActions({ journal, gates, items });
+  const actions = createApprovalActions({ journal, gates, items, log });
   const queue = createApprovalQueue({ items, events, last: actions.last, store: { allRuns: () => [] }, project, targets: async () => [], clock: () => now });
   return { events, state, writer, project, journal, approvals, gates, actions, queue };
 }
@@ -232,7 +234,7 @@ describe("revision-bound owner gate actions", () => {
     expect(await items.get(id)).toMatchObject({ flow: { block: "rel" } });
   });
 
-  it("a committed Undo with a failed audit append reports failure and is not offered again", async () => {
+  it("a committed Undo with a failed audit append counts as saved and is not offered again", async () => {
     const id = await park("pgate");
     const { queue, actions, approvals, writer } = services();
     await actions.perform(await prepare(queue), owner("plan"));
@@ -242,7 +244,9 @@ describe("revision-bound owner gate actions", () => {
       if (event.action === "undone") throw new Error("Audit unavailable");
       return append(id, event, at);
     });
-    expect(await actions.perform(undo, owner("undo"))).toMatchObject({ ok: false, error: "failed" });
+    expect(await actions.perform(undo, owner("undo"))).toMatchObject({
+      ok: true, message: "Gate action undone; its activity record is still pending", last: { actionId: "undo", undoable: false },
+    });
     expect((await queue.read(context)).last).toMatchObject({ actionId: "undo", undoable: false });
     expect(await items.get(id)).toMatchObject({ flow: { block: "pgate", awaiting: { code: "gate-waiting" } } });
     expect(await approvals.readApprovalRecords()).toMatchObject([{ kind: "plan", status: "revoked" }]);
@@ -251,6 +255,81 @@ describe("revision-bound owner gate actions", () => {
     await next.actions.recover();
     expect((await next.events.list({ itemId: id })).events.filter(({ action }) => action === "undone")).toHaveLength(1);
     await expect(next.actions.prepareUndo("plan", projectId)).rejects.toMatchObject({ code: "final" });
+  });
+});
+
+describe("a saved approval while the state is busy (#326)", () => {
+  it("reports a saved approval as approved when its activity record fails, and recovery writes that record once", async () => {
+    const id = await park("pgate");
+    const logs: string[] = [];
+    const { queue, actions, approvals, writer } = services({ log: (message) => logs.push(message) });
+    const append = writer.recordOnce.bind(writer);
+    vi.spyOn(writer, "recordOnce").mockImplementation(async (key, event, when) => {
+      if (event.action === "gate-approved") throw new Error("Audit unavailable");
+      return append(key, event, when);
+    });
+    const input = await prepare(queue);
+    expect(await actions.perform(input, owner("plan"))).toMatchObject({
+      ok: true, message: "Gate approved; its activity record is still pending", last: { actionId: "plan", message: "Gate approved", undoable: true },
+    });
+    expect(logs).toEqual([expect.stringContaining("Audit unavailable")]);
+    expect(await approvals.readApprovalRecords()).toMatchObject([{ kind: "plan", status: "granted" }]);
+    expect(await items.get(id)).toMatchObject({ flow: { block: "build" } });
+
+    const next = restart();
+    await next.gates.recover();
+    expect((await next.events.list({ itemId: id })).events.filter(({ action }) => action === "gate-approved")).toHaveLength(1);
+    expect(await next.actions.perform(input, owner("plan"))).toMatchObject({ ok: true, message: "Gate approved" });
+    expect(await next.approvals.readApprovalRecords()).toHaveLength(1);
+  });
+
+  it("still reports a failure when the approval was not saved", async () => {
+    const id = await park("pgate");
+    const { queue, actions, approvals, gates } = services();
+    const input = await prepare(queue);
+    vi.spyOn(gates, "approve").mockRejectedValueOnce(new ApprovalError("APPROVAL_LOCK_BUSY"));
+    expect(await actions.perform(input, owner("busy"))).toMatchObject({ ok: false, error: "grant-failed" });
+    expect(await approvals.readApprovalRecords()).toEqual([]);
+    expect(await items.get(id)).toMatchObject({ flow: { block: "pgate" } });
+  });
+
+  it("reports a saved approval as approved when the last-action file cannot be written", async () => {
+    await park("pgate");
+    const { queue, actions, journal } = services();
+    vi.spyOn(journal, "mirror").mockRejectedValueOnce(new Error("ENOSPC"));
+    expect(await actions.perform(await prepare(queue), owner("plan"))).toMatchObject({
+      ok: true, message: "Gate approved; its activity record is still pending", last: { actionId: "plan" },
+    });
+  });
+
+  it("waits for another save before and after the approval is saved, and on Resume", async () => {
+    items = new WorkItems(namespace, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
+    const id = await park("pgate");
+    const { queue, actions, state, writer, project, gates } = services({ waitMs: SHARED_SAVE_WAIT_MS });
+    await state.setPaused(projectId, true, at);
+    const input = await prepare(queue);
+    const append = writer.recordOnce.bind(writer);
+    let late: Awaited<ReturnType<typeof holdWorkLock>> | undefined;
+    vi.spyOn(writer, "recordOnce").mockImplementation(async (key, event, when) => {
+      const row = await append(key, event, when);
+      // The incident: another save takes the lock while the saved approval's audit is being delivered.
+      if (event.action === "approval-granted") late = await holdWorkLock(namespace, root);
+      return row;
+    });
+    const early = await holdWorkLock(namespace, root);
+    expect(await actions.perform(input, owner("plan"))).toMatchObject({ ok: true, message: "Gate approved" });
+    expect(late).toBeDefined();
+    await Promise.all([early.released, late!.released]);
+
+    const engine = createEngine({ items, state, writer, project, clock: () => now, start: vi.fn(async () => { throw new Error("No stage starts here"); }),
+      gateRecovery: { recover: gates.recover, rejectedBuild: async () => undefined } });
+    const operationId = (await state.prepareResumeId(projectId, "resume"))!;
+    const held = await holdWorkLock(namespace, root);
+    expect(await engine.resume(projectId, operationId, false)).toMatchObject({ ok: true, changed: true });
+    await held.released;
+    expect(await state.isPaused(projectId)).toMatchObject({ paused: false });
+    // Approved while paused: the gate stays approved and the item waits for the next sweep to move on.
+    expect((await items.routeSnapshot(id))?.gateActions?.plan).toMatchObject({ kind: "approved" });
   });
 });
 
