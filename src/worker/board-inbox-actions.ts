@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { createInboxActions, type InboxActions, type InboxProject, type InboxWriteApi } from "../shared/inbox-actions";
 import { validateFactoryPaths } from "../shared/paths";
 import type { IntakeStore } from "./intake-store";
-import { acquireWorkLock } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS } from "./work-lock";
 
 const queues = new Map<string, Promise<void>>();
 const adding = new Set<string>();
@@ -64,7 +64,7 @@ export function createBoardInboxActions(dir: string, api: InboxWriteApi, stateRo
       if (outcome.state !== "not-seen") throw new Error("The request is recorded. Check its current status.");
     },
     async withJournalLock(change) {
-      const lock = await acquireWorkLock(dir, { stateRoot });
+      const lock = await acquireWorkLock(dir, { stateRoot, waitMs: SHARED_SAVE_WAIT_MS });
       try { change(); } finally { await lock.release(); }
     },
   });

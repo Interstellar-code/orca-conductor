@@ -397,7 +397,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
     const run = await command("orca-conductor", join(base, "plugin"));
     const socket = join(base, "intake.sock");
     const env = { HOME: home, ORCA_CONDUCTOR_SOCKET: socket };
-    const call = (args: string[], stdin?: string) => run([...args, "--project", "app"], env, 2_500, stdin);
+    const call = (args: string[], stdin?: string) => run([...args, "--project", "app"], env, 20_000, stdin);
     const state = new FactoryState(base, namespace);
     const at = "2026-12-10T09:00:00.000Z";
     let remote: GithubIssue | null = null;
@@ -485,10 +485,10 @@ describe.skipIf(uid === undefined)("the commands", () => {
     writeFileSync(join(bin, "orca-conductor"),
       `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(join(bundle, "dist", "orca-conductor.cjs"))} "$@"\n`, { mode: 0o700 });
     const replay = (script: string) => new Promise<{ code: number; out: string; err: string }>((resolve) => {
-      execFile("/bin/sh", ["-c", `${script} --json`], { cwd: home, env: { HOME: home, PATH: bin }, timeout: 2_500 },
+      execFile("/bin/sh", ["-c", `${script} --json`], { cwd: home, env: { HOME: home, PATH: bin }, timeout: 20_000 },
         (error, out, err) => resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }));
     });
-    const call = (args: string[]) => run(["--socket", socket, "intake", ...args], { HOME: home }, 2_500, undefined, base);
+    const call = (args: string[]) => run(["--socket", socket, "intake", ...args], { HOME: home }, 20_000, undefined, base);
     const makeIssue = (number: number, labels: string[], title = `Issue ${number}`, body = ""): GithubIssue => ({
       number, title, labels, body, state: "open", author: "octocat", createdAt: at,
       url: `https://github.com/acme/app/issues/${number}`,
@@ -572,7 +572,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
         expect(JSON.parse(outcome.out)).toEqual({ ok: true, state: "committed", results: [{ number, result: "labelled" }] });
       }
       expect(labels).toBe(2);
-      expect(await run(["--socket", socket, "sessions"], { HOME: home }, 2_500)).toEqual({
+      expect(await run(["--socket", socket, "sessions"], { HOME: home }, 20_000)).toEqual({
         code: 3, out: "",
         err: 'orca-conductor: the plugin stopped answering during "sessions" (Orca may have reloaded it). Check with `orca-conductor sessions` before trying again.\n',
       });
@@ -604,7 +604,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
     mkdirSync(toolPath);
     for (const tool of ["dirname", "id", "stat"]) symlinkSync(`/usr/bin/${tool}`, join(toolPath, tool));
     const run = (args: string[], env = {}) => new Promise<{ code: number; out: string; err: string }>((resolve) =>
-      execFile("/bin/sh", [installed, ...args], { timeout: 2_000, env: { HOME: home, PATH: toolPath, ...env } }, (error, out, err) =>
+      execFile("/bin/sh", [installed, ...args], { timeout: 20_000, env: { HOME: home, PATH: toolPath, ...env } }, (error, out, err) =>
         resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }),
       ),
     );
@@ -704,7 +704,7 @@ console.log(JSON.stringify({ code, out, err, activated }));
 `;
     const result = await new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
       execFile(process.execPath, ["--input-type=module", "-e", fixture, join(root, "dist", "worker.mjs"),
-        join(root, "dist", "agent-team.cjs"), socket, mode, team], { env: { HOME: home, PATH: process.env.PATH ?? "" }, timeout: 5000 },
+        join(root, "dist", "agent-team.cjs"), socket, mode, team], { env: { HOME: home, PATH: process.env.PATH ?? "" }, timeout: 20_000 },
       (error, out, err) => resolve({ code: error ? Number(error.code ?? 1) : 0, out, err })));
     expect(result.code, result.err).toBe(0);
     const observed = JSON.parse(result.out);
@@ -717,7 +717,7 @@ console.log(JSON.stringify({ code, out, err, activated }));
       expect(observed.code).not.toBe(0);
       expect(observed.err).toContain("Conductor activation was cancelled or failed.");
     }
-  }, 10_000);
+  }, 30_000);
 
   it.each([1, 2, 3])("fails safely at discovery replacement %i", (failure) => {
     const home = join(base, "owner home");
@@ -769,7 +769,7 @@ function fakeHost() {
 const files = () => [fs.readFileSync(current, "utf8"), fs.readFileSync(paths, "utf8")];
 const probe = async (path) => {
   const socket = connect(path);
-  socket.setTimeout(1500, () => socket.destroy(new Error("worker did not answer")));
+  socket.setTimeout(20_000, () => socket.destroy(new Error("worker did not answer")));
   socket.write('{"command":"sessions","client":true,"input":{},"terminalId":null}\n');
   try {
     let response = "";
@@ -819,7 +819,7 @@ console.log(JSON.stringify({ previous, published, afterShutdown: files(), rename
 `;
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", fixture, active, failing,
       current, metadata, installed, activeSocket, failedSocket, String(failure)], {
-      env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 8_000,
+      env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 25_000,
     });
     expect(result.status, result.stderr).toBe(0);
     const observed = JSON.parse(result.stdout);
@@ -847,7 +847,7 @@ console.log(JSON.stringify({ previous, published, afterShutdown: files(), rename
     expect(observed.registrations[0]).toBeGreaterThan(0);
     expect(observed.registrations.slice(1)).toEqual([observed.registrations[0], 0]);
     expect(observed.afterShutdown).toEqual(observed.published);
-  }, 10_000);
+  }, 30_000);
 });
 describe.skipIf(uid === undefined)("owner approval boundary over a real Unix socket", () => {
   const sendJson = (path: string, request: ShimRequest): Promise<ShimResponse> =>

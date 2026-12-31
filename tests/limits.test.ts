@@ -16,6 +16,7 @@ import {
   type LimitMatcher,
 } from "../src/shared/limits.js";
 import { BUILTIN_LIMIT_MATCHERS } from "../src/shared/limits-phrases.js";
+import { holdWorkLock } from "./held-lock";
 
 const now = new Date("2026-06-15T12:00:00.000Z");
 const phrase: LimitMatcher = {
@@ -636,6 +637,15 @@ describe("worker limit state", () => {
     const retried = await readLimitsFile(join(a.dir, "limits.json"));
     expect(retried.ok && retried.limits.map((entry) => entry.key).sort()).toEqual(["claude:four", "claude:one", "claude:three", "codex:two"]);
   });
+});
+
+it("saves a limit after waiting for another save (#326)", async () => {
+  const f = await fixture();
+  const held = await holdWorkLock(join(f.dir, "limits-lock"), f.dir);
+  f.add("a", "claude", "one"); f.screens.set("a", [claudeLine]); await f.status("a", "done", "failure");
+  await held.released;
+  const saved = await readLimitsFile(join(f.dir, "limits.json"));
+  expect(saved.ok && saved.limits.map((entry) => entry.key)).toEqual(["claude:one"]);
 });
 
 describe("member start failures", () => {

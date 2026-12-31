@@ -34,11 +34,16 @@ export class ManualCommands {
   private readonly retry = new Map<string, () => Promise<void>>();
   private timer?: NodeJS.Timeout;
   private stopped = false;
-  private readonly recovering = new Set<Promise<void>>();
+  private readonly pending = new Set<Promise<unknown>>();
 
   constructor(private readonly results: CommandResults, private readonly runner: CommandRunner,
     private readonly writer: Pick<FactoryWriter, "recordOnce">, private readonly changed: () => void,
     private readonly now = Date.now, private readonly log = console.warn) {}
+
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.pending.add(task);
+    return task.finally(() => { this.pending.delete(task); });
+  }
 
   async status(requestId: string): Promise<Status | null> {
     const known = this.completed.get(requestId);
@@ -48,7 +53,11 @@ export class ManualCommands {
     return requestStatus(entry);
   }
 
-  async runCommandManual(snapshot: Snapshot): Promise<{ invocationId: string }> {
+  runCommandManual(snapshot: Snapshot): Promise<{ invocationId: string }> {
+    return this.track(this.launch(snapshot));
+  }
+
+  private async launch(snapshot: Snapshot): Promise<{ invocationId: string }> {
     const { requestId: invocationId, projectId, cwd, command } = snapshot;
     const context: CommandContext = { projectId, invocationId, commandId: command.id, trigger: "manual",
       actor: "user", from: "settings", resultPolicy: "configured" };
@@ -168,10 +177,8 @@ export class ManualCommands {
   }
 
   /** Reconcile before registering any command handlers. Never replay a launch. */
-  async recover(): Promise<void> {
-    const recovery = this.recoverOnce();
-    this.recovering.add(recovery);
-    try { await recovery; } finally { this.recovering.delete(recovery); }
+  recover(): Promise<void> {
+    return this.track(this.recoverOnce());
   }
 
   private async recoverOnce(): Promise<void> {
@@ -193,13 +200,17 @@ export class ManualCommands {
     if (active.length || this.retry.size) this.schedule();
   }
 
-  /** Waits for recovery already in progress; stops nothing and never starts new work. */
+  /** Waits for operations already in progress; stops nothing and never starts new work. */
   async drain(): Promise<void> {
-    await Promise.allSettled([...this.recovering]);
+    await Promise.allSettled([...this.pending]);
   }
 
   /** A host stop receipt, not a missing screen or a panel close, establishes cancellation. */
-  async confirmedStop(id: string): Promise<void> {
+  confirmedStop(id: string): Promise<void> {
+    return this.track(this.recordCancellation(id));
+  }
+
+  private async recordCancellation(id: string): Promise<void> {
     const entry = (await this.results.executions()).find(({ context }) => context.invocationId === id);
     if (!entry || entry.context.from !== "settings" || !entry.handle || await this.runner.alive(entry.handle)) return;
     await this.results.finish(entry.context, { exitCode: null, timedOut: false,

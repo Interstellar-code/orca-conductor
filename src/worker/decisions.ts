@@ -23,7 +23,7 @@ import { writeAtomic } from "./atomic-write";
 import type { EngineProject } from "./engine";
 import { formatPlanErrors, importPlan, readPlanDigest, type ResolvedPlanTeam } from "./plan-import";
 import type { TeamSource } from "./store";
-import { acquireWorkLock } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS } from "./work-lock";
 
 type DecisionBlock = Extract<FlowBlock, { kind: "decision" }>;
 type CanonicalTeamSource = Exclude<TeamSource, { kind: "inline" }>;
@@ -143,7 +143,7 @@ export class Decider {
     const dir = dirname(file);
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      const lock = await acquireWorkLock(dir, { stateRoot: dirname(dir) });
+      const lock = await acquireWorkLock(dir, { stateRoot: dirname(dir), waitMs: SHARED_SAVE_WAIT_MS });
       try {
         const all = await this.loadSelections();
         all[key] = record;

@@ -60,7 +60,7 @@ import { launchLead, noteLaunchAdjustment } from "./stage-runner";
 import { FactoryWriter } from "./factory-writer";
 import { RoutingReadError, type RoutingService } from "./routing";
 import type { WorkItems } from "./work-items";
-import { assertWorkstreamWriteAdmitted } from "./work-lock";
+import { assertWorkstreamWriteAdmitted, SHARED_SAVE_WAIT_MS } from "./work-lock";
 import { readWorkstreams } from "./workstreams";
 import { hasRoutingTarget, installFlowPreset, listWorkstreamFlows, readWorkstreamCatalog, saveWorkstreamFlow } from "./workstream-flows";
 import { checkFlowSelection, checkTeamSelection, guardPresetWrite, withCommandReferences } from "./command-references";
@@ -524,7 +524,7 @@ export function createApi(deps: ApiDeps) {
   const checkSelection = checkTeamSelection.bind(null, orca);
   const orcaModels = deps.models ?? new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
   const factoryWriter = deps.factoryWriter ?? new FactoryWriter(workItems, eventLog, () => new Date().toISOString());
-  const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir, { writer: factoryWriter, items: workItems });
+  const factoryState = deps.factoryState ?? new FactoryState(dirname(store.dir), store.dir, { writer: factoryWriter, items: workItems }, SHARED_SAVE_WAIT_MS);
 
   async function teamSettingsRoot(root: string, team: Team): Promise<string> {
     if (team.mode === "none" || !team.roles.some((role) => role.start?.kind === "condition" && role.start.check === "command" && role.start.command)) return root;

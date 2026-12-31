@@ -758,7 +758,7 @@ it("keeps UI tester review and commit fail-closed when team usage becomes incomp
     if (damaged.ok) throw new Error("Expected damaged factory settings");
     await expect(call("uitest", { projectId })).rejects.toThrow(damaged.error.message);
   } finally {
-    deactivateWorker();
+    await deactivateWorker();
     focus.mockRestore();
     workspaces.mockRestore();
     vi.unstubAllEnvs();
@@ -902,7 +902,7 @@ it("serves one background skills scan to the Board, the catalogue and concurrent
     await expect(call("skillsRescan", selector)).rejects.toThrow("Could not save the skills scan cache.");
   } finally {
     finish(inventory);
-    deactivateWorker();
+    await deactivateWorker();
     rawCli.mockRestore();
     runCli.mockRestore();
     vi.unstubAllEnvs();
@@ -929,13 +929,13 @@ it("does not write the startup skills cache after worker deactivation", async ()
     expect(existsSync(scanFile)).toBe(false);
     // Join the blocked startup scan so we can wait for its persistence path without a timer.
     const rescan = Promise.resolve(handlers.get("api.skillsRescan")!({}, {})).catch((error: unknown) => error);
-    deactivateWorker();
+    await deactivateWorker();
     finish(skills);
     const outcome = await rescan;
     expect(existsSync(scanFile)).toBe(false);
     expect(outcome).toEqual(new Error("The skills scan was stopped."));
   } finally {
-    deactivateWorker();
+    await deactivateWorker();
     finish(skills);
     vi.unstubAllEnvs();
     rmSync(home, { recursive: true, force: true });
@@ -4708,7 +4708,7 @@ describe("run outcomes, end paths and archived views", () => {
       // Live lead's run remains active.
       expect(readDisk("R00000403")).toMatchObject({ status: "active", endedAt: null, endReason: null, outcome: null });
     } finally {
-      deactivateWorker();
+      await deactivateWorker();
       intervalSpy.mockRestore();
       clock.mockRestore();
       aliveSpy.mockRestore();
@@ -4841,8 +4841,8 @@ describe("limit detection through the worker status hook", () => {
     await activateWorker(host, { scheduledIntake: false });
   });
 
-  afterEach(() => {
-    deactivateWorker();
+  afterEach(async () => {
+    await deactivateWorker();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     handlers.clear();
@@ -4990,7 +4990,7 @@ describe("limit detection through the worker status hook", () => {
     await vi.waitFor(() => expect(hits).toHaveLength(1));
     expect(hits[0]).toMatchObject({ key: "claude:haiku", sessionId: "lead1", role: "lead", source: "screen" });
     const stop = vi.spyOn(detector, "stop");
-    deactivateWorker();
+    await deactivateWorker();
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -5074,8 +5074,8 @@ describe("live workstream approval", () => {
     };
   });
 
-  afterEach(() => {
-    deactivateWorker();
+  afterEach(async () => {
+    await deactivateWorker();
     commands.clear();
     post.mockClear();
     vi.unstubAllEnvs();
@@ -5294,7 +5294,7 @@ describe("live workstream approval", () => {
     try {
       await activateWorker(host, { scheduledIntake: false, jevPorts: { run, transport: { fetch } } });
       await sending;
-      deactivateWorker();
+      await deactivateWorker();
       await abort;
       const path = join(rootState, "jev-state.json");
       expect(JSON.parse(readFileSync(path, "utf8"))).toHaveProperty("flight.kind", "auto");
@@ -5385,7 +5385,7 @@ describe("live workstream approval", () => {
           expect(rows).toMatchObject(active ? [{ actor: "jev", action: opens ? "jev-decided" : "jev-unavailable", data: { point: "rolestart" } }] : []);
         };
         await vi.waitFor(check, { interval: 5 });
-        deactivateWorker();
+        await deactivateWorker();
         await start();
         if (active) await advance(id);
         await check();
@@ -5393,7 +5393,7 @@ describe("live workstream approval", () => {
         if (!active) expect(keychain).not.toHaveBeenCalled();
       } finally {
         deliver();
-        deactivateWorker();
+        await deactivateWorker();
         terminal.mockRestore();
         send.mockRestore();
       }
@@ -5631,7 +5631,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
     const { events } = await new EventLog(namespace).list();
     expect(events.filter(({ action }) => action === "routed")).toEqual([expect.objectContaining({ itemId: queued.item.id, projectId, actor: "conductor" })]);
   } finally {
-    deactivateWorker();
+    await deactivateWorker();
     capture.mockRestore();
     if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
     if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;

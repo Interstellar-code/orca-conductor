@@ -13,6 +13,7 @@ import { FactoryWriter } from "../src/worker/factory-writer";
 import { Store } from "../src/worker/store";
 import { WorkItems } from "../src/worker/work-items";
 import { editRoutingRules, readFactorySettings, saveFactorySettings as writeFactorySettings, updateFactorySettings } from "../src/worker/factory-settings";
+import { holdWorkLock } from "./held-lock";
 
 const unexpectedIntakeCall = async (): Promise<never> => { throw new Error("Unexpected intake API call in test"); };
 const intake = {
@@ -477,6 +478,14 @@ describe("factory settings API", () => {
     expect((await eventLog.list()).events).toEqual([
       expect.objectContaining({ kind: "you", action: "settings-changed", actor: "user", projectId }),
     ]);
+  });
+
+  it("waits for another save before it writes settings (#326)", async () => {
+    const { api } = settingsApi();
+    const expectedRevision = await settingsRevision(api);
+    const held = await holdWorkLock(join(root, "namespace"), root);
+    expect(await api.saveFactorySettings({ projectId, settings: edited, expectedRevision }, owner)).toMatchObject({ ok: true, settings: edited });
+    await held.released;
   });
 
   it("does not write on an unverified request, a default no-op, or an invalid input", async () => {

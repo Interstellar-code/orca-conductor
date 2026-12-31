@@ -8,7 +8,7 @@ import { conductorStateRoot, validateFactoryPaths, validateStateFile } from "../
 import type { LimitSessionView, LimitView, LimitsView } from "../shared/views";
 import type { AppendFactoryEventInput } from "../shared/work-items";
 import { writeAtomic } from "./atomic-write";
-import { acquireWorkLock } from "./work-lock";
+import { acquireWorkLock, SHARED_SAVE_WAIT_MS } from "./work-lock";
 
 const RECHECK_MS = 3_000;
 const REFRESH_MS = 30_000;
@@ -263,7 +263,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       return entry;
     };
     try {
-      const lock = await acquireWorkLock(lockPath, { stateRoot: root });
+      const lock = await acquireWorkLock(lockPath, { stateRoot: root, waitMs: SHARED_SAVE_WAIT_MS });
       try {
         if (stopped) return { entry, previous, cleared: false };
         const read = await refresh();

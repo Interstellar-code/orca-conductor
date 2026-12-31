@@ -80,6 +80,25 @@ async function handleOf(invocationId: string) {
 const commandEvents = async () => (await events.list({ limit: 200 })).events.filter((e) => e.kind === "command");
 const pair = async () => (await commandEvents()).reverse().map((e) => [e.action, e.data?.outcome ?? null, e.at]);
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function expectDrainToWait(owner: ManualCommands, operation: Promise<unknown>, release: () => void) {
+  owner.stop();
+  let drained = false;
+  const drain = owner.drain().then(() => { drained = true; });
+  // Flush both the empty-drain continuation and its completion callback.
+  await Promise.resolve();
+  await Promise.resolve();
+  const drainedBeforeRelease = drained;
+  release();
+  await Promise.all([operation, drain]);
+  expect(drainedBeforeRelease).toBe(false);
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "conductor-command-manual-"));
   ns = join(root, "state");
@@ -97,6 +116,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const instance of instances) instance.stop();
+  await Promise.all(instances.map((instance) => instance.drain()));
   await rm(root, { recursive: true, force: true });
 });
 
@@ -260,6 +280,61 @@ describe("ManualCommands", () => {
     expect(term.adapter.runInTerminal).toHaveBeenCalledTimes(1);
     expect(term.adapter.readTerminal).not.toHaveBeenCalled();
     expect(term.adapter.closeTerminal).not.toHaveBeenCalled();
+  });
+
+  it("drains a manual launch already writing its handle after stop", async () => {
+    const owner = manual();
+    const entered = deferred();
+    const release = deferred();
+    const revise = results.revise.bind(results);
+    vi.spyOn(results, "revise").mockImplementation(async (id, change, ...rest) => {
+      if (term.launched.length) { entered.resolve(); await release.promise; }
+      return revise(id, change, ...rest);
+    });
+    const launch = owner.runCommandManual(snapshot("inv-drain-launch"));
+    await entered.promise;
+    await expectDrainToWait(owner, launch, release.resolve);
+    expect(await handleOf("inv-drain-launch")).toBeDefined();
+  });
+
+  it.each([false, true])("drains confirmed cancellation writes after stop (write fails: %s)", async (fails) => {
+    const owner = manual();
+    await owner.runCommandManual(snapshot("inv-drain-stop"));
+    term.kill();
+    const entered = deferred();
+    const release = deferred();
+    const finish = results.finish.bind(results);
+    const failure = new Error("Cancellation write failed");
+    vi.spyOn(results, "finish").mockImplementation(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      if (fails) throw failure;
+      return finish(...args);
+    });
+    const cancellation = owner.confirmedStop("inv-drain-stop");
+    const settled = fails ? expect(cancellation).rejects.toBe(failure) : cancellation;
+    await entered.promise;
+    await expectDrainToWait(owner, settled, release.resolve);
+    const last = await results.lastResult("p", "check");
+    if (fails) expect(last).toBeNull();
+    else expect(last).toMatchObject({ outcome: "cancelled" });
+  });
+
+  it("drains recovery writes after stop", async () => {
+    const entered = deferred();
+    const release = deferred();
+    const record = writer.recordOnce;
+    writer = { recordOnce: async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return record(...args);
+    } };
+    const owner = manual();
+    await owner.runCommandManual(snapshot("inv-drain-recovery"));
+    const recovery = owner.recover();
+    await entered.promise;
+    await expectDrainToWait(owner, recovery, release.resolve);
+    expect((await commandEvents()).map((event) => event.action)).toContain("started");
   });
 
   it("establishes actual cancellation only from a host stop receipt on a dead terminal", async () => {

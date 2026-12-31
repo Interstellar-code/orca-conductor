@@ -229,7 +229,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     });
     const clock = () => new Date().toISOString();
     const cleanup = stopCleanup === undefined ? localStopCleanup(adapter) : stopCleanup;
-    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems });
+    const factoryState = new FactoryState(root, namespace, { writer: factoryWriter, items: workItems }, SHARED_SAVE_WAIT_MS);
     const changed = () => { try { orca.panels.post("changed", { runs: [] }); } catch { /* No panel open. */ } };
     const quiet = {
       roots: async () => (await localFactoryProjects(orca)).map(({ projectId, projectPath: root }) => ({ projectId, root })),
@@ -310,7 +310,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
     const approvals = new ApprovalService(namespace, {
       readRun: (id) => store.readReservedRun(id),
-      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log,
+      stateRoot: root, writer: factoryWriter, clock: () => new Date().toISOString(), log, deferAudits: true,
       openVisit: async (repo, itemId, blockId) => {
         const item = await workItems.get(itemId);
         if (!item || item.projectId !== repo || item.status === "shipped" || item.status === "ended" || item.flow?.takenOver) return null;
@@ -327,6 +327,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         return item.visits.findLast((visit) => visit.workstream === open.workstream && visit.stage === blockId)?.at ?? null;
       },
     });
+    closers.push(() => approvals.stop());
     const projects = engineProjects(adapter, workItems, factoryState, clock, projectProblems);
     let currentLimit: LimitLookup | undefined;
     const models = new OrcaModels((args, timeoutMs) => adapter.runCli(args, timeoutMs));
@@ -542,7 +543,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
 
     const journal = new ApprovalJournal(namespace, root);
-    const gateActions = createApprovalActions({ journal, gates, items: workItems });
+    const gateActions = createApprovalActions({ journal, gates, items: workItems, log });
     const itemActions = createApprovalOwnerActions({ journal, items: workItems, store, gates, engine, routing, events: eventLog, clock, log,
       limitedLead: retryModels.limitedLead,
       terminals: {
@@ -685,7 +686,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
         },
       }, projectId, now),
     });
-    closers.push(() => notifier.stop());
+    closers.push(() => { notifier.stop(); return notifier.settle(); });
     const reportNotifyError = (error: unknown) => log(`Factory notifications: ${error instanceof Error ? error.message : String(error)}`);
     await notifier.drain().catch(reportNotifyError);
     if (cancelled) throw cancelledError;
@@ -746,6 +747,8 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     // Launches can use the attached socket; activation still owns the initial recovery tick.
     await engine.tick().catch(recovering("Factory recovery"));
     if (cancelled) throw cancelledError;
+    // Thousands of old audit files would use up Orca's 10 s activation limit, so they are read once the plugin is up.
+    void approvals.settleAudits().catch(recovering("Approval audit delivery"));
     void skillsScan.scan().catch((error) => { if (!cancelled) recovering("Skills scan")(error); });
   } catch (error) {
     deactivateHandlers.delete(close);
@@ -1701,7 +1704,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
       owner.dispose();
       stopLiveness();
       runChanges.stop();
-      await Promise.allSettled([stopSweep(), retention.stop()]);
+      await Promise.allSettled([stopSweep(), retention.stop(), roleDecisions.drain(), ...statusTurns.values(), ...limitDecisions.values()]);
     },
   };
 }

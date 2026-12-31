@@ -55,8 +55,10 @@ type Handlers = Api;
 type Input<K extends keyof Handlers> = Parameters<Handlers[K]> extends [] ? Record<string, never> : Parameters<Handlers[K]>[0];
 type Output<K extends keyof Handlers> = Awaited<ReturnType<Handlers[K]>>;
 
+const REQUEST_TIMEOUT_MS = 60_000;
+
 /** Calls the plugin's worker; starts it if needed. */
-export function call<K extends keyof Handlers>(name: K, input?: Input<K>, timeoutMs = 60_000): Promise<Output<K>> {
+export function call<K extends keyof Handlers>(name: K, input?: Input<K>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Output<K>> {
   // Orca accepts only plain JSON here; an unset optional field (`undefined`) would fail the request with "Invalid input".
   return window.orca.plugin.request<Output<K>>(`api.${String(name)}`, toJson(input ?? {}), { timeoutMs });
 }
@@ -68,7 +70,8 @@ type PanelOwnerApi = OwnerApi & {
 
 /** Calls panel-only owner actions. Typed refusals are results; transport failures reject. */
 export function callOwner<K extends keyof PanelOwnerApi>(name: K, input: Parameters<PanelOwnerApi[K]>[0]): ReturnType<PanelOwnerApi[K]> {
-  return orca().plugin.request(`api.${name}`, toJson(input ?? {})) as ReturnType<PanelOwnerApi[K]>;
+  // The same limit as `call`: Orca's shorter default can expire while a busy worker is still saving the action.
+  return orca().plugin.request(`api.${name}`, toJson(input ?? {}), { timeoutMs: REQUEST_TIMEOUT_MS }) as ReturnType<PanelOwnerApi[K]>;
 }
 
 /** Runs `handler` whenever the worker reports a change (runs, sessions, presets). */
