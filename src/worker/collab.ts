@@ -213,7 +213,7 @@ async function closeAnsweredQuestion(leadId: string): Promise<boolean> {
   const lead = store.lead(leadId);
   const question = store.ownerQuestion(leadId);
   if (!lead || !question) return false;
-  const transcript = await claudeTranscript(lead.path, lead.agentSessionId);
+  const transcript = await claudeTranscript(lead.path, lead.agentSessionId, true);
   const said = transcript ? transcript.filter((message) => message.role === "user" && message.at > Date.parse(question.at))
     : question.chat ? userMessagesAfter((await chatConversation(leadId)) ?? [], question.chat) : [];
   if (!said.some((message) => isOwnerMessage(message.text))) return false;

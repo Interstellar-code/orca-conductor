@@ -31819,6 +31819,7 @@ var Store = class {
       const actor = actors.getStore() ?? "plugin";
       const run = logEvents({ ...created, signals: diffSignals(null, created, actor) }, traceRun(null, created, actor), created.createdAt);
       await this.save(run);
+      await this.dropOwnerQuestion(run.leadAgentId);
       return run;
     });
   }
@@ -31861,6 +31862,7 @@ var Store = class {
     const recorded = after.signals === signals ? after : { ...after, signals };
     const run = options.trace === false ? recorded : logEvents(recorded, traceRun(before, recorded, actor), (/* @__PURE__ */ new Date()).toISOString());
     await this.save(run);
+    if (before.status === "active" && run.status === "closed") await this.dropOwnerQuestion(run.leadAgentId, run.id);
     return run;
   }
   /** Recovery runs before worker commands are attached; a failed write leaves the intent for another drain. */
@@ -32224,6 +32226,12 @@ var Store = class {
     const lead = this.lead(leadTerminalId);
     const question = lead?.endedAt ? null : lead?.ownerQuestion;
     return question && question.runId === (this.leadRun(leadTerminalId, true)?.id ?? null) ? question : null;
+  }
+  /** A new run, or the end of the run it was asked in, settles a question. The run is saved already, so a failure is only reported. */
+  async dropOwnerQuestion(leadTerminalId, runId2) {
+    const question = this.lead(leadTerminalId)?.ownerQuestion;
+    if (!question || runId2 !== void 0 && question.runId !== runId2) return;
+    await this.clearOwnerQuestion(leadTerminalId, question.id).catch((error62) => this.report(`[conductor] Could not clear the question of ${leadTerminalId}: ${String(error62)}`));
   }
   /** Clears only the question that was answered: the lead may have asked a newer one meanwhile. */
   clearOwnerQuestion(leadTerminalId, questionId) {
@@ -39724,7 +39732,7 @@ function textOf(content) {
   if (!Array.isArray(content)) return "";
   return content.map((part) => part && typeof part === "object" && part.type === "text" ? String(part.text ?? "") : "").join("\n").trim();
 }
-async function claudeTranscript(cwd, sessionId2) {
+async function claudeTranscript(cwd, sessionId2, queued = false) {
   if (!sessionId2) return null;
   for (const dir of claudeProjectDirs(cwd)) {
     let raw;
@@ -39738,6 +39746,13 @@ async function claudeTranscript(cwd, sessionId2) {
       if (!line.trim()) continue;
       try {
         const entry = JSON.parse(line);
+        if (queued && entry.type === "attachment") {
+          const { attachment } = entry;
+          const text4 = attachment?.type === "queued_command" && attachment.commandMode === "prompt" && attachment.origin?.kind === "human" && !attachment.isMeta ? textOf(attachment.prompt) : "";
+          if (text4) messages4.push({ role: "user", text: text4, at: entry.timestamp ? Date.parse(entry.timestamp) : 0 });
+          continue;
+        }
+        if (queued && entry.type === "user" && entry.origin?.kind && entry.origin.kind !== "human") continue;
         if (entry.type !== "user" && entry.type !== "assistant" || entry.isMeta) continue;
         const text3 = textOf(entry.message?.content);
         if (!text3) continue;
@@ -39873,7 +39888,7 @@ function isOrcaMail(text3) {
 }
 function isOwnerMessage(text3) {
   const words = ownerWords(text3).trim();
-  return words !== "" && !isOrcaMail(text3) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|This session is being continued from)/.test(words);
+  return words !== "" && !isOrcaMail(text3) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|\[SYSTEM NOTIFICATION|This session is being continued from|You have \d+ orchestration messages?\b|Please carry out this task from my Orca coordinator|=== TASK ===)/.test(words);
 }
 var OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
 function ownerWords(text3) {
@@ -39988,7 +40003,7 @@ async function closeAnsweredQuestion(leadId) {
   const lead = store.lead(leadId);
   const question = store.ownerQuestion(leadId);
   if (!lead || !question) return false;
-  const transcript = await claudeTranscript(lead.path, lead.agentSessionId);
+  const transcript = await claudeTranscript(lead.path, lead.agentSessionId, true);
   const said = transcript ? transcript.filter((message3) => message3.role === "user" && message3.at > Date.parse(question.at)) : question.chat ? userMessagesAfter(await chatConversation(leadId) ?? [], question.chat) : [];
   if (!said.some((message3) => isOwnerMessage(message3.text))) return false;
   await store.clearOwnerQuestion(leadId, question.id);

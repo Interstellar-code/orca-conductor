@@ -4180,13 +4180,34 @@ describe("agent-team ask-owner (#296)", () => {
       };
       say("Build the toggle", -60_000);
       await ask("May we?");
-      for (const text of ["[conductor] Run R1 needs you.", "──── From: writer (term_writer) ────\nDone", "/compact", "<command-name>/compact</command-name>", "[Request interrupted by user]"]) say(text, 60_000);
+      for (const text of ["[conductor] Run R1 needs you.", "──── From: writer (term_writer) ────\nDone", "/compact", "<command-name>/compact</command-name>", "[Request interrupted by user]",
+        "\nYou have 1 orchestration message. Run `orca orchestration check --terminal term_abc`.", "You have 2 orchestration messages. Run `orca orchestration check --run run_1 --terminal term_abc`.", "Please carry out this task from my Orca coordinator.", "=== TASK ===\nDo it"]) say(text, 60_000);
       say([{ type: "tool_result", content: "ok" }], 60_000);
       expect(await closeAnsweredQuestion("lead1")).toBe(false);
       expect(store.ownerQuestion("lead1")?.text).toBe("May we?");
       say("Yes, go ahead", 60_000);
       expect(await closeAnsweredQuestion("lead1")).toBe(true);
       expect(store.ownerQuestion("lead1")).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it.each([["human", true], ["task-notification", false], ["peer", false]] as const)("reads a prompt queued while the lead worked, from %s", async (kind, answers) => {
+    const config = mkdtempSync(join(tmpdir(), "ask-owner-queued-"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    try {
+      await store.setLead({ ...lead("team"), agentSessionId: "s1" });
+      const project = join(config, "projects", store.lead("lead1")!.path.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(project, { recursive: true });
+      await ask("May we?");
+      const timestamp = new Date(Date.now() + 60_000).toISOString();
+      writeFileSync(join(project, "s1.jsonl"), [
+        { type: "attachment", timestamp, attachment: { type: "queued_command", commandMode: "prompt", prompt: "Yes", origin: { kind } } },
+        ...(answers ? [] : [{ type: "user", timestamp, origin: { kind }, message: { role: "user", content: "Yes" } }]),
+      ].map((entry) => JSON.stringify(entry)).join("\n"));
+      expect(await closeAnsweredQuestion("lead1")).toBe(answers);
     } finally {
       vi.unstubAllEnvs();
       rmSync(config, { recursive: true, force: true });
@@ -4217,11 +4238,15 @@ describe("agent-team ask-owner (#296)", () => {
     await ask("Before the run?");
     expect(store.ownerQuestion("lead1")?.text).toBe("Before the run?");
     await store.create(createRun({ id: "R00000B01", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Ask", now: at }));
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+    expect((await shim("lead1", "close")).isError).toBe(false);
     expect(store.ownerQuestion("lead1")).toBeNull();
+    await store.create(createRun({ id: "R00000B02", leadAgentId: "lead1", workspaceId: "w", mode: "team", title: "Ask", now: at }));
     await ask("During the run?");
     expect(store.ownerQuestion("lead1")?.text).toBe("During the run?");
     expect((await shim("lead1", "status")).text).toContain("Your open question to the owner: During the run?");
     expect((await shim("lead1", "close")).isError).toBe(false);
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
     expect(store.ownerQuestion("lead1")).toBeNull();
   });
 });
