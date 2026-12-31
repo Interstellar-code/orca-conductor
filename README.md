@@ -243,7 +243,7 @@ orca-conductor projects                                   # Orca's projects, the
 orca-conductor presets                                    # the preset teams: lead, roles, candidates, mode
 orca-conductor start ~/code/app --team web "Add a dark mode toggle to the settings page" --wait
 orca-conductor start ~/code/app --preset "Fast pair" "Fix the flaky login test"
-orca-conductor wait <lead>          # until the lead replies, a brief waits for a person, or it needs a permission
+orca-conductor wait <lead>          # until the lead replies or asks you, a brief waits for a person, or it needs a permission
 orca-conductor say <lead> "Keep the toggle in Appearance"     # answer the lead, as the person
 orca-conductor confirm <lead>       # confirm a legacy non-factory team-mode brief
 orca-conductor approve <plan> [--phase <k>] [--entry <ref>] [--ttl <4h>] [--project <id|path>]
@@ -575,6 +575,7 @@ Orca plugins can't give agents new tools, so Conductor puts `agent-team` on the 
 - Members start with `orca agent launch` (a chat or a terminal, the role's model and effort) in the lead's checkout; the launch hook ties each launch to its terminal and gives Claude its standing instructions as an appended system prompt (other agents get them in their first message).
 - Messages to idle agents are typed with `orca terminal send`, never into an agent mid-turn. Messages to a busy agent arrive in the output of its next `agent-team` command.
 - The lead never waits in a command for its members: after handing out work it ends its turn, so its terminal or chat stays free while they work. The plugin messages it when it is needed: every member of a delegation batch has reported, a team round has finished, a plan waits for approval, a member writes to it, or a member waits for you on a permission prompt (it then tells you which one). `agent-team wait` returns at once with what has come in; a notice the lead was too busy for is sent when its turn ends, or by the minute sweep.
+- When the lead needs your decision during a run, it uses `agent-team ask-owner`. The question ends `orca-conductor wait` at once (outcome `question`), also while members work, and shows in `orca-conductor status` until you answer with `orca-conductor say` or in the lead's terminal or chat. Only the lead can ask; members go through the lead.
 - A member whose turn ends while it still holds a team-mode task (it waits for another member, or for a background command) keeps the task, and its last reply goes on the board as an update, not as "done". The plugin reminds it twice; after that the lead hears which task is still held and wakes the member or gives the task to someone else. The review round starts only once every task is done. `agent-team board '{"task":"T1"}'` (members: `agent-team read`) shows one task in full, with its whole result.
 - Turn ends come from Orca's agent status and, for Claude, its session transcript (`stop_reason: end_turn`), so an agent's idle status while it starts up is not taken for a finished turn.
 - Team mode's intake can't be skipped: `agent-team kickoff` needs your own words confirming the brief, found in the lead's Claude transcript, in its chat (any agent's, read with `orca agent read`) or on its screen after the brief was recorded, or your **Confirm** in the panel. Orca mail never counts as your confirmation.

@@ -4130,6 +4130,55 @@ it("rejects a conflicting files update on a done task without reopening it", asy
   expect(store.get(run.id)!.claims).toEqual(run.claims);
 });
 
+describe("agent-team ask-owner (#296)", () => {
+  const ask = (question: string) => shim("lead1", "ask-owner", { question });
+  const typed = (prompt: string) => onAgentPrompt({ store } as unknown as HookDeps, { agent: "claude", terminalId: "lead1", prompt, inputKind: "text" }, async () => null);
+
+  it("stores the lead's question, shows it in the session view and closes it once answered", async () => {
+    await store.setLead(lead("team"));
+    const dir = mkdtempSync(join(tmpdir(), "ask-owner-"));
+    const api = createApi({ adapter: fake, store, workItems: new WorkItems(dir), eventLog: new EventLog(dir), settings: async () => ({ directive: true, defaultTeam: "" }), problems: () => [] });
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toBeUndefined();
+    expect(await ask("  May we change types.ts?  ")).toMatchObject({ isError: false, text: expect.stringContaining("end your turn") });
+    const open = store.lead("lead1")!.ownerQuestion!;
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toMatchObject({ id: open.id, text: "May we change types.ts?" });
+    await store.clearOwnerQuestion("lead1", "another");
+    expect(store.lead("lead1")!.ownerQuestion).toEqual(open);
+    await store.clearOwnerQuestion("lead1", open.id);
+    expect((await api.session({ terminalId: "lead1" }))?.ownerQuestion).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("replaces an open question, and withdraws one", async () => {
+    await store.setLead(lead("team"));
+    await ask("First?");
+    expect((await ask("Second?")).text).toContain('This replaces your open question: "First?"');
+    expect(store.lead("lead1")!.ownerQuestion?.text).toBe("Second?");
+    expect((await shim("lead1", "ask-owner", { answered: true })).text).toContain("The question is closed.");
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+    for (const input of [{}, { question: "  " }, { question: "Both?", answered: true }]) expect((await shim("lead1", "ask-owner", input)).isError).toBe(true);
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+  });
+
+  it("refuses a member and points it to its lead", async () => {
+    await store.setLead(lead("team"));
+    await store.setMember({ terminalId: "term_writer", leadTerminalId: "lead1", role: "writer", agent: "claude", title: "writer", createdAt: new Date().toISOString() });
+    expect(await shim("term_writer", "ask-owner", { question: "May I?" })).toMatchObject({ isError: true, text: expect.stringContaining("Only the lead can ask the owner") });
+    expect(store.lead("lead1")!.ownerQuestion).toBeUndefined();
+  });
+
+  it("closes the question when the owner types to the lead, not for plugin messages, Orca mail or slash commands", async () => {
+    await store.setLead(lead("team"));
+    await ask("May we?");
+    for (const prompt of ["[conductor] Run R1 needs you.", "[conductor:L0000AAAA]\nGo", "──── From: writer (term_writer) ────\nDone", "/compact", "  "]) {
+      expect(await typed(prompt)).toBeNull();
+      expect(store.lead("lead1")!.ownerQuestion?.text, prompt).toBe("May we?");
+    }
+    expect(await typed("Yes, go ahead")).toBeNull();
+    expect(store.lead("lead1")!.ownerQuestion).toBeNull();
+  });
+});
+
 describe("changing the files of an existing task", () => {
   const at = "2026-12-08T12:00:00.000Z";
   /** T1 of the writer with src/old.ts, T2 of the other member, which holds src/held. */

@@ -73,6 +73,7 @@ function commandUsage(): string[] {
     "```",
     `\`${TEAM_BIN} help\` lists the commands and \`${TEAM_BIN} help <command>\` shows the fields of one. Messages for you (and plans waiting for you) are added to the output of any ${TEAM_BIN} command you run, so read the whole output.`,
     `\`${T.plan}\` imports a saved plan or prints the writer template.`,
+    `When you need the owner's decision while a run is active, ask with \`${T.askOwner} '{"question":"..."}'\`, repeat the question in your reply and end your turn. A question only in your reply is not noticed while members work.`,
   ];
 }
 

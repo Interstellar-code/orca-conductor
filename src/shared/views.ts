@@ -895,6 +895,8 @@ export interface LeadView {
   roles: { name: string; candidate: string; agent: string; model?: string }[];
   members: { terminalId: string; role: string; title: string; agent: string; model?: string; state: string }[];
   pendingBrief: PendingBriefView | null;
+  /** The lead's open question to the owner; absent when it has none. */
+  ownerQuestion?: { id: string; text: string; at: string };
   run: RunView | null;
   runCount: number;
 }

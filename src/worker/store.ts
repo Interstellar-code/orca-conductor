@@ -48,6 +48,12 @@ export interface FactoryLaunch {
 }
 
 /** A lead's session: the terminal it runs in, its team and its mode. */
+export interface OwnerQuestion {
+  id: string;
+  text: string;
+  at: string;
+}
+
 export interface LeadSession {
   terminalId: string;
   workspaceId: string | null;
@@ -61,6 +67,8 @@ export interface LeadSession {
   locked: CollabMode | null;
   roles: SessionRole[];
   brief: (PendingBrief & { confirmedBy?: "panel" | "cli"; transcript?: string[]; chat?: string[] }) | null;
+  /** What the lead asked the owner with `agent-team ask-owner`, until the owner answers. */
+  ownerQuestion?: OwnerQuestion | null;
   /** Accepted owner card confirmation and its audit outbox; legacy confirms never set this. */
   ownerBriefConfirmation?: { operationId: string; revision: string; at: string; projectId: string; title: string; via?: "panel" | "cli"; audited?: true };
   factory?: FactoryLaunch;
@@ -862,6 +870,18 @@ export class Store {
 
   setPendingBrief(leadTerminalId: string, brief: LeadSession["brief"]): Promise<void> {
     return this.patchLead(leadTerminalId, { brief });
+  }
+
+  setOwnerQuestion(leadTerminalId: string, ownerQuestion: OwnerQuestion): Promise<void> {
+    return this.patchLead(leadTerminalId, { ownerQuestion });
+  }
+
+  /** Clears only the question that was answered: the lead may have asked a newer one meanwhile. */
+  clearOwnerQuestion(leadTerminalId: string, questionId: string): Promise<void> {
+    return this.updateIndex((index) => {
+      const lead = index.leads[leadTerminalId];
+      if (lead?.ownerQuestion?.id === questionId) index.leads[leadTerminalId] = { ...lead, ownerQuestion: null };
+    });
   }
 }
 

@@ -1636,7 +1636,7 @@ async function attachWorker(orca: OrcaWorker, adapter: OrcaAdapter, store: Store
     const ownerAnswer = handleOwnerAction(request, owner, api);
     if (ownerAnswer) return ownerAnswer;
     // `orca-conductor`, from any shell: the panel's actions, for other agents and people.
-    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
+    if (request.client) return handleClient(request, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id, text) => adapter.send(id, text), answered: (id, questionId) => store.clearOwnerQuestion(id, questionId), state: (id) => adapter.stateOf(id), workspaces: () => adapter.listWorkspaces() });
     if (request.terminalId) noteAgentWorking(request.terminalId);
     return handleShim(request, caller);
   };

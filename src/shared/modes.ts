@@ -70,6 +70,7 @@ export const LEAD_TOOLS = {
   tasks: `${TEAM_BIN} tasks`,
   broadcast: `${TEAM_BIN} broadcast`,
   send: `${TEAM_BIN} send`,
+  askOwner: `${TEAM_BIN} ask-owner`,
   wait: `${TEAM_BIN} wait`,
   board: `${TEAM_BIN} board`,
   close: `${TEAM_BIN} close`,

@@ -3306,6 +3306,28 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     },
   });
 
+  const askOwnerTool = defineTool({
+    name: L.askOwner,
+    title: "Ask the owner a question",
+    description: "Ask the owner (the user you work for) something only they can decide, such as a file outside the plan or a change of scope. The question ends their `orca-conductor wait` at once, also while members work, and shows in `status` until they answer. Put all you need to know in one question: a new one replaces the open one. Members can't ask; they go through you.",
+    input: z.object({
+      question: z.string().trim().min(1).max(4000).optional().describe("The question, with the options and your recommendation when there are any"),
+      answered: z.literal(true).optional().describe("Instead of a question: withdraw the open one, because it was answered another way or no longer matters"),
+    }),
+    async execute({ question, answered }, { agent }) {
+      await leadContext(agent);
+      if (!question === !answered) return fail("Give either question or answered: true.");
+      const open = store.lead(agent.id)?.ownerQuestion;
+      if (!question) {
+        if (!open) return leadMail(agent.id, ok("No question is open."));
+        await store.clearOwnerQuestion(agent.id, open.id);
+        return leadMail(agent.id, ok("The question is closed."));
+      }
+      await store.setOwnerQuestion(agent.id, { id: randomUUID(), text: question, at: now() });
+      return leadMail(agent.id, ok(`Asked the owner.${open ? ` This replaces your open question: "${excerpt(open.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. Members keep working meanwhile.`));
+    },
+  });
+
   // The lead never waits in this command: it ends its turn, and the plugin messages it when the run needs it (see
   // nextStep). The command only collects what has come in, so the lead's session isn't held up while members work.
   const waitTool = defineTool({
@@ -3779,7 +3801,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     execute: (input, context) => asActor(actorOf(context.agent.id), () => Promise.resolve(tool.execute(input, context))),
   });
   return {
-    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
+    lead: [statusTool, roleTool, delegateTool, briefTool, planTool, kickoffTool, tasksTool, broadcastTool, sendTool, askOwnerTool, waitTool, boardTool, closeTool].map((tool) => as(tool, () => "lead")),
     member: [readTool, taskTool, postTool, claimTool, reportTool, evidenceTool].map((tool) => as(tool, (agentId) => agentId)),
   };
 }
@@ -3857,6 +3879,7 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
     return { isError: false, text: ["Commands (`agent-team <command> '<json>'`, or the JSON on stdin):", ...tools.map((entry) => `  ${entry.name.replace(`${TEAM_BIN} `, "")}  ${entry.title}`), "", "`agent-team help <command>` shows its fields."].join("\n") };
   }
   const tool = tools.find((entry) => entry.name === `${TEAM_BIN} ${name}`);
+  if (!tool && member && LEAD_TOOLS.askOwner === `${TEAM_BIN} ${name}`) return { isError: true, text: `Only the lead can ask the owner. Ask your lead instead: ${MEMBER_TOOLS.post} with kind "question" in a team run, or ${MEMBER_TOOLS.report} in a delegation.` };
   if (!tool) return { isError: true, text: `Unknown command "${name}". Commands: ${tools.map((entry) => entry.name.replace(`${TEAM_BIN} `, "")).join(", ")}.` };
   const parsed = tool.input.safeParse(request.input ?? {});
   if (!parsed.success) {

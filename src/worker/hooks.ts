@@ -11,6 +11,7 @@ import type { OrcaWorker } from "./adapter";
 import type { LeadSession, Store, TeamSource } from "./store";
 import { verifyStageBinding } from "./stage-runner";
 import { AmbiguousPresetError, PresetStoreError, resolveNamedTeam, TeamDirectoryReadError } from "./teams";
+import { isOrcaMail, ownerWords } from "./transcripts";
 
 /** A word of a shell command: its value, and the text it was written as when it comes from the command as given. */
 export interface ShellWord {
@@ -263,9 +264,18 @@ export async function onAgentLaunch(deps: HookDeps, event: { agent: string; work
   return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote(token.value))).join(" ") };
 }
 
+/** Whether a prompt is the owner's own message: not the plugin's, not Orca mail and not a slash command of the agent. */
+function ownerTyped(prompt: string): boolean {
+  const words = ownerWords(prompt).trim();
+  return words !== "" && !isOrcaMail(prompt) && !/^(?:\/|\[(?:conductor|ensemble|agent-team)\b)/.test(words);
+}
+
 /** A prompt to an agent that starts with `@team` (a native launch whose prompt came after start). */
 export async function onAgentPrompt(deps: HookDeps, event: { agent: string | null; terminalId: string; prompt: string; inputKind: string }, lookup: (terminalId: string) => Promise<{ workspaceId: string | null; path: string } | null>): Promise<typeof event | null> {
-  if (deps.store.lead(event.terminalId) || deps.store.member(event.terminalId)) return null;
+  const lead = deps.store.lead(event.terminalId);
+  // The owner answered in the lead's own terminal or chat.
+  if (lead?.ownerQuestion && ownerTyped(event.prompt)) await deps.store.clearOwnerQuestion(lead.terminalId, lead.ownerQuestion.id);
+  if (lead || deps.store.member(event.terminalId)) return null;
   const settings = await deps.settings();
   const directive = settings.directive ? parseDirective(event.prompt) : null;
   if (!directive) return null;

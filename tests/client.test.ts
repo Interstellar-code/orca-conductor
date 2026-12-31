@@ -71,7 +71,7 @@ const runsPage: RunListPage = {
   nextCursor: "c1",
 };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null; accepts?: boolean; answered?: ClientDeps["answered"] } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
   const queries: RunListQuery[] = [];
@@ -108,7 +108,8 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; preset
   const deps: ClientDeps = {
     api,
     lastReply: async () => "Done: added the toggle.",
-    send: async (id, text) => (sent.push([id, text]), true),
+    send: async (id, text) => (sent.push([id, text]), options.accepts ?? true),
+    answered: options.answered,
     state: () => states[Math.min(stateCalls++, states.length - 1)] ?? null,
     workspaces: async () => options.workspaces ?? [{ path: "/code/app", projectId: "p1" }, { path: "/wt/feature", projectId: "p1" }],
     sleep: async (ms) => {
@@ -605,6 +606,40 @@ describe("waiting while the lead is idle and its members work", () => {
   it("times out rather than calling a session with uncollected results done at once", async () => {
     const { run } = harness({ leads: [lead({ run: active })], states: ["working", "done"], members: [[{ state: "done", collected: false }]] });
     expect(((await run("wait", "term_abc123", "--timeout", "60")).data as { outcome: string }).outcome).toBe("timeout");
+  });
+});
+
+describe("a question from the lead to the owner (#296)", () => {
+  const ownerQuestion = { id: "q1", text: "May the api member change src/shared/types.ts?", at: "2026-12-31T12:00:00Z" };
+  const active = { id: "R1", status: "active" } as LeadView["run"];
+
+  it.each(["working", "done"])("ends the wait at once while members work and the lead is %s", async (state) => {
+    const { run } = harness({ leads: [lead({ run: active, ownerQuestion })], states: [state], members: [[{ state: "working", collected: false }]] });
+    const answer = await run("wait", "term_abc123", "--timeout", "5");
+    expect(answer.data).toMatchObject({ outcome: "question" });
+    expect(answer.text).toContain("orca-conductor say term_abc123");
+    expect(answer.text).toContain(ownerQuestion.text);
+  });
+
+  it("ends a wait that already runs when the question comes in", async () => {
+    const { run } = harness({ leads: [lead()], states: ["working"], session: (calls) => lead(calls < 3 ? {} : { ownerQuestion }) });
+    expect((await run("wait", "term_abc123")).data).toMatchObject({ outcome: "question" });
+  });
+
+  it("shows in status until `say` reaches the lead", async () => {
+    const answered: string[][] = [];
+    const reached = harness({ leads: [lead({ ownerQuestion })], answered: async (...given) => void answered.push(given) });
+    expect((await reached.run("status", "term_abc123")).text).toContain(`the lead asks you: ${ownerQuestion.text}`);
+    expect((await reached.run("say", "term_abc123", "Yes")).isError).toBe(false);
+    expect(answered).toEqual([["term_abc123", "q1"]]);
+    const lost = harness({ leads: [lead({ ownerQuestion })], accepts: false, answered: async (...given) => void answered.push(given) });
+    expect((await lost.run("say", "term_abc123", "Yes")).isError).toBe(true);
+    expect(answered).toHaveLength(1);
+  });
+
+  it("reports a delivered answer as sent when closing the question fails", async () => {
+    const { run } = harness({ leads: [lead({ ownerQuestion })], answered: async () => { throw new Error("busy"); } });
+    expect(await run("say", "term_abc123", "Yes")).toMatchObject({ isError: false, data: { sent: true } });
   });
 });
 
