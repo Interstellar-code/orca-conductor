@@ -251,7 +251,7 @@ export async function approvalWorkspace(adapter: Pick<OrcaAdapter, "orca" | "lis
   matching.sort((a, b) => b.path.length - a.path.length);
   const root = matching[0]?.path ?? (within(found.root) ? found.root : null);
   if (!root) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-  return { ...found, root };
+  return { ...found, root, workspaceId: matching[0]?.id };
 }
 
 export class OwnerRegistry {
@@ -902,8 +902,11 @@ export class OwnerRegistry {
     if (!path) throw new ApprovalError("GRANT_PLAN_INVALID", "Select a plan in an Orca workspace before approving.");
     const phase = plan?.phase ?? input.phase ?? undefined;
     const entry = plan?.entry ?? input.entry;
-    const { projectId, root } = await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
+    const { projectId, root, workspaceId: found } = await this.deps.workspace({ projectId: input.projectId, workspacePath: lead?.path ?? input.workspacePath });
     if (lead?.projectId && lead.projectId !== projectId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    // Only a named lead has a workspace that asked; without one the grant stays usable from the whole project.
+    const workspaceId = lead ? lead.workspaceId ?? found : undefined;
+    if (lead && !workspaceId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The lead's workspace was not found in Orca. Open it and approve again.");
     const validate = async (expected: string | undefined, provenance?: PlanProvenance) => {
       let actual: string;
       try { actual = await readPlanDigest(root, path); } catch { throw new ApprovalError("APPROVAL_PLAN_UNREADABLE"); }
@@ -931,7 +934,7 @@ export class OwnerRegistry {
           }
         }
         const record = await this.deps.approvals.grantPlanApproval({
-          principal, operationId, workspaceRoot: root, scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry },
+          principal, operationId, workspaceRoot: root, scope: { repo: projectId, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry, ...(workspaceId ? { workspaceId } : {}) },
           planDigest: provenance.digest, ttlMs: input.ttlMs, ...(input.factoryGrant ? { factoryGrant: input.factoryGrant } : {}),
         });
         return { record: approvalView(record) };

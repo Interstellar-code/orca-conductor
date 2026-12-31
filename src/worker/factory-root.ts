@@ -4,7 +4,8 @@ import type { FactoryRootErrorCode, FactoryServiceError, ProjectSelector } from 
 import type { OrcaAdapter } from "./adapter";
 
 type ProjectRow = { id: string; path?: string | null; hostId: string };
-export type FactoryProject = { ok: true; projectId: string; root: string };
+/** `workspaceId` is set only when a workspace was selected and Orca lists it. */
+export type FactoryProject = { ok: true; projectId: string; root: string; workspaceId?: string };
 export type FactoryRootResult = FactoryProject | { ok: false; error: FactoryServiceError<FactoryRootErrorCode> };
 
 type RootAdapter = Pick<OrcaAdapter, "orca" | "listWorkspaces" | "focusedWorkspace">;

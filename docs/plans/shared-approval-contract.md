@@ -15,14 +15,14 @@ This document defines that record and the rules around it. It is a contract for 
 An approval is a single record:
 
 ```
-{ principal, authority, scope: { repo, planPath, phase }, planDigest, grantedAt, expiresAt, id }
+{ principal, authority, scope: { repo, planPath, phase, workspaceId? }, planDigest, grantedAt, expiresAt, id }
 ```
 
 | Field | Meaning |
 |---|---|
 | `principal` | The authenticated identity that granted the approval. Verifying this identity is what makes the record an authenticated grant rather than a self-assertion. |
 | `authority` | What that principal is allowed to authorize, and under which policy. |
-| `scope` | The one repository (`repo`), plan file (`planPath`) and phase (`phase`) the approval applies to. Project scope (0.8.3, PR #35): `scope.repo` is the Orca project id, not a checkout path, so one grant is found from any worktree of that repository. The Approvals queue follows the panel's project scope: by default only the focused project's items, honouring the saved All projects switch. |
+| `scope` | The one repository (`repo`), plan file (`planPath`) and phase (`phase`) the approval applies to. Project scope (0.8.3, PR #35): `scope.repo` is the Orca project id, not a checkout path, so one grant is found from any worktree of that repository. The Approvals queue follows the panel's project scope: by default only the focused project's items, honouring the saved All projects switch. Workspace (#121): `scope.workspaceId` is the Orca workspace of the lead the owner approved. It is absent when no lead was named (terminal `approve`), on factory gate grants, which bind to the gate visit instead, and on older records; such a record is usable from the whole project. |
 | `planDigest` | The digest of the exact plan bytes the approval was granted against. |
 | `grantedAt` | When the approval was granted. |
 | `expiresAt` | When the approval stops being valid. |
@@ -50,6 +50,7 @@ The approval binds to the **F5.5 provenance** of the imported plan: `path`, `dig
 
 - `path` must equal `scope.planPath`.
 - `phase` must equal `scope.phase`.
+- When `scope.workspaceId` is present, it must equal the workspace of the lead that starts the plan.
 - The digest of the plan bytes at start time must equal `planDigest` and the digest recorded in the plan's provenance.
 
 ## Rules

@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
+### Changed
+
+- **Plan approvals belong to one workspace:** approving a lead's plan in the panel now ties the approval to that lead's workspace. A lead in another workspace of the same project is refused, even with the same plan, and its card asks for its own approval. Approvals given with `orca-conductor approve` name no lead and still work from any workspace of the project, as do approvals given before this change. Going back to 0.15.12 or older after such an approval exists, even a used or withdrawn one, makes those versions refuse every approval as unreadable; restore a copy of the Conductor state taken before the update ([#121](https://github.com/Interstellar-code/orca-conductor/issues/121)).
+
 ## [0.15.12] - 2026-12-31
 ### Added
 

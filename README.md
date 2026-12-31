@@ -545,7 +545,7 @@ The digest is the SHA-256 of the exact plan bytes. A verdict for older bytes doe
 
 ### Approval records
 
-A plan run can be pre-approved with a signed, single-use approval record instead of confirming in chat. The Conductor panel is the primary route: click **Approve plan** on a pending plan brief to grant a record bound to that exact Orca project, plan path, phase and SHA-256 plan digest.
+A plan run can be pre-approved with a signed, single-use approval record instead of confirming in chat. The Conductor panel is the primary route: click **Approve plan** on a pending plan brief to grant a record bound to that exact Orca project, workspace, plan path, phase and SHA-256 plan digest. A lead in another workspace can't use it, even with the same plan.
 
 **Terminal route.** Owners working from an interactive terminal outside an Orca agent session can grant or withdraw records:
 
@@ -562,7 +562,7 @@ Every terminal owner mutation opens a frozen request on the worker and prompts o
 
 **Legacy confirmation vs. verified brief card.** Only legacy non-factory `confirmBrief` and `orca-conductor confirm <lead>` remain unauthenticated for backwards compatibility with existing non-factory sessions. The verified brief card checks the exact brief revision and confirms only non-factory briefs. It reports whether the confirmation was saved, notified, or started and does not activate dormant `brief` records. You can confirm in the panel or run `orca-conductor approvals approve` and enter the one-time code shown in the panel. Conductor records which route you used.
 
-**Using a granted approval.** Granting alone starts nothing: the run still begins at kickoff. For an ordinary launch the owner hands the approval ID to the lead, which passes it to `agent-team kickoff` as `approvalId`; the worker then consumes that exact record, binds it to the run and refuses a second use. `orca-conductor approve --list` shows the record IDs of the selected project.
+**Using a granted approval.** Granting alone starts nothing: the run still begins at kickoff. For an ordinary launch the owner hands the approval ID to the lead, which passes it to `agent-team kickoff` as `approvalId`; the worker then consumes that exact record, binds it to the run and refuses a second use. `orca-conductor approve --list` shows the record IDs of the selected project. An approval granted with `orca-conductor approve` names no lead, so any lead in the project with that exact plan can use it; approve from the lead's plan card in the panel to bind it to that lead's workspace. Records from before this rule have no workspace and also work from the whole project.
 
 **Storage and residual risk.** Records are stored one per file in `~/.orca-conductor/<namespace>/approvals/<id>.json` (`0700` folder, `0600` files) with an HMAC key in `approvals.key` (`0600`) and a durable terminal transition journal in `approval-transitions/`. Refusals and requests are kept there too, one `audit-*.json` file each; once a file is copied to the event history and is older than 90 days, it moves into `approval-audit-archive.jsonl`. Nothing is deleted. The HMAC authenticates the grant and terminal approval records, not the journal wrapper fields, including `publicationPending`, `boundOperation`, and `kickoff.run`. A failed kickoff can spend the single-use grant without starting a run; the plan approval card distinguishes that from a confirmed start and lets you approve again. If recovery is still pending, the card says so instead.
 
