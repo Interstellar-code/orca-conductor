@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
+## [0.15.11] - 2026-12-31
+### Added
+
+- **Changing a task's files:** a lead can now replace the file list of an existing task with `agent-team tasks` (`update` with `files`; an empty list clears it). File claims follow the new list, and a list that overlaps another working member's files is refused without changing the task. A member that is working on the task is told its new files and which ones it no longer holds ([#294](https://github.com/Interstellar-code/orca-conductor/issues/294)).
+
+### Fixed
+- Approve, Send back and Undo no longer show a failure when the action was saved but its activity record was not written yet. The message says some records are still pending, and Conductor writes them on a later check ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+- Owner actions in the sidebar wait up to 60 seconds for Conductor's answer, like other requests, before they say the outcome is unknown ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+- Plan selections, factory settings, model limits and Inbox actions wait up to two seconds for another save instead of failing after 80 ms. The busy message no longer blames another worker when the same worker holds the lock ([#326](https://github.com/Interstellar-code/orca-conductor/issues/326)).
+
+See the [0.15.11 release notes](docs/releases/0.15.11.md).
+
 ## [0.15.10] - 2026-12-31
 ### Fixed
 - Factory pause and approval saves wait for ordinary shared-lock contention instead of failing after 80 ms. Full-speed test fixtures also allow time for socket requests and drain command recovery before deleting their state ([#300](https://github.com/Interstellar-code/orca-conductor/issues/300)).
