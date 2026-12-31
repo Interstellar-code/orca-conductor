@@ -58,7 +58,7 @@ import { createRoleStartCheck } from "./role-start-check";
 import { asActor, newLaunchId, type FactoryLaunch, type LeadSession, type SessionRole, type Store } from "./store";
 import { recordStopIncarnation } from "./stop-cleanup";
 import { readPresets } from "./teams";
-import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
+import { claudeTranscript, claudeTurn, isOrcaMail, lastReplyFromScreen, orcaConversation, isOwnerMessage, ownerWords, typedAfter, typedAfterBriefShown, userMessagesAfter } from "./transcripts";
 
 const BOARD_LIMIT = 24_000;
 
@@ -203,6 +203,22 @@ async function chatConversation(leadId: string) {
 /** A chat lead's last messages when its brief is recorded: only what the user says after them can confirm it. */
 async function chatSnapshot(leadId: string): Promise<string[] | undefined> {
   return (await chatConversation(leadId))?.filter((message) => message.role === "user").map((message) => message.text).slice(-3);
+}
+
+/**
+ * Closes the lead's open question when the owner answered in the lead's own chat or Claude terminal, which Orca doesn't
+ * report to the plugin. Other terminals have no conversation to read: there `say` or the lead closes it.
+ */
+async function closeAnsweredQuestion(leadId: string): Promise<boolean> {
+  const lead = store.lead(leadId);
+  const question = store.ownerQuestion(leadId);
+  if (!lead || !question) return false;
+  const transcript = await claudeTranscript(lead.path, lead.agentSessionId);
+  const said = transcript ? transcript.filter((message) => message.role === "user" && message.at > Date.parse(question.at))
+    : question.chat ? userMessagesAfter((await chatConversation(leadId)) ?? [], question.chat) : [];
+  if (!said.some((message) => isOwnerMessage(message.text))) return false;
+  await store.clearOwnerQuestion(leadId, question.id);
+  return true;
 }
 
 /**
@@ -2569,6 +2585,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     async execute(_input, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
+      const question = store.ownerQuestion(agent.id);
       const source = ctx.locked
         ? " (auto settled on it; locked for this session)"
         : ctx.override ? ` (switched by the user for this session; the team file says ${ctx.team.mode})` : " (from the team file)";
@@ -2580,6 +2597,7 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
         rosterText(ctx),
         "",
         run ? runSummary(run) : "No run yet.",
+        ...(question ? ["", `Your open question to the owner: ${question.text}`] : []),
       ].join("\n"), { mode: ctx.effective, configured: ctx.team.mode, override: ctx.override, locked: ctx.locked, run: run ? { id: run.id, mode: run.mode, status: run.status, round: run.round, rounds: run.rounds } : null }));
     },
   });
@@ -3317,14 +3335,15 @@ function buildTools(): { lead: ToolDef[]; member: ToolDef[] } {
     async execute({ question, answered }, { agent }) {
       await leadContext(agent);
       if (!question === !answered) return fail("Give either question or answered: true.");
-      const open = store.lead(agent.id)?.ownerQuestion;
+      const open = store.ownerQuestion(agent.id);
       if (!question) {
         if (!open) return leadMail(agent.id, ok("No question is open."));
         await store.clearOwnerQuestion(agent.id, open.id);
         return leadMail(agent.id, ok("The question is closed."));
       }
-      await store.setOwnerQuestion(agent.id, { id: randomUUID(), text: question, at: now() });
-      return leadMail(agent.id, ok(`Asked the owner.${open ? ` This replaces your open question: "${excerpt(open.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. Members keep working meanwhile.`));
+      const chat = await chatSnapshot(agent.id);
+      await store.setOwnerQuestion(agent.id, { id: randomUUID(), text: question, at: now(), runId: store.leadRun(agent.id, true)?.id ?? null, ...(chat ? { chat } : {}) });
+      return leadMail(agent.id, ok(`Asked the owner.${open ? ` This replaces your open question: "${excerpt(open.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. When you have it, run ${L.askOwner} '{"answered":true}' if ${L.status} still shows the question. Members keep working meanwhile.`));
     },
   });
 
@@ -3906,5 +3925,5 @@ export async function handleShim(request: ShimRequest, caller: ShellCaller | nul
   }
 }
 
-export { advance, lastMessage, leadContext, reconcile, sendIfIdle, userConfirmed };
+export { advance, closeAnsweredQuestion, lastMessage, leadContext, reconcile, sendIfIdle, userConfirmed };
 export type { LeadContext };

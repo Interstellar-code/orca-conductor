@@ -41,6 +41,8 @@ export interface ClientDeps {
   state(terminalId: string): string | null;
   /** Orca's workspaces (worktrees and folders), to find the project of a worktree outside the project's folder. */
   workspaces(): Promise<{ path: string; projectId?: string | null }[]>;
+  /** Closes the lead's open question when the owner answered it in the lead's own terminal or chat; true when it did. */
+  typedAnswer?(terminalId: string): Promise<boolean>;
   sleep?(ms: number): Promise<void>;
   now?(): number;
 }
@@ -683,6 +685,10 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
   const leads = async () => (await api.state()).leads;
   const lead = async (given: string | undefined) => pickLead(await leads(), given);
 
+  /** The session without a question the owner answered in the lead's own terminal or chat. */
+  const settled = async (view: LeadView): Promise<LeadView> =>
+    view.ownerQuestion && await deps.typedAnswer?.(view.terminalId).catch(() => false) ? { ...view, ownerQuestion: undefined } : view;
+
   /** Waits until the lead stops working: it replied, a brief waits, or it is blocked; or the time runs out. */
   const waitFor = async (terminalId: string, seconds: number) => {
     const deadline = now() + seconds * 1000;
@@ -690,8 +696,9 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
     let sawWork = false;
     let idleSince: number | null = null;
     for (;;) {
-      const view = await api.session({ terminalId });
-      if (!view) return fail(`The session ${terminalId} is gone.`);
+      const session = await api.session({ terminalId });
+      if (!session) return fail(`The session ${terminalId} is gone.`);
+      const view = await settled(session);
       const state = deps.state(terminalId) ?? view.state;
       const leadWorking = state === "working";
       // The lead doesn't wait for its members: it ends its turn while they work and is woken when they report. So the
@@ -1017,7 +1024,8 @@ export async function handleClient(request: ShimRequest, deps: ClientDeps): Prom
       const found = await lead(words[0]);
       if (typeof found === "string") return fail(found);
       const reply = await deps.lastReply(found.terminalId).catch(() => null);
-      return ok(statusLines(found, reply), { session: found, lastReply: reply });
+      const session = await settled(found);
+      return ok(statusLines(session, reply), { session, lastReply: reply });
     }
 
     case "wait": {

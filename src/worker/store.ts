@@ -52,6 +52,10 @@ export interface OwnerQuestion {
   id: string;
   text: string;
   at: string;
+  /** The run in progress when it was asked: the question goes away with it, and when a new run starts. */
+  runId: string | null;
+  /** A chat lead's last user messages when it asked; what the owner says after them is the answer. */
+  chat?: string[];
 }
 
 export interface LeadSession {
@@ -874,6 +878,13 @@ export class Store {
 
   setOwnerQuestion(leadTerminalId: string, ownerQuestion: OwnerQuestion): Promise<void> {
     return this.patchLead(leadTerminalId, { ownerQuestion });
+  }
+
+  /** The lead's open question, unless its run has ended or another has started since. */
+  ownerQuestion(leadTerminalId: string): OwnerQuestion | null {
+    const lead = this.lead(leadTerminalId);
+    const question = lead?.endedAt ? null : lead?.ownerQuestion;
+    return question && question.runId === (this.leadRun(leadTerminalId, true)?.id ?? null) ? question : null;
   }
 
   /** Clears only the question that was answered: the lead may have asked a newer one meanwhile. */

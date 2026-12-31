@@ -71,7 +71,7 @@ const runsPage: RunListPage = {
   nextCursor: "c1",
 };
 
-function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null; accepts?: boolean; answered?: ClientDeps["answered"] } = {}) {
+function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; presets?: Preset[]; presetProblem?: string; workspaces?: { path: string; projectId: string }[]; states?: string[]; session?: (calls: number) => LeadView | null; members?: { state: string; collected: boolean }[][]; now?: number; cwd?: string; page?: RunListPage; runsError?: Error; items?: WorkItemSummary[]; events?: FactoryEvent[]; nextBefore?: string | null; accepts?: boolean; answered?: ClientDeps["answered"]; typedAnswer?: ClientDeps["typedAnswer"] } = {}) {
   const started: StartInput[] = [];
   const sent: [string, string][] = [];
   const queries: RunListQuery[] = [];
@@ -110,6 +110,7 @@ function harness(options: { leads?: LeadView[]; projects?: ProjectView[]; preset
     lastReply: async () => "Done: added the toggle.",
     send: async (id, text) => (sent.push([id, text]), options.accepts ?? true),
     answered: options.answered,
+    typedAnswer: options.typedAnswer,
     state: () => states[Math.min(stateCalls++, states.length - 1)] ?? null,
     workspaces: async () => options.workspaces ?? [{ path: "/code/app", projectId: "p1" }, { path: "/wt/feature", projectId: "p1" }],
     sleep: async (ms) => {
@@ -635,6 +636,14 @@ describe("a question from the lead to the owner (#296)", () => {
     const lost = harness({ leads: [lead({ ownerQuestion })], accepts: false, answered: async (...given) => void answered.push(given) });
     expect((await lost.run("say", "term_abc123", "Yes")).isError).toBe(true);
     expect(answered).toHaveLength(1);
+  });
+
+  it("goes on waiting when the owner already answered in the lead's own terminal", async () => {
+    const { run } = harness({ leads: [lead({ ownerQuestion })], states: ["working", "done"], typedAnswer: async () => true });
+    expect((await run("status", "term_abc123")).text).not.toContain("asks you");
+    const answer = await run("wait", "term_abc123");
+    expect(answer.data).toMatchObject({ outcome: "replied" });
+    expect(answer.text).not.toContain(ownerQuestion.text);
   });
 
   it("reports a delivered answer as sent when closing the question fails", async () => {

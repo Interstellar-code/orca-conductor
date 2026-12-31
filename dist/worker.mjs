@@ -32219,6 +32219,12 @@ var Store = class {
   setOwnerQuestion(leadTerminalId, ownerQuestion) {
     return this.patchLead(leadTerminalId, { ownerQuestion });
   }
+  /** The lead's open question, unless its run has ended or another has started since. */
+  ownerQuestion(leadTerminalId) {
+    const lead = this.lead(leadTerminalId);
+    const question = lead?.endedAt ? null : lead?.ownerQuestion;
+    return question && question.runId === (this.leadRun(leadTerminalId, true)?.id ?? null) ? question : null;
+  }
   /** Clears only the question that was answered: the lead may have asked a newer one meanwhile. */
   clearOwnerQuestion(leadTerminalId, questionId) {
     return this.updateIndex((index) => {
@@ -39865,6 +39871,10 @@ function isOrcaMail(text3) {
   const header = /^─{2,}\s*From:[^\n]*─{2,}\s*(?:\n|$)/;
   return header.test(text3.trim()) || header.test(ownerWords(text3).trim());
 }
+function isOwnerMessage(text3) {
+  const words = ownerWords(text3).trim();
+  return words !== "" && !isOrcaMail(text3) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|This session is being continued from)/.test(words);
+}
 var OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
 function ownerWords(text3) {
   let rest = text3.trimStart();
@@ -39973,6 +39983,16 @@ async function chatConversation(leadId) {
 }
 async function chatSnapshot(leadId) {
   return (await chatConversation(leadId))?.filter((message3) => message3.role === "user").map((message3) => message3.text).slice(-3);
+}
+async function closeAnsweredQuestion(leadId) {
+  const lead = store.lead(leadId);
+  const question = store.ownerQuestion(leadId);
+  if (!lead || !question) return false;
+  const transcript = await claudeTranscript(lead.path, lead.agentSessionId);
+  const said = transcript ? transcript.filter((message3) => message3.role === "user" && message3.at > Date.parse(question.at)) : question.chat ? userMessagesAfter(await chatConversation(leadId) ?? [], question.chat) : [];
+  if (!said.some((message3) => isOwnerMessage(message3.text))) return false;
+  await store.clearOwnerQuestion(leadId, question.id);
+  return true;
 }
 async function userConfirmed(leadId, pending, quote2) {
   if (pending.confirmedBy === "panel" || pending.confirmedBy === "cli") return true;
@@ -42173,6 +42193,7 @@ function buildTools() {
     async execute(_input, { agent }) {
       const ctx = await leadContext(agent);
       const run = store.leadRun(agent.id, false);
+      const question = store.ownerQuestion(agent.id);
       const source = ctx.locked ? " (auto settled on it; locked for this session)" : ctx.override ? ` (switched by the user for this session; the team file says ${ctx.team.mode})` : " (from the team file)";
       return leadMail(agent.id, ok2([
         `Team file: ${ctx.file}` + (ctx.team.goal.trim() ? ` · goal: ${ctx.team.goal.trim()}` : ""),
@@ -42181,7 +42202,8 @@ function buildTools() {
         "",
         rosterText(ctx),
         "",
-        run ? runSummary(run) : "No run yet."
+        run ? runSummary(run) : "No run yet.",
+        ...question ? ["", `Your open question to the owner: ${question.text}`] : []
       ].join("\n"), { mode: ctx.effective, configured: ctx.team.mode, override: ctx.override, locked: ctx.locked, run: run ? { id: run.id, mode: run.mode, status: run.status, round: run.round, rounds: run.rounds } : null }));
     }
   });
@@ -42930,14 +42952,15 @@ ${message3}` : message3)).catch(() => false);
     async execute({ question, answered: answered2 }, { agent }) {
       await leadContext(agent);
       if (!question === !answered2) return fail("Give either question or answered: true.");
-      const open12 = store.lead(agent.id)?.ownerQuestion;
+      const open12 = store.ownerQuestion(agent.id);
       if (!question) {
         if (!open12) return leadMail(agent.id, ok2("No question is open."));
         await store.clearOwnerQuestion(agent.id, open12.id);
         return leadMail(agent.id, ok2("The question is closed."));
       }
-      await store.setOwnerQuestion(agent.id, { id: randomUUID12(), text: question, at: now() });
-      return leadMail(agent.id, ok2(`Asked the owner.${open12 ? ` This replaces your open question: "${excerpt(open12.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. Members keep working meanwhile.`));
+      const chat = await chatSnapshot(agent.id);
+      await store.setOwnerQuestion(agent.id, { id: randomUUID12(), text: question, at: now(), runId: store.leadRun(agent.id, true)?.id ?? null, ...chat ? { chat } : {} });
+      return leadMail(agent.id, ok2(`Asked the owner.${open12 ? ` This replaces your open question: "${excerpt(open12.text, 200)}".` : ""} Repeat the question in your reply and end your turn; the answer comes as the owner's next message. When you have it, run ${L.askOwner} '{"answered":true}' if ${L.status} still shows the question. Members keep working meanwhile.`));
     }
   });
   const waitTool = defineTool({
@@ -52669,6 +52692,7 @@ async function leadView(deps, lead, describe3, size = "full") {
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown";
   const name3 = baseName(lead.path);
+  const question = deps.store.ownerQuestion(lead.terminalId);
   return {
     terminalId: lead.terminalId,
     workspaceId: lead.workspaceId,
@@ -52690,7 +52714,7 @@ async function leadView(deps, lead, describe3, size = "full") {
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown") })),
     // A compact (older) session that has ended no longer waits on its brief.
     pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
-    ...lead.ownerQuestion && !lead.endedAt ? { ownerQuestion: lead.ownerQuestion } : {},
+    ...question ? { ownerQuestion: { id: question.id, text: question.text, at: question.at } } : {},
     run: run ? runView(run, (agentId3) => deps.store.member(agentId3), await describe3(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length
   };
@@ -55750,14 +55774,8 @@ ${PLUGIN_MESSAGE_PREFIX} ${made.note}` : "");
   }
   return { ...event, env, command: next.map((token, index) => token.source ?? (index === 0 && /^[A-Za-z0-9._/-]+$/.test(token.value) ? token.value : shellQuote(token.value))).join(" ") };
 }
-function ownerTyped(prompt) {
-  const words = ownerWords(prompt).trim();
-  return words !== "" && !isOrcaMail(prompt) && !/^(?:\/|\[(?:conductor|ensemble|agent-team)\b)/.test(words);
-}
 async function onAgentPrompt(deps, event, lookup) {
-  const lead = deps.store.lead(event.terminalId);
-  if (lead?.ownerQuestion && ownerTyped(event.prompt)) await deps.store.clearOwnerQuestion(lead.terminalId, lead.ownerQuestion.id);
-  if (lead || deps.store.member(event.terminalId)) return null;
+  if (deps.store.lead(event.terminalId) || deps.store.member(event.terminalId)) return null;
   const settings = await deps.settings();
   const directive = settings.directive ? parseDirective(event.prompt) : null;
   if (!directive) return null;
@@ -56370,14 +56388,16 @@ async function handleClient(request3, deps) {
   }
   const leads = async () => (await api.state()).leads;
   const lead = async (given) => pickLead(await leads(), given);
+  const settled = async (view) => view.ownerQuestion && await deps.typedAnswer?.(view.terminalId).catch(() => false) ? { ...view, ownerQuestion: void 0 } : view;
   const waitFor = async (terminalId, seconds) => {
     const deadline = now2() + seconds * 1e3;
     const started = now2();
     let sawWork = false;
     let idleSince = null;
     for (; ; ) {
-      const view = await api.session({ terminalId });
-      if (!view) return fail2(`The session ${terminalId} is gone.`);
+      const session = await api.session({ terminalId });
+      if (!session) return fail2(`The session ${terminalId} is gone.`);
+      const view = await settled(session);
       const state = deps.state(terminalId) ?? view.state;
       const leadWorking = state === "working";
       const detail = !leadWorking && view.run?.status === "active" ? await api.runDetail({ runId: view.run.id }).catch(() => null) : null;
@@ -56673,7 +56693,8 @@ async function handleClient(request3, deps) {
       const found = await lead(words[0]);
       if (typeof found === "string") return fail2(found);
       const reply = await deps.lastReply(found.terminalId).catch(() => null);
-      return ok3(statusLines(found, reply), { session: found, lastReply: reply });
+      const session = await settled(found);
+      return ok3(statusLines(session, reply), { session, lastReply: reply });
     }
     case "wait": {
       const found = await lead(words[0]);
@@ -65852,7 +65873,7 @@ async function attachWorker2(orca2, adapter, store2, workItems, eventLog, factor
   const serve = (request3, caller) => {
     const ownerAnswer = handleOwnerAction(request3, owner, api);
     if (ownerAnswer) return ownerAnswer;
-    if (request3.client) return handleClient(request3, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id12, text3) => adapter.send(id12, text3), answered: (id12, questionId) => store2.clearOwnerQuestion(id12, questionId), state: (id12) => adapter.stateOf(id12), workspaces: () => adapter.listWorkspaces() });
+    if (request3.client) return handleClient(request3, { api, readCommands, digest: digester, lastReply: lastMessage, send: (id12, text3) => adapter.send(id12, text3), answered: (id12, questionId) => store2.clearOwnerQuestion(id12, questionId), typedAnswer: closeAnsweredQuestion, state: (id12) => adapter.stateOf(id12), workspaces: () => adapter.listWorkspaces() });
     if (request3.terminalId) noteAgentWorking(request3.terminalId);
     return handleShim(request3, caller);
   };

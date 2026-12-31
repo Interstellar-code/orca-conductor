@@ -284,6 +284,7 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
   const run = deps.store.leadRun(lead.terminalId, false);
   const state = (lead.endedAt ? "ended" : deps.live(lead.terminalId) ?? "unknown") as LeadView["state"];
   const name = baseName(lead.path);
+  const question = deps.store.ownerQuestion(lead.terminalId);
   return {
     terminalId: lead.terminalId,
     workspaceId: lead.workspaceId,
@@ -305,7 +306,7 @@ async function leadView(deps: ApiDeps & { live: (terminalId: string) => string |
     members: deps.store.members().filter((member) => member.leadTerminalId === lead.terminalId).map((member) => ({ terminalId: member.terminalId, role: member.role, title: member.title, agent: member.agent, model: member.model, state: (deps.live(member.terminalId) ?? (lead.endedAt ? "ended" : "unknown")) as LeadView["state"] })),
     // A compact (older) session that has ended no longer waits on its brief.
     pendingBrief: size === "compact" && lead.endedAt ? null : pendingView(lead),
-    ...(lead.ownerQuestion && !lead.endedAt ? { ownerQuestion: lead.ownerQuestion } : {}),
+    ...(question ? { ownerQuestion: { id: question.id, text: question.text, at: question.at } } : {}),
     run: run ? runView(run, (agentId) => deps.store.member(agentId), await describe(run), size) : null,
     runCount: deps.store.allRuns().filter((entry) => entry.leadAgentId === lead.terminalId).length,
   };

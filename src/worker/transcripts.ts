@@ -224,6 +224,15 @@ export function isOrcaMail(text: string): boolean {
   return header.test(text.trim()) || header.test(ownerWords(text).trim());
 }
 
+/**
+ * Whether a user message is the owner talking to the agent: not the plugin's, not Orca mail, not a slash command, and not
+ * a note the agent's own program writes as the user (tags, an interruption, the summary after compacting).
+ */
+export function isOwnerMessage(text: string): boolean {
+  const words = ownerWords(text).trim();
+  return words !== "" && !isOrcaMail(text) && !/^(?:\/|<|\[(?:conductor|ensemble|agent-team)\b|\[Request interrupted|This session is being continued from)/.test(words);
+}
+
 /** Notes Orca puts in front of the owner's own words in the same message: a bot chat's Needs-you items, when it was sent. */
 const OWNER_NOTE = /^\[Orca: (?:your items in Needs you\b|sent \d)/;
 
