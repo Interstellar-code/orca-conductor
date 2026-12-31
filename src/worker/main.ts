@@ -543,7 +543,7 @@ export default async function activate(orca: OrcaWorker, { cliPath, intakePorts,
     if (cancelled) throw cancelledError;
 
     const journal = new ApprovalJournal(namespace, root);
-    const gateActions = createApprovalActions({ journal, gates, items: workItems });
+    const gateActions = createApprovalActions({ journal, gates, items: workItems, log });
     const itemActions = createApprovalOwnerActions({ journal, items: workItems, store, gates, engine, routing, events: eventLog, clock, log,
       limitedLead: retryModels.limitedLead,
       terminals: {

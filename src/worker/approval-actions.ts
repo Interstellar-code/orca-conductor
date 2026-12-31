@@ -103,6 +103,8 @@ interface ApprovalActionsDeps {
   journal: ApprovalJournal;
   gates: GateActionPort;
   items: Pick<WorkItems, "routeSnapshot">;
+  /** Where a failure after a saved action is reported; the action itself still counts. */
+  log?: (message: string) => void;
 }
 
 function committedGate(input: PreparedGateAction, receipt: GateActionReceipt, snapshot: RouteSnapshot): ApprovalJournalRecord {
@@ -135,7 +137,7 @@ export interface ApprovalActions {
   recover(): Promise<void>;
 }
 
-export function createApprovalActions({ journal, gates, items }: ApprovalActionsDeps): ApprovalActions {
+export function createApprovalActions({ journal, gates, items, log }: ApprovalActionsDeps): ApprovalActions {
   async function last(): Promise<ApprovalJournalRecord | null> {
     const record = (await journal.current())?.record;
     if (!record) return null;
@@ -188,9 +190,15 @@ export function createApprovalActions({ journal, gates, items }: ApprovalActions
         const entry = await tx.commit(operationId, committedGate(input, receipt, snapshot));
         return { entry, failure };
       });
-      await journal.mirror(entry);
-      if (failure) return approvalFailure(failure, input.name === "undo");
-      return { ok: true, message: entry.record!.last.message, last: (await last())?.last ?? null };
+      // The action is saved from here on, so nothing below may report it as failed. Recovery finishes what is left.
+      const saved = entry.record!.last;
+      const report = (error: unknown) => log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error)}`);
+      await journal.mirror(entry).catch(report); // Only a copy of the journal; the next start writes it again.
+      const current = await last().then((record) => record?.last ?? null, () => ({ ...saved, undoable: false, undoUntil: null }));
+      if (failure === undefined) return { ok: true, message: saved.message, last: current };
+      report(failure);
+      // The follow-up covers every waiting record, so the late one may belong to another item.
+      return { ok: true, message: `${saved.message}; some activity records are still pending`, last: current };
     } catch (error) {
       return approvalFailure(error, input.name === "undo");
     }

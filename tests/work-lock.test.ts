@@ -71,7 +71,7 @@ describe("work lock", () => {
     expect(error).toBeInstanceOf(WorkLockBusyError);
     expect((error as WorkLockBusyError).path).toBe(join(dir, "work.lock"));
     expect((error as WorkLockBusyError).ownerPid).toBe(process.pid);
-    expect((error as Error).message).toBe(`The Conductor state lock ${join(dir, "work.lock")} is held by another worker (pid ${process.pid}).`);
+    expect((error as Error).message).toBe(`The Conductor state lock ${join(dir, "work.lock")} is held by another save in this worker (pid ${process.pid}).`);
     expect(waits).toEqual([WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS, WORK_LOCK_RETRY_MS]);
     expect(logs).toHaveLength(1);
 
@@ -84,6 +84,16 @@ describe("work lock", () => {
     expect(logs).toHaveLength(1);
 
     await first.release();
+  });
+
+  it("names another worker only when a different process holds the lock", async () => {
+    const lockPath = join(dir, "work.lock");
+    await actual.mkdir(lockPath, { mode: 0o700 });
+    await actual.writeFile(join(lockPath, "owner.json"), JSON.stringify({ pid: process.ppid, token: "other", createdAt: new Date().toISOString(), hostname: hostname() }));
+
+    const error = await acquireWorkLock(dir, { sleep: async () => {} }).catch((err) => err);
+    expect(error).toBeInstanceOf(WorkLockBusyError);
+    expect((error as Error).message).toBe(`The Conductor state lock ${lockPath} is held by another worker (pid ${process.ppid}).`);
   });
 
   it("treats a lock with missing owner.json as busy, never free", async () => {
