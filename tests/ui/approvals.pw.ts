@@ -430,6 +430,20 @@ test("Send back requires a note; committed loss refreshes before Undo", async ({
   expect(await workerCalls(page, "undoLast")).toEqual([{ projectId: "project", actionId: "action-1" }]);
 });
 
+test("a saved Approve and Undo say when some activity records are still pending, never that they failed (#326)", async ({ page }) => {
+  await open(page, "worker:factory", { fail: "audit-pending" });
+  const card = APPROVALS_FIXTURES.factory.cards.find(({ kind }) => kind === "plan-gate")!;
+  const article = panel(page).getByRole("article", { name: card.title, exact: true });
+  await article.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(panel(page).getByText("Some activity records are still pending")).toBeVisible();
+  await expect(article).toHaveCount(0);
+  await expect(panel(page).getByRole("alert")).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(panel(page).getByText("Gate action undone; some activity records are still pending")).toBeVisible();
+  await expect(article).toBeVisible();
+  await expect(panel(page).getByRole("alert")).toHaveCount(0);
+});
+
 test("brief confirmation separates save, notification and start", async ({ page }) => {
   await open(page, "worker:sidebar", { fail: "brief-partial" });
   await panel(page).getByRole("button", { name: "Confirm and start" }).click();

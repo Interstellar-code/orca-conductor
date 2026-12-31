@@ -465,6 +465,8 @@
       lastApproval = null;
       changed();
       if (fault === "lost") throw new Error("The response was lost.");
+      if (fault === "audit-pending") return { ok: true, message: "Gate action undone; some activity records are still pending",
+        last: { ...view.last, actionId: "undo-1", message: "Gate action undone", undoable: false, undoUntil: null } };
       return { ok: true, message: "Approval undone.", last: null };
     }
     const resolved = exactCard(input);
@@ -493,6 +495,7 @@
       undoable, undoUntil: undoable ? "next-block-start" : null, ...fields };
     if (name === "takeOverCard") takeover = fields;
     changed();
+    if (fault === "audit-pending") return { ok: true, message: `${message} Some activity records are still pending.`, last: lastApproval };
     if (name === "confirmBriefCard") await window.__notifyBoardConfirmation?.();
     if (fault === "lost") throw new Error("The worker committed the action but the response was lost.");
     return { ok: true, message, last: lastApproval, ...fields,

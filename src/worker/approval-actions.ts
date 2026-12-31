@@ -192,12 +192,13 @@ export function createApprovalActions({ journal, gates, items, log }: ApprovalAc
       });
       // The action is saved from here on, so nothing below may report it as failed. Recovery finishes what is left.
       const saved = entry.record!.last;
-      const unfinished: unknown[] = failure === undefined ? [] : [failure];
-      await journal.mirror(entry).catch((error: unknown) => { unfinished.push(error); });
+      const report = (error: unknown) => log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error)}`);
+      await journal.mirror(entry).catch(report); // Only a copy of the journal; the next start writes it again.
       const current = await last().then((record) => record?.last ?? null, () => ({ ...saved, undoable: false, undoUntil: null }));
-      if (!unfinished.length) return { ok: true, message: saved.message, last: current };
-      for (const error of unfinished) log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error)}`);
-      return { ok: true, message: `${saved.message}; its activity record is still pending`, last: current };
+      if (failure === undefined) return { ok: true, message: saved.message, last: current };
+      report(failure);
+      // The follow-up covers every waiting record, so the late one may belong to another item.
+      return { ok: true, message: `${saved.message}; some activity records are still pending`, last: current };
     } catch (error) {
       return approvalFailure(error, input.name === "undo");
     }

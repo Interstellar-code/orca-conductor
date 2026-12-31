@@ -34955,14 +34955,12 @@ function createApprovalActions({ journal, gates, items, log }) {
         return { entry: entry2, failure: failure10 };
       });
       const saved = entry.record.last;
-      const unfinished = failure9 === void 0 ? [] : [failure9];
-      await journal.mirror(entry).catch((error62) => {
-        unfinished.push(error62);
-      });
+      const report = (error62) => log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error62)}`);
+      await journal.mirror(entry).catch(report);
       const current = await last2().then((record3) => record3?.last ?? null, () => ({ ...saved, undoable: false, undoUntil: null }));
-      if (!unfinished.length) return { ok: true, message: saved.message, last: current };
-      for (const error62 of unfinished) log?.(`${saved.message} (${operationId}), but its follow-up did not finish: ${String(error62)}`);
-      return { ok: true, message: `${saved.message}; its activity record is still pending`, last: current };
+      if (failure9 === void 0) return { ok: true, message: saved.message, last: current };
+      report(failure9);
+      return { ok: true, message: `${saved.message}; some activity records are still pending`, last: current };
     } catch (error62) {
       return approvalFailure(error62, input4.name === "undo");
     }

@@ -135,7 +135,9 @@ function ApprovalQueue({ scope, refresh, hint, hintId, consumeHint }: TabProps) 
     setUndoing(true);
     try {
       const result = await callOwner("undoLast", { ...selector, actionId: last.actionId });
-      acceptResult(result.ok ? { ...result, message: t("approvals.undo.success") } : result);
+      // The worker says more than its saved message when some records are still pending; show that instead.
+      const plain = !result.ok || !result.last || result.message === result.last.message;
+      acceptResult(result.ok && plain ? { ...result, message: t("approvals.undo.success") } : result);
     } catch {
       acceptResult({ ok: false, error: "unknown", message: t("approvals.unknownOutcome") });
     } finally {

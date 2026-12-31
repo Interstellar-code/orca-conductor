@@ -245,7 +245,7 @@ describe("revision-bound owner gate actions", () => {
       return append(id, event, at);
     });
     expect(await actions.perform(undo, owner("undo"))).toMatchObject({
-      ok: true, message: "Gate action undone; its activity record is still pending", last: { actionId: "undo", undoable: false },
+      ok: true, message: "Gate action undone; some activity records are still pending", last: { actionId: "undo", undoable: false },
     });
     expect((await queue.read(context)).last).toMatchObject({ actionId: "undo", undoable: false });
     expect(await items.get(id)).toMatchObject({ flow: { block: "pgate", awaiting: { code: "gate-waiting" } } });
@@ -270,7 +270,7 @@ describe("a saved approval while the state is busy (#326)", () => {
     });
     const input = await prepare(queue);
     expect(await actions.perform(input, owner("plan"))).toMatchObject({
-      ok: true, message: "Gate approved; its activity record is still pending", last: { actionId: "plan", message: "Gate approved", undoable: true },
+      ok: true, message: "Gate approved; some activity records are still pending", last: { actionId: "plan", message: "Gate approved", undoable: true },
     });
     expect(logs).toEqual([expect.stringContaining("Audit unavailable")]);
     expect(await approvals.readApprovalRecords()).toMatchObject([{ kind: "plan", status: "granted" }]);
@@ -293,13 +293,15 @@ describe("a saved approval while the state is busy (#326)", () => {
     expect(await items.get(id)).toMatchObject({ flow: { block: "pgate" } });
   });
 
-  it("reports a saved approval as approved when the last-action file cannot be written", async () => {
+  it("reports a plain approval, and logs why, when only the last-action copy cannot be written", async () => {
     await park("pgate");
-    const { queue, actions, journal } = services();
+    const logs: string[] = [];
+    const { queue, actions, journal } = services({ log: (message) => logs.push(message) });
     vi.spyOn(journal, "mirror").mockRejectedValueOnce(new Error("ENOSPC"));
     expect(await actions.perform(await prepare(queue), owner("plan"))).toMatchObject({
-      ok: true, message: "Gate approved; its activity record is still pending", last: { actionId: "plan" },
+      ok: true, message: "Gate approved", last: { actionId: "plan" },
     });
+    expect(logs).toEqual([expect.stringContaining("ENOSPC")]);
   });
 
   it("waits for another save before and after the approval is saved, and on Resume", async () => {
