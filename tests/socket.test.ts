@@ -604,7 +604,7 @@ describe.skipIf(uid === undefined)("the commands", () => {
     mkdirSync(toolPath);
     for (const tool of ["dirname", "id", "stat"]) symlinkSync(`/usr/bin/${tool}`, join(toolPath, tool));
     const run = (args: string[], env = {}) => new Promise<{ code: number; out: string; err: string }>((resolve) =>
-      execFile("/bin/sh", [installed, ...args], { timeout: 20_000, env: { HOME: home, PATH: toolPath, ...env } }, (error, out, err) =>
+      execFile("/bin/sh", [installed, ...args], { timeout: 5_000, env: { HOME: home, PATH: toolPath, ...env } }, (error, out, err) =>
         resolve({ code: error ? Number(error.code ?? 1) : 0, out, err }),
       ),
     );
@@ -769,7 +769,7 @@ function fakeHost() {
 const files = () => [fs.readFileSync(current, "utf8"), fs.readFileSync(paths, "utf8")];
 const probe = async (path) => {
   const socket = connect(path);
-  socket.setTimeout(20_000, () => socket.destroy(new Error("worker did not answer")));
+  socket.setTimeout(5_000, () => socket.destroy(new Error("worker did not answer")));
   socket.write('{"command":"sessions","client":true,"input":{},"terminalId":null}\n');
   try {
     let response = "";

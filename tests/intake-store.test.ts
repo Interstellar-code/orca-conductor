@@ -237,9 +237,22 @@ describe("durable intake store", () => {
 
   it("grants one create owner and preserves an incomplete outcome and immutable marker after restart", async () => {
     const request = await store.bindRequest(project, "open", { ...fields, openIssue: true }, repository, at);
-    const restarted = new IntakeStore(dir);
-    const results = await Promise.all([store.reserveCreate(project.projectId, request.id), restarted.reserveCreate(project.projectId, request.id)]);
-    expect(results.map(({ granted }) => granted).sort()).toEqual([false, true]);
+    // Exercise lock contention without racing an ordinary save against the default 80 ms retry budget.
+    const lock = await acquireWorkLock(dir);
+    let releaseFirst!: () => void;
+    const firstMayProceed = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const firstStore = new IntakeStore(dir, { sleep: () => firstMayProceed });
+    const first = firstStore.reserveCreate(project.projectId, request.id);
+    let contended = false;
+    const restarted = new IntakeStore(dir, { sleep: async () => {
+      contended = true;
+      await lock.release();
+      releaseFirst();
+      await first;
+    } });
+    const results = await Promise.all([first, restarted.reserveCreate(project.projectId, request.id)]);
+    expect(contended).toBe(true);
+    expect(results.map(({ granted }) => granted)).toEqual([true, false]);
     expect(await restarted.addOutcome(project.projectId, "open")).toMatchObject({ state: "incomplete", requestId: request.id });
     const issue = { number: 44, url: "https://github.com/acme/app/issues/44" };
     await restarted.confirmCreate(project.projectId, request.id, issue);
