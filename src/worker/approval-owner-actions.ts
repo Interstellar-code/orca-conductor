@@ -70,7 +70,7 @@ export function prepareOwnerAction(source: ApprovalSource | null, ref: ApprovalC
 
 interface OwnerActionDeps {
   journal: ApprovalJournal;
-  items: Pick<WorkItems, "all" | "withFlowLock" | "routeSnapshot" | "routeReceipt">;
+  items: Pick<WorkItems, "all" | "withFlowLock" | "routeSnapshot" | "routeReceipt" | "flowEventsOf">;
   store: Pick<Store, "get" | "lead" | "leadRun" | "mutate" | "patchLead">;
   gates: { retry(input: ApprovalGateVisit & { escalatedAt: string; model?: string }, owner: ApprovalOwnerOperation): Promise<WorkItem> };
   limitedLead?(item: WorkItem): Promise<LeadSession | undefined>;
@@ -210,11 +210,17 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
         break;
       }
       case "answer": {
+        const saved = ({ action, data }: { action: string; data?: Record<string, unknown> | null }) =>
+          action === "decided" && data?.operationId === operationId && data.answer === input.answer;
         let before: string | undefined;
-        let found = false;
-        do {
+        // The answer and its event are saved together, and the event reaches the log later. Look at what still waits first:
+        // an event only ever moves from there to the log, so this order cannot miss it.
+        const waiting = (await items.flowEventsOf(input.itemId)).find(({ event }) => saved(event));
+        let found = !!waiting;
+        if (waiting) at = waiting.at;
+        else do {
           const page = await events.list({ itemId: input.itemId, scope: { projectId: input.projectId }, kind: ["decision"], before, limit: 200 });
-          const event = page.events.find(({ action, data }) => action === "decided" && data?.operationId === operationId && data.answer === input.answer);
+          const event = page.events.find(saved);
           if (event) { at = event.at; found = true; break; }
           before = page.nextBefore ?? undefined;
         } while (before);
@@ -259,12 +265,16 @@ export function createApprovalOwnerActions({ journal, items, store, gates, engin
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure };
       });
-      await journal.mirror(result.entry);
-      if (result.failure) return approvalFailure(result.failure);
-      if (result.routeFailure) return { ok: false, error: "unsupported", message: result.routeFailure };
+      // The action is saved from here on, so nothing below may report it as failed. The engine and the next start finish what is left.
       const last = result.entry.record!.last;
-      if (input.name !== "take-over") return { ok: true, message: last.message, last };
-      const cleanupFailures = await cleanupTakeOver(input.itemId);
+      const report = (error: unknown) => log?.(`${last.message} (${operationId}), but its follow-up did not finish: ${String(error)}`);
+      await journal.mirror(result.entry).catch(report); // Only a copy of the journal; the next start writes it again.
+      if (result.failure !== undefined) report(result.failure);
+      if (result.routeFailure) return { ok: false, error: "unsupported", message: result.routeFailure };
+      if (input.name !== "take-over") {
+        return { ok: true, message: result.failure === undefined ? last.message : `${last.message}; some follow-up work is still pending`, last };
+      }
+      const cleanupFailures = await cleanupTakeOver(input.itemId).catch((error) => [`Cleanup: ${String(error)}`]);
       await engine.recover().catch((error) => { cleanupFailures.push(`Owner audit: ${String(error)}`); });
       return { ok: true, message: cleanupFailures.length ? "Item taken over; cleanup is incomplete" : last.message, last,
         worktreePath: last.worktreePath, workspaceId: last.workspaceId, ...(cleanupFailures.length && { cleanupFailures }) };

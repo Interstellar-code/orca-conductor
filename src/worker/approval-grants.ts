@@ -856,7 +856,8 @@ export class OwnerRegistry {
       }
       return tx.commit(operationId, this.briefRecord(payload, at, operationId));
     });
-    await queue.journal.mirror(entry);
+    // The confirmation is saved; this is only a copy of the journal, and the next start writes it again.
+    await queue.journal.mirror(entry).catch((error) => { this.deps.log?.(`Brief confirmed (${operationId}), but the last-action copy was not written: ${String(error)}`); });
     const lead = saved ?? this.deps.store.lead(terminalId);
     let audited = true;
     if (lead) await this.auditBrief(lead).catch(() => { audited = false; });

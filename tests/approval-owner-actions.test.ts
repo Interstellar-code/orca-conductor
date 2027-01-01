@@ -69,7 +69,7 @@ function services(terminals = { alive: vi.fn(async (_id: string) => true), close
   const actions = createApprovalOwnerActions({ journal, items, store, gates, engine, routing, events, terminals, clock: () => now, log, limitedLead });
   const queue = createApprovalQueue({ items, store, events, project, retryModels, clock: () => now, targets: () => routing.targets(factoryProject),
     last: async () => (await journal.current())?.record ?? null });
-  return { actions, engine, events, gates, journal, log, queue, routing, terminals };
+  return { actions, engine, events, gates, journal, log, queue, routing, terminals, writer };
 }
 
 async function seed(workstream: string, block: string, awaiting: NonNullable<ReturnType<typeof step>["state"]>["awaiting"], status: "needs" | "waiting" | "escalated") {
@@ -369,7 +369,11 @@ describe("scoped owner mutations", () => {
     const withLock = items.withFlowLock.bind(items);
     const crash = vi.spyOn(items, "withFlowLock").mockImplementation((task) => withLock((save, lease) => task(async (...args) => {
       const stopped = await save(...args);
-      if (stopped.flow?.takenOver) throw new Error("Interrupted after stop marker");
+      if (stopped.flow?.takenOver) {
+        // The worker dies here: it can't read the marker back or go on to the cleanup.
+        vi.spyOn(items, "routeSnapshot").mockRejectedValueOnce(new Error("Interrupted after stop marker"));
+        throw new Error("Interrupted after stop marker");
+      }
       return stopped;
     }, lease)));
     expect(await original.actions.perform(takeover, owner("take-over"))).toMatchObject({ ok: false, error: "failed" });
@@ -403,5 +407,91 @@ describe("scoped owner mutations", () => {
     expect((await items.get(item.id))?.flow?.takenOver?.cleanup?.finished).toBe(true);
     expect(await readFile(file, "utf8")).toBe("Keep this work\n");
     expect((await after.events.list({ itemId: item.id })).events.filter(({ action }) => action === "taken-over")).toHaveLength(1);
+  });
+});
+
+describe("an owner action that was saved before its follow-up failed (#350)", () => {
+  const pending = "; some follow-up work is still pending";
+  const retryable = { kind: "escalation", code: "rework-limit", reason: "Failed twice", at, round: 2, limit: 2,
+    continuation: { kind: "same-stage", target: { workstream: "development", block: "xcheck" } } } as const;
+
+  async function only(queue: ReturnType<typeof services>["queue"], action: Parameters<typeof prepareOwnerAction>[2]) {
+    const [card] = (await queue.read(context)).cards;
+    return prepareOwnerAction(await queue.resolve(context, card.id), { cardId: card.id, revision: card.revision }, action);
+  }
+
+  it("keeps an answer whose activity record is late, and writes that record once later", async () => {
+    const item = await seed("support", "route", { kind: "decision", code: "decision-sent-to-you", point: "route", reason: "Owner decision", at }, "needs");
+    const { actions, queue, events, engine, writer, journal, log } = services();
+    const input = await only(queue, { name: "answer", answer: "no" });
+    const record = vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("Event log is busy"));
+    expect(await actions.perform(input, owner("late"))).toMatchObject({ ok: true, message: `Decision answered${pending}`, last: { actionId: "late", message: "Decision answered" } });
+    expect(await items.get(item.id)).toMatchObject({ flow: { block: "ui" } });
+    expect((await events.list({ itemId: item.id, kind: ["decision"] })).events).toEqual([]);
+    expect((await journal.current())?.operationId).toBe("late");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Event log is busy"));
+
+    record.mockRestore();
+    await engine.recover();
+    await engine.recover();
+    expect((await events.list({ itemId: item.id, kind: ["decision"] })).events).toMatchObject([{ action: "decided", data: { operationId: "late", answer: "no" } }]);
+    expect(await actions.perform(input, owner("late"))).toMatchObject({ ok: true, message: "Decision answered" });
+  });
+
+  it("reports a saved Retry as accepted", async () => {
+    const item = await seed("development", "xcheck", retryable, "escalated");
+    const { actions, queue, gates, log } = services();
+    const input = await only(queue, { name: "retry" });
+    const retry = gates.retry.bind(gates);
+    vi.spyOn(gates, "retry").mockImplementation(async (...args) => { await retry(...args); throw new Error("Old run is busy"); });
+    expect(await actions.perform(input, owner("saved-retry"))).toMatchObject({ ok: true, message: `Retry accepted${pending}` });
+    expect((await items.get(item.id))?.flow?.appliedRetryAuthorizationIds).toContain("saved-retry");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Old run is busy"));
+  });
+
+  it("reports a saved Route as routed, and a route that was not accepted as refused", async () => {
+    const { actions, queue, routing, events, writer } = services();
+    const item = await items.create({ title: "No rule", kind: "chore", source: "manual", projectId }, at);
+    await routing.routeIntake(item.id, projectId, "intake");
+    const input = await only(queue, { name: "route", destination: triage });
+    const record = vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("Event log is busy"));
+    expect(await actions.perform(input, owner("saved-route"))).toMatchObject({ ok: true, message: `Item routed${pending}` });
+    expect(await items.get(item.id)).toMatchObject({ visits: [{ workstream: "support", stage: "tri" }] });
+    record.mockRestore();
+    await routing.drain();
+    expect((await events.list({ itemId: item.id })).events.filter(({ action }) => action === "routed")).toHaveLength(1);
+
+    // A refused route stays refused, also when its own activity record is late.
+    const other = await items.create({ title: "No rule either", kind: "chore", source: "manual", projectId }, at);
+    await routing.routeIntake(other.id, projectId, "intake-2");
+    const refused = await only(queue, { name: "route", destination: triage });
+    const receipt = items.routeReceipt.bind(items);
+    vi.spyOn(items, "routeReceipt").mockImplementation(async (...args) => {
+      const saved = await receipt(...args);
+      return saved && { ...saved, outcome: { outcome: "escalated", code: "no-rule", reason: "No rule matches" } };
+    });
+    vi.spyOn(writer, "recordOnce").mockRejectedValue(new Error("Event log is busy"));
+    expect(await actions.perform(refused, owner("refused-route"))).toMatchObject({ ok: false, error: "unsupported", message: "No rule matches" });
+  });
+
+  it("finishes the Take over cleanup in the same request", async () => {
+    const { item } = await seedLegacyRetry("rework-limit");
+    const { actions, queue, terminals, log } = services();
+    const input = await only(queue, { name: "take-over" });
+    const withLock = items.withFlowLock.bind(items);
+    vi.spyOn(items, "withFlowLock").mockImplementationOnce(async (task) => { await withLock(task); throw new Error("Lock release failed"); });
+    expect(await actions.perform(input, owner("saved-take-over"))).toMatchObject({ ok: true, message: "Item taken over", worktreePath: worktree });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Lock release failed"));
+    expect(store.get("R00000001")).toMatchObject({ status: "closed", endReason: "taken-over" });
+    expect(terminals.close).toHaveBeenCalledExactlyOnceWith("old-lead");
+    expect((await items.get(item.id))?.flow?.takenOver?.cleanup?.finished).toBe(true);
+  });
+
+  it("only logs when the copy of the last action cannot be written", async () => {
+    await seed("development", "xcheck", retryable, "escalated");
+    const { actions, queue, journal, log } = services();
+    vi.spyOn(journal, "mirror").mockRejectedValueOnce(new Error("ENOSPC"));
+    expect(await actions.perform(await only(queue, { name: "retry" }), owner("no-copy"))).toMatchObject({ ok: true, message: "Retry accepted" });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("ENOSPC"));
   });
 });
