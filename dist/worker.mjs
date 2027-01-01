@@ -60680,12 +60680,12 @@ var IntakeSweep = class {
             if (!stopped) await this.runProject(project4, true, void 0, () => stopped);
           }).catch((error62) => log(`Scheduled intake sweep for ${project4.projectId}: ${String(error62)}`));
         }
-      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`));
-      flights.add(flight);
-      void flight.finally(() => {
+      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`)).finally(() => {
         ticking = false;
         flights.delete(flight);
       });
+      flights.add(flight);
+      return flight;
     }, 6e4);
     timer.unref?.();
     return async () => {

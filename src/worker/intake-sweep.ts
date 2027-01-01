@@ -111,10 +111,13 @@ export class IntakeSweep {
             if (!stopped) await this.runProject(project, true, undefined, () => stopped);
           }).catch((error) => log(`Scheduled intake sweep for ${project.projectId}: ${String(error)}`));
         }
-      })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`));
-      flights.add(flight);
+      })().catch((error) => log(`Scheduled intake sweep: ${String(error)}`)).finally(() => {
+        ticking = false;
+        flights.delete(flight);
+      });
       // Keep the tick tracked until its sweep write settles so shutdown can wait for it.
-      void flight.finally(() => { ticking = false; flights.delete(flight); });
+      flights.add(flight);
+      return flight;
     }, 60_000);
     timer.unref?.();
     return async () => {

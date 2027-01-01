@@ -5727,7 +5727,7 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       },
     },
   };
-  const minuteTicks: (() => void)[] = [];
+  const minuteTicks: (() => unknown)[] = [];
   const interval = globalThis.setInterval;
   const capture = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
     if (ms === 60_000 && typeof fn === "function") {
@@ -5822,11 +5822,10 @@ it.each([true, false])("discovers scheduled intake only when the verified route 
       return;
     }
     expect(minuteTicks).toHaveLength(2);
-    for (const tick of minuteTicks) tick();
+    // Intake is registered before the digest. Wait for the intake tick to settle rather than polling its write.
+    await minuteTicks[0]();
     const intake = new IntakeStore(namespace);
-    await vi.waitFor(async () => {
-      expect(await intake.sweepState(projectId)).toMatchObject({ result: "ran" });
-    });
+    expect(await intake.sweepState(projectId)).toMatchObject({ result: "ran" });
     expect(listIssues).toHaveBeenCalledOnce();
     expect(await intake.listClaims(projectId)).toEqual([]);
     const [queued] = await persisted.queuedRouteEntries(projectId);
