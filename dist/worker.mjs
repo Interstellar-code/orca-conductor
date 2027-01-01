@@ -19843,7 +19843,13 @@ var id = external_exports.string().min(1);
 var timestamp = external_exports.iso.datetime({ offset: true });
 var digest = external_exports.string().regex(/^sha256:[0-9a-f]{64}$/);
 var visit2 = { itemId: id, blockId: id, visitAt: timestamp };
-var planScopeSchema = external_exports.strictObject({ repo: id, planPath: id, phase: external_exports.number().int().positive().nullable(), entry: id.nullable().optional() });
+var planScopeSchema = external_exports.strictObject({
+  repo: id,
+  planPath: id,
+  phase: external_exports.number().int().positive().nullable(),
+  entry: id.nullable().optional(),
+  workspaceId: id.optional()
+});
 var gateScopeSchema = external_exports.strictObject({ repo: id, ...visit2 });
 var briefScopeSchema = external_exports.strictObject({ repo: id, itemId: id.optional() });
 var principalSchema = external_exports.strictObject({ type: external_exports.literal("owner"), via: external_exports.enum(["panel", "cli"]), osUser: id });
@@ -30330,6 +30336,10 @@ var WorkItems = class {
       }
     }
   }
+  /** One item's events that are saved but not yet in the event log. */
+  async flowEventsOf(id12) {
+    return (isWorkItemId(id12) ? await this.read(id12) : void 0)?.flowOutbox ?? [];
+  }
   async *pendingFlowEvents() {
     for await (const { item: item2, flowOutbox } of this.records()) {
       for (const entry of flowOutbox ?? []) yield { itemId: item2.id, entry };
@@ -35264,11 +35274,14 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         break;
       }
       case "answer": {
+        const saved = ({ action: action2, data }) => action2 === "decided" && data?.operationId === operationId && data.answer === input4.answer;
         let before;
-        let found = false;
-        do {
+        const waiting = (await items.flowEventsOf(input4.itemId)).find(({ event }) => saved(event));
+        let found = !!waiting;
+        if (waiting) at3 = waiting.at;
+        else do {
           const page = await events.list({ itemId: input4.itemId, scope: { projectId: input4.projectId }, kind: ["decision"], before, limit: 200 });
-          const event = page.events.find(({ action: action2, data }) => action2 === "decided" && data?.operationId === operationId && data.answer === input4.answer);
+          const event = page.events.find(saved);
           if (event) {
             at3 = event.at;
             found = true;
@@ -35330,12 +35343,15 @@ function createApprovalOwnerActions({ journal, items, store: store2, gates, engi
         }
         return { entry: await tx.commit(operationId, accepted.record), routeFailure: accepted.routeFailure, failure: failure9 };
       });
-      await journal.mirror(result2.entry);
-      if (result2.failure) return approvalFailure(result2.failure);
-      if (result2.routeFailure) return { ok: false, error: "unsupported", message: result2.routeFailure };
       const last2 = result2.entry.record.last;
-      if (input4.name !== "take-over") return { ok: true, message: last2.message, last: last2 };
-      const cleanupFailures = await cleanupTakeOver(input4.itemId);
+      const report = (error62) => log?.(`${last2.message} (${operationId}), but its follow-up did not finish: ${String(error62)}`);
+      await journal.mirror(result2.entry).catch(report);
+      if (result2.failure !== void 0) report(result2.failure);
+      if (result2.routeFailure) return { ok: false, error: "unsupported", message: result2.routeFailure };
+      if (input4.name !== "take-over") {
+        return { ok: true, message: result2.failure === void 0 ? last2.message : `${last2.message}; some follow-up work is still pending`, last: last2 };
+      }
+      const cleanupFailures = await cleanupTakeOver(input4.itemId).catch((error62) => [`Cleanup: ${String(error62)}`]);
       await engine.recover().catch((error62) => {
         cleanupFailures.push(`Owner audit: ${String(error62)}`);
       });
@@ -36700,7 +36716,7 @@ async function approvalWorkspace(adapter, selector3) {
   matching.sort((a, b) => b.path.length - a.path.length);
   const root = matching[0]?.path ?? (within(found.root) ? found.root : null);
   if (!root) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-  return { ...found, root };
+  return { ...found, root, workspaceId: matching[0]?.id };
 }
 var OwnerRegistry = class {
   constructor(deps) {
@@ -37344,7 +37360,9 @@ ${prepared.detail}`,
       }
       return tx.commit(operationId, this.briefRecord(payload, at3, operationId));
     });
-    await queue.journal.mirror(entry);
+    await queue.journal.mirror(entry).catch((error62) => {
+      this.deps.log?.(`Brief confirmed (${operationId}), but the last-action copy was not written: ${String(error62)}`);
+    });
     const lead = saved ?? this.deps.store.lead(terminalId);
     let audited = true;
     if (lead) await this.auditBrief(lead).catch(() => {
@@ -37393,8 +37411,10 @@ ${prepared.detail}`,
     if (!path2) throw new ApprovalError("GRANT_PLAN_INVALID", "Select a plan in an Orca workspace before approving.");
     const phase = plan?.phase ?? input4.phase ?? void 0;
     const entry = plan?.entry ?? input4.entry;
-    const { projectId: projectId3, root } = await this.deps.workspace({ projectId: input4.projectId, workspacePath: lead?.path ?? input4.workspacePath });
+    const { projectId: projectId3, root, workspaceId: found } = await this.deps.workspace({ projectId: input4.projectId, workspacePath: lead?.path ?? input4.workspacePath });
     if (lead?.projectId && lead.projectId !== projectId3) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+    const workspaceId = lead ? lead.workspaceId ?? found : void 0;
+    if (lead && !workspaceId) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", "The lead's workspace was not found in Orca. Open it and approve again.");
     const validate2 = async (expected, provenance2) => {
       let actual;
       try {
@@ -37441,7 +37461,7 @@ ${prepared.detail}`,
           principal,
           operationId,
           workspaceRoot: root,
-          scope: { repo: projectId3, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry },
+          scope: { repo: projectId3, planPath: provenance.path, phase: provenance.phase, entry: provenance.entry, ...workspaceId ? { workspaceId } : {} },
           planDigest: provenance.digest,
           ttlMs: input4.ttlMs,
           ...input4.factoryGrant ? { factoryGrant: input4.factoryGrant } : {}
@@ -53443,7 +53463,7 @@ ${prompt}`, chatPrompt: chatMarked, surface: "terminal" });
     if (!deps.approvals) throw new ApprovalError("APPROVAL_UNREADABLE");
     const project4 = allProjects ? null : await approvalWorkspace(adapter, { projectId: projectId3, workspacePath });
     const records = (await deps.approvals.readApprovalRecords(true)).filter(
-      (record3) => (!project4 || record3.scope.repo === project4.projectId) && (!matches3 || matches3(record3))
+      (record3) => (!project4 || record3.scope.repo === project4.projectId) && (!matches3 || matches3(record3, project4?.workspaceId))
     );
     const roots = /* @__PURE__ */ new Map();
     const now2 = Date.now();
@@ -53819,7 +53839,8 @@ ${prompt}`, focus: false });
     approvalRecords: (selector3 = {}) => approvalRecords(selector3),
     approvalFor: async (input4) => {
       if (!input4 || input4.allProjects) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
-      const records = await approvalRecords(input4, (record3) => "planPath" in input4 ? record3.kind === "plan" && record3.scope.planPath === input4.planPath && record3.scope.phase === input4.phase : record3.kind === "gate" && record3.scope.itemId === input4.itemId && record3.scope.blockId === input4.blockId && record3.scope.visitAt === input4.visitAt);
+      const usableFrom = (bound, workspaceId) => !bound || !workspaceId || bound === workspaceId;
+      const records = await approvalRecords(input4, (record3, found) => "planPath" in input4 ? record3.kind === "plan" && record3.scope.planPath === input4.planPath && record3.scope.phase === input4.phase && usableFrom(record3.scope.workspaceId, input4.workspaceId ?? found) : record3.kind === "gate" && record3.scope.itemId === input4.itemId && record3.scope.blockId === input4.blockId && record3.scope.visitAt === input4.visitAt);
       return records[0] ?? null;
     },
     events: async ({ limit = 50, before, itemId, runId: runId2, kind: kind2, scope: scope2, since } = {}) => {
@@ -54789,6 +54810,7 @@ var approvalEntry = external_exports.strictObject({
 }).refine(({ grant, terminal, kickoff }) => grant.status === "granted" && (!terminal || terminal.id === grant.id && terminal.kind === grant.kind && terminal.status !== "granted") && (!kickoff || terminal?.usedBy?.kind === "kickoff" && terminal.usedBy.runId === kickoff.run.id));
 var journalSchema = external_exports.discriminatedUnion("type", [approvalEntry, external_exports.strictObject({ ...entryBase, type: external_exports.literal("audit") })]);
 var reopened = "The gate was reopened after you approved it. Approve again.";
+var otherWorkspace = "The approval is for a lead in another workspace. Ask the owner to approve this lead's plan.";
 var knownOwner = (principal) => principal?.type === "owner" && (principal.via === "panel" || principal.via === "cli") && typeof principal.osUser === "string" && principal.osUser !== "";
 var rowKey = ({ operationId, ordinal: ordinal3 }) => `approval:${operationId}:${ordinal3}`;
 function row2(at3, operationId, action2, scope2) {
@@ -54917,6 +54939,9 @@ var ApprovalService = class {
       const record3 = this.available(entry, tx.at);
       const plan = input4.run.plan;
       if (record3.kind !== "plan" || !plan || record3.scope.repo !== input4.repo || record3.scope.planPath !== plan.path || record3.scope.phase !== plan.phase || (record3.scope.entry ?? null) !== (plan.entry ?? null) || !sameVisit(record3.factoryGrant, input4.factoryGrant)) throw new ApprovalError("APPROVAL_SCOPE_MISMATCH");
+      if (record3.scope.workspaceId !== void 0 && record3.scope.workspaceId !== input4.run.workspaceId) {
+        throw new ApprovalError("APPROVAL_SCOPE_MISMATCH", otherWorkspace);
+      }
       if (record3.factoryGrant) await this.requireVisit(input4.repo, record3.factoryGrant);
       if (record3.planDigest !== plan.digest || record3.planDigest !== await this.freshPlan(input4.workspaceRoot, plan.path)) {
         throw new ApprovalError("APPROVAL_DIGEST_MISMATCH");
@@ -60655,12 +60680,12 @@ var IntakeSweep = class {
             if (!stopped) await this.runProject(project4, true, void 0, () => stopped);
           }).catch((error62) => log(`Scheduled intake sweep for ${project4.projectId}: ${String(error62)}`));
         }
-      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`));
-      flights.add(flight);
-      void flight.finally(() => {
+      })().catch((error62) => log(`Scheduled intake sweep: ${String(error62)}`)).finally(() => {
         ticking = false;
         flights.delete(flight);
       });
+      flights.add(flight);
+      return flight;
     }, 6e4);
     timer.unref?.();
     return async () => {
