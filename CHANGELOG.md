@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.15.6, rollback and known limits.
 
+## [0.15.13] - 2027-01-01
 ### Changed
 
 - **Plan approvals belong to one workspace:** approving a lead's plan in the panel now ties the approval to that lead's workspace. A lead in another workspace of the same project is refused, even with the same plan, and its card asks for its own approval. Approvals given with `orca-conductor approve` name no lead and still work from any workspace of the project, as do approvals given before this change. Going back to 0.15.12 or older after such an approval exists, even a used or withdrawn one, stops those versions from listing approvals or recovering unfinished ones; restore a copy of the Conductor state taken before the update ([#121](https://github.com/Interstellar-code/orca-conductor/issues/121)).
@@ -15,6 +16,10 @@ See the [draft 1.0.0 release notes](docs/releases/1.0.0.md) for upgrade from 0.1
 ### Fixed
 
 - Retry, Take over, Answer, Route and Confirm brief no longer show a failure when the action was saved but some follow-up work was not finished. The message says if work is still pending. Conductor finishes late activity records on its next check, and an unfinished Take over cleanup or brief record on its next start. Take over now also closes the old run and terminals in that case, and an answer is no longer forgotten while its activity record is late ([#350](https://github.com/Interstellar-code/orca-conductor/issues/350)).
+
+- Two intake tests no longer race a short lock wait or read the sweep result before it is saved on a busy machine ([#341](https://github.com/Interstellar-code/orca-conductor/issues/341)).
+
+See the [0.15.13 release notes](docs/releases/0.15.13.md).
 
 ## [0.15.12] - 2026-12-31
 ### Added
